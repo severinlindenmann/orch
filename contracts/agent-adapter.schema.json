@@ -17,6 +17,18 @@
     }
   },
   "$defs": {
+    "gateway_style": {
+      "type": "object", "additionalProperties": false, "required": ["url_env", "token_env"],
+      "description": "The settings of one gateway style: the names of the tool's own settings, never a value.",
+      "properties": {
+        "url_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "The tool's setting for the gateway's base address." },
+        "token_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "The tool's setting for the gateway's token (sent as a bearer token)." },
+        "models_env": { "type": "object", "propertyNames": { "enum": ["opus", "sonnet", "haiku"] }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "The tool's setting for the gateway's name of each of orch's models." },
+        "headers_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "The tool's setting for extra headers (one `Name: value` per line)." },
+        "set": { "type": "object", "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string" }, "description": "Plain settings for the tool's process on a gateway start." },
+        "drop": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "Sign-in and gateway variables removed from the tool's process, so the picked gateway is the only one." }
+      }
+        },
     "settings_file": { "type": "string", "pattern": "^(\\{home\\}|\\{folder\\})/[A-Za-z0-9_./-]{1,200}$" },
     "plugin_file": { "type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9_.-]{1,60}(/[A-Za-z0-9_.-]{1,60}){0,2}$" },
     "manage_in": { "type": "string", "pattern": "^[^\\u0000-\\u001f<>]{1,40}$", "description": "ORCH-1819: these servers are turned on or off in this tool, not in orch (the row says Manage in <manage_in>, no switch)." },
@@ -52,6 +64,7 @@
         "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$", "description": "Whose sign-in the tool runs on (e.g. a subscription of this provider). Add-ons asked before a start (before-start.schema.json `providers`) use it to tell which account a start spends." },
         "label": { "type": "string", "minLength": 1, "maxLength": 32, "description": "Shown to people. \"{name}\" = the user's entry name." },
         "run_env": { "type": "object", "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string" }, "description": "Plain settings for every helper process of this tool (one-step and live, subscription, key or gateway start), e.g. to switch off a question that would stop a session with nobody at the screen." },
+        "run_settings": { "type": "object", "description": "Settings of the tool itself, merged into the per-run settings file a live start passes (e.g. to switch off a start-up question that would stop a helper nobody watches)." },
         "permission_env": { "type": "object", "propertyNames": { "enum": ["ask", "auto", "full"] }, "additionalProperties": { "type": "object", "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string" } }, "description": "Plain settings for a helper process in one permission mode (ask, auto, full), on top of run_env; left out when the person's own tool config is stricter (as for permissions). E.g. at full: switch off the tool's own last question, so a helper in Bypass permissions never stops for a yes." },
         "api_key": {
           "type": "object", "additionalProperties": false,
@@ -66,15 +79,20 @@
           }
         },
         "gateway": {
-          "type": "object", "additionalProperties": false, "required": ["url_env", "token_env"],
-          "description": "How a start through a model gateway (an Anthropic-compatible address and its token, kept as one json key in the key store: workspace/src/orch/gateway.py) is handed to this tool's process only. Never a value: the names of the tool's own settings.",
+          "description": "How a start through a model gateway (kept as one json key in the key store: workspace/src/orch/gateway.py) is handed to this tool's process only. A flat block is the Anthropic style; else one block per style the tool speaks (ORCH-3949): anthropic (an Anthropic-compatible address, also Databricks), foundry (Microsoft Foundry's Anthropic address), openai (an OpenAI-compatible address). Never a value: the names of the tool's own settings.",
+          "oneOf": [
+            { "$ref": "#/$defs/gateway_style" },
+            { "type": "object", "additionalProperties": false, "minProperties": 1, "properties": { "anthropic": { "$ref": "#/$defs/gateway_style" }, "foundry": { "$ref": "#/$defs/gateway_style" }, "openai": { "$ref": "#/$defs/gateway_style" } } }
+          ]
+        },
+        "account_runner": {
+          "type": "object", "additionalProperties": false, "required": ["binary", "probe", "run"],
+          "description": "How one helper process runs on a stored subscription of the computer's account switcher while the computer's own login stays (ORCH-4396): the before-start answer names the subscriptions in order, the core tries `probe` for each and puts `run` in front of the tool's own arguments (the tool's program name dropped) for every process of that run. {slot} is the switcher's number of the account.",
           "properties": {
-            "url_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "The tool's setting for the gateway's base address." },
-            "token_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "The tool's setting for the gateway's token (sent as a bearer token)." },
-            "models_env": { "type": "object", "propertyNames": { "enum": ["opus", "sonnet", "haiku"] }, "additionalProperties": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "The tool's setting for the gateway's name of each of orch's models." },
-            "headers_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "The tool's setting for extra headers (one `Name: value` per line)." },
-            "set": { "type": "object", "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string" }, "description": "Plain settings for the tool's process on a gateway start." },
-            "drop": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "Sign-in and gateway variables removed from the tool's process, so the picked gateway is the only one." }
+            "binary": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$", "description": "The account switcher's program, found on the PATH." },
+            "probe": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Arguments after the program that prove the account can run one helper alone (exit 0 within a few seconds)." },
+            "run": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Arguments after the program put before the tool's own arguments." },
+            "os": { "type": "array", "items": { "enum": ["posix", "nt"] }, "description": "Systems where it works (default every one)." }
           }
         },
         "store_args": {
@@ -91,6 +109,28 @@
           "properties": {
             "after": { "type": "string", "minLength": 1, "maxLength": 64 },
             "args": { "const": ["--add-dir", "{dir}"] }
+          }
+        },
+        "mcp_handover": {
+          "type": "object", "additionalProperties": false, "required": ["format", "args"],
+          "description": "Optional (ORCH-4405). How the workspace's MCP server list (the workspace file plus the servers an admin shared, mcplist.py) reaches this tool at each start: `args` are inserted before the `--` that starts the prompt (at the end when there is none). format: a per-run JSON file ({mcp_file}) in one of two JSON shapes (servers-json/1: type stdio or http; local-json/1: type local or http with a tools list), or one inline TOML table ({mcp_table}) for a config override (toml-table/1). strict_args: added while the workspace gives helpers only orch's list (workspace.tool_mcp off). own: where the tool keeps its own servers (read only), to turn them off per start (own_off args with {name}, or enabled = false in the toml-table/1 table). if_help_has: hand over only when the installed tool's --help names this option. Never a key: only a program with its arguments or an https address.",
+          "properties": {
+            "format": { "enum": ["servers-json/1", "toml-table/1", "local-json/1"] },
+            "args": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+            "strict_args": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+            "if_help_has": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "own_off": { "type": "object", "additionalProperties": false, "required": ["args"], "properties": { "if_help_has": { "type": "string", "minLength": 1, "maxLength": 64 }, "args": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } } } },
+            "home_env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" },
+            "home": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "own": { "type": "array", "maxItems": 8, "items": { "type": "object", "additionalProperties": false, "required": ["file", "format", "path"], "properties": { "file": { "type": "string", "minLength": 1, "maxLength": 200 }, "format": { "enum": ["json", "toml"] }, "path": { "type": "array", "maxItems": 4, "items": { "type": "string", "minLength": 1, "maxLength": 64 } } } } }
+          }
+        },
+        "account_connectors": {
+          "type": "object", "additionalProperties": false, "required": ["label", "off_env"],
+          "description": "Optional (ORCH-4407). The tool's account-wide connectors (servers that come with the person's account, not with a file). Helper runs in a workspace get off_env (plain settings, never a key) unless the workspace turned them on (workspace.account_connectors on). label: how the Skills page names them.",
+          "properties": {
+            "label": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "off_env": { "type": "object", "minProperties": 1, "maxProperties": 4, "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "additionalProperties": { "type": "string", "maxLength": 64 } }
           }
         },
         "detect": {

@@ -1,0 +1,70 @@
+{
+  "generated_by": "scripts/gen_mac_vectors.py (ORCH-4450): do not edit by hand",
+  "constants": {
+    "commit": "SHA-256('orch-mac-commit-v1' || round id || Mac sign key (33) || SHA-256(ws sign key (32)) || Nm (32))",
+    "transcript": "SHA-256('orch-mac-check-v1' || round id || ws sign key (32) || Mac sign key (33) || Nm || Nw)",
+    "code": "first 8 bytes of SHA-256('A' or 'B' || T), big-endian unsigned, mod 10^6, six digits with leading zeros"
+  },
+  "cases": [
+    {
+      "name": "round_1",
+      "note": "code A has a leading zero",
+      "round_id": "kr_00000000000000000000000001",
+      "round_id_hex": "6b725f3030303030303030303030303030303030303030303030303031",
+      "mac_sign_key": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "ws_sign_key": "f6acca8752b31d57a465ff4699914b079951cae0ca7de18a01bdaa69a3555b07",
+      "ws_sign_key_sha256": "eeb11fc65bcd7480e3d5d3c02aa2f94c6cbae977b80e93a1a392e9349679f048",
+      "nm": "ca4c5259917f1a3932d6d3dfee3a4793e132337e2068ab04ab70d607d0631877",
+      "nw": "d2b57adcffffdefd06cea57f96d0886f85d7cd9728d099422aad2a313cd934a7",
+      "commit": "40db2b7211733510d5e93ca673133d8899eb05b23ade749cc8f9c300df8fea9b",
+      "transcript": "33a4f47878659d27e4c1d1fcb16785c935e7c652a9e58cd0f49e777abaf46168",
+      "code_a": "010538",
+      "code_b": "583598"
+    },
+    {
+      "name": "round_2",
+      "note": "code B has a leading zero",
+      "round_id": "kr_00000000000000000000000002",
+      "round_id_hex": "6b725f3030303030303030303030303030303030303030303030303032",
+      "mac_sign_key": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "ws_sign_key": "f6acca8752b31d57a465ff4699914b079951cae0ca7de18a01bdaa69a3555b07",
+      "ws_sign_key_sha256": "eeb11fc65bcd7480e3d5d3c02aa2f94c6cbae977b80e93a1a392e9349679f048",
+      "nm": "e89629520afdb9eb5df53ccd0e2f24a5abb9d29c5e7101a87893e6b4e88433e7",
+      "nw": "96bbc82eaf606ff2156705beba746ea890b3ef99ab9bb6ec7396223630269221",
+      "commit": "cd8a27c5673e23f507254a7d428c66063b6d07a6f201a4d908fe4d8d090431bc",
+      "transcript": "968af4a8dc7a5e8b52e2db311d5ce1c65eb417debcd024d6b3215a722eca20ac",
+      "code_a": "297886",
+      "code_b": "019519"
+    },
+    {
+      "name": "round_3",
+      "note": "neither code has a leading zero",
+      "round_id": "kr_00000000000000000000000003",
+      "round_id_hex": "6b725f3030303030303030303030303030303030303030303030303033",
+      "mac_sign_key": "026c98d9e6f7b2fa289dd06861a90308bbd54e3b3715b926d6cee9e1f633b47a28",
+      "ws_sign_key": "f6acca8752b31d57a465ff4699914b079951cae0ca7de18a01bdaa69a3555b07",
+      "ws_sign_key_sha256": "eeb11fc65bcd7480e3d5d3c02aa2f94c6cbae977b80e93a1a392e9349679f048",
+      "nm": "aecd61bc9d138d117db95ce6043860cc412c246f8a22df1249bb5a0d64d6e46a",
+      "nw": "d42602bbfe4955601fa99e98f674e89c960369f8c23902412372a24de0595c63",
+      "commit": "3ecef32901f796d2403f1e239fb74221876d3e493e9867a0f5be090d7240502b",
+      "transcript": "c1e0ed196f9dc936a586e9fe49c8d763eeccab75de3c9a7dab5a42fb6ca5e43e",
+      "code_a": "525061",
+      "code_b": "439419"
+    },
+    {
+      "name": "other_mac_key",
+      "note": "same workspace, another Mac sign key",
+      "round_id": "kr_00000000000000000000000004",
+      "round_id_hex": "6b725f3030303030303030303030303030303030303030303030303034",
+      "mac_sign_key": "03abddf928d2c8c1338dddceda038e2d7b63eb3609bfe50f90bcc8a3de99c6a214",
+      "ws_sign_key": "f6acca8752b31d57a465ff4699914b079951cae0ca7de18a01bdaa69a3555b07",
+      "ws_sign_key_sha256": "eeb11fc65bcd7480e3d5d3c02aa2f94c6cbae977b80e93a1a392e9349679f048",
+      "nm": "38fb6f3c06d0087006aa19dbe8f9b5079442908f83ec3d113bd2044ff92a6af8",
+      "nw": "fa4efb3311c85d6a5d07b16d28fdafcaca8a0a8175e5a9e74e260eb03cc3069f",
+      "commit": "2f235b85124ef0396a948cb06dc6d582246cf6d579de785120597f362b66375b",
+      "transcript": "8f00a83b5b18e84a643cc28ff620acfce0b2b3fb589ff6a754bb4b9684e93f4d",
+      "code_a": "948714",
+      "code_b": "842036"
+    }
+  ]
+}

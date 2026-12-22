@@ -26,3 +26,18 @@ programs = ["lpstat"]
 
 # Needs at least this orch (optional):
 # min_orch = "0.30"
+
+# A card on Home and a panel on the ticket page (optional). orch draws them from the blocks the command prints
+# (stat, list, chart, chips only); the person can hide or move the Home card.
+[[home_card]]
+title = "Printer"
+args = ["card", "--json"]
+size = "small"
+refresh = 120
+
+# "{ticket}" is the ticket's id. when: "ext" (tickets with ext.printer) or a list of ticket kinds
+# (bug, small_bug, feature, small_feature, draft, other).
+[[ticket_panel]]
+title = "Printing"
+args = ["panel", "{ticket}", "--json"]
+when = ["other"]

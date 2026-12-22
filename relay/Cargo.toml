@@ -1,6 +1,6 @@
 [package]
 name = "orch-relay"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -48,11 +48,13 @@ unicode-normalization = "0.1"
 argon2 = "0.5"
 hmac = "0.12"
 # Web Push to browsers (ORCH-4142): the VAPID key (ES256) and the RFC 8291 key agreement
-p256 = { version = "0.13", default-features = false, features = ["ecdh", "pkcs8", "std"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa", "sha256", "pkcs8", "std"] }
 sha1 = "0.10"
 openidconnect = { version = "4", default-features = false, features = ["reqwest", "rustls-tls"] }
 
 [dev-dependencies]
+# the Companion end-to-end test runs the app as a child process (tests/mac_companion.rs)
+tokio = { version = "1", features = ["process", "io-util"] }
 tempfile = "3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "stream"] }
 rsa = "0.9"

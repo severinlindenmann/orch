@@ -27,6 +27,7 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `background` | `true` = has a long-running process; must implement `orch <name> start\|stop\|status --json` (Background, below) |
 | `[dashboard]` | `label` (≤ 24 chars), `icon` (fixed set in the schema), `order`, optional `title` (page heading when it differs from the label, ≤ 40) and `subtitle` (one sentence, ≤ 120), optional `panel` (`repeats`, `links`, `phone` or `browser`: an extra native card the dashboard draws on the tab; `browser` is the whole tab, every helper's browser live, ORCH-1494), optional `place` (`nav`, default, or `settings`: the page opens from the add-on's row in Settings › Add-ons and its menu entry waits under the menu's More until the person puts it in the list, owner D2 A, ORCH-2283), optional `stage = "preview"` (not finished yet: the nav entry and the Settings row show a Preview tag): the add-on has a tab filled by `orch <name> view --json` |
 | `[about]` | optional (ORCH-4149): `group` (`helper`, `tickets`, `share`, `safe` or `computer`: its group on the Settings home; missing = `tickets`), `can` (≤ 90: what the workspace can do while it is on), `until` (≤ 90: what is missing while it is off or not added), `turn_on` (`helpers`, default, or `person`: only a person turns it on). Plain words for Settings; the page never names add-ons |
+| `[rule_area]` | optional (ORCH-4334): the add-on's area on the page of who changed what helpers may do: `id` (`[a-z][a-z0-9-]{1,31}`), `label` (≤ 40), `who` (≤ 90, who can change it), `page` (a dashboard link `#…`), `page_label` (≤ 40, the link's button), `now` (command after `orch <name>` printing `{"line": "<the rule now>"}`, read-only, under 4 s) and `past` (command printing its older changes as JSON rows `{at, what, by, before?, after?, kind?}`, imported once). The add-on calls `orch.rulelog.record(root, id, what, by, before=, after=, kind=)` after every change it saves; `kind="did"` with `by="orch:<id>"` for what its rule did by itself. Read with `orch config changes --json` |
 | `[[ticket_view]]` | Ticket detail rows from `ext.<name>`: `field`, `label`, `format` = `text` · `time` · `cron-human` · `chips` · `yes-no` · `open-page` (an "Open" button to `[page]` `path` + `/` + the value; needs `[page]`) |
 | `[[selfcheck]]` | At most 3. What orch runs after every update to see the add-on still works: `label`, `fails` (the plain words when it does not, shown on Home), `args` (the command after `orch <name>`, e.g. `["list", "--json"]`; with `--json` the answer must be JSON). A failure after moving to a newer release offers going back one release |
 | `setup` | The command after `orch <name>` (e.g. `["setup"]`) that orch runs once the add-on is turned on in a workspace and after every update, so what it needs (a download) is there before its first use. stdin is empty; its last output line is shown (`<name>: …`); a failure never fails the add or the update. A command only a person may run refuses in a helper's shell and says how a person does it |
@@ -47,6 +48,8 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `[ticket_fields]` | `section` (heading under the ticket's Details), `schema` (JSON Schema of `ext.<name>`; the same file as `ticket_ext` when both are set), `show_on_card` (≤ 3 field keys shown as a chip on board cards). Ticket references, below |
 | `[acts.<verb>]` | What `orch <name> act <verb> [--by X] --json -- <ticket>` offers: `summary`, `who` (`anyone` · `people`), `writes` (`refs`, `ext.<name>`). Core knows `refresh` (Act: refresh, below) |
 | `[permissions]` | Optional (ORCH-4320): what the add-on says it may touch, each a list of at most 20 short plain entries: `network` (internet addresses it talks to), `reads` (folders or files outside its own folder), `programs` (programs on the computer it runs), `secrets` (keys or logins it uses). Shown on the card of an add-on from a link; an entry that is new in an update is marked "New" on its update card. Its author's words: orch reads them, it cannot fence an add-on in |
+| `[[home_card]]` | Optional (ORCH-4320), at most 3: a card on Home. `title` (≤ 40), `args` (the command after `orch <name>` that prints an `orch.addon-view/1` answer, same pull limits as Views; it runs each time the card is read, so it only reads and changes nothing), `size` (`small` · `wide`, default small), `refresh` (seconds, 30-86400, default 300). Only the blocks `stat`, `list`, `chart` and `chips` are drawn; others are left out. The person can hide a card or move it (kept in that browser) |
+| `[[ticket_panel]]` | Optional (ORCH-4320), at most 2: a panel on the ticket page, under the add-on rows. `title` (≤ 40), `args` with the slot `"{ticket}"` exactly once (replaced by the ticket id), `when` (`"ext"`, the default: only tickets that hold `ext.<name>`; or a list of ticket kinds such as `bug`, `feature`, `draft`, `other`: only tickets of those kinds). Same blocks as a Home card (a list row's switch and buttons are left out in both places); the panel names its add-on in small text |
 | `min_orch` | Optional (ORCH-4320): the oldest orch the add-on works with (`"0.30"`, `"0.30.1"`); an older orch refuses to add it and says to update orch first |
 | `api-credits` | A file inside the add-on folder that lists the API credits it spends on: one `[[credit]]` table each with `name`, `label`, `provider`, `key` (where the key lives: `pass:<vault>/<item>` or `orch:<name>`, never the key), `unit` (`$`, `tokens`, `calls`), `spend` (`report` or `log:<file>`), optional `balance`. The same file a skill names with `metadata: api-credits`. A broken file hides only its credits (shown by `orch skill credits`), never the add-on |
 
@@ -139,6 +142,36 @@ Labelled "From <host/path>, not checked by orch" everywhere (CLI, Settings › A
 - **Dashboard:** the op `addon.link` (`do`: `read`, `add`, `look`, `update`, `back`) runs the same commands; only the
   owner's own sign-in at this computer may use it (never another person's sign-in, never a framed page). Its page, if
   any, runs sandboxed like every add-on orch does not ship.
+
+### Add-ons made in a workspace: the light kind (ORCH-4321)
+
+Labelled "Made here, not checked by orch" (CLI `orch addon list`, Settings › Add-ons "Made here").
+
+- **Where:** `.orch/own-addons/<name>/` inside the workspace (in its git, so the team has it): `orch-addon.toml`,
+  `main.py` (ONE file, standard library only), `skill/SKILL.md` and `skill/AGENTS-block.md`. No `pyproject.toml`, no
+  packages, nothing is installed. The folder name is the `name`; `run = "main"`.
+- **What it may have:** every key above except `event_formats`, `before_start`, `merge_queue`, `[page]`, `setup`,
+  `api-credits`, and `background`, `runs_agents`, `needs`, `leave` set to true (`orch addon check` refuses them).
+- **Make and try:** `orch addon new <name> [--from-skill <skill>] [--title <words>]` writes the template;
+  `orch addon try <name> <args...>` runs the folder's `main.py` once (cleaned environment, 30 s, turns nothing on) and
+  checks what a Home card, ticket panel or page command prints against the blocks. The skill `orch-addon-maker`
+  (installed with `orch init`) says how a helper makes one.
+- **The yes:** `orch addon add <name>` (or its folder) shows the card: made in this workspace, who last changed it
+  (git: author, commit, date, subject; or "not saved in git yet"), what it adds, `[permissions]`, the helper text.
+  Only a person gives it: refused under a helper's tool, inside an orch run, and from the process of an add-on orch
+  does not ship. Off a terminal it needs `--yes --expect <hash>` (the card's content hash); the dashboard's
+  `addon.link` op does `own_read` (the card) and `own_on` (exactly that hash).
+- **What runs:** the folder is copied into the guarded home (`addonsnap`, the same snapshot rule as folder add-ons)
+  and that copy runs: `<orch's python> -I <snapshot>/main.py <args>`, with the cleaned environment of an outside
+  add-on. Installed list entry: `{"name", "source": "<snapshot>", "version", "hash", "folder":
+  ".orch/own-addons/<name>", "own": {"workspace", "by", "commit"}}`; `.orch/addons.json` lists
+  `"source": {"own": ".orch/own-addons/<name>"}`. One name per computer: the same name from another workspace, a link
+  or orch is refused.
+- **A change needs a new yes:** while the folder's content hash differs from the yes, the add-on is off on this
+  computer (`orch <name>` says so). The new card lists the changed, new and removed files, a unified diff (first
+  120 lines), new permissions marked `NEW`, whether the helper text changed, and who changed it.
+- **Off and gone:** `orch addon remove <name>` turns it off here; `orch addon uninstall <name>` drops the entry (the
+  folder stays in the workspace).
 
 `orch update` updates orch **and every installed add-on together** (one `uv tool install --reinstall` with all of them),
 then refreshes skills and AGENTS blocks of the active add-ons in this workspace. Add-ons never update on their own.

@@ -106,6 +106,10 @@ module.exports = {
     await dlg.locator('[data-key="report-happened"]').fill('Click-through check');
     await dlg.getByRole('button', { name: 'Create report' }).click();
     await dlg.getByText('Report ready').waitFor({ timeout: 60000 });
+    // ORCH-4020: the workspace's health check stands apart from the report and says it is not about it
+    const health = dlg.locator('[data-key="report-checks"]');
+    await health.waitFor({ timeout: 15000 });
+    must(/Not about your report/.test(await health.innerText()), 'the health check does not say it is apart from the report');
     await dlg.getByRole('button', { name: /Close|Done/ }).first().click().catch(() => page.keyboard.press('Escape'));
     await reload();
     // the reports folder is watched (#1402): the open page is told and draws the new count by itself, no reload

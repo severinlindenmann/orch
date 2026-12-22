@@ -112,6 +112,15 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
             "Browser links are no longer used. Sign in with your relay account on this relay's /app page.",
         ));
     }
+    // ORCH-4504: a phone always belongs to a person; a code made before that (no person) is not used any more
+    let has_person: bool = c.query_row(
+        "SELECT person_id IS NOT NULL FROM phones WHERE id=?1",
+        [&pid],
+        |r| r.get(0),
+    )?;
+    if !has_person {
+        return Err(gone(OLD_PHONE_CODE));
+    }
     let token = rand_token("orn_", 32);
     let tx = c.transaction()?;
     tx.execute(
@@ -1096,7 +1105,7 @@ async fn send(
                 let own = first.is_some_and(|m| {
                     let body = store::open_payload(&app.key, &m).0;
                     body["general"] != true
-                        && ["move", "load", "join"]
+                        && ["move", "load", "join", "inbox"]
                             .iter()
                             .all(|k| body.get(*k).is_none())
                 });
@@ -1158,6 +1167,8 @@ async fn send(
             "move",
             "load",
             "join",
+            "drop",
+            "inbox",
         ] {
             if !v[k].is_null() {
                 b.insert(k.into(), v[k].clone());
@@ -1582,7 +1593,8 @@ async fn delete_workspace(
 /// list, exactly as if the phone dropped it or the admin unticked it. Used when the owner cuts a lost phone or
 /// removes its person in the workspace: from then on every phone read (questions, messages, updates, files,
 /// speech) is filtered by the list at read time, so the phone sees nothing more of this workspace, old messages
-/// included. It only ever takes access away; only the admin can tick the workspace again. A phone that is
+/// included. It only ever takes access away; the drop stays whatever the person's rights say (ORCH-4504) until the
+/// phone is removed and paired again. A phone that is
 /// unknown or does not have this workspace on its list answers the same `404`, so no phone id is confirmed.
 pub async fn workspace_drops_phone(
     State(app): State<AppState>,
@@ -1622,6 +1634,11 @@ fn drop_from_list(
         params![pid, wsid],
     )?;
     store::forget_group_mutes_of(c, pid, wsid);
+    // ORCH-4504: the list follows the person's rights; the drop stays until the phone is removed
+    c.execute(
+        "INSERT OR IGNORE INTO phone_drops(phone, ws) VALUES(?1, ?2)",
+        params![pid, wsid],
+    )?;
     // The workspace can no longer reach this phone: it refreshes its phone list.
     store::bump_and_hint(c, key, &[wsid.to_string()])?;
     Ok(())
@@ -1630,7 +1647,12 @@ fn drop_from_list(
 /// Redeem calls allowed per phone and minute.
 const REDEEM_PER_MINUTE: u32 = 10;
 
-/// `POST /v1/phone/invitations/redeem`: an invitation link adds its workspaces to this (paired) phone's list.
+/// ORCH-4504: a phone code made before phones belonged to a person.
+const OLD_PHONE_CODE: &str =
+    "This phone code is from before an update. Ask your relay admin for a new one.";
+
+/// `POST /v1/phone/invitations/redeem`: a phone code scanned by a phone that is already paired. A phone reaches
+/// what its person may (ORCH-4504), so a code for its own person only is spent; it adds nothing.
 async fn redeem(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Json<Value>> {
     let v = parse_body(&body)?;
     let c = app.db.lock().unwrap();
@@ -1670,36 +1692,28 @@ async fn redeem(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<J
     }
     // The invitation is the unpaired phone entry the admin made. A paired phone is not an invitation.
     // Only an invitation of the same kind: a browser's invitation never adds workspaces to a phone, nor back.
-    let inv_ws: Option<String> = c
+    let inv_row: Option<(Option<String>, Option<String>)> = c
         .query_row(
-            "SELECT i.workspaces FROM phones i, phones me WHERE i.id=?1 AND i.token_hash IS NULL \
+            "SELECT i.person_id, me.person_id FROM phones i, phones me WHERE i.id=?1 AND i.token_hash IS NULL \
              AND me.id=?2 AND i.kind=me.kind",
             [&inv, &pid],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let Some(inv_ws) = inv_ws.filter(|_| inv != pid) else {
+    let Some((inv_person, my_person)) = inv_row.filter(|_| inv != pid) else {
         return Err(gone("This invitation was already used or has expired."));
     };
-    let wanted: Vec<String> = store::parse_ws_list(&inv_ws)
-        .into_iter()
-        .filter(|w| store::ws_exists(&c, w))
-        .collect();
-    let added: Vec<String> = wanted.iter().filter(|w| !ws.contains(w)).cloned().collect();
-    let mut list = ws.clone();
-    list.extend(added.iter().cloned());
-    let tx = c.unchecked_transaction()?;
-    for w in &added {
-        store::forget_group_mutes_of(&c, &pid, w);
-        c.execute(
-            "DELETE FROM phone_mutes WHERE phone=?1 AND ws=?2",
-            params![pid, w],
-        )?;
+    // ORCH-4504: a phone reaches what its person may. A code for the person this phone belongs to adds nothing;
+    // another person's code is refused.
+    let Some(inv_person) = inv_person else {
+        return Err(gone(OLD_PHONE_CODE));
+    };
+    if my_person.as_deref() != Some(inv_person.as_str()) {
+        return Err(forbidden(
+            "This phone code is for someone else. Ask your relay admin for a code for you.",
+        ));
     }
-    c.execute(
-        "UPDATE phones SET workspaces=?2 WHERE id=?1",
-        params![pid, serde_json::to_string(&list).unwrap_or("[]".into())],
-    )?;
+    let tx = c.unchecked_transaction()?;
     c.execute(
         "DELETE FROM phones WHERE id=?1 AND token_hash IS NULL",
         [&inv],
@@ -1708,11 +1722,18 @@ async fn redeem(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<J
         "UPDATE pair_codes SET used=1 WHERE hash=?1",
         [token_hash(code)],
     )?;
-    if !added.is_empty() {
-        store::bump_and_hint(&c, &app.key, &added)?;
+    crate::webapp::sync(&c, &app.key)?;
+    let list = store::phone_workspaces(&c, &pid);
+    // workspaces new on the list start without old mutes
+    for w in list.iter().filter(|w| !ws.contains(w)) {
+        store::forget_group_mutes_of(&c, &pid, w);
+        c.execute(
+            "DELETE FROM phone_mutes WHERE phone=?1 AND ws=?2",
+            params![pid, w],
+        )?;
     }
     tx.commit()?;
-    let out: Vec<Value> = wanted
+    let out: Vec<Value> = list
         .iter()
         .filter_map(|w| store::ws_name(&c, w).map(|n| json!({"id": w, "name": n})))
         .collect();
@@ -1817,6 +1838,13 @@ pub async fn push_message(app: &AppState, q: &Value) {
     let text: String = match key {
         Some(k) => format!("{k} · {text}"),
         None => text,
+    };
+    // ORCH-4413: "World Trip 2027 · DM1-12 · title": a question of a Space ticket starts with the Space's name
+    let text: String = match crate::rules::space_name(&q["body"]) {
+        Some(s) if q["type"] == "question" => {
+            format!("{} · {text}", crate::rules::push_space_name(s))
+        }
+        _ => text,
     };
     // ORCH-3692: a link in a text to the person's own phone is whole (A1, with its view token or file key);
     // Apple and the lock screen get only the word "link"

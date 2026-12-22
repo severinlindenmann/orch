@@ -133,7 +133,7 @@ def proof(proj, run, tid, step, name, data: bytes, role: str):
 def test_load_sends_the_files_meant_for_the_phone_and_lists_the_rest(proj, run, new_ticket, conn):
     tid = new_ticket("Quarterly numbers")
     artifact(proj, tid, "chart.png", CHART)
-    artifact(proj, tid, "shot.png", png_with_text())  # sent as a copy without the text chunk
+    artifact(proj, tid, "shot.png", png_with_text())  # sent as it is, with its text chunk
     artifact(proj, tid, "page.html", b"<html><body>Report</body></html>")
     artifact(proj, tid, "offer.pdf", b"%PDF-1.7\n1 0 obj\n")  # named, but a PDF stays on the computer
     artifact(proj, tid, "customers.csv", b"name,phone\nAnna Muster,079 000 00 00\n")  # not named: stays
@@ -157,26 +157,42 @@ def test_load_sends_the_files_meant_for_the_phone_and_lists_the_rest(proj, run, 
     sent = list(conn.blobs.values())
     assert not [b for b in sent if b"Anna Muster" in b or b"internal notes" in b], "never uploaded"
     shot = next(a for a in tv["attachments"] if a["name"] == "shot.png")
-    assert b"tEXt" not in conn.blobs[shot["blob_id"]], "the phone gets the PNG without its extra chunks"
+    assert conn.blobs[shot["blob_id"]] == png_with_text(), "the phone gets the PNG with its metadata"
     # never a chat line, never an ack, no ticket made
     assert not [m for m in conn.sent if m.get("reply_to") == M_LOAD]
     assert len(tickets.list_all(proj)) == 1
     assert "load" not in json.dumps(tickets.load(proj, tid).get("history", []))
 
 
-def test_a_photo_goes_without_its_location(proj, run, new_ticket, conn):
+def test_a_photo_goes_with_its_location(proj, run, new_ticket, conn):
+    """Owner 11 Dec (ORCH-3998): metadata is kept; the phone gets the photo byte for byte, with its place."""
     data = jpeg_with_exif()
-    plain = phone_view._plain_jpeg(data)
-    assert b"GPSLatitude" not in plain and phone_view._jpeg_walk(plain) is not None
-    assert phone_view._plain_jpeg(b"\xff\xd8not a picture") == b"\xff\xd8not a picture"
+    assert phone_view._jpeg_walk(data) is not None
     tid = new_ticket("Site visit")
-    artifact(proj, tid, "site.jpg", data)
-    run("ticket", "summary", tid, "Photo in site.jpg")
+    proof(proj, run, tid, 1, "site.jpg", data, "result")  # a photo goes as proof (the evidence photo rule)
     conn.inbox.append(load_msg(tid))
     assert run("relay", "inbox")[0] == 0
     tv = [v for v in views_for(conn, tid) if not v.get("light")][-1]
     (photo,) = [a for a in tv["attachments"] if a.get("name") == "site.jpg"]
-    assert conn.blobs[photo["blob_id"]] == plain
+    assert conn.blobs[photo["blob_id"]] == data and b"GPSLatitude 47.0502" in data
+
+
+def test_a_jpeg_artifact_the_normal_copy_refuses_stays_away_on_load(proj, run, new_ticket, conn):
+    """ORCH-3689: load on open scanned named artifacts with the evidence photo rule, so a JPEG the normal
+    snapshot refuses ("it can't be checked for passwords") went out on load. Now both refuse it."""
+    data = jpeg_with_exif()
+    tid = new_ticket("Site visit")
+    artifact(proj, tid, "site.jpg", data)
+    run("ticket", "summary", tid, "Photo in site.jpg")
+    state = phone_view.load_state(proj)
+    normal = phone_view.attachments(proj, tickets.load(proj, tid), state)
+    assert not [a for a in normal if a.get("name") == "site.jpg"], "the normal copy refuses it"
+    conn.inbox.append(load_msg(tid))
+    assert run("relay", "inbox")[0] == 0
+    tv = [v for v in views_for(conn, tid) if not v.get("light")][-1]
+    assert not [a for a in tv["attachments"] if a.get("name") == "site.jpg"]
+    assert [(a["name"], a["why"]) for a in tv["away"]] == [("site.jpg", "unreadable")]
+    assert data not in conn.blobs.values(), "never uploaded"
 
 
 def test_proof_and_artifacts_share_one_budget(proj, run, new_ticket, conn, monkeypatch):
@@ -236,6 +252,38 @@ def test_the_same_ticket_asked_twice_is_answered_once(proj, new_ticket, conn):
     phone_view.queue_load(proj, tid, PHONE, "m_1")
     phone_view.queue_load(proj, tid, PHONE, "m_2")
     assert phone_view.sync_loads(proj) == [tid]
+
+
+def test_two_loads_within_30_s_build_the_page_once(proj, new_ticket, conn, monkeypatch):
+    """ORCH-3689: every load read and scanned up to 50 files / 20 MB again; the once-a-minute limit was only
+    on the phone. The same ticket to the same phone within LOAD_COOLDOWN is answered without a rebuild."""
+    other = "ph_zother0002"
+    _second_phone(proj, conn, other)
+    tid = new_ticket("Twice")
+    phone_view.sync_open(proj)
+    builds = []
+    real = phone_view.view_for
+    monkeypatch.setattr(phone_view, "view_for", lambda *a, **k: builds.append(a[1]) or real(*a, **k))
+    t0 = time.time()
+    phone_view.queue_load(proj, tid, PHONE, "m_1")
+    assert phone_view.sync_loads(proj, now=t0) == [tid]
+    # the cooldown runs from when the page went (now + the build time, which is seconds on a slow Windows
+    # runner): the later pulls count from that stamp, not from t0
+    t0 = phone_view.load_state(proj)["load_sent"][f"{tid} {PHONE}"][0]
+    phone_view.queue_load(proj, tid, PHONE, "m_2")
+    assert phone_view.sync_loads(proj, now=t0 + 10) == []
+    assert builds == [tid], "built once"
+    assert phone_view.load_state(proj)["loads"] == [], "the second ask is answered, never kept"
+    phone_view.queue_load(proj, tid, other, "m_3")  # another phone is not held back
+    assert phone_view.sync_loads(proj, now=t0 + 12) == [tid]
+    phone_view.queue_load(proj, tid, PHONE, "m_4")  # after the cooldown it is built again
+    assert phone_view.sync_loads(proj, now=t0 + phone_view.LOAD_COOLDOWN + 1) == [tid]
+    assert builds == [tid, tid, tid]
+    tickets.log(proj, tid, "A new line", "agent:t")  # the ticket changed: the page is no longer the newest
+    phone_view.queue_load(proj, tid, PHONE, "m_5")
+    assert phone_view.sync_loads(proj, now=t0 + phone_view.LOAD_COOLDOWN + 5) == [tid]
+    assert len(builds) == 4
+    assert set(phone_view.load_state(proj)["load_sent"]) == {f"{tid} {PHONE}", f"{tid} {other}"}
 
 
 def test_away_rows_go_before_the_page_when_it_is_too_big(proj, new_ticket, monkeypatch):

@@ -178,6 +178,78 @@ def test_ids_and_text_are_checked(act_server, act_orch):
     assert acts(act_orch) == []
 
 
+def test_chat_work_ops_argv():
+    """ORCH-4588: mentions, a chat on a ticket and its model become plain argv; nothing else gets through."""
+    m = "m_abcdefghijkl"
+    flags = actions.OPS["chat.say"](
+        {
+            "text": "hi",
+            "new": True,
+            "mentions": [{"kind": "ticket", "id": "t_abcdef"}, {"kind": "person", "id": "pr_abcdefghij"}],
+            "on": {"kind": "ticket", "id": "t_abcdef", "anyway": True},
+            "model": "best",
+        }
+    )[1]
+    assert flags == [
+        "--new",
+        "--mention=ticket:t_abcdef",
+        "--mention=person:pr_abcdefghij",
+        "--on=ticket:t_abcdef",
+        "--anyway",
+        "--model=best",
+    ]
+    assert actions.OPS["chat.on"]({"chat": m, "kind": "ticket", "id": "t_abcdef"}) == (
+        ["chat", "on", m],
+        [],
+        ["t_abcdef"],
+    )
+    assert actions.OPS["chat.on"]({"chat": m, "kind": "space", "id": "s_abc123", "anyway": True}) == (
+        ["chat", "on", m],
+        ["--anyway"],
+        ["space:s_abc123"],
+    )
+    assert actions.OPS["chat.on"]({"chat": m, "leave": True}) == (["chat", "on", m], ["--leave"], [])
+    assert actions.OPS["chat.model"]({"chat": m, "model": "opus"}) == (["chat", "model", m], [], ["opus"])
+    for op, args in (
+        ("chat.say", {"text": "x", "mentions": [{"kind": "file", "id": "t_abcdef"}]}),
+        ("chat.say", {"text": "x", "mentions": [{"kind": "ticket", "id": "--help"}]}),
+        ("chat.say", {"text": "x", "mentions": [{"kind": "ticket", "id": "t_abcdef"}] * 9}),
+        ("chat.say", {"text": "x", "model": "gpt"}),
+        ("chat.say", {"text": "x", "ticket": "t_abcdef", "mentions": [{"kind": "ticket", "id": "t_abcdef"}]}),
+        ("chat.on", {"chat": m, "kind": "workspace", "id": "ws_abcdefghij"}),
+        ("chat.model", {"chat": m, "model": "--help"}),
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.OPS[op](args)
+
+
+def test_chat_list_ops_argv():
+    """ORCH-4585: the list of chats and its card build plain argv (no flag from a value)."""
+    m = "m_abcdefghijkl"
+    assert actions.OPS["chat.say"]({"text": "hi", "chat": m, "id": "m_" + "a" * 16}) == (
+        ["chat", "say"],
+        ["--chat=" + m, "--id=m_" + "a" * 16],
+        ["hi"],
+    )
+    assert actions.OPS["chat.say"]({"text": "hi", "new": True, "chat": m})[1] == ["--new"]
+    assert actions.OPS["chat.pin"]({"chat": m, "on": False}) == (["chat", "pin", m], ["--off"], [])
+    assert actions.OPS["chat.delete"]({"chat": m, "undo": True}) == (["chat", "delete", m], ["--undo"], [])
+    assert actions.OPS["chat.make"]({"chat": m, "kind": "epic", "steps": ["-x"]}) == (
+        ["chat", "make", m],
+        ["--kind", "epic", "--step=-x"],
+        [],
+    )
+    for op, args in (
+        ("chat.pin", {"chat": "--help"}),
+        ("chat.rate", {"id": m, "value": "great"}),
+        ("chat.make", {"chat": m, "kind": "folder"}),
+        ("chat.say", {"text": "x", "id": "m_short"}),
+        ("chat.say", {"text": "x", "ticket": "t_abcdef", "chat": m}),
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.OPS[op](args)
+
+
 def test_argv_snapshot_per_op(act_server, act_orch):
     me = "human:" + re.sub(r"[^A-Za-z0-9_.@ -]", "_", getpass.getuser())[:64]
     common = ["--by", me, "--json"]
@@ -1578,7 +1650,9 @@ def test_paste_long_text_keeps_the_note_short():
     )
     assert flags == ["--title-auto", "--texts-stdin"]  # ORCH-185: the Note stays empty; the text is note.md
     assert "note" not in json.loads(actions.new_ticket_input("ticket.paste", {"text": text}))
-    assert [n for n, _ in actions.attachments("ticket.paste", {"text": text})] == ["note.md"]
+    # ORCH-4312: the long text goes on stdin (the core checks it for secrets and keeps it as note.md)
+    assert json.loads(actions.new_ticket_input("ticket.paste", {"text": text}))["long_text"] == text
+    assert actions.attachments("ticket.paste", {"text": text}) == []
     # a short paste is unchanged: no file, the text is the note
     short = "Short title\nand some more"
     _, flags, _ = actions.OPS["ticket.paste"]({"text": short})
@@ -1624,7 +1698,7 @@ def test_attachments_shape_and_limits():
     many = actions.attachments(
         "ticket.new", {"title": "T", "long_text": "t", "files": [{"name": "a.md", "text": "x"}] * 12}
     )
-    assert len(many) == 13  # no file-count limit, only the per-file size limit
+    assert len(many) == 12  # no file-count limit, only the per-file size limit; the long text goes on stdin
     assert actions.attachments("log", {"files": [1]}) == []  # only a new ticket takes files
     with pytest.raises(actions.BadRequest):
         actions.build_argv("ticket.paste", {"text": "x", "files": []})
@@ -2979,6 +3053,35 @@ def test_addon_link_runs_one_cli_call_per_click_and_checks_its_args(ws, act_orch
     assert len(seen) == n
 
 
+def test_addon_made_here_reads_its_card_and_turns_on_exactly_that(ws, act_orch, monkeypatch):
+    """Made here (ORCH-4321): Look at it reads the card, Turn on sends the card's content hash; nothing else."""
+    seen = []
+
+    class Done:
+        returncode, stdout, stderr = 0, '{"name": "printer", "hash": "' + "c" * 64 + '"}', ""
+
+    monkeypatch.setattr(actions, "_run", lambda argv, **kw: seen.append(argv) or Done())
+    digest = "c" * 64
+    code, _, _ = actions.addon_link(ws, str(act_orch), {"do": "own_read", "name": "printer"}, True)
+    assert code == 200 and seen[-1][-5:] == ["addon", "add", "printer", "--preview", "--json"]
+    code, _, _ = actions.addon_link(
+        ws, str(act_orch), {"do": "own_on", "name": "printer", "expect": digest}, True
+    )
+    assert code == 200 and seen[-1][-7:] == ["addon", "add", "printer", "--yes", "--expect", digest, "--json"]
+    n = len(seen)
+    for args in (
+        {"do": "own_on", "name": "printer"},
+        {"do": "own_on", "name": "printer", "expect": "short"},
+        {"do": "own_read", "name": "../x"},
+        {"do": "own_read"},
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.addon_link(ws, str(act_orch), args, True)
+    with pytest.raises(actions.NeedsPerson):
+        actions.addon_link(ws, str(act_orch), {"do": "own_read", "name": "printer"}, False)
+    assert len(seen) == n
+
+
 def test_only_the_owner_adds_an_add_on_from_a_link(ws, act_orch, monkeypatch):
     """Outside code runs as the owner: another person's sign-in never adds, updates or takes one back."""
     monkeypatch.setattr(actions, "_run", lambda *a, **k: pytest.fail("ran orch for another person"))
@@ -2989,3 +3092,19 @@ def test_only_the_owner_adds_an_add_on_from_a_link(ws, act_orch, monkeypatch):
                 actions.run_op(ws, str(act_orch), "addon.link", args, session=True)
     finally:
         actions.REQUEST_PERSON.reset(tok)
+
+
+# ORCH-4500: the New ticket page's Space: a space id, "auto" (the one it clearly fits), or nothing
+@pytest.mark.parametrize(
+    ("value", "want"),
+    [("auto", "--space=auto"), ("s_abc123", "--space=s_abc123"), ("", None), (None, None)],
+)
+def test_ticket_new_space(value, want):
+    _, flags, _ = actions._ticket_new({"title": "Fix the form", "space": value})
+    assert [f for f in flags if f.startswith("--space")] == ([want] if want else [])
+
+
+@pytest.mark.parametrize("value", ["Website", "s_", "auto ", 3, ["s_abc123"]])
+def test_ticket_new_space_refuses_others(value):
+    with pytest.raises(actions.BadRequest):
+        actions._ticket_new({"title": "Fix the form", "space": value})

@@ -602,8 +602,9 @@ fn portal_shows_webhook_and_person_senders() {
 
 #[test]
 fn portal_show_code_needs_a_workspace() {
+    // ORCH-4504: a phone code needs a person (who holds the rights), no workspace list of its own
     let page = include_str!("../web/portal.html");
-    assert!(page.contains("const ws=reach.value();if(!ws.length)throw new Error("));
+    assert!(page.contains("if(!person)throw new Error('Pick the person this phone belongs to.')"));
 }
 
 #[test]
@@ -620,13 +621,13 @@ fn portal_groups_and_who_can_do_what_agree() {
     assert!(!page.contains("['May message each other']"));
     assert!(
         page.contains("['Messages inside the group']")
-            && page.contains("'Only '+plural(n,'connection','connections')")
+            && page.contains("'Only '+plural(n,'link','links')")
     );
     assert!(
         page.contains("href:'#rules?group='+enc(g.id)")
             && page.contains("extras:[{param:'group',node:groupSel}")
     );
-    assert!(page.contains("' does not let all its members message each other. Only these connections with Messages and files on may.'"));
+    assert!(page.contains("' does not let all its members message each other. Only these links with Messages and files on may.'"));
 }
 
 #[test]
@@ -635,7 +636,7 @@ fn portal_overview_is_counts_and_to_dos() {
     // The 100 x 100 table of O-32 is gone; every connection is a line under Who can do what.
     let page = include_str!("../web/portal.html");
     assert!(page.contains("class:'stat-row four'") && page.contains("id:'needs'"));
-    assert!(page.contains("api('/messages/busiest')") && page.contains("'Busiest connections'"));
+    assert!(page.contains("api('/messages/busiest')") && page.contains("'Busiest links'"));
     for gone in [
         "function matrixView(",
         "function networkView(",
@@ -967,13 +968,7 @@ async fn admin_messages_search_day_progress_and_id() {
 async fn admin_phone_list_has_last_seen() {
     let t = start().await;
     let w = t.add_ws("W").await;
-    let (_, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "Spare", "workspaces": [w.id]})),
-        )
-        .await;
+    let (_, v) = t.phone_code(&[&w.id], json!({"name": "Spare"})).await;
     let spare = v["phone_id"].as_str().unwrap().to_string();
     let (paired, _) = t.pair_phone(&[&w]).await;
     let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;

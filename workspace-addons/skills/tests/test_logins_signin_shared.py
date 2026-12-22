@@ -50,8 +50,9 @@ def test_logins_are_profiles_with_a_switch_per_workspace(ws, profiles):
         "this workspace only" in gh["scope"]
         and db["description"] == "Uses db-ca, db-url. Helpers never see the secret."
     )
-    loose = _item(data, "logins", "loose")
-    assert not loose["can_off"] and "No key profile uses this key" in loose["locked"]
+    loose = _item(data, "logins", "loose")  # MGMT-137: a key no profile uses turns on with one click
+    assert loose["can_off"] and not loose["on"] and loose["switch"] == "key" and "locked" not in loose
+    assert loose["on_means"] == "On: helpers may use it with any command"
     assert [i["name"] for i in data["logins"]].count("gh-token") == 0  # a key in a profile is not listed twice
 
 
@@ -69,6 +70,56 @@ def test_a_helper_cannot_switch_a_login(ws, profiles, monkeypatch, capsys):
     monkeypatch.setenv("ORCH_RUN", "r_1")
     assert cli.main(["--dir", str(ws), "on", "login:workspace:github", "--json"]) == 2
     assert profiles == []
+
+
+def test_one_click_on_a_shared_key_makes_its_profile_and_the_skill_that_needs_it_is_fine(
+    ws, profiles, monkeypatch, capsys
+):
+    """MGMT-137: the admin shares the skill acme-sql (requires-logins acme-db) and the key acme-db; the key row
+    names the skill, the skill needs a look until one click on the key row lets helpers use it."""
+    from conftest import _skill
+    from orch import cli_secret, inventory, keystore
+
+    sk = _skill(
+        ws / ".agents/skills/acme-sql",
+        "acme-sql",
+        "Query the acme database for reports.",
+        {"requires-logins": "acme-db"},
+    )
+    (sk / ".orch-shared").write_text("{}")
+    keys = inventory.keys(ws) + [{"name": "acme-db", "type": "token", "source": "admin"}]
+    monkeypatch.setattr(inventory, "keys", lambda root: keys)
+    made = []
+
+    def let(root, key, who, skills=()):
+        made.append((key, who, list(skills)))
+        keystore.read_profiles(root)["acme-db"] = {
+            "env": {"ACME_DB": key},
+            "agents_may_env": True,
+        }  # the fixture's dict
+        return {"profile": "acme-db", "variable": "ACME_DB", "mode": "env"}
+
+    monkeypatch.setattr(cli_secret, "let_helpers_use_key", let)
+    data = model.build(ws)
+    row, skill = _item(data, "logins", "acme-db"), _item(data, "skills", "acme-sql")
+    assert row["id"] == "login:admin:key-acme-db" and row["can_off"] and row["needed_by"] == ["acme-sql"]
+    assert "Needed by acme-sql" in row["description"]
+    assert "Helpers cannot use the login acme-db yet" in skill["problems"]
+    assert cli.main(["--dir", str(ws), "on", "login:admin:key-acme-db", "--by", "human:Anna", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["changed"] and out["item"]["id"] == "login:workspace:acme-db" and out["item"]["on"]
+    assert made == [("acme-db", "human:Anna", ["acme-sql"])]
+    data = model.build(ws)
+    assert not _item(data, "skills", "acme-sql")["problems"]
+    assert [i["name"] for i in data["logins"]].count("acme-db") == 1  # the profile row, no key row any more
+
+
+def test_a_helper_cannot_make_a_key_usable(ws, profiles, monkeypatch):
+    from orch import cli_secret
+
+    monkeypatch.setattr(cli_secret, "let_helpers_use_key", lambda *a, **k: pytest.fail("a helper made a profile"))
+    monkeypatch.setenv("ORCH_RUN", "r_1")
+    assert cli.main(["--dir", str(ws), "on", "login:workspace:key-loose", "--json"]) == 2
 
 
 # ---- sign-in ------------------------------------------------------------------------------------------------
@@ -153,7 +204,8 @@ def test_check_sign_in_without_claude_is_refused(ws, tmp_path, monkeypatch, caps
 def test_check_sign_in_keeps_account_services_and_a_failed_check_keeps_them(ws, tmp_path, monkeypatch, capsys):
     """ORCH-1819: names Claude lists that no file has become read-only account rows, from the cache only."""
     _conns(monkeypatch, "playwright", "ctx")
-    assert not [i for i in model.build(ws)["services"] if i["where"] == "account"]
+    # ORCH-4407: the account connectors switch is always there; no account service before a check
+    assert not [i for i in model.build(ws)["services"] if i["where"] == "account" and i["switch"] != "setting"]
     _fake_claude(tmp_path, monkeypatch, LIST + "plugin:ctx:ctx: https://mcp.ctx.example (HTTP) - ✔ Connected\n")
     assert (
         cli.main(["--dir", str(ws), "act", "check", "--by", "human:Anna", "--json", "--", "service:workspace:linear"])

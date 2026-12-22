@@ -24,6 +24,7 @@ import re
 import time
 import unicodedata
 import urllib.parse
+import zlib
 from datetime import datetime
 from pathlib import Path
 
@@ -597,57 +598,106 @@ def _is_image(data: bytes, name: str) -> bool:
 
 
 PNG_MAX_CHUNKS = 10000  # a bounded walk: more chunks than this = can not be checked
-# the critical chunks and a few harmless ancillary ones; any other (tEXt, zTXt, iTXt, eXIf, iCCP, unknown)
-# could carry text the scan can not read
+# the critical chunks and the ancillary ones a picture's metadata uses (owner 11 Dec, ORCH-3998: metadata is
+# kept, never dropped). Text, Exif, XMP and colour profiles are read by the scan (compressed ones unpacked,
+# _png_meta); any other chunk (unknown, an animation's frames) could carry what the scan can not read
 PNG_CHUNKS = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"pHYs"}
+PNG_META_CHUNKS = {
+    b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"iCCP", b"tIME", b"bKGD", b"sBIT", b"hIST", b"sPLT", b"cICP",
+    b"mDCv", b"cLLi", b"iDOT", b"oFFs", b"pCAL", b"sCAL",
+}  # fmt: skip
+PNG_META_MAX = 4 * 1024 * 1024  # all unpacked metadata of one PNG together; more = can not be checked
+
+
+def _png_inflate(body: bytes, budget: list[int]) -> bytes | None:
+    """A zlib stream of a PNG text chunk or colour profile, unpacked within the budget; None when broken,
+    not one whole stream, or over the budget."""
+    d = zlib.decompressobj()
+    try:
+        out = d.decompress(body, budget[0] + 1)
+    except zlib.error:
+        return None
+    if len(out) > budget[0] or not d.eof or d.unused_data.strip(b"\x00"):
+        return None
+    budget[0] -= len(out)
+    return out
+
+
+def _png_meta_body(kind: bytes, body: bytes, budget: list[int]) -> bytes | None:
+    """The readable form of one metadata chunk: compressed text and profiles unpacked, others as they are."""
+    if kind == b"zTXt" or kind == b"iCCP":
+        k = body.find(b"\x00")
+        if k < 0 or k + 2 > len(body) or body[k + 1] != 0:
+            return None
+        text = _png_inflate(body[k + 2 :], budget)
+        return None if text is None else body[:k] + b"\x00" + text
+    if kind == b"iTXt":
+        k = body.find(b"\x00")
+        if k < 0 or k + 3 > len(body):
+            return None
+        flag, method = body[k + 1], body[k + 2]
+        lang = body.find(b"\x00", k + 3)
+        key = body.find(b"\x00", lang + 1) if lang >= 0 else -1
+        if key < 0 or flag not in (0, 1) or (flag and method != 0):
+            return None
+        if not flag:
+            return body
+        text = _png_inflate(body[key + 1 :], budget)
+        return None if text is None else body[: key + 1] + text
+    return body
+
+
+def _png_meta(data: bytes) -> list[bytes] | None:
+    """The metadata of a PNG the scan can read whole, else None. Its chunks are walked (bounded): the critical
+    ones and the metadata ones (PNG_META_CHUNKS) pass, nothing may follow IEND. Returns the readable form of
+    every metadata chunk (compressed text, XMP and colour profiles unpacked, at most PNG_META_MAX together),
+    so the scan reads them next to the raw bytes. Every other image type, and anything odd, is None."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    pos, meta, budget = 8, [], [PNG_META_MAX]
+    for _ in range(PNG_MAX_CHUNKS):
+        if pos + 8 > len(data):
+            return None  # no IEND
+        length = int.from_bytes(data[pos : pos + 4], "big")
+        kind = data[pos + 4 : pos + 8]
+        end = pos + 12 + length  # length, type, data, crc
+        if end > len(data):
+            return None
+        if kind in PNG_META_CHUNKS:
+            body = _png_meta_body(kind, data[pos + 8 : end - 4], budget)
+            if body is None:
+                return None
+            meta.append(body)
+        elif kind not in PNG_CHUNKS:  # unknown or animation chunks: unreadable
+            return None
+        if kind == b"IEND":
+            return meta if end == len(data) else None
+        pos = end
+    return None
 
 
 def _image_clean(data: bytes) -> bool:
     """True when an image has nowhere to hide text the scan can not read. Only a PNG can be: its chunks are
-    walked (bounded), only those in PNG_CHUNKS pass, and nothing may follow IEND. Every other image type,
-    and anything odd, is False (fail closed)."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        pos = 8
-        for _ in range(PNG_MAX_CHUNKS):
-            if pos + 8 > len(data):
-                return False  # no IEND
-            length = int.from_bytes(data[pos : pos + 4], "big")
-            kind = data[pos + 4 : pos + 8]
-            end = pos + 12 + length  # length, type, data, crc
-            if end > len(data) or kind not in PNG_CHUNKS:  # text, exif, profiles, unknown: unreadable
-                return False
-            if kind == b"IEND":
-                return end == len(data)
-            pos = end
-        return False
-    # JPEG, GIF and WebP: no structural walk yet, so they can not be checked (fail closed)
-    return False
+    walked and its metadata read (_png_meta). Every other image type, and anything odd, is False (fail
+    closed)."""
+    return _png_meta(data) is not None
 
 
-def _plain_png(data: bytes) -> bytes:
-    """The copy of a PNG that goes to the phone: only the chunks in PNG_CHUNKS, nothing after IEND. The
-    dropped chunks are ancillary (text, EXIF, colour profile, ...): a viewer may ignore them, so the picture
-    looks the same, and what they could hide never leaves the computer. Anything else (not a PNG, a broken or
-    over-long chunk walk, an unknown critical chunk) comes back unchanged, so the scan still refuses it."""
-    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return data
-    pos, keep = 8, [data[:8]]
-    for _ in range(PNG_MAX_CHUNKS):
-        if pos + 8 > len(data):
-            return data
-        length = int.from_bytes(data[pos : pos + 4], "big")
-        kind = data[pos + 4 : pos + 8]
-        end = pos + 12 + length
-        if end > len(data) or not kind.isalpha():
-            return data
-        if kind in PNG_CHUNKS:
-            keep.append(data[pos:end])
-        elif not kind[0] & 0x20 or kind == b"acTL":
-            return data  # an unknown critical chunk, or an animation: dropping it would change the picture
-        if kind == b"IEND":
-            return b"".join(keep)
-        pos = end
-    return data
+def _meta_readings(meta: list[bytes]) -> list[bytes]:
+    """Every metadata body as it is and as UTF-16 text (both byte orders and alignments), as UTF-8 bytes."""
+    out = []
+    for body in meta:
+        out.append(body)
+        if b"\x00" in body:
+            out += [body[k:].decode(c, "ignore").encode() for c in ("utf-16-le", "utf-16-be") for k in (0, 1)]
+    return out
+
+
+def _image_has_secret(data: bytes) -> bool:
+    """The raw bytes of a picture, and its metadata as the scan reads it (a PNG's text, XMP, Exif and colour
+    profile unpacked, a plain JPEG's segments also as UTF-16), through the one file scan (_has_secret)."""
+    meta = _png_meta(data) or _jpeg_walk(data) or []
+    return _has_secret(data) or any(_has_secret(t) for t in _meta_readings(meta))
 
 
 def _clean_full(t: str) -> str:
@@ -723,8 +773,13 @@ def _scan_texts(data: bytes, name: str) -> tuple[str, list[str]]:
                 return "unknown", []
             return ("secret" if _has_secret(text.encode()) else "ok"), [text]
     if _is_image(data, name):
-        if not _image_clean(data):  # compressed text chunks or data after the end: can not be checked
+        meta = _png_meta(data)
+        if meta is None:  # unknown chunks or data after the end: can not be checked
             return "unknown", []
+        extra = _meta_readings(meta)  # its metadata is read, never dropped (ORCH-3998)
+        found = _has_secret(data) or any(_has_secret(t) for t in extra)
+        texts = [data.decode(errors="ignore")] + [t.decode(errors="ignore") for t in extra]
+        return ("secret" if found else "ok"), texts
     else:
         try:
             data.decode("utf-8")
@@ -815,9 +870,9 @@ _SPACED_VALUES = (
 #   bytes of an image are scanned; JPEG, GIF and WebP get no structural walk (_image_clean): they are
 #   "unknown" and not sent, never checked as clean, except a structurally plain JPEG proof photo or card
 #   picture (_photo_verdict: its bytes and metadata are scanned, the compressed picture data is not);
-# - a card PNG goes without its extra chunks (_plain_png): only what PNG_CHUNKS lets through is scanned; its
-#   colour profile goes too, so a wide-colour picture may look a little duller on the phone (an animated PNG
-#   is not sent); a JPEG with the start bytes of an archive anywhere in it is never a photo (_photo_verdict);
+# - a PNG goes with its metadata (ORCH-3998): text, XMP, Exif and colour profile chunks are read (compressed
+#   ones unpacked, at most PNG_META_MAX); a PNG with an unknown chunk is not sent (an animated PNG neither);
+#   a JPEG with the start bytes of an archive anywhere in it is never a photo (_photo_verdict);
 # - a PNG's proven Huffman-coded pixel bytes (pngpixels) skip the label rules (key=value, spaced and flag
 #   values; they match there by chance, #1022): a Huffman table chosen on purpose so the coded bytes spell a
 #   label and value gets through (an encoding, like base64); token patterns and stored values still apply;
@@ -1009,6 +1064,8 @@ def _local_proof(ticket: dict) -> list[tuple[str, str | None]]:
 
 LOAD_MAX = 5  # loads answered per pull (ORCH-3541); the rest wait for the next pull
 LOAD_AGE = 120  # seconds: an older load is dropped (the phone stopped waiting long ago)
+LOAD_COOLDOWN = 30  # seconds: the same ticket to the same phone again is not rebuilt (ORCH-3689); the
+# once-a-minute limit on the phone is not a limit here (a phone can be changed or replaced)
 _OFFICE_EXT = {
     ".pdf",
     ".zip",
@@ -1033,16 +1090,13 @@ def _away_why(data: bytes, name: str, verdict: str) -> str:
     return "unreadable"
 
 
-def _full_copy(root: Path, data: bytes, name: str) -> tuple[bytes | None, str]:
-    """(bytes to send, verdict) for a file of a full view (Load on open): a PNG goes without its extra chunks
-    (_plain_png), a JPEG without its Exif/XMP segments (_plain_jpeg: no location), and that copy is scanned
-    (a JPEG photo goes when it is plain, _photo_verdict); anything else as it is. No ticket log line: the
-    view lists a refused file in `away` instead."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        data = _plain_png(data)
-    elif data.startswith(b"\xff\xd8"):
-        data = _plain_jpeg(data)
-    verdict = _scan_verdict(root, data, name, photo_ok=True)
+def _full_copy(root: Path, data: bytes, name: str, photo_ok: bool = False) -> tuple[bytes | None, str]:
+    """(bytes to send, verdict) for a file of a full view (Load on open): every file goes as it is, with its
+    metadata (Exif, XMP, location, PNG text chunks: owner 11 Dec, ORCH-3998), after the scan read it. The
+    photo rule is the normal copy's (ORCH-3689): a plain JPEG photo (_photo_verdict) goes only as proof
+    (photo_ok), a named artifact the scan can't read stays away as in the normal snapshot. No ticket log
+    line: the view lists a refused file in `away` instead."""
+    verdict = _scan_verdict(root, data, name, photo_ok=photo_ok)
     return (data if verdict == "ok" else None), verdict
 
 
@@ -1200,7 +1254,8 @@ def update_state(root: Path, fn) -> dict:
         return st
 
 
-_JPEG_META_OK = {0xE0, 0xE1, 0xE2}  # APP0 (JFIF), APP1 (Exif/XMP), APP2 (ICC); COM and APP3+ are refused
+# APP0-APP15 (JFIF, Exif/XMP, ICC, IPTC, maker data) and COM: metadata, read as raw bytes and UTF-16
+_JPEG_META_OK = {*range(0xE0, 0xF0), 0xFE}
 _JPEG_PLAIN = {0xDB, 0xC4, 0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xDD, 0xDA}
 JPEG_META_MAX = 128 * 1024  # all metadata segments together
 JPEG_PLAIN_MAX = 8 * 1024  # all table/frame segments together (real files use ~1 KB): no payload room
@@ -1209,7 +1264,7 @@ JPEG_PLAIN_MAX = 8 * 1024  # all table/frame segments together (real files use ~
 def _jpeg_walk(data: bytes) -> list[bytes] | None:
     """The metadata segments of a JPEG that is structurally plain, else None: only known segments, then the
     entropy data up to one EOI that ends the file (NUL padding allowed). Nothing may follow (no archive behind
-    the picture), no COM / APP3+ segment, bounded metadata."""
+    the picture), bounded metadata."""
     if not data.startswith(b"\xff\xd8"):
         return None
     pos, meta, size, plain = 2, [], 0, 0
@@ -1241,24 +1296,6 @@ def _jpeg_walk(data: bytes) -> list[bytes] | None:
                 return None
             return meta if not data[pos + 2 :].strip(b"\x00") else None
     return None
-
-
-def _plain_jpeg(data: bytes) -> bytes:
-    """A copy of a structurally plain JPEG (_jpeg_walk) without its APP1 segments (Exif, XMP: location,
-    device, time), for Load on open (ORCH-3541). Any other file comes back as it is (the scan refuses it)."""
-    if _jpeg_walk(data) is None:
-        return data
-    out, pos = bytearray(data[:2]), 2
-    while pos + 4 <= len(data):
-        m = data[pos + 1]
-        n = int.from_bytes(data[pos + 2 : pos + 4], "big")
-        if m != 0xE1:
-            out += data[pos : pos + 2 + n]
-        pos += 2 + n
-        if m == 0xDA:  # the rest is the picture itself, up to EOI (_jpeg_walk checked it)
-            out += data[pos:]
-            break
-    return bytes(out)
 
 
 def _photo_verdict(data: bytes) -> str:
@@ -1822,7 +1859,7 @@ def attachments(
 ) -> list[dict]:
     """Proof files, named artifacts (uploaded), proof links and ticket links, newest first, at most 50.
     full (Load on open, ORCH-3541): the same files (proof marked for the phone, artifacts named in the
-    ticket's text), a PNG/JPEG without its metadata, under one budget (50 files, 20 MB); every other file of
+    ticket's text), every file with its metadata, under one budget (50 files, 20 MB); every other file of
     the ticket is added to `away` (name, size, why) instead of left out silently. A file not meant for the
     phone (other proof, unnamed artifacts) is never read or uploaded there: why `local` (review ORCH-3625)."""
     tid = ticket["id"]
@@ -1839,7 +1876,7 @@ def attachments(
                 if sum(1 for a in out if "blob_id" in a) >= ATTACHMENTS:
                     away.append(_away_row(f[0], len(f[1]), at, "count"))
                     continue
-                data, verdict = _full_copy(root, f[1], f[0])
+                data, verdict = _full_copy(root, f[1], f[0], photo_ok=True)
                 if data is None:
                     away.append(_away_row(f[0], len(f[1]), at, _away_why(f[1], f[0], verdict)))
                     continue
@@ -1941,7 +1978,7 @@ def attachments(
         if data is None:
             continue
         if full:
-            sent, verdict = _full_copy(root, data, name)
+            sent, verdict = _full_copy(root, data, name)  # no photo rule: as _scan below (ORCH-3689)
             if sent is None:
                 away.append(_away_row(name, len(data), mtimes.get(name), _away_why(data, name, verdict)))
                 continue
@@ -2273,6 +2310,7 @@ def build(root: Path, ticket: dict, atts: list[dict], h=None, extra: dict | None
         view["prepare"] = prep  # full snapshots only, as due
     if found := _found_view(ticket, h):
         view["found"] = found  # full snapshots only, as due
+    view["keeps_keys"] = True  # ORCH-3550: a key kept on the own phone (ext.keep_key) never lands in a file
     try:
         results = phone_results.prepare(root, result_candidates(root, ticket), h)
     except Exception:  # whatever is wrong with a result: the snapshot goes without results
@@ -2384,10 +2422,21 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
     fresh = [x for x in queued if now - float(x.get("at") or 0) <= LOAD_AGE]
     take, sent, taken = fresh[:LOAD_MAX], [], set()
     phones = {p.get("id") for p in relay._read_dir(root).get("phones", [])}
+    recent = state.get("load_sent") if isinstance(state.get("load_sent"), dict) else {}
+    just_sent: dict[str, list] = {}
+    started = time.monotonic()
     for x in take:
         tid, ph = str(x.get("ticket")), str(x.get("phone"))
         if ph not in phones or not _loadable(root, state, tid, ph):
             taken.add(x.get("message"))  # refused: answered with nothing, never kept
+            continue
+        key = f"{tid} {ph}"
+        rev = _ticket_rev(root, tid)
+        if _sent_lately(recent.get(key), now) and rev is not None and recent[key][1] == rev:
+            # ORCH-3689: that phone got this page moments ago and the ticket has not changed since (every
+            # other snapshot of it goes out on a change, so it is still the newest one on the relay): no
+            # second read and scan of up to 50 files / 20 MB
+            taken.add(x.get("message"))
             continue
         view = view_for(root, tid, full=True)
         if not view:
@@ -2401,6 +2450,7 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
             continue
         taken.add(x.get("message"))
         sent.append(tid)
+        just_sent[key] = [now + (time.monotonic() - started), rev]  # from when it went
 
     def drop(st):  # only what was answered or refused here, and the old ones; a newer ask stays
         st["loads"] = [
@@ -2410,9 +2460,36 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
             and x.get("message") not in taken
             and now - float(x.get("at") or 0) <= LOAD_AGE
         ]
+        old = st.get("load_sent") if isinstance(st.get("load_sent"), dict) else {}
+        kept = {k: v for k, v in old.items() if _sent_lately(v, now)}
+        kept.update(just_sent)
+        if kept:
+            st["load_sent"] = kept
+        else:
+            st.pop("load_sent", None)
 
     update_state(root, drop)
     return sent
+
+
+def _sent_lately(rec, now: float) -> bool:
+    """A load_sent record ([when, ticket updated_at]) younger than LOAD_COOLDOWN (a clock set back: not)."""
+    return (
+        isinstance(rec, list)
+        and len(rec) == 2
+        and isinstance(rec[0], (int, float))
+        and 0 <= now - rec[0] < LOAD_COOLDOWN
+    )
+
+
+def _ticket_rev(root: Path, tid: str) -> str | None:
+    """A hash of the whole ticket (updated_at counts whole seconds: a change in the same second would hide),
+    or None when it can't be read (then never skipped)."""
+    try:
+        t = tickets.load(root, tid)
+        return hashlib.sha256(json.dumps(t, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    except Exception:
+        return None
 
 
 def _send_load(root: Path, ph: str, tid: str, view: dict) -> None:
@@ -2954,7 +3031,7 @@ _CARD_NAME = re.compile(
 def _card_verdicts(root: Path, tid: str, card: dict, shown: dict):
     """(src, name, mime, data, verdict) for every reviewed file of a card, in order, with no side effect: the
     one decision what goes to the phones (_card_files sends by it, card_phone_problems warns by it). data is
-    the copy that would be sent (a PNG without its extra chunks, _plain_png); verdict is ok, held_back (gone,
+    the file as it is sent, with its metadata (ORCH-3998); verdict is ok, held_back (gone,
     changed since it was reviewed, not a sendable type or name, a secret in its name), too_large (over the
     20 files / MAX_PHONE_CARD budget), secret or unknown (the secret check, _scan_verdict with photo_ok)."""
     from orch import review
@@ -2971,7 +3048,6 @@ def _card_verdicts(root: Path, tid: str, card: dict, shown: dict):
         if h is None or not _text_clean(name, h):  # a file name is shown to the person: no secret in it
             yield src, name, mime, data, "held_back"
             continue
-        data = _plain_png(data) if mime == "image/png" else data
         if count >= 20 or total + len(data) > review.MAX_PHONE_CARD:
             yield src, name, mime, data, "too_large"
             continue

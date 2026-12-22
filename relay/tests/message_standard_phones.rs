@@ -161,13 +161,7 @@ async fn pairing_takes_the_versions_and_a_new_sign_in_without_them_is_v1() {
         let t = &t;
         let a = &a;
         async move {
-            let (s, v) = t
-                .admin_json(
-                    "POST",
-                    "/admin/api/phones",
-                    Some(json!({"name": "Test iPhone", "workspaces": [a.id]})),
-                )
-                .await;
+            let (s, v) = t.phone_code(&[&a.id], json!({"name": "Test iPhone"})).await;
             assert_eq!(s, 201, "{v}");
             let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
             let mut body = json!({"code": code, "name": "Test iPhone"});
@@ -378,6 +372,8 @@ async fn a_phone_sees_only_its_own_workspaces_items() {
         .call(&b, "DELETE", &format!("/v1/phones/{}", pb.0), None)
         .await;
     assert_eq!(s, 204);
+    // ORCH-4504: a phone reaches what its person may, so a drop only sticks when the person loses the right
+    t.set_rights(&t.person_of(&pb.0), &[]).await;
     assert_eq!(items(&t, &pb, None).await["items"], json!([]));
     // a phone that was paired later sees no older broadcast
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;

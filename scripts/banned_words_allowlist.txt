@@ -21,6 +21,7 @@ workspace/tests/ci_times_windows.json  # measured seconds per existing test, key
 # Signed messages (owner request 20 Nov 2026, ORCH-1027; design choices taken 21 Nov, ORCH-1198): R4.1 lists signing
 # as an owner-only concept and he asked for this one. Only the files that are about it:
 contracts/msgsig.md
+contracts/mac.md                     # a person's Mac: sealing, key check, signed mac messages (ORCH-4450)
 contracts/vectors/msgsig-v1.json
 mobile/OrchMobileTests/Fixtures/msgsig-v1.json
 mobile/OrchMobile/MessageSignature.swift
@@ -31,6 +32,13 @@ relay/tests/msgsig_vectors.rs
 scripts/gen_msgsig_vectors.py
 workspace/src/orch/msgsig.py
 workspace/tests/test_msgsig_vectors.py
+relay/src/macsig.rs                  # message signatures version 2 (P-256, a person's Mac), the msgsig crypto (ORCH-4450)
+relay/src/mac.rs                     # a Mac's signed calls and signed results (ORCH-4450)
+relay/tests/mac.rs
+relay/tests/mac_vectors.rs
+scripts/gen_mac_vectors.py
+contracts/vectors/msgsig-v2-p256.json
+contracts/vectors/mac-check-v1.json
 # The phone's own key (ORCH-1204):
 mobile/OrchMobile/PhoneKey.swift
 mobile/OrchMobile/MessageSigner.swift
@@ -47,6 +55,10 @@ relay/tests/partners_vectors.rs
 scripts/gen_relay_partners_vectors.py
 relay/src/partners.rs                # invite, hello, accept, pause, remove, block between relays (ORCH-3384)
 relay/tests/partners_connect.rs
+relay/src/fed.rs                     # signed calls and sealed texts between partner relays (ORCH-3385)
+relay/src/fedwire.rs
+relay/tests/partners_deliver.rs
+contracts/validate_relay_fed.py
 # The phone on the one device feed (owner decision D4, 2 Dec 2026, message-standard.md §12.5; ORCH-2834): the phone
 # signs its answers, decisions and read marks with its own key for `POST /v1/feed/messages`.
 mobile/OrchMobile/MessageV2.swift
@@ -135,3 +147,5 @@ relay/web/sw.test.js                 # its tests build that envelope
 relay/tests/browser-page/install.mjs # its click-through: a workspace with its registered key sends a question
 relay/web/app/offline.js             # reads the workspace's existing key field (signing_key) for the worker
 mobile/OrchMobileTests/PerfWorkTests.swift  # names CryptoKit's Curve25519.Signing key type once, for its fixture keys (ORCH-4234)
+workspace/tests/test_phone_keep_key.py  # builds phone messages with test_msgtrust's message helper (ORCH-3550)
+relay/tests/mac_companion.rs  # the Mac part end to end: signs each call with the Mac sign key of the design note (ORCH-4451)

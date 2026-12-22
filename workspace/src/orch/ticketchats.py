@@ -59,9 +59,10 @@ def is_chat_line(e) -> bool:
 
 
 # The questions a ticket chat shows as cards: a plain question, and the owner cards of another workspace's
-# request (the router's "Work on it / No", ORCH-2575) and of a task it wants to give or start (Allow once /
-# Always / No): owner 30 Nov, ORCH-2538: they show in the dashboard chat like on the phone.
-CHAT_QUESTION_KINDS = (None, "plain", "relay:request", "relay:allow")
+# request (the router's "Work on it / No", ORCH-2575), of a task it wants to give or start (Allow once /
+# Always / No) and of a held webhook call (Release / Drop, ORCH-4404): owner 30 Nov, ORCH-2538: they show in
+# the dashboard chat like on the phone.
+CHAT_QUESTION_KINDS = (None, "plain", "relay:request", "relay:allow", "relay:webhook-hold")
 
 
 def _open_questions(t: dict) -> list[dict]:

@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, unquote, unquote_plus
 from . import (
     actids,
     actions,
+    chatfiles,
     copychanges,
     diagapi,
     framepass,
@@ -41,6 +42,7 @@ from .data import (
     load_addons,
     load_chat_day,
     load_chat_days,
+    load_chat_one,
     load_links,
     load_services,
     load_state,
@@ -539,6 +541,43 @@ def _services_stamp():
         return None
 
 
+# ORCH-4388: the web app description that lets a browser install the dashboard as its own app window
+APP_MANIFEST = "manifest.webmanifest"
+APP_TITLE_META = b'<meta name="apple-mobile-web-app-title" content="orch">'
+
+
+def app_name(root) -> str:
+    """The installed app's name (ORCH-4388, owner q1): this workspace's own name, or its folder's, so each
+    workspace's app in the Dock or on the home screen can be told apart. Empty when there is no name."""
+    folder = root.name if root is not None else ""
+    try:
+        from orch import config  # a stand-alone dashboard has no orch to ask: then the folder's name
+
+        name = config.workspace_name(root) or folder
+    except Exception:  # noqa: BLE001 - no orch or an unreadable config: the folder's name
+        name = folder
+    return "".join(c for c in str(name) if c.isprintable()).strip()[:40]
+
+
+def app_manifest(name: str) -> bytes:
+    """manifest.webmanifest with the workspace's name in it (served fresh: no ?v=, never kept)."""
+    m = json.loads(web_file(APP_MANIFEST))
+    if name:
+        m["name"], m["short_name"] = f"orch · {name}", name
+    return json.dumps(m, ensure_ascii=False).encode()
+
+
+def named_page(page: bytes, name: str) -> bytes:
+    """The dashboard page with the home-screen title set to the workspace's name."""
+    if not name:
+        return page
+    from html import escape
+
+    return page.replace(
+        APP_TITLE_META, b'<meta name="apple-mobile-web-app-title" content="%s">' % escape(name).encode()
+    )
+
+
 STATIC_EXT = (".css", ".js", ".svg", ".png", ".ico", ".woff", ".woff2")
 # /api/file with its version in the link (ORCH-524): fetched once, then served from the browser's cache
 FILE_KEPT = "private, max-age=31536000, immutable"
@@ -894,6 +933,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         # folder, its Windows rights, the session file read twice) cost 0.3-0.5 s per file on Windows: 5 s before
         # any content. They pass below anyway; the sign-in still guards the page itself and every data read.
         if not path.startswith(_PRIVATE_PREFIXES) and path.lower().endswith(STATIC_EXT):
+            return True
+        if (
+            path == "/" + APP_MANIFEST
+        ):  # ORCH-4388: a browser fetches it without the sign-in cookie; no data in it
             return True
         if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
             return True
@@ -1773,6 +1816,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if (
+            path == "/api/rules"
+        ):  # ORCH-4334: the Rules page (every recorded rule change, the areas and their "now" line)
+            from .data import load_rule_changes
+
+            d = load_rule_changes(
+                self.root, self.orch_bin, (parse_qs(query).get("before") or [""])[0] or None
+            )
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
         if path == "/api/inbox":  # ORCH-4001: the Inbox grouped by drop (view waiting, put, bin or all)
             from .data import load_inbox
 
@@ -1781,9 +1835,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if path == "/api/webhooks":  # ORCH-4577: the Webhooks page (coming in, going out, calls, held calls)
+            from .mobile import load_webhooks
+
+            d = load_webhooks(self.root, self.orch_bin, (parse_qs(query).get("fresh") or [""])[0] == "1")
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
         m = re.fullmatch(r"/api/inbox/file/(m_[a-z0-9]{16})/([^/]{1,200})", path)
         if m:  # one item's file: pictures inline, everything else only as a download (safe previews)
             return self._inbox_file(m.group(1), unquote(m.group(2)))
+        # ORCH-4520: the Tickets page's Queue tab (what runs, what starts next, chains)
+        if path == "/api/queue":
+            from .queueview import load_queue
+
+            d = load_queue(self.root)
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
         if path == "/api/spaces":  # ORCH-4224: the Spaces page (every space, its counts and ticket ids)
             from .data import load_spaces_page
 
@@ -1805,12 +1874,37 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/chat/days":  # History: the days that have texts, newest first
             d = load_chat_days(self.root, self.orch_bin)
             return self._send(200, json.dumps(d if d is not None else []).encode(), "application/json")
+        if (
+            path == "/api/chat/pick"
+        ):  # ORCH-4588: the @ list (and Work on a ticket), searched as the person types
+            from .data import load_chat_pick
+
+            qs = parse_qs(query or "")
+            d = load_chat_pick(
+                self.root, self.orch_bin, (qs.get("q") or [""])[0], (qs.get("for") or ["at"])[0]
+            )
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/chat/one/(m_[a-z0-9]{10,64})", path)
+        if m:  # ORCH-4585: one chat of the list, read only
+            d = load_chat_one(self.root, self.orch_bin, m.group(1))
+            if d is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
         m = re.fullmatch(r"/api/chat/day/(\d{4}-\d{2}-\d{2})", path)
         if m:  # one day, read only
             d = load_chat_day(self.root, self.orch_bin, m.group(1))
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if path == "/api/sessions/many":
+            # ORCH-4273: the Tickets list's Start buttons ask for their tickets' earlier sessions in one read: one
+            # read per row (about 26 on an open) queued behind the browser's six connections, and the list's reopen
+            # waited 0.4-1.5 s for them on GitHub's runners
+            ids = (parse_qs(query).get("ids") or [""])[0].split(",")
+            got = sessionlist.listings(self.root, self.orch_bin, ids)
+            return self._send(200, json.dumps({"lists": got}).encode(), "application/json")
         m = re.fullmatch(r"/api/sessions/(t_[a-z0-9]{6,16})", path)
         if m:  # the ticket's earlier sessions for a History tab (orch lists them); no conversation text here
             return self._send(
@@ -1818,6 +1912,52 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 json.dumps(sessionlist.listing(self.root, self.orch_bin, m.group(1))).encode(),
                 "application/json",
             )
+        m = re.fullmatch(r"/api/chat-file/(t_[a-z0-9]{6,16})", path)
+        if m:  # ORCH-4589: a workspace file the ticket's session touched, or the change of one of its steps
+            q = parse_qs(query, keep_blank_values=True)
+            one = lambda k: (q.get(k) or [""])[0]
+            hide = sessiontalk.scrubber(self.root)
+            if hide is None:
+                code, body, ctype, extra = chatfiles.NOT_FOUND
+            elif one("s"):
+                code, body, ctype, extra = chatfiles.change(self.root, m.group(1), one("s"), hide)
+            else:
+                code, body, ctype, extra = chatfiles.file(
+                    self.root, m.group(1), one("p"), hide, one("raw") == "1"
+                )
+            extra = {**extra, "Cache-Control": "no-store"}
+            if ctype.startswith("text/html"):
+                csp = chatfiles.PAGE_CSP
+            elif ctype == "application/pdf":
+                csp = chatfiles.PDF_CSP
+            elif ctype.startswith(("image/", "audio/", "video/")):
+                csp = chatfiles.MEDIA_CSP
+            else:
+                csp = "default-src 'none'; sandbox"
+            rng = re.fullmatch(r"bytes=(\d{0,15})-(\d{0,15})", self.headers.get("Range") or "")
+            if (
+                code == 200
+                and rng
+                and ctype.startswith(("audio/", "video/"))
+                and body
+                and (rng.group(1) or rng.group(2))
+            ):
+                size = len(body)  # Safari plays sound and video only with byte ranges (as /api/file)
+                if rng.group(1):
+                    a = int(rng.group(1))
+                    b = min(int(rng.group(2)), size - 1) if rng.group(2) else size - 1
+                else:
+                    a, b = max(0, size - int(rng.group(2))), size - 1
+                if a >= size or a > b:
+                    return self._send(416, b"", "text/plain", {"Content-Range": f"bytes */{size}"})
+                return self._send(
+                    206,
+                    body[a : b + 1],
+                    ctype,
+                    {**extra, "Content-Range": f"bytes {a}-{b}/{size}", "Accept-Ranges": "bytes"},
+                    csp=csp,
+                )
+            return self._send(code, body, ctype, extra, csp=csp)
         m = re.fullmatch(r"/api/talk/(t_[a-z0-9]{6,16})", path)
         if m:  # the newest turns of the helper's real conversation for the pane's Chat (ORCH-2204), read only
             turn = (parse_qs(query).get("turn") or [""])[0]
@@ -1974,6 +2114,48 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(
                 200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"}
             )
+        if (
+            path == "/api/addon-place"
+        ):  # ORCH-4320: a Home card or a ticket panel of an add-on that is on here
+            q = parse_qs(query)
+            name, place, i, tid = ((q.get(k) or [""])[0] for k in ("addon", "place", "i", "ticket"))
+            kind = {"home": "home_card", "ticket": "ticket_panel"}.get(place)
+            a = (
+                next((a for a in load_addons(self.root, self.orch_bin) if a["name"] == name), None)
+                if kind
+                else None
+            )
+            items = (a or {}).get(kind) or []
+            well_formed = (
+                kind
+                and re.fullmatch(r"[a-z][a-z0-9-]{1,31}", name)
+                and i.isascii()
+                and i.isdigit()
+                and len(i) <= 2
+                and (place != "ticket" or re.fullmatch(r"t_[a-z0-9]{1,32}", tid))
+            )
+            if not well_formed:
+                return self._send(404, b"not found", "text/plain")
+            if int(i) >= len(
+                items
+            ):  # turned off or changed since the page last read the add-ons: said plainly
+                gone = {
+                    "state": "error",
+                    "view": None,
+                    "as_of": None,
+                    "message": "This add-on is not on here now.",
+                }
+                return self._send(
+                    200, json.dumps(gone).encode(), "application/json", {"Cache-Control": "no-store"}
+                )
+            argv = [tid if x == "{ticket}" else x for x in items[int(i)]["args"]]
+            key = f"{name}#{place}{int(i)}" + (f"@{tid}" if place == "ticket" else "")
+            return self._send(
+                200,
+                json.dumps(self.puller.pull_place(key, name, argv)).encode(),
+                "application/json",
+                {"Cache-Control": "no-store"},
+            )
         if path.startswith("/api/addon/"):  # only names that are active here and have a tab
             name = path[len("/api/addon/") :]
             if not any(a["name"] == name and a["dashboard"] for a in load_addons(self.root, self.orch_bin)):
@@ -1999,7 +2181,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|inbox|spaces|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|queue|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2022,14 +2204,27 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "logo.svg",
             "favicon.svg",
             "apple-touch-icon.png",
+            "icon-192.png",
+            "icon-512.png",
+            "icon-maskable-512.png",
         ):
             if name == "index.html":  # the page itself is never kept: it is where the sign-in starts
                 if (
                     self._signin_only()
                 ):  # ORCH-3438: nothing of the dashboard before the sign-in, not even a frame
                     return self._send(200, versioned_page(web_file("signin.html")), TYPES[".html"])
-                return self._send(200, versioned_page(web_file(name)), TYPES[".html"])
+                return self._send(
+                    200, named_page(versioned_page(web_file(name)), app_name(self.root)), TYPES[".html"]
+                )
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
+        if (
+            name == APP_MANIFEST
+        ):  # ORCH-4388: install as an app (Dock, Start menu, home screen) in its own window
+            # The workspace's name only for a signed-in browser (the link sends the cookie: use-credentials); the
+            # sign-in page names no workspace, so a browser that is not signed in gets the plain orch one. Never kept:
+            # what it says depends on the sign-in.
+            name = "" if self._signin_only() else app_name(self.root)
+            return self._send(200, app_manifest(name), "application/manifest+json")
         # Browsers still ask for favicon.ico on some pages; a 404 there is a page error in the console.
         if name == "favicon.ico":
             return self._send_static(web_file("favicon.svg"), TYPES[".svg"])
@@ -2398,7 +2593,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/browse/open":
             code, text = browseview.open_own(self.root, body["address"])
         else:
-            code, text = browseview.sites_change(self.root, body)
+            code, text = browseview.sites_change(self.root, body, self.orch_bin)
         self._send(
             code,
             text.encode(),
@@ -2504,6 +2699,43 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         else:
             code, text = termbridge.resize(body["ticket"], body["cols"], body["rows"], body.get("page"), may)
         self._send(code, text.encode(), "application/json" if code == 200 else "text/plain; charset=utf-8")
+
+    def _chat_key(self):
+        """POST /api/chat/key (ORCH-4590): Show or Copy on a connection or key card in Chat. The owner's own
+        session only (the sign-in link's or the owner's own sign-in, never an add-on page's pass or another
+        person's token login); the answer is never stored or cached and nothing logs the value."""
+        why = self._fence()
+        if why:
+            return self._send(403, why.encode(), "text/plain; charset=utf-8")
+        if not self._owner_session():
+            return self._send(
+                403,
+                b"Only the workspace owner sees a kept password, signed in here.",
+                "text/plain; charset=utf-8",
+            )
+        try:
+            n = int(self.headers.get("Content-Length") or "")
+            if not 0 < n <= 1024:
+                raise ValueError
+            args = json.loads(self.rfile.read(n))
+        except (ValueError, OSError):
+            return self._send(400, b"That request could not be read.", "text/plain; charset=utf-8")
+        try:
+            code, text, out = actions.chat_key(self.root, self.orch_bin, args, session=True)
+        except actions.BadRequest as e:
+            return self._send(400, str(e).encode(), "text/plain; charset=utf-8")
+        except actions.NeedsPerson as e:
+            return self._send(403, str(e).encode(), "text/plain; charset=utf-8")
+        except actions.Unavailable as e:
+            return self._send(503, str(e).encode(), "text/plain; charset=utf-8")
+        if code != 200:
+            return self._send(code, text.encode(), "text/plain; charset=utf-8")
+        return self._send(
+            200,
+            json.dumps(out).encode(),
+            "application/json",
+            {"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
 
     def _voice_words(self):
         """POST /api/voice/words (ORCH-696): the sound of the message box's microphone in, its words out, through
@@ -2744,6 +2976,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._term_post(path)
         if path == "/api/voice/words":
             return self._voice_words()
+        if path == "/api/chat/key":
+            return self._chat_key()
         if path in ("/api/diag", "/api/diag/report", "/api/diag/open", "/api/diag/share"):
             return self._diag_post(path)
         px = PROXY.fullmatch(path)
@@ -3000,6 +3234,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 "keep_key"
             ):  # Keep it as a key (ORCH-3022): the name offered, never a value
                 hdr = {"X-Orch-Keep-Key": str(extra["keep_key"])}
+                if isinstance(extra.get("keep_part"), int):  # ORCH-4312: which part of an epic holds it
+                    hdr["X-Orch-Keep-Part"] = str(extra["keep_part"])
             return self._send(code, text.encode(), "text/plain; charset=utf-8", hdr)
         tid = (body.get("args") or {}).get("ticket") if isinstance(body.get("args"), dict) else None
         if isinstance(extra, dict) and body.get("op") in ("ticket.new", "ticket.paste"):
@@ -3166,6 +3402,24 @@ def act_reply(body: dict, extra) -> dict:
         and re.fullmatch(r"j_[a-z0-9]{10}", extra["job"])
     ):  # ORCH-4307: Run here's window (the chat mounts its terminal under the command) and its job
         reply["term_result"] = {"terminal": extra["terminal"], "job": extra["job"]}
+    if body.get("op") == "chat.card" and isinstance(extra, dict):
+        # ORCH-4585: what the card that makes a ticket from a chat shows (filled in from the chat)
+        text = lambda v, n: v[:n] if isinstance(v, str) else ""
+        reply["chat_card"] = {
+            "chat": text(extra.get("chat"), 80),
+            "title": text(extra.get("title"), 200),
+            "about": text(extra.get("about"), 400),
+            "done_when": text(extra.get("done_when"), 300),
+            "files": [text(f, 255) for f in (extra.get("files") or [])[:10] if isinstance(f, str)],
+            "steps": [text(x, 200) for x in (extra.get("steps") or [])[:8] if isinstance(x, str)],
+            "from_helper": extra.get("from_helper") is True,
+        }
+    if body.get("op") == "chat.make" and isinstance(extra, dict) and isinstance(extra.get("id"), str):
+        reply["chat_made"] = {
+            k: extra[k][:200]
+            for k in ("kind", "id", "key", "title", "space")
+            if isinstance(extra.get(k), str)
+        }
     if (
         body.get("op") in ("run.local", "card.once")
         and isinstance(extra, dict)
@@ -3249,8 +3503,7 @@ def _renew_answer(extra) -> dict | None:
 
 class _Server(BurstAccept, ThreadingHTTPServer):
     def server_close(self):
-        other = getattr(self, "remote_server", None)
-        if other is not None:
+        for other in getattr(self, "remote_servers", ()):
             other.server_close()
         if hasattr(self, "revisions"):
             self.revisions.close()
@@ -3337,11 +3590,12 @@ def make_server(
     root: Path,
     port: int = DEFAULT_PORT,
     orch_bin: str | None = None,
-    remote: tuple[str, int] | None = None,
+    remote: tuple[str, int] | list[tuple[str, int]] | None = None,
 ) -> ThreadingHTTPServer:
     """`remote`: (address, port) to listen on for other computers as well (the [dashboard] setting, see
-    remote.py). It shares this server's sign-in; a port that cannot be had leaves the dashboard local only
-    (`remote_error` says why) instead of not starting at all."""
+    remote.py), or a list of them (an older all-addresses setting: the private network and 127.0.0.1). Each
+    shares this server's sign-in; a port that cannot be had leaves the dashboard without that socket
+    (`remote_error` says why) instead of not starting at all. `remote_server` is the first one."""
     # No ORCH_BIN from the environment (H1): the real server passes SELF (`sys.executable -I -m orch`); only a
     # test harness passes a fake path. None = standalone, reads files only.
     puller = ViewPuller(root, orch_bin)
@@ -3370,18 +3624,20 @@ def make_server(
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
-    srv.remote_server, srv.remote_error = None, None
-    if remote is not None:
+    srv.remote_servers, srv.remote_error = [], None
+    for where in [remote] if isinstance(remote, tuple) else remote or []:
         try:
-            other = _RemoteServer(remote, handler)
+            other = _RemoteServer(where, handler)
         except OSError as e:
-            srv.remote_error = f"could not listen on {remote[0]} port {remote[1]} ({e.strerror or e})"
+            why = f"could not listen on {where[0]} port {where[1]} ({e.strerror or e})"
+            srv.remote_error = f"{srv.remote_error}; {why}" if srv.remote_error else why
         else:
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes
             other.revisions, other.state_cache = srv.revisions, srv.state_cache
             other.act_ids = srv.act_ids
-            srv.remote_server = other
+            srv.remote_servers.append(other)
+    srv.remote_server = srv.remote_servers[0] if srv.remote_servers else None
     if orch_bin == actions.SELF:  # the real server: the automatic update looks once a minute (off by default)
         from . import update
 

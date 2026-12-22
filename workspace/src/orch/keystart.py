@@ -21,8 +21,11 @@ says (agents/*.json `api_key`):
   "drop": [..]       sign-in names removed from the helper's environment, so the picked key is the only one.
 
 Every read is recorded in the run's record as a key use (no value) before the helper starts; a use that cannot
-be recorded stops the start. A start on a key always runs one step at a time (no live session: no environment
-file, no "use this key?" question, and both tools print their spend there).
+be recorded stops the start. A start on a plain key always runs one step at a time (no live session: no
+environment file, no "use this key?" question, and both tools print their spend there). A model gateway key
+with its own token may start live (ORCH-4376): the live wrapper does the same handoff once, right before it
+starts the tool, and counts the session's spend from its conversation file (livespend.py); a gateway that
+signs in as a service principal stays one step at a time (live_refusal).
 
 Spend comes from the helper's own output, one row per turn in `.orch/run/helper-spend.jsonl`
 ({"t", "id": "<run>:<turn>", "account", "ticket", "usd"}): a row with usd null is written before the turn and
@@ -81,14 +84,26 @@ def spec(name: str, root: Path | None = None) -> dict | None:
     return {"fd_env": fd_env, "env": env, "set": dict(sets), "drop": list(drop), "spend": s.get("spend")}
 
 
-def gateway_spec(name: str, root: Path | None = None) -> dict | None:
-    """The adapter's `gateway` block (gateway.py), checked; None when the tool cannot use a gateway."""
+def gateway_spec(name: str, root: Path | None = None, kind: str = "anthropic") -> dict | None:
+    """The adapter's `gateway` block for the kind's style (gateway.py), checked; None when the tool cannot use
+    such a gateway."""
     from orch import gateway
 
     try:
-        return gateway.spec(adapters.load(name, root))
+        return gateway.spec(adapters.load(name, root), gateway.STYLE.get(kind, "anthropic"))
     except Refused:
         return None
+
+
+def _gateway_kind(root: Path, key: str) -> str:
+    """The kind of a gateway key (gateway.py KINDS); anthropic when it cannot be read (the start says
+    why later)."""
+    from orch import gateway
+
+    try:
+        return gateway.read(root, key)["kind"]
+    except (Refused, OSError):
+        return "anthropic"
 
 
 def check(root: Path, name: str, credit: dict, picked: bool = False) -> dict:
@@ -116,8 +131,8 @@ def check(root: Path, name: str, credit: dict, picked: bool = False) -> dict:
     with contextlib.suppress(Refused):
         label = adapters.load(name, root)["label"]
     if rows[key].get("type") == "json":  # a gateway key: address, token and model names (gateway.py)
-        if gateway_spec(name, root) is None:
-            raise Refused(f"{label} cannot run through a model gateway here.")
+        if gateway_spec(name, root, _gateway_kind(root, key)) is None:
+            raise Refused(f"{label} cannot run through this kind of model gateway here.")
         return {"account": account, "key": key, "why": why, "via": "gateway"}
     s = spec(name, root)
     if s is None or (s["fd_env"] and os.name == "nt"):
@@ -125,6 +140,29 @@ def check(root: Path, name: str, credit: dict, picked: bool = False) -> dict:
     if rows[key].get("type") != "token":
         raise Refused(f"The key {key} is not stored as a token, so it is not an API key.")
     return {"account": account, "key": key, "why": why}
+
+
+KEY_ONE_STEP = "A start on an API key works one step at a time; it does not open a live session."
+SP_ONE_STEP = (
+    "A gateway that signs in as a service principal works one step at a time: its sign-in lasts one hour, "
+    "longer than a live session can count on."
+)
+
+
+def live_refusal(root: Path, credit: dict) -> str | None:
+    """Why a start on this credit cannot open a live session, in plain words; None when it can (ORCH-4376):
+    a model gateway key with its own token. A plain API key, and a gateway that signs in as a service
+    principal (a one-hour token, fetched fresh for each step), work one step at a time. A key that cannot
+    be read here is not judged: the wrapper says why it cannot be used."""
+    if credit.get("via") != "gateway":
+        return KEY_ONE_STEP
+    from orch import gateway
+
+    try:
+        cfg = gateway.read(root, credit["key"])
+    except (Refused, OSError, KeyError):
+        return None
+    return None if cfg.get("token") else SP_ONE_STEP
 
 
 INSIDE_HELPER = (
@@ -254,11 +292,12 @@ def _gateway_handoff(
     the gateway's own setup for this tool does it); the wrapper's own environment never holds them."""
     from orch import gateway
 
-    s = gateway_spec(name, root)
+    cfg = gateway.read(root, credit["key"])
+    s = gateway_spec(name, root, cfg["kind"])
     if s is None:
-        raise Refused("This helper cannot run through a model gateway here.")
+        raise Refused("This helper cannot run through this kind of model gateway here.")
     _record_use(root, run, tid, credit["key"], program, "env")
-    cfg = gateway.signed_in(gateway.read(root, credit["key"]))  # a service principal: a fresh token per turn
+    cfg = gateway.signed_in(cfg)  # a service principal: a fresh token per turn
     h = Handoff(gateway.helper_env(s, cfg, env))
     h.secret = cfg["token"]
     return h
@@ -321,7 +360,12 @@ def turn_spend(name: str, out: str, root: Path | None = None, credit: dict | Non
     if credit and credit.get("via") == "gateway":
         from orch import gateway
 
-        return gateway.turn_spend(out)
+        got = gateway.turn_spend(out)
+        if got["usd"] is not None or got["tokens"] is not None or root is None:
+            return got
+        if gateway.STYLE.get(_gateway_kind(root, credit.get("key") or "")) != "openai":
+            return got
+        # an OpenAI-style tool has no result lines: what its own output says, as on its API key
     s = spec(name, root) or {}
     how = s.get("spend")
     if how == "result-cost":  # the turn's last result line says what this process cost

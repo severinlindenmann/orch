@@ -250,6 +250,7 @@ impl App {
         // ORCH-3383: the relay's own keys, made once; lost keys are reported, never silently replaced
         crate::relaycard::ensure(&mut conn, &key, &cfg.public_url).map_err(|e| e.to_string())?;
         crate::partners::init(&conn).map_err(|e| e.to_string())?;
+        crate::fed::init(&conn).map_err(|e| e.to_string())?;
         if let Ok(Some(crate::relaycard::KeyState::Lost)) = crate::relaycard::load(&conn, &key) {
             tracing::warn!("this relay's keys are lost: no relay card is served; run `orch-relay admin keys new --confirm-lost`");
         }
@@ -259,9 +260,11 @@ impl App {
         // full list (feed and fan-out read it); bring every one in line with its live reach once at start.
         // One transaction: all lists and their refresh hints, or none (the next start tries again). A failure is
         // logged and the relay still starts; the lists then stay as they were until the next switch change.
-        let synced = conn
-            .transaction()
-            .and_then(|tx| crate::webapp::sync(&tx, &key).and_then(|_| tx.commit()));
+        let synced = conn.transaction().and_then(|tx| {
+            crate::webapp::drop_phones_without_person(&tx, &key)?;
+            crate::webapp::sync(&tx, &key)?;
+            tx.commit()
+        });
         if let Err(e) = synced {
             tracing::warn!(
                 "could not bring the web devices' workspace lists in line at start: {e}"

@@ -12,12 +12,22 @@ skill = "skills/orch-skills"
 agents_block = "skills/orch-skills/AGENTS-block.md"
 gitignore = [".orch/addons/skills/", ".orch/skills-off.json", ".orch/skills-removed.json"]
 background = true
+needs = true                              # one quiet note: shared skills new or changed since the last OK (ORCH-4114)
 
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]
 group = "helper"
 can = "See what your helpers get, and turn any of it off"
 until = "No list of what helpers get"
+
+[rule_area]
+id = "skills"
+label = "Skills and logins"
+who = "Only a person"
+page = "#addon/skills"
+page_label = "Change on Skills page"
+now = ["rules", "now"]
+past = ["rules", "past"]
 
 [dashboard]
 label = "Skills"
@@ -51,6 +61,10 @@ who = "people"
 
 [acts.delete]
 summary = "Move one skill of this workspace or your computer to the Bin"
+who = "people"
+
+[acts.seen]
+summary = "Mark the new and changed shared skills as seen, so the note goes away"
 who = "people"
 
 [acts.new]

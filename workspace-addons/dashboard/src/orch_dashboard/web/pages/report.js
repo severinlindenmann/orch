@@ -120,17 +120,48 @@ function reportDrawn(doc = document, win = window) {
 const REPORT_NAMES = {clock_skew:'Clock', dead_lock_holder:'Locks', diag_dropped:'Problem log', disk_low:'Disk space', hook_lines_missing:'Helper reminders',
   no_heartbeat:'Helper heartbeat', run_gone_ticket_working:'Running helper', ticket_op_refused:'Ticket changes', waiting_for_permission:'Permissions'};
 const reportName = id => REPORT_NAMES[id] || capitalise(String(id || '').replace(/_/g, ' '));
-function reportCheckRow(c) {
-  const problem = c.verdict === 'problem', ok = c.verdict === 'ok';
-  const chip = h('span', {className:'chip' + (problem ? ' warning' : '')}, ok ? h('span', {className:'dot-ok'}) : problem ? h('span', {className:'dot-warn'}) : null, ok ? ' OK' : problem ? ' Problem' : 'Couldn’t check');
-  return h('li', {className:'report-check'}, chip, h('span', {}, clean(c.fact || c.name)));
+// ORCH-4020 (owner picked draft C): the health check is about the whole workspace, not about the report, so it
+// stands apart and is sorted by what to do. Each problem says in one line what to do, with at most one button; a
+// problem the person cannot and need not fix (the relay refused a read mark) goes under Nothing to do.
+const REPORT_TICKET = /\bt_[a-z0-9]{4,16}\b/;
+const reportTicketOf = c => (array(c.evidence).map(e => String(e).match(REPORT_TICKET)).find(Boolean) || [])[0];
+const reportContacts = () => ({label:'Open ' + String(addons().find(a => a.name === 'relay')?.label || 'Contacts'), href:'#addon/relay'});
+const reportTicketLink = c => { const id = reportTicketOf(c); return id ? {label:'Open ticket', href:href(id)} : null; };
+const REPORT_TODO = {
+  idle_working_no_question:{todo:'Open the ticket and start the helper again, or set its status.', link:reportTicketLink},
+  run_gone_ticket_working:{todo:'Open the ticket and start the helper again, or set its status.', link:reportTicketLink},
+  no_heartbeat:{todo:'Open the ticket and look at what its helper does.', link:reportTicketLink},
+  waiting_for_permission:{todo:'A helper waits for your yes. Open its ticket.', link:reportTicketLink},
+  relay_unreachable:{fact:'Messages to other workspaces and phones are not going out', todo:'Look at the messages that wait to go out.', link:reportContacts},
+  relay_unhandled:{todo:'Look at the messages from other workspaces.', link:reportContacts},
+  disk_low:{todo:'Free some space on this computer.'},
+  relay_refused:{fact:'The relay turned down some messages', harmless:'Harmless: the relay works.'},
+};
+const reportFact = c => capitalise(clean(REPORT_TODO[c.name]?.fact || c.fact || reportName(c.name))).replace(/[.\s]+$/, '');
+function reportNeedsRow(c) {
+  const ask = 'Ask a helper to investigate: it reads this report.';
+  const how = REPORT_TODO[c.name] || {todo:ask};
+  const link = how.link ? how.link(c) : null;  // no ticket named in the evidence: no button, and no word about one
+  return h('div', {className:'banner attn', 'data-key':'report-needs'}, h('div', {className:'grow'}, h('strong', {}, reportFact(c) + '.'), h('p', {}, how.link && !link ? ask : how.todo)),
+    link ? h('a', {className:'btn outline sm', href:link.href, 'data-key':'report-needs-open'}, link.label) : null);
 }
-// Plain rows: every problem, then what could not be checked, then the good news in one line.
+const reportQuiet = (dot, text) => h('li', {className:'report-check muted'}, h('span', {className:dot + ' report-dot'}), h('span', {}, text));
+// Needs you first, then Nothing to do (harmless problems, what could not be checked, the good news in one line).
 function reportChecks(checks) {
   const by = v => checks.filter(c => c.verdict === v);
-  const okNames = by('ok').map(c => reportName(c.name));
-  return h('ul', {className:'report-checks stack-sm', 'data-key':'report-checks'}, [...by('problem'), ...by('cannot_check')].map(reportCheckRow),
-    okNames.length ? reportCheckRow({verdict:'ok', fact:okNames.join(', ').replace(/^./, c => c) + '.'}) : null);
+  const problems = by('problem'), harmless = problems.filter(c => REPORT_TODO[c.name]?.harmless), needs = problems.filter(c => !harmless.includes(c));
+  const notChecked = by('cannot_check').map(c => reportName(c.name)), okNames = by('ok').map(c => reportName(c.name));
+  if (!checks.length) return null;
+  const quiet = [...harmless.map(c => reportQuiet('dot-off', reportFact(c) + '. ' + REPORT_TODO[c.name].harmless)),
+    notChecked.length ? reportQuiet('dot-off', 'Couldn’t check: ' + notChecked.join(', ') + '.') : null,
+    okNames.length ? reportQuiet('dot-ok', 'OK: ' + okNames.join(', ') + '.') : null].filter(Boolean);
+  return h('section', {className:'report-health stack-sm', 'data-key':'report-checks', 'aria-label':'Health check of this workspace'},
+    h('div', {}, h('p', {}, h('strong', {}, 'Health check of this workspace')), h('p', {className:'meta'}, 'Not about your report. Checked just now.')),
+    ...(needs.length ? [h('p', {className:'eyebrow report-group'}, 'Needs you ', h('span', {className:'chip warning'}, String(needs.length))), ...needs.map(reportNeedsRow)]
+      : [h('p', {className:'report-group', 'data-key':'report-nothing'}, h('span', {className:notChecked.length ? 'dot-off' : 'dot-ok'}),
+        notChecked.length ? ' No problem found in what could be checked.' : ' Nothing needs you.')]),
+    quiet.length ? h('p', {className:'eyebrow report-group'}, 'Nothing to do') : null,
+    quiet.length ? h('ul', {className:'report-checks stack-sm'}, ...quiet) : null);
 }
 function reportOpen() {
   if (snapshot || reportUi.busy) return;
@@ -257,11 +288,12 @@ function reportReady(d, actions, body, result) {
     return;
   }
   // Say plainly that it is saved and under which name, first (ORCH-89: a quick look only saw "Collecting…").
-  const saved = h('p', {role:'status', 'data-key':'report-saved'}, h('span', {className:'dot-ok'}), ' Saved in this workspace as ', h('strong', {}, String(result.ref || '')), '.');  // not clean(): it drops the ticket id inside a ref
-  body.replaceChildren(...[saved, reportChecks(array(result.checks)), reportShared(result),
-    h('p', {className:'report-sub'}, h('strong', {}, 'Give it to a helper')), h('p', {className:'muted'}, 'Paste this into a helper chat:'),
+  const saved = h('p', {role:'status', 'data-key':'report-saved'}, h('span', {className:'dot-ok'}), ' Saved in this workspace as ', h('strong', {}, String(result.ref || '')), '. ', folder);  // not clean(): it drops the ticket id inside a ref
+  // Your report first (saved, sent or why not, the line for a helper); the workspace's health check apart under it.
+  body.replaceChildren(...[saved, reportShared(result),
+    h('p', {className:'report-sub'}, h('strong', {}, 'Give it to a helper'), ' ', h('span', {className:'muted'}, 'Paste this into a helper chat:')),
     h('div', {className:'row'}, h('input', {type:'text', className:'input grow', readOnly:true, value:line, 'aria-label':'Line for a helper', 'data-key':'report-line'}), copy),
-    h('p', {className:'meta'}, folder)].filter(Boolean));  // replaceChildren writes a null as the word
+    reportChecks(array(result.checks))].filter(Boolean));  // replaceChildren writes a null as the word
   actions.replaceChildren(button('Close', 'outline', () => window.orch.close(d)),
     button('Ask a helper to investigate', 'primary', async () => { await window.orch.close(d); chatPrefill(line); }));
   actions.querySelector('.btn.primary')?.focus();

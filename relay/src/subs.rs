@@ -162,7 +162,7 @@ pub struct Kinds {
 }
 
 impl Kinds {
-    fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         json!({"updates": self.updates, "questions": self.questions, "results": self.results, "files": self.files})
     }
     fn parse(s: &str) -> Kinds {
@@ -664,6 +664,9 @@ async fn events(
     };
     let page = read_events(&c, &app.key, &s, after, limit)?;
     let n = page.items.len();
+    for (seq, e) in &page.items {
+        crate::subs_seen::record(&c, &s.id, *seq, "pull", &event_label(e), true, "ok");
+    }
     log(
         &c,
         &s.id,
@@ -782,7 +785,19 @@ pub fn live_events(
                     }
                 };
                 cursor = page.last_seq;
-                if let Some((_, e)) = page.items.into_iter().next() {
+                if let Some((seq, e)) = page.items.into_iter().next() {
+                    {
+                        let c = app.db.lock().unwrap();
+                        crate::subs_seen::record(
+                            &c,
+                            &id,
+                            seq,
+                            "pull",
+                            &event_label(&e),
+                            true,
+                            "ok",
+                        );
+                    }
                     return Some((e, cursor));
                 }
                 if !page.more {
@@ -862,7 +877,7 @@ async fn answer(
         // Answering needs Questions on too: a subscriber that does not see questions cannot answer them.
         if !s.can_answer || !s.kinds.questions {
             return Err(not_allowed(
-                "This subscriber may only read. In the relay admin, open Subscribers and turn on Can answer questions.",
+                "This message feed may only read. In the relay admin, open Message feeds and turn on Can answer questions.",
             ));
         }
         let v = parse_body(&body)?;
@@ -1271,6 +1286,7 @@ async fn remove(
             return Err(not_found("No such subscriber."));
         }
         c.execute("DELETE FROM sub_log WHERE sub=?1", [&id])?;
+        crate::subs_seen::forget(&c, &id);
     }
     app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)

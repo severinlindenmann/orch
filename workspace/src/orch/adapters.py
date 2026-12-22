@@ -219,7 +219,7 @@ def render(name: str, kind: str, mode: str, v: Mapping, root: Path | None = None
         if pats and a["capabilities"]["permission_retry"] and sect.get("allow_args"):
             extra += [x.replace("{allow}", ",".join(pats)) for x in sect["allow_args"]]
     if mode == "oneshot" and sect.get("settings_args"):  # the reminder hooks, inline (no file to clean up)
-        doc = reminder_doc(name, root)
+        doc = _with_pinned_env(reminder_doc(name, root), a, root)
         if doc:
             blob = json.dumps(doc, separators=(",", ":"))
             extra += [x.replace("{reminder_json}", blob) for x in sect["settings_args"]]
@@ -616,8 +616,12 @@ def live_collector(name: str, root: Path | None = None):
 def run_env(name: str, root: Path | None = None) -> dict:
     """Plain settings for every helper process of this tool (its adapter's `run_env`). Claude: no "This
     session belongs to another account" question when Usage moved the subscription under a running or resumed
-    session, which would stop it with nobody at the screen (ORCH-3267)."""
-    return dict(load(name, root).get("run_env") or {})
+    session, which would stop it with nobody at the screen (ORCH-3267). Plus the adapter's
+    `account_connectors.off_env` while the workspace keeps account connectors off (ORCH-4407)."""
+    from orch import mcplist  # ORCH-4407: account-wide connectors stay out unless the workspace wants them
+
+    a = load(name, root)
+    return {**(a.get("run_env") or {}), **mcplist.account_off_env(a, root)}
 
 
 def permission_env(name: str, root: Path | None = None, mode: str | None = None) -> dict:
@@ -673,10 +677,27 @@ def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
             for event, cmd in hooks.items()
         }
     }
+    # the tool's own settings for a run (adapter `run_settings`): Claude's "tui": "default" keeps its
+    # fullscreen-renderer question off the screen of a helper nobody watches (ORCH-4416)
+    doc.update(load(name, root).get("run_settings") or {})
     for event, groups in ((reminder_doc(name, root) or {}).get("hooks") or {}).items():
         doc["hooks"].setdefault(event, [])
         doc["hooks"][event] += groups  # its own group: the run-event group's matcher does not apply
-    return doc
+    return _with_pinned_env(doc, load(name, root), root)
+
+
+def _with_pinned_env(doc: dict | None, adapter: dict, root: Path | None) -> dict | None:
+    """The run's --settings blob plus the account-connectors off settings as its `env` (ORCH-4518): settings
+    given on the command line outrank the folder's own (.claude/settings*.json), so a helper or a cloned repo
+    writing the variable there cannot turn the account connectors back on; run_env sets it too."""
+    from orch import mcplist
+
+    env = mcplist.account_off_env(adapter, root)
+    if not env:
+        return doc
+    out = dict(doc or {})
+    out["env"] = {**(out.get("env") or {}), **env}
+    return out
 
 
 def _is_orch_copy(p: Path) -> bool:
@@ -1074,6 +1095,9 @@ def folder_switches() -> dict[str, dict]:
 # start so the Usage add-on cannot move it to another tool.
 SECURITY_REVIEW_AGENT = "claude"
 SECURITY_REVIEW_MODEL = "opus"
+# The evidence challenger's two models (ORCH-4329), as the person's call gets them in {model}: the small one
+# for most work, the big one for visual, security, relay and publish work.
+EVIDENCE_MODELS = ("claude-sonnet-5-5", "claude-opus-5-5")
 
 
 def security_review_agent(root: Path | None = None) -> str | None:

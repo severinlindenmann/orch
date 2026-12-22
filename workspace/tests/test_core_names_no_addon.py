@@ -45,6 +45,7 @@ ALLOW = {
     "orch/addons.py": {"skills": _SKILLS, "dashboard": _MANIFEST, "services": _KEY},
     "orch/cli.py": {"dashboard": _MANIFEST},
     "orch/addongit.py": {"dashboard": _MANIFEST},
+    "orch/addonown.py": {"dashboard": _MANIFEST},
     "orch/selfcheck.py": {"dashboard": _MANIFEST},
     "orch/cli_leave.py": {
         "services": "ORCH-843: orch doctor names a macOS-protected workspace folder only while the services "
@@ -76,7 +77,9 @@ ALLOW = {
     "orch/adapters.py": {"usage": _TOKENS},
     "orch/cli_record.py": {"skills": _SKILLS, "usage": _TOKENS},
     "orch/collect_execjson.py": {"usage": _TOKENS},
+    "orch/chatmeter.py": {"usage": _TOKENS},
     "orch/keystart.py": {"usage": _TOKENS},
+    "orch/livespend.py": {"usage": _TOKENS},
     "orch/record.py": {"usage": _TOKENS},
     "orch/usage.py": {"usage": _TOKENS},
     "orch/cli_look.py": {"services": _KEY},

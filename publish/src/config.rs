@@ -52,6 +52,8 @@ pub struct Config {
     /// http(s) link behind the operator's name.
     pub operator_url: Option<String>,
     /// Apps with a host name of their own (ORCH_PUBLISH_APP_HOSTS), set only by the operator (ORCH-2646).
+    /// The app's reach picks the listener: public on the public one, private on the private-network one
+    /// (ORCH-4443), each with the same link check.
     pub app_hosts: Vec<AppHost>,
     /// A refused ORCH_PUBLISH_APP_HOSTS: `validate` stops the start with it (fail closed).
     pub app_hosts_error: Option<String>,
@@ -360,6 +362,12 @@ impl Config {
                     .is_some_and(|u| url_host(u) == f);
             if taken {
                 return Err(format!("ORCH_PUBLISH_FRAME_URL: '{f}' is already an app host name or the private address; give the preview frame a name of its own."));
+            }
+        }
+        if let Some(u) = self.private_url.as_deref() {
+            let ph = url_host(u);
+            if self.app_hosts.iter().any(|a| a.host == ph) {
+                return Err(format!("ORCH_PUBLISH_APP_HOSTS: '{ph}' is the private address of this server; give the app a name of its own."));
             }
         }
         if self.private_listen.is_some() != self.private_url.is_some() {

@@ -675,7 +675,12 @@ def test_a_workspace_with_spaces_and_umlauts_runs_its_script(ws, tmp_path, perso
     assert scripts.load(root)["count"] == argv and scripts.command(root, "count") == argv
     add_ticket(root, "t_umlaut01")
     fails = []
-    assert scripts.run(root, "t_umlaut01", "count", "2026-11-04T08:00:00Z", fails.append) == 0
+    assert (
+        scripts.run(
+            root, "t_umlaut01", "count", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
+        )
+        == 0
+    )
     assert fails == [] and out.read_text(encoding="utf-8") == "Grüße"
     (row,) = [json.loads(x) for x in (root / ".orch/addons/automation/runs.jsonl").read_text().splitlines()]
     assert row["ticket"] == "t_umlaut01" and row["exit"] == 0
@@ -686,7 +691,12 @@ def test_a_program_that_is_not_there_fails_with_a_question_not_a_crash(ws, tmp_p
     scripts.add(ws, "gone", [str(tmp_path / "nicht da" / "läuft.exe")])
     add_ticket(ws, "t_gone0001")
     fails = []
-    assert scripts.run(ws, "t_gone0001", "gone", "2026-11-04T08:00:00Z", fails.append) == 127
+    assert (
+        scripts.run(
+            ws, "t_gone0001", "gone", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
+        )
+        == 127
+    )
     assert len(fails) == 1 and "exit code 127" in fails[0] and "gone-output.txt" in fails[0]
     assert "could not be started" in (ws / "attached.txt").read_text()
     assert not scripts.busy(ws, "t_gone0001")  # the lock is given back
@@ -695,9 +705,19 @@ def test_a_program_that_is_not_there_fails_with_a_question_not_a_crash(ws, tmp_p
 def test_a_script_that_is_not_allowed_runs_nothing_and_says_how_to_allow_it(ws, agent):
     scripts.add(ws, "later", ["true"])
     fails = []
-    assert scripts.run(ws, "t_later001", "later", "2026-11-04T08:00:00Z", fails.append) == 2
+    assert (
+        scripts.run(
+            ws, "t_later001", "later", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
+        )
+        == 2
+    )
     assert "script allow later --key" in fails[0]
-    assert scripts.run(ws, "t_later001", "nope", "2026-11-04T08:00:00Z", fails.append) == 2
+    assert (
+        scripts.run(
+            ws, "t_later001", "nope", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
+        )
+        == 2
+    )
     assert "script add nope --" in fails[1]
 
 

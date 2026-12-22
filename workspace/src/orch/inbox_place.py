@@ -184,6 +184,15 @@ def _wake(root: Path, item: dict, ticket: dict, note: str) -> str:
 # ------------------------------------------------------------------ put
 
 
+def any_type(item: dict, how: str) -> bool:
+    """ORCH-4692: may this item's files be any type (a zip, a web page, code)? Yes when a person puts it on
+    the ticket or it is the person's own drop. What orch or a helper sorts by itself from outside keeps the
+    short list. A file that runs when opened is refused either way."""
+    from orch import inbox_drop
+
+    return how == "person" or item.get("source") in inbox_drop.OWN
+
+
 def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
     """Put item `mid` on ticket `ref` once. Returns {id, ticket, key, put (False: it was there already),
     files, started ("started", "woke" or ""), why_not}."""
@@ -230,7 +239,10 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
         return res
     for p in saved:
         with contextlib.suppress(Refused, OSError, ValueError):
-            res["files"].append(tickets.attach(root, tid, p.name, p.read_bytes(), BY, originals=True)["name"])
+            kept = tickets.attach(
+                root, tid, p.name, p.read_bytes(), BY, originals=True, any_type=any_type(item, how)
+            )
+            res["files"].append(kept["name"])
     with contextlib.suppress(OSError, ValueError, Refused):
         inbox_sorted.place(root, item, {"id": tid, "key": t.get("key")}, REASON_OF[how], by=by)
     ok, why = may_start(root, item, msg, t, how, by)

@@ -19,7 +19,7 @@ import time
 import traceback
 from pathlib import Path
 
-from lib import check, scenario, wait_http
+from lib import add_phone, check, scenario, wait_http
 
 
 def relay_stop(e):
@@ -47,7 +47,7 @@ def sim(e):
     ctl.mkdir(parents=True, exist_ok=True)
     e.ensure_addons()
     ids = e.relay_all()
-    r = e.rel.admin.call("POST", "/admin/api/phones", {"name": "Simulator phone", "workspaces": [ids["Pilatus"]]})
+    r = add_phone(e.rel.admin, "Simulator phone", [ids["Pilatus"]])
     check(r.status == 201, f"add phone: {r}")
     info = {"link": r.json()["link"], "relay": e.rel.url, "ws": ids["Pilatus"], "ids": ids,
             "ws_path": str(e.ws("Pilatus")), "tmp": str(e.tmp), "pid": os.getpid()}

@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import cardkinds, history, ownerpick, pictures, safefile, tickets
+from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, tickets
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -1483,17 +1483,18 @@ def _proof_chips(c: dict) -> list[dict]:
     return out[:3]
 
 
-def check_parts(ticket: dict) -> list[dict]:
+def check_parts(ticket: dict, limit: int | None = 12) -> list[dict]:
     """ORCH-4241 (owner picked draft 3 of ORCH-4233): one row per Done-when part. asked = the part; got = what
     the tasks that cover it say; proof = chips; state ok (a covering task is done with proof), fail (its
     newest run failed) or missing (no task covers it, or it is not done yet: nothing is guessed as done). A
-    part that says what must not happen is never asked for (ORCH-3271). [] when there is no Done when."""
+    part that says what must not happen is never asked for (ORCH-3271). [] when there is no Done when. The
+    card shows the first `limit` parts; the check at the move to Review passes None and reads every part."""
     done_when = ticket.get("done_when")
     if not isinstance(done_when, str) or not done_when.strip():
         return []
     items = [c for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do")]
     out: list[dict] = []
-    for part in tickets.done_when_parts(done_when)[:12]:
+    for part in tickets.done_when_parts(done_when)[:limit]:
         if tickets._is_guard(part):
             continue
         by = [
@@ -1567,7 +1568,11 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
             " or Close it if that part does not matter."
         )
     chips = _checks_chips(ticket)
-    failed = any(c.get("tone") == "bad" for c in chips)
+    proof = proofcheck.chip(ticket.get("proof_check"))  # ORCH-4329: the evidence check's points
+    # a missing piece of evidence the program is sure of: the card never says "done and tested"
+    failed = any(c.get("tone") == "bad" for c in chips) or bool(proof and proof["tone"] == "bad")
+    if proof:  # its words are in the strip above the buttons (_evidence_strip), never twice on the card
+        chips.append(proof)
     pics = pictures.check(root, ticket) if root is not None else None
     chips = _picture_chips(pics) + chips
     open_parts = [{"asked": text, "got": _clip(said, 300)} for st, text, said in rows if st == "Open"]
@@ -1622,6 +1627,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
                     "text": "; ".join(_clip(m, 120) for m in miss[:3]) + ("…" if n > 3 else ""),
                     "fill": "\n".join(miss[:5]),
                 }
+    _evidence_strip(card, ticket.get("proof_check"))
     url = _check_open(ticket)
     if url:
         card["open"] = url
@@ -1653,6 +1659,30 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
             pv["details"] = paras[:50]
         card["preview"] = pv
     return card
+
+
+def _evidence_strip(card: dict, stored: dict | None) -> None:
+    """ORCH-4329: the evidence check's points in the strip above the buttons: all shown adds one line to a
+    good strip; a missing point (red: sure, yellow: a kind guessed from the ticket's words) takes over a good
+    one."""
+    ch = proofcheck.chip(stored)
+    if not ch:
+        return
+    left = card["left"]
+    if ch["tone"] == "ok":
+        if left["tone"] == "ok":
+            left["text"] = " ".join(x for x in (str(left.get("text") or ""), ch["text"] + ".") if x)
+        return
+    if left["tone"] == "bad" or (left["tone"] == "warn" and ch["tone"] == "warn"):
+        return  # a stronger line is there already (no picture of the result, a failed check)
+    card["left"] = {
+        "tone": ch["tone"],
+        "title": ch["text"],
+        "text": proofcheck.strip_text(stored),
+        "icon": "list",
+    }
+    if ch["tone"] == "bad":
+        card["suggest"] = "no"
 
 
 def decide(
@@ -2189,7 +2219,8 @@ def stack(root: Path) -> list[dict]:
     """Everything waiting for a person's swipe: card questions, plain open questions (as options cards) and
     tickets in Review (as Check cards), grouped by ticket (the round whose oldest card waited longest first),
     then by the task a question belongs to (`orch ask --check`), then oldest first. Each item:
-    {id, ticket, ticket_key, ticket_title, key, kind, card, digest, since, options, recommended} (a question
+    {id, ticket, ticket_key, ticket_title, key, kind, card, digest, since, options, recommended} plus `space`
+    when its ticket is in a Space (ORCH-4412; not part of the card or its digest) (a question
     also has `one_tap`: answered with one tap on its named answer, ORCH-1847) and, when the
     question belongs to a task, `about` (its text, one line) and `task` (its id). Neither is part of the card
     or its digest."""
@@ -2217,6 +2248,8 @@ def stack(root: Path) -> list[dict]:
         if t.get("general") is True or not isinstance(t.get("id"), str):
             continue
         base = {"ticket": t["id"], "ticket_key": t.get("key"), "ticket_title": t.get("title", t["id"])}
+        if counts.space_of(t):  # ORCH-4412: its card shows in that Space's Review, not the main one
+            base["space"] = counts.space_of(t)
         tasks = {
             c.get("id"): (i, c.get("text"))
             for i, c in enumerate(t.get("checklist") or [])

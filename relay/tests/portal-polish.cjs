@@ -12,10 +12,12 @@ w.HTMLCanvasElement.prototype.getContext=()=>({measureText:t=>({width:t.length*7
 w.CSS={escape:x=>x};w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
 w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))};
 w.HTMLElement.prototype.getClientRects=function(){return this.isConnected&&!this.hidden?[{}]:[]};
+w.HTMLElement.prototype.checkVisibility=function(){return this.isConnected&&!this.closest('[hidden]')}; // jsdom 31 has no checkVisibility
+w.Element.prototype.checkVisibility??=function(){return this.getClientRects().length>0};
 w.sessionStorage.setItem('orch_admin','demo');
 w.eval(read('workspace-addons/dashboard/mockup/relay/portal-demo.js'));
 w.eval(read('relay/web/kit.js'));
-w.eval(source+`\nwindow.testPortal={route,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,versionLine,phoneEditor,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
+w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,versionLine,personSheet,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
 const api=w.testPortal;
 const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));if(!api.loading&&!api.refreshing)return}throw Error('Page did not settle')};
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
@@ -45,6 +47,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   const row=d.querySelector('tr[data-list-row=pb_demo]');assert.ok(row,'row in the table');assert.ok(row.closest('table.blk-table.data-table.compact'));assert.ok(row.querySelector('.chip'),'state chip in the row');assert.equal(row.querySelector('button'),null);
   assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent.replace(/ \d+$/,'')),['New','Taken','Done','All']);assert.ok(d.querySelector('[name=problemSearch]'));
  });
+ check('ORCH-3779 received reports are named Problem reports in the menu and the title',()=>{assert.equal(d.querySelector('#app h1').textContent,'Problem reports');assert.equal(d.querySelector('#nav a[href="#problems"]').textContent.trim(),'Problem reports');assert.doesNotMatch(d.querySelector('#nav').textContent,/Report a problem/)});
  click(d.querySelector('tr[data-list-row=pb_demo] td'));await new Promise(r=>setTimeout(r,10));
  check('P-009 row opens the report panel with a close action',()=>{assert.ok(d.querySelector('dialog[open]'));assert.match(w.location.hash,/open=pb_demo/)});
  await go('config');
@@ -78,7 +81,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  const keep=JSON.parse(JSON.stringify({workspaces:w.portalDemo.workspaces,groups:w.portalDemo.groups,shared:w.portalDemo.shared,voice:w.portalDemo.voice}));
  w.portalDemo.seedTools();await go('config');
  check('ORCH-3148 filled page: one list per kind, who gets it as chips, the meeting service is not a secret row',()=>{
-  const cards=[...d.querySelectorAll('#app section.card')].map(c=>c.getAttribute('aria-label'));assert.deepEqual(cards,['Secrets','Connections','Skills','Transcription','Reading aloud']);
+  const cards=[...d.querySelectorAll('#app section.card')].map(c=>c.getAttribute('aria-label'));assert.deepEqual(cards,['Secrets','Connections','Skills','Model gateways','Transcription','Reading aloud']);
   const row=n=>d.querySelector('[data-fk="row:'+n+'"]');
   assert.equal(row('credentials:SMTP_PASSWORD').querySelector('.tool-used').textContent,'No workspace yet');
   assert.ok(row('mcp:acme-docs').querySelector('.tool-used .gchip'),'whole Work group is one group chip');assert.equal(row('mcp:acme-docs').querySelector('.tool-used').textContent,'Work');
@@ -93,6 +96,35 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.deepEqual([...tr.querySelectorAll('input.toggle:checked')].map(c=>c.getAttribute('aria-label')),['Pilatus','Studio']);
   const aloud=d.querySelector('section[aria-label="Reading aloud"]');assert.match(aloud.textContent,/•••• 4f2a/);assert.match(aloud.textContent,/Only for reading aloud/);assert.equal(aloud.querySelector('[data-fk="svc:aloud:switch"]').checked,true);
  });
+ // ORCH-4377: model gateways, one key per workspace, never a key on the page
+ check('ORCH-4377 gateways list kind, address host and who has a key',()=>{
+  const g=d.querySelector('section[aria-label="Model gateways"]');assert.match(g.textContent,/Gateways2/);
+  const row=d.querySelector('[data-fk="row:gw:team-gateway"]');assert.match(row.textContent,/Anthropic-style · ai\.example\.com/);assert.equal(row.querySelector('.tool-used').textContent,'MarketingPilatus');
+  assert.equal(d.querySelector('[data-fk="row:gw:foundry-eu"] .tool-used').textContent,'No workspace yet');
+ });
+ click(d.querySelector('[data-fk="row:gw:foundry-eu"]'));
+ check('ORCH-4377 the side panel shows address and models and gives a key per workspace',()=>{
+  const x=dlg();assert.match(x.textContent,/Microsoft Foundry · https:\/\/acme-eu\.services\.ai\.azure\.com\/anthropic/);assert.match(x.textContent,/Sonnet: sonnet-eu/);assert.match(x.textContent,/A workspace gets only its own key/);
+  assert.equal(x.querySelectorAll('[data-fk^="gw:back:"]').length,0);
+ });
+ click(dlg().querySelector('[data-fk="gw:key:ws_demo_e"]'));
+ {const x=dlg(),f=x.querySelector('form');assert.equal(f.elements.gwKey.type,'password');f.requestSubmit();await wait();
+  check('ORCH-4377 an empty key is said next to the field',()=>assert.match(f.elements.gwKey.closest('.field').textContent,/Paste the key\./));
+  f.elements.gwKey.value='gw-demo-key-123456';f.requestSubmit();await settle();await wait();}
+ check('ORCH-4377 a given key shows as Has its own key, never the key',()=>{
+  assert.deepEqual([...w.portalDemo.gateways[1].keys.map(k=>k.ws)],['ws_demo_e']);const x=dlg();assert.match(x.textContent,/HomeHas a key/);assert.doesNotMatch(d.body.textContent,/gw-demo-key/);assert.ok(x.querySelector('[data-fk="gw:back:ws_demo_e"]'));
+ });
+ [...d.querySelectorAll('dialog[open]')].forEach(x=>x.close());await settle();
+ click(d.querySelector('[data-fk="gw:add"]'));
+ {const x=dlg(),f=x.querySelector('form');assert.deepEqual([...x.querySelectorAll('.segmented button')].map(b=>b.textContent),['Anthropic-style','Databricks','Microsoft Foundry','OpenAI-style']);
+  f.elements.gwName.value='lab';f.elements.gwUrl.value='http://lab.example.com';f.requestSubmit();await wait();
+  check('ORCH-4377 a gateway address must be https, said at the address',()=>assert.match(f.elements.gwUrl.closest('.field').textContent,/starting with https:\/\//));
+  f.elements.gwUrl.value='https://lab.example.com';f.requestSubmit();await wait();
+  check('ORCH-4377 a gateway needs a model name unless OpenAI-style',()=>assert.match(f.elements.gw_sonnet.closest('.field').textContent,/Name at least one model\./));
+  f.elements.gw_sonnet.value='lab-sonnet';f.requestSubmit();await settle();await wait();}
+ check('ORCH-4377 adding a gateway opens its panel to give keys',()=>{assert.ok(w.portalDemo.gateways.some(g=>g.name==='lab'&&g.url==='https://lab.example.com'));assert.equal(dlg().getAttribute('aria-label'),'lab');assert.match(toastText(),/Added lab\. Give each workspace its own key\./)});
+ w.portalDemo.gateways=w.portalDemo.gateways.filter(g=>g.name!=='lab');w.portalDemo.gateways[1].keys=[];
+ [...d.querySelectorAll('dialog[open]')].forEach(x=>x.close());await go('config');
  click(d.querySelector('[data-fk="row:credentials:GITHUB_TOKEN"]'));
  check('ORCH-3148 a row opens its side panel: who gets it per group, replace and remove',()=>{
   const x=dlg();assert.ok(x.classList.contains('sheet'));assert.match(x.textContent,/Who gets it/);assert.match(x.textContent,/Work3 of 3/);assert.match(x.textContent,/Private1 of 2/);
@@ -155,7 +187,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  await go('groups');
  check('P-019 explanation and empty sentence once; ORCH-3440 one table line per group',()=>{
   assert.equal(text().split('No shared tools yet.').length-1,1);assert.equal(text().split('Leaving a group takes nothing away.').length-1,1);assert.equal(d.querySelectorAll('#app .page-intro').length,1);
-  assert.deepEqual([...d.querySelectorAll('tr[data-list-row]')].map(r=>r.dataset.listRow),['g_work','g_private']);assert.match(d.querySelector('tr[data-list-row=g_work]').textContent,/Work1YesAll skills, secrets and connections/);
+  assert.deepEqual([...d.querySelectorAll('tr[data-list-row]')].map(r=>r.dataset.listRow),['g_work','g_private']);assert.match(d.querySelector('tr[data-list-row=g_work]').textContent,/Work1All membersAll skills, secrets and connections/);
   assert.equal(d.querySelectorAll('#app form').length,0,'no forms on the page itself');assert.equal(d.querySelector('#top-add').textContent,'New group');
  });
  click(d.querySelector('tr[data-list-row=g_work] td'));await new Promise(r=>setTimeout(r,20));
@@ -171,6 +203,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('P-020 compact rows, nonvalid first, full code hidden until open',()=>{
   const rows=d.querySelectorAll('table.compact tr[data-list-row]');assert.equal(rows.length,2,'rows live in the compact table');assert.match(rows[0].textContent,/Studio/);assert.doesNotMatch(text(),/DEMO DEMO/);
  });
+ const sigTabs=()=>[...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent.replace(/ \d+$/,''));
+ check('ORCH-3779 the filter says Not signed like the rows; no Blocked filter while none is blocked',()=>{assert.deepEqual(sigTabs(),['All','Not signed','Valid']);assert.match(byText(app(),'button','Not signed 1').textContent,/Not signed 1/)});
  check('ORCH-3502 the workspace list sits in one frame, like Subscribers and Problems',()=>assert.equal(app().querySelectorAll('.card .card').length,0));
  click(d.querySelector('tr[data-list-row=ws_demo_a] td'));await new Promise(r=>setTimeout(r,10));
  check('P-020 opening exposes full code without changing policy',()=>{assert.match(d.querySelector('dialog[open]').textContent,/DEMO DEMO DEMO/);assert.ok(d.querySelector('dialog[open] .row > .chip'),'state chip keeps its own width');assert.equal(w.portalDemo.require_signed,false)});
@@ -190,6 +224,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  w.portalDemo.require_signed=false;d.querySelectorAll('.toast [aria-label="Dismiss notification"]').forEach(b=>b.click());await new Promise(r=>setTimeout(r,300));
  w.portalDemo.signatures=keepSigs.map(x=>({...x,key:{state:'active',fingerprint:'X',registered_at:x.key?.registered_at||'2026-12-01T00:00:00Z',key_id:'k'}}));await go('signatures');
  check('ORCH-3759 all valid: no warning, plain Turn on',()=>{const c=card();assert.equal(c.querySelector('[data-cut-off]'),null);assert.match(c.textContent,/Every workspace is valid: you can turn this on/);assert.ok(!byText(c,'button','Turn on').classList.contains('danger'))});
+ w.portalDemo.signatures=keepSigs.concat({workspace:'ws_demo_c',name:'Sales',key:{state:'blocked',fingerprint:'B',registered_at:'2026-12-01T00:00:00Z',key_id:'b'}});await go('signatures');
+ check('ORCH-3779 a blocked signature gets its own filter, Not signed stays only the unsigned',()=>{assert.deepEqual(sigTabs(),['All','Not signed','Blocked or withdrawn','Valid']);assert.ok(byText(app(),'button','Not signed 1'));assert.ok(byText(app(),'button','Blocked or withdrawn 1'))});
  w.portalDemo.signatures=keepSigs;
  const wsPanel=api.workspaceSheet(w.portalDemo.workspaces[0]);
  check('P-021 waiting noun and phones reaching this workspace',()=>{const t=wsPanel.textContent;assert.match(t,/No messages waiting/);assert.match(t,/Demo phone → Marketing/)});
@@ -197,22 +233,26 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  await go('phones');
  check('ORCH-3440 phones: a table row per phone, filters with counts from the relay, the person it belongs to',()=>{
   const row=d.querySelector('tr[data-list-row=ph_demo]');assert.ok(row);assert.match(row.textContent,/Demo phone.*Anna.*Marketing.*Online/);
-  assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Online 1','Offline 0','Not set up 0','Seen long ago 0']);assert.equal(d.querySelector('#top-add').textContent,'New phone code');
+  assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Online 1','Offline 0','Not set up yet 0','Seen long ago 0']);assert.equal(d.querySelector('#top-add').textContent,'New phone code');
  });
  click(d.querySelector('tr[data-list-row=ph_demo] td'));await new Promise(r=>setTimeout(r,20));
  check('ORCH-2798 last contact, days left and the two limits',()=>{const t=dlg().textContent;assert.match(t,/Last contact .* Removed in 7 days without contact/);assert.equal(d.querySelector('[name=phone_days]').value,'7');assert.equal(d.querySelector('[name=workspace_days]').value,'30');
   assert.equal(api.networkStatus({idle_warning:true,days_left:2}),'Unlinked in 2 days without contact');assert.equal(api.networkStatus({unlinked_at:'2026-11-28T12:00:00Z'}),'Unlinked')});
- check('ORCH-3440 the phone panel: belongs to with Change, can reach with search and add; P-014 textual status unchanged',()=>{
-  const x=dlg();assert.match(x.textContent,/Belongs toAnna/);assert.match(x.querySelector('.access-picker legend').textContent,/Can reach · 1/);assert.ok(x.querySelector('button[aria-label="Remove Marketing"]'));
+ check('ORCH-4504 the phone panel: belongs to its person for good, reaches what the person may (no list of its own); P-014 textual status unchanged',()=>{
+  const x=dlg();assert.match(x.textContent,/Belongs toAnna/);assert.equal(x.querySelector('.access-picker'),null);assert.equal(byText(x,'button','Change'),undefined);assert.match(x.textContent,/It reaches the workspaces Anna has a right on: Marketing\./);
   assert.deepEqual([...d.querySelectorAll('#app h2')].map(n=>n.textContent),['When unused']);
-  assert.equal(api.networkStatus({online:true}),'Online');assert.equal(api.networkStatus({online:false}),'Not connected yet');
-  assert.equal(api.phoneState({paired:false}),'Waiting for its first scan');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
+  assert.equal(api.networkStatus({online:true}),'Online');assert.equal(api.networkStatus({online:false}),'Not set up yet');
+  assert.equal(api.phoneState({paired:false}),'Not set up yet · waits for its first scan');assert.equal(api.phoneState({paired:true,online:false}),'Set up · Not online');
  });
  check('ORCH-2820 phone panel shows the app version; unknown says so; a browser shows none',()=>{
   assert.match(dlg().textContent,/Version: iOS 1\.4 \(212\)/);
   assert.equal(api.versionLine({}).textContent,'Version: not known yet');assert.equal(api.versionLine({kind:'browser',orch_version:'x'}),null);
  });
+ d.querySelectorAll('dialog[open]').forEach(x=>x.close());await wait();
+ click(d.querySelector('#top-add'));await new Promise(r=>setTimeout(r,20));
+ check('ORCH-4504 New phone code asks for the person, no workspace list, no stray text',()=>{const x=dlg();assert.match(x.textContent,/Belongs to/);assert.ok(x.querySelector('[placeholder="Type a name or e-mail"]'));assert.equal(x.querySelector('.access-picker'),null);assert.doesNotMatch(x.textContent,/null|undefined/)});
  d.querySelectorAll('dialog[open]').forEach(x=>x.close());await wait();await go('messages');
+ check('ORCH-3779 one switch per filter: the note counts, it has no Show button; no Later day on today',()=>{const n=d.querySelector('#app .msg-note');assert.equal(n.querySelector('button'),null);assert.ok(d.querySelector('#hide-progress'));const later=byText(app(),'button','Later day');assert.ok(later.hidden,'Later day is hidden on today');assert.ok(!byText(app(),'button','Earlier day').hidden)});
  const demoFetch=w.fetch;let requests=0;w.fetch=async(...args)=>{requests++;return demoFetch(...args)};
  w.portalDemo.messages[0].body={text:'A refreshed message'};const old=d.querySelector('[data-msg=m_phone]');
  await api.refreshVisible();
@@ -247,7 +287,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.match(d.querySelector('a.stat-value[href="#people"]').closest('.stat-tile').textContent,/People2 · ?1 set up|People21 set up/);
   const needs=d.querySelector('#needs');assert.match(needs.textContent,/Needs you/);for(const r of needs.querySelectorAll('.needs-row'))assert.ok(r.querySelector('a.btn,button'),'every to-do has its button');
   assert.match(needs.textContent,/1 workspace has no dashboard address/);assert.ok(needs.querySelector('a[href="#workspaces?f=noaddr"]'));
-  assert.match(text(),/Busiest connections.*Marketing → Studio3 messages/);assert.equal(d.querySelector('.net-matrix'),null);
+  assert.match(text(),/Busiest links.*Marketing → Studio3 messages/);assert.equal(d.querySelector('.net-matrix'),null);
  });
  {// ORCH-3747: every number on the Overview opens the tab filter that shows the same count.
   const n=t=>Number(String(t).replace(/[^\d]/g,'')),tiles=[...d.querySelectorAll('#app .stat-tile')];
@@ -260,20 +300,21 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
    check('ORCH-3747 '+l.label+' → '+l.href+' shows the same count',()=>{assert.ok(pressed,'a tab is pressed');assert.equal(n(pressed.textContent),l.want,pressed.textContent)});
    if(l.messages!=null)check('ORCH-3747 Messages waiting adds up over its tab',()=>assert.equal([...d.querySelectorAll('tr[data-ws-row] td:last-child')].reduce((s,c)=>s+(n(c.textContent)||0),0),l.messages))}
   await go('overview')}
- check('ORCH-3747 Online, Offline and Not connected yet hold every workspace once',()=>{const ws=w.portalDemo.workspaces,f=api.WS_STATE;for(const x of ws)assert.equal(['online','offline','never'].filter(k=>f[k](x)).length,1,x.name)});
+ check('ORCH-3747 Online, Offline and Not set up yet hold every workspace once',()=>{const ws=w.portalDemo.workspaces,f=api.WS_STATE;for(const x of ws)assert.equal(['online','offline','never'].filter(k=>f[k](x)).length,1,x.name)});
  api.workspaceSheet(w.portalDemo.workspaces[1]);
- check('P-010 empty workspace connections explain the absence',()=>assert.match(d.querySelector('dialog[open]').textContent,/No workspace connections/));
+ check('P-010 empty workspace connections explain the absence',()=>assert.match(d.querySelector('dialog[open]').textContent,/No links/));
  const editForm=[...d.querySelectorAll('dialog[open] form')].find(f=>f.elements.name);editForm.elements.name.value='';editForm.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,10));
  check('P-003 submit error stays below the name field',()=>{const field=editForm.elements.name;assert.equal(field.getAttribute('aria-invalid'),'true');assert.match(field.closest('.field').textContent,/Enter a workspace name/);assert.equal(d.activeElement,field)});
  await go('phones');
- const phoneForm=api.phoneEditor(w.portalDemo.phones[0]);d.querySelector('#app').append(phoneForm);
+ // ORCH-4504: a phone has no access list of its own; the dirty-save rule is checked on the person's access form
+ const ben=w.portalDemo.people.find(p=>p.id==='rp_ben'),benBefore={...ben.workspaces};api.personSheet(ben);const phoneForm=[...d.querySelectorAll('dialog[open] form')].pop();
  const save=phoneForm.querySelector('[type=submit]');
- check('P-008 unchanged phone access is disabled and outlined',()=>{assert.equal(save.disabled,true);assert.ok(save.classList.contains('outline'))});
+ check('P-008 unchanged access is disabled and outlined',()=>{assert.equal(save.disabled,true);assert.ok(save.classList.contains('outline'))});
  {const find=phoneForm.querySelector('input[type=search]');find.value='stud';find.dispatchEvent(new w.Event('input',{bubbles:true}));click(phoneForm.querySelector('button[aria-label="Add Studio"]'))}
- check('P-008 changed phone access is enabled and filled',()=>{assert.equal(save.disabled,false);assert.ok(save.classList.contains('primary'))});
+ check('P-008 changed access is enabled and filled',()=>{assert.equal(save.disabled,false);assert.ok(save.classList.contains('primary'))});
  phoneForm.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,10));
- check('P-008 successful save becomes the new baseline',()=>{assert.equal(save.disabled,true);assert.equal(save.classList.contains('primary'),false);assert.deepEqual([...w.portalDemo.phones[0].workspaces],['ws_demo_a','ws_demo_b'])});
- w.portalDemo.phones[0].workspaces=['ws_demo_a'];phoneForm.remove();
+ check('P-008 successful save becomes the new baseline',()=>{assert.equal(save.disabled,true);assert.equal(save.classList.contains('primary'),false);assert.deepEqual(Object.keys(ben.workspaces).sort(),['ws_demo_a','ws_demo_b'])});
+ ben.workspaces=benBefore;d.querySelectorAll('dialog[open]').forEach(x=>x.close());await wait();
  await go('problems');click([...d.querySelectorAll('button')].find(b=>b.textContent==='Change'));
  const receiver=d.querySelector('[name=receiver]'),receiverSave=receiver.form.querySelector('[type=submit]');
  check('P-008 unchanged report receiver save is disabled',()=>assert.equal(receiverSave.disabled,true));
@@ -329,11 +370,11 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  {const asked=[],f0=w.fetch;w.fetch=async(u,o)=>{asked.push(String(u));return f0(u,o)};await go('people');w.fetch=f0;
   check('ORCH-3440 people: fifteen rows a page asked from the relay, never the whole list',()=>{assert.equal(d.querySelectorAll('tr[data-list-row]').length,15);assert.match(text(),/1–15 of 42 people/);assert.match(text(),/Page 1 of 3/);
    assert.ok(asked.some(u=>/\/people\?limit=15&offset=0/.test(u)));assert.ok(!asked.some(u=>/\/admin\/api\/people$/.test(u)),'no request for every person');
-   assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 42','Set up 21','Waiting for setup 21']);assert.equal(d.querySelector('#top-add').textContent,'Add person');
-   assert.match(d.querySelector('tr[data-list-row=rp_anna]').textContent,/Annaanna@example.com2 workspacesSet up/);assert.match(d.querySelector('tr[data-list-row=rp_ben]').textContent,/Ben–MarketingWaiting for setup/)})}
+   assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 42','Set up 21','Not set up yet 21']);assert.equal(d.querySelector('#top-add').textContent,'Add person');
+   assert.match(d.querySelector('tr[data-list-row=rp_anna]').textContent,/Annaanna@example.com2 workspacesSet up/);assert.match(d.querySelector('tr[data-list-row=rp_ben]').textContent,/Ben–MarketingNot set up yet/)})}
  {const qs=d.querySelector('[name=peopleSearch]');qs.value='tester 3';qs.dispatchEvent(new w.Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,320));await settle();
   check('ORCH-3440 people search goes to the relay and the counts follow it',()=>{assert.equal(d.querySelectorAll('tr[data-list-row]').length,10);assert.match(w.location.hash,/q=tester/);assert.equal(d.querySelector('#app .segmented button').textContent,'All 10')})}
- click(byText(app(),'.segmented button','Waiting for setup 5'));await wait();
+ click(byText(app(),'.segmented button','Not set up yet 5'));await wait();
  check('ORCH-3440 a filter narrows the search and lives in the address',()=>{assert.equal(d.querySelectorAll('tr[data-list-row]').length,5);assert.match(w.location.hash,/f=waiting/)});
  w.history.replaceState(null,'','#people?open=rp_anna');await api.route();await settle();await wait();
  check('ORCH-3440 the person panel lists only their workspaces, each with Member or Owner and ×',()=>{const x=dlg();assert.equal(x.getAttribute('aria-label'),'Anna');assert.match(x.querySelector('.access-picker legend').textContent,/Can open · 2/);
@@ -347,7 +388,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  // ORCH-3440 Who can do what: one line per direction; a switch saves at once with Undo.
  w.portalDemo.rules=[{from:'ws_demo_a',to:'ws_demo_b',text:true,files:true,delegate:false,start:false}];await go('rules');
  check('ORCH-3440 who can do what: one table line per direction with its three switches and the filters',()=>{const row=d.querySelector('tr[data-list-row="ws_demo_a ws_demo_b"]');assert.ok(row);assert.match(row.textContent,/Marketing→ Studio/);
-  assert.deepEqual([...row.querySelectorAll('input.toggle')].map(c=>c.checked),[true,false,false]);assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Give tasks 0','Start work 0','One way only 1']);assert.equal(d.querySelector('#top-add').textContent,'Add connection')});
+  assert.deepEqual([...row.querySelectorAll('input.toggle')].map(c=>c.checked),[true,false,false]);assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Give tasks 0','Start work 0','One way only 1']);assert.equal(d.querySelector('#top-add').textContent,'Add link')});
+ check('ORCH-3779 a permission between two workspaces is a link; the tool kind keeps Connections',()=>{assert.match(d.querySelector('#app .page-heading').textContent,/1 link between/);assert.doesNotMatch(text(),/connection/i)});
  flip(d.querySelector('tr[data-list-row="ws_demo_a ws_demo_b"] input[name=delegate]'));await wait();
  check('ORCH-3440 a switch saves at once and offers Undo',()=>{assert.equal(w.portalDemo.rules[0].delegate,true);assert.equal(w.portalDemo.rules[0].text,true);assert.match(toastText(),/Marketing → Studio: Give tasks on\./);assert.ok([...d.querySelectorAll('.toast button')].some(b=>b.textContent==='Undo'))});
  flip(d.querySelector('tr[data-list-row="ws_demo_a ws_demo_b"] input[name=delegate]'));flip(d.querySelector('tr[data-list-row="ws_demo_a ws_demo_b"] input[name=start]'));await wait();await wait();
@@ -359,6 +401,13 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));
+ check('ORCH-3748 a ticket shows by title or key, never by its raw id; script errors never show their raw text',()=>{
+  assert.equal(api.ticketLabel({ticket:'t_demo09'}),'');assert.equal(api.ticketLabel({ticket:'ORCH-12'}),'ORCH-12');
+  assert.equal(api.ticketLabel({ticket:'t_demo09',body:JSON.stringify({update:{title:'Price check'}})}),'Price check');
+  const raw=new w.TypeError("Cannot read properties of undefined (reading 'all')");assert.doesNotMatch(api.plainError(raw),/undefined|reading/);assert.match(api.plainError(raw),/Reload the page/);
+  assert.equal(api.plainError(Object.assign(Error('That name is taken.'),{status:409})),'That name is taken.');
+  const nav=[...d.querySelectorAll('#nav .nav-item')].map(x=>x.textContent);assert.ok(nav.includes('Wake-up links')&&nav.includes('Message feeds'),nav.join());assert.ok(!nav.some(t=>/Webhook|Subscriber/.test(t)));
+ });
  console.log(`${passed} targeted DOM checks passed (no visual assertions).`);
  }finally{dom.window.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

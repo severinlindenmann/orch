@@ -1,5 +1,5 @@
 """orch usage list|needs|seen|history|limit|period|order|on|off|end|left|spent|for|model|together|add|remove|restore|ask|
-share|pick|switching|act|run|start|stop|status|before-start|gateway|check
+share|pick|switching|act|run|start|stop|status|before-start|gateway|gateway-policy|check
 (store: store.py; readers: readers/; early switching: switching.py; background process: service.py)."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, batch, gateway, left, near, page, picker, routing, store, switching, when
+from . import apikey, batch, gateway, left, near, others, page, picker, routing, store, switching, when
 from . import share as share_mod
 from .readers import cswap
 from .store import PERIOD_WORDS, Refused
@@ -426,17 +426,20 @@ def _ender(root: Path):
     return lambda ends: when.words(ends, tz)
 
 
-def gather(root: Path) -> dict:
-    """Sync what the readers see, let ended rules fall back, and return accounts with their use."""
+def gather(root: Path, recent: bool = False) -> dict:
+    """Sync what the readers see, let ended rules fall back, and return accounts with their use. recent: take the
+    Usage loop's last look when it is fresh (Settings, ORCH-4397), so no switcher runs while a page loads."""
     warnings: list[str] = []
-    found = None
+    found = switching.last_found(root, _now()) if recent else None
     try:
-        found = cswap.read()
+        found = found if found is not None else cswap.read(routing.READ_SECONDS if recent else cswap.TIMEOUT)
     except cswap.ReaderError as e:
         warnings.append(str(e))
     if found is None and not warnings:
         warnings.append(NO_SWITCHER)
+    gateway.from_admin(root)  # ORCH-4377: a gateway the relay admin shares with this workspace, or took back
     at = _now()
+    apikey.from_admin(root)  # ORCH-4315: a key the relay admin gives this workspace becomes a credit
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=_ender(root))
         if found:
@@ -458,6 +461,7 @@ def gather(root: Path) -> dict:
             if f:
                 row["active"] = f.active
                 use = {name: asdict(w) for name, w in f.windows.items()}
+                row["model_use"] = {m: asdict(w) for m, w in f.models.items()}  # ORCH-4397: per model week
                 row["fetched_at"] = f.fetched_at
             else:
                 row["active"] = False
@@ -564,6 +568,39 @@ def _propose_cmd(args, root: Path) -> int:
     return _emit(args, out, text)
 
 
+def others_text(o: dict) -> str:
+    """One shown-only subscription (ORCH-4398) for `orch usage list`."""
+    head = f"- {o['label']} (shown only, not used for helper starts)"
+    if o["status"] != "ok":
+        return f"{head}: not readable. {o.get('note') or ''}".rstrip()
+    bits = [
+        f"{PERIOD_WORDS.get(k, k)} {u['pct']:g}% used"
+        for k, u in o["use"].items()
+        if u.get("pct") is not None
+    ]
+    when_ = f", as of {_local(o['fetched_at'])}" if o.get("fetched_at") else ""
+    note = f" {o['note']}" if o.get("note") else ""
+    return f"{head}: {', '.join(bits) or 'no limits read'}{when_}.{note}"
+
+
+def _show_cmd(args, root: Path) -> int:
+    """`orch usage show <tool>|copilot on|off`: list that subscription's use on the Usage page, or stop."""
+    if args.state not in ("on", "off"):
+        raise Refused(f"'{args.state}' is not on or off. Write: orch usage show {args.name} on, or off.")
+    on = args.state == "on"
+    changed = others.set_shown(root, args.name, on, _actor(args.by))
+    label = others.readers()[args.name]["label"]
+    row = others.read_one(args.name) if on else None
+    text = (
+        f"{label} is shown on the Usage page now (read only; helpers never start on it)."
+        if on
+        else f"{label} is no longer shown."
+    )
+    if row:
+        text += "\n" + others_text(row)
+    return _emit(args, {"name": args.name, "shown": on, "changed": changed, "row": row}, text)
+
+
 def _emit(args, data: dict, text: str) -> int:
     print(json.dumps(data, ensure_ascii=False) if args.json else text)
     return 0
@@ -624,6 +661,7 @@ def run(args) -> int:
     cmd = args.cmd
     if cmd == "list":
         data = gather(root)
+        data["others"] = others.read_all(root)  # shown only, never a start's account (ORCH-4398)
         if args.json:
             print(json.dumps(data, ensure_ascii=False))
             return 0
@@ -666,6 +704,7 @@ def run(args) -> int:
                 f"{t['label']} ({', '.join(t['accounts']) or 'none listed'}): {spent}limit "
                 f"{store.fmt_value(lim['value'], '$')} per {PERIOD_WORDS[lim['period']]}"
             )
+        lines += [others_text(o) for o in data["others"]]
         lines.append(prepare_text(data["prepare"]))
         if data["near"]:
             lines.append(f"Warning: {data['near']}")
@@ -675,8 +714,26 @@ def run(args) -> int:
         )
         print("\n".join(lines))
         return 0
+    if cmd == "show":
+        return _show_cmd(args, root)
     if cmd in ("follow", "take-over"):
         return _switcher_cmd(args, root)
+    if cmd == "stops":  # ORCH-4397: Settings > Your helper, Subscriptions
+        view = page.stops(gather(root, recent=True), root)
+        if args.json:
+            print(json.dumps(view, ensure_ascii=False))
+            return 0
+        for a in view["accounts"]:
+            print(
+                f"{a['label']}: "
+                + ", ".join(
+                    f"{r['label']} {r['used'] if r['used'] is not None else '-'}% stop {r['stop'] if r['stop'] is not None else 'none'}"
+                    for r in a.get("rows", [])
+                )
+                if a.get("rows")
+                else f"{a['label']}: {a['type']}"
+            )
+        return 0
     if cmd == "history":
         rows = store.history(root)
         if args.account and args.account.strip().lower() in (share_mod.ACCOUNT, share_mod.LABEL.lower()):
@@ -787,6 +844,10 @@ def run(args) -> int:
         return _key_cmd(args, root, who)
     if cmd == "only-keys":
         return _only_keys_cmd(args, root, who)
+    if cmd == "route":
+        return _route_cmd(args, root, who)
+    if cmd == "gateway-policy":
+        return _gateway_policy_cmd(args, root, who)
     tz, at = when.zone(root), _now()
     end_words = getattr(args, "end", None) or getattr(args, "when", None)
     reset, wants_reset = None, when.is_reset(end_words)
@@ -803,7 +864,12 @@ def run(args) -> int:
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=_ender(root))
         a = store.find(accounts, args.account)
-        if cmd == "limit":
+        if cmd == "limit" and getattr(args, "model", None):
+            value, unit = parse_value(args.value)
+            if unit not in (None, "%") or args.period or args.until or args.resets:
+                raise Refused("A model stop is a percent of that model's week, for example 48%.")
+            store.set_model_stop(a, rows, who, args.model.strip().lower(), value, end)
+        elif cmd == "limit":
             value, unit = parse_value(args.value)
             until = parse_time(args.until) if args.until else None
             store.set_limit(a, rows, who, value, unit, parse_period(args.period), until, end)
@@ -973,6 +1039,7 @@ def _add_keyed(args, root: Path, who: str, value: float | None) -> int:
     if args.type != "api-key" or args.shared:
         raise Refused("An API key belongs to one workspace: add it as an API credit, without --shared.")
     _person_only(who)
+    notes: list[str] = []
     a = apikey.add(
         root,
         who,
@@ -984,19 +1051,25 @@ def _add_keyed(args, root: Path, who: str, value: float | None) -> int:
         period=parse_period(args.period) or "month",
         since=parse_resets_day(args.resets) if args.resets else None,
         tool=args.tool,
+        notes=notes,
     )
     if args.left is not None:
         with store.change(root) as (accounts, rows):
             store.set_left(store.find(accounts, a["id"]), rows, who, parse_money(args.left))
-    return _key_done(args, root, a, True, "added")
+    return _key_done(args, root, a, True, "added", notes)
 
 
-def _key_done(args, root: Path, a: dict, first: bool, word: str) -> int:
+def _key_done(args, root: Path, a: dict, first: bool, word: str, notes: list[str] | None = None) -> int:
     a = store.find(store.load(root)["accounts"], a["id"])
     result = {k: v for k, v in a.items() if k != "source"}
     text = f"{a['label']} {word}: {_rule_text(a['rule'])}, place {a['order']}.\n{apikey.status(root, a)}"
+    for line in notes or []:
+        text += f"\n{line}"
     nxt = SAVED + " Spend of the helpers that run on it counts here; see it with: orch usage list"
-    return _emit(args, {"account": result, "first": first, "next": nxt}, f"{text}\n{nxt}")
+    out = {"account": result, "first": first, "next": nxt}
+    if notes:
+        out["limit_note"] = notes[0]
+    return _emit(args, out, f"{text}\n{nxt}")
 
 
 def _key_cmd(args, root: Path, who: str) -> int:
@@ -1004,6 +1077,43 @@ def _key_cmd(args, root: Path, who: str) -> int:
     _person_only(who)
     a, first = apikey.set_key(root, who, args.account, _read_key(args))
     return _key_done(args, root, a, first, "API key saved" if first else "API key replaced")
+
+
+def _route_cmd(args, root: Path, who: str) -> int:
+    """`orch usage route [start|switch]` (ORCH-4396): start = each helper starts on a subscription with room by
+    itself and the computer's login stays; switch = the computer's login is switched (every running session
+    moves with it). A person's choice; without a value it only says how it is set."""
+    from . import route
+
+    if args.value is not None:
+        _person_only(who)
+        route.set_route(root, args.value)
+        store._append_history(
+            root,
+            [
+                {
+                    "at": store.now(),
+                    "who": who,
+                    "what": f"helper starts: {args.value}",
+                    "account": None,
+                    "label": "Usage",
+                    "before": None,
+                    "after": args.value,
+                }
+            ],
+        )
+    value = route.ensure(root)
+    works = route.probe(root)
+    if value == "start" and works:
+        text = "Each helper starts on a subscription with room; the computer's login stays as it is."
+    elif value == "start":
+        text = (
+            "Each helper should start on a subscription with room, but the account switcher here cannot run one "
+            "helper alone (update it), so the computer's login is switched as before."
+        )
+    else:
+        text = "The computer's login is switched to a subscription with room; running sessions move with it."
+    return _emit(args, {"route": value, "per_start": value == "start" and works}, text)
 
 
 def _only_keys_cmd(args, root: Path, who: str) -> int:
@@ -1023,6 +1133,27 @@ def _only_keys_cmd(args, root: Path, who: str) -> int:
     else:
         text = "Helpers here start on an API key while it has room, else on a subscription."
     return _emit(args, {"only_keys": on, "keys": len(keyed)}, text)
+
+
+POLICY_WORDS = {
+    "direct": "Helpers here never run through a model gateway.",
+    "gateway": "Helpers here run only through a model gateway; when it does not answer, the start waits.",
+    "fallback": "Helpers here run through a model gateway first; when it does not answer, they start on the "
+    "next account and the ticket says so.",
+    None: "Helpers here use the accounts in their order; when a gateway does not answer, the start waits.",
+}
+
+
+def _gateway_policy_cmd(args, root: Path, who: str) -> int:
+    """`orch usage gateway-policy [direct|gateway|fallback|off]` (ORCH-3949): how helper starts here use model
+    gateways. A person's choice; without one it only says how it is set. Never changes a run that is going."""
+    if args.state is not None:
+        _person_only(who)
+        from orch import config
+
+        config.set_key(root, "usage", "gateway_policy", None if args.state == "off" else args.state)
+    policy = routing.gateway_policy(root)
+    return _emit(args, {"gateway_policy": policy}, POLICY_WORDS[policy])
 
 
 def _token(args) -> str | None:
@@ -1066,6 +1197,7 @@ def _gateway_cmd(args, root: Path, who: str) -> int:
         first=args.first,
         allowed=_allow(args.allow),
         client_id=args.client_id,
+        kind=args.kind,
     )
     r = gateway.check(root, a)
     result = {k: v for k, v in a.items() if k != "source"}
@@ -1089,7 +1221,7 @@ def _allow(words: list[str] | None) -> list[str] | None:
 def _gateway_models(args, root: Path) -> int:
     """`orch usage gateway <label> --models`: the names the gateway lists, the picked and allowed ones marked."""
     token = _token(args) if args.token is not None or args.url or args.client_id else None
-    r = gateway.listing(root, args.label, args.url, token, args.client_id)
+    r = gateway.listing(root, args.label, args.url, token, args.client_id, args.kind)
     by_name = {}
     for fam, name in r["picked"].items():
         by_name.setdefault(name, []).append(fam)
@@ -1291,6 +1423,10 @@ def _look_text(r: dict) -> str:
         "stay": f"Staying on {r.get('active')}.",
         "switched": f"Switched from {r.get('active')} to {r.get('target')}.",
         "would switch": f"Would switch from {r.get('active')} to {r.get('target')} (switching is off).",
+        "per start": (
+            f"Staying on {r.get('active')}: each helper starts on an account with room by itself, "
+            "so the computer's login is not switched."
+        ),
         "switch failed": f"Could not switch to {r.get('target')}. It is tried again in 10 minutes.",
         "waiting to try again": f"Waiting to try {r.get('target')} again.",
         "held": (
@@ -1321,7 +1457,30 @@ class _Parser(argparse.ArgumentParser):
         self.exit(2, f"Refused: {message}. Run {self.prog} --help.\n")
 
 
+def _rules_read(argv) -> int | None:
+    """`orch usage rules now|past` (ORCH-4334): the two reads of the rules page. Hidden: not a parser command, so
+    help never lists it. None when argv is something else."""
+    a = list(sys.argv[1:] if argv is None else argv)
+    d = os.environ.get("ORCH_ROOT", ".")
+    if len(a) >= 2 and a[0] == "--dir":
+        d, a = a[1], a[2:]
+    if len(a) != 2 or a[0] != "rules" or a[1] not in ("now", "past"):
+        return None
+    from . import rulelines
+
+    root = _root(d)
+    print(
+        json.dumps(
+            {"line": rulelines.now_line(root)} if a[1] == "now" else rulelines.past(root), ensure_ascii=False
+        )
+    )
+    return 0
+
+
 def main(argv=None) -> int:
+    done = _rules_read(argv)
+    if done is not None:
+        return done
     ap = _Parser(prog="orch usage")
     ap.add_argument(
         "--dir",
@@ -1366,6 +1525,7 @@ def main(argv=None) -> int:
     s.add_argument("--message", help="the chat message with the person's words, quoted on the card")
     s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; no card")
     s.add_argument("--by", help=BY)
+    p("stops", "Where each subscription stops taking new helpers: per window and per model, with its use now")
     s = p("history", "Every rule change and switch, newest first")
     s.add_argument("--account", help="only this account (name or number)")
     s = p("limit", "Set how far an account may go: a %% or dollars")
@@ -1374,6 +1534,9 @@ def main(argv=None) -> int:
     s.add_argument("--period", help="which limit it is: 5h, week, month or until (needed when there are two)")
     s.add_argument("--until", help="for an until limit: the last day it counts (YYYY-MM-DD)")
     s.add_argument("--resets", help="the day a monthly credit starts again, e.g. 2026-11-17")
+    s.add_argument(
+        "--model", help="a stop for one model of a subscription (haiku, sonnet, opus, fable): %% of its week"
+    )
     s.add_argument("--end", help=END)
     s.add_argument("--by", help=BY)
     s = p("period", "Change the time a limit counts over")
@@ -1435,9 +1598,23 @@ def main(argv=None) -> int:
     s.add_argument("--first", action="store_true", help="use it first")
     s.add_argument("--left", help="what is left on it now, as read at the provider, e.g. $74")
     s.add_argument("--by", help=BY)
-    s = p("gateway", "Add a model gateway (Databricks AI Gateway) helpers run through, or set it again")
+    s = p(
+        "gateway",
+        "Add a model gateway helpers run through (Databricks, Foundry, any address), or set it again",
+    )
     s.add_argument("label", help="what to call it on the page, e.g. 'Databricks EU'")
-    s.add_argument("--url", help="the Databricks workspace address, e.g. https://adb-123.azuredatabricks.net")
+    s.add_argument(
+        "--kind",
+        choices=gateway.KINDS,
+        help="databricks (default), anthropic (any Anthropic-style address), foundry (Microsoft Foundry), "
+        "openai (any OpenAI-style address); kept when it is set again",
+    )
+    s.add_argument(
+        "--url",
+        help="the address: a Databricks workspace (https://adb-123.azuredatabricks.net), "
+        "a gateway (https://gateway.example.com, OpenAI-style with /v1), "
+        "or Foundry (https://<resource>.services.ai.azure.com/anthropic)",
+    )
     s.add_argument(
         "--token", help="- to read the token from stdin (leave it out to type it; never the token here)"
     )
@@ -1475,6 +1652,28 @@ def main(argv=None) -> int:
     )
     s.add_argument(
         "state", nargs="?", choices=("on", "off"), help="on or off (leave it out to see how it is set)"
+    )
+    s.add_argument("--by", help=BY)
+    s = p(
+        "route",
+        "How a helper gets a subscription with room: start (that helper alone) or switch (the computer's login)",
+    )
+    s.add_argument(
+        "value",
+        nargs="?",
+        choices=("start", "switch"),
+        help="start or switch (leave it out to see how it is set)",
+    )
+    s.add_argument("--by", help=BY)
+    s = p(
+        "gateway-policy",
+        "How helpers here use model gateways: direct, gateway (only), fallback (gateway first) or off",
+    )
+    s.add_argument(
+        "state",
+        nargs="?",
+        choices=("direct", "gateway", "fallback", "off"),
+        help="leave it out to see how it is set",
     )
     s.add_argument("--by", help=BY)
     s = p("check", "Does each model gateway answer (one tiny message each)")
@@ -1523,6 +1722,13 @@ def main(argv=None) -> int:
         s.add_argument("start", help="the start's id")
         if name == "finished":
             s.add_argument("--spent", help="what the helper really spent, in dollars, or unknown")
+    s = p(
+        "show",
+        "Show a ChatGPT plan or GitHub Copilot subscription's use on the Usage page (read only), or stop",
+    )
+    s.add_argument("name", help="the helper tool on a ChatGPT plan, or copilot (orch usage list names them)")
+    s.add_argument("state", help="on or off")
+    s.add_argument("--by", help=BY)
     s = p("switching", "Turn switching accounts by itself on or off")
     s.add_argument("state", help="on or off")
     s.add_argument("--by", help=BY)

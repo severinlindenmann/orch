@@ -15,7 +15,7 @@ module.exports = {
     await act('space.new', () => dlg.getByRole('button', { name: 'Make the space' }).click());
     await page.waitForFunction(() => /^#space\/s_[a-z0-9]+$/.test(location.hash));
     const where = await page.evaluate(() => location.hash);
-    await seen(['Forty children, two weeks in July', 'Nothing needs you here.']);
+    await seen(['Forty children, two weeks in July']);
 
     // two tasks from the add line (Enter adds)
     const add = page.getByPlaceholder(/Add a task and press Enter/);
@@ -61,10 +61,12 @@ module.exports = {
     // the space notes on the Files tab
     await page.getByRole('tab', { name: /Files/ }).click();
     await page.waitForFunction(() => location.hash.endsWith('/files'));
+    await page.locator('.space-notes-fold > summary').click();  // ORCH-4511: the notes fold to one line
     const notes = page.locator('textarea[data-sp-notes]');
     await notes.fill('Two children need gluten-free food.');
     await act('space.notes', () => notes.evaluate(n => n.blur()));
     await reload();
+    must((await page.locator('.space-notes-fold > summary').innerText()).includes('Two children need gluten-free food.'), 'the folded notes do not show the new words');
     must(await page.locator('textarea[data-sp-notes]').inputValue() === 'Two children need gluten-free food.', 'the space notes are gone after a reload');
 
     // delete the to-do from its ⋯ menu

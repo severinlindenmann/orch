@@ -105,6 +105,8 @@ Limits of `orch check record`:
 
 Visual work (a page, a draft, slides, a poster) moves to Review only when a task carries a picture of the finished result; the person's own picture or a before picture never counts, and pictures left in the files folder on no task are named.
 A before picture goes on with `--role support` (a second `orch check done` on the same step); no picture possible: `orch ticket status <id> done --no-picture ci-only|not-visible-yet`.
+The move to Review runs an evidence check by the kind of work: a pull request needs a check that ran (`--command` or `orch check record`), every part of Done when needs a task; what is missing comes back at once as a list (at most two send-backs in all, shared with the reviewers). Its points show on the Review card.
+The evidence challenger (only when the person turned on `workflow.evidence_challenger`): a model that did not build the work checks each part of Done when against the artifacts and writes seen, not seen or contradicted on the ticket (watch mode: nothing is sent back). The person replays it with `orch review challenge <ticket> --dry-run`.
 
 A step that is not finished can hold a note (a hand-over, what is left): `orch check note <id> c1 "<note>"`. The step
 stays open.
@@ -453,6 +455,8 @@ When the ticket reaches Review, orch sends its summary and files to the person b
 
 To tell the person something on the ticket (it shows in the ticket's history): `orch chat reply --ticket <id> "<one or two sentences>"`. Longer than 200 characters needs `--summary "<what the person must know or do, at most 200 characters>"` (orch refuses it without one): the chat shows your line first and opens the whole text under Details.
 
+A password or key you made for the person (a remote screen, a sign-in, a service key) never goes in a chat text or a note: keep it in the key store with the value on stdin, `printf '%s' "$PW" | orch chat keep "<what it is>" --kind screen|login|key --row "Address=<address>" --row "User=<user>" [--until 18:00] [--used-by "<who uses it>"]`, then answer in Chat with `--ref connection:<id>`: the person sees a card with Copy on each row and Show (30 seconds) and Copy for the hidden value. When the connection stops working: `orch chat kept <id> end`. Show, Copy and Delete are the person's own clicks on the card.
+
 Limits of `orch chat reply`:
 - A helper's text longer than 200 characters needs --summary: one or two lines of at most 200 characters, no table or code.
 
@@ -478,6 +482,17 @@ Base it on what is in the folder (never `.orch/secrets/`). Choose icons and colo
 
 When the project's checks already take pictures of the pages a pull request changes, take none yourself: `orch ask <id> "<question>" --draft "<title>" --ci-shots <pull request address> --then "<what next>"`
 puts them on the card, every page at each width.
+
+**MCP servers of this workspace** (added once, every helper tool gets them)
+
+    orch mcp list                                   # every server helpers get here, and the ones waiting for a person's OK
+    orch mcp add <name> -- <program> [args]         # a server that runs on this computer; --url https://... for one elsewhere
+    orch mcp remove <name>
+
+Names use a-z, 0-9, dash and underscore; a name the admin already shares cannot be added here. A server a helper adds
+waits for a person's OK before helpers get it: ask the person with `orch ask`. Keys never go in the command. A server
+that needs a sign-in: the person signs in once with `orch mcp signin <name>` (helpers are refused; ask with `orch ask`),
+orch keeps it outside the folder and every helper tool gets it at its next start.
 
 **Skills of this workspace** (writing or changing a skill)
 

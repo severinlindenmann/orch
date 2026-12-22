@@ -165,6 +165,9 @@
     onclick: e => { e.stopPropagation(); open(it, true); }});
   const stateCell = it => (needs(it) ? h('div', {className: 'row'}, badge(it), fixButton(it)) : null);
   const from = it => it.from || WHERE[it.where] || '';
+  // ORCH-4114: a shared skill that arrived or got a newer version since the person's last OK on the Home note
+  const freshTag = it => (it.fresh ? [' ', h('span', {className: 'badge info', title: it.fresh === 'new' ? 'Your admin added it since you last looked' : 'Your admin changed it since you last looked',
+    text: it.fresh === 'new' ? 'New' : 'Changed'})] : null);
   function control(it) {
     if (needs(it)) return null;  // ORCH-1692: a skill that needs a look never shows a green switch; Turn off is in its panel
     if (it.manage_in) return h('span', {className: 'chip outline', title: 'Turn it on or off in ' + it.manage_in, text: 'Manage in ' + it.manage_in});
@@ -267,15 +270,17 @@
         cols ? h('th', {scope: 'col', text: 'From'}) : null, state ? h('th', {scope: 'col', text: 'State'}) : null)),
       h('tbody', {}, list.map(it => h('tr', {tabindex: '0', 'aria-label': plain(it.name), onclick: () => open(it), onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(it); }},
         h('td', {}, controls.get(it)),
-        narrow ? h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}),
+        narrow ? h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), freshTag(it),
           from(it) ? h('div', {className: 'meta', 'data-from': '', text: from(it)}) : null,
           h('div', {className: 'meta', title: line(it), text: twoLines(line(it))}),
-          it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null)
-          : h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), h('div', {className: 'meta truncate', text: line(it)}),
-            it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null),  // wraps: its hint is never cut  // in the name cell: From is hidden on a phone
+          reachLine(it), it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null)
+          : h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), freshTag(it), h('div', {className: 'meta truncate', text: line(it)}),
+            reachLine(it), it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null),  // wraps: its hint is never cut  // in the name cell: From is hidden on a phone
         cols ? h('td', {className: 'nowrap', 'aria-hidden': narrow ? 'true' : null, text: from(it)}) : null,
         state ? h('td', {className: narrow ? 'nowrap' : null}, stateCell(it)) : null)))));
   }
+  // ORCH-4407: a server of the workspace's or the admin's list names the helper tools that get it, in the row too
+  const reachLine = it => (it.reach ? h('div', {className: 'meta', text: 'Helpers get it in ' + it.reach + (it.reach_not ? '. ' + it.reach_not : '')}) : null);
   // A second copy of the same name: say what it means in the row, not only in its panel (report r-1130-1253-ws-6).
   const copyLine = it => it.copy + (it.copy_row ? '. ' + it.copy_row : '');
   let drawnForm = 'wide';
@@ -308,6 +313,7 @@
         h('p', {className: 'meta', text: it.scope + '.'})) : null)
         : it.removed ? null : [h('p', {className: 'eyebrow', text: 'What helpers see'}), sees],
       facts([['File', it.file], ['Words', it.words ? String(it.words) : ''], ['Sign-in', it.signin],
+        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Counts for', it.kind === 'service' ? it.scope : ''],
         ...tools.map(([t, s]) => [t, s === 'on' ? 'Sees it' : 'Off here']),
         ...FIELDS.map(([k, label]) => [label, k === 'status' ? (STATUS[f[k]] || f[k]) : k === 'platforms' && f[k] ? f[k].split(',').map(x => PLATFORM[x.trim()] || x.trim()).join(', ') : f[k]]),
         ...Object.entries(f).filter(([k]) => !FIELDS.some(x => x[0] === k))]),
@@ -481,7 +487,7 @@
       if (filter === 'all') u.searchParams.delete('show'); else u.searchParams.set('show', filter);
       history.replaceState(history.state, '', u);
     } catch (_) { /* the view still draws; only the address does not follow */ }
-    const intro = tab === 'services' ? h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use.' + checked()}) : null;
+    const intro = tab === 'services' ? h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use. Add one once for every helper tool with orch mcp add, sign in once with orch mcp signin.' + checked()}) : null;
     $('loaded').replaceChildren(...[drawTabs(), intro, drawTools(), drawList()].filter(Boolean));
   }
   function show(which) {

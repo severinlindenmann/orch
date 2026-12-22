@@ -67,15 +67,16 @@ function tcItems(t) {
   const lines = array(t.history).filter(e => e && e.in_chat === true && typeof e.text === 'string' && e.text.trim())
     .map((e, i) => ({kind:'line', at:e.at, key:e.id || 'h-' + i + '-' + (e.at || ''), e}));
   // a plain question, and the owner cards of another workspace's request or task (ORCH-2575 router; owner 30 Nov)
-  const asks = array(t.questions).filter(q => q && typeof q.text === 'string' && (q.kind == null || ['plain', 'relay:request', 'relay:allow'].includes(q.kind)));
+  const asks = array(t.questions).filter(q => q && typeof q.text === 'string' && (q.kind == null || ['plain', 'relay:request', 'relay:allow', 'relay:webhook-hold'].includes(q.kind)));
   const asked = asks.map(q => ({kind:'question', at:q.asked_at || t.updated_at, key:'q-' + q.id, q, e:{by:'helper', at:q.asked_at}}));
   const answers = asks.filter(q => q.answer != null && !q.taken_back)
     .map(q => ({kind:'answer', at:q.answered_at || q.asked_at || t.updated_at, key:'a-' + q.id, q, e:{by:q.answered_by, at:q.answered_at}}));
-  // a question that no longer matters (taken back, the ticket moved on): one plain line, never an open card
-  const gone = asks.filter(q => q.answer == null && q.taken_back)
+  // a question that no longer matters (taken back, the ticket moved on): one plain line, never an open card. A take-back
+  // also writes "Taken back: <reason>" as the answer (ORCH-4616: that answer hid this line and kept the card)
+  const gone = asks.filter(q => q.taken_back && typeof q.taken_back === 'object')
     .map(q => ({kind:'event', at:q.taken_back.at || q.asked_at || t.updated_at, key:'gone-' + q.id,
       text:'No longer needed: ' + clean(q.text) + (q.taken_back.reason ? ' · ' + clean(q.taken_back.reason) : '')}));
-  return [...lines, ...asked.filter(x => !x.q.taken_back || x.q.answer != null), ...answers, ...gone, ...tcMemberEvents(t)].sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
+  return [...lines, ...asked.filter(x => !x.q.taken_back), ...answers, ...gone, ...tcMemberEvents(t)].sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
 }
 // Who wrote a line: the person ("You", or the name typed on the dashboard, marked not signed in), else the helper.
 // With other workspaces in the chat (team chat step 2) each line also names its workspace: a member's helper writes

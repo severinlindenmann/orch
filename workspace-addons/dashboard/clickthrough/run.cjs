@@ -45,7 +45,7 @@ const REPO = path.resolve(__dirname, '..', '..', '..');
 let SIZE = { width: 1280, height: 900 };
 /** Add-ons of this checkout the demo home has installed (off until a click-through turns one on, see server.py):
  *  every orch the run starts sees the same ones. */
-const ADDONS = ['focus', 'lessons', 'pull-requests', 'factory', 'sync', 'automation', 'browse', 'insights'];
+const ADDONS = ['focus', 'lessons', 'pull-requests', 'factory', 'sync', 'automation', 'browse', 'insights', 'skills', 'usage'];
 const UV_RUN = ['uv', 'run', '-q', '--project', path.join(REPO, 'workspace'),
   ...ADDONS.flatMap(n => ['--with-editable', path.join(REPO, 'workspace-addons', n)])];
 /** `python -I -c AT_TERMINAL <orch words>`: orch with a terminal as its input, as a person types it. An unattended
@@ -196,7 +196,7 @@ async function stayLoggedIn(ctx, base, again, file = '') {
 
 /** Record what the page does: ops sent (with their answer) and the router kinds it showed. */
 function recorder(page, base) {
-  const rec = { ops: [], pages: new Set(), errors: [], refusedOk: new Set(), failed: [], offAddons: new Set(), offViews404: 0, slowOk: new Set(), slow503: 0, signedOut: false };
+  const rec = { ops: [], pages: new Set(), errors: [], refusedOk: new Set(), failed: [], offAddons: new Set(), offViews404: 0, slowOk: new Set(), slow503: 0, failOk: new Set(), fail5xx: 0, signedOut: false };
   page.on('response', r => {
     if (r.status() < 400) return;
     const line = `${r.status()} ${r.request().method()} ${r.url().replace(base, '')}`;
@@ -209,6 +209,9 @@ function recorder(page, base) {
     // shows Try again; a click-through that waits it out names that address (slowOk) and those 503s are not counted
     const s = /^503 GET ([^?]+)/.exec(line);
     if (s && [...rec.slowOk].some(a => (a instanceof RegExp ? a.test(s[1]) : a === s[1]))) rec.slow503++;
+    // a server error the click-through answers on purpose (failOk, its own route stand-in) is no error either
+    const f = /^5\d\d (GET|POST) ([^?]+)/.exec(line);
+    if (f && rec.failOk.has(f[1] + ' ' + f[2])) rec.fail5xx++;
   });
   // the login routes: how this browser is signed in, Log out; the signed-in devices and their sign-out (ORCH-3032)
   page.on('response', r => {
@@ -227,6 +230,7 @@ function recorder(page, base) {
     if (/status of 403/.test(t) && rec.signedOut && rec.failed.at(-1) === '403 POST /session') return;
     if (/Failed to load resource: the server responded with a status of 404/.test(t) && rec.offViews404 > 0) { rec.offViews404--; return; }
     if (/Failed to load resource: the server responded with a status of 503/.test(t) && rec.slow503 > 0) { rec.slow503--; return; }
+    if (/Failed to load resource: the server responded with a status of 5\d\d/.test(t) && rec.fail5xx > 0) { rec.fail5xx--; return; }
     // name the address of a failed load (Chromium's line does not)
     rec.errors.push(`console error: ${t.slice(0, 300)}${/Failed to load resource/.test(t) && rec.failed.length ? ` (${rec.failed.at(-1)})` : ''}`);
   });
@@ -383,6 +387,9 @@ function tools(page, srv, rec, shots = null) {
      *  still being built (the page says Try again); the click-through waits that out, so those 503s are no error.
      *  A RegExp names every address it matches (an order whose id is known only later) */
     slowOk(address) { rec.slowOk.add(address); },
+    /** a server error the click-through makes itself to show a failure ('POST /api/voice/words', answered by its own
+     *  page.route with a 5xx) is no error */
+    failOk(what) { rec.failOk.add(what); },
     /** the browser is signed out on purpose (signedOut(true)) until signedOut(false): the page's refused reads (401)
      *  meanwhile are no error */
     signedOut(on = true) { rec.signedOut = !!on; },

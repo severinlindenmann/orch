@@ -12,7 +12,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 
 from agentlib import run_agent, save_transcript, automation_agent_line, automation_once
-from lib import Fail, check, http, scenario
+from lib import Fail, add_phone, check, http, scenario
 from scenarios_misc import phone
 from scenarios_pub import link_parts, opf1_decrypt
 from scenarios_ws import tload
@@ -137,7 +137,7 @@ def setup_automation(e, name: str, tool: str, interval: int = 10) -> Path:
 
 
 def pair_phone(e, ws_ids: list[str], label="Test iPhone"):
-    r = e.rel.admin.call("POST", "/admin/api/phones", {"name": label, "workspaces": ws_ids})
+    r = add_phone(e.rel.admin, label, ws_ids)
     check(r.status == 201, f"add phone: {r}")
     code = r.json()["link"].split("code=")[1]
     p = http("POST", e.rel.url + "/v1/phone/pair", None, {"code": code, "name": label})

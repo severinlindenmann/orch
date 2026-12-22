@@ -14,13 +14,7 @@ async fn question(t: &T, from: &Ws, text: &str, qid: &str) -> String {
 async fn phone_pair_once_workspaces_and_signout() {
     let t = start().await;
     let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
-    let (_, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "workspaces": [a.id]})),
-        )
-        .await;
+    let (_, v) = t.phone_code(&[&a.id], json!({"name": "P"})).await;
     assert!(v["link"]
         .as_str()
         .unwrap()
@@ -223,20 +217,29 @@ async fn phone_question_push_answer_first_wins() {
 #[tokio::test]
 async fn phone_without_a_workspace_gets_no_code() {
     // Report r-1119-1758: Show code with nothing under Can reach paired a phone that reached nothing.
+    // ORCH-4504: a phone reaches what its person may, so the code needs a person and refuses its own list.
     let t = start().await;
     let a = t.add_ws("A").await;
+    let (s, v) = t
+        .admin_json("POST", "/admin/api/phones", Some(json!({"name": "P"})))
+        .await;
+    assert_eq!(s, 422, "{v}");
+    assert!(
+        v.get("link").is_none(),
+        "no pair code for a phone without a person"
+    );
+    let person = t.add_person_on(&[&a.id]).await;
     let (s, v) = t
         .admin_json(
             "POST",
             "/admin/api/phones",
-            Some(json!({"name": "P", "workspaces": []})),
+            Some(json!({"name": "P", "person": person, "workspaces": [a.id]})),
         )
         .await;
     assert_eq!(s, 422, "{v}");
-    assert!(v.to_string().contains("Pick at least one workspace"), "{v}");
     assert!(
         v.get("link").is_none(),
-        "no pair code for a phone that reaches nothing"
+        "no pair code with a list of its own"
     );
     let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
     assert_eq!(
@@ -244,13 +247,7 @@ async fn phone_without_a_workspace_gets_no_code() {
         0,
         "no phone row left behind"
     );
-    let (s, _) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "P", "workspaces": [a.id]})),
-        )
-        .await;
+    let (s, _) = t.phone_code(&[&a.id], json!({"name": "P"})).await;
     assert_eq!(s, 201);
 }
 
@@ -266,14 +263,7 @@ async fn phone_access_edit_and_remove_by_admin() {
             .len(),
         2
     );
-    let (s, _) = t
-        .admin_json(
-            "PATCH",
-            &format!("/admin/api/phones/{}", p.0),
-            Some(json!({"workspaces": [a.id]})),
-        )
-        .await;
-    assert_eq!(s, 200);
+    t.set_rights(&t.person_of(&p.0), &[&a.id]).await; // ORCH-4504: rights of the phone's person
     assert_eq!(
         t.phone(&p, "GET", "/v1/phone/workspaces", None).await.1["items"]
             .as_array()
@@ -426,13 +416,7 @@ async fn phone_reply_unpaired_workspace_or_phone_is_refused_plainly() {
         .await;
     assert_eq!(s, 403, "{v}");
     // added but never paired (QR not scanned yet): unreachable
-    let (_, v) = t
-        .admin_json(
-            "POST",
-            "/admin/api/phones",
-            Some(json!({"name": "Unscanned", "workspaces": [a.id]})),
-        )
-        .await;
+    let (_, v) = t.phone_code(&[&a.id], json!({"name": "Unscanned"})).await;
     let (s, _) = ws_text(&t, &a, v["phone_id"].as_str().unwrap(), "hi").await;
     assert_eq!(s, 403);
     // signed out: unreachable
@@ -499,14 +483,7 @@ async fn phone_reply_refresh_lists_reachable_phones() {
     let (_, snap) = t.call(&b, "GET", "/v1/refresh", None).await;
     assert_eq!(snap["workspaces"]["phones"], json!([]));
     // admin moves the phone to B: both get a hint, lists swap
-    let (s, _) = t
-        .admin_json(
-            "PATCH",
-            &format!("/admin/api/phones/{}", p.0),
-            Some(json!({"workspaces": [b.id]})),
-        )
-        .await;
-    assert_eq!(s, 200);
+    t.set_rights(&t.person_of(&p.0), &[&b.id]).await; // ORCH-4504: rights of the phone's person
     assert!(t
         .inbox(&b)
         .await
@@ -612,13 +589,7 @@ async fn phone_name_at_pairing_is_cleaned() {
         let t = &t;
         let a = &a;
         async move {
-            let (_, v) = t
-                .admin_json(
-                    "POST",
-                    "/admin/api/phones",
-                    Some(json!({"name": "Label", "workspaces": [a.id]})),
-                )
-                .await;
+            let (_, v) = t.phone_code(&[&a.id], json!({"name": "Label"})).await;
             let code = v["link"]
                 .as_str()
                 .unwrap()
@@ -753,14 +724,7 @@ async fn phone_list_with_a_workspace_twice_shows_everything_once() {
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
     // the admin saves the same workspace twice: stored once
-    let (s, v) = t
-        .admin_json(
-            "PATCH",
-            &format!("/admin/api/phones/{}", p.0),
-            Some(json!({"workspaces": [a.id, a.id]})),
-        )
-        .await;
-    assert_eq!(s, 200, "{v}");
+    t.set_rights(&t.person_of(&p.0), &[&a.id, &a.id]).await; // ORCH-4504: rights of the phone's person
     let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
     assert_eq!(l["items"][0]["workspaces"], json!([a.id]));
     // an old row with a repeat (saved before the fix) is read once too
@@ -974,14 +938,7 @@ async fn phone_updates_hide_unlisted_workspaces_like_unknown_ones() {
     assert_eq!((s1, &v1), (200, &json!({"items": [], "next": null})));
     assert_eq!((s2, v2), (200, v1));
     // removed from the list at read time: disappears at once
-    let (s, _) = t
-        .admin_json(
-            "PATCH",
-            &format!("/admin/api/phones/{}", p.0),
-            Some(json!({"workspaces": [b.id]})),
-        )
-        .await;
-    assert_eq!(s, 200);
+    t.set_rights(&t.person_of(&p.0), &[&b.id]).await; // ORCH-4504: rights of the phone's person
     let (_, g) = t.phone(&p, "GET", "/v1/phone/updates", None).await;
     assert_eq!(g["items"], json!([]));
     // no token, no view
@@ -1427,6 +1384,8 @@ async fn a_workspace_can_take_itself_off_a_phones_list() {
     );
 
     assert_eq!(t.call(&a, "DELETE", &path, None).await.0, 204);
+    // ORCH-4504: a phone reaches what its person may, so a drop only sticks when the person loses the right
+    t.set_rights(&t.person_of(&p.0), &[&b.id]).await;
     assert_eq!(
         question_senders(&t, &p).await,
         vec![b.id.clone()],

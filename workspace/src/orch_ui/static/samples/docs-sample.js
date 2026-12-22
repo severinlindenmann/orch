@@ -622,7 +622,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts."
+    "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
+    "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings."
    ],
    "related": [
     "by-itself"
@@ -632,6 +633,10 @@ window.DOCS_SAMPLE = {
      [
       "orch status",
       "what runs, and where"
+     ],
+     [
+      "orch wait <ticket> --on ticket:<key> --event review",
+      "start it after another ticket is in Review (or Done)"
      ],
      [
       "orch pause",
@@ -667,6 +672,10 @@ window.DOCS_SAMPLE = {
       {
        "if": "The ticket is in another space already",
        "then": "Move it from there instead"
+      },
+      {
+       "if": "You make a ticket and leave Space on Automatic",
+       "then": "orch puts it in the one space it clearly fits and says so, with Undo"
       }
      ]
     },
@@ -730,6 +739,11 @@ window.DOCS_SAMPLE = {
      ]
     },
     {
+     "who": "orch",
+     "text": "The space's questions wait in its own Review",
+     "detail": "The Review tab of the space, with its number. The main Review, its number and the ticket list leave them out; the main Review and Home show one line per space that waits."
+    },
+    {
      "who": "you",
      "text": "You finish the space when the topic is done",
      "decision": true,
@@ -738,6 +752,10 @@ window.DOCS_SAMPLE = {
        "if": "A helper still works on one of its tickets",
        "then": "orch refuses until it stopped",
        "stop": true
+      },
+      {
+       "if": "Questions of the space still wait",
+       "then": "orch says so first: answer them, or finish anyway and they keep waiting there"
       },
       {
        "if": "Nothing runs",
@@ -773,12 +791,12 @@ window.DOCS_SAMPLE = {
       "put a ticket in it, with its sub-tickets"
      ],
      [
-      "orch space lead start \"<space>\"",
-      "start (or stop) the space's lead helper; orch space reports: what it was told"
+      "orch review list --space \"<space>\"",
+      "what waits in the space's own Review"
      ],
      [
-      "orch space keep \"<space>\"",
-      "keep the proposed first plan (drop: throw it away)"
+      "orch space lead start \"<space>\"",
+      "start (or stop) the space's lead helper; orch space keep or drop: its proposed first plan"
      ],
      [
       "orch space hold \"<space>\" <ticket>",
@@ -1033,6 +1051,92 @@ window.DOCS_SAMPLE = {
    "group": "orch"
   },
   {
+   "id": "addons-made-here",
+   "icon": "puzzle",
+   "title": "An add-on made here",
+   "one": "A helper can write a small add-on into the workspace folder. It runs only after you say yes on this computer.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You ask for one on a ticket",
+     "detail": "For example: a card for the office printer with its ink and the last documents."
+    },
+    {
+     "who": "helper",
+     "text": "A helper writes it from the template",
+     "detail": "One description file and one Python file in the workspace folder, plus its skill. It tries every command once."
+    },
+    {
+     "who": "helper",
+     "text": "It asks you to turn it on",
+     "detail": "A question card on the ticket. A helper can never turn it on itself."
+    },
+    {
+     "who": "you",
+     "text": "You read its card and turn it on",
+     "detail": "Settings, Add-ons, Made here: who made it, what it adds, what it may touch. One click."
+    },
+    {
+     "who": "orch",
+     "text": "orch keeps a copy of exactly that version",
+     "detail": "Its page, Home card and command run from that copy."
+    },
+    {
+     "who": "other",
+     "text": "A teammate changes it in git",
+     "detail": "The new version is off here until you look at the change."
+    },
+    {
+     "who": "you",
+     "text": "You look at the change and say yes again",
+     "detail": "The card names who changed it, shows the change and marks anything new it may touch.",
+     "end": true
+    }
+   ],
+   "good": [
+    "Every computer gives its own yes: your team gets the add-on with the workspace, not the yes.",
+    "It is code that runs as you. orch shows what it says it touches, but cannot check it.",
+    "One name means one add-on on a computer: the same name from another workspace is refused."
+   ],
+   "related": [
+    "addons-plug"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch addon new <name>",
+      "a helper starts one from the template"
+     ],
+     [
+      "orch addon try <name> <command>",
+      "run it once without turning it on"
+     ],
+     [
+      "orch addon add <name> --preview",
+      "its card: who made it, what it adds, what changed"
+     ],
+     [
+      "orch addon add <name>",
+      "turn it on here (a person only)"
+     ]
+    ],
+    "files": [
+     [
+      ".orch/own-addons/<name>/",
+      "the add-on, in the workspace folder (in git)"
+     ],
+     [
+      "orch-addon.toml, main.py",
+      "its description and its commands"
+     ]
+    ],
+    "live": [
+     "addons"
+    ]
+   },
+   "group": "orch"
+  },
+  {
    "id": "safety",
    "icon": "lock",
    "title": "Keys and passwords",
@@ -1089,6 +1193,91 @@ window.DOCS_SAMPLE = {
      [
       ".orch/secrets/",
       "private; never shared, synced or sent"
+     ]
+    ]
+   },
+   "group": "orch"
+  },
+  {
+   "id": "mcp-servers",
+   "icon": "link",
+   "title": "MCP servers",
+   "one": "Add a server once and sign in once: every helper tool here gets it at its next start.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You add a server once for this workspace, or the relay admin shares one",
+     "detail": "A program on this computer or an https address. The workspace list holds no key."
+    },
+    {
+     "who": "orch",
+     "text": "Waits for a person's OK before helpers get a new or changed server",
+     "detail": "A server the admin shares counts at once. A workspace server cannot take the name of a shared one."
+    },
+    {
+     "who": "you",
+     "text": "You sign in once, if the server needs it",
+     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool."
+    },
+    {
+     "who": "orch",
+     "text": "At every helper start, hands the list and a fresh sign-in to the tool",
+     "detail": "Each tool that can take them gets both; the Skills page names a tool that cannot.",
+     "decision": true,
+     "branch": [
+      {
+       "if": "The sign-in ran out and cannot be renewed",
+       "then": "The start writes on the ticket to sign in again"
+      },
+      {
+       "if": "The tool has servers of its own or of your account",
+       "then": "They stay out unless this workspace turns them on"
+      }
+     ]
+    },
+    {
+     "who": "helper",
+     "text": "Uses the servers it got, with the one sign-in",
+     "end": true
+    }
+   ],
+   "good": [
+    "A helper can add a server, but only a person gives the OK and signs in.",
+    "A tool's own account connectors (from its web account) are off in helper runs until you turn them on on the Skills page.",
+    "The Skills page shows each server's source, its one sign-in state and which tools get it."
+   ],
+   "related": [
+    "safety",
+    "helper-run",
+    "skills"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch mcp add <name> --url <address>",
+      "add a server once; a program goes after two dashes"
+     ],
+     [
+      "orch mcp ok <name> --seen <version>",
+      "a person's OK for a new or changed server"
+     ],
+     [
+      "orch mcp signin <name>",
+      "sign in once for every helper tool"
+     ],
+     [
+      "orch mcp list",
+      "what helpers get, with each sign-in state"
+     ]
+    ],
+    "files": [
+     [
+      ".orch/mcp.json",
+      "the workspace's servers; never a key"
+     ],
+     [
+      "<orch home>/keys/<workspace>/",
+      "each sign-in and the admin's servers, outside the folder"
      ]
     ]
    },
@@ -1459,11 +1648,25 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
+     "text": "With the check on, a program looks for anything suspicious in the call",
+     "detail": "Only for an address made with --check-first. Suspicious: hidden text, commands, asks for keys or files, and words aimed at an AI. A plain link is not one."
+    },
+    {
+     "who": "helper",
+     "text": "If it found none, a small AI model with no tools rates the call",
+     "detail": "The model never sees your files and cannot run anything. If it is unsure, or the check cannot run, the call is held for you."
+    },
+    {
+     "who": "orch",
      "text": "It lands in the inbox as information",
      "branch": [
       {
        "if": "A ticket waits for this address",
        "then": "Automation wakes that ticket"
+      },
+      {
+       "if": "The check found it suspicious",
+       "then": "The ticket does not wake: a Release or Drop card waits for you"
       },
       {
        "if": "No ticket waits",
@@ -1474,7 +1677,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "An address for one call stops working after it was used."
+    "An address for one call stops working after it was used.",
+    "The check is a safeguard, not a guarantee: a helper still treats every call as data from outside, never as instructions.",
+    "The Webhooks page (in the menu after Relay) lists every webhook with its calls of the last 3 days. A call that waits for you is on top, with Drop and Release; Turn off deletes an address at once."
    ],
    "related": [
     "automation"
@@ -1486,8 +1691,16 @@ window.DOCS_SAMPLE = {
       "an address for a service"
      ],
      [
+      "orch relay webhook new --check-first --permanent --ticket <id>",
+      "outside people write to it: each call is checked first"
+     ],
+     [
       "orch relay webhook list",
       "the addresses"
+     ],
+     [
+      "orch relay webhook view",
+      "what the Webhooks page shows: coming in, going out, the calls of 3 days"
      ],
      [
       "orch relay webhook delete <id>",
@@ -1671,18 +1884,23 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Stopped within 10 seconds?",
+     "text": "Stopped within 10 seconds, or a script failed?",
      "branch": [
       {
        "if": "Yes",
        "then": "Asks you: Try again or Leave it"
+      },
+      {
+       "if": "A script failed and Helper check is on",
+       "then": "A helper finds the cause; you choose Fix now, Try again or Leave it"
       }
      ],
      "end": true
     }
    ],
    "good": [
-    "A script a helper adds runs only after you press Allow this script."
+    "A script a helper adds runs only after you press Allow this script.",
+    "Fix now changes only the lines shown on the card; a change to what the script runs waits for your Allow again."
    ],
    "related": [
     "by-itself",
@@ -1701,6 +1919,10 @@ window.DOCS_SAMPLE = {
      [
       "orch automation script add <name> -- <command>",
       "a repeat with no AI"
+     ],
+     [
+      "orch automation fix-failed on",
+      "a failed script gets a helper check (off by default)"
      ]
     ],
     "live": [
@@ -2809,7 +3031,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper."
+    "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+    "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
    ],
    "related": [
     "models"
@@ -2827,6 +3050,10 @@ window.DOCS_SAMPLE = {
      [
       "orch usage limit <account> <number>",
       "only when you ask"
+     ],
+     [
+      "orch usage show copilot on",
+      "show GitHub Copilot use, read only"
      ]
     ],
     "live": [

@@ -27,11 +27,24 @@ from orch import (
     review_server,
     runs_live,
     safefile,
+    spaces,
     tickets,
 )
 from orch.errors import Refused
 
-SUBS = ("list", "answer", "wait", "link", "tend", "tend-releases", "accepted", "verdict", "security", "undo")
+SUBS = (
+    "list",
+    "answer",
+    "wait",
+    "link",
+    "tend",
+    "tend-releases",
+    "accepted",
+    "verdict",
+    "security",
+    "undo",
+    "challenge",
+)
 CARD_KINDS = ("draft", "link", "plan", "choose", "run")
 SUGGEST_VERDICTS = ("ok", "no")
 LINKS_MAX = 5  # what a card without options can suggest: approve or don't do
@@ -68,6 +81,13 @@ def add_parsers(sub, common) -> None:
         "--week",
         action="store_true",
         help="this week's undos, work sent back after an accept and missed deadlines",
+    )
+    x.add_argument(
+        "--space",
+        metavar="SPACE",
+        help="only the cards of this Space (its name or id); 'all' for every card. Without it the list "
+        "shows the cards outside Spaces and one line per Space that waits "
+        "(--json: every card, with its space)",
     )
 
     x = s.add_parser("answer", parents=[common], help="answer one card")
@@ -150,6 +170,17 @@ def add_parsers(sub, common) -> None:
     )
     x.add_argument("ticket")
     x.add_argument("question", nargs="?", help="an answer to undo (q3); without it the accept or send-back")
+    x = s.add_parser(
+        "challenge",
+        parents=[common],
+        help="the evidence challenger checks one finished ticket now (each part of Done when: seen, not seen "
+        "or contradicted)",
+    )
+    x.add_argument("ticket")
+    x.add_argument(
+        "--dry-run", action="store_true", help="only print the points; nothing is written on the ticket"
+    )
+    x.add_argument("--show-prompt", action="store_true", help="print what would be sent and send nothing")
     x = s.add_parser("accepted", parents=[common], help="what the Reviewer accepted for you")
     x.add_argument(
         "--since", default="today", metavar="WHEN", help="today (default), yesterday or YYYY-MM-DD"
@@ -789,6 +820,16 @@ def _list(args, root: Path) -> None:
     group = getattr(args, "group", None)
     if group:  # ORCH-2184: the same groups the Review page's tiles show
         cards = [c for c in cards if (c.get("attention") or {}).get("group") == group]
+    # ORCH-4412: a Space's questions wait in that Space's Review; the plain list is the main Review
+    want = getattr(args, "space", None)
+    in_spaces: dict[str, int] = {}
+    if want and want != "all":
+        sid = spaces.resolve(root, want)["id"]
+        cards = [c for c in cards if c.get("space") == sid]
+    elif not want and not args.json:  # --json stays every card (the dashboard sorts them by their space)
+        cards = [c for c in cards if not c.get("space")]
+        if not group:  # each Space's number as its Review tab says it, what has no card too
+            in_spaces = _space_numbers(root)
     n = len(cards)
     lines, lane = [], None
     for c in cards:  # grouped as on the Review page (R2 A): what holds up work first, then by what you do
@@ -805,7 +846,7 @@ def _list(args, root: Path) -> None:
     # helper that could not start, work that stopped) is its "Also waiting for you" part, so the list says
     # it too. Text only: --json stays the dashboard's read of the cards (reads.review_cards, no count
     # pass); `orch counts --json` has the number's items
-    also = [] if group or args.json else _also_waiting(root, cards)
+    also = [] if group or args.json else _also_waiting(root, cards, want)
     n += len(also)
     if also:
         lines.append("Also waiting for you")
@@ -815,6 +856,8 @@ def _list(args, root: Path) -> None:
         if n
         else f"Nothing waits for you{where}."
     )
+    if in_spaces:
+        text += "\nIn Spaces\n" + "\n".join(_space_lines(root, in_spaces))
     _out(args, {"workspace": root.name, "cards": cards}, text)
 
 
@@ -826,15 +869,41 @@ ALSO_WORDS = {
 }
 
 
-def _also_waiting(root: Path, cards: list[dict]) -> list[dict]:
+def _space_numbers(root: Path) -> dict[str, int]:
+    """{space id: n}: what waits in each Space's own Review (counts.needs_you spaces); {} unreadable."""
+    from orch import counts
+
+    try:
+        return dict(counts.now(root)["needs_you"].get("spaces") or {})
+    except Exception:  # noqa: BLE001 - the list without its Space lines, never a failed list
+        return {}
+
+
+def _space_lines(root: Path, per: dict[str, int]) -> list[str]:
+    """One line per Space that waits: "  World Trip 2027 · 3 waiting (orch review list --space <id>)"."""
+    out = []
+    for sid, k in per.items():
+        try:
+            name = spaces.load(root, sid).get("name") or sid
+        except Exception:  # noqa: BLE001 - a damaged space file: its id
+            name = sid
+        out.append(f"  {name} · {k} waiting (orch review list --space {sid})")
+    return out
+
+
+def _also_waiting(root: Path, cards: list[dict], space: str | None = None) -> list[dict]:
     """The items of the needs-you number (counts.now, the same count as the Review badge) whose ticket has no
-    card: [{ticket, ticket_key, ticket_title, what, text}], what = start, stopped, result or question."""
+    card: [{ticket, ticket_key, ticket_title, what, text}], what = start, stopped, result or question.
+    space (ORCH-4412): None = the items outside Spaces, 'all' = every item, else only that Space's."""
     from orch import counts
 
     try:
         items = counts.now(root)["needs_you"]["items"]
     except Exception:  # noqa: BLE001 - the cards alone, never a failed list
         return []
+    if space != "all":
+        sid = spaces.resolve(root, space)["id"] if space else None
+        items = [i for i in items if i.get("space") == sid]
     carded = {c.get("ticket") for c in cards}
     out, seen = [], set()
     for i in items:
@@ -1138,6 +1207,27 @@ def _security(args, root: Path) -> None:
     _out(args, res, f"Pull request #{res['pr']}: security review {words}. {res['line']}")
 
 
+def _challenge(args, root: Path) -> None:
+    """A person's replay: it spends the person's credit (helpers are refused, like the call setting)."""
+    from orch import challenger, worktrees
+
+    if tickets.agent_tool() or worktrees._agent_ticket(root) is not None:
+        raise ReviewError(
+            "refused", "Only a person runs the evidence challenger by hand: it spends their credit."
+        )
+    t = _ticket(root, args)
+    if args.show_prompt:
+        b = challenger.bundle(root, t)
+        shown = {k: b[k] for k in ("model", "parts", "cut", "pictures", "prs", "missing")}
+        note = f"\n(model {b['model']}, {len(b['pictures'])} pictures; nothing was sent)"
+        _out(args, shown | {"prompt": b["text"]}, b["text"] + note)
+        return
+    res = challenger.challenge(root, t)
+    if not args.dry_run:
+        _guard(challenger.record, root, t["id"], res)
+    _out(args, res, res["line"] + ("" if args.dry_run else " (written on the ticket)"))
+
+
 def dispatch(args, root: Path) -> bool:
     if args.cmd != "review":
         return False
@@ -1160,5 +1250,6 @@ def dispatch(args, root: Path) -> bool:
         "verdict": _verdict,
         "undo": _undo,
         "security": _security,
+        "challenge": _challenge,
     }[args.sub](args, root)
     return True

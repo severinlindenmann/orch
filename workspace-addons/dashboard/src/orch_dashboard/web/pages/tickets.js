@@ -10,7 +10,7 @@ let ticketSearch = '', ticketMine = false, ticketPerson = '', ticketGroup = '';
 let ticketTop = false;
 // ORCH-4223 (Spaces 2, draft D2 the owner approved): tickets that live in an open Space are left out of the List, the
 // Board and the Calendar until the person ticks "Space tickets" in the Show menu; a Space ticket that needs the person
-// always shows. Kept per person in this browser like Top tickets only; on the address as spaces=1.
+// stays out too (ORCH-4412: the Space's Review is its place). Kept per person in this browser like Top tickets only; on the address as spaces=1.
 let ticketSpaces = false;
 // ORCH-2581 (owner picked draft B, 30 Nov): two places at the top of the page. Work (default) is every ticket that gets
 // finished; Ongoing holds the tickets that never finish: the ones that repeat by themselves and the ones a person marked
@@ -35,7 +35,7 @@ function ticketAddress(over = {}) {
   const who = 'who' in over ? over.who : ticketPerson, part = 'part' in over ? over.part : ticketGroup, mode = 'cal' in over ? over.cal : calMode, day = 'day' in over ? over.day : calDay;
   const top = 'top' in over ? over.top : ticketTop, shelf = 'shelf' in over ? over.shelf : ticketShelf, spaces = 'spaces' in over ? over.spaces : ticketSpaces;
   const p = new URLSearchParams();
-  if (shelf === 'ongoing') p.set('shelf', 'ongoing');
+  if (shelf === 'ongoing' || shelf === 'queue') p.set('shelf', shelf);
   if (view) p.set('view', view);
   if (q) p.set('q', q);
   if (who) p.set('who', who);
@@ -59,7 +59,7 @@ function writeTicketAddress() {
 function ticketAddressPart() {
   const full = typeof location === 'object' ? String(location.hash || '') : '', at = full.indexOf('?'), p = new URLSearchParams(at < 0 ? '' : full.slice(at + 1));
   const layout = ['board', 'calendar', 'list'].includes(p.get('layout')) ? p.get('layout') : '';
-  return (p.get('q') || '') + '|' + (p.get('who') || '') + '|' + (p.get('part') || '') + '|' + (p.get('top') === '1' ? 'top' : '') + '|' + (p.get('spaces') || '') + '|' + (p.get('shelf') === 'ongoing' ? 'ongoing' : '') + '|' + layout + (layout === 'calendar' ? '|' + (p.get('cal') || '') + '|' + (p.get('day') || '') : '');
+  return (p.get('q') || '') + '|' + (p.get('who') || '') + '|' + (p.get('part') || '') + '|' + (p.get('top') === '1' ? 'top' : '') + '|' + (p.get('spaces') || '') + '|' + (['ongoing', 'queue'].includes(p.get('shelf')) ? p.get('shelf') : '') + '|' + layout + (layout === 'calendar' ? '|' + (p.get('cal') || '') + '|' + (p.get('day') || '') : '');
 }
 function syncTicketAddress() {
   const key = ticketAddressPart();
@@ -71,7 +71,7 @@ function syncTicketAddress() {
   ticketGroup = p.get('part') || '';
   ticketTop = p.has('top') ? p.get('top') === '1' : storedTop();
   ticketSpaces = p.has('spaces') ? p.get('spaces') === '1' : storedSpaces();
-  ticketShelf = p.get('shelf') === 'ongoing' ? 'ongoing' : '';
+  ticketShelf = ['ongoing', 'queue'].includes(p.get('shelf')) ? p.get('shelf') : '';
   if (['board', 'calendar', 'list'].includes(p.get('layout'))) ticketView = p.get('layout');
   else if (at < 0 || !p.has('layout')) { try { ticketView = storedTicketView(); } catch (_) { ticketView = 'list'; } }
   calMode = p.get('cal') === 'week' ? 'week' : 'month';
@@ -227,11 +227,12 @@ const topOnly = items => ticketTop ? topTickets(items) : items;
 let spaceRead = null, spaceById = new Map();
 function spaceOf(t) {
   const list = Array.isArray(state?.spaces) ? state.spaces : [];
-  if (spaceRead !== list) { spaceRead = list; spaceById = new Map(list.filter(s => s && s.id).map(s => [s.id, s])); }
+  if (spaceRead !== list) { spaceRead = list; spaceById = new Map(list.filter(s => s && s.id && !s.finished).map(s => [s.id, s])); }
   return t && typeof t.space === 'string' && t.space ? spaceById.get(t.space) || null : null;
 }
-// A Space ticket the Show menu leaves out: in an open Space and not needing the person (a question always shows).
-const spaceHides = t => !!spaceOf(t) && !inView(t, 'needs-you');
+// A Space ticket the Show menu leaves out: in an open Space, also when it needs the person (ORCH-4412: its questions
+// wait in that Space's own Review).
+const spaceHides = t => !!spaceOf(t);
 const spaceOnly = items => ticketSpaces ? items : items.filter(t => !spaceHides(t));
 // The small chip after a Space ticket's title: the Space's icon and name (kit .space-chip). `tight` (a month cell of
 // the Calendar): the icon alone when the Space has one, the name in its tooltip.
@@ -363,14 +364,15 @@ function shelfTickets(items) {
   return ticketShelf === 'ongoing' ? items.filter(t => ongoingOf(t)) : items.filter(t => !ongoingOf(t) || inView(t, 'needs-you'));
 }
 const ONGOING_GROUPS = [['repeating', 'Repeating'], ['kept', 'Kept open']];
-// The two places as the master's tabs (links: the address holds the choice). Shown once a ticket is Ongoing, or while
-// Ongoing is open (so its empty state can say how a ticket gets there).
+// The places as the master's tabs (links: the address holds the choice). Ongoing is shown once a ticket is Ongoing, or
+// while it is open (so its empty state can say how a ticket gets there). ORCH-4520: Queue (pages/queue.js) is always
+// there: what runs, what starts next and when, with the start settings; its number is the tickets in line.
 function shelfTabs() {
-  const n = tickets().filter(t => ongoingOf(t)).length;
-  if (!n && ticketShelf !== 'ongoing') return null;
-  const tab = (id, label, count) => h('a', {href:ticketAddress({shelf:id}), 'aria-current':ticketShelf === id ? 'page' : null, 'data-key':'shelf-' + (id || 'work')},
-    label, count != null ? h('sup', {}, String(count)) : null);
-  return h('nav', {className:'tabs ticket-shelf', 'aria-label':'Work or ongoing tickets', 'data-key':'shelf-tabs'}, tab('', 'Work'), tab('ongoing', 'Ongoing', n));
+  const n = tickets().filter(t => ongoingOf(t)).length, q = typeof queueInLine === 'function' ? queueInLine() : null;
+  const tab = (id, label, count) => h('a', {href:ticketAddress({shelf:id}), 'aria-current':ticketShelf === id ? 'page' : null, 'data-key':'shelf-' + (id || 'work'),
+    'aria-label':id === 'queue' && count ? 'Queue, ' + count + ' in line' : null}, label, count ? h('sup', {}, String(count)) : null);
+  const more = [n || ticketShelf === 'ongoing' ? tab('ongoing', 'Ongoing', n) : null, typeof queuePage === 'function' ? tab('queue', 'Queue', q) : null].filter(Boolean);
+  return more.length ? h('nav', {className:'tabs ticket-shelf', 'aria-label':'Work, ongoing tickets or the queue', 'data-key':'shelf-tabs'}, tab('', 'Work'), ...more) : null;
 }
 // What a ticket's menu offers for Ongoing: Keep open on a ticket that gets finished, Stop keeping open on a kept one;
 // a repeating ticket is in Ongoing because it repeats (its repeat is changed on its own page).
@@ -429,7 +431,7 @@ function showMenu() {
       h('p', {className:'eyebrow'}, 'Show'),
       spacesHere ? opt('spaces', 'Space tickets', ticketSpaces, spaceN) : null,
       subsHere ? opt('subs', 'Sub-tickets', !ticketTop, subN) : null,
-      spacesHere ? h('p', {className:'meta show-note', id:'show-note'}, 'A Space ticket that needs you always shows.') : null));
+      spacesHere ? h('p', {className:'meta show-note', id:'show-note'}, 'Their questions wait in their Space\u2019s Review.') : null));
 }
 // A tick in the Show menu: ticked = shown. The menu stays open, so both lines can be changed at once.
 function showOption(id, on) {
@@ -1502,6 +1504,8 @@ function list() {
   // ORCH-1699: no ticket at all: no views, filters or search, only the first step
   if (!tickets().length) return fragment(heading('Tickets'), ticketsEmpty());
   // the needs-you number shows only on the Review badge of the menu (ORCH-1616, owner: less noise)
+  // ORCH-4520: the Queue tab is its own page under the same heading and tabs (no views, filters or layouts)
+  if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), queuePage());
   const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), tickets().length ? viewToggle() : null];
   // ORCH-2581: Ongoing with nothing in it says how a ticket gets there
   if (!visible.length && ticketShelf === 'ongoing' && !(ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'Nothing ongoing',

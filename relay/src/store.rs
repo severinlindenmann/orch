@@ -117,6 +117,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::phonegate::init(c);
     crate::groups::init(c)?;
     crate::subs::init(c)?;
+    crate::subs_seen::init(c)?;
     crate::signgate::init(c)?;
     crate::msgv2::init(c)?;
     crate::webhooks::init(c)?;
@@ -124,7 +125,9 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::idle::init(c)?;
     crate::signin::init(c)?;
     crate::webapp::init(c)?;
+    crate::mac::init(c)?;
     crate::places::init(c)?;
+    crate::gateways::init(c)?;
     Ok(())
 }
 
@@ -371,6 +374,15 @@ fn insert_message_rows(
                     params![b, id],
                 )?;
             }
+        }
+    }
+    // ORCH-4005: thumbs an inbox_view names: the phone it went to may read them.
+    if msg["type"] == "text" {
+        for (b, _) in crate::rules::inbox_view_thumbs(&msg["body"]["inbox_view"]) {
+            c.execute(
+                "INSERT OR IGNORE INTO view_blobs(blob_id,msg_id) VALUES(?1,?2)",
+                params![b, id],
+            )?;
         }
     }
     // Blobs a question's card_files name: phones the question went to may read them too.
