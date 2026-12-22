@@ -232,7 +232,7 @@ def test_a_guide_file_attach_does_not_take_gets_another_name_too(proj, run, rel)
 def test_a_rerun_keeps_one_copy_of_a_renamed_file(proj):
     tid = tickets.create(proj, "Theirs", "human:me")["id"]
     for _ in range(2):
-        assert relay._attach_request_file(proj, tid, "x/CLAUDE.md", b"notes") == "received-CLAUDE.md"
+        assert relay._attach_request_file(proj, tid, "x/CLAUDE.md", b"notes") == ("received-CLAUDE.md", "")
     assert _on_ticket(proj, tid) == ["received-CLAUDE.md"]
 
 
@@ -283,3 +283,135 @@ def test_over_todays_room_the_request_starts_and_the_file_is_named(proj, run, re
     run("relay", "inbox")
     assert sorted(len(_on_ticket(proj, t["id"])) for t in _made(proj)) == [0, 1]
     assert len(relay.pickups(proj, waiting=True)) == 2
+
+
+# ---- files that run when opened, or are not what they say (security review ORCH-4818, ORCH-4967)
+
+ZIP = b"PK\x03\x04 a zip"
+EXE = b"MZ\x90\x00\x03\x00"
+REFUSED_KINDS = [
+    # the four of the review, then the same kinds under other spellings and names that change when cleaned
+    ("setup.exe", EXE),
+    ("invoice.command", b"#!/bin/sh\nopen .\n"),
+    ("bill.lnk", b"L\x00\x00\x00"),
+    ("macro.xlsm", ZIP),
+    ("page.html", b"<script>1</script>"),
+    ("p.svg", b"<svg onload='1'/>"),
+    ("SETUP.EXE", EXE),
+    ("setup.exe.", EXE),
+    ("setup.exe ", EXE),
+    ("setup.e\u200bxe", EXE),
+    ("x\\setup.exe", EXE),
+    ("prices.csv.exe", EXE),
+    ("old.xls", b"\xd0\xcf\x11\xe0"),
+    ("run.sh", b"#!/bin/sh\n"),
+    ("tool.py", b"print(1)\n"),
+    ("bundle.7z", b"7z\xbc\xaf"),
+    ("setup", EXE),
+]
+
+
+def _refused(proj, run, rel, name, data):
+    """The ticket starts, the file is not on it, and the helper is told how to fetch it (returned)."""
+    connect(run, rel)
+    _may_give_tasks(proj)
+    _file(rel, 1, "Please look at this", data=data, name=name)
+    run("relay", "inbox")
+    (t,) = _made(proj)
+    (told,) = runs.undelivered(proj, t["id"])
+    assert _on_ticket(proj, t["id"]) == []
+    assert "orch relay download m_reqfile000000001" in told["text"]
+    assert len(relay.pickups(proj, waiting=True)) == 1, "the request starts without its file"
+    return told["text"]
+
+
+@pytest.mark.parametrize(("name", "data"), REFUSED_KINDS)
+def test_a_kind_that_is_not_taken_never_lands_on_the_ticket(proj, run, rel, name, data):
+    said = _refused(proj, run, rel, name, data)
+    assert relay.NOT_THIS_KIND in said and relay.NOT_FETCHED not in said
+
+
+def test_a_refused_kind_stays_off_the_ticket_before_the_card_is_answered(proj, run, rel):
+    connect(run, rel)
+    _file(rel, 1, "Please look at this", data=EXE, name="setup.exe")
+    run("relay", "inbox")
+    (t,) = _made(proj)
+    assert len(t["questions"]) == 1 and _on_ticket(proj, t["id"]) == []
+
+
+def test_a_refused_kind_sent_together_with_a_request_stays_off_its_ticket(proj, run, rel):
+    connect(run, rel)
+    _file(rel, 1, "Please check these prices")
+    _file(rel, 2, data=EXE, name="setup.exe")
+    run("relay", "inbox")
+    (t,) = _made(proj)
+    assert _on_ticket(proj, t["id"]) == ["prices.csv"]
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("bill.pdf", EXE),
+        ("photo.png", b"<script>1</script>"),
+        ("memo.docx", EXE),
+        ("voice.mp3", EXE),
+        ("prices.csv", EXE),
+        ("notes.txt", b"%PDF-1.7 \xe4"),
+        ("data.zip", EXE),
+        ("nothing.csv", b""),
+    ],
+)
+def test_the_first_bytes_are_checked_and_never_skipped(proj, name, data):
+    tid = tickets.create(proj, "Theirs", "human:me")["id"]
+    assert relay._attach_request_file(proj, tid, name, data) == (None, relay.NOT_ITS_NAME)
+    assert _on_ticket(proj, tid) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("handover.zip", ZIP),
+        ("excel.csv", "Größe;Preis\n1;2\n".encode("cp1252")),
+        ("unicode.txt", "Größe\t2\n".encode("utf-16")),
+        ("bill.pdf", b"%PDF-1.7"),
+        ("plan.xlsx", ZIP),
+    ],
+)
+def test_the_kinds_a_request_may_bring_are_kept_byte_for_byte_once(proj, name, data):
+    tid = tickets.create(proj, "Theirs", "human:me")["id"]
+    for _ in range(2):
+        assert relay._attach_request_file(proj, tid, name, data) == (name, "")
+    assert _on_ticket(proj, tid) == [name]
+    assert (tickets.artifacts_dir(proj, tid) / name).read_bytes() == data
+
+
+def test_a_file_over_the_limit_is_never_saved_whatever_its_encoding(proj, monkeypatch):
+    monkeypatch.setattr(tickets, "ATTACH_MAX", 5)
+    tid = tickets.create(proj, "Theirs", "human:me")["id"]
+    for name, data in (("a.csv", b"\xe4;b;c;d"), ("a.zip", ZIP)):
+        assert relay._attach_request_file(proj, tid, name, data) == (None, relay.NOT_FETCHED)
+    assert _on_ticket(proj, tid) == []
+
+
+def test_the_same_bytes_under_another_kind_are_not_taken_for_the_file(proj):
+    tid = tickets.create(proj, "Theirs", "human:me")["id"]
+    for name in ("a.txt", "a.csv"):
+        assert relay._attach_request_file(proj, tid, name, b"x") == (name, "")
+
+
+def test_a_long_name_never_ends_in_a_kind_that_runs(proj):
+    tid = tickets.create(proj, "Theirs", "human:me")["id"]
+    for n in range(60, 130):
+        relay._attach_request_file(proj, tid, "a" * n + ".exe.zip", ZIP + str(n).encode())
+    assert {n.rpartition(".")[2] for n in _on_ticket(proj, tid)} == {"zip"}
+
+
+@pytest.mark.parametrize("name", ["setup.exe", "invoice.command", "bill.lnk", "macro.xlsm"])
+@pytest.mark.parametrize(("how", "by"), [("person", "human:me"), ("agent", "agent:claude")])
+def test_through_the_inbox_a_kind_that_runs_is_refused_too(proj, name, how, by):
+    """The other way a workspace's file reaches a ticket: the Inbox, whoever puts it there."""
+    tid = tickets.create(proj, "Ours", "human:me")["id"]
+    d = inbox_drop.drop(proj, [(name, EXE)], source="workspace", frm=PEER)
+    with pytest.raises(tickets.Refused):
+        inbox_drop.put(proj, [x["id"] for x in d["items"]], tid, how=how, by=by)
+    assert _on_ticket(proj, tid) == []

@@ -108,8 +108,10 @@ the Always list) and the pickup is held until a person answers it (`orch relay p
 "waits for your OK"; a helper's answer is refused and never counts). No closes the ticket and passes the message to
 the Chat helper, which answers the sender in plain words. Later messages about the same request land on this ticket
 and wait for the same answer. Both a standing "may open new requests" (Always list, whole workspace)
-and the workspace's Always allow for tasks count. A request's file is put on its ticket; one that is over 25 MB or gone
-is named there with how to fetch it. A file from outside or from a phone whose final name is one an agent tool reads as its guide
+and the workspace's Always allow for tasks count. A request's file is put on its ticket when it is text, a picture, a
+recording, a PDF or Office document, a zip, or a table in another encoding, and its first bytes fit its name; any other
+kind (a program, a shortcut, an Office file with macros, a web page; ORCH-4967), and one that is over 25 MB or gone, is
+named there with how to fetch it. A file from outside or from a phone whose final name is one an agent tool reads as its guide
 (CLAUDE.md, AGENTS.md ...) is saved as `received-<name>`, on a ticket, in the Inbox and in `received/`. A file sent within 2 minutes of the first message of that workspace's request (or
 task) lands on the same ticket (rule `together`). A file with no words that belongs to no request waits in the Inbox. Otherwise only a message that names the Chat ticket goes
 to Chat.

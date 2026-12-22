@@ -7235,7 +7235,8 @@ ATTACH_ORIGINALS = {
 # CSP) or hands it out as a download. The Inbox does the same for what a person puts on a ticket and for the
 # person's own drops (ORCH-4692, inbox_place.any_type). Files that run when a person opens them
 # (double-click) stay out: programs, installers, scripts Windows runs by itself, shortcuts, Office files with
-# macros. What is put on a ticket from outside with no person's click keeps the short lists above.
+# macros. What is put on a ticket from outside with no person's click keeps the short lists above (a
+# workspace's request may also bring a zip and text that is not UTF-8: relay._attach_request_file, ORCH-4967).
 ATTACH_REFUSED = frozenset(
     {
         *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),

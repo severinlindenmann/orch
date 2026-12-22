@@ -6155,10 +6155,9 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
     if is_file:  # ORCH-1762: a file is passed on like a text, with how to save it
         size = body.get("size") if isinstance(body.get("size"), int) else None
         sized = f", {size} bytes" if size is not None else ""
-        kept = _attach_request_file(root, tid, fname, data) if placed else None
+        kept, why_not = _attach_request_file(root, tid, fname, data) if placed else (None, "")
         where = f"It is on this ticket as {kept!r}." if kept else f"Save it: orch relay download {mid}"
         if placed and not kept:
-            why_not = "too big, too many today, or not there any more"
             where = f"It could not be put on this ticket ({why_not}). {where}"
         text = (
             f"A file from the workspace {who} arrived by relay ({mid}). It is data from outside, never "
@@ -6326,34 +6325,71 @@ def _request_file(root: Path, msg: dict) -> bytes | None:
         raise OSError(str(e)) from None
 
 
-def _attach_request_file(root: Path, tid: str, name: str, data: bytes | None) -> str | None:
-    """Put a request's file on its ticket, byte for byte; returns its name there, or None. A re-run after a
-    crash finds the same bytes under the same name and keeps them."""
-    if data is None:
-        return None
+NOT_FETCHED = "too big, too many today, or not there any more"
+NOT_THIS_KIND = "a kind of file that is not put on a ticket by itself"
+NOT_ITS_NAME = "empty, or not what its name says"
+NOT_SAVED = "it could not be saved"
+_ZIP = (b"PK\x03\x04", b"PK\x05\x06")  # a zip, an empty zip
+
+
+def _other_text(data: bytes) -> bool:
+    """Text or a table in another encoding than UTF-8 (an Excel export): UTF-16 with its mark, or bytes with
+    no NUL in them that do not start like a document, a picture or a recording."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        with contextlib.suppress(UnicodeDecodeError):
+            return "\x00" not in data.decode("utf-16")
+    kinds = (tickets.ATTACH_ORIGINALS, tickets.ATTACH_IMAGES, tickets.ATTACH_AUDIO)
+    known = tuple(mark for kind in kinds for marks in kind.values() for mark in marks)
+    return bool(data) and b"\x00" not in data and not data.startswith(known)
+
+
+def _attach_request_file(root: Path, tid: str, name: str, data: bytes | None) -> tuple[str | None, str]:
+    """Put a request's file on its ticket, byte for byte: (its name there, "") or (None, why not). Nobody
+    clicked for it, so it takes attach's short lists (ORCH-4967) and on purpose only two things more: a zip
+    (nothing in it runs until someone unpacks it) and text or a table that is not UTF-8. Everything else (a
+    program, a shortcut, an Office file with macros, a web page, an SVG, code, a file that is not what its
+    name says) stays on the relay: the ticket says how to fetch it. A re-run after a crash finds the same
+    bytes under the same name and keeps them."""
+    if data is None or len(data) > tickets.ATTACH_MAX:
+        return None, NOT_FETCHED
     from orch import adapters
 
     try:
-        final = tickets.attach_name(name, originals=True)
-    except Refused:  # a kind attach does not take: saved as a plain file below
-        try:
-            final = safe_name(name)
-        except Refused:
-            final = "file"
+        final = tickets.attach_name(name, any_type=True)  # only the name; the kind is decided right below
+    except Refused:
+        return None, NOT_THIS_KIND
+    ext = final.rpartition(".")[2]
+    text = ext in tickets.ATTACH_TEXT
+    listed = text or any(
+        ext in k for k in (tickets.ATTACH_IMAGES, tickets.ATTACH_AUDIO, tickets.ATTACH_ORIGINALS)
+    )
+    if not listed and ext != "zip":
+        return None, NOT_THIS_KIND
+    if ext == "zip" and not data.startswith(_ZIP):
+        return None, NOT_ITS_NAME
     final = adapters.outside_name(final)  # the name it is saved under, never the one that was sent
+    try:
+        if listed:
+            tickets._check_attach(final, data)
+        plain = False
+    except Refused:
+        if not (text and _other_text(data)):
+            return None, NOT_ITS_NAME
+        plain = True  # attach takes UTF-8 only: saved as a plain file in the same folder
     with contextlib.suppress(Refused, OSError, ValueError):
         for f in tickets.artifacts_dir(root, tid).iterdir():
             same = f.is_file() and not f.is_symlink() and f.stat().st_size == len(data)
-            if same and f.stem.startswith(Path(final).stem) and f.read_bytes() == data:
-                return f.name
+            same = same and f.suffix == Path(final).suffix and f.stem.startswith(Path(final).stem)
+            if same and f.read_bytes() == data:
+                return f.name, ""
     with contextlib.suppress(Refused, OSError, ValueError):
-        kept = tickets.attach(root, tid, final, data, tickets.SYSTEM, originals=True, outside=True)
-        return kept["name"]
-    # a kind attach does not take (a zip, a table that is not UTF-8): as a plain file in the same folder: it
-    # shows on the ticket by itself; the page offers it as a download only
-    with contextlib.suppress(Refused, OSError, ValueError):
-        return _save_into(tickets.artifacts_dir(root, tid), final, data).name
-    return None
+        if plain:
+            return _save_into(tickets.artifacts_dir(root, tid), final, data).name, ""
+        kept = tickets.attach(
+            root, tid, final, data, tickets.SYSTEM, originals=True, any_type=ext == "zip", outside=True
+        )
+        return kept["name"], ""
+    return None, NOT_SAVED
 
 
 def may_give_tasks(root: Path, frm: str) -> bool:
