@@ -93,9 +93,10 @@ comes back to the dashboard signed in as themselves.
   ends those people's sessions; you turn it on again with `orch relay signin on`. Started sign-in attempts (10 minutes, at most 100) are in
   `relay-signin-flows.json`; nothing secret of them is logged.
 
-**A browser with no other door** (no password sign-in, no relay sign-in here) shows "Sign in": open the sign-in link
-you were sent in this browser, or ask the person who runs the workspace for one (a link from Settings > Sign-in,
-once; `orch login --status` says how people sign in here).
+**A browser with no other door** (no password sign-in, no relay sign-in here) shows "Sign in" with both cases, the
+owner first: run `orch login` in the workspace folder; or, when someone sent you the address, ask that person for a
+sign-in link (from Settings > Sign-in, works once). `orch start` and `orch status` name `orch login` beside this
+workspace's dashboard address; `orch login --status` says how people sign in here.
 
 Retired in Login 4 (ORCH-3034; never suggest them): the login token (`orch dashboard token`) and the "Who is using
 orch?" profile picker, the printed link of `orch start --print-launch-url` or `orch dashboard open --print`, and the
