@@ -692,6 +692,7 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .blk.card .blk-table th:last-child,.blk.card .blk-table td:last-child{padding-right:16px}}
 .blk-above>.blk-head{padding:0 4px 8px}.blk-above>.blk-head .blk-title,.blk-above>.blk-title{padding:0;font-size:14px;line-height:20px}
 .blk-above{display:block;margin-top:8px}
+.blk-above>.blk-title:has(+.blk-empty){padding-bottom:var(--s2)}
 .blk-above .blk-list{padding:0}
 .blk-pair{display:grid;grid-template-columns:minmax(0,1fr) 296px;gap:24px;align-items:start}
 /* An add-on's blocks inside a card of another page (ORCH-4320: a Home card, a ticket panel): the card's padding
