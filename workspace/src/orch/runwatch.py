@@ -139,7 +139,7 @@ def session_watchers(agent_pid: int | None, table: list | None = None) -> list[d
     return out
 
 
-_TOOL_GIT = "protocol.ext.allow=never"  # Claude Code starts every git of its own with `-c` this
+_TOOL_GIT = "protocol.ext.allow=never"  # the agent tool starts every git of its own with `-c` this
 
 
 def _is_tool_git(cmd: str) -> bool:
@@ -152,8 +152,8 @@ def _is_tool_git(cmd: str) -> bool:
 
 
 def tool_git(agent_pid: int | None, table: list | None = None) -> list[dict]:
-    """ORCH-4651: the git programs Claude Code started for itself (status, fetch, its file watcher), anywhere
-    below the agent (also under a `claude -p` it runs), oldest first: [{"pid", "wrapper", "seconds"}], wrapper
+    """ORCH-4651: the git programs the agent tool started for itself (status, fetch, file watcher), anywhere
+    below the agent (also under an agent it runs), oldest first: [{"pid", "wrapper", "seconds"}], wrapper
     = the parent. Never the shell around one, nor a git the helper runs; a git below a listed one goes with
     it."""
     if not isinstance(agent_pid, int) or agent_pid <= 0:
