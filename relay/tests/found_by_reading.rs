@@ -1,11 +1,8 @@
 //! ORCH-5034: relay bugs found by reading the server code, one test each.
 mod common;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine;
 use common::*;
-use ed25519_dalek::{Signer, SigningKey};
 use orch_relay::util::now;
-use orch_relay::{idle, msgsig, speech, store};
+use orch_relay::{idle, speech, store};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -112,36 +109,8 @@ async fn an_unlinked_workspace_gets_no_webhook_call_and_no_inbox_file() {
     );
 }
 
-fn envelope(sk: &SigningKey, m: &Value) -> Value {
-    let signed = serde_json::to_vec(m).unwrap();
-    let sig = sk.sign(&msgsig::signature_input("msg", &signed));
-    json!({"sig_v": 1, "key_id": msgsig::key_id(&sk.verifying_key().to_bytes()),
-        "signed": URL_SAFE_NO_PAD.encode(&signed), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())})
-}
-
-/// A phone of a new person on `ws`, paired with its own signing key.
-async fn phone_with_key(t: &T, ws: &Ws, sk: &SigningKey) -> P {
-    let (s, v) = t.phone_code(&[&ws.id], json!({})).await;
-    assert_eq!(s, 201, "{v}");
-    let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(&json!({"code": code, "name": "dev",
-            "public_key": URL_SAFE_NO_PAD.encode(sk.verifying_key().to_bytes())}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
-    let v: Value = r.json().await.unwrap();
-    (
-        v["phone_id"].as_str().unwrap().into(),
-        v["token"].as_str().unwrap().into(),
-    )
-}
-
-/// 2: nothing is stored for an unlinked workspace, also not an answer: from another workspace, from a phone on
-/// the old route, or a signed one from a device (which the relay would settle at once).
+/// 2: nothing is stored for an unlinked workspace, also not an answer: from another workspace or from a phone on
+/// the old route (a device with a key: tests/feed.rs, `an_unlinked_workspace_gets_no_answer_from_a_device`).
 #[tokio::test]
 async fn an_unlinked_workspace_gets_no_answer() {
     let t = start().await;
@@ -150,22 +119,15 @@ async fn an_unlinked_workspace_gets_no_answer() {
     t.rules(json!([rule(&a, &b, [true; 4]), rule(&b, &a, [true; 4])]))
         .await;
     let p = t.pair_phone(&[&b]).await;
-    let sk = SigningKey::from_bytes(&[9u8; 32]);
-    let d = phone_with_key(&t, &b, &sk).await;
 
-    // Beta asks Alpha, asks its phones (old route), and asks its person (the one feed)
+    // Beta asks Alpha and asks its phones (old route)
     let q_ws = json!({"schema": "orch.msg/1", "id": mid(), "from": b.id, "to": a.id, "type": "question",
         "ticket": "t_7k3f9q", "created_at": "2026-11-04T10:00:00Z",
         "body": {"question_id": "q1", "text": "Which?", "options": ["DATE", "TIMESTAMP"], "recommended": null}});
     let mut q_phones = q_ws.clone();
     q_phones["id"] = mid().into();
     q_phones["to"] = "phones".into();
-    let q_person = json!({"schema": "orch.msg/2", "id": mid(), "from": b.id, "to": "person",
-        "chat": "c_secondserver0001", "created_at": "2026-12-02T09:00:00Z", "kind": "request",
-        "subtype": "question", "summary": "Plan ready. Start work?", "seq": 1,
-        "request": {"options": [{"id": "start", "label": "Start work"}, {"id": "change", "label": "Change"}],
-            "respondents": ["human:owner"], "question_id": "q1"}});
-    for q in [&q_ws, &q_phones, &q_person] {
+    for q in [&q_ws, &q_phones] {
         let (s, v) = t.call(&b, "POST", "/v1/messages", Some(q.clone())).await;
         assert_eq!(s, 201, "{v}");
     }
@@ -187,33 +149,16 @@ async fn an_unlinked_workspace_gets_no_answer() {
         )
         .await;
 
-    let signed = json!({"schema": "orch.msg/2", "id": mid(), "from": d.0, "to": b.id,
-        "chat": "c_secondserver0001", "created_at": "2026-12-02T09:00:00Z", "kind": "message",
-        "subtype": "answer", "reply_to": q_person["id"], "summary": "Start work",
-        "answer": {"option": "start", "label": "Start work", "client_id": "0b0c3f5e-6f3a-4d2b-9c41-2f0a8e7d6c5b"}});
-    let mut body = signed.clone();
-    body["envelope"] = envelope(&sk, &signed);
-    let from_device = t.phone(&d, "POST", "/v1/feed/messages", Some(body)).await;
-
     assert_eq!(
-        (from_ws.0, from_phone.0, from_device.0),
-        (403, 403, 403),
-        "an answer from (a workspace, a phone, a device with a key): {from_ws:?} {from_phone:?} {from_device:?}"
+        (from_ws.0, from_phone.0),
+        (403, 403),
+        "an answer from (a workspace, a phone): {from_ws:?} {from_phone:?}"
     );
-    for v in [&from_ws.1, &from_phone.1, &from_device.1] {
+    for v in [&from_ws.1, &from_phone.1] {
         assert!(v.to_string().contains("unlinked"), "{v}");
     }
 
     assert_eq!(to_beta(), before, "nothing is stored for it");
-    assert_eq!(
-        count(
-            &t,
-            "SELECT COUNT(*) FROM item_state WHERE item=?1",
-            q_person["id"].as_str().unwrap()
-        ),
-        0,
-        "and nothing is settled"
-    );
 }
 
 /// The workspace's inbox long poll, started now; the handle gives (seconds it took, items).
