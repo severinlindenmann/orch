@@ -180,8 +180,7 @@ def test_gather_names_a_ticket_in_review_that_another_one_waits_for(ws):
     first = core.create(ws, "Write the text", by="human:Test")
     second = core.create(ws, "Send the text", by="human:Test")
     core.patch(ws, first["id"], first["revision"], json.dumps({"status": "review"}), "human:Test")
-    wait = {"status": "waiting", "waiting_on": {"kind": "ticket", "ref": first["id"], "on": "done"}}
-    core.patch(ws, second["id"], second["revision"], json.dumps(wait), "human:Test")
+    core.wait(ws, second["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
     out = queueview.load_queue(ws)
     assert [(a["on"], a["on_title"]) for a in out["after"]] == [(first["id"], "Write the text")]
 
