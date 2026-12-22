@@ -36,6 +36,14 @@ def add_parsers(sub, common) -> None:
     a.add_argument("name", help="lower-case letters, digits, dash and underscore")
     a.add_argument("--url", help="an https address of a server that runs elsewhere")
     a.add_argument("--label", help="a short name shown on the Skills page")
+    b = a.add_mutually_exclusive_group()
+    b.add_argument(
+        "--block",
+        action="append",
+        metavar="TOOL",
+        help="a tool of this server helpers do not get, by its exact name; repeat it or separate with commas",
+    )
+    b.add_argument("--block-none", action="store_true", help="helpers get every tool of this server again")
     a.add_argument("command", nargs="*", help="after --: the program and its arguments")
     r = s.add_parser("remove", parents=[common], help="remove a workspace server")
     r.add_argument("name")
@@ -108,7 +116,12 @@ def _line(e: dict, raw: dict | None) -> str:
     tail = f" - {e['why']}" if e["why"] else ""
     where = _where(e["server"] or raw)
     ver = f"  [version {mcplist.short(e['version'])}]" if e["state"] == "needs-ok" else ""
-    return f"{head}{tail}" + (f"\n    {where}{ver}" if where else "")
+    off = _blocked_text(e.get("blocked_tools"))
+    return f"{head}{tail}" + (f"\n    {where}{ver}" if where else "") + (f"\n    {off}" if off else "")
+
+
+def _blocked_text(names: list[str] | None) -> str:
+    return f"Blocked tools: {', '.join(names)}" if names else ""
 
 
 def dispatch(args, root: Path) -> bool:
@@ -134,7 +147,17 @@ def dispatch(args, root: Path) -> bool:
         return True
     if args.sub == "add":
         cmd = list(args.command or [])
-        got = mcplist.add(root, args.name, command=cmd or None, url=args.url, label=args.label)
+        block = [t.strip() for x in args.block or [] for t in x.split(",") if t.strip()]
+        if args.block and not block:
+            raise Refused("Name the tool to block after --block, or use --block-none to block none.")
+        got = mcplist.add(
+            root,
+            args.name,
+            command=cmd or None,
+            url=args.url,
+            label=args.label,
+            block=block or ([] if args.block_none else None),
+        )
         approved = False
         if mcplist.is_person(root, _actor(args)):
             mcplist.approve(root, got["name"], _actor(args), checked=True)
@@ -144,7 +167,8 @@ def dispatch(args, root: Path) -> bool:
             if approved
             else f"Added {got['name']}. Helpers get it after a person's OK: orch mcp ok {got['name']}"
         )
-        _out(args, {**got, "ok": approved}, text)
+        off = _blocked_text(got["blocked_tools"])
+        _out(args, {**got, "ok": approved}, text + (f"\n{off}" if off else ""))
         return True
     if args.sub == "remove":
         gone = mcplist.remove(root, args.name)
@@ -170,6 +194,8 @@ def dispatch(args, root: Path) -> bool:
     if args.sub == "ok":
         got = mcplist.approve(root, args.name, _actor(args), seen=args.seen)
         text = f"OK given for {got['name']}: {_where(got['server'])}\nHelpers get it from their next start."
+        off = _blocked_text(mcplist.blocked(got["server"]))
+        text += f"\n{off}" if off else ""
         _out(args, {"name": got["name"], "version": got["version"]}, text)
         return True
     return False
