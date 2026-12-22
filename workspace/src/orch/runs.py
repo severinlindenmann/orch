@@ -1747,7 +1747,7 @@ def _model_plan(ticket: dict, root: Path) -> list[str]:
     from orch import modelpick
 
     try:
-        line = modelpick.start_line(tickets.load(root, ticket["id"]))
+        line = modelpick.start_line(tickets.load(root, ticket["id"]), config.model_rules(root))
     except Exception:  # the start goes on without the line rather than failing
         return []
     return [line] if line else []

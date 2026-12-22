@@ -1,6 +1,6 @@
 """ORCH-49: orch picks Sonnet or Opus for a ticket's helper before it starts; a person can change it.
-ORCH-4716: every ticket starts on Sonnet; Opus needs a fact of the plan (never a word in the text), or a move up
-(the helper, or two failed checks).
+ORCH-4716: every ticket starts on Sonnet; Opus needs a fact of the plan (never a word in the text), or a move
+up (the helper, or two failed checks).
 ORCH-257: Haiku and Fable are a person's choice only (orch never picks them); a Fable ticket works the drafts
 way."""
 
@@ -69,8 +69,8 @@ _REAL = json.loads(_FIXTURE.read_text(encoding="utf-8"))
 
 @pytest.mark.parametrize("row", _REAL, ids=[r["ticket"] for r in _REAL])
 def test_pick_on_real_tickets(row):
-    """ORCH-4716: real ticket texts, most of which got Opus for a word or for a plan that was not there (`was` =
-    the reason shown then). Each starts small, also under a parent, and the reason claims nothing about the text."""
+    """ORCH-4716: real ticket texts, most of which got Opus for a word or a plan that was not there (`was` = the
+    reason shown then). Each starts small, also under a parent; the reason claims nothing about the text."""
     t = {"id": "t_abcdef", "title": row["title"], "note": row["note"], "parent": "t_parent1"}
     name, why = modelpick.pick(t)
     assert (name, why) == (row["want"], modelpick.SMALL_FIRST)
@@ -101,6 +101,10 @@ def test_no_such_line_when_it_would_not_be_true(proj):
     assert not modelpick.start_line(_t("x", model={**small, "start": {"name": "opus", "by": "this start"}}))
     big = {"name": "opus", "by": "orch", "start": {"name": "sonnet", "by": "usage"}}
     assert not modelpick.start_line(_t("x", model=big))  # it is on Opus already: "up" would change nothing
+    assert not modelpick.start_line(_t("x", model=small, model_hint="small"))  # orch's own routine ticket
+    ruled = _t("x", model=small, kind={"name": "small_bug", "by": "agent:x"})
+    assert modelpick.start_line(ruled, {"bug": "sonnet"})
+    assert not modelpick.start_line(ruled, {"small_bug": "sonnet"})  # the person's rule for this kind stays
 
 
 def test_a_plan_that_grew_moves_the_next_start_up(proj):
@@ -122,15 +126,16 @@ def test_the_ticket_says_in_one_line_why(proj, run):
     runs.plan(proj, t["id"], agent="claude", mode="live", hooks_file="h.json")
     t = tickets.load(proj, t["id"])
     assert modelpick.why(t) == "its kind of work is a draft or design"
-    assert "Model: Opus (picked by orch): its kind of work is a draft or design" in run("ticket", "show", t["id"])[1]
+    assert f"Model: Opus (picked by orch): {modelpick.why(t)}" in run("ticket", "show", t["id"])[1]
     assert modelpick.why(tickets.set_model(proj, t["id"], "sonnet", "human:severin")) is None
 
 
 def test_orchs_own_routine_ticket_starts_on_sonnet_despite_its_long_note():
     long = "Look at each ticket and write one point per part. " * 30
     many = _steps(modelpick.PARTS)
-    assert modelpick.pick(_t("Reviewer second look", note=long, checklist=many))[0] == "opus"
-    assert modelpick.pick(_t("Reviewer second look", note=long, checklist=many, model_hint="small"))[0] == "sonnet"
+    t = _t("Reviewer second look", note=long, checklist=many)
+    assert modelpick.pick(t)[0] == "opus"
+    assert modelpick.pick({**t, "model_hint": "small"})[0] == "sonnet"
 
 
 def test_pick_is_only_ever_sonnet_or_opus():
@@ -222,7 +227,7 @@ def test_a_ticket_on_opus_never_moves_down_by_itself_once_a_helper_ran(proj):
     t = _draft(proj, "Design the new phone screen")
     assert runs.plan(proj, t["id"], agent="claude", mode="live", hooks_file="h.json")["model"] == "opus"
     tickets.record_session(proj, t["id"], "claude", "11111111-1111-4111-8111-111111111111", runs.host())
-    tickets.apply_op(proj, t["id"], lambda x: x.update(kind={"name": "small_bug", "by": "agent:x"}), by="agent:x")
+    tickets.apply_op(proj, t["id"], lambda x: x.update(kind={"name": "bug"}), by="agent:x")
     assert runs.plan(proj, t["id"], agent="claude", mode="live", hooks_file="h.json")["model"] == "opus"
 
 

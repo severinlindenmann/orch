@@ -16,12 +16,13 @@ SMALL = ("haiku", "sonnet")  # orch moves these up to Opus (helper's "up", two f
 STRONG = ("opus", "fable")  # "up" never changes these (Fable is not below Opus; it is for drafts)
 BY_ORCH = "orch"
 
-# Which model (owner 22 Dec, ORCH-4716; before: ORCH-82, ORCH-252): every ticket starts on Sonnet. No word in its
-# text decides: "security" in a rule of the note or "part of a bigger plan" put 9 of 10 tickets on Opus. Opus
-# needs a fact of the plan: its kind of work is a draft or design, it holds several tickets, or many tasks are
-# open. What a program cannot see (security, a hard design, parts that hang together) the helper judges once its
-# plan is written (start_line) and moves the ticket up; so does orch after two failures (tickets.move_up).
-PARTS = 8  # this many open tasks are several parts (7 of 10 tickets have 4 or fewer, 1 in 12 has 8 or more)
+# Which model (owner 22 Dec, ORCH-4716; before: ORCH-82, ORCH-252): every ticket starts on Sonnet. No word in
+# its text decides: "security" in a rule of the note or "part of a bigger plan" put 9 of 10 tickets on Opus.
+# Opus needs a fact of the plan: its kind of work is a draft or design, it holds several tickets, or many tasks
+# are open. What a program cannot see (security, a hard design, parts that hang together) the helper judges once
+# its plan is written (start_line) and moves the ticket up; so does orch after two failures (tickets.move_up).
+# PARTS open tasks are several parts: 7 of 10 tickets have 4 or fewer tasks, 1 in 12 has 8 or more.
+PARTS = 8
 SMALL_FIRST = "every ticket starts small; it moves up when the work turns hard"
 UP_PREFIX = "Model moved up to Opus"
 # A role that makes routine tickets with long instructions of its own sets this field to "small".
@@ -70,16 +71,20 @@ def open_tasks(ticket: dict) -> int:
     return sum(1 for c in steps if not c.get("done") and not c.get("wont_do"))
 
 
-def start_line(ticket: dict) -> str | None:
+def start_line(ticket: dict, rules: dict | None = None) -> str | None:
     """What a helper that starts on orch's small pick is told: judge your own plan, then move up or go on.
-    None on Opus or Fable and for a person's choice (theirs stays)."""
+    None on Opus or Fable, for a person's choice or their rule for this kind of work (theirs stays), and for
+    orch's own routine tickets."""
     m = chosen(ticket)
+    if ticket.get(HINT) == "small" or kind_of(ticket) in (rules or {}):
+        return None
     if not m or by_person(ticket) or not {m["name"], started_on(ticket) or m["name"]} <= set(SMALL):
         return None
     return (
-        "You start on the small model. Once your tasks are written, look at the plan: when the work itself is "
-        "design, security or several parts that hang together, move up before you build: orch ticket model "
-        f'{ticket["id"]} up --why "<what in the plan makes it hard>". A word in the text is no reason. '
+        "You start on the small model. Once your tasks are written, look at the plan: when the work itself "
+        "is design, security or several parts that hang together, move up before you build: orch ticket model "
+        f'{ticket["id"]} up --why "<what in the plan makes it hard>", then finish your reply (a live session '
+        "goes on by itself on the big model). A word in the text is no reason. "
         "Otherwise go on; after two failures on the same problem move up too."
     )
 
