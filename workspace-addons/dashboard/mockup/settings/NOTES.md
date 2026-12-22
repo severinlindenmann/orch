@@ -478,3 +478,5 @@ the page is new work, not a move, and was not built here.
   A helper made it here." with Look at it. Its open row is the card of the owner's pick B (ORCH-3575): made in this
   workspace by whom, what it adds, what it may touch, Turn on / Not now. A changed one shows "Changed", what changed
   (files and the diff) and Turn on again. The "Make your own" box of draft B is Later (concept section 9).
+- Turn on for such an add-on anywhere else (All add-ons, its settings page, its page while it is off) opens this card;
+  the click there turns it on (ORCH-4743).

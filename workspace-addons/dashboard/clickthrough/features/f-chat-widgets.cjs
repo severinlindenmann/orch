@@ -146,6 +146,19 @@ module.exports = {
       const answer = chat.locator('.live-chat-msg[data-w="h"]').filter({ hasText: 'The picks page is ready' });
       await answer.waitFor({ timeout: 20000 });
 
+      // ORCH-4519: your own message can be marked (the highlight is not the bubble's colour) and copied in one click
+      const mine = chat.locator('.live-chat-msg[data-w="y"]').filter({ hasText: 'Put the new picks page' });
+      const words = mine.locator('p');
+      await words.click({ clickCount: 3 });
+      must(/Put the new picks page/.test(await page.evaluate(() => String(getSelection()))), 'your own message cannot be marked');
+      const colours = await words.evaluate(e => ({ mark: getComputedStyle(e, '::selection').backgroundColor, bubble: getComputedStyle(e).backgroundColor }));
+      must(colours.mark !== colours.bubble, 'the marking has the colour of the bubble, so it does not show: ' + colours.mark);
+      await shot?.('chat-marked', mine);
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await mine.getByRole('button', { name: 'Copy message' }).click();
+      must(await page.evaluate(() => navigator.clipboard.readText()) === 'Put the new picks page on the lunch site.', 'Copy message did not copy the message');
+      await page.evaluate(() => getSelection().removeAllRanges());
+
       // the plan ticks: 1 of 3 done, the done step carries its pull request as a chip; no separate step-done row
       const plan = chat.locator('.chat-plan');
       await plan.waitFor();
