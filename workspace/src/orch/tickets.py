@@ -6852,6 +6852,17 @@ def attach_file(
         return _attach_file(root, tid, path, title, role, summary)
 
 
+def _plain_place(p: Path) -> bool:
+    """A file the attach hint may name: an ordinary one. Never one in or behind a hidden folder (.ssh, .git,
+    another workspace's .orch, the orch home), as written and with links followed."""
+    from orch import addons
+
+    real = Path(os.path.realpath(p))
+    if not real.is_file() or any(x.startswith(".") for q in (p, real) for x in q.parts):
+        return False
+    return not any(real.is_relative_to(h) for h in addons.home_candidates(include_real=True))
+
+
 def _own_copy(root: Path, tid: str) -> Path | None:
     """The resolved folder of THIS ticket's own working copy (worktrees.path_for), or None when there is none
     (no copy, not made by orch, a link). Never another ticket's or workspace's copy."""
@@ -6903,7 +6914,7 @@ def _attach_file(
                     continue
     outside = "evidence files must be inside this workspace or this ticket's own working copy."
     inside = Refused(outside)
-    if rel is None and given.is_file():  # ORCH-4719: the copy that works, never for orch's or git's own files
+    if rel is None and _plain_place(given):  # ORCH-4719: the copy that works
         name = shlex.quote(given.name)
         raise Refused(
             outside,

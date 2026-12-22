@@ -114,6 +114,15 @@ def test_orchs_own_secrets_get_no_way_in(proj, run, tid, helper):
     assert code == 2 and "Next:" not in err
 
 
+@pytest.mark.parametrize("where", [".ssh/id.txt", "repo/.git/config", "other/.orch/tickets/t.json"])
+def test_no_copy_is_offered_from_a_hidden_folder(proj, run, tid, helper, tmp_path_factory, where):
+    f = tmp_path_factory.mktemp("away") / where
+    f.parent.mkdir(parents=True)
+    f.write_text("x\n", encoding="utf-8")
+    code, _, err = run("check", "done", tid, "c1", "--file", str(f))
+    assert code == 2 and "must be inside" in err and "Next:" not in err
+
+
 CARD = ("--plan", "The plan", "--file", "plan.md")
 
 
