@@ -167,6 +167,11 @@ private func macLinkCases(_ check: (Bool, String) -> Void) async throws {
     check(TestRelay.sent.last == [a.id, b.id] && link.ticked == [old.id, a.id, b.id], "link: only workspaces in reach are sent: \(TestRelay.sent)")
     await link.untick(a.id)
     check(TestRelay.sent.last == [b.id] && link.ticked == [old.id, b.id], "link: unticking works too")
+    let slow = Task { await link.tick(a.id) }
+    await Task.yield()  // the tick is on its way to the relay
+    await link.untick(a.id)
+    check(await slow.value != nil && !link.ticked.contains(a.id), "link: an untick while a tick is on its way wins")
+    await until("the relay has the untick too") { TestRelay.sent.last == [b.id] }
     TestRelay.reach = [a.id, b.id, old.id]
     link.takePlaces([a.place(ticked: false), b.place(ticked: true), old.place(ticked: false)])
     await until("a ticked workspace that is back in reach is ticked at the relay again") { TestRelay.sent.last == [old.id, b.id] }

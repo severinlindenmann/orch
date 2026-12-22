@@ -165,7 +165,7 @@ Mac uses up. The app looks once a day (ORCH-3044); with the file read, the API's
 a week, so a file that was not updated never hides a newer release for long. The list is asked at once when the
 file is missing or broken; when GitHub refuses that ask, the file's answer stands ("Up to date"), and only when both
 fail the menu says why (no internet, GitHub is busy, could not look) and tries again in an hour. Either way the signature check decides; the inputs come from Proton Pass and are listed at the top of the script.
-Checks: `orch-companion --selftest` (call state machine), `--diagnose [secs]` (every audio process with its bundle
+Checks: `orch-companion --selftest` (call state machine), `--mac-selftest contracts/vectors` (This Mac: crypto, rules, sessions, and requests, cards, ticks and sign-in against a played relay, no network), `--diagnose [secs]` (every audio process with its bundle
 id and microphone state: use it on a Mac with Teams to see which process holds the microphone in a call),
 `--fake-audio` (two sine tones instead of microphone and tap), `--render-ask out.png` / `--render-setup out.png` (the question / the first-run window as a picture, never shown), `--headless --fake-input FILE` with lines
 `<seconds> <bundle-id> on|off` or `<seconds> answer yes|no` or `<seconds> join` (tests; `ORCH_COMPANION_HOME` moves the

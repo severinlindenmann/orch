@@ -175,6 +175,8 @@ final class MacLink {
     private var asking: Set<String> = []  // requests that show a card or are about to (the "3 cards at once" limit)
     private var sessionWork: Task<Void, Never>?  // steps and reads of a session run one after another
     private var sentTicks: Set<String>?  // the ticks the relay was last sent
+    private var unticks: [String: Int] = [:]  // workspace -> how often it was unticked (a tick under way sees it)
+    private var signOuts = 0
     private var runRead: Set<String> = []
     private var sessionCards: Set<String> = []  // open mac.session cards (closed when the rule goes Off)
 
@@ -307,6 +309,7 @@ final class MacLink {
     /// relay): nothing the last one ticked, checked or allowed for a ticket counts (ORCH-4851).
     private func newDevice(_ id: String) {
         guard files.read("lastdevice.json", [String].self) != [id] else { return }
+        signOuts += 1
         ticked = []
         checked = [:]
         grants = []
@@ -326,6 +329,7 @@ final class MacLink {
     }
 
     func signOut() async {
+        signOuts += 1
         endSession(.gone)
         endCards()
         streamTask?.cancel()
@@ -443,6 +447,7 @@ final class MacLink {
     /// Counts here at once, also when the relay does not answer (it gets the list with the next tick or untick).
     func untick(_ ws: String) async {
         if session.sessionWs == ws { endSession(.gone) }
+        unticks[ws, default: 0] += 1
         ticked.removeAll { $0 == ws }
         save()
         endCards(of: ws)
@@ -452,8 +457,14 @@ final class MacLink {
 
     private func addTick(_ ws: String) async -> String? {
         let before = ticked
+        let (gen, all) = (unticks[ws, default: 0], signOuts)
         if let why = await sendTicks(before.filter { $0 != ws } + [ws]) { return why }
-        // the list may have changed while the relay answered (an untick): add to the list as it is now
+        // the last word of the person counts: an untick or a sign-out while the relay answered is never undone
+        guard all == signOuts else { return "Sign in first." }
+        guard gen == unticks[ws, default: 0] else {
+            _ = await sendTicks(ticked)
+            return "This workspace was unticked in the meantime."
+        }
         let changed = ticked != before
         if !ticked.contains(ws) { ticked.append(ws) }
         save()
@@ -545,11 +556,13 @@ final class MacLink {
             onChange()
             return false
         }
-        checked[ws] = c
-        if rounds[ws]?.id == r.id {
-            r.state = .showB
-            rounds[ws] = r
+        guard rounds[ws]?.id == r.id else {  // the check was ended or started anew while the relay answered
+            if checked[ws] == nil { await untick(ws) }
+            return false
         }
+        checked[ws] = c
+        r.state = .showB
+        rounds[ws] = r
         save()
         return true
     }
