@@ -21,6 +21,7 @@ WITH_SERVERS = [
     "rest",
     "long",
     "A22",
+    "A",  # the whole group: A22 and A23 are in it
     "M1",
     "P3",
     "R2,R5",

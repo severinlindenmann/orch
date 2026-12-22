@@ -24,7 +24,7 @@ if [ "$MODE" = local ]; then
   OLD_IFS=$IFS; IFS=,
   for ID in $WHAT; do
     case "$ID" in
-      A22|A23|P*|R*|M*|F*|LOOK*|V2|V3|V3-*|V2-P6*|V2-W2*|V2-M1*) NEED_BUILD=yes ;;
+      A|A22|A23|P*|R*|M*|F*|LOOK*|V2|V3|V3-*|V2-P6*|V2-W2*|V2-M1*) NEED_BUILD=yes ;;
     esac
   done
   IFS=$OLD_IFS
