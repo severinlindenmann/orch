@@ -4,7 +4,9 @@
 //   - Key files: what the helper changed or made first, then what it read, and the files of the chat's messages;
 //     a plain name first, the folder in grey with what happened ("Changed · 3 lines"); a changed file has
 //     See change. Each opens big (pictures, sound, video, PDF, text, documents, tables: the master viewers).
-//   - Pages: a page the helper serves on this computer or made as a file, shown in a frame that runs no script.
+//   - Pages: a page the helper made as a file, shown in a frame that runs no script; a page it serves on the workspace's
+//     computer (http://127.0.0.1:<port>) opens in a new tab only when the dashboard is open on that same computer.
+//     Elsewhere that address means the viewer's own device, so it is plain text (ORCH-4849, the rule of places.js).
 //   - Links: the links of its answers, the web pages it read, its pull requests; title, the real site, one line.
 // The panel lies over the chat, beside it from 1600 px, a sheet from below on a phone; it and the terminal
 // of ORCH-4586 (pages/chatlive.js: its .chat-term-open and term-close button) take turns. Escape closes the top layer only and focus goes back to where it came from.
@@ -132,18 +134,28 @@ function chfModel(messages, talk, chat, tid) {
   // links: the pages the helper read first, then its pull requests, links orch made, and the links of its answers
   return {files:list, pages:[...pages.values()].sort((a, b) => chfMs(b.at) - chfMs(a.at)), links:[...links.values()].sort((a, b) => CHF_RANK[a.kind] - CHF_RANK[b.kind])};
 }
-// The grey line under a file's name: folder · what happened · lines.
-function chfMeta(f) {
-  const how = {made:'Made', changed:'Changed', read:'Read', added:'Added by you', serves:'Shown on this computer'}[f.how] || '';
+// Is the dashboard open on the workspace's own computer? (its address is 127.0.0.1 or localhost: places.js isLocal)
+const chfHere = origin => globalThis.OrchPlaces?.isLocal(origin) === true;
+// The grey line under a file's name: folder · what happened · lines. `here`: chfHere, for a page the helper serves.
+function chfMeta(f, here = false) {
+  const how = {made:'Made', changed:'Changed', read:'Read', added:'Added by you', serves:here ? 'Shown on this computer' : 'Runs on the workspace\'s computer'}[f.how] || '';
   // a change says what it added and removed (as See change does), a new file how long it is
   const lines = f.how === 'changed' && (f.plus || f.minus) ? '+' + (f.plus || 0) + ' −' + (f.minus || 0)
     : f.lines ? f.lines + (f.lines === 1 ? ' line' : ' lines') : '';
   return [f.outside ? 'Outside this workspace' : f.dir ? f.dir + '/' + f.name : f.name, how, lines, f.locked ? 'Not shown here' : ''].filter(Boolean).join(' · ');
 }
+// A page the helper serves on an address of the workspace's computer: the dashboard frames only its own pages, so a card
+// that opens it, or its address as plain text when the dashboard is open anywhere else.
+function chfServedRow(p, origin) {
+  const here = chfHere(origin);
+  return h('div', {className:'chat-fl-row', 'data-key':'chf-page-' + p.key}, iconEl('page'),
+    h('span', {className:'grow chat-fl-t'}, h('span', {className:'truncate'}, clean(p.name)), h('span', {className:'meta'}, clean(chfMeta(p, here))),
+      here ? h('a', {className:'btn ghost xs chat-fl-tab', href:p.url, target:'_blank', rel:'noopener noreferrer'}, 'Open in a new tab') : null));
+}
 const chfCount = m => m.files.length + m.pages.length + m.links.length;
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {chfModel, chfPlain, chfUrlKey, chfTextLinks, chfMeta, chfCount, chfOwner, chfMarks, chfLoop};
+  module.exports = {chfModel, chfPlain, chfUrlKey, chfTextLinks, chfMeta, chfCount, chfOwner, chfMarks, chfLoop, chfServedRow};
 } else if (typeof chatPage === 'function') {
   // --- the page ---
   const chfUi = {open:false, talk:null, key:'', busy:false, all:false, from:null, sheet:null, termWas:false};
@@ -230,12 +242,7 @@ if (typeof module === 'object' && module.exports) {
     return h('div', {className:'chat-fl-row chat-fl-file'}, main, see);
   }
   function chfPage(p) {
-    // a page on another address of this computer: the dashboard frames only its own pages, so a card that opens it
-    if (p.url) {
-      return h('div', {className:'chat-fl-row', 'data-key':'chf-page-' + p.key}, iconEl('page'),
-        h('span', {className:'grow chat-fl-t'}, h('span', {className:'truncate'}, clean(p.name)), h('span', {className:'meta'}, clean(chfMeta(p))),
-          h('a', {className:'btn ghost xs chat-fl-tab', href:p.url, target:'_blank', rel:'noopener noreferrer'}, 'Open in a new tab')));
-    }
+    if (p.url) return chfServedRow(p, location.origin);
     // a page it wrote: shown as itself in a frame that runs no script and loads nothing from outside (the server's rule)
     const src = p.path ? '/api/chat-file/' + chfTid() + '?' + new URLSearchParams({p:p.path, raw:'1'}) : p.src;
     if (!window.UI?.result || !src) return null;

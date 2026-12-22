@@ -25,7 +25,7 @@ module.exports = {
       { id: 's4', at: iso(3), end: iso(4), state: 'ok', words: 'Read a web page example.org', tool: 'WebFetch', url: 'https://example.org/newsletter' },
     ];
     await page.route('**/api/talk/**', route => route.fulfill({ status: 200, contentType: 'application/json',
-      body: JSON.stringify({ available: true, more: false, turns: [{ w: 'h', text: 'Yes, it is ready.', at: iso(5), steps }] }) }));
+      body: JSON.stringify({ available: true, more: false, turns: [{ w: 'h', text: 'Yes, it is ready.', at: iso(5), steps, out: [{ kind: 'preview', url: 'http://127.0.0.1:5173/form', at: iso(4) }] }] }) }));
     const files = {
       'tests/signup.test.js': { kind: 'code', text: "test('the form sends to the support inbox', async () => {\n  expect(sent.to).toBe('support@example.org');\n});\n" },
     };
@@ -42,8 +42,8 @@ module.exports = {
 
     const btn = page.locator('.chat-page [data-key="chf-btn"]');
     await btn.waitFor();
-    // 2 files (the test it read, the form it changed) + 1 page (the one it wrote) + 2 links
-    must((await btn.innerText()).replace(/\s+/g, ' ').includes('Files and links 5'), 'the button does not say Files and links 5: ' + (await btn.innerText()));
+    // 2 files (the test it read, the form it changed) + 2 pages (the one it wrote, the one it serves) + 2 links
+    must((await btn.innerText()).replace(/\s+/g, ' ').includes('Files and links 6'), 'the button does not say Files and links 6: ' + (await btn.innerText()));
     await btn.click();
     const panel = page.locator('.chat-page .chat-fl');
     await panel.waitFor();
@@ -62,6 +62,21 @@ module.exports = {
     must((await links.first().innerText()).includes('The helper read this page.'), 'the page the helper read is not the first link');
     must((await links.last().innerText()).includes('docs.example.org'), 'a link card does not show its site');
     await shot('panel', panel);
+
+    // the page it serves on this computer: the button here; seen from another device only its address (ORCH-4849)
+    const local = panel.locator('[data-key="chf-page-http://127.0.0.1:5173/form"]');
+    must((await local.getByRole('link', { name: 'Open in a new tab' }).getAttribute('href')) === 'http://127.0.0.1:5173/form', 'the local page has no button on its own computer');
+    const elsewhere = on => page.evaluate(v => {
+      const p = window.OrchPlaces;
+      if (v) { window.testIsLocal = p.isLocal; p.isLocal = () => false; } else { p.isLocal = window.testIsLocal; delete window.testIsLocal; }
+      render();
+    }, on);
+    await elsewhere(true);
+    await local.getByText("Runs on the workspace's computer").waitFor();
+    must(!(await panel.locator('a[href*="127.0.0.1:5173"], a[href*="localhost"]').count()), 'from another device the local page is still a link');
+    await shot('panel-elsewhere', panel);
+    await elsewhere(false);
+    await local.getByRole('link', { name: 'Open in a new tab' }).waitFor();
 
     // See change opens the change big; Escape closes it and leaves the panel open
     await form.getByRole('button', { name: 'See change' }).click();

@@ -51,6 +51,35 @@ test('pages: what it serves on this computer and the web page it wrote', () => {
   assert.deepEqual(d.pages.map(p => p.name).sort(), ['127.0.0.1:8790/thank-you', 'thank-you.html']);
 });
 
+// The row as plain data: the page's own element builder is stood in for.
+const served = origin => {
+  Object.assign(globalThis, {OrchPlaces:require(path.join(__dirname, '..', 'src', 'orch_dashboard', 'web', 'places.js')),
+    h:(tag, props, ...kids) => ({tag, props, kids:kids.filter(Boolean)}), iconEl:name => ({tag:'svg', props:{name}, kids:[]}), clean:String});
+  try {
+    const p = m.chfModel(msgs, talk, 'c1', 't_abcdef').pages.find(x => x.how === 'serves');
+    const all = [], words = [], walk = n => { if (typeof n === 'string') return words.push(n); all.push(n); n.kids.forEach(walk); };
+    walk(m.chfServedRow(p, origin));
+    return {links:all.filter(n => n.tag === 'a' || n.props?.href), words:words.join(' | ')};
+  } finally { for (const k of ['OrchPlaces', 'h', 'iconEl', 'clean']) delete globalThis[k]; }
+};
+
+test('a local page: the dashboard open on the workspace\'s own computer has the button', () => {
+  for (const origin of ['http://127.0.0.1:8787', 'http://localhost:8787', 'http://[::1]:8787']) {
+    const r = served(origin);
+    assert.deepEqual(r.links.map(a => a.props.href), ['http://127.0.0.1:8790/thank-you'], origin);
+    assert.match(r.words, /Shown on this computer \| Open in a new tab$/);
+  }
+});
+
+test('a local page: from another computer there is no link, only the address and where it runs (ORCH-4849)', () => {
+  for (const origin of ['https://orch.example.org', 'http://192.168.1.20:8787', 'https://127.0.0.1.example.org', '']) {
+    const r = served(origin);
+    assert.deepEqual(r.links, [], origin);
+    assert.match(r.words, /127\.0\.0\.1:8790\/thank-you · Runs on the workspace's computer$/);
+    assert.doesNotMatch(r.words, /this computer|Open in a new tab/);
+  }
+});
+
 test('links: from answers, pages it read and pull requests; once each; the real site', () => {
   const d = m.chfModel(msgs, talk, 'c1', 't_abcdef');
   const by = Object.fromEntries(d.links.map(l => [l.key, l]));
