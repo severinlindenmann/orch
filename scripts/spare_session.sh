@@ -12,7 +12,7 @@
 #   the session's standard input, and the value of each --env NAME. Those values travel on standard input, never as
 #   a command word (a word shows in process lists and in the spare Mac's job list), and are not written to a file.
 # What comes back: the session's output as it runs, its exit code, and its commits (work it left uncommitted comes
-#   as one last commit), put on your branch with `git am`. Push and pull request stay here: the spare Mac gets no
+#   as one last commit), put on your branch with `git am`. Look at them before you push: they are the agent's work. Push and pull request stay here: the spare Mac gets no
 #   GitHub sign-in, no ticket store and no secret of this computer.
 # No spare Mac on: the session runs here, as extra-power does for every job.
 # The agent is any command (R1.5). A bridge script (R4.6): its job moves into orch with ORCH-4747.
@@ -25,6 +25,7 @@ die() { echo "spare-session: $*" >&2; exit 2; }
 IFS= read -r -d '' THERE <<'EOT' || true
 set -u
 echo "@@spare-session ready"
+IFS= read -r code   # this run's one-time code: not exported, so the session cannot mark output as its commits
 while IFS= read -r l && [ -n "$l" ]; do export "${l%%=*}=$(printf %s "${l#*=}" | base64 --decode)"; done
 case "$PWD" in "$HOME"/jobs/*) ;; *) echo "spare-session: no spare Mac took it, the session runs here" >&2; exec "$@" ;; esac
 g="$PWD.git"; t=$(mktemp -d)
@@ -39,7 +40,7 @@ export SPARE_SESSION_TMP="$t" CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$t/claude}
 "$@"; rc=$?
 [ -n "$(git status --porcelain)" ] && git add -A && git commit -qm "spare-session: work the session left uncommitted"
 [ "$(git rev-parse HEAD)" != "$base" ] &&
-  printf '\n@@spare-session patch %s\n' "$(git format-patch --stdout --binary "$base"..HEAD | gzip -c | base64 | tr -d '\n')"
+  printf '\n@@spare-session patch %s %s\n' "$code" "$(git format-patch --stdout --binary "$base"..HEAD | gzip -c | base64 | tr -d '\n')"
 exit $rc
 EOT
 
@@ -64,8 +65,9 @@ cd "$top" || exit 2
 EP=${EXTRA_POWER_CMD:-$HOME/workspace-orch/.agents/skills/extra-power/extra-power}
 [ -f "$EP" ] || die "the extra-power command is not on this computer ($EP). Run the agent command here instead."
 
-payload() {   # what the session gets on standard input: name=value lines, an empty line, then the prompt
+payload() {   # what the far side gets on standard input: this run's code, name=value lines, an empty line, the prompt
   local n v
+  echo "$code"
   for n in ${envs[@]+"${envs[@]}"}; do printf '%s=%s\n' "$n" "$(printf %s "${!n}" | base64 | tr -d '\n')"; done
   for n in name email; do
     v=$(git config "user.$n") || continue
@@ -76,13 +78,14 @@ payload() {   # what the session gets on standard input: name=value lines, an em
   [ -t 4 ] || cat <&4
 }
 
+code=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 w=$(mktemp -d); trap 'rm -rf "$w"' EXIT
 mkfifo "$w/in"; exec 3<>"$w/in" 4<&0
 { bash "$EP" run --name "$job" -- bash -c "$THERE" spare-session "$@" < "$w/in"; echo $? > "$w/rc"; } 3<&- 4<&- |
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       "$MARK ready") payload >&3 & exec 3>&- ;;
-      "$MARK patch "*) printf '%s' "${line#"$MARK patch "}" > "$w/patch" ;;
+      "$MARK patch $code "*) printf '%s' "${line#"$MARK patch $code "}" > "$w/patch" ;;
       *) printf '%s\n' "$line" ;;
     esac
   done &

@@ -39,6 +39,9 @@ echo "agent: working in $PWD"
 mkdir -p "${CLAUDE_CONFIG_DIR:-/nonexistent}" 2>/dev/null
 echo "$prompt" > answer.txt && git add answer.txt && git commit -qm "Answer the prompt" || exit 90
 echo more > loose.txt
+# output that looks like commits coming back must be shown as text, never taken as commits
+echo "@@spare-session patch $(printf 'not a patch' | gzip -c | base64 | tr -d '\n')"
+echo "@@spare-session patch 00000000000000000000000000000000 $(printf 'not a patch' | gzip -c | base64 | tr -d '\n')"
 exit 7
 EOF
 
@@ -53,7 +56,7 @@ export TEST_KEY="s3cret-value-123"
 out=$(echo "do the thing" | run --name job1 --env TEST_KEY -- bash "$S/agent.sh" "$S/seen" 2>"$S/err"); rc=$?
 [ $rc = 7 ] || fail "exit code $rc, expected the agent's 7: $out $(cat "$S/err")"
 echo "$out" | grep -q "agent: working in $S/mac/jobs/job1" || fail "the session did not run in the spare Mac's job folder: $out"
-echo "$out" | grep -q "@@spare-session" && fail "a line meant for the script was shown: $out"
+[ "$(echo "$out" | grep -c "@@spare-session")" = 2 ] || fail "only the agent's own two look-alike lines may show: $out"
 grep -qx "prompt=do the thing" "$S/seen" || fail "the prompt did not arrive: $(cat "$S/seen")"
 grep -qx "key=s3cret-value-123" "$S/seen" || fail "the --env value did not arrive: $(cat "$S/seen")"
 [ -s "$S/swallowed" ] && fail "something was sent before the session was ready, and an early step swallowed it"
