@@ -41,7 +41,7 @@ workspaces:
     addons: [dashboard, usage, services]
     relay: true
     publish: { files: true, apps: true }
-    model: { source: api, item: claude-api-kunde-a, budget: { usd: 100, period: month } }
+    model: { source: api, item: model-key-kunde-a, budget: { usd: 100, period: month } }
     dashboard: { port: 8421 }
   - name: kunde-b
     user: kunde-b
@@ -51,5 +51,5 @@ workspaces:
     addons: [dashboard, usage]
     relay: true
     publish: { files: true, apps: false }
-    model: { source: api, item: claude-api-kunde-b, budget: { usd: 50 } }
+    model: { source: api, item: model-key-kunde-b, budget: { usd: 50 } }
     dashboard: { port: 8422 }

@@ -89,7 +89,7 @@
    },
    "model": {
     "source": "api",
-    "item": "claude-api-kunde-a",
+    "item": "model-key-kunde-a",
     "budget": {
      "usd": 100,
      "period": "month"
