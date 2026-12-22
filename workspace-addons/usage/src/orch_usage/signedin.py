@@ -42,7 +42,7 @@ def setup_row(root: Path) -> dict:
 
     accounts = [a for a in store.load(root)["accounts"] if not a.get("removed")]
     if accounts or row(root, accounts):
-        return {"ok": True, "fact": "The account helpers run on shows.", "next": None}
+        return {"ok": True, "fact": "Usage shows the account helpers run on.", "next": None}
     return {
         "ok": False,
         "fact": "No account shows yet.",
