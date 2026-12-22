@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SHOTS = Path(__file__).parent / "shots"
 sys.path.insert(0, str(ROOT / "e2e"))
-from dash_ci_shots import Home  # noqa: E402
+from dash_ci_shots import Home
 
 TITLE = "Nightly import stopped on Tuesday"
 DONE_WHEN = "Both days are in the report and match the shop."
