@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
+  mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
+  person never waits for one.
 - 2026-12-12 (ORCH-4021, owner): **orch publish no longer scans what is inside shared files for secrets** (R5.2
   changed): every compressed video and some pictures were refused. The shared name, every path inside and the
   `--note` are still scanned, and secret-looking files (dot files, keys, `credentials*.json`) stay left out of a
