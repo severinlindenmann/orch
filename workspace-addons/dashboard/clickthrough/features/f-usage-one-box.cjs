@@ -84,6 +84,9 @@ module.exports = {
       const unread = await shows('[data-box]', /could not be read/);
       must(await boxes() === 1 && !/full|limit/.test(unread), 'unreadable numbers show: ' + unread);
       await shot('unread');
+      say([acct(1, 'NORTHWIND', true, 10, 20, 2.2), acct(2, 'HARBOR', false, 5, 9, 3.1)]);
+      await frame.locator('[data-box-do="again"]').click();  // readable again: the box goes with the click
+      await box.waitFor({ state: 'detached', timeout: 20000 });
     } finally {
       await addonOff('usage');
       fs.rmSync(stub, { force: true });

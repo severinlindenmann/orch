@@ -890,6 +890,7 @@
       add.click();
       add.scrollIntoView({block: 'center'});
     }),
+    again: b => boxButton(b, e => { e.currentTarget.disabled = true; load(true); }),
     'switch-on': b => boxButton(b, e => act('switching', 'on', e.currentTarget)),
     // ORCH-2522: a limit of its own gets a button, never a typed command
     raise: b => boxButton(b, e => act('limit', b.value.account + ':' + b.value.period + ':' + b.value.value, e.currentTarget)),

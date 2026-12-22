@@ -27,6 +27,12 @@ def _time(value: object) -> datetime | None:
     return t if t is None or t.tzinfo else t.replace(tzinfo=UTC)
 
 
+def _second(value: object) -> str | None:
+    """A time as Usage writes it, to the second: two sources of the same reset then read the same."""
+    t = _time(value)
+    return store.utc_text(t) if t else None
+
+
 def full(acc: dict, at: datetime) -> bool:
     """The account is on, here, and has used all it may. A window that started again since the last look is not full."""
     if not acc.get("on") or acc.get("missing") or not spread.skipped(acc):
@@ -96,7 +102,8 @@ def pick(m: dict, at: datetime | None = None, moves: bool = False, starts: dict 
     if box:
         return box
     if unread:
-        return {"kind": "unread", "tone": "attn", "title": None, "text": " ".join(unread)}
+        again = {"do": "again", "words": "Try again"}
+        return {"kind": "unread", "tone": "attn", "title": None, "text": " ".join(unread), "button": again}
     waiting = m.get("waiting") or []
     if waiting:
         kinds = _names([w["kind"] for w in waiting])
@@ -173,13 +180,12 @@ def _none_has_room(m: dict, subs: list[dict], starts: dict, at: datetime) -> dic
     """One account per helper: the start's own judgement says that none has room and when the first has again."""
     if starts["account"] or not starts["until"]:
         return None
-    back = _time(starts["until"])
-    until = store.utc_text(back) if back else None
+    until = _second(starts["until"])
     first = next(
         (
             a["label"]
             for a in subs
-            if back and back in [_time(b.get("resets_at")) for b in a.get("bars") or []]
+            if until and until in [_second(b.get("resets_at")) for b in a.get("bars") or []]
         ),
         None,
     )
