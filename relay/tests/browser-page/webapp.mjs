@@ -101,10 +101,10 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   // a helper's text and question in the old format show within 2 seconds while the page says Live
   await page.locator('#b-conn[data-conn=live]').waitFor();
   await page.evaluate(() => { window.__noPoll = true; }); // only the live stream may bring them, never the 10 s timer
-  const within2s = async (what, send, loc) => {
+  const within2s = async (what, send, ...locs) => {
     const from = Date.now();
     await send();
-    const ok = await loc.first().waitFor({ timeout: 2000 }).then(() => true, () => false);
+    const ok = (await Promise.all(locs.map((l) => l.first().waitFor({ timeout: 2000 }).then(() => true, () => false)))).every(Boolean);
     must(ok && (await page.locator('#b-conn').getAttribute('data-conn')) === 'live', `${what} within 2 s while Live (${Date.now() - from} ms)`);
   };
   await page.locator('.x-filter [data-tab=chats]').click();
@@ -113,7 +113,7 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   const chat = page.getByRole('log', { name: 'Chat with Sales desk' });
   await chat.waitFor();
   await within2s('an old-format text shows in the open chat', () => wsSend(sales, { to: 'phones', type: 'text', body: { text: 'Toner is here too.' } }), chat.getByText('Toner is here too.'));
-  await within2s('an old-format question shows in the open chat', () => wsSend(sales, { to: 'phones', type: 'question', ticket: 't_dddddd', key: 'S-2', body: { question_id: 'q0', text: 'Order more paper?', options: ['Order', 'Wait'], recommended: 'Order' } }), chat.getByText('Order more paper?'));
+  await within2s('an old-format question shows in the open chat and in the Chats list', () => wsSend(sales, { to: 'phones', type: 'question', ticket: 't_dddddd', key: 'S-2', body: { question_id: 'q0', text: 'Order more paper?', options: ['Order', 'Wait'], recommended: 'Order' } }), chat.getByText('Order more paper?'), page.locator('#b-list').getByText('Order more paper?'));
   // the lines above were read by nobody yet: her own text waits, with the clock and no dot
   await page.getByLabel('Write a message').fill('Thank you.');
   await page.getByRole('button', { name: 'Send' }).click();
