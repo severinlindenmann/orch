@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
+import stat
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +26,8 @@ SCHEMA = "orch.mcp-wait/1"
 WAIT = 300  # seconds a call waits for the person
 KEEP = 7 * 86400  # an old record of a server nobody signed in to again
 SIZE = 4096  # bytes of a record: a helper can write here, so nothing in it is trusted
+# a link is not followed and a pipe never blocks the page or a sign-out
+_OPEN = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
 _RUN = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 
@@ -66,7 +70,10 @@ def _records(root: Path):
         return
     for p in files:
         try:
-            with p.open("rb") as f:
+            fd = os.open(p, _OPEN)
+            with os.fdopen(fd, "rb") as f:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    continue
                 doc = json.loads(f.read(SIZE))  # a longer one is cut, so it is no JSON
         except (OSError, ValueError, RecursionError):
             continue

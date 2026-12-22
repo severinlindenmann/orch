@@ -1,6 +1,7 @@
 """A helper's call waits for the person to sign in again (ORCH-4619): the door, the notices, the phone."""
 
 import json
+import os
 import threading
 import time
 
@@ -197,6 +198,9 @@ def test_a_broken_record_never_stops_a_sign_out(ws, door):  # noqa: F811
         (d / f"{n}.json").write_text(json.dumps({**base, "until": until}))
     (d / "deep.json").write_text("[" * 200_000)
     (d / "folder.json").mkdir()
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(d / "pipe.json")
+        (d / "link.json").symlink_to(d / "0.json")
     assert mcpwaits.rows(ws) == []
     assert mcpsignin.forget(ws, "docs") is True
     assert mcpsignin.read(ws, "docs") is None
