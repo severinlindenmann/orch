@@ -201,6 +201,7 @@ def test_send_file_as_a_reply(proj, run, rel):
 def test_answer_from_phone_updates_ticket(proj, run, new_ticket, rel):
     connect(run, rel)
     tid = new_ticket()
+    assert run("ticket", "status", tid, "ready", "--by", "human:tester")[0] == 0
     code, out, _ = run(
         "ask",
         tid,

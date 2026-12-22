@@ -27,7 +27,8 @@ def test_a_person_discards_and_the_ticket_can_move_on(tk, run, monkeypatch):
     monkeypatch.setattr(runs_live, "tell_discarded", lambda *a, **k: told.append((a, k)))
     monkeypatch.setattr(runs_live, "pass_answer", lambda *a, **k: started.append(a))
     monkeypatch.setattr(runs_live, "resume_soon", lambda *a, **k: started.append(a))
-    assert tickets.load(root, tid)["waiting_on"] == {"kind": "question", "ref": qid}
+    # asked on a ticket in Backlog by a session outside orch's runs: it goes back there (ORCH-4859)
+    assert tickets.load(root, tid)["waiting_on"] == {"kind": "question", "ref": qid, "was": "open"}
     # the helper cannot finish while the question is open
     with pytest.raises(Refused, match="is not answered yet"):
         tickets._check_not_too_early(root, tickets.load(root, tid))
