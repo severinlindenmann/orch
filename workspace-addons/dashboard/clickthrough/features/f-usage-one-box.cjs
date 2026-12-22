@@ -27,7 +27,9 @@ module.exports = {
     const shows = async (where, words) => {
       for (let i = 0; i < 20; i++) {
         await reload();
-        const text = await frame.locator(where).first().innerText({ timeout: 15000 }).catch(() => '');
+        // drawn first, then looked at once: a line that is not there yet must not cost a long wait each round
+        await frame.locator('#loaded .usage-tile').first().waitFor({ timeout: 15000 }).catch(() => {});
+        const text = await frame.locator(where).first().innerText({ timeout: 1000 }).catch(() => '');
         if (words.test(text)) return text.replace(/\s+/g, ' ');
         await page.waitForTimeout(500);
       }

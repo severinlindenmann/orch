@@ -569,7 +569,12 @@ def build(data: dict, root: Path) -> dict:
     # ORCH-4912: at most one box above the accounts; a full account whose work moved on is said in the top line only
     moves = per_start or model["switching"] or bool(owner and not owner.get("mine") and owner.get("running"))
     model["box"] = box = onebox.pick(model, now, moves, starts)
-    if box and (box["kind"] == "all-full" or box["kind"] == "unread" and not shown):
+    if box and (
+        box["kind"] == "all-full"
+        or box["kind"] == "unread"
+        and not shown
+        and not any(a["active"] for a in subs)
+    ):
         model["status"] = None  # the box says it; a line about the account in use would say it twice or guess
     elif not shown:
         model["status"]["full"] = onebox.moved_on(model, now, moves)
