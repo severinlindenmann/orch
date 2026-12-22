@@ -395,6 +395,10 @@ def move(
             raise Refused(f"{new} is an https address: orch signs in to it with orch mcp signin {new}.")
         if old and old.get("label"):  # the name a person gave it here stays
             row["entry"] = {**row["entry"], "label": old["label"]}
+        if old and mcplist.blocked(old) is None:
+            raise Refused(
+                f"The blocked tools of {new} in the workspace list cannot be read. Nothing was moved."
+            )
         if old and old.get("blocked_tools"):  # moving a server in again never unblocks a tool
             row["entry"] = {**row["entry"], "blocked_tools": old["blocked_tools"]}
         row["own_signin"] = own_signin or row["own_signin"] or (old or {}).get("signin") == "computer"
