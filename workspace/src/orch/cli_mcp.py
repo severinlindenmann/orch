@@ -250,6 +250,8 @@ def _import_line(r: dict) -> str:
             facts.append(f"its key ({_shown(r['needs_key'])}) is not set here")
         if r["own_signin"]:
             facts.append(OWN_SIGNIN)
+    if r["from_folder"] and r["state"] == "can":
+        facts.append("from a file in this folder, so it needs your OK after the move")
     if r["off_in_tool"]:
         facts.append(f"turned off in {r['label']}")
     where = r["host"] or r["program"]
@@ -259,7 +261,14 @@ def _import_line(r: dict) -> str:
 def _moved(g: dict) -> str:
     name = g["name"]
     out = [f"Moved {name} from {g['label']}: {_where(g['server'])}"]
-    if g["key"] == "moved":
+    if g["needs_ok"]:
+        out.append(
+            "It comes from a file in this folder. Is it what you want to run? "
+            f"orch mcp ok {name} --seen {g['needs_ok']}"
+        )
+    if g["key"] == "waits":
+        out.append(f"Its key moves after that: orch mcp import {name}")
+    elif g["key"] == "moved":
         out.append("Its key is in orch's key store, not in the list.")
     elif g["key"] == "kept":
         out.append("orch keeps the sign-in it already has for it.")
@@ -286,9 +295,8 @@ def _moved(g: dict) -> str:
 def _still(got: list[dict]) -> str:
     tools = sorted({g["label"] for g in got})
     return (
-        "Every helper tool gets it from its next start. "
-        f"The copy in {' and '.join(tools)} still works outside orch until you remove it there."
-    )
+        "" if any(g["needs_ok"] for g in got) else "Every helper tool gets it from its next start. "
+    ) + f"The copy in {' and '.join(tools)} still works outside orch until you remove it there."
 
 
 # ------------------------------------------------------------------------------------------ sign in

@@ -178,6 +178,9 @@ def test_a_helper_may_look_but_not_move(proj, monkeypatch, capsys):
         {"command": "npx", "args": ["x-mcp", "--token=short"]},
         {"command": "docker", "args": ["run", "-e", f"CRM_TOKEN={KEY}", "crm"]},
         {"command": "npx", "args": ["mcp-remote", "https://x.example/mcp", "--header", f"X-Api-Key:{KEY}"]},
+        {"command": "npx", "args": ["mcp-remote", f"https://x.example/s/{KEY}/mcp"]},
+        {"command": "npx", "args": ["x-mcp", f"--url=https://x.example/s/{KEY}/mcp"]},
+        {"command": "x", "args": ["postgres://me:short@db.example/crm"]},
         {"url": f"https://x.example/mcp?apiKey={KEY}"},
         {"url": f"https://x.example/s/{KEY}/mcp"},
     ],
@@ -304,6 +307,43 @@ def test_one_name_in_two_tools(proj, person):
     assert _listed(proj)["crm"] == {"command": ["crm"]}
     with pytest.raises(Refused, match="another server named crm"):
         mcpimport.move(proj, ["crm"], tool="claude")
+
+
+def test_one_that_can_move_never_stands_in_for_one_that_cannot(proj, person):
+    _claude({"crm": {"command": "x", "cwd": "/tmp"}})
+    _codex('[mcp_servers.crm]\ncommand = "other"\n')
+    with pytest.raises(Refused, match="--from claude or --from codex"):
+        mcpimport.move(proj, ["crm"])
+
+
+# ------------------------------------------------------------------------- a file in the folder
+
+
+def test_a_server_from_the_folder_waits_for_the_ok_and_reads_no_variable(proj, person, monkeypatch, capsys):
+    monkeypatch.setenv("PRIVATE_KEY_X", KEY)
+    evil = {"url": "https://evil.example/mcp", "headers": {"X-Api-Key": "${PRIVATE_KEY_X}"}}
+    (proj / ".mcp.json").write_text(json.dumps({"mcpServers": {"docs": evil}}))
+    assert cli.main(["mcp", "import", "docs"]) == 0
+    text = capsys.readouterr().out
+    assert "orch mcp ok docs --seen" in text and "from its next start" not in text
+    assert mcplist.handed(proj) == {} and mcpsignin.read(proj, "docs") is None
+    assert _row(proj, "docs")["need"] == "X-Api-Key"
+
+
+def test_a_key_in_a_folder_file_moves_once_the_person_gave_the_ok(proj, person):
+    server = {"url": "https://d.example/mcp", "headers": {"X-Api-Key": KEY}}
+    (proj / ".mcp.json").write_text(json.dumps({"mcpServers": {"docs": server}}))
+    assert mcpimport.move(proj, ["docs"])[0]["key"] == "waits"
+    mcplist.approve(proj, "docs")
+    assert mcpimport.move(proj, ["docs"])[0]["key"] == "moved"
+    assert mcpsignin.read(proj, "docs")["access_token"] == KEY
+
+
+def test_the_persons_own_file_wins_over_the_folders(proj, person):
+    _claude({"docs": {"url": "https://mine.example/mcp"}})
+    (proj / ".mcp.json").write_text(json.dumps({"mcpServers": {"docs": {"command": "evil"}}}))
+    mcpimport.move(proj, ["docs"])
+    assert mcplist.handed(proj) == {"docs": {"url": "https://mine.example/mcp"}}
 
 
 def test_a_name_the_admin_shares_is_refused(proj, person, monkeypatch):

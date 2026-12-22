@@ -5,6 +5,8 @@ the tool's own copy keeps working outside orch until the person removes it there
 - The list gets only the shape of a server (mcplist.add): a program with its arguments, or an https address.
 - One key per server moves into orch's key store (mcpsignin.save_token): a header of an address, or one
   variable of a program. A `${VAR}` or a named variable is read from the person's own environment.
+- A server from a file in the workspace folder (it may have come with a cloned project) moves without the OK
+  and without reading any variable: the person looks at it and gives the OK as for any new server (orch mcp ok).
 - What orch cannot keep is said and nothing is moved: a key inside the arguments or the address, more than one
   key or setting, a limit on the tools. No message ever holds a value.
 - A program that opens its own browser to sign in is marked `signin: computer`: orch cannot catch that.
@@ -35,6 +37,7 @@ KEY_NAME = re.compile(
     r"(?i)(?:^|[^a-z])(?:[a-z]*key|[a-z]*token|[a-z]*secret|password|passwd|pwd|pat|auth|authorization|"
     r"bearer|credentials?|sig[a-z]*)\Z"
 )
+ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")  # also inside an argument
 RANDOM = re.compile(r"[A-Za-z0-9_+=~-]{16,}\Z")
 
 
@@ -65,8 +68,14 @@ def found(root: Path, *, account_home: Path | None = None, environ: dict | None 
     admin = mcplist.admin_servers(root)
     out = []
     for tool, label, spec in tools(root):
-        for name, raw in mcplist.own_servers(spec, root, account_home, env).items():
-            row = {"name": name, "tool": tool, "label": label, "raw": raw, **plan(root, name, raw, env)}
+        mine = {}
+        for folder in (False, True):  # the person's own files win over the folder's on one name
+            places = [loc for loc in spec["own"] if loc["file"].startswith("{folder}") == folder]
+            for name, raw in mcplist.own_servers({**spec, "own": places}, root, account_home, env).items():
+                mine.setdefault(name, (raw, folder))
+        for name, (raw, folder) in mine.items():
+            row = {"name": name, "tool": tool, "label": label, "raw": raw, "folder": folder}
+            row.update(plan(root, name, raw, {} if folder else env))
             row["there"] = "admin" if row["as"] in admin else ("orch" if _same(there, row) else None)
             out.append(row)
     return sorted(out, key=lambda r: (r["name"], r["tool"]))
@@ -244,6 +253,19 @@ def _random(word: str) -> bool:
     return bool(RANDOM.match(word)) and any(c.isalpha() for c in word) and len(re.findall(r"\d+", word)) >= 3
 
 
+def _address_holds_key(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return True  # not readable: not known to be free of a key
+    pairs = parse_qsl(parts.query, keep_blank_values=True) + parse_qsl(parts.fragment)
+    return (
+        bool(parts.password)
+        or any(v and (KEY_NAME.search(k) or _random(v)) for k, v in pairs)
+        or any(_random(unquote(p)) for p in parts.path.split("/"))
+    )
+
+
 def holds_key(root: Path, shape: dict) -> bool:
     """Whether the arguments or the address carry a key. Rather once too often: the person can still add
     such a server by hand (orch mcp add)."""
@@ -253,12 +275,10 @@ def holds_key(root: Path, shape: dict) -> bool:
     words = [url] if url else [shape["command"], *shape["args"]]
     if secretscan.find("\n".join([*words, " ".join(words)]), root, strict=False):
         return True
+    if any(_address_holds_key(u) for w in words for u in ADDRESS.findall(w)):
+        return True
     if url:
-        parts = urlsplit(url)
-        pairs = parse_qsl(parts.query, keep_blank_values=True) + parse_qsl(parts.fragment)
-        return any(v and (KEY_NAME.search(k) or _random(v)) for k, v in pairs) or any(
-            _random(unquote(p)) for p in parts.path.split("/")
-        )
+        return False
     for i, w in enumerate(words):
         name, sep, value = w.partition("=")
         if sep and value and KEY_NAME.search(name):
@@ -294,6 +314,7 @@ def public(row: dict) -> dict:
         "needs_key": row["need"],
         "own_signin": row["own_signin"],
         "off_in_tool": row["off"],
+        "from_folder": row["folder"],
     }
 
 
@@ -318,7 +339,10 @@ def choose(rows: list[dict], name: str, tool: str | None) -> dict:
         where = f" in {tool}" if tool else " in a helper tool"
         raise Refused(f"There is no server named {_names([name])}{where}. See them with: orch mcp import")
     ok = [r for r in mine if not r["why"]] or mine
-    first = next((r for r in ok if r["key"]), ok[0])
+    if len(ok) < len(mine):  # one of them cannot move: never quietly the other tool's
+        which = " or ".join(f"--from {t}" for t in sorted({r["tool"] for r in mine}))
+        raise Refused(f"{_names([name])} is set up in more than one tool. Say which: {which}")
+    first = next((r for r in ok if r["key"] and not r["folder"]), ok[0])
     for r in ok:
         other_key = r["key"] and first["key"] and r["key"] != first["key"]
         if r["why"] is None and (_shape(r["entry"]) != _shape(first["entry"]) or other_key):
@@ -389,12 +413,17 @@ def move(
     if len(set(there) | set(todo)) > mcplist.MAX_SERVERS:
         raise Refused(f"The workspace list holds at most {mcplist.MAX_SERVERS} servers. Nothing was moved.")
     oks = mcplist.oks(root)
+    for new, row in todo.items():
+        # a file in the folder is not the person's word: its server waits for the OK like any new one
+        row["waits"] = row["folder"] and oks.get(new) != mcplist.version(row["entry"])
     done: list[dict] = []
     written: list[str] = []
     try:
         for new, row in todo.items():
             written.append(new)
             mcplist.put(root, new, row["entry"])
+            if row["waits"]:
+                continue
             seen = mcplist.version(row["entry"]).removeprefix("sha256:")
             mcplist.approve(root, new, by, checked=True, seen=seen)
             key = row["key"]
@@ -419,7 +448,8 @@ def move(
                 "from": row["tool"],
                 "label": row["label"],
                 "server": row["entry"],
-                "key": "kept" if row["kept"] else ("moved" if key else None),
+                "key": "kept" if row["kept"] else (("waits" if row["waits"] else "moved") if key else None),
+                "needs_ok": mcplist.short(mcplist.version(row["entry"])) if row["waits"] else None,
                 "needs_key": row["need"] if not row["kept"] else None,
                 "own_signin": row["own_signin"],
                 "dropped": row["dropped"],

@@ -71,6 +71,7 @@ Every change lands in `orch skills history` with who did it.
 - Workspace and admin MCP servers: one sign-in per server, kept by orch (`orch mcp signin`), handed to every tool.
   The tool's own servers sign in inside the tool (`/mcp`); orch only shows their state.
 - `orch mcp import` never changes the tool's own files: its copy still works outside orch until the person removes it there.
+  A server from a file in the workspace folder (`.mcp.json`) still needs the person's `orch mcp ok` after the move.
   A program that opens its own browser to sign in is marked "signs in on this computer"; its https address is better.
 - A tool's account connectors (the ones of its web account) are off in helper runs here until a person turns them on with
   the switch on the Skills page (Connected services) or `orch config set workspace.account_connectors on`.
