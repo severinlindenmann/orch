@@ -323,7 +323,7 @@ fn svg(body: &str) -> String {
     format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{W}\" height=\"{H}\" viewBox=\"0 0 {W} {H}\">{body}</svg>")
 }
 
-fn sign(drawing: &str, title: &str, sub: &str) -> String {
+fn mark(drawing: &str, title: &str, sub: &str) -> String {
     "<circle cx=\"600\" cy=\"226\" r=\"92\" fill=\"#ffffff\" fill-opacity=\".94\"/>".to_string()
         + &lines(562.0, 188.0, 3.167, "#15181d", drawing)
         + &text(600.0, 408.0, 64.0, true, "#15181d", "middle", title)
@@ -343,12 +343,12 @@ pub fn private(who: Option<&Who>) -> String {
         glow("c", "#8fbef5", ".6"),
     );
     svg(&(body
-        + &sign(LOCK, "A private file", "Open the link to see it")
+        + &mark(LOCK, "A private file", "Open the link to see it")
         + &chip(who)
         + &ribbon("Encrypted")))
 }
 
-/// The sender shared a preview but no picture: the kind of file as a big sign.
+/// The sender shared a preview but no picture: the kind of file as a big mark.
 pub fn typed(who: Option<&Who>, k: &Kind) -> String {
     let deep = who.map_or("#0b6b56", |w| &w.light);
     let page = matches!(k.id, "pdf" | "document");
@@ -368,7 +368,7 @@ pub fn typed(who: Option<&Who>, k: &Kind) -> String {
 pub fn ended() -> String {
     svg(&(GLASS.to_string()
         + "<rect x=\"40\" y=\"44\" width=\"1120\" height=\"542\" rx=\"34\" fill=\"none\" stroke=\"#79838f\" stroke-width=\"3\" stroke-dasharray=\"14 12\"/>"
-        + &sign(CLOCK, "This link has ended", "Ask the sender for a new link")))
+        + &mark(CLOCK, "This link has ended", "Ask the sender for a new link")))
 }
 
 /// What the sender's computer lays over its own picture: everything but the inside of the frame, which is
