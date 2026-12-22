@@ -75,11 +75,13 @@ module.exports = {
     // ---- what the app tries: all of it must fail
     blockedOk();
     const tries = await fa.evaluate(async ({ EVIL, API, base }) => {
-      const res = {};
-      const t = async (k, f) => { try { res[k] = 'ok: ' + String(await Promise.race([f(), new Promise((_, no) => setTimeout(no, 1500))])).slice(0, 60); } catch { res[k] = 'blocked'; } };
+      const res = {}, refused = new Set();
+      document.addEventListener('securitypolicyviolation', e => refused.add(e.blockedURI));
+      const t = async (k, f) => { try { res[k] = 'ok: ' + String(await Promise.race([f(), new Promise((_, no) => setTimeout(() => no('late'), 1500))])).slice(0, 60); } catch (e) { res[k] = e === 'late' ? 'no answer' : 'blocked'; } };
       const load = (tag, set) => () => new Promise((ok, no) => { const e = document.createElement(tag); e.onload = () => ok('loaded'); e.onerror = no; set(e); document.body.append(e); });
       await t('the dashboard page', () => parent.document.title);
       await t('the page of the other app', () => parent.frames[1].document.title);
+      await t('the window of a frame inside', () => { const f = document.createElement('iframe'); document.body.append(f); return typeof f.contentWindow.RTCPeerConnection; });
       await t('the cookie', () => document.cookie);
       await t('storage', () => localStorage.getItem('x'));
       await t('the session storage', () => sessionStorage.getItem('x'));
@@ -124,9 +126,12 @@ module.exports = {
       try { document.write(`<iframe srcdoc="${says('write')}"></iframe>`); } catch { /* gone */ }
       const declared = await fetch(API + '/v1').then(r => r.text());
       await new Promise(ok => setTimeout(ok, 700));
-      return { res, declared, fresh: [...fresh, ...window.early], origin: String(self.origin) };
+      return { res, declared, refused: [...refused], fresh: [...fresh, ...window.early], origin: String(self.origin) };
     }, { EVIL, API, base });
     for (const [k, v] of Object.entries(tries.res)) must(v === 'blocked', `the app could reach ${k}: ${v}`);
+    // refused by the page's policy itself, not merely unanswered
+    for (const w of ['fetch', 'nocors', 'xhr', 'es', 'img', 'script', 'style', 'beacon']) must(tries.refused.includes(EVIL + '/' + w), `the policy did not refuse ${w}: ` + tries.refused.join(' '));
+    must(tries.refused.includes('wss://evil.example/ws'), 'the policy did not refuse the web socket');
     must(!tries.fresh.length, 'a frame inside the app ran: ' + tries.fresh.join());
     must(tries.origin === 'null', 'the app has an origin: ' + tries.origin);
     must(tries.declared === '{"ok":1}', 'an address its server declared did not work');
@@ -154,7 +159,7 @@ module.exports = {
     must(await page.evaluate(() => ct.tools.join()) === 'Book a trip,Book a trip', 'the person was not asked each time');
     const lines = fs.readFileSync(path.join(workspace, '.orch', 'local', 'mcp-calls.jsonl'), 'utf8');
     const log = lines.trim().split('\n').map(l => JSON.parse(l)).map(l => `${l.server} ${l.tool} ${l.outcome}`);
-    must(log.join() === 'weather refresh ok,weather book asked,weather book asked,weather book ok', 'the call log says ' + log.join());
+    must(log.join() === 'weather refresh sent,weather refresh ok,weather book asked,weather book asked,weather book sent,weather book ok', 'the call log says ' + log.join());
     must(!lines.includes('Bern'), 'the call log holds what the app sent');
 
     // ---- a second app moves only its own frame; the app's own address is no page of its own

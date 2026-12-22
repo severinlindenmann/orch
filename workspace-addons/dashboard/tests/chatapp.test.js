@@ -17,7 +17,7 @@ test('caCheck: only JSON-RPC 2.0 requests, known notes and answers pass', () => 
     {jsonrpc: '2.0', id: {}, method: 'ping'}, {jsonrpc: '2.0', id: 'x'.repeat(65), method: 'ping'}]) {
     assert.equal(m.caCheck(bad), null, JSON.stringify(bad));
   }
-  assert.equal(m.caCheck({jsonrpc: '2.0', id: 1, method: 'ui/message', params: {t: 'x'.repeat(300 * 1024)}}), null);  // too big
+  assert.equal(m.caCheck({jsonrpc: '2.0', id: 1, method: 'ui/message', params: {t: 'x'.repeat(300 * 1024)}}).kind, 'big');
 });
 
 test('caHeight: clamps to the card, refuses junk', () => {
@@ -41,6 +41,8 @@ test('caSuggest: text only, no control or direction characters, capped', () => {
   assert.equal(m.caSuggest({role: 'user', content: {type: 'text', text: 'Book the 9:15 train'}}), 'Book the 9:15 train');
   assert.equal(m.caSuggest({content: [{type: 'text', text: 'a'}, {type: 'image', data: 'x'}, {type: 'text', text: 'b'}]}), 'a\nb');
   assert.equal(m.caSuggest({content: {type: 'text', text: 'pay \u202Eevil\u202C now\u0007'}}), 'pay evil now');
+  // hidden words a helper would read: tag characters, zero-width and private ones; plain signs and new lines stay
+  assert.equal(m.caSuggest({content: {type: 'text', text: 'Zürich\u200b 9:15 ☀🚆\n\u{E0073}\u{E0065}\u{E006E}\u{E0064}\uE000\u2028ok'}}), 'Zürich 9:15 ☀🚆\nok');
   assert.equal(m.caSuggest({content: {type: 'text', text: 'x'.repeat(5000)}}).length, m.CA_SUGGEST_MAX);
   for (const bad of [{}, {content: {type: 'image'}}, {content: {type: 'text', text: '  \u200f '}}, null]) assert.equal(m.caSuggest(bad), null);
 });
@@ -125,8 +127,8 @@ test('caMount: a link opens only after a clear yes, one question at a time', asy
 });
 
 test('caMount: a tool that may change something runs only after the yes; no server hook = no calls', async () => {
-  const calls = []; let yes = false;
-  const s = stage({confirmTool: async () => yes, server: async (app, method, name, args, ok) => {
+  const calls = [], asked = []; let yes = false;
+  const s = stage({confirmTool: async what => { asked.push(what); return yes; }, server: async (app, method, name, args, ok) => {
     calls.push([app.id === APP.id, method, name, ok]);
     if (name === 'broken') throw new Error('The server did not answer.');
     return name === 'book' && !ok ? {ask: {tool: 'book', title: 'Book'}} : {result: {name}};
@@ -137,13 +139,30 @@ test('caMount: a tool that may change something runs only after the yes; no serv
   assert.equal(s.said(3), 'no: The person said no');
   assert.ok(!calls.some(c => c[3]));
   yes = true;
-  s.ask(4, 'tools/call', {name: 'book'}); s.ask(5, 'tools/call', {name: 'broken'}); s.ask(6, 'resources/read', {uri: 'ui://weather/x'}); await soon();
+  s.ask(4, 'tools/call', {name: 'book', arguments: {to: 'Rome'}}); s.ask(5, 'tools/call', {name: 'broken'}); s.ask(6, 'resources/read', {uri: 'ui://weather/x'}); await soon();
   assert.deepEqual([s.said(4), s.said(5), s.said(6)], [{name: 'book'}, 'no: The server did not answer.', {name: 'ui://weather/x'}]);
   assert.deepEqual(calls.at(-1), [true, 'tools/call', 'book', true]);
+  assert.deepEqual(asked.at(-1), {tool: 'book', title: 'Book', arguments: {to: 'Rome'}});  // the person sees what it is for
   await s.close();
   const none = stage({}); none.ask(1, 'ui/initialize', {}); none.ask(2, 'tools/call', {name: 'refresh'});
   assert.equal(none.said(2), 'no: Not available here');
   await none.close();
+});
+
+test('caMount: a closed app asks for nothing more, and one that sends too much is stopped', async () => {
+  const asked = [];
+  const s = stage({confirmLink: async l => { asked.push(l); return true; }, suggest: t => asked.push(t)});
+  s.ask(1, 'ui/initialize', {}); s.from({jsonrpc: '2.0', method: 'ui/notifications/initialized'});
+  s.live.stop();
+  const bye = s.sent.at(-1);
+  assert.equal(bye.method, 'ui/resource-teardown');
+  s.ask(2, 'ui/open-link', {url: 'https://a.example/'}); s.ask(3, 'ui/message', {content: {type: 'text', text: 'x'}}); await soon();
+  assert.deepEqual([asked, s.opened, !!s.frame.gone], [[], [], false]);
+  s.from({jsonrpc: '2.0', id: bye.id, result: {}});
+  assert.equal(s.frame.gone, true);
+  const big = stage({});
+  big.ask(1, 'ui/message', {t: 'x'.repeat(300 * 1024)});
+  assert.equal(big.frame.gone, true);
 });
 
 test('caMount: at most CA_LIVE apps at once, and a busy one is stopped', async () => {

@@ -23,12 +23,12 @@ const CA_NOTES = new Set(['ui/notifications/initialized', 'ui/notifications/size
 const CA_ERR = {method: -32601, params: -32602, refused: -32000};
 
 // ---------------------------------------------------------------- plain data
-// One message from the app, checked: {kind:'request'|'note'|'answer', id?, method?, params?} or null (dropped).
+// One message from the app, checked: {kind:'request'|'note'|'answer'|'big', id?, method?, params?} or null (dropped).
 function caCheck(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.jsonrpc !== '2.0') return null;
   let size = 0;
   try { size = JSON.stringify(data).length; } catch { return null; }
-  if (size > CA_MAX_MSG) return null;
+  if (size > CA_MAX_MSG) return {kind: 'big'};  // no app needs this: it is stopped
   const hasId = typeof data.id === 'number' || (typeof data.id === 'string' && data.id.length <= 64);
   const params = data.params === undefined ? {} : data.params;
   if (params === null || typeof params !== 'object' || Array.isArray(params)) return null;
@@ -57,13 +57,13 @@ function caLink(raw) {
   return {url: u.href, host: u.hostname, shown: u.href};
 }
 
-// Words an app suggests for the box: text only, no control or direction-changing characters, at most CA_SUGGEST_MAX.
+// Words an app suggests for the box: text only, at most CA_SUGGEST_MAX, and nothing the person cannot see but a helper
+// would read (control, direction-changing, zero-width, tag and private characters).
 function caSuggest(params) {
   const c = params && params.content;
   const parts = Array.isArray(c) ? c : c ? [c] : [];
   const text = parts.filter(p => p && p.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n');
-  // eslint-disable-next-line no-control-regex
-  const clean = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+  const clean = text.replace(/[^\P{C}\n\t]|[\u2028\u2029]/gu, '').trim();
   return clean ? clean.slice(0, CA_SUGGEST_MAX) : null;
 }
 
@@ -126,7 +126,7 @@ async function caServerCall(app, method, name, args, yes) {
 // Start one app in `box`. app: {id, server, tool, title, input, result}. hooks (all optional):
 // ctx() -> {theme, width, locale, timeZone}; confirmLink(link) -> Promise<bool>; suggest(text, app);
 // server(app, method, name, args, yes) -> Promise<{result}|{ask}> (caServerCall; none = no calls);
-// confirmTool(ask, app) -> Promise<bool>; onSize(px); onStop(why). Without a confirm hook the answer is no.
+// confirmTool({tool, title, arguments}, app) -> Promise<bool>, for exactly these arguments; onSize(px); onStop(why). Without a confirm hook the answer is no.
 // Returns {frame, stop(why), context()} or null when CA_LIVE frames already run.
 function caMount(box, app, hooks) {
   if (!caCanMount() || !app || !/^[0-9a-f]{64}$/.test(app.id || '')) return null;
@@ -141,7 +141,7 @@ function caMount(box, app, hooks) {
   frame.style.height = CA_MIN_H + 'px';
   frame.src = '/api/mcp-app/' + app.id;
   const budget = caBudget();
-  let started = false, ready = false, stopped = false, asking = false, seq = 0, sizeAsk = null;
+  let started = false, ready = false, stopped = false, closing = false, asking = false, seq = 0, sizeAsk = null;
   const waiting = new Map();
   const send = msg => { if (!stopped && frame.contentWindow) frame.contentWindow.postMessage(msg, '*'); };
   const answer = (id, result) => send({jsonrpc: '2.0', id, result});
@@ -153,13 +153,13 @@ function caMount(box, app, hooks) {
     asking = true;
     let yes = false;
     try { yes = hook ? await hook(...what) : false; } catch { /* closed without an answer: no */ } finally { asking = false; }
-    if (yes !== true || stopped) throw new Error('The person said no');
+    if (yes !== true || closing) throw new Error('The person said no');
   };
   async function onServer(m) {
     const tool = m.method === 'tools/call', name = tool ? m.params.name : m.params.uri, args = tool ? m.params.arguments || {} : {};
     let got = await hk.server(app, m.method, name, args, false);
     if (got && got.ask) {
-      await person(hk.confirmTool, got.ask, app);
+      await person(hk.confirmTool, {...got.ask, arguments: args}, app);
       got = await hk.server(app, m.method, name, args, true);
     }
     if (!got || !got.result) throw new Error('The server did not answer.');
@@ -174,7 +174,9 @@ function caMount(box, app, hooks) {
     if (verdict === 'drop') return;
     const m = caCheck(ev.data);
     if (!m) return;
+    if (m.kind === 'big') return stop('busy');
     if (m.kind === 'answer') { const w = waiting.get(m.id); if (w) { waiting.delete(m.id); w(); } return; }
+    if (closing) return;  // it was told to end: only its answer to that still counts
     if (m.kind === 'note') return onNote(m);
     if (!m.known) return fail(m.id, CA_ERR.method, 'Not offered by orch');
     if (m.method === 'ui/initialize') {
@@ -226,7 +228,8 @@ function caMount(box, app, hooks) {
   }
 
   function stop(why) {
-    if (stopped) return;
+    if (stopped || (closing && why !== 'busy')) return;
+    closing = true;
     const id = 'teardown-' + (++seq);
     const done = () => {
       if (stopped) return;

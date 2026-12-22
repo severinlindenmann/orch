@@ -13,7 +13,9 @@ inside the Chat page's locked frame:
 - no policy covers peer connections (WebRTC), which reach any address: `OPENING` runs before the app and takes them
   away, and removes every frame the app makes before it loads, since a new frame would have them again.
 
-Known limit: a host name can be looked up (DNS) without a request.
+Known limits: an app can make the browser look up a host name or open a bare connection to it (preconnect), without a
+request; and a declared name is checked as text only, so one that points to an address of this network passes. The
+person sees the names before saying yes (ORCH-4673).
 
 Design note and outside challenge: ORCH-4669 (mcp-apps-design-2026-12-21.md, section 8 wins). Two points differ: the
 bridge stays on window messages, because apps built with the spec's own library know no other way; and the address has

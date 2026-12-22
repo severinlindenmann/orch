@@ -17,6 +17,7 @@ in it.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -116,6 +117,14 @@ def load(root: Path, app) -> dict | None:
 
 
 def _log(root: Path, server: str, tool: str, args: str, outcome: str, why: str = "") -> None:
+    """One line. A call that cannot be written down is not made (Refused)."""
+    try:
+        _write_line(root, server, tool, args, outcome, why)
+    except (OSError, ValueError):
+        raise Refused("The call could not be written down, so it was not made.") from None
+
+
+def _write_line(root: Path, server: str, tool: str, args: str, outcome: str, why: str) -> None:
     p = Path(root) / ".orch" / "local" / "mcp-calls.jsonl"
     line = {
         "time": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -194,14 +203,18 @@ def call(
         _log(root, server, shown, sent, "asked")
         return {"ask": {"tool": name, "title": tool["title"]}}
     params = {"name": name, "arguments": args} if tool is not None else {"uri": name}
+    _log(root, server, shown, sent, "sent")  # before the call: what ran is written down whatever comes after
     try:
         result = via(root, server, method, params)
         ok = isinstance(result, dict) and len(json.dumps(result)) <= MAX_ANSWER
     except Exception as e:  # noqa: BLE001 - whatever the server or the way there did: one logged line, a plain text
-        _log(root, server, shown, sent, "failed", type(e).__name__)
+        with contextlib.suppress(Refused):
+            _log(root, server, shown, sent, "failed", type(e).__name__)
         raise Refused("The server did not answer.") from None
     if not ok:
-        _log(root, server, shown, sent, "failed", "answer not usable")
+        with contextlib.suppress(Refused):
+            _log(root, server, shown, sent, "failed", "answer not usable")
         raise Refused("The server's answer is not usable.")
-    _log(root, server, shown, sent, "ok")
+    with contextlib.suppress(Refused):
+        _log(root, server, shown, sent, "ok")
     return {"result": result}

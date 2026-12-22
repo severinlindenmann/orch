@@ -93,7 +93,8 @@ def test_a_read_only_tool_runs_and_is_logged_without_its_contents(tmp_path, app)
     got = mcpapps.call(tmp_path, app, "tools/call", "refresh", {"city": "Bern"}, via=_via(calls))
     assert got == {"result": {"content": []}}
     assert calls == [("weather", "tools/call", {"name": "refresh", "arguments": {"city": "Bern"}})]
-    (line,) = _log(tmp_path)
+    before, line = _log(tmp_path)
+    assert before["outcome"] == "sent"
     assert (line["from"], line["server"], line["tool"], line["outcome"]) == (
         "app",
         "weather",
@@ -111,7 +112,7 @@ def test_any_other_tool_asks_first_every_time(tmp_path, app):
     assert calls == []
     assert mcpapps.call(tmp_path, app, "tools/call", "book", yes=True, via=_via(calls))["result"]
     assert mcpapps.call(tmp_path, app, "tools/call", "book", via=_via(calls)) == ask
-    assert [x["outcome"] for x in _log(tmp_path)] == ["asked", "asked", "ok", "asked"]
+    assert [x["outcome"] for x in _log(tmp_path)] == ["asked", "asked", "sent", "ok", "asked"]
 
 
 @pytest.mark.parametrize(
@@ -177,13 +178,21 @@ def test_a_failing_server_is_one_plain_text(tmp_path, app):
     for odd in ("text", {"x": "y" * mcpapps.MAX_ANSWER}, {"x": object()}):
         with pytest.raises(mcpapps.Refused):
             mcpapps.call(tmp_path, app, "tools/call", "refresh", via=lambda *a, odd=odd: odd)
-    assert [x["outcome"] for x in _log(tmp_path)] == ["failed"] * 4
+    assert [x["outcome"] for x in _log(tmp_path)] == ["sent", "failed"] * 4
     assert "abc" not in json.dumps(_log(tmp_path))
 
 
+def test_a_call_that_cannot_be_written_down_is_not_made(tmp_path, app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(mcpapps, "_write_line", lambda *a: (_ for _ in ()).throw(PermissionError()))
+    with pytest.raises(mcpapps.Refused, match="written down"):
+        mcpapps.call(tmp_path, app, "tools/call", "refresh", via=_via(calls))
+    assert calls == []
+
+
 def test_the_log_starts_over_when_it_is_full(tmp_path, app, monkeypatch):
-    monkeypatch.setattr(mcpapps, "LOG_MAX", 300)
+    monkeypatch.setattr(mcpapps, "LOG_MAX", 500)
     for i in range(4):
         mcpapps.call(tmp_path, app, "tools/call", "refresh", via=_via([]), now=i)
     assert (tmp_path / ".orch" / "local" / "mcp-calls.1.jsonl").is_file()
-    assert 1 <= len(_log(tmp_path)) < 4
+    assert 1 <= len(_log(tmp_path)) < 8
