@@ -132,7 +132,13 @@ def pr_numbers(prs: list[dict], since: str, until: str) -> dict:
         and inside(p["merged_at"], since, until)
         and not p["head"].startswith(QUEUE_BRANCH)
     ]
-    return {"merged_into_develop": len(done), "by_login": dict(Counter(p["by"] for p in done))}
+    groups = [p for p in prs if p["head"].startswith(QUEUE_BRANCH) and p["merged_at"]]
+    grouped = {n for g in groups for n in members(g["title"])}
+    return {
+        "merged_into_develop": len(done),
+        "merged_through_a_group": sum(p["number"] in grouped for p in done),
+        "by_login": dict(Counter(p["by"] for p in done)),
+    }
 
 
 def _gh(*args: str) -> object:

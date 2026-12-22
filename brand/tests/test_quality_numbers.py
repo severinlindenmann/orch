@@ -64,7 +64,8 @@ def test_red_and_split_groups():
     assert (n["groups"], n["merged"], n["merged_but_red"], n["red"]) == (4, 1, 0, 2)
     assert (n["red_with_several"], n["red_and_split"], n["closed_or_open_not_red"]) == (1, 1, 1)
     assert (n["red_alone_prs"], n["red_alone_prs_merged_later"]) == (1, 0)
-    assert q.pr_numbers(prs, *DAYS)["merged_into_develop"] == 1  # a group is not a change of its own
+    done = q.pr_numbers([*prs, _pr(3, merged=day)], *DAYS)  # a group is not a change of its own
+    assert (done["merged_into_develop"], done["merged_through_a_group"]) == (2, 1)
 
 
 def _answer(mid, out, at="2026-12-01T10:00:00Z"):
