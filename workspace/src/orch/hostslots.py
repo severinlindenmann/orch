@@ -10,7 +10,6 @@ them (`python -m orch.hostslots set tests 2`).
   run with one process takes 1, `-n N` takes N, a ci_light set its workers, `run tests` and `hold tests` a
   whole slot. A run waits until all its places are free. A holder whose record names no number (an older
   orch) counts as a whole slot.
-
 - A slot is an `flock` on `<folder>/<kind>.<i>.lock`; the lock ends with the process that holds it (no time
   limit, no stale lease). The holder writes one line (pid, tag, since) into its file; `status` trusts a line
   only while the lock is really held.
