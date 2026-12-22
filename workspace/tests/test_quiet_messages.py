@@ -126,21 +126,9 @@ def test_our_own_thank_you_waits_for_no_answer(proj):
     assert [e.get("watch") for e in relay_view._sent(proj)] == [None, True]
 
 
-def test_files_after_their_message_land_on_its_ticket(proj, run, rel):
-    connect(run, rel)
-    _text(rel, "m_hand000000000001", "Here is the handover package")
-    _file(rel, "m_hand000000000002", "notes.md")
-    _file(rel, "m_hand000000000003", "package.zip", b"PK\x03\x04\xff\xfe")
-    run("relay", "inbox")
-    (t,) = _work(proj)
-    assert {r["ticket"] for r in relay.pickups(proj)} == {t["id"]} and len(relay.pickups(proj)) == 3
-    assert relay.pickups(proj, waiting=True) == [], "all of it waits for the person's one OK"
-    assert len(t["questions"]) == 1 and inbox_drop.listing(proj)["groups"] == []
-
-
 def test_a_file_before_its_message_leaves_the_inbox_for_the_ticket(proj, run, rel):
     connect(run, rel)
-    _file(rel, "m_hand000000000004", created_at="2026-11-04T09:58:00Z")
+    _file(rel, "m_hand000000000004", created_at="2026-11-04T09:59:00Z")
     run("relay", "inbox")
     assert _work(proj) == [] and len(inbox_drop.listing(proj)["groups"]) == 1
     _text(rel, "m_hand000000000005", "Our new prices are in the file")
@@ -155,19 +143,10 @@ def test_a_file_before_its_message_leaves_the_inbox_for_the_ticket(proj, run, re
 @pytest.mark.parametrize("kw", [{"created_at": "2026-11-04T09:40:00Z"}, {"frm": "ws_other00001"}])
 def test_an_older_file_or_one_of_someone_else_stays_in_the_inbox(proj, run, rel, kw):
     connect(run, rel)
-    _text(rel, "m_hand000000000006", "Please check our invoice")
     _file(rel, "m_hand000000000007", **kw)
+    _text(rel, "m_hand000000000006", "Please check our invoice")
     run("relay", "inbox")
     assert len(_work(proj)) == 1 and len(inbox_drop.listing(proj)["groups"]) == 1
-
-
-def test_a_file_that_fits_two_messages_stays_in_the_inbox(proj, run, rel):
-    connect(run, rel)
-    _text(rel, "m_hand000000000008", "Please check our invoice")
-    _text(rel, "m_hand000000000009", "Please plan the spring event")
-    _file(rel, "m_hand000000000010")
-    run("relay", "inbox")
-    assert len(_work(proj)) == 2 and len(inbox_drop.listing(proj)["groups"]) == 1
 
 
 def test_a_file_with_a_secret_stays_for_the_person(proj, run, rel, monkeypatch):

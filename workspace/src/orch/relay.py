@@ -6103,7 +6103,6 @@ LANDED = {
     "new": "a new request",
     "chat": "no ticket found",
     "put": "moved here by hand",
-    "together": "it came with their message",
 }
 
 
@@ -6111,32 +6110,18 @@ def landed_why(rule: str | None) -> str:
     return LANDED.get(str(rule or ""), "")
 
 
-TOGETHER_S = 10 * 60  # ORCH-4720: a file and a text one workspace sends this close together are one thing
 THANKS_WHY = "a thank-you needs no helper"
+FILE_FIRST_S = 120  # ORCH-4720: a file this soon before a text of the same workspace belongs to it
 
 
-def _sent_together(a: dict, b: dict) -> bool:
-    """Two messages of one sender about the same ticket of theirs (or both about none), minutes apart."""
+def _just_before(a: dict, b: dict) -> bool:
+    """Message a came from the sender of b, about the same ticket of theirs (or both about none), just before
+    b: by when they were sent, so a computer that was off sorts the same way."""
     ta, tb = _peer_ticket(a), _peer_ticket(b)
     if a.get("from") != b.get("from") or (ta and ta[0]) != (tb and tb[0]):
         return False
     at, bt = _epoch(a.get("created_at")), _epoch(b.get("created_at"))
-    return bool(at and bt) and abs(at - bt) <= TOGETHER_S
-
-
-def _ticket_of_its_text(root: Path, msg: dict) -> str | None:
-    """ORCH-4720: the ticket the text sent together with this file landed on. Only when exactly one fits."""
-    found: set[str] = set()
-    for r in pickups(root):
-        if r.get("from") != msg["from"] or r.get("general") or r.get("not_started") == THANKS_WHY:
-            continue
-        with contextlib.suppress(Refused, OSError, ValueError):
-            other = load_message(root, r["id"])
-            if other.get("type") != "text" or not _sent_together(msg, other):
-                continue
-            if tickets.load(root, r["ticket"]).get("status") != "dropped":
-                found.add(r["ticket"])
-    return found.pop() if len(found) == 1 else None
+    return bool(at and bt) and 0 <= bt - at <= FILE_FIRST_S
 
 
 def _take_its_files(root: Path, msg: dict, tid: str) -> list[str]:
@@ -6147,7 +6132,7 @@ def _take_its_files(root: Path, msg: dict, tid: str) -> list[str]:
     names: list[str] = []
     try:
         rows = list(inbox_drop._rows(root).values())
-        files = [m for m in relay_view._received(root) if m["type"] == "file" and _sent_together(msg, m)]
+        files = [m for m in relay_view._received(root) if m["type"] == "file" and _just_before(m, msg)]
     except (Refused, OSError, ValueError):
         return names
     for m in files:
@@ -6176,13 +6161,14 @@ def _may_be_their_answer(root: Path, msg: dict, tid: str | None) -> bool:
     return thanks.asks(said) and not _answered(root, e, pickups(root))
 
 
-def _note_thanks(root: Path, msg: dict, hit: tuple[str, bool, str] | None, who: str, words: str):
+def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str] | None:
     """ORCH-4720: a message that only says thank you: one line on the ticket it answers, no new ticket, no
     question, no helper. None when it may be more than that; then it goes the normal way."""
     from orch import thanks
 
     if msg.get("type") != "text" or _update_kind(msg["body"]) or not thanks.only_thanks(words):
         return None
+    hit = _answered_ticket_why(root, msg)
     tid = hit[0] if hit else None
     if _may_be_their_answer(root, msg, tid):
         return None
@@ -6219,13 +6205,11 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
     who = _line(name_of(root, frm), 100) or _line(frm, 100)
     by = _by_relay(frm)
     words = clean_untrusted(str(body.get("text") or ""), PEER_TEXT_MAX)
+    if not force and (quiet := _note_thanks(root, msg, who, words)):
+        return quiet
     hold: str | None = None
     new = False
     hit = (force, False, "put") if force else _answered_ticket_why(root, msg)
-    if not force and (quiet := _note_thanks(root, msg, hit, who, words)):
-        return quiet
-    if hit is None and msg.get("type") == "file" and (its := _ticket_of_its_text(root, msg)):
-        hit = (its, False, "together")
     if hit is None and msg.get("type") == "file":
         return _peer_file_drop(
             root, msg, who, words

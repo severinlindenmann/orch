@@ -34,13 +34,13 @@ REASONS = {
     "reply": "a reply to a message sent from the ticket",
     "their_ticket": "their ticket is linked to it",
     "waiting": "the one ticket waiting on them",
+    "together": "sent together with their request",
     "new": "named no ticket: a new ticket",
     "chat": "named no ticket: kept in Chat",
     "refused": "not let in",
     # ORCH-3061: put on a ticket later (inbox_place): guessed from the content, or put there by a person
     "guess": "guessed from the content",
     "put": "put here by hand",
-    "together": "it came with their message",  # ORCH-4720: a file and the text sent with it
     # ORCH-3062: one point of a call transcript (inbox_points), not on a ticket yet: it stays with the call
     "point": "a point from a call",
     # ORCH-4001: the Inbox. A drop waits there (no ticket, no helper); Delete moves it to the bin for 7 days;
