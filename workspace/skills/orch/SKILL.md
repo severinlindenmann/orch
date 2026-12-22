@@ -86,7 +86,7 @@ Never wake up just to look whether something finished: wait on the thing itself.
     orch ticket status <id> done --summary "<what was done and what is left>"   # finished: moves to Review
     orch ticket summary <id> "<what was done and what is left>"                 # not finished: leave the open steps visible
 
-When it reaches Review, orch sends summary and files to the person by itself: add no task for that and don't write that it was sent. Answering a person's message is still your job. Never wait for or claim Done.
+When the ticket reaches Review, orch sends its summary and files to the person by itself: add no task for that and don't write that it was sent. Answering a person's message is still your job. Never wait for or claim Done.
 
 ## What gets refused most
 - Joined commands: run each `orch` command in its own call, no `;`, `&&` or pipes.

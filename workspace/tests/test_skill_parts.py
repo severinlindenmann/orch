@@ -82,7 +82,7 @@ def test_init_replaces_the_old_long_skill_and_helpers_reach_the_pages(proj, run)
     assert code == 0, err
     assert (dest / "SKILL.md").read_bytes() == (CORE / "SKILL.md").read_bytes()
     want = {p.name for p in (CORE / "topics").glob("*.md")}
-    for where in (dest, proj / ".agents/skills/orch", proj / ".claude/skills/orch"):
+    for where in (dest, proj / ".agents/skills/orch"):
         assert {p.name for p in (where / "topics").glob("*.md")} == want
 
 

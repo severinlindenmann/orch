@@ -29,4 +29,4 @@ Big = several steps or several areas, clearly. A small request stays one ticket.
 
 4. Do the sub-tickets in order, one at a time. Show the plan with `orch ticket tree <id>`.
 
-Plans may change: update the tickets and `orch log <id> "<what changed>"`. No one signs off on a plan.
+Plans may change: update the tickets and `orch log <id> "<what changed>"`. Nobody has to agree to a plan first.

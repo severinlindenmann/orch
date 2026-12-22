@@ -38,11 +38,20 @@ def _named(refusal: str) -> set[str]:
 @pytest.mark.parametrize("path", sorted(limits.LIMITS))
 def test_each_limit_is_in_the_help_and_the_skill(path):
     pages = [SKILL / "SKILL.md", *sorted((SKILL / "topics").glob("*.md"))]
-    skill = next((s for s in (_flat(p.read_text(encoding="utf-8")) for p in pages) if f"Limits of `orch {path}`:" in s), "")
+    skill = next(
+        (
+            s
+            for s in (_flat(p.read_text(encoding="utf-8")) for p in pages)
+            if f"Limits of `orch {path}`:" in s
+        ),
+        "",
+    )
     help_text = _flat(_screen(path))
     assert f"Limits of `orch {path}`:" in skill
     for line in limits.LIMITS[path]:
-        assert _flat(line) in skill, f"say it in skills/orch (SKILL.md or topics/) next to orch {path}: {line}"
+        assert _flat(line) in skill, (
+            f"say it in skills/orch (SKILL.md or topics/) next to orch {path}: {line}"
+        )
         assert _flat(line) in help_text, f"orch {path} --help misses: {line}"
 
 
