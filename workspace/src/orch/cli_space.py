@@ -3,6 +3,7 @@ module only reads the arguments and prints."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
@@ -403,6 +404,9 @@ def _work(args, root: Path, cmd: str, by: str) -> bool:
                 agent = adapters.chosen(root)
             except Refused:
                 agent = "generic"
+        for ref in args.tickets:  # ORCH-4721: a lead orch started sends helpers off, one per ticket
+            with contextlib.suppress(FileNotFoundError):  # an unknown ticket is said by hold itself
+                runs.one_ticket(root, tickets.resolve(root, ref))
         r = spaces_work.hold(root, args.space, args.tickets, by, agent, claimant=runs.claimant())
         lines = []
         if r["held"]:

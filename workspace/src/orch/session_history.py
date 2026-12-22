@@ -210,6 +210,5 @@ def reopen(root: Path, tid: str, sid: str, by: str) -> dict:
         raise Refused("A helper is working on this ticket. Stop it first, then continue the other chat.")
     if not rec["readable"]:
         raise Refused("That conversation is not on this computer, so it cannot be continued.")
-    if not rec["current"]:
-        tickets.record_session(root, tid, rec["agent"], sid, runs.host())
+    tickets.pick_session(root, tid, rec["agent"], sid, runs.host())
     return rec
