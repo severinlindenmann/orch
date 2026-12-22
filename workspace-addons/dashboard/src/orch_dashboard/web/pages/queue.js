@@ -272,6 +272,15 @@ function queueWait(id) {
   });
   window.orch.open(sheet);
 }
+// Sets the waits of a row again (its put_back, queueview.py): straight from Backlog to Waiting, never through To do,
+// where it could be started at once. A wait that cannot be set again is said, and nothing after it is tried.
+async function queueWaitAgain(id, back) {
+  for (const [i, w] of back.entries()) {
+    const r = w.until ? await qPatch(id, {status:'waiting', waiting_on:{kind:'time', ...w}}) : await act('ticket.wait', {ticket:id, ...w, ...(i ? {also:true} : {})});
+    if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); break; }
+  }
+  return queueLoad(true);
+}
 async function queueRowAct(act0, id, arg) {
   const d = qUi.data || {}, x = queueFind(d, id) || {id};
   if (act0 === 'start' || act0 === 'resume') return queueDo('run.start', {ticket:id}, qQuote(x) + ' started.');
@@ -291,8 +300,10 @@ async function queueRowAct(act0, id, arg) {
     if (arg === 'after' || arg === 'timed') { const r = await act('ticket.wait', {ticket:id, clear:true}); if (!r.ok) { window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); } }
     const r = await qPatch(id, {status:'open'});
     if (!r.ok) { window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); }
-    // Undo: back in To do, and a ticket that waited for another one waits for it again
-    window.orch.toast(qQuote(x) + ' will not start by itself. It is in Backlog now.', 'ok', () => { qPatch(id, {status:'ready'}).then(() => x.on_key ? act('ticket.wait', {ticket:id, on:x.on_key, event:x.event || 'review'}) : null).then(() => queueLoad(true)); });
+    // Undo: back in To do; a ticket that waited waits again on all it waited for, or there is no Undo (ORCH-4846)
+    const waited = arg === 'after' || arg === 'timed', back = qArr(x.put_back);
+    const undo = waited ? () => queueWaitAgain(id, back) : () => { qPatch(id, {status:'ready'}).then(() => queueLoad(true)); };
+    window.orch.toast(qQuote(x) + ' will not start by itself. It is in Backlog now.', 'ok', waited && !back.length ? undefined : undo);
     return queueLoad(true);
   }
   return null;

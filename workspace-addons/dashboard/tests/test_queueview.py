@@ -174,12 +174,19 @@ def test_a_full_helper_limit_is_said():
 def test_queue_ops_build_the_core_commands():
     argv = build_argv("ticket.wait", {"ticket": "t_abc123", "on": "ORCH-12", "event": "done"})
     assert argv[:2] == ["wait", "t_abc123"] and "--on=ticket:ORCH-12" in argv and "--event=done" in argv
+    assert "--also" not in argv
     assert "--clear" in build_argv("ticket.wait", {"ticket": "t_abc123", "clear": True})
+    other = {"ticket": "t_abc123", "on": "MKT-7", "workspace": "ws_abcdef0123", "also": True}
+    argv = build_argv("ticket.wait", other)
+    assert "--workspace=ws_abcdef0123" in argv and "--also" in argv
     for bad in (
         {"ticket": "t_abc123"},
         {"ticket": "t_abc123", "on": "x y"},
         {"ticket": "t_abc123", "on": "ORCH-1", "event": "now"},
         {"ticket": "t_abc123", "clear": True, "on": "ORCH-1"},
+        {"ticket": "t_abc123", "clear": True, "also": True},
+        {"ticket": "t_abc123", "on": "MKT-7", "workspace": "--also"},
+        {"ticket": "t_abc123", "on": "ORCH-1", "also": "yes"},
     ):
         with pytest.raises(BadRequest):
             build_argv("ticket.wait", bad)
@@ -214,3 +221,47 @@ def test_a_helper_on_a_ticket_in_review_still_holds_a_place_and_odd_priorities_c
     assert out["line"][0].get("at") is None  # the one place is taken: no time
     gone = facts(running=[{"id": "t_gone1", "state": "working"}], tickets=[])
     assert queueview.build(gone)["running"][0]["id"] == "t_gone1"
+
+
+def test_a_quiet_helper_on_a_ticket_the_list_cannot_read_needs_you():
+    """ORCH-4846: the read raised KeyError and the whole tab stayed empty."""
+    out = queueview.build(facts(running=[{"id": "t_gone01", "state": "quiet", "since": iso(25)}]))
+    assert [(n["id"], n["title"], n["why"], n["quiet_min"]) for n in out["needs"]] == [
+        ("t_gone01", "t_gone01", "quiet", 25)
+    ]
+
+
+TIME = {"kind": "time", "until": "2027-01-15T08:00:00Z"}
+HERE = {"kind": "ticket", "ref": "ORCH-12", "on": "done", "at": "2026-12-20T08:00:00Z"}
+THERE = {"kind": "ticket", "ref": "MKT-7", "on": "review", "at": "2026-12-20T08:00:00Z"} | {
+    "workspace": "ws_abcdef0123"
+}
+
+
+@pytest.mark.parametrize(
+    ("head", "waits", "back"),
+    [
+        (TIME, None, [{"until": TIME["until"]}]),
+        ({**TIME, "ref": "the shop opens"}, None, [{"until": TIME["until"], "ref": "the shop opens"}]),
+        (HERE, None, [{"on": "ORCH-12", "event": "done"}]),
+        (THERE, None, [{"on": "MKT-7", "event": "review", "workspace": "ws_abcdef0123"}]),
+        # several waits: the time first, whatever its place
+        (
+            TIME,
+            [HERE, TIME, THERE],
+            [
+                {"until": TIME["until"]},
+                {"on": "ORCH-12", "event": "done"},
+                {"on": "MKT-7", "event": "review", "workspace": "ws_abcdef0123"},
+            ],
+        ),
+        # one that the page cannot set again: no Undo at all, never a part of the waits
+        (TIME, [TIME, {"kind": "pr", "ref": "https://github.com/a/b/pull/1"}], None),
+        ({"kind": "ticket", "ref": "ORCH-12"}, None, None),  # set before events existed
+        ({**HERE, "start": True}, None, None),
+    ],
+)
+def test_a_waiting_row_says_how_to_set_all_its_waits_again(head, waits, back):
+    out = queueview.build(facts(tickets=[tk("t_wait1", status="waiting", waiting_on=head, waits=waits)]))
+    (row,) = out["after"] + out["timed"]
+    assert row["put_back"] == back
