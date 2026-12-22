@@ -758,9 +758,9 @@ def lines(root: Path, ticket) -> list:
 
 
 def made_here(root: Path, tid, lines) -> list[bool]:
-    """For each history line: did this core write exactly that line on this computer? (ORCH-4701: the page offers
-    to run a command only from such a line.) The own-lines store answers it; sync never enabled: every line in the
-    file was written here. A line, ticket or store that cannot be read counts as not from here (fail closed)."""
+    """For each history line: did this core write exactly that line on this computer? The page offers to run a
+    command only from such a line (ORCH-4701). The own-lines store answers it; sync never enabled: every line in
+    the file was written here. What cannot be read counts as not from here (fail closed)."""
     lines = lines if isinstance(lines, list) else []
     try:
         root = _need_root(root)
@@ -773,8 +773,8 @@ def made_here(root: Path, tid, lines) -> list[bool]:
 
 
 def mark_made_here(root: Path, t: dict) -> list:
-    """`made_here: true` on each agent chat line of this (shown) ticket that this core wrote here and that did not
-    come in through the relay or the phone; a mark the file brought is taken off first. Sets and returns the lines."""
+    """`made_here: true` on each agent chat line of this (shown) ticket that this core wrote here and that did
+    not come in through the relay or the phone; a mark the file brought is taken off first. Returns the lines."""
     rows = t.get("history") if isinstance(t.get("history"), list) else []
     rows = [{k: v for k, v in h.items() if k != "made_here"} if isinstance(h, dict) else h for h in rows]
     t["history"] = [
