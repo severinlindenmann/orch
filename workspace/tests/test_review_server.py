@@ -295,7 +295,7 @@ def test_answer_input_is_checked_before_anything_runs(srv, ws, card):
         answer_body(tid, qid, d, extra=1),  # unknown field
         answer_body(tid, qid, d, verdict="maybe"),
         answer_body(tid, qid, "xyz"),
-        answer_body(tid, qid, d, picked="a\nb"),
+        answer_body(tid, qid, d, picked="a\x00b"),
         answer_body(tid, qid, d, picked=["A"]),
         answer_body(tid, qid, d, note="text"),
         {**answer_body(tid, qid, d), "id": "core:q:../../etc:q1"},
@@ -582,3 +582,18 @@ def test_a_refused_post_reads_its_body_first(srv, ws):
     for _ in range(20):
         assert req(port, "POST", "/api/answer", "x" * 20000)[0] in (400, 403)
         assert req(port, "POST", "/api/nope", "x" * 2000)[0] == 405
+
+
+# ------------------------------------------------------------------ long options (ORCH-4882)
+
+
+@pytest.mark.parametrize("option", ["Pay by transfer " + "x" * 205, "-10 % for everyone", "y" * 2000])
+def test_an_option_orch_ask_took_can_be_picked(srv, ws, option):
+    """A plain option is picked by its whole text: what `orch ask` accepted, the page answers."""
+    port = srv.server_address[1]
+    t = tickets.create(ws, "Deposit", "human:pat")
+    t, q = tickets.ask(ws, t["id"], "How do we pay?", [option, "Ask finance first"], None, "agent:helper")
+    body = answer_body(t["id"], q["id"], tickets.question_digest(q), picked=option)
+    st, _, out = req(port, "POST", "/api/answer", body, {"Cookie": open_session(ws, port)})
+    assert st == 200, out
+    assert tickets.load(ws, t["id"])["questions"][0]["answer"] == option

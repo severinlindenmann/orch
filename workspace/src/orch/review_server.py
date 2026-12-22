@@ -46,7 +46,6 @@ ID_RE = re.compile(r"core:(?:q:(t_[a-z0-9]{6,16}):(q[0-9]+)|review:(t_[a-z0-9]{6
 TID_RE = re.compile(r"t_[a-z0-9]{6,16}")
 SHA12 = re.compile(r"[0-9a-f]{12}")
 SHA64 = re.compile(r"[0-9a-f]{64}")
-PICK_RE = re.compile(r"[^\x00-\x1f\x7f\s-][^\x00-\x1f\x7f]{0,199}")  # a plain-text option's label is its id
 ANSWER_FIELDS = {"id", "digest", "verdict", "picked", "note"}
 CSP = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; frame-src 'self'; "
@@ -329,7 +328,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             or not isinstance(digest, str)
             or not SHA64.fullmatch(digest)
             or verdict not in review.VERDICTS
-            or not (picked is None or (isinstance(picked, str) and PICK_RE.fullmatch(picked)))
+            or not (picked is None or (isinstance(picked, str) and "\x00" not in picked))
             or not (note is None or isinstance(note, dict))
         ):
             return self._json(400, _err("refused", "That request could not be read."))
@@ -340,7 +339,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         key = m.group(2) or "review"
         argv = ["review", "answer", tid, key, "--verdict", verdict, "--digest", digest, "--via", "page"]
         if picked:
-            argv += ["--picked", picked]
+            argv.append(f"--picked={picked}")  # one item: an option may start with "-" (ORCH-4882)
         if note_json is not None:
             argv += ["--note", note_json]
         argv += ["--by", _actor(), "--json"]

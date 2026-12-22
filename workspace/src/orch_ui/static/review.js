@@ -273,7 +273,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const bGroups=GROUP_ORDER.map(g=>{const b=mkBtn(GROUPS[g],'deck');delete b.dataset.show;b.dataset.group=g;/* [data-show] stays Waiting and Answered */b.hidden=true;b.onclick=()=>pickGroup(g);return b});
  nav.append(bWait,...bGroups,bAns);
  if(o.nav)o.nav.append(nav);else host.append(nav);host.append(deckEl,ansEl);
- let deck=null,view='deck',timer=null,alive=true,dirty=false,loading=false;const gone=new Set();/* id@digest answered here */
+ let deck=null,view='deck',timer=null,alive=true,dirty=false,loading=false;const gone=new Set();/* id@digest answered here */let back=null;/* id of a card whose answer was refused */
  const holdMs=o.hold==null?6000:o.hold,held=new Map();/* id -> {body, it, t}: answers not saved yet */
  const sig=it=>it.id+'@'+it.digest;
  const extraNow=()=>typeof o.extra==='function'?Math.max(0,o.extra()|0):0;/* ORCH-2339: rows the page lists beside the cards count in the tab, so the tab, the heading and the menu badge are one number */
@@ -317,7 +317,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
    const code=res&&res.error&&res.error.code;if(api.release)api.release(it);
    /* decided elsewhere (ORCH-548: the Reviewer, the phone, another tab): say who and when; the card stays answered */
    if(code==='decided'){UI.toast((res.error.message)||'This was decided already.');load(true);return}
-   gone.delete(sig(it));
+   gone.delete(sig(it));back=it.id;/* the refused card is the one on screen again, not the next one (ORCH-4882) */
    if(code==='changed')UI.toast('This card changed. Showing the new version.');
    /* the server's own sign-in words when it sent them (the dashboard: a sign-in link; drafts are refused in the
       terminal, #1918); the orch review page's own fallback otherwise */
@@ -344,6 +344,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   const keep=new Set(deck?deck.items.map(sig):[]),pins={};if(deck)Object.keys(deck.pins).forEach(id=>{const n=items.find(i=>i.id===id);if(n&&keep.has(sig(n)))pins[id]=deck.pins[id]});
   const later=deck?[...deck.later].filter(id=>items.some(i=>i.id===id)):[];
   let first=-1;if(o.startId){first=items.findIndex(i=>i.id===o.startId);if(first>=0)o.startId=null}/* opened for one card (the ticket page's Look and answer) */
+  if(back){const b=items.findIndex(i=>i.id===back);back=null;if(b>=0)first=b}
   build(items,first>=0?first:at>=0?at:0,later,pins)};
  /* ---- ORCH-2184 (Focused review C) / W-038 (owner 28 Nov): the attention groups filter the deck ---- */
  let round=null,lastCards=[],lastItems=[];/* round: {group, decided} while a group is shown */

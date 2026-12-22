@@ -79,3 +79,12 @@ def test_a_plain_question_with_a_command_hints_at_the_run_card(proj, run, new_ti
     assert "--run" in out
     code, out, err = _ask(run, tid, "--recommend", "Keep")
     assert "Hint:" not in out
+
+
+def test_an_option_has_one_limit_and_the_refusal_says_what_to_do(proj, run, new_ticket):
+    """ORCH-4882: `orch ask` holds the one limit of an option; every page then takes what was asked."""
+    tid = new_ticket("Deposit")
+    code, out, err = run("ask", tid, "How?", "--option", "x" * 2001, "--option", "No", "--by", "agent:helper")
+    assert code == 2 and "at most 2000 characters. Shorten it" in out + err
+    assert tickets.load(proj, tid)["questions"] == []
+    assert run("ask", tid, "How?", "--option", "x" * 2000, "--option", "No", "--by", "agent:helper")[0] == 0

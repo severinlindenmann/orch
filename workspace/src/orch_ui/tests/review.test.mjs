@@ -228,6 +228,16 @@ test('other errors show the message and bring the card back', async () => {
   assert.equal(toasts[0].m, 'Not allowed.'); assert.equal(decks.length, 2);
 });
 
+test('ORCH-4882: a refused answer opens its own card again, not the next one', async () => {
+  const api = fakeApi([[card('a'), card('b'), card('c')]], async () => ({ok: false, error: {code: 'refused', message: 'Pick an option again.'}}));
+  const {decks} = await mount(api);
+  decks[0].o.onDecide(decks[0].items[0], 'ok', null);
+  decks[0].answers.a = {}; decks[0].index = 1;  // the deck moved on to b while the answer was saved
+  await flush(); await flush();
+  const last = decks[decks.length - 1];
+  assert.equal(last.items[last.o.start].id, 'a');
+});
+
 test('ORCH-2182: the deck is drawn again when the decision-first switch changes (settings that came late too)', async () => {
   let on = false;
   const api = fakeApi([[card('a')]]);

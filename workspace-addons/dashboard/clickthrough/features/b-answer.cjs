@@ -1,9 +1,10 @@
 // Review page: a ticket in Check is answered "Close it" (it becomes Done). Then the open question on a ticket
 // ("Which restaurant?") is answered on the ticket page. Both survive a reload.
+// Last, long options are picked on Review (ORCH-4882).
 module.exports = {
   name: 'Review page and answering a question',
   covers: ['page:review', 'review.answer', 'answer', 'ticket.patch'],
-  async run({ page, ids, open, reload, act, must, text }) {
+  async run({ page, ids, open, reload, act, must, text, orch, python, until }) {
     // a ticket of our own in Check, so the seeded ones stay as they are
     await open('#home');
     await page.getByRole('button', { name: 'New ticket' }).first().click();
@@ -47,6 +48,24 @@ module.exports = {
     await reload();
     must(!(await page.locator('[data-question]').count()), 'the question is still open after a reload');
     must((await text()).includes('Seehaus'), 'the answer "Seehaus" is not on the ticket after a reload');
+
+    // ORCH-4882: a plain option is picked by its whole text, however long, also one that starts with "-"
+    const long = 'Pay the deposit by bank transfer this week from the project account, because the restaurant holds the big room only until Friday, '
+      + 'and book the rest of the amount on the same cost centre as last year so that finance sees one line for the evening';
+    must(long.length > 200, 'the long option is not long');
+    for (const option of [long, '-10 % when we pay today']) {
+      const t = python('import sys; from pathlib import Path; from orch import tickets; print(tickets.create(Path.cwd(), "Deposit walk", "agent:standin")["id"])').trim();
+      orch('ask', t, 'How do we pay the deposit?', '--option=' + option, '--option', 'Ask finance first');
+      const id = `core:q:${t}:q1`;
+      await until(st => (st.review?.cards || []).some(c => c.ticket === t), 'the deposit card');
+      await open('#home');
+      await open('#review?card=' + encodeURIComponent(id));
+      const card = page.locator('[data-key="review-host"]');
+      await card.locator('button').filter({ hasText: option.slice(0, 40) }).first().click();
+      await act('review.answer', () => card.getByRole('button', { name: /^Use / }).first().click());
+      const saved = python('import sys; from pathlib import Path; from orch import tickets; print(tickets.load(Path.cwd(), sys.argv[1])["questions"][0]["answer"])', t).trim();
+      must(saved === option, 'the answer saved is not the option picked: ' + saved.slice(0, 80));
+    }
     await open('#review');
   },
 };
