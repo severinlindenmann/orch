@@ -32,6 +32,7 @@
         "notice_context": true,
         "prompt_box": true,
         "dialog": "This session belongs to another|Do you want to (proceed|make this edit|create)|^\\s*❯\\s*\\d\\.|trust (this folder|the files)",
+        "account_question": { "title": "^\\s*This session belongs to another account\\s*$", "choose": "Continue, and don't ask again", "footer": "Enter to confirm" },
         "interrupt_keys": ["Escape"],
         "idle_signal": "hook:Stop",
         "attention_signal": "hook:Notification",
