@@ -28,7 +28,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, diag, history, procs, services, ticketindex, tickets
+from orch import addons, diag, history, procs, readworker, services, ticketindex, tickets
 from orch.errors import Refused
 
 PULL_TIMEOUT = 2  # the longest an add-on is waited for: first answer, background refresh
@@ -564,8 +564,9 @@ def _refresh_mark(root: Path, name: str) -> Path:
 
 
 def _spawn_refresh(root: Path, name: str) -> bool:
-    """Start one detached `orch needs --refresh-addon <name>` that saves a fresh answer, at most one per
-    add-on at a time (the mark is made atomically; one older than PULL_TIMEOUT + 3 s was left behind and is
+    """Start one detached `orch needs --refresh-addon <name>` that saves a fresh answer (inside a warm worker,
+    which lives on: a thread instead of a new orch process, ORCH-4725), at most one per add-on at a time (the
+    mark is made atomically; one older than PULL_TIMEOUT + 3 s was left behind and is
     taken over). Never raises, never waits."""
     try:
         if os.environ.get("ORCH_NO_NEEDS_REFRESH"):
@@ -583,6 +584,11 @@ def _spawn_refresh(root: Path, name: str) -> bool:
             os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))  # one caller wins
         except FileExistsError:
             return False
+        if readworker.IN_WORKER:  # it asks the add-on in a slot of the asked add-ons, as the process did
+            threading.Thread(
+                target=refresh, args=(root, name), daemon=True, name=f"needs-refresh-{name}"
+            ).start()
+            return True
         started = procs.background_start(
             root,
             procs.orch_python_argv("needs", "--refresh-addon", name),
