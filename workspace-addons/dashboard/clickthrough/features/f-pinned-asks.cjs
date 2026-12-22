@@ -11,7 +11,7 @@ const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 module.exports = {
   name: 'Pinned asks: one click answers, Run once shows its output, Allow without asking',
   covers: ['card.once', 'run.allow', 'run.allow.remove'],
-  async run({ page, open, act, must, orch, python, shot }) {
+  async run({ page, open, act, must, orch, python, shot, until }) {
     const tid = idOf(orch('ticket', 'new', 'Put the picks page on the travel site'));
     must(tid, 'no ticket was made');
     // the helper ran and stopped (a saved conversation), and the workspace has the script it wants run
@@ -43,11 +43,14 @@ tickets.record_session(root, tid, adapters.chosen(root), "ct-pinned-0001", runs.
     await page.addInitScript(() => { try { Object.keys(localStorage).filter(k => k.indexOf('orch.live.') === 0).forEach(k => localStorage.removeItem(k)); } catch (e) { /* none */ } });
 
     await open('#home');
+    // the asks were written outside the page: its state can be one ask behind (the newest missing from the stack)
+    await until(s => ((s.tickets || []).find(t => t.id === tid)?.questions || []).length === 4, 'the four asks');
     await page.waitForFunction(() => window.LiveLayer && document.getElementById('live-dock'), null, { timeout: 10000 });
     await page.evaluate(id => window.LiveLayer.open(id), tid);
     const pane = page.locator('#live-dock .live-pane').first();
     const stack = pane.locator('[data-live-ask]');
-    await stack.locator('.live-pin').first().waitFor({ timeout: 15000 });
+    await stack.locator('.live-pin').first().filter({ hasText: 'Send the link to Anna now?' }).waitFor({ timeout: 15000 })
+      .catch(() => { throw new Error('the newest ask is not on top'); });
 
     // pinned right above the message box, newest on top, three shown and "and 1 more"
     must(await stack.evaluate(el => el.nextElementSibling?.matches('.live-msg')), 'the asks are not right above the message box');
