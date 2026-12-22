@@ -2963,11 +2963,6 @@ def _addon_row(root: Path, orch_bin: str, name: str) -> dict | None:
     return None
 
 
-def _addon_known(root: Path, orch_bin: str, name: str) -> bool:
-    """Listed by core: installed, or shipped with orch and available (`installed: false`; turning it on is the Add)."""
-    return _addon_row(root, orch_bin, name) is not None
-
-
 def _agent_exists(root: Path, orch_bin: str, name: str) -> bool:
     """Fails closed: when the list cannot be read, the name counts as taken (core refuses an existing name too)."""
     rows = run_orch(orch_bin, ["agents", "--json"], root)
@@ -3393,8 +3388,13 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise BadRequest("That add-on is not on in this workspace. Turn it on in Settings > Add-ons first.")
     if op in ("addon.act", "ticket.field") and not _addon_is_on(root, orch_bin, args["addon"]):
         raise BadRequest("That add-on is not on in this workspace. Turn it on in Settings > Add-ons first.")
-    if op == "addon.set" and not _addon_known(root, orch_bin, args["name"]):
-        raise BadRequest("That add-on is not installed. Add it in Settings > Add-ons first.")
+    if op == "addon.set":
+        row = _addon_row(root, orch_bin, args["name"])
+        if row is None:
+            raise BadRequest("That add-on is not installed. Add it in Settings > Add-ons first.")
+        if args.get("on") is True and row.get("source") == "own":
+            # its yes needs the hash of the card the person read (addon.link, own_on; ORCH-4743)
+            raise BadRequest("This add-on was made here. Open it in Settings > Add-ons and turn it on there.")
     if op == "addon.uninstall":
         row = _addon_row(root, orch_bin, args["name"])
         if row is None or row.get("installed") is False:
