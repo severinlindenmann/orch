@@ -166,6 +166,8 @@ def _add(args, root: Path) -> None:
         _add_link(args, root, listed[0], commit=listed[1])
         return
     if args.preview or args.expect or args.commit:
+        if len(names) == 1 and addonown.not_here(names[0]):
+            raise Refused(f"There is no add-on named {names[0]} in this workspace. See them: orch addon list")
         raise Refused("--preview and --expect are for an add-on from a git link.")
     if args.job:
         addonjob.attach(root, names)
