@@ -48,7 +48,7 @@ because the page never sends it.
     node workspace-addons/dashboard/clickthrough/run.cjs --only new-ticket   one file
     node workspace-addons/dashboard/clickthrough/run.cjs --out /tmp/ct       plus a picture of each end state
     node workspace-addons/dashboard/clickthrough/run.cjs --list              who covers what, no browser
-    node workspace-addons/dashboard/clickthrough/run.cjs --spare-mac --only home,checks --out /tmp/ct
+    node workspace-addons/dashboard/clickthrough/run.cjs --spare-mac --only b-run,b-steps --out /tmp/ct
 
 `--spare-mac` goes with any of the others: the run happens on one of the owner's spare Macs when one is on, else here,
 and the pictures come back into `--out` (without it, into a new temporary folder; the last line names it). It installs the

@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const spareMac = require('../../../scripts/spare_mac.cjs');
 const spare = require('../clickthrough/spare.cjs');
-const { args } = require('../clickthrough/run.cjs');
+const { args, runEnv } = require('../clickthrough/run.cjs');
 
 const temp = t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spare-mac-'));
@@ -79,6 +79,10 @@ test('the pictures go to the folder asked for, else to a new one that is named a
   await spare.send([], null, { run, log: l => log.push(l), env: {} });
   t.after(() => fs.rmdirSync(calls[1].out));
   assert.equal(log[1], `pictures: ${calls[1].out}`);
+});
+
+test('the demo workspace starts helpers on a busy computer too', () => {
+  assert.equal(runEnv('/x').ORCH_NO_LOAD_HOLD, '1');
 });
 
 test('this computer is busy when more waits than it has processors', () => {
