@@ -4564,6 +4564,11 @@ def _guard_question(
     """Two plain refusals (ORCH-332). A question never offers a protected (production) machine for a test.
     A question that asks whether to skip a step must name where it would run if the answer is no (a bare
     yes/no was once read as "run it now, on production")."""
+    said = [" ".join(str(o).split()).casefold() for o in options or []]
+    if "" in said:
+        raise Refused("An answer option is empty. Give every --option the words the person should read.")
+    if len(set(said)) != len(said):  # ORCH-4802: two equal buttons ask nothing
+        raise Refused("Two answer options read the same. Give each --option its own words.")
     parts = [text, *options, *([recommended] if recommended else [])]
     machines = config.protected_machines(root)
     if machines:
