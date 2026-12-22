@@ -497,6 +497,19 @@ class GitHub:
         got = self._run("pr", "merge", url, "--merge", "--match-head-commit", head)
         return "" if got.returncode == 0 else _first_line(got.stderr or got.stdout)
 
+    def open_prs(self, repo: str, base: str) -> list[dict] | None:
+        """The open pull requests into base: {number, headRefOid, headRefName, isDraft}, None when GitHub did not
+        answer (ORCH-4786: whose commits does one in line carry?)."""
+        v = self._json(
+            "pr", "list", "--repo", repo, "--base", base, "--state", "open", "--limit", "500",
+            "--json", "number,headRefOid,headRefName,isDraft",
+        )  # fmt: skip
+        if not isinstance(v, list):
+            return None
+        return [
+            r for r in v if isinstance(r, dict) and isinstance(r.get("number"), int) and r.get("headRefOid")
+        ]
+
     def close(self, url: str) -> bool:
         """Close a group pull request (its branch is deleted on its own, one more write)."""
         return self._run("pr", "close", url).returncode == 0

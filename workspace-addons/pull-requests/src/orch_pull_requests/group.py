@@ -72,6 +72,20 @@ class Git:
             out[str(n)] = self._sha(f"refs/queue/pr/{n}")
         return out
 
+    def fetch_open(self, base: str, numbers: list[int]) -> None:
+        """Fetch the base branch and these pull request heads under names of their own (own_commits), so it never
+        meets a group being built."""
+        self.prepare()
+        specs = [f"+refs/heads/{base}:refs/queue/open-base"] + [
+            f"+refs/pull/{n}/head:refs/queue/open/{n}" for n in numbers
+        ]
+        self.run("fetch", "-q", "--no-tags", "--filter=blob:none", "origin", *specs, timeout=600)
+
+    def own_commits(self, number: int) -> frozenset[str]:
+        """The commits of a pull request that the base branch does not have (after fetch_open)."""
+        got = self.run("rev-list", f"refs/queue/open/{int(number)}", "^refs/queue/open-base")
+        return frozenset(got.stdout.split())
+
     def _sha(self, ref: str) -> str:
         sha = self.run("rev-parse", "--verify", ref).stdout.strip()
         if not SHA.fullmatch(sha):

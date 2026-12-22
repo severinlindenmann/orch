@@ -105,10 +105,13 @@ def test_problems_with_a_linked_fix_let_it_in_the_release_still_waits_for_the_fi
     assert held(keeper, n=8, files=PLAIN).startswith(secreview.QUEUE_WAIT)
 
 
-def test_a_running_review_is_named(keeper):
+def test_a_running_review_is_named(keeper, monkeypatch):
     tid = tickets.create(keeper, "Security review: pull request #7", "human:t", ready=True)["id"]
     key = tickets.load(keeper, tid)["key"]
     _entry(keeper, 7, sha=HEAD, tid=tid)
+    # ORCH-4786: open, but nobody works on it (its helper was stopped): it no longer says "is on it"
+    assert held(keeper) == f"{secreview.QUEUE_WAIT} ({key} is in line, no helper works on it right now)"
+    monkeypatch.setattr(runs, "held", lambda root, t: t == tid)
     assert held(keeper) == f"{secreview.QUEUE_WAIT} ({key} is on it)"
 
 

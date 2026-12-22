@@ -126,7 +126,7 @@ def _github():
 
 def _run(root: Path) -> int:
     from .group import Git
-    from .runner import Runner
+    from .runner import LOOK_SECS, Runner
 
     folder = store.folder(root)
     ran = False
@@ -134,7 +134,8 @@ def _run(root: Path) -> int:
         ran = True
         new_code = False
         try:
-            r = Runner(root, _github(), lambda repo: Git(folder, repo), log=lambda s: print(s, flush=True))
+            r = Runner(root, _github(), lambda repo: Git(folder, repo), log=lambda s: print(s, flush=True),
+                       side=LOOK_SECS)  # fmt: skip
             r.run()
             new_code = r.new_code
         finally:
