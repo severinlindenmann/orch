@@ -795,7 +795,7 @@ function reviewAcceptedRow(a) {
     // CX-02: Keep working asks for paid helper work; the box says so, with the estimate when one is known
     host.replaceChildren(head, h('p', {className:'meta', 'data-key':key + '-cost'}, reviewSendBackWords(typeof ticketOf === 'function' ? ticketOf(a.ticket) : null)), box, h('div', {className:'row'}, cancel));
     if (!window.UI?.composer || typeof FEEDBACK_BOX === 'undefined') return;
-    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'What should change?', sendLabel:'Keep working', interrupt:false, hint:'',
+    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'What should change?', sendLabel:'Keep working', interrupt:false, hint:'', draftKey:'back:' + a.ticket,
       emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to keep working with this', sendingText:'Sending…',
       onSend:async message => {
         busy = true;

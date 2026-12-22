@@ -1033,7 +1033,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   /* o.attach (composer options, ORCH-422): the text field is the shared box, so a screenshot pastes, files drop or pick and
      a voice note records into the same tray; Send back and Add note carry them (note.changes.files). */
   let box=null,ta;if(o.attach&&UI.composer){box=el('div');box.id='swipe-box-'+String(it.id).replace(/[^A-Za-z0-9_-]/g,'_');
-   const comp=UI.composer(box,{hint:'',...o.attach,send:false,interrupt:false,label:'What should change',placeholder:o.attach.placeholder||'Write, paste a picture or record',draft:dr.text,dropTarget:sh,onFiles:f=>{dr.files=f.slice();sync&&sync()}});
+   const comp=UI.composer(box,{hint:'',...o.attach,send:false,interrupt:false,label:'What should change',placeholder:o.attach.placeholder||'Write, paste a picture or record',draft:dr.text,draftKey:'review:'+it.id,draftFill:true,dropTarget:sh,onFiles:f=>{dr.files=f.slice();sync&&sync()}});
    box.comp=comp;ta=comp.field;if(dr.files&&dr.files.length)comp.restore({text:dr.text,files:dr.files})}
   else{ta=el('textarea');ta.placeholder=o.voice?'Type, or hold the mic and talk':'Type what should change';ta.setAttribute('aria-label','What should change');ta.value=dr.text}
   const voice=el('div','swipe-voice'),mic=btn('swipe-mic',[ic('mic',18),el('span','','Hold or tap to talk')]),wave=el('div','swipe-wave');for(let i=0;i<18;i++){const b=el('i');b.style.animationDelay=(i%6)*0.09+'s';wave.append(b)}
@@ -1060,14 +1060,14 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   ta.addEventListener('input',sync);
   const close=()=>{box&&box.comp.recorder&&box.comp.recorder.stop();closeOverlay();reset(cur);syncWords()};cancel.onclick=close;/* kept words make Send back the filled button (R4 A) */
   const leave=(verdict,note)=>{box&&box.comp.recorder&&box.comp.recorder.destroy();closeOverlay();const c=cur;busy=true;if(c&&c.dataset.item===it.id)c.classList.add('leaving');
-   setTimeout(()=>{busy=false;delete drafts[it.id];commit(verdict,note,it)},220)};
+   setTimeout(()=>{busy=false;delete drafts[it.id];box&&box.comp.dropDraft?.();commit(verdict,note,it)},220)};
   const sent=()=>box?box.comp.files().map(({name,size,type,url})=>({name,size,type,url})):[];
   const words=()=>({text:(on&&ta.value.trim()?'On \u201c'+on+'\u201d: ':'')+ta.value.trim(),clips:o.voice?dr.clips.slice():[],pins:(pins[it.id]||[]).slice(),...(box?{files:sent()}:{})});
   back.onclick=()=>leave('talk',{changes:words(),about:about?about.v:null});
   use.onclick=()=>{picked[it.id]=about.v;leave('ok',{picked:about.v,changes:words()})};
   if(note)note.onclick=async()=>{const text=ta.value.trim(),files=sent();if((!text&&!files.length)||note.disabled)return;note.disabled=back.disabled=use.disabled=true;
    let r;try{r=await o.onNote(it,text,files)}catch(e){r={ok:false}}
-   if(r&&r.ok){delete drafts[it.id];closeOverlay();reset(cur);if(!o.quiet)say('Note added. The card stays; the work goes on.')}
+   if(r&&r.ok){delete drafts[it.id];box&&box.comp.dropDraft?.();closeOverlay();reset(cur);if(!o.quiet)say('Note added. The card stays; the work goes on.')}
    else{hint.textContent=(r&&r.error&&r.error.message)||'Could not save the note. Your words are kept.';sync()}};
   foot.append(cancel,...(note?[note]:[]),back,use);
   /* pull the handle down to close (the words stay) */

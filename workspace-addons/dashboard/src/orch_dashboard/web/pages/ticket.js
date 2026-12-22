@@ -1986,7 +1986,7 @@ function ticketChangesEditor(t, notes) {  // notes: the warnings are handed out 
     const cancel = ticketButton('Cancel', 'ghost sm', close, {'data-key':'ticket-ask-cancel'});
     host.replaceChildren(h('div', {className:'stack-sm'}, h('p', {className:'ticket-ask-label'}, 'What should change?'), box, h('div', {className:'row'}, cancel)));
     if (!window.UI?.composer) return;
-    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'Write, paste a picture or record', sendLabel:'Keep working',
+    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'Write, paste a picture or record', sendLabel:'Keep working', draftKey:'back:' + t.id,
       interrupt:false, hint:'', emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to keep working with this', sendingText:'Sending…',
       onSend:async message => {
         sending = true;
@@ -3067,7 +3067,7 @@ function mountTicketDrops(main) {
       comp?.restore?.(message);
       return true;
     };
-    comp = window.UI.composer(box, {...FEEDBACK_BOX, layout:'box', interrupt:false, hint:'', label:'Add to this ticket', placeholder:DROP_WORDS,
+    comp = window.UI.composer(box, {...FEEDBACK_BOX, layout:'box', interrupt:false, hint:'', label:'Add to this ticket', draftKey:'drop:' + tid, placeholder:DROP_WORDS,
       attachLabel:'Choose files', sendLabel:'Add to ticket', sendStyle:'outline', dropTarget:quiet, sendingText:'Adding…',
       emptyError:'Paste or write something, or add a file.',
       onSend:async message => {

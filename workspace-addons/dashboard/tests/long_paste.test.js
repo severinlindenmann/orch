@@ -132,3 +132,71 @@ test('a voice note joined into a box without a limit is not cut at 2000', () => 
   assert.equal(V.liveVoiceJoin('x'.repeat(3000), 'y', -1).length, 3002);
   assert.equal(V.liveVoiceJoin('x'.repeat(1990), 'y'.repeat(50)).length, 2000, 'no box given: run.send\'s limit as before');
 });
+
+// ORCH-4802: draftKey keeps the typed words in the tab's store until they are sent.
+function store() {
+  const m = new Map();
+  return {m, getItem:k => m.has(k) ? m.get(k) : null, setItem:(k, v) => m.set(k, String(v)), removeItem:k => m.delete(k)};
+}
+function withStore(s) {
+  const ctx = {window:{UI:{}}, document:{createElement:() => fakeEl(), addEventListener() {}}, TextEncoder, btoa, setTimeout, clearTimeout, Date, Event:class {}, sessionStorage:s};
+  ctx.UI = ctx.window.UI; vm.createContext(ctx); vm.runInContext(SRC, ctx); return ctx.UI;
+}
+
+test('ORCH-4802: typed words come back in the next box with the same draftKey and go once they are sent', async () => {
+  const s = store(), UI = withStore(s);
+  mount(UI, {draftKey:'drop:t_1'}).type('Grüße 🙂 half written');
+  assert.equal(s.getItem('orch.draft.drop:t_1'), 'Grüße 🙂 half written');
+  assert.equal(mount(UI, {draftKey:'drop:t_2'}).field.value, '', 'never on another ticket');
+  const seen = [], again = mount(UI, {draftKey:'drop:t_1', onDraft:v => seen.push(v)});
+  assert.equal(again.field.value, 'Grüße 🙂 half written');
+  assert.deepEqual(seen, ['Grüße 🙂 half written'], 'the page hears what came back');
+  await again.send();
+  assert.equal(s.getItem('orch.draft.drop:t_1'), null);
+});
+
+test('ORCH-4802: a failed send keeps the words; words refused as a password or key are not kept', async () => {
+  for (const optimistic of [false, true]) {
+    const s = store(), UI = withStore(s);
+    let answer = {ok:false, text:'Not sent. Try again.'};
+    const box = mount(UI, {draftKey:'chat:c1', optimistic, onSend:async () => answer});
+    box.type('hello'); await box.send();
+    assert.equal(s.getItem('orch.draft.chat:c1'), 'hello', 'kept after a failure');
+    answer = {ok:false, text:'This looks like a password, so nothing was saved.'}; await box.send();
+    assert.equal(s.getItem('orch.draft.chat:c1'), null, 'a refused password is not kept');
+    box.type('hello again with it'); assert.equal(s.getItem('orch.draft.chat:c1'), null);
+    box.type(''); box.type('something new'); assert.equal(s.getItem('orch.draft.chat:c1'), 'something new');
+  }
+});
+
+test('ORCH-4802: a store that throws never breaks the box; draftFill lets the kept words win; dropDraft forgets', async () => {
+  const broken = {getItem() { throw new Error('no'); }, setItem() { throw new Error('no'); }, removeItem() { throw new Error('no'); }};
+  const box = mount(withStore(broken), {draftKey:'x'}); box.type('words'); await box.send(); assert.equal(box.sent.length, 1);
+  const s = store(), UI = withStore(s);
+  mount(UI, {draftKey:'review:r1'}).type('my own words');
+  const sheet = mount(UI, {draftKey:'review:r1', draft:'What is left', draftFill:true});
+  assert.equal(sheet.field.value, 'my own words');
+  sheet.comp.dropDraft();
+  assert.equal(s.getItem('orch.draft.review:r1'), null);
+});
+
+test('ORCH-4802: words on their way are not put in a second box, but survive a reload', async () => {
+  const s = store(), UI = withStore(s);
+  let done;
+  const box = mount(UI, {draftKey:'chat:c2', optimistic:true, onSend:() => new Promise(r => { done = r; })});
+  box.type('sent words'); await box.send();
+  assert.equal(mount(UI, {draftKey:'chat:c2'}).field.value, '', 'no second send');
+  assert.equal(mount(withStore(s), {draftKey:'chat:c2'}).field.value, 'sent words', 'a reload mid-send keeps them');
+  done({ok:true}); await tick(); await tick();
+  assert.equal(s.getItem('orch.draft.chat:c2'), null);
+});
+
+test('ORCH-4802: while a box without optimistic sending is on its way, a second box stays empty', async () => {
+  const s = store(), UI = withStore(s);
+  let done;
+  const box = mount(UI, {draftKey:'drop:t_3', onSend:() => new Promise(r => { done = r; })});
+  box.type('one time only'); await box.send();
+  assert.equal(mount(UI, {draftKey:'drop:t_3'}).field.value, '', 'no second send');
+  done({ok:true}); await tick(); await tick();
+  assert.equal(s.getItem('orch.draft.drop:t_3'), null);
+});
