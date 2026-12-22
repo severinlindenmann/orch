@@ -763,7 +763,7 @@ def test_a_closed_ticket_with_an_open_pull_request_is_one_finding(proj, role, st
     url = "https://github.com/acme/app/pull/"
     lost, dropped, held, helped = (new_ticket(x) for x in ("Lost", "Dropped", "Held", "Helped"))
     for tid, n in ((lost, 1), (dropped, 2), (held, 3), (held, 4), (helped, 4), (lost, 5)):
-        tickets.ref_add(proj, tid, f"{url}{n}", "human:t")
+        tickets.ref_add(proj, tid, f"{url}{n}{'/files' if n == 2 else ''}", "human:t")
     for tid, status in ((lost, "done"), (dropped, "dropped"), (held, "done")):
         t = tickets.load(proj, tid)
         t["status"] = status
@@ -781,9 +781,6 @@ def test_a_closed_ticket_with_an_open_pull_request_is_one_finding(proj, role, st
 
 
 def test_a_burst_of_waiting_jobs_older_than_a_day_is_no_finding():
-    gh = FakeGH()
-    for at, found in (("2026-11-16T10:00:00+00:00", 1), ("2026-11-16T02:00:00+00:00", 0)):
-        gh.ci_waiting = lambda at=at: {"now": 0, "peak": {"n": 38, "at": at}}
-        s = de.survey(gh, [], 0, T)
-        assert len(de.judgement(s)) == found
-        assert ("38 at most in 24 h" in de.note_text(s, [], [], T)) == bool(found)
+    old, new = {"n": 38, "at": "2026-11-16T02:00:00+00:00"}, {"n": 25, "at": "2026-11-17T02:00:00+00:00"}
+    assert de.recent_peak({"2026-11-16": old, "2026-11-17": new}, T) == new
+    assert de.recent_peak({"2026-11-16": old}, T) is None

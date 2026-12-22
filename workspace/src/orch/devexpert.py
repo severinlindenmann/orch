@@ -87,6 +87,7 @@ MAX_PR_FILES = 15  # pull requests whose files are read each pass (one GitHub re
 STATE_MAX = 256 * 1024
 NOTE_MAX = 1900
 DONE = {"done", "dropped"}
+PR_LINK = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+", re.I)
 RED = ("failure", "timed_out", "startup_failure")
 _UNSAFE = re.compile(r"[^A-Za-z0-9 _./()@:+#-]")
 
@@ -233,10 +234,7 @@ class GitHub:
     def ci_waiting(self) -> dict:
         """Jobs waiting for a machine now and the highest count of the last day (orch.cibusy)."""
         now = cibusy.waiting(self.repo)
-        p = cibusy.peaks(self.repo)
-        days = sorted(p)[-2:]  # today and yesterday (UTC)
-        peak = max((p[d] for d in days), key=lambda v: v["n"], default=None)
-        return {"now": now, "peak": peak}
+        return {"now": now, "peak": recent_peak(cibusy.peaks(self.repo), datetime.now(UTC))}
 
     def failed_jobs(self, run_id) -> list[str]:
         d = self._json(["run", "view", str(run_id), "--json", "jobs"])
@@ -261,6 +259,13 @@ class GitHub:
 
 
 # ---------------------------------------------------------------- checks (pure: data in, findings out)
+
+
+def recent_peak(peaks: dict[str, dict], t: datetime) -> dict | None:
+    """The highest count of waiting jobs in the last 24 hours. The counts are kept per day, so yesterday's may
+    be 47 hours old: it is no news, and must not hide a smaller one of today."""
+    rows = [v for v in peaks.values() if (at := ts(v.get("at"))) and hours(t - at) <= 24]
+    return max(rows, key=lambda v: v["n"], default=None)
 
 
 def is_nightly(r: dict) -> bool:
@@ -612,9 +617,6 @@ def survey(gh, rows: list[dict], live: int, t: datetime, queue=None) -> dict:
     except (Refused, OSError, ValueError) as e:
         s["ci_waiting"] = None
         s["errors"].append(f"jobs waiting for a machine could not be counted: {e}")
-    peak_at = ts(((s["ci_waiting"] or {}).get("peak") or {}).get("at"))
-    if peak_at and hours(t - peak_at) > 24:  # the counts are kept per day: yesterday's may be 47 h old
-        s["ci_waiting"]["peak"] = None
     s["cancel_streaks"] = _clean_out(cancel_streaks(runs_, branch, t))
     s["reruns"] = _clean_out(reruns(runs_, t))
     try:
@@ -625,7 +627,7 @@ def survey(gh, rows: list[dict], live: int, t: datetime, queue=None) -> dict:
     s["open_prs"] = len(prs)
     try:
         in_line = queue.waiting if queue is not None and prs else set()
-    except Refused as e:
+    except (Refused, OSError, ValueError) as e:
         in_line = set()
         s["errors"].append(str(e))
     for p in prs:
@@ -1033,9 +1035,9 @@ def _rows(root: Path) -> list[dict]:
         {
             **{k: t.get(k) for k in keep},
             "prs": [
-                str(r.get("url") or "").rstrip("/").lower()
+                m[0].lower()  # without what follows the number (/files, #issuecomment-1)
                 for r in t.get("refs") or []
-                if isinstance(r, dict) and "/pull/" in str(r.get("url") or "")
+                if isinstance(r, dict) and (m := PR_LINK.match(str(r.get("url") or "")))
             ],
         }
         for t in tickets.list_all(root)
