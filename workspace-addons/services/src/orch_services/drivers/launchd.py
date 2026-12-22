@@ -19,6 +19,12 @@ from pathlib import Path
 from . import Driver, Spec, Status, Unavailable, adopted_gone, run_tool, tool_failed
 
 NOT_LOADED = (3, 113)  # "Could not find service" (113) / "No such process" (3)
+# `launchctl bootout` can return while the job is still ending; a `bootstrap` in that moment fails (5: Input/output
+# error) and the job stayed stopped after an update (ORCH-4727). So wait until it is gone, and try a start again.
+GONE_WAIT = 25.0  # seconds: launchd kills a job that does not end by itself after 20
+STOP_WAIT = 3.0  # a person's Stop answers soon; the job ends on its own time
+START_TRIES = 5
+START_PAUSE = 1.0
 
 
 def label(spec: Spec) -> str:
@@ -84,6 +90,27 @@ class Launchd(Driver):
     def _loaded(self, spec: Spec) -> bool:
         return self._print(spec).returncode == 0
 
+    def _bootout(self, spec: Spec, what: str, wait: float) -> None:
+        cp = self._run("bootout", self._target(spec))
+        if cp.returncode in NOT_LOADED:
+            return
+        end = time.monotonic() + (wait if cp.returncode in (0, 36) else 0)  # 36: "now in progress"
+        while self._loaded(spec):
+            if time.monotonic() >= end:
+                if cp.returncode != 0:
+                    raise tool_failed(what, cp)
+                return  # launchd said yes: it ends on its own time
+            time.sleep(0.2)
+
+    def _bootstrap(self, spec: Spec) -> None:
+        for left in range(START_TRIES - 1, -1, -1):
+            cp = self._run("bootstrap", self.domain, str(self.entry_path(spec)))
+            if cp.returncode == 0 or self._loaded(spec):
+                return
+            if left:
+                time.sleep(START_PAUSE)
+        raise tool_failed("start it", cp)
+
     def _enable(self, spec: Spec, on: bool) -> None:
         cp = self._run("enable" if on else "disable", self._target(spec))
         if cp.returncode != 0:
@@ -122,9 +149,7 @@ class Launchd(Driver):
         ):  # not loaded: launchd reads the plist now, so the job gets today's log and folder
             self._write(spec)
         self._enable(spec, True)  # a disabled label cannot be loaded
-        cp = self._run("bootstrap", self.domain, str(self.entry_path(spec)))
-        if cp.returncode != 0 and not self._loaded(spec):
-            raise tool_failed("start it", cp)
+        self._bootstrap(spec)
         if not self.status(spec).running:  # a taken-over job without RunAtLoad or KeepAlive only loads
             cp = self._run("kickstart", self._target(spec))
             if cp.returncode != 0:
@@ -135,9 +160,7 @@ class Launchd(Driver):
     def stop(self, spec: Spec) -> None:
         if not self._loaded(spec):
             return
-        cp = self._run("bootout", self._target(spec))
-        if cp.returncode not in (0, *NOT_LOADED) and self._loaded(spec):
-            raise tool_failed("stop it", cp)
+        self._bootout(spec, "stop it", STOP_WAIT)
 
     def refresh(self, spec: Spec) -> bool:
         """A plist written before ORCH-3569 says ProcessType Background: launchd runs that job, and all it starts,
@@ -160,9 +183,7 @@ class Launchd(Driver):
         ):  # out first: when launchd refuses, the plist stays old and the next start retries
             st = self.status(spec)
             was_on = st.running or st.starting
-            cp = self._run("bootout", self._target(spec))
-            if cp.returncode not in (0, *NOT_LOADED) and self._loaded(spec):
-                raise tool_failed("reload it", cp)
+            self._bootout(spec, "reload it", GONE_WAIT)
         tmp = p.with_name(f".{p.name}.tmp")
         tmp.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML, sort_keys=False))
         os.replace(tmp, p)

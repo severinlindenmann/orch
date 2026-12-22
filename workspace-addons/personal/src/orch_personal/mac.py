@@ -208,6 +208,12 @@ def part(root: Path) -> dict:
     return store.part(root, "mac")
 
 
+def feature_on(p: dict, feature: str) -> bool:
+    """The second lock: on until the person turns it off, except the ones in OFF_BY_DEFAULT."""
+    on = (p.get("features") or {}).get(feature)
+    return on is True if feature in OFF_BY_DEFAULT else on is not False
+
+
 def feature_of(action: str) -> str:
     for f, acts in FEATURES.items():
         if action in acts:
@@ -369,6 +375,12 @@ def refresh_devices(root: Path, st: dict) -> list[dict]:
             continue
         m = st["macs"].setdefault(mid, {})
         if m.get("sign_key") != sk:
+            if m.get("checked") or m.get(
+                "changed_ms"
+            ):  # a checked Mac now shows another key: the page says so
+                m["was"] = m.get("was") or m.get("fingerprint")
+                m["was_checked_at"] = m.get("was_checked_at") or m.get("checked_at")
+                m["changed_ms"] = _now_ms()
             m.update({"sign_key": sk, "checked": False, "checked_at": None, "seal": None, "seal_ms": 0})
         m.update(
             {
@@ -494,15 +506,24 @@ def _on_check(root: Path, st: dict, item: dict) -> None:
 
 
 def _round_fresh(r: dict) -> bool:
-    return 0 <= _now_ms() - r.get("at_ms", 0) < ROUND_MS
+    return 0 <= _now_ms() - (r.get("at_ms") or 0) < ROUND_MS
 
 
 def pending_code(st: dict) -> dict | None:
     """The round that waits for the person: code A to type on the Mac, then code B here."""
-    for rid, r in sorted(st["rounds"].items(), key=lambda kv: -kv[1].get("at_ms", 0)):
+    rounds = [(k, v) for k, v in st["rounds"].items() if isinstance(v, dict)]
+    for rid, r in sorted(rounds, key=lambda kv: -(kv[1].get("at_ms") or 0)):
+        if not r.get("mac") or not r.get("code_a"):
+            continue
         if r.get("state") == "codes" and _round_fresh(r):
             m = st["macs"].get(r["mac"]) or {}
-            return {"round": rid, "mac": r["mac"], "name": m.get("name"), "code_a": r["code_a"]}
+            return {
+                "round": rid,
+                "mac": r["mac"],
+                "name": m.get("name"),
+                "code_a": r["code_a"],
+                "until_ms": r["at_ms"] + ROUND_MS,
+            }
     return None
 
 
@@ -536,6 +557,8 @@ def check_code_b(root: Path, code: str) -> dict:
             else:
                 r["state"] = "done"
                 m.update({"checked": True, "checked_at": _now_ms()})
+                for k in ("was", "was_checked_at", "changed_ms"):
+                    m.pop(k, None)
                 out = {
                     "mac": r["mac"],
                     "name": m.get("name"),
@@ -674,8 +697,9 @@ def send(root: Path, who, action: str, args: dict, *, file: bytes = b"", mac: st
         raise Refused(f"There is no Mac action {action}.")
     p = part(root)
     feat = feature_of(action)
-    on = (p.get("features") or {}).get(feat)
-    if on is False or (feat in OFF_BY_DEFAULT and on is not True and action != "mac.session_end"):
+    # a session can always be ended, unless the person turned the switch off themselves
+    never_set = feat not in (p.get("features") or {})
+    if not feature_on(p, feat) and not (never_set and action == "mac.session_end"):
         raise Refused(
             f"{ACTIONS[action][0]} is turned off for helpers in This Mac. The person turns it on: "
             f"orch personal mac allow {feat} on"
@@ -912,7 +936,7 @@ def collect(root: Path, wait: int = 0) -> dict:
             del st["requests"][rid]
             with contextlib.suppress(OSError):
                 _out_path(root, rid).unlink()
-        for rid in [r for r, x in st["rounds"].items() if now - x.get("at_ms", 0) > DAY_MS]:
+        for rid in [r for r, x in st["rounds"].items() if now - (x.get("at_ms") or 0) > DAY_MS]:
             del st["rounds"][rid]
     with contextlib.suppress(Refused):
         ensure_seal_key(root)
@@ -1059,7 +1083,22 @@ def status(root: Path) -> dict:
         "relay_switch": bool(sw.get("on")),
         "workspace_on": bool(sw.get("workspace_on")),
         "macs": [
-            {k: m.get(k) for k in ("id", "name", "online", "ticked", "checked", "fingerprint", "last_seen")}
+            {
+                k: m.get(k)
+                for k in (
+                    "id",
+                    "name",
+                    "online",
+                    "ticked",
+                    "checked",
+                    "fingerprint",
+                    "last_seen",
+                    "checked_at",
+                    "was",
+                    "was_checked_at",
+                    "changed_ms",
+                )
+            }
             for m in macs
         ],
         "code": code,

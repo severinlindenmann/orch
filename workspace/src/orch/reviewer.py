@@ -997,6 +997,9 @@ def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
             if not dry_run:
                 state[tid] = {**mine, "rev": t.get("revision"), "kinds": kinds, "mode": now_mode}
             continue
+        drafty = ownerpick.carries_draft(t) or tickets.kind(t) == "draft"  # never accepted: draft_check
+        if not drafty and tickets._kids_count(root, tid)["open"]:
+            continue  # ORCH-4615: it waits for its sub-tickets; looked at again once they are finished
         itself = (
             closes_itself(root, t, facts_of) if plain else None
         )  # ORCH-1741: no card, whatever kind or size
