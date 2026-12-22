@@ -52,6 +52,7 @@
               "op": { "enum": ["private.move"] },
               "sign": { "type": "boolean" },
               "later": { "type": "boolean" },
+              "page": { "type": "boolean", "description": "true = the button opens the add-on's own page and runs nothing (ORCH-4920); Home then shows `title` as the line and `text` under it. Older readers ignore the button." },
               "view": { "type": "object", "properties": { "ticket": { "type": "string" }, "name": { "type": "string" } } },
               "review": { "type": "object", "description": "Row wording (title, body, here, there, done; plain text). The sign step shows the add-on's --proof-target review instead; only `done` words the toast.", "additionalProperties": { "type": "string", "maxLength": 400 } }
             }

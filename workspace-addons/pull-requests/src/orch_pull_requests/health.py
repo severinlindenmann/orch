@@ -1,4 +1,4 @@
-"""The Health card on Home (ORCH-4649): relay, publish, the base branch's checks and the merge queue in one row.
+"""The Health card on Home (ORCH-4649): relay, publish, the base branch's checks the helpers and the merge queue in one row.
 
 The background watcher asks every EVERY_SECS and keeps the answers in health.json; the card (`orch pull-requests
 health --json`) only reads that file and the queue on this computer, so opening Home never waits for a server.
@@ -94,7 +94,15 @@ def tend(root: Path, github, now: float | None = None) -> bool:
     return True
 
 
-def _queue_chip(root: Path) -> dict:
+def _helpers_chip(root: Path) -> dict:
+    from orch import standstill as core
+
+    got = core.helpers(root)
+    return {"label": got["label"], "tone": "bad" if got["stands"] else "good"}
+
+
+def _queue_chip(root: Path, now: float) -> dict:
+    from . import standstill
     from .cli import blocking, without_runner
 
     waiting = without_runner(root)
@@ -102,11 +110,13 @@ def _queue_chip(root: Path) -> dict:
         return {"label": f"Merge queue: stopped, {waiting} waiting", "tone": "bad"}
     if blocking(root):
         return {"label": "Merge queue: a check blocks it", "tone": "bad"}
-    return {"label": "Merge queue: works", "tone": "good"}
+    got = standstill.look(root, now)
+    return {"label": f"Merge queue: {standstill.label(got)}", "tone": "bad" if got["stands"] else "good"}
 
 
 def view(root: Path, now: float | None = None) -> dict:
-    """The card: one row of chips (orch.addon-view/1). The queue is read now, the rest is the last answer."""
+    """The card: one row of chips (orch.addon-view/1). The helpers and the queue are read now, the rest is
+    the last answer."""
     now = time.time() if now is None else now
     data = load(root)
     at = poll._stamp(data.get("checked_at"))
@@ -126,7 +136,7 @@ def view(root: Path, now: float | None = None) -> dict:
     if isinstance(base, dict) and base.get("name"):
         words, tone = BASE_CHIP.get("" if old else base.get("state"), ("not known", "neutral"))
         chips.append({"label": f"{str(base['name'])[:24]}: {words}", "tone": tone})
-    chips.append(_queue_chip(root))
+    chips += [_helpers_chip(root), _queue_chip(root, now)]
     out = {
         "schema": "orch.addon-view/1",
         "generated_at": data["checked_at"] if at is not None else poll.now(),

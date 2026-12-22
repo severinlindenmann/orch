@@ -1049,12 +1049,14 @@ def load_counts(
     needs: list | None = None,
     logins: dict | None = None,
     services: list | None = None,
+    line: dict | None = None,
 ) -> dict | None:
     """ORCH-476: the core's one count of everything a page shows (needs you, working, stuck, step x of y,
     won't do), over the same tickets and runs the page draws. None with an older core: the page counts as before.
     ORCH-1741: with root, a ticket the merge queue holds and a Check card that gives way to the ticket's other
     card are left out, as the Review page's cards are. #2385: needs = the needs rows the page draws (`orch
-    needs`); its rows of work that stopped count in the number, so Home adds nothing of its own."""
+    needs`); its rows of work that stopped count in the number, so Home adds nothing of its own.
+    ORCH-4920: line = the page's start_line; a line that stands still is one more Blocked item."""
     try:
         from orch import counts as core
     except ImportError:
@@ -1070,6 +1072,8 @@ def load_counts(
         kw["stopped"] = needs
     if hasattr(core, "blocked"):  # ORCH-3401: what Home draws as blocked rows (a snapshot has no logins)
         kw["logins"], kw["services"] = logins, services
+    if (line or {}).get("stands"):
+        kw["line"] = line["stands"]
     try:
         out = core.summary(tickets, runs, **kw)
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -2965,6 +2969,7 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         out["needs"],
         logins=state.get("logins"),
         services=state.get("services"),
+        line=state.get("start_line"),
     )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
     if isinstance(state.get("ticket_counts"), dict):  # the per-status totals too (ORCH-3709)
         out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], before, t)
@@ -3059,6 +3064,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     look_ = _with_own_needs(f_look.result() if f_look else None, needs)
     settings = f_settings.result() if f_settings else None
     logins = load_logins(root) if with_settings else None
+    line = start_line(root) if with_settings else None
     state = {
         "workspace": root.name,
         "who": actor_name(root),
@@ -3098,6 +3104,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
             needs if isinstance(needs, list) else None,
             logins=logins,
             services=services,
+            line=line,
         ),
         # Sessions without a ticket (ORCH-364): empty helper, chat helper, plain terminal, Manager; live page only
         "sessions": shape_sessions(sessions, runs),
@@ -3116,7 +3123,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         # Home and Settings > Helper: what helpers need (tool logins, connections, keys); live page only
         "logins": logins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
-        "start_line": start_line(root) if with_settings else None,
+        "start_line": line,
     }
     add_warmth(root, tickets, state["runs"])
     if (
@@ -3207,7 +3214,8 @@ def _build() -> str | None:
 
 
 def start_line(root: Path) -> dict | None:
-    """{"waiting": [ticket ids], "why": plain reason or None, "limit": n or None}, or None when nothing waits."""
+    """{"waiting": [ticket ids], "why": plain reason or None, "limit": n or None, "stands": the line stands still
+    (orch.standstill) or None}, or None when nothing waits."""
     try:
         from orch import runs_live
 

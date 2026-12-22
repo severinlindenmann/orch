@@ -75,7 +75,7 @@ const laterToday = row => { const day = needsLater()[row.id]; return !!day && da
 const needAct = (row, a) => {
   if (!a || typeof a !== 'object') return null;
   if ('op' in a) { const core = needOp(row, a); return core ? {op:a.op, core, sign:true} : null; }
-  return typeof a.label === 'string' && (a.later || a.view || /^[a-z][a-z-]{0,20}$/.test(String(a.verb || ''))) ? a : null;
+  return typeof a.label === 'string' && (a.later || a.view || a.page === true || /^[a-z][a-z-]{0,20}$/.test(String(a.verb || ''))) ? a : null;
 };
 const needActs = row => !snapshot && /^[a-z][a-z0-9-]{1,31}$/.test(String(row.source || '')) && row.source !== 'core' ? array(row.actions).map(a => needAct(row, a)).filter(Boolean).slice(0, 4) : [];
 async function needActRun(row, a) {
@@ -84,6 +84,10 @@ async function needActRun(row, a) {
   return result;
 }
 function needActionsRow(row, key) {
+  // ORCH-4920: a row whose one button opens the add-on's own page: what is wrong, the facts, the page
+  const open = needActs(row).find(a => a.page === true);
+  if (open) return blockedRow(key, 'addon', h('strong', {}, clean(row.title)), clean(row.text),
+    h('a', {className:'btn outline sm', href:'#addon/' + row.source, 'data-key':key + '-open'}, clean(open.label)), {'data-need-row':row.id});
   const acts = needActs(row), signed = acts.some(a => a.sign && !a.later && !a.view);
   const source = typeof addonLabel === 'function' && typeof addons === 'function' ? addonLabel(addons().find(a => a.name === row.source) || {name:capitalise(row.source)}) : capitalise(row.source);
   const controls = acts.map(a => {
@@ -215,7 +219,7 @@ function homeNeeds(rows) {
 // They come back as a result to check if the queue gives up on the pull request.
 function queueLine(queued) {
   const n = array(queued).length;
-  return n ? h('div', {className:'card-row', 'data-key':'needs-queue'}, h('span', {className:'meta'}, n + ' in the merge queue, nothing to do')) : null;
+  return n ? h('div', {className:'card-row', 'data-key':'needs-queue'}, h('span', {className:'meta'}, window.DashHelpers.mergeWaitWords(n, state?.counts?.needs_you?.queue_since, now().getTime()))) : null;
 }
 let notesOpen = false;
 // The notes that need no answer ("11 sync notes, nothing to do") are one quiet line; Show lists them.
@@ -513,9 +517,22 @@ function lineWords(line) {
   if (/busy/i.test(why)) return 'Computer too busy to start more work.';
   return why.charAt(0).toUpperCase() + why.slice(1).replace(/\.?$/, '.');
 }
+// ORCH-4920 (owner picked A, 22 Dec): the line stands still (the core's one answer, orch.standstill: tickets wait, a place
+// is free, nobody started for 15 minutes). A row in Blocked now takes the banner's place; its button starts the next one.
+function lineStandsRow() {
+  const up = snapshot ? null : state.start_line?.stands, t = up && ticketOf(up.next);
+  if (!t) return null;
+  const label = 'Start the next one';
+  const start = startHost(t, 'line-stands-start', {label, continueLabel:label}) || button(label, 'outline sm', async () => {
+    if (changeUnavailable()) return;
+    const result = await act('run.start', {ticket:t.id});
+    window.orch.toast(result.ok ? 'Starting' : changeError(result), result.ok ? 'ok' : 'error');
+  });
+  return blockedRow('line-stands', 'line', h('strong', {}, clean(up.title)), clean(up.text), start);
+}
 function lineBanner() {
   const line = snapshot ? null : state.start_line;
-  if (!line || !line.why || !array(line.waiting).length) return null;
+  if (!line || line.stands || !line.why || !array(line.waiting).length) return null;
   const known = new Set(tickets().map(t => t.id));
   if (!array(line.waiting).some(id => known.has(id))) return null;
   return h('div', {className:'banner attn', role:'status', 'data-key':'start-line'},
@@ -648,7 +665,7 @@ function home() {
   const signIns = blockedLogins(logins.stopped);
   const holdsFilled = el => !!el && (/\bprimary\b/.test(String(el.className || el.attrs?.className || '')) || [...(el.children || [])].some(holdsFilled));
   const mark = (el, kind) => { el.setAttribute?.('data-blocked', kind); el.setAttribute?.('data-counts', '0'); return el; };
-  const blocked = [...signIns.map(loginStoppedRow), stoppedServicesRow(), ...broken.map(g => mark(needActionsRow(g.row, 'need-' + g.row.id), 'addon')),
+  const blocked = [...signIns.map(loginStoppedRow), stoppedServicesRow(), lineStandsRow(), ...broken.map(g => mark(needActionsRow(g.row, 'need-' + g.row.id), 'addon')),
     ...failed.map(([t, sf]) => startFailedRow(t, sf)), ...stopped.map(g => stoppedRow(g.row))].filter(Boolean);
   // THE number (the Review badge) minus the blocked rows that are part of it: what Needs you holds
   const waiting = Math.max(0, mainCount - stopped.length - failed.length);
@@ -661,14 +678,15 @@ function home() {
     ...(parked.length ? [parkedLine(parked), ...(parkedOpen ? parked.map(parkedRow) : [])] : [])].filter(Boolean);
   const banner = [lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
   const day = now().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'});
-  const said = day + (needCount ? ' · ' + needCount + (needCount === 1 ? ' thing needs you' : ' things need you') : '');
+  // ORCH-3401: ONE Blocked number (the core's counts.blocked): the card's number, Insights and `orch counts` say the
+  // same. The card lists what stops work as rows, and the blocked tickets that have no row of their own as one line.
+  const {count:blockedCount, tickets:stuckOnly} = blockedNow(all, [...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket)], blocked.length);
+  const said = [day, needCount ? needCount + (needCount === 1 ? ' thing needs you' : ' things need you') : '',
+    blockedCount ? blockedCount + ' blocked' : ''].filter(Boolean).join(' · ');  // ORCH-4920: the card's own number
   // ORCH-3904: the phone keeps the top bar with New ticket, so Home has no second one (it had, ORCH-1698)
   // ORCH-1699: a workspace with no ticket yet never links to "All 0 tickets"; its empty page names the first step
   const head = heading(all.length ? greeting() : blocked.length || also.length ? 'Things to look at' : 'Nothing needs you', all.length ? said : day, {
     actions:all.length ? allTicketsLink() : null});
-  // ORCH-3401: ONE Blocked number (the core's counts.blocked): the card's number, Insights and `orch counts` say the
-  // same. The card lists what stops work as rows, and the blocked tickets that have no row of their own as one line.
-  const {count:blockedCount, tickets:stuckOnly} = blockedNow(all, [...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket)], blocked.length);
   const stuckLine = stuckOnly ? h('div', {className:'card-row muted', 'data-key':'blocked-tickets', 'data-blocked':'tickets', 'data-counts':'0'},
     h('span', {className:'grow'}, stuckOnly + (stuckOnly === 1 ? ' ticket is' : ' tickets are') + ' blocked.'),
     h('a', {className:'btn ghost sm', href:'#tickets?view=stuck', 'data-key':'blocked-show'}, 'Show')) : null;
@@ -698,7 +716,9 @@ function home() {
 function blockedNow(all, rowTickets, rowCount) {
   const core = state.counts?.blocked;
   if (core && Number.isInteger(core.count) && Array.isArray(core.items)) {
-    return {count:core.count, tickets:core.items.filter(i => i && i.kind === 'ticket').length};
+    // the standing line comes and goes between two counts (its time is read fresh), so its row counts as it is drawn
+    const line = Number(!!lineStandsRow()) - core.items.filter(i => i && i.kind === 'line').length;
+    return {count:core.count + line, tickets:core.items.filter(i => i && i.kind === 'ticket').length};
   }
   const rows = new Set(rowTickets);
   const stuck = all.filter(t => isStuck(t) && !rows.has(t.id)).length;

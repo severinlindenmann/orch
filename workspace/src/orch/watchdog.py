@@ -7,8 +7,9 @@ watchdog`, run by the automation loop every few minutes while the setting is on.
   3. what each add-on that is on declares in its manifest ([[watch]]): `orch <name> <args>` ends with
      0 = fine, 1 and a printed line = a problem (the line says which), 3 = not known now (nothing changes);
      anything else is the check itself crashing,
-  4. the parts of a round that crashed: the caller's (`--crashed "<part>: <why>"`) and the watchdog's own.
-1 to 3 count when seen on two passes in a row (an update or a restart is over by then), a crash at once.
+  4. the helper line stands still: tickets wait, a place is free and nobody starts (orch.standstill),
+  5. the parts of a round that crashed: the caller's (`--crashed "<part>: <why>"`) and the watchdog's own.
+1 to 4 count when seen on two passes in a row (an update or a restart is over by then), a crash at once.
 
 A new problem opens ONE ticket (priority high, Ready) and starts a helper on it. While that ticket is not
 Done or Won't do, every new problem goes on it and to its helper instead of on a second ticket. A problem
@@ -26,7 +27,20 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from orch import addons, brake, config, look, net, relay, runs, runs_live, selfcheck, services, tickets
+from orch import (
+    addons,
+    brake,
+    config,
+    look,
+    net,
+    relay,
+    runs,
+    runs_live,
+    selfcheck,
+    services,
+    standstill,
+    tickets,
+)
 from orch.errors import Refused
 
 BY = "agent:watchdog"
@@ -174,9 +188,17 @@ def look_now(root: Path, crashed: list[str], run: selfcheck.Runner) -> tuple[lis
         unknown.update(keys)
         return rows
 
+    def line() -> list[dict]:
+        up = standstill.now_standing(root)
+        if up and standstill.passes_by_itself(root):
+            unknown.add("line:")
+            return []
+        return [{"key": "line:helpers", "title": f"{up['title']} {up['text']}"}] if up else []
+
     part("servers", "server:", lambda: _servers(root, addons.active(root)))
     part("background parts", "background:", lambda: _background(root))
     part("add-on checks", "watch:", declared)
+    part("helper line", "line:", line)
     return found, unknown
 
 
@@ -274,7 +296,7 @@ def _pass(root: Path, crashed: list[str], dry_run: bool, now: float, run: selfch
     if early and not crashed:
         return {"skipped": "just ran"}
     if early:  # a crash is taken at once; the rest is not looked at, so it is never seen twice in a moment
-        seen, unknown = _crashed(root, crashed), {"server:", "background:", "watch:"}
+        seen, unknown = _crashed(root, crashed), {"server:", "background:", "watch:", "line:"}
     else:
         seen, unknown = look_now(root, crashed, run)
     known, down = st["problems"], set(st["down"])

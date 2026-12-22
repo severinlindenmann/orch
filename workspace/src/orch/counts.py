@@ -99,7 +99,7 @@ def space_of(ticket) -> str | None:
 
 
 def quiet(root, tickets: list[dict]) -> dict:
-    """ORCH-1741: {"queue": [ids], "folded": [ids]}: the tickets in Review whose Check card does not show.
+    """ORCH-1741: {"queue": [ids], "folded": [ids], "queue_since": time or None}: the tickets in Review whose Check card does not show.
     queue = a linked pull request is open and waits or runs in the merge queue, or a helper is at work on it
     (the queue woke it to repair the pull request), or its checks only just passed (FX-04: it waits to be
     merged); it comes back once the queue gives up on it or the usual wait is over. folded = the
@@ -108,7 +108,7 @@ def quiet(root, tickets: list[dict]) -> dict:
     from orch import mergequeue, stuck
     from orch import tickets as core
 
-    out: dict = {"queue": [], "folded": []}
+    out: dict = {"queue": [], "folded": [], "queue_since": None}
     queue = mergequeue.Queue(root)
     try:
         ready = stuck.unmerged_ids(root, tickets, queue)
@@ -130,6 +130,8 @@ def quiet(root, tickets: list[dict]) -> dict:
             held = False
         if held or t["id"] in merging:
             out["queue"].append(t["id"])
+            since = [queue.added[u.lower()] for u in pulls if u.lower() in queue.added] if held else []
+            out["queue_since"] = min([*since, *filter(None, [out["queue_since"]])], default=None)
         elif t["id"] in ready or core._open_questions(t):
             out["folded"].append(t["id"])
     return out
@@ -223,6 +225,7 @@ def needs_you(tickets: list[dict], hidden: dict | None = None, stopped: list | N
         "tickets": seen,
         "items": items,
         "queue": list((hidden or {}).get("queue") or []),  # ORCH-1741: in the merge queue, not waiting on you
+        "queue_since": (hidden or {}).get("queue_since"),  # ORCH-4920: since when the longest of them waits
     }
 
 
@@ -340,12 +343,18 @@ def _broken_addon_rows(rows) -> list[dict]:
 
 
 def blocked(
-    need: dict, stuck_ids: list[str], logins=None, services=None, rows=None, why: dict | None = None
+    need: dict,
+    stuck_ids: list[str],
+    logins=None,
+    services=None,
+    rows=None,
+    why: dict | None = None,
+    line: dict | None = None,
 ) -> dict:
     """ORCH-3401, the ONE Blocked count: Home's Blocked now card and its "N blocked", Insights' "Blocked
     now" and `orch counts` "Blocked:" all read it. One item per thing that stops work, in Home's order: a
     login or tool that stopped (logins: the last login check), the background add-ons that stopped (one item,
-    as Home's one row), an add-on's broken row, a helper that could not start, work that stopped (need:
+    as Home's one row), the helper line that stands still (line: standstill.line), an add-on's broken row, a helper that could not start, work that stopped (need:
     needs_you), then each
     blocked ticket (stuck_ids) that is not already one of those. A ticket is counted once.
     {count, items: [{kind, text?, ticket?, why?, row?, names?}], tickets: [the blocked tickets' ids]}."""
@@ -355,6 +364,8 @@ def blocked(
     names = stopped_services(services)
     if names:
         items.append({"kind": "service", "names": names})
+    if line:
+        items.append({"kind": "line", "text": line["title"]})
     for r in _broken_addon_rows(rows):
         items.append({"kind": "addon", "row": r["id"], "text": str(r.get("text") or "")})
     held: set[str] = set()
@@ -403,11 +414,11 @@ def now(root) -> dict:
 
 
 def blocked_inputs(root) -> dict:
-    """{logins, services}: the last login check and the background add-ons of this workspace, the parts of the
-    Blocked count no ticket holds (ORCH-3401). What cannot be read counts nothing."""
-    from orch import health, services
+    """{logins, services, line}: the last login check, the background add-ons and the standing helper line of this
+    workspace, the parts of the Blocked count no ticket holds (ORCH-3401). What cannot be read counts nothing."""
+    from orch import health, services, standstill
 
-    logins = running = None
+    logins = running = line = None
     try:
         logins = health.last(root)
     except Exception:  # noqa: BLE001 - never checked or a broken file: no login counts
@@ -416,7 +427,11 @@ def blocked_inputs(root) -> dict:
         running = services.workspace_rows(root)
     except Exception:  # noqa: BLE001 - as above
         pass
-    return dict(logins=logins, services=running)  # keywords of summary()
+    try:
+        line = standstill.now_standing(root)
+    except Exception:  # noqa: BLE001 - as above
+        pass
+    return dict(logins=logins, services=running, line=line)  # keywords of summary()
 
 
 def summary(
@@ -427,11 +442,13 @@ def summary(
     stopped: list | None = None,
     logins=None,
     services: list | None = None,
+    line: dict | None = None,
 ) -> dict:
     """Everything a page counts, from one pass: {needs_you, helpers: {state: n}, working, running, stuck,
     blocked, in_progress: [ids], not_started: [ids], tickets: {id: {step, progress, helper, stuck}}}.
     runs: {ticket id: run status dict}; stopped: the needs rows (stuck.rows, or every row of `orch needs`);
-    logins: the last login check (health.last); services: the background add-ons (services.workspace_rows).
+    logins: the last login check (health.last); services: the background add-ons (services.workspace_rows);
+    line: the helper line when it stands still.
     stuck counts the blocked tickets only; blocked (ORCH-3401) is the one Blocked number every page shows."""
     runs = runs or {}
     per: dict[str, dict] = {}
@@ -471,7 +488,7 @@ def summary(
         "stuck": len(stuck_ids),
         "stuck_tickets": stuck_ids,
         "blocked": blocked(
-            need, stuck_ids, logins, services, stopped, {tid: per[tid]["stuck"] for tid in stuck_ids}
+            need, stuck_ids, logins, services, stopped, {tid: per[tid]["stuck"] for tid in stuck_ids}, line
         ),
         "tickets": per,
     }
