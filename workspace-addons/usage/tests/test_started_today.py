@@ -7,11 +7,12 @@ expires as crashed); the Today section lists them per account, newest first.
 import json
 from datetime import UTC, datetime
 
-from conftest import jrun
+from conftest import jrun, switcher_data
 from test_model_stops import _two_accounts
 from test_routing import _switch_to, req
 
-from orch_usage import picker, routing, spread, store
+from orch_usage import cli as usage_cli
+from orch_usage import page, picker, routing, spread, store, switching
 
 
 def _routed(ws):
@@ -147,6 +148,24 @@ def test_settings_sees_each_window_and_model_with_its_stop(cli, fake_switcher, w
     assert first["rows"][-1]["stop"] == 48 and first["rows"][-1]["used"] == 50.0
     assert next(r for r in second["rows"] if r.get("window") == "week")["stop"] == 40
     assert "rule" not in first and "source" not in first  # labels and numbers only
+
+
+def test_settings_sees_the_default_stop_of_a_5_hour_window_without_its_own(cli, fake_switcher, ws):
+    """ORCH-4848: no own limit and 92 % of its 5 hours used: starts go elsewhere from the built-in 90 %, so the row
+    names it as the default. The week has no early stop, and an own stop hides the default."""
+    fake_switcher.answer(switcher_data(first=(92.0, 50.0)))
+    jrun(cli, "list")
+
+    def rows():
+        d = page.stops(usage_cli.gather(ws), ws)
+        return {r["window"]: r for r in d["accounts"][0]["rows"] if "window" in r}
+
+    five, week = rows()["5h"], rows()["week"]
+    assert five["used"] == 92.0 and five["stop"] is None
+    assert five["default_stop"] == switching.DEFAULT_EARLY["5h"] == 90.0
+    assert week["stop"] is None and week["default_stop"] is None
+    jrun(cli, "limit", "first", "95%", "--period", "5h", "--by", "human:owner")
+    assert rows()["5h"]["stop"] == 95 and rows()["5h"]["default_stop"] == 90.0
 
 
 def test_why_words_read_as_sentences():
