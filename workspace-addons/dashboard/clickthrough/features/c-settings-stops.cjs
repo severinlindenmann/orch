@@ -99,6 +99,8 @@ for h, key, title, model, on, why in [
         return [Math.round(on.top - top.top), Math.round(on.left - top.left)].join(',');
       }));
       must(rows.length > 1 && new Set(rows.map(r => r.split(',')[0])).size === 1, 'the rows of Change rules differ: ' + rows.join(' | '));
+      const over = await frame.locator('.usage-erow').evaluateAll(list => list.filter(r => [...r.querySelectorAll('.usage-e-id .pill')].some(p => p.getBoundingClientRect().right > r.querySelector('.usage-e-id').getBoundingClientRect().right)).length);
+      must(over === 0, 'a pill in Change rules lies over the stops beside it');
       const size = page.viewportSize();
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForTimeout(600);

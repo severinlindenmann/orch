@@ -1036,11 +1036,17 @@
     return h('div', {className: 'usage-erow' + (c.on ? '' : ' is-dim'), 'data-acc': a.id},
       h('div', {className: 'usage-e-id'},
         h('span', {className: 'usage-order', 'data-k': 'order:' + a.id}, h('span', {className: 'badge', text: String(i + 1)}), move('up', -1), move('down', 1)),
-        on, h('h3', {text: a.label}), statePill(a)),
+        on, h('h3', {text: a.label}), shortPill(a)),
       a.type === 'subscription' ? stopsCell(a, b, c, k) : limitsCell(a, b, c, k),
       h('div', {className: 'usage-e-k'}, kindChips(a, c, k),
         h('div', {className: 'usage-e-x'}, modelSel ? h('label', {className: 'row'}, h('span', {className: 'meta', text: 'Model'}), modelSel) : null, endCtl(a, c, k), own)),
       forms);
+  }
+  // The pill in Change rules, without its time (that is on the account's card): the column is narrow.
+  function shortPill(a) {
+    const pills = [statePill(a)].flat().filter(Boolean);
+    pills.forEach(p => { p.textContent = p.textContent.replace(/ until .*$/, ''); });
+    return pills;
   }
   // One row per window and per model week, always there: a number, or empty (the default stop, or no stop).
   function stopsCell(a, b, c, k) {
