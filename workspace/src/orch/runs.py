@@ -2503,6 +2503,32 @@ def _helper_at_work(root: Path, tid: str, take_over: bool) -> bool:
     return st == "alive" or (st == "maybe-stale" and not take_over)
 
 
+def _wait_for_tool(
+    root: Path, tid: str, by: str, name: str, text: str | None, priority: str, mode: str,
+    agent: str | None, fresh: bool, allow: list[str] | None,
+) -> None:  # fmt: skip
+    """ORCH-4729: a start no person made waits in line while its helper tool is missing or signed out
+    (toolhold.py): raises Busy with the reason, and the ticket says it once. Else nothing happens."""
+    from orch import runs_live, toolhold
+
+    why = toolhold.why(root, by, name, ask=True)
+    if not why:
+        return
+    said = any(i.get("via") == "slots" for i in undelivered(root, tid))
+    runs_live._queue_for_slot(
+        root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
+        start={**runs_live.again(mode, agent, fresh, allow), toolhold.HELD: True},
+    )  # fmt: skip
+    toolhold.note(root)
+    if not said:
+        with contextlib.suppress(Exception):
+            tickets.log(root, tid, f"No helper started: {why}. It starts by itself after that.", "orch")
+    raise Busy(
+        f"{runs_live.ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
+        {"pending": True, "held": why},
+    )
+
+
 def _credit_allowed(root: Path, tid: str, by: str, name: str, credit: dict) -> None:
     """A start on an API key: the add-ons with `before_start` may only refuse it (the credit was removed,
     ended or has nothing left); their tool, model or account answer is not used and the ticket is not held."""
@@ -2700,6 +2726,8 @@ def start(
             o["priority"] = priority
         return o
 
+    if asks and credit is None and subscription is None:
+        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow)
     if mode == "live":
         notice = adapters.command_notice(name, mode, root)
         r = runs_live.start_live(
@@ -2871,7 +2899,7 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, an
         if p.get("state") == "waiting":  # it waited in line and the guard said no meanwhile: not stuck there
             tickets.set_prepare(root, tid, "not_prepared", "orch", why=why)
         return {"ticket": tid, "prepare": True, "skipped": why}
-    out = health_signed_out(root, agent)
+    out = health_signed_out(root, agent) or _tool_line(root, agent)
     if out:  # ORCH-3774: a prepare run that can only fail never starts; it is prepared after the sign-in
         _drop_prepare_slot(root, tid)
         tickets.set_prepare(root, tid, "waiting", "orch", why=out["line"], line=out["line"], signin=True)
@@ -2919,6 +2947,14 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, an
         raise
     r["prepare"] = True
     return r
+
+
+def _tool_line(root: Path, agent: str | None) -> dict | None:
+    """ORCH-4729: also when the tool is missing, or signed out and never checked here (a new workspace)."""
+    from orch import toolhold
+
+    out = toolhold.state(root, agent, ask=True)
+    return out if out["line"] else None
 
 
 def health_signed_out(root: Path, agent: str | None = None) -> dict | None:

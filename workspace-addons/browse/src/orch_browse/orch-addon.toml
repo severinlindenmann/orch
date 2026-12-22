@@ -30,6 +30,10 @@ page_label = "Change on Browser page"
 now = ["rules", "now"]
 past = ["rules", "past"]
 
+[[setup_check]]                            # its row in the setup check (orch doctor workspace, ORCH-4729)
+label = "Browser"
+args = ["setup-check"]
+
 [[selfcheck]]                              # after every update: the browser is downloaded
 label = "Browser downloaded"
 fails = "the browser is not downloaded: run orch browse setup"
