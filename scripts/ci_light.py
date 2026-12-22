@@ -29,6 +29,8 @@ Usage: python3 scripts/ci_light.py --base origin/develop --plan   prints the ste
        python3 scripts/ci_light.py --base origin/develop          runs the steps in order, stops at the first red
        python3 scripts/ci_light.py --rules                        only the whole-tree rule checks (seconds; the
                                                                   merge queue's precheck on a group's tree)
+       node scripts/spare_mac.cjs light --base origin/develop     the same steps on a spare Mac (--steps: the plan it
+                                                                  hands over, as the copy there has no git history)
        python3 scripts/ci_light.py --base <base> --group [--plan]  the group set
 Plain Python, no packages.
 """
@@ -405,7 +407,9 @@ def plan(
             {
                 "name": "headless Chromium for the page tests",
                 "cwd": ".",
-                "cmd": f"npm install -g -s playwright@{PLAYWRIGHT} && playwright install --with-deps chromium",
+                "cmd": f"npm install -g -s playwright@{PLAYWRIGHT} && playwright install"
+                # a spare Mac (scripts/spare_mac.cjs) has the system packages and lets nobody install any
+                ' $([ -n "$ORCH_SPARE_MAC_FROM" ] || echo --with-deps) chromium',
             }
         )
     if clicks:  # deleted ones are left out: run.cjs refuses a name it does not know
@@ -437,7 +441,7 @@ def rules_plan(texts: dict[str, str]) -> list[dict]:
 
 
 # -- the group set (--group) -----------------------------------------------------------------------------------
-WORKERS = 8  # test workers at most: this Mac is a 12-core machine other helpers share (ORCH-1123)
+WORKERS = 8  # test workers at most when the host has no slots; else its worker budget (host_slot, ORCH-4863)
 ADDON_JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 ADDON_DIR = re.compile(r"^\s+working-directory:\s*workspace-addons/([A-Za-z0-9_-]+)\s*$")
 ADDON_PYTEST = re.compile(r"^\s+(?:- )?run:\s*uv run pytest\b.*?-n\s+(\S+)")  # a step line or a run: under a named step
@@ -773,6 +777,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--all-tests", action="store_true", help="--group: every not-slow workspace test, not the picked ones"
     )
+    ap.add_argument("--steps", type=json.loads, help="run these steps (the JSON of --plan) instead of working them out")
     a = ap.parse_args(argv)
     slot = None if a.plan else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
     try:
@@ -784,7 +789,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def host_slot(first: bool = False):
     """One host test slot for the whole set (orch.hostslots, ORCH-4007): its pytest runs use it (they run below
-    this process) and WORKERS comes down to the host's budget. The merge queue's own check waits first in line.
+    this process) and WORKERS is the host's worker budget. The merge queue's own check waits first in line.
     Never on GitHub's machines; a failure here only prints a line."""
     global WORKERS
     if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
@@ -796,7 +801,7 @@ def host_slot(first: bool = False):
             sys.path.insert(0, str(ROOT / "workspace" / "src"))
             from orch import hostslots
         d = hostslots.folder()
-        WORKERS = max(1, min(WORKERS, hostslots.limits(d)["workers"]))
+        WORKERS = hostslots.limits(d)["workers"]
         say = lambda line: print(line, flush=True)  # noqa: E731
         return hostslots.acquire("tests", "ci_light " + ROOT.name, say=say, d=d, first=first)
     except Exception as e:  # noqa: BLE001 - the check runs anyway
@@ -822,7 +827,9 @@ def _main(a) -> int:
             return 0
         return run_group(steps, step_env(dict(os.environ)))
     addons = addons_known()
-    if a.rules:
+    if a.steps is not None:
+        steps = a.steps
+    elif a.rules:
         steps = rules_plan(test_texts())
     else:
         files = changed(a.base)
