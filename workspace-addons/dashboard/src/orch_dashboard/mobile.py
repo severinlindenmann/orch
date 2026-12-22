@@ -270,6 +270,12 @@ def load_webhooks(root: Path, orch_bin: str | None, fresh: bool = False) -> dict
     return d
 
 
+def forget_webhooks() -> None:
+    """After a write (Turn off): every page's next read asks again, not only the page that clicked (it sends
+    `fresh`); another open page was given the kept list with the deleted webhook for up to a minute."""
+    _WEBHOOKS.clear()
+
+
 def _webhook_off(a):
     """Turn off on the Webhooks page: `orch relay webhook delete <id>` (the address is deleted at once)."""
     _actions()._only(a, ("id",))

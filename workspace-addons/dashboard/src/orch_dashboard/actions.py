@@ -25,7 +25,14 @@ from . import people, runfiles
 from .data import forget_static, publish_connected, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
-from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS, MOBILE_STDIN_OPS, OWNER_ONLY_OPS, WEB_APP_OWNER_ONLY
+from .mobile import (
+    MOBILE_OPS,
+    MOBILE_REQUIRED_ADDONS,
+    MOBILE_STDIN_OPS,
+    OWNER_ONLY_OPS,
+    WEB_APP_OWNER_ONLY,
+    forget_webhooks,
+)
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
 try:
@@ -3512,6 +3519,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if r.returncode == 0:
         if op.startswith("look."):
             look_forget(root)
+        if op == "webhook.off":
+            forget_webhooks()
         if op in (
             "link.extend",
             "link.stop",

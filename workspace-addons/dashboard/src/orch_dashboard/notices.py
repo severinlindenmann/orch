@@ -185,7 +185,13 @@ def merge(cards: list[dict], fields: dict, at: str | None, safe) -> None:
     cards.append(new)
 
 
-def running(cards: list[dict], agents: dict, safe, now: float | None = None, max_age: int = 4 * 3600) -> None:
+# seconds a launch with no notice is shown as running (its helper may have been stopped)
+RUNNING_MAX = 4 * 3600
+
+
+def running(
+    cards: list[dict], agents: dict, safe, now: float | None = None, max_age: int = RUNNING_MAX
+) -> None:
     """A running card for each subagent launched and not finished yet ({tool use id: {what, since}}, from
     orch.bgwork); its notice later turns the same card into the finished one."""
     now = time.time() if now is None else now
