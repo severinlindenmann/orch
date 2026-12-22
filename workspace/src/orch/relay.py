@@ -6331,20 +6331,26 @@ def _attach_request_file(root: Path, tid: str, name: str, data: bytes | None) ->
         return None
     from orch import adapters
 
-    steers = adapters.AGENT_CONTROL_NAMES | {g.lower() for g in adapters.GUIDE_FILES} | {"gemini.md"}
-    if name.strip(" .").lower() in steers:  # an agent tool reads a file of this name as its own guide
-        name = f"received-{name}"
+    try:
+        final = tickets.attach_name(name, originals=True)
+    except Refused:  # a kind attach does not take: saved as a plain file below
+        try:
+            final = safe_name(name)
+        except Refused:
+            final = "file"
+    final = adapters.outside_name(final)  # the name it is saved under, never the one that was sent
     with contextlib.suppress(Refused, OSError, ValueError):
         for f in tickets.artifacts_dir(root, tid).iterdir():
             same = f.is_file() and not f.is_symlink() and f.stat().st_size == len(data)
-            if same and f.stem.startswith(Path(name).stem) and f.read_bytes() == data:
+            if same and f.stem.startswith(Path(final).stem) and f.read_bytes() == data:
                 return f.name
     with contextlib.suppress(Refused, OSError, ValueError):
-        return tickets.attach(root, tid, name, data, tickets.SYSTEM, originals=True)["name"]
+        kept = tickets.attach(root, tid, final, data, tickets.SYSTEM, originals=True, outside=True)
+        return kept["name"]
     # a kind attach does not take (a zip, a table that is not UTF-8): as a plain file in the same folder: it
     # shows on the ticket by itself; the page offers it as a download only
     with contextlib.suppress(Refused, OSError, ValueError):
-        return _save_into(tickets.artifacts_dir(root, tid), safe_name(name), data).name
+        return _save_into(tickets.artifacts_dir(root, tid), final, data).name
     return None
 
 
@@ -7086,7 +7092,9 @@ def download(root: Path, mid: str) -> Path:
     _, raw = net.call("GET", f"{cfg['url']}/v1/blobs/{b['blob_id']}", net.auth_headers(cfg), timeout=300)
     if len(raw) != b.get("size") or hashlib.sha256(raw).hexdigest() != b.get("sha256"):
         raise Refused("The downloaded file does not match the message (size or sha256). Not saved.")
-    return _save_received(root, safe_name(b["name"]), raw)
+    from orch import adapters
+
+    return _save_received(root, adapters.outside_name(safe_name(b["name"])), raw)
 
 
 # ---- refresh ------------------------------------------------------------------------------------

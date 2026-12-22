@@ -235,6 +235,8 @@ def drop(
     the sender is linked to that ticket (ORCH-4006, `linked`). `_sent_for`: the ticket the relay says a
     webhook
     address was made for (only the relay pull passes it)."""
+    from orch import adapters
+
     files = list(files or [])
     if source not in SOURCES:
         raise Refused(f"'{source}' is no Inbox source. Choose " + ", ".join(SOURCES) + ".")
@@ -262,7 +264,7 @@ def drop(
         mid = item_id(source, frm, "text", words.encode("utf-8"))
         parts.append((mid, {"summary_text": words}, "", None))
     for name, data in files:
-        nm = _safe_name(name)
+        nm = _safe_name(name) if source in OWN else adapters.outside_name(_safe_name(name))
         mid = item_id(source, frm, "file", data)
         parts.append((mid, {}, nm, data))
     fresh = [p for p in parts if p[0] not in rows]
@@ -592,6 +594,7 @@ def put(
                         BY,
                         originals=True,
                         any_type=inbox_place.any_type(e, how),
+                        outside=e.get("source") not in OWN,
                     )["name"]
                 )
             except (Refused, OSError, ValueError) as err:

@@ -1776,7 +1776,6 @@ def _control_paths(top: Path, tip: str) -> list[str]:
         ".roo",
         ".continue",
         ".gemini",
-        "gemini.md",
         ".idea",
         ".pre-commit-config.yaml",
         "lefthook.yml",
@@ -1784,7 +1783,7 @@ def _control_paths(top: Path, tip: str) -> list[str]:
         ".npmrc",
         "mise.toml",
         ".tool-versions",
-        *adapters.AGENT_CONTROL_NAMES,
+        *adapters.GUIDE_NAMES,
     }
     found = set()
     for revs, _ in _safety_ranges(top, tip):

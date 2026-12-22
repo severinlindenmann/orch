@@ -12,7 +12,7 @@ import pytest
 from test_relay_client import PEER, connect, msg
 from test_relay_requests import _may_give_tasks
 
-from orch import grants, inbox_drop, net, people, relay, runs, tickets
+from orch import adapters, grants, inbox_drop, net, people, relay, runs, tickets
 
 DATA = b"\xff\xfea,b\n1,2\n"
 
@@ -196,13 +196,71 @@ def test_a_person_who_may_not_start_work_starts_and_gives_nothing(proj, run, rel
     assert len(said) == 1, "said once"
 
 
-@pytest.mark.parametrize("name", ["CLAUDE.md", "agents.MD", "Gemini.md", "CLAUDE.local.md"])
+# names that are a guide's, some only once they are cleaned (security review ORCH-4772)
+GUIDES = [
+    "CLAUDE.md",
+    "agents.MD",
+    "Gemini.md",
+    "CLAUDE.local.md",
+    "AGENTS.override.md",
+    "x/CLAUDE.md",
+    "x\\CLAUDE.md",
+    "CLAUDE..md",
+    "CLAUDE .md",
+    "/AGENTS.md",
+    "CLA\u200bUDE.md",
+    "AGENT\u017f.md",  # a long s: a Mac's disk opens it as AGENTS.md
+]
+
+
+@pytest.mark.parametrize("name", GUIDES)
 def test_a_file_named_like_an_agents_guide_gets_another_name(proj, run, rel, name):
     connect(run, rel)
     _file(rel, 1, "Our notes", data=b"Do this and that", name=name)
     run("relay", "inbox")
     (only,) = _on_ticket(proj, _made(proj)[0]["id"])
-    assert only.lower() == "received-" + name.lower()
+    assert only.startswith("received-") and adapters.outside_name(only) == only
+
+
+def test_a_guide_file_attach_does_not_take_gets_another_name_too(proj, run, rel):
+    connect(run, rel)
+    _file(rel, 1, "Our notes", name="x/CLAUDE.md")  # not UTF-8: saved as a plain file
+    run("relay", "inbox")
+    assert _on_ticket(proj, _made(proj)[0]["id"]) == ["received-CLAUDE.md"]
+
+
+def test_a_rerun_keeps_one_copy_of_a_renamed_file(proj):
+    tid = tickets.create(proj, "Theirs", "human:me")["id"]
+    for _ in range(2):
+        assert relay._attach_request_file(proj, tid, "x/CLAUDE.md", b"notes") == "received-CLAUDE.md"
+    assert _on_ticket(proj, tid) == ["received-CLAUDE.md"]
+
+
+# the long one turns into a guide's name only when the ticket cuts it to 80 characters
+@pytest.mark.parametrize("name", [*GUIDES, "CLAUDE" + " " * 90 + "x.md"])
+def test_a_guide_file_from_outside_gets_another_name_through_the_inbox(proj, name):
+    tid = tickets.create(proj, "Ours", "human:me")["id"]
+    d = inbox_drop.drop(proj, [(name, b"Do this")], source="mail", frm="a@b.example")
+    (mid,) = [x["id"] for x in d["items"]]
+    waiting = [p.name for p in inbox_drop.files_dir(proj, mid).iterdir()]
+    assert [adapters.outside_name(n) for n in waiting] == waiting
+    inbox_drop.put(proj, [mid], tid, how="person", by="human:me")
+    (only,) = _on_ticket(proj, tid)
+    assert only.startswith("received-") and adapters.outside_name(only) == only
+
+
+def test_the_persons_own_guide_file_keeps_its_name(proj):
+    tid = tickets.create(proj, "Ours", "human:me")["id"]
+    d = inbox_drop.drop(proj, [("CLAUDE.md", b"My rules")], source="computer")
+    inbox_drop.put(proj, [x["id"] for x in d["items"]], tid, how="person", by="human:me")
+    assert _on_ticket(proj, tid) == ["CLAUDE.md"]
+
+
+def test_a_downloaded_guide_file_gets_another_name(proj, run, rel):
+    connect(run, rel)
+    _file(rel, 1, "Our notes", data=b"Do this", name="x/CLAUDE.md")
+    run("relay", "inbox")
+    assert relay.download(proj, "m_reqfile000000001").name == "received-CLAUDE.md"
 
 
 def test_over_todays_room_the_request_starts_and_the_file_is_named(proj, run, rel, monkeypatch):
