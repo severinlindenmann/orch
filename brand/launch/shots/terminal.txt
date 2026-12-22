@@ -1,0 +1,2 @@
+$ orch check done PIL-3 c2
+Refused: A task is done only with evidence. Say what shows it, for example orch check done PIL-3 c2 --note "what you did" or --file <file> (also --url, --command, --pr, --commit).

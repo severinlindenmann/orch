@@ -1,0 +1,63 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>orch launch kit</title>
+<link rel="stylesheet" href="../tokens.css"><link rel="stylesheet" href="kit.css"></head><body><script src="parts.js"></script><script>
+// kit.html?piece=<name> draws one picture at its real size. Words to change for a new post are in TEXT.
+const TEXT = {
+  question: 'How do you let AI agents do real work without losing control?',
+  no: 'The agent says it’s done. orch asks what shows it.',
+  decide: ['costs money', 'touches production', 'goes public'],
+  proof: 'Every finished task carries its evidence.',
+  ask: 'It asks once, with a suggested answer. I tap.',
+  end: 'Open source. Runs on your own computer.',
+  repo: 'github.com/severinlindenmann/orch',
+  numbers: { tasks: '14,109', solid: 80, since: '16 November to 22 December 2026' },  // numbers.py
+};
+const at = (l, t, html, w) => `<div class="abs" style="left:${l}px;top:${t}px;${w ? `width:${w}px` : ''}">${html}</div>`;
+const h = (px, t, css = '') => `<h1 style="font-size:${px}px;${css}">${t}</h1>`;
+const p = (px, t, css = '') => `<p style="font-size:${px}px;line-height:1.35;${css}">${t}</p>`;
+const term = (px, t, css = '') => `<div class="term" style="font-size:${px}px;padding:${px * 1.4}px ${px * 1.6}px;border-radius:18px;${css}">${t}</div>`;
+const refusal = `<span class="dim">$</span> orch check done PIL-3 c2\n<span class="no">Refused:</span> ${REFUSED}`;
+const S = [1280, 640], C = [1080, 1350];
+const foot = dark => at(84, 1236, dark ? logoDark(46) : logo(46));
+const P = {
+  // ---- social preview, three directions
+  'social-a': [S, 'dark', at(72, 64, logoDark(38)) + at(72, 176, h(74, 'Your agents do the work.<br><span style="color:var(--coral)">You keep every decision.</span>', 'line-height:1.05'), 560)
+    + at(72, 520, p(26, 'Open source. Works with Claude Code.', 'color:var(--text-muted)')) + at(664, 124, crop(...QUESTION.slice(0, 4), 226, 900))],
+  'social-b': [S, 'mint', at(72, 60, `<div class="row" style="font-size:158px;opacity:.5">${box(0)}Done</div>`)
+    + at(660, 104, p(33, 'Refused: a task is done<br>only with evidence.', 'font-weight:600'))
+    + at(72, 244, `<div class="row" style="font-size:158px">${box(1)}Done</div>`)
+    + at(660, 288, p(33, 'pytest tests/test_import.py<br>14 passed', 'font-family:var(--font-mono);font-weight:600;letter-spacing:-.02em;font-size:30px;line-height:1.45'))
+    + at(72, 496, h(40, 'Your AI agent can’t mark a task<br>done without evidence.', 'line-height:1.12;letter-spacing:-.035em')) + at(1000, 520, logo(58))],
+  'social-c': [S, 'dark', at(72, 60, logoDark(38)) + at(72, 150, term(29, `<span class="dim">$</span> orch check done PIL-3 c2\n<span class="no">Refused:</span> ${REFUSED}\n\n<span class="dim">$</span> orch check done PIL-3 c2 --command "pytest: 14 passed"\n<span class="yes">Done:</span> Fix it, with a test`, 'width:1136px'))
+    + at(72, 492, h(46, 'A to-do list your AI agent can’t bluff.', 'letter-spacing:-.035em'))],
+  // ---- carousel, 6 slides
+  'slide-1': [C, 'mint', at(84, 96, h(148, TEXT.question), 980) + foot()],
+  'slide-2': [C, 'dark', at(84, 96, h(92, TEXT.no), 900) + at(84, 560, term(34, `<span class="dim">$</span> orch check done PIL-3 c2\n\n<span class="no">Refused:</span> A task is done only\nwith evidence.`, 'width:912px'))
+    + at(84, 890, p(40, 'Nothing to show? Then the box stays empty.', 'color:var(--text-muted)'), 860) + foot(1)],
+  'slide-3': [C, 'mint', at(84, 96, h(92, 'I decide only what'), 900) + at(84, 330, TEXT.decide.map(x => `<div class="row" style="font-size:88px;margin-bottom:52px">${box(1)}${x}</div>`).join(''))
+    + at(84, 850, p(44, 'The agent does everything else on its own. I check it afterwards, with its evidence.', 'font-weight:500'), 860) + foot()],
+  'slide-4': [C, 'dark', at(84, 96, h(92, TEXT.proof), 900) + at(84, 350, evidence(50, 34)) + at(84, 850, crop(...FILE, 912)) + foot(1)],
+  'slide-5': [C, 'mint', at(84, 96, h(92, TEXT.ask), 900) + at(220, 430, phone(640, 330))],
+  'slide-6': [C, 'dark', at(84, 96, h(120, TEXT.end), 900) + at(84, 700, p(44, 'It’s a working prototype. Try it with Claude Code and tell me where it breaks.', 'color:var(--text-muted)'), 860)
+    + at(84, 930, p(42, TEXT.repo, 'font-weight:700;color:var(--brand)')) + foot(1)],
+  'slide-1-a': [C, 'dark', at(84, 96, h(122, 'Your agents do the work.<br><span style="color:var(--coral)">You keep every decision.</span>'), 930) + at(84, 720, crop(...QUESTION.slice(0, 4), 226, 1180)) + foot(1)],
+  'slide-1-c': [C, 'dark', at(84, 96, h(110, 'A to-do list your AI agent can’t bluff.'), 900) + at(84, 620, term(36, refusal.replace('only with', 'only\nwith'), 'width:912px')) + foot(1)],
+  // ---- numbers card
+  numbers: [[1200, 1200], 'mint', at(84, 84, h(250, TEXT.numbers.tasks, 'letter-spacing:-.06em')) + at(92, 346, h(84, 'finished tasks.<br>None without evidence.', 'line-height:1.06'))
+    + at(92, 650, `<div style="display:flex;gap:8px;width:1016px;height:112px"><div style="flex:${TEXT.numbers.solid};background:var(--on-brand);border-radius:14px"></div><div style="flex:${100 - TEXT.numbers.solid};border:7px solid var(--on-brand);border-radius:14px"></div></div>`)
+    + at(92, 786, p(34, `<b>${TEXT.numbers.solid} %</b> can be opened or run again: a pull request, commit, file, command or link`, ''), 700) + at(905, 786, p(34, `<b>${100 - TEXT.numbers.solid} %</b> only a written note`), 215)
+    + at(92, 1050, p(30, `orch, built with orch.<br>${TEXT.numbers.since}`, 'font-weight:500')) + at(934, 1066, logo(56))],
+  // ---- before / after
+  'before-after': [[1600, 900], 'mint', `<div class="abs dark" style="left:0;top:0;width:800px;height:900px;background:var(--bg);color:var(--text)"></div>`
+    + at(64, 60, h(60, 'In a chat', 'color:var(--text)')) + at(864, 60, h(60, 'On an orch ticket'))
+    + `<div class="abs" style="left:64px;top:190px;width:672px;color:var(--text);display:grid;gap:26px">
+      <div class="bubble" style="background:var(--surface-2)">All fixed. The import works again and both days are loaded.</div>
+      <div class="bubble" style="background:var(--brand-soft);justify-self:end">Did the test run?</div>
+      <div class="bubble" style="background:var(--surface-2)">Good catch. I haven’t run it yet.</div>
+      <div class="bubble" style="background:var(--brand-soft);justify-self:end">And the two days?</div></div>`
+    + at(864, 190, evidence(40, 27)) + at(864, 556, crop(...FILE, 672))
+    + at(64, 814, p(32, 'You find out by asking.', 'color:var(--text-muted)')) + at(864, 814, p(32, 'You open the evidence.', 'font-weight:600'))],
+};
+const [size, tone, html] = P[new URLSearchParams(location.search).get('piece') || 'social-b'];
+document.body.innerHTML = `<div class="p ${tone}" style="width:${size[0]}px;height:${size[1]}px">${html}</div>`;
+window.SIZE = size; window.PIECES = Object.keys(P);
+</script></body></html>
