@@ -1675,6 +1675,12 @@ def run(args: argparse.Namespace) -> None:
             if note := init_mod.signin_note(root):  # ORCH-4159: the picked helper is not signed in yet
                 more.append(note)
                 text.append(note)
+            if new:  # ORCH-4729: what is not ready yet, in one line each
+                from orch import setupcheck
+
+                for ln in setupcheck.init_lines(root, helper_said=bool(note)):
+                    more.append(ln)
+                    text.append(ln)
         except (EOFError, KeyboardInterrupt):  # Ctrl-D / Ctrl-C at a question: no traceback
             raise init_mod.stopped(
                 "Stopped. orch is set up in this folder; the rest was skipped. Run orch init again to finish."
