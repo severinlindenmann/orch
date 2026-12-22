@@ -534,6 +534,41 @@ async fn sign_in_starts_are_limited_per_address() {
     assert_eq!(s, 429, "{v}");
 }
 
+/// ORCH-4844: Mac sign-ins have a cap in all; a full list drops its oldest, it never refuses the next Mac.
+#[tokio::test]
+async fn open_mac_sign_ins_are_capped_in_all() {
+    let t = start().await;
+    let max = orch_relay::mac::FLOWS_OPEN;
+    {
+        let c = t.app.db.lock().unwrap();
+        let tx = c.unchecked_transaction().unwrap();
+        for i in 0..max {
+            let (id, at) = (orch_relay::util::rand_id("sf_", 24), now() - 60);
+            c.execute(
+                "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at)
+                 VALUES(?1,'relay:mac','s','n','c','r',?2,?3)",
+                rusqlite::params![id, at - i, at + 600],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO computer_flows(flow,name,sign_key,created_at) VALUES(?1,'M','k',?2)",
+                rusqlite::params![id, at - i],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    let (s, v, _, _) = mac_start(&t, &new_mac("fresh"), "M").await;
+    assert_eq!(s, 201, "{v}");
+    let c = t.app.db.lock().unwrap();
+    for table in ["signin_flows", "computer_flows"] {
+        let n: i64 = c
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, max, "{table}");
+    }
+}
+
 #[tokio::test]
 async fn every_mac_call_is_signed_fresh_and_once() {
     let (t, _w, _k, _p, mac) = setup().await;

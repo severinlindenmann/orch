@@ -60,6 +60,8 @@ pub const UPLOADS_PER_SENDER: usize = 2;
 pub const UPLOAD_SECS: u64 = 300;
 /// Sign-in starts per client address per hour.
 pub const SIGNINS_PER_HOUR: i64 = 10;
+/// Open Mac sign-ins in all; a full list drops its oldest (`signin::make_room`).
+pub const FLOWS_OPEN: i64 = 500;
 /// A sign-in flow of a Mac lives this long (as every flow).
 const LIVE_STREAMS: u32 = 2;
 
@@ -608,6 +610,11 @@ async fn signin_start(
         ));
     }
     crate::signin::fail(&c, &k);
+    crate::signin::make_room(&c, MAC_FLOW, FLOWS_OPEN, t)?;
+    c.execute(
+        "DELETE FROM computer_flows WHERE flow NOT IN (SELECT id FROM signin_flows)",
+        [],
+    )?;
     let id = rand_id("sf_", 24);
     c.execute(
         "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at)

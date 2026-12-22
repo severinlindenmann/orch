@@ -381,6 +381,10 @@ async fn flow_page(
     let Ok(Some(f)) = si::open_flow(&c, &flow) else {
         return ended();
     };
+    let _ = c.execute(
+        "UPDATE signin_flows SET opened_at=?2 WHERE id=?1 AND opened_at IS NULL",
+        params![f.id, now()],
+    );
     if f.step == "code" && cookie_matches(&h, &flow_cookie(&f.id), f.browser_hash.as_deref()) {
         return code_page(&app, &c, &f, None, StatusCode::OK);
     }
