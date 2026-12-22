@@ -288,3 +288,24 @@ def test_a_folder_that_cannot_be_written_says_so(ws, two, run, monkeypatch):
     monkeypatch.setattr(locks.statefile, "write_json", no)
     code, _, err = run("lock", "take", "browser:gmail", "--ticket", two[0])
     assert code == 2 and "could not be saved" in err and "Traceback" not in err
+
+
+@pytest.mark.parametrize("change", ["auth", "name"])
+def test_a_deploy_reads_the_app_again_after_its_wait(ws, two, app, monkeypatch, change):
+    """The helper that had the app changed app.toml: the answer is about what went up, never the old file."""
+    toml, real = ws / "shop" / "app.toml", locks._wait_turn
+
+    def waited(*a, **k):
+        old = toml.read_text()
+        new = {"auth": ("auth = false", "auth = true"), "name": ('"shop"', '"store"')}[change]
+        toml.write_text(old.replace(*new))
+        return real(*a, **k)
+
+    monkeypatch.setattr(locks, "_wait_turn", waited)
+    monkeypatch.setenv("ORCH_TICKET", two[0])
+    if change == "name":
+        with pytest.raises(Refused, match="name changed"):
+            app()
+    else:
+        assert publish.deploy(ws, ws / "shop", None, False, None, None, False)["auth"] is True
+    assert _names(ws) == []
