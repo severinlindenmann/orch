@@ -70,6 +70,26 @@ def test_steps_done_and_unclear(proj):
     assert kinds == {"steps_done", "unclear"}
 
 
+def test_a_note_describes_a_ticket(proj):
+    """ORCH-4960: a ticket with a note is not 'no description'; the description field is only the helper's."""
+    note = "The door of the shed does not close since Monday, the hinge is bent."
+    noted = _mk(proj, "Fix the door", note=note)
+    _mk(proj, "Paint the fence", description="Two coats of green")
+    bare = _mk(proj, "Water plants")
+    blank = _mk(proj, "Call the plumber", note="  \n")
+    unread = _mk(proj, "Order new lamps", note=tickets.LONG_NOTE)  # only points to the attached text
+    auto = _mk(proj, "Something about a roof…", note=note, title_auto=True)
+    res = triage.collect(proj, T)
+    unclear = {f["tickets"][0]: f["why"] for f in res["findings"] if f["kind"] == "unclear"}
+    assert unclear == {
+        bare["key"]: "no description",
+        blank["key"]: "no description",
+        unread["key"]: "no description",
+        auto["key"]: "placeholder title",
+    }
+    assert f"- {noted['key']}:" not in triage.list_text(res)
+
+
 def test_start_opens_one_triage_ticket_and_refuses_a_second(proj, started):
     root = proj
     _mk(root, "Something open", description="x")
