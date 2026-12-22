@@ -877,7 +877,7 @@ def _over(root: Path, kind: str, name: str, wait: dict, at: datetime) -> bool:
     from . import asking  # it reads this module
 
     with contextlib.suppress(TypeError, ValueError):  # no time, or one edited by hand: only room ends it
-        if not wait.get("recheck") and store.to_time(wait["until"]) <= at:
+        if not wait.get("recheck") and store.to_time(wait.get("until")) <= at:
             return True
     asked = wait.get("asked")
     if name == "start" and isinstance(asked, dict):

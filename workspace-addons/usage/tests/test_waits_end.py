@@ -125,6 +125,19 @@ def test_a_wait_kept_by_an_older_orch_goes_too(full, ws):
     assert routing.held(ws) == {}
 
 
+def test_a_wait_edited_by_hand_does_not_stop_the_look(full, ws):
+    """held.json is a plain file (R1.3): a wait with no `until` left in it is ended by room, and breaks no look."""
+    assert _start(ws)["go"] is False
+    data = routing.held(ws)
+    data["helpers"] = {"why": "No room for Helpers: x."}
+    switching._write(routing._held_path(ws), data)
+    _look(ws)
+    assert "helpers" in routing.held(ws)
+    full.answer(ROOM)
+    _look(ws, 2)
+    assert routing.held(ws) == {}
+
+
 def test_a_workspace_that_follows_clears_its_own(full, ws, monkeypatch):
     assert asking.ask(ws, "helpers", at=AT)["go"] is False
     full.answer(ROOM)
