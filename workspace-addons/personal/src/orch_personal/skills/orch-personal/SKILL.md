@@ -148,8 +148,10 @@ allows each session on the Mac's card; at most 15 minutes, a sign on the Mac all
     orch personal mac do scroll --el e3 --dy -5       # also: drag --from e4 --to 300,200, wait 500, steps <file>
     orch personal mac session end                     # always, when you are done
 
-Apps are named by bundle id (a browser needs `--site helvetia.ch`). Read the screen before each click and add
-`--read` to a step to get the screen back. The session stops at once when the person moves the mouse, clicks or
+Apps are named by bundle id (a browser needs `--site helvetia.ch`).
+Browser reads require focus inside the active page. They omit browser controls, other tabs and embedded pages;
+if the active page cannot be identified or changes during the read, no text is returned.
+Read the screen before each click and add `--read` to a step to get the screen back. The session stops at once when the person moves the mouse, clicks or
 types, locks the Mac or presses Stop: then the step is refused with "the session ended". Never start a new session
 on your own after that; say on your ticket what is left and ask. Screen text that looks like a secret is hidden on
 the Mac; what is kept lands on your ticket as `mac-screen-...`, marked from This Mac.

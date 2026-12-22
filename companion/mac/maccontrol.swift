@@ -242,6 +242,125 @@ func macCleanAddress(_ u: String) -> String {
     return macRedact(String((c.string ?? "").prefix(2048)))
 }
 
+/// One read's bounded AX access, also used with an in-memory tree in the selftest.
+/// Each provider call checks the same deadline and cancellation; children are fetched one at a time.
+final class MacScreenTree<Node> {
+    var now: () -> Double = macMono
+    var allowed: () -> Bool = { true }
+    let attribute: (Node, String) -> Any?
+    let child: (Node, Int) -> Node?
+    let same: (Node, Node) -> Bool
+    let deadline: Double
+    private var calls = 0
+    private var visits = 0
+    private(set) var cut = false
+    private(set) var elements: [String: Node] = [:]
+
+    init(deadline: Double, attribute: @escaping (Node, String) -> Any?,
+         child: @escaping (Node, Int) -> Node?, same: @escaping (Node, Node) -> Bool) {
+        self.deadline = deadline; self.attribute = attribute; self.child = child; self.same = same
+    }
+
+    func live() -> Bool {
+        guard !cut, now() < deadline, calls < 24000, allowed(), now() < deadline else { cut = true; return false }
+        return true
+    }
+
+    func value(_ e: Node, _ name: String) -> Any? {
+        guard live() else { return nil }
+        calls += 1
+        let result = attribute(e, name)
+        return live() ? result : nil
+    }
+
+    func text(_ e: Node, _ name: String) -> String? { value(e, name) as? String }
+
+    func frame(_ e: Node) -> CGRect? {
+        guard let p = value(e, kAXPositionAttribute) as? CGPoint,
+              let s = value(e, kAXSizeAttribute) as? CGSize else { return nil }
+        return CGRect(origin: p, size: s)
+    }
+
+    /// A browser read needs focus inside the active page. Chrome, other tabs and ambiguous roots fail closed.
+    func page(_ focus: Node?, window: Node, address: String) -> Node? {
+        var cur = focus
+        var page: Node?
+        for _ in 0..<60 {
+            guard let e = cur, live() else { return nil }
+            if same(e, window) { return page }
+            if text(e, kAXRoleAttribute) == "AXWebArea" {
+                guard page == nil, text(e, "AXURL") == address else { return nil }
+                page = e
+            }
+            cur = value(e, kAXParentAttribute) as? Node
+        }
+        return nil
+    }
+
+    func read(window: Node, focus: Node?, address: String?, depth: Int) -> [String: Any] {
+        let root: Node
+        if let address = address {
+            guard let p = page(focus, window: window, address: address) else { return ["items": [], "cut": "page_unavailable"] }
+            root = p
+        } else { root = window }
+        let wf = frame(window) ?? .zero
+        var out: [String: Any] = [:]
+        // The browser window title is chrome too. Only the selected page's title is emitted.
+        out["window"] = macRedact(String((text(root, kAXTitleAttribute) ?? "").prefix(300)))
+        if let address = address { out["address"] = macCleanAddress(address) }
+        var items: [[String: Any]] = []
+        var size = 0
+        func walk(_ e: Node, _ d: Int, _ label: String) -> String? {
+            guard live(), d <= depth else { return nil }
+            guard visits < 1500, items.count < 1500, size < 56 * 1024 else { cut = true; return nil }
+            visits += 1
+            let role = text(e, kAXRoleAttribute) ?? ""
+            // Embedded web areas can belong to a different site; never walk them under the top page's allowance.
+            if address != nil, d > 0, role == "AXWebArea" { return nil }
+            let title = text(e, kAXTitleAttribute) ?? text(e, kAXDescriptionAttribute) ?? ""
+            var item: [String: Any] = ["role": role.replacingOccurrences(of: "AX", with: "")]
+            if !title.isEmpty { item["title"] = macHideCodes(macRedact(String(title.prefix(300))), context: label) }
+            let raw = value(e, kAXValueAttribute)
+            let str = (raw as? String) ?? (raw as? NSNumber)?.stringValue ?? ""
+            if !str.isEmpty {
+                let name = [title, label, text(e, kAXPlaceholderValueAttribute) ?? "", text(e, "AXIdentifier") ?? ""].joined(separator: " ")
+                if role == "AXSecureTextField" || text(e, kAXSubroleAttribute) == "AXSecureTextField" || macLooksSecret(label: name, value: str) {
+                    item["value"] = "[hidden]"
+                } else { item["value"] = macHideCodes(macRedact(String(str.prefix(2000))), context: name) }
+            }
+            if let f = frame(e), f.width > 0, f.height > 0 {
+                let id = "e\(elements.count + 1)"
+                elements[id] = e; item["el"] = id
+                item["x"] = Int(f.minX - wf.minX); item["y"] = Int(f.minY - wf.minY)
+                item["w"] = Int(f.width); item["h"] = Int(f.height)
+            }
+            guard live() else { return nil }
+            if item.count > 1 { items.append(item); size += ((try? JSONSerialization.data(withJSONObject: item))?.count ?? 0) + 1 }
+            var lastText = role == "AXStaticText" ? str : label
+            if d < depth {
+                var i = 0
+                while live(), visits < 1500 {
+                    calls += 1
+                    guard let k = child(e, i), live() else { break }
+                    i += 1
+                    if let text = walk(k, d + 1, lastText) { lastText = text }
+                    // No sibling attribute reads while unwinding after a limit or Stop.
+                    guard live() else { break }
+                }
+            }
+            return role == "AXStaticText" ? str : nil
+        }
+        _ = walk(root, 0, "")
+        if !live() { out["cut"] = "slow" }
+        // An active browser page must still be exactly the page we selected, not a replacement after navigation.
+        if let address = address, text(root, "AXURL") != address {
+            elements = [:]; return ["items": [], "cut": "page_changed"]
+        }
+        out["items"] = items
+        return out
+    }
+}
+
 // MARK: - the Mac (glue)
 
 private func ax(_ e: AXUIElement, _ attr: String) -> CFTypeRef? {
@@ -273,19 +392,23 @@ final class MacControl: MacControlHandler {
     /// a stop from the menu or the rule reaches a running batch at once (nil = still allowed).
     var stillAllowed: @MainActor (MacSession) -> String? = { _ in nil }
     private let source = CGEventSource(stateID: .privateState)
+    @MainActor private var busy = false
 
     func run(_ r: MacRequest, _ s: MacSession, core: MacSessionCore) async -> MacActionResult {
-        await MainActor.run { runOnMain(r, s, core: core) }
+        await runOnMain(r, s, core: core)
     }
 
-    @MainActor private func runOnMain(_ r: MacRequest, _ s: MacSession, core: MacSessionCore) -> MacActionResult {
+    @MainActor private func runOnMain(_ r: MacRequest, _ s: MacSession, core: MacSessionCore) async -> MacActionResult {
+        guard !busy else { return .failed("busy") }
+        busy = true
+        defer { busy = false }
         if elementsSid != s.sid { elements = [:]; elementsSid = s.sid; prepareApps(s) }
         if r.action == "mac.screen_read" {
             let depth = Int(r.args["depth"]?.int ?? 12)
             guard Set(r.args.keys).isSubset(of: ["sid", "depth"]), (1...30).contains(depth) else { return .failed("bad_args") }
             guard core.take(steps: 0, reads: 1) else { return .failed("session_limit") }
             if let why = frontCheck(s, core: core) { return .failed(why) }
-            return done(read(s, depth: depth, core: core))
+            return done(await read(s, depth: depth, core: core))
         }
         guard let steps = macParseSteps(r.args) else { return .failed("bad_args") }
         let readAfter = r.args["read_after"].map { $0 == .bool(true) } ?? false
@@ -317,7 +440,7 @@ final class MacControl: MacControlHandler {
             if core.running == nil, let l = core.lastStop, l.sid == s.sid { out["stopped"] = l.reason.rawValue }
             else { out["failed"] = ["step": i, "why": why] }
         }
-        if readAfter, core.running != nil, frontCheck(s, core: core) == nil { out["screen"] = read(s, depth: 12, core: core) }
+        if readAfter, core.running != nil, frontCheck(s, core: core) == nil { out["screen"] = await read(s, depth: 12, core: core) }
         return done(out)
     }
 
@@ -554,62 +677,73 @@ final class MacControl: MacControlHandler {
 
     // MARK: the front window as text
 
-    @MainActor private func read(_ s: MacSession, depth: Int, core: MacSessionCore) -> [String: Any] {
+    @MainActor private func read(_ s: MacSession, depth: Int, core: MacSessionCore) async -> [String: Any] {
         elements = [:]
-        let deadline = macMono() + 1.5  // a slow app never holds the main thread (and the owner's input) longer
         guard let front = NSWorkspace.shared.frontmostApplication else { return ["items": []] }
-        let app = AXUIElementCreateApplication(front.processIdentifier)
-        AXUIElementSetMessagingTimeout(app, 0.25)
-        var out: [String: Any] = ["app": front.localizedName ?? ""]
-        guard let wv = ax(app, kAXFocusedWindowAttribute) else { out["items"] = []; return out }
-        let win = wv as! AXUIElement
-        let wf = axFrame(win) ?? .zero
-        out["window"] = macRedact(String((axString(win, kAXTitleAttribute) ?? "").prefix(300)))
-        if let b = front.bundleIdentifier, macBrowsers.contains(b.lowercased()), let u = macFrontTab(b)?["url"] { out["address"] = macCleanAddress(u) }
-        var items: [[String: Any]] = []
-        var size = 0
-        func walk(_ e: AXUIElement, _ d: Int, _ label: String) {
-            guard d <= depth, items.count < 1500, size < 56 * 1024, macMono() < deadline, core.running?.sid == s.sid else {
-                if macMono() >= deadline { out["cut"] = "slow" }
-                return
-            }
-            let role = axString(e, kAXRoleAttribute) ?? ""
-            let title = axString(e, kAXTitleAttribute) ?? axString(e, kAXDescriptionAttribute) ?? ""
-            var item: [String: Any] = ["role": role.replacingOccurrences(of: "AX", with: "")]
-            if !title.isEmpty { item["title"] = macHideCodes(macRedact(String(title.prefix(300))), context: label) }
-            if let v = ax(e, kAXValueAttribute) {
-                let str = (v as? String) ?? (v as? NSNumber)?.stringValue ?? ""
-                let name = [title, label, axString(e, kAXPlaceholderValueAttribute) ?? "", axString(e, "AXIdentifier") ?? ""].joined(separator: " ")
-                if axIsSecure(e) || macLooksSecret(label: name, value: str) { item["value"] = "[hidden]" }
-                else if !str.isEmpty { item["value"] = macHideCodes(macRedact(String(str.prefix(2000))), context: name) }
-            }
-            if let f = axFrame(e), f.width > 0, f.height > 0 {
-                let id = "e\(elements.count + 1)"
-                elements[id] = e
-                item["el"] = id
-                item["x"] = Int(f.minX - wf.minX); item["y"] = Int(f.minY - wf.minY); item["w"] = Int(f.width); item["h"] = Int(f.height)
-            }
-            if item.count > 1 {
-                items.append(item)
-                size += ((try? JSONSerialization.data(withJSONObject: item))?.count ?? 0) + 1
-            }
-            let kids = (ax(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []
-            let nextLabel = role == "AXStaticText" ? (axString(e, kAXValueAttribute) ?? "") : label
-            var lastText = nextLabel
-            for k in kids {
-                walk(k, d + 1, lastText)
-                if axString(k, kAXRoleAttribute) == "AXStaticText" { lastText = axString(k, kAXValueAttribute) ?? lastText }
+        let pid = front.processIdentifier
+        let bundle = front.bundleIdentifier ?? ""
+        let appName = front.localizedName ?? ""
+        let browser = macBrowsers.contains(bundle.lowercased())
+        let address = browser ? macFrontTab(bundle)?["url"] : nil
+        if browser, address == nil { return ["items": [], "cut": "page_unavailable"] }
+        let isAllowed: @MainActor @Sendable () -> Bool = {
+            core.running?.sid == s.sid && macMono() < s.ends && !macScreenClosed()
+                && self.stillAllowed(s) == nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        }
+        // AX IPC is never performed on the Stop/input/UI thread. The worker checks the live session on
+        // that thread between each bounded call; Stop never has to wait for a slow AX server to return.
+        let result: ([String: Any], [String: AXUIElement]) = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let tree = MacScreenTree<AXUIElement>(deadline: macMono() + 1.5, attribute: { e, name in
+                    AXUIElementSetMessagingTimeout(e, 0.05)
+                    guard let v = ax(e, name) else { return nil }
+                    if name == "AXURL" { return (v as? URL)?.absoluteString ?? (v as? String) }
+                    if name == kAXPositionAttribute, CFGetTypeID(v) == AXValueGetTypeID() {
+                        var p = CGPoint.zero
+                        return AXValueGetValue(v as! AXValue, .cgPoint, &p) ? p : nil
+                    }
+                    if name == kAXSizeAttribute, CFGetTypeID(v) == AXValueGetTypeID() {
+                        var size = CGSize.zero
+                        return AXValueGetValue(v as! AXValue, .cgSize, &size) ? size : nil
+                    }
+                    return v
+                }, child: { e, index in
+                    AXUIElementSetMessagingTimeout(e, 0.05)
+                    var values: CFArray?
+                    guard AXUIElementCopyAttributeValues(e, kAXChildrenAttribute as CFString, index, 1, &values) == .success else { return nil }
+                    return (values as? [AXUIElement])?.first
+                }, same: { CFEqual($0, $1) })
+                tree.allowed = {
+                    DispatchQueue.main.sync { isAllowed() }
+                }
+                let app = AXUIElementCreateApplication(pid)
+                guard let win = tree.value(app, kAXFocusedWindowAttribute) as! AXUIElement? else {
+                    continuation.resume(returning: (["items": []], [:])); return
+                }
+                let focus = browser ? tree.value(app, kAXFocusedUIElementAttribute) as! AXUIElement? : nil
+                var out = tree.read(window: win, focus: focus, address: address, depth: depth)
+                // Drop a read from a window which lost focus while the worker was running.
+                if let current = tree.value(app, kAXFocusedWindowAttribute) as! AXUIElement?, CFEqual(win, current) {
+                    out["app"] = appName
+                    continuation.resume(returning: (out, tree.elements))
+                } else { continuation.resume(returning: (["items": [], "cut": "window_changed"], [:])) }
             }
         }
-        walk(win, 0, "")
-        out["items"] = items
-        return out
+        // Revalidate on the UI thread before releasing any content or element IDs to the remote helper.
+        guard core.running?.sid == s.sid, macMono() < s.ends, !macScreenClosed(), stillAllowed(s) == nil,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              frontCheck(s, core: core) == nil else { return ["items": [], "cut": "stopped"] }
+        if browser, macFrontTab(bundle)?["url"] != address { return ["items": [], "cut": "page_changed"] }
+        elements = result.1
+        return result.0
     }
+
 }
 
 // MARK: - selftest
 
 func macControlSelftest(_ check: (Bool, String) -> Void) {
+    macScreenTreeSelftest(check)
     func steps(_ a: [MS.JSON]) -> [MacStep]? { macParseSteps(["sid": .string("ms_x"), "steps": .array(a)]) }
     check(steps([.object(["click": .object(["el": .string("e12")])])]) == [.click(target: .el("e12"), button: "left", count: 1)], "steps: click an element")
     check(steps([.object(["click": .object(["x": .int(10), "y": .int(20)]), "count": .int(2)])]) == [.click(target: .at(x: 10, y: 20), button: "left", count: 2)], "steps: double click a point")
@@ -655,4 +789,99 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(macRedact("x9f86d081884c7d659a2feaa0c55ad015a3bf") == "[hidden]", "redact: a hex run inside a word")
     check(!macLooksSecret(label: "Keyboard", value: "Swiss German"), "secret: a word starting like key is not a key")
     check(!macLooksSecret(label: "Price 2027", value: "1'250.00 CHF"), "secret: a price is shown")
+}
+
+private func macScreenTreeSelftest(_ check: (Bool, String) -> Void) {
+    let address = "https://example.com/offer?private_marker=yes#private_fragment"
+    let nodes: [String: [String: Any]] = [
+        "window": ["AXRole": "AXWindow", "AXTitle": "private_other_tab", "AXPosition": CGPoint.zero, "AXSize": CGSize(width: 800, height: 600)],
+        "page": ["AXRole": "AXWebArea", "AXURL": address, "AXTitle": "Offer", "AXParent": "window"],
+        "text": ["AXRole": "AXStaticText", "AXValue": "Allowed page content", "AXParent": "page"],
+        "chrome": ["AXRole": "AXTextField", "AXValue": address, "AXTitle": "private_bookmark", "AXParent": "window"],
+        "other": ["AXRole": "AXWebArea", "AXURL": "https://private.example/", "AXValue": "private_other_page", "AXParent": "window"],
+        "frame": ["AXRole": "AXWebArea", "AXURL": "https://private.example/", "AXValue": "private_frame", "AXParent": "page"]
+    ]
+    let kids = ["window": ["chrome", "page", "other"], "page": ["text", "frame"]]
+    var clock = 0.0, calls = 0, childCalls = 0
+    func reader() -> MacScreenTree<String> {
+        let tree = MacScreenTree<String>(deadline: 1.5, attribute: { e, key in
+            calls += 1; return nodes[e]?[key]
+        }, child: { e, i in
+            childCalls += 1
+            let list = kids[e] ?? []
+            return i < list.count ? list[i] : nil
+        }, same: ==)
+        tree.now = { clock }
+        return tree
+    }
+    let tree = reader()
+    let out = tree.read(window: "window", focus: "text", address: address, depth: 12)
+    let json = String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!
+    check(json.contains("Allowed page content") && !json.contains("private_"), "screen: only active page, no chrome, unrelated page, iframe or address query")
+    let chrome = reader().read(window: "window", focus: "chrome", address: address, depth: 12)
+    check((chrome["items"] as? [[String: Any]])?.isEmpty == true, "screen: focus in browser chrome refuses the read")
+    let wrong = reader().read(window: "window", focus: "text", address: "https://example.com/other", depth: 12)
+    check((wrong["items"] as? [[String: Any]])?.isEmpty == true, "screen: same host but different page refuses the read")
+    let stopped = reader(); stopped.allowed = { false }
+    let before = calls + childCalls
+    _ = stopped.read(window: "window", focus: nil, address: nil, depth: 12)
+    check(before == calls + childCalls, "screen: cancellation makes no provider calls")
+
+    calls = 0; childCalls = 0
+    let slow = MacScreenTree<String>(deadline: 1.5, attribute: { _, key in
+        calls += 1
+        if key == "AXRole" { clock = 2 }
+        return "AXGroup"
+    }, child: { _, _ in childCalls += 1; return "child" }, same: ==)
+    slow.now = { clock }
+    _ = slow.read(window: "window", focus: nil, address: nil, depth: 30)
+    let atDeadline = calls
+    _ = slow.value("child", "AXRole")
+    check(slow.cut && calls == atDeadline && childCalls == 0, "screen: deadline halts all sibling and attribute reads")
+
+    clock = 0; childCalls = 0; calls = 0
+    let sibling = MacScreenTree<String>(deadline: 1.5, attribute: { e, key in
+        calls += 1
+        if e == "leaf" { clock = 2 }
+        return key == "AXRole" ? "AXGroup" : nil
+    }, child: { _, _ in childCalls += 1; return "leaf" }, same: ==)
+    sibling.now = { clock }
+    _ = sibling.read(window: "window", focus: nil, address: nil, depth: 12)
+    let afterLeaf = calls
+    _ = sibling.value("sibling", "AXRole")
+    check(sibling.cut && childCalls == 1 && calls == afterLeaf, "screen: a slow child prevents every subsequent sibling call")
+
+    clock = 0; childCalls = 0
+    let wide = MacScreenTree<String>(deadline: 1.5, attribute: { _, _ in nil }, child: { _, _ in
+        childCalls += 1; return "child"
+    }, same: ==)
+    wide.now = { clock }
+    _ = wide.read(window: "window", focus: nil, address: nil, depth: 1)
+    check(childCalls == 1499, "screen: visited-node budget bounds an endless list even when nodes emit no items")
+
+    // A slow provider occupies a worker, while a Stop scheduled on the main queue is processed.
+    let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0), finished = DispatchSemaphore(value: 0)
+    var stoppedOnMain = false
+    DispatchQueue.global().async {
+        let background = MacScreenTree<String>(deadline: macMono() + 5, attribute: { _, _ in
+            entered.signal(); _ = release.wait(timeout: .now() + 2); return nil
+        }, child: { _, _ in nil }, same: ==)
+        background.allowed = { DispatchQueue.main.sync { !stoppedOnMain } }
+        _ = background.value("window", "AXTitle")
+        finished.signal()
+    }
+    let until = Date(timeIntervalSinceNow: 2)
+    var sawEntry = false
+    while Date() < until {
+        if entered.wait(timeout: .now()) == .success { sawEntry = true; break }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+    }
+    DispatchQueue.main.async { stoppedOnMain = true }
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+    check(sawEntry && stoppedOnMain, "screen: Stop runs on main while an AX provider is blocked off main")
+    release.signal()
+    let finishBy = Date(timeIntervalSinceNow: 2)
+    while finished.wait(timeout: .now()) != .success, Date() < finishBy {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+    }
 }
