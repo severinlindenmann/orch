@@ -141,7 +141,7 @@ def test_orch_3528_only_the_before_picture_on_a_task_is_refused_and_the_after_pi
     assert [p["name"] for p in res["results"]] == ["menu-after-1280x600.png"]
     assert res["widths"] == [1280]  # a 300 px cut-out of the 1280 view
     lines = [h["text"] for h in t["history"]]
-    assert any(x.startswith("2 pictures are on no task: menu-after-1920x600.png") for x in lines)
+    assert not any("on no task" in x for x in lines)  # a task shows the result: no noise (ORCH-4726)
 
 
 def test_the_persons_own_picture_or_a_resized_copy_never_counts(proj, run, new_ticket):

@@ -39,6 +39,8 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
                                   it. Ignored with the rest of `tickets/` in a git repo (personal by default); proof (`--file`) may point at them
                                   A person's pasted long text (over 1500 characters) or dropped files also land here: `note.md`, text types
                                   and pictures only, at most 25 MB each, named by orch (`orch ticket attach`), never a person's path
+                                  Files a helper made in a working copy under the same relative path are copied here when a step or run
+                                  ends and before the copy goes (`orch.copyfiles`; what was copied: `.orch/run/gathered/<id>.json`)
   secrets/                        GITIGNORED
     publish.json                  {"url": "https://publish.severin.io", "workspace": "ws_…", "token": "orp_…"}
     relay.json                    {"url": "https://relay.severin.io", "workspace": "ws_…"}: no token; the token lives only in the

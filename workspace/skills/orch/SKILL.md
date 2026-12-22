@@ -55,7 +55,7 @@ ask; its list replaces the one above.
                                         # feature, small_feature, draft = drafts/mockups/designs/look, other; small = a few
                                         # files, no new command or setting, no look or words); owner / due only where
                                         # their text says them (their title stays in the history)
-    orch ticket kind <id> <kind>          # change the kind later; a kind a person set only a person changes
+    orch ticket kind <id> <kind>          # change the kind later (your own wrong one too); a kind a person set only a person changes
     orch changes --since <date|tag>       # release notes: done tickets by kind, with their evidence links
     orch check add <id> "<step>"          # one per piece of the person's work, plain words (no ids, paths, commands);
                                         # BEFORE you start; 0 steps is wrong
@@ -103,7 +103,7 @@ person then sees whether files changed since the check.
 Limits of `orch check record`:
 - --output is a plain file in this workspace or this ticket's working copy; not under .orch (so not the ticket's files folder), not in a folder or with a name starting with a dot, not named like a key, secret or token, and not a link.
 
-Visual work (a page, a draft, slides, a poster) moves to Review only when a task carries a picture of the finished result; the person's own picture or a before picture never counts, and pictures left in the files folder on no task are named.
+Visual work (a page, a draft, slides, a poster) moves to Review only when a task carries a picture of the finished result; the person's own picture or a before picture never counts.
 A before picture goes on with `--role support` (a second `orch check done` on the same step); no picture possible: `orch ticket status <id> done --no-picture ci-only|not-visible-yet`.
 The move to Review runs an evidence check by the kind of work: a pull request needs a check that ran (`--command` or `orch check record`), every part of Done when needs a task; what is missing comes back at once as a list (at most two send-backs in all, shared with the reviewers). Its points show on the Review card.
 The evidence challenger (only when the person turned on `workflow.evidence_challenger`): a model that did not build the work checks each part of Done when against the artifacts and writes seen, not seen or contradicted on the ticket (watch mode: nothing is sent back). The person replays it with `orch review challenge <ticket> --dry-run`.
@@ -193,7 +193,7 @@ the ticket it names is proposed only when a person already put that sender's dro
 **Files you make**
 
     orch ticket artifacts-dir <id>        # prints the folder (.orch/tickets/<id>/artifacts/) and creates it
-    orch ticket artifacts <id> [--json]   # what is there: name, size, time, path
+    orch ticket artifacts <id> [--json]   # what is there: name, size, time, path (also proof and files from the phone)
 
 Write reports, exports, drafts, pictures and other output files for a ticket into that folder, unless the person
 explicitly asks for a file in the project. Give each a plain name (`connection-check.md`, not `out2.tmp`): the
