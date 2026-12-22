@@ -15,6 +15,7 @@
 // Each pane chooses Chat or Terminal (its last lines until the terminal comes); the choice is kept per browser.
 const LIVE_CHAT_MAX = 60;       // rows kept, the newest
 const LIVE_CHAT_TEXT = 600;     // characters of one message; a longer question reads in full on the ticket
+const LIVE_CHAT_SAME = 10000;   // ms between a chat line and the queued copy of it, where the two have no linked id
 const LIVE_VIEW_KEY = 'orch.live.view';
 const LIVE_SEND_SLOW = 6000;    // ms a send may take before its line says the connection is slow (ORCH-3977)
 
@@ -113,7 +114,8 @@ const LIVE_TALK_TEXT = 4000;    // characters of one turn of the real conversati
 // rows: {w: 'e' | 'h' | 'y', text, at, who?, links?}; me: the person looking ("human:<name>"), whose lines say You.
 // talk: the real conversation ({available, turns:[{w, text, at}]}): its turns are the helper's words, so a step's
 // one-line summary is left out (its links and results stay).
-function liveChatModel(t, me = '', sent = [], talk = null, services = []) {
+// events: lines the chat's people make (a workspace added or removed), as {at, text} (ticketchat.js tcMemberEvents).
+function liveChatModel(t, me = '', sent = [], talk = null, services = [], events = []) {
   if (!t || typeof t !== 'object') return [];
   const rows = [], mine = by => !!by && by === me;
   const real = liveTalkReal(talk);
@@ -149,7 +151,14 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = []) {
   const done = typeof livePinDone === 'function' ? livePinDone : typeof window === 'object' && window.livePinDone ? window.livePinDone
     : typeof module === 'object' && module.exports && typeof require === 'function' ? require('./livepinned.js').livePinDone : null;
   for (const q of Array.isArray(t.questions) ? t.questions : []) {
-    if (!q || typeof q !== 'object' || q.answer == null) continue;
+    if (!q || typeof q !== 'object') continue;
+    // a question that no longer matters: one plain line, never "You answered: Taken back" (ORCH-4616, ORCH-4701)
+    if (q.taken_back && typeof q.taken_back === 'object') {
+      const at = q.taken_back.at || q.asked_at;
+      if (Number.isFinite(liveChatTime(at))) rows.push({w:'e', text:'No longer needed: ' + liveChatCut(q.text) + (clean0(q.taken_back.reason) ? ' · ' + clean0(q.taken_back.reason) : ''), at});
+      continue;
+    }
+    if (q.answer == null) continue;
     const line = done ? done(q, me) : null;
     if (line) rows.push(line);
   }
@@ -164,18 +173,27 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = []) {
     if (e.chat_message === true && clean0(e.text)) {
       // O-19 (owner, 28 Nov): a helper's long chat line keeps its whole text (and its own short line when it gave
       // one), so the pane shows a short entry with Open message (pages/chat.js chatBody) instead of a silent cut
-      const long = !/^human:/.test(by) && liveChatLong(e.text);
-      rows.push(/^human:/.test(by) ? {w:'y', text:liveChatCut(e.text), at:e.at, who:mine(by) ? '' : liveChatWho(by)}
-        : {w:'h', text:liveChatCut(e.text), at:e.at, ...(long ? {full:String(e.text), ...(clean0(e.summary) ? {summary:clean0(e.summary)} : {})} : {})});
+      // ORCH-4701: the row keeps its line (e): who wrote it, a phone or another workspace, and its pictures are drawn from it
+      // (the phone is known by how the line came in, which orch writes; never by a name: another workspace picks its own)
+      const person = /^human:/.test(by), phone = !person && e.via === 'phone', long = !person && !phone && liveChatLong(e.text);
+      const id = typeof e.id === 'string' ? {id:e.id} : {};
+      rows.push(person || phone ? {w:'y', text:liveChatCut(e.text), at:e.at, who:phone ? 'Your phone' : mine(by) ? '' : liveChatWho(by), e, ...id}
+        : {w:'h', text:liveChatCut(e.text), at:e.at, e, ...id, ...(long ? {full:String(e.text), ...(clean0(e.summary) ? {summary:clean0(e.summary)} : {})} : {})});
       continue;
     }
     const line = liveChatEvent(e);
     if (line) rows.push({w:'e', text:line, at:e.at});
   }
-  // a Chat line a person wrote is also queued for the helper: it shows once, from the history
-  const said = new Set((Array.isArray(t.history) ? t.history : []).filter(e => e && e.chat_message === true && /^human:/.test(String(e.by || ''))).map(e => clean0(e.text)));
+  for (const x of Array.isArray(events) ? events : []) if (x && clean0(x.text) && Number.isFinite(liveChatTime(x.at))) rows.push({w:'e', text:clean0(x.text), at:x.at});
+  // a Chat line a person wrote is also queued for the helper: it shows once, from the history. The two carry one id
+  // (m_X on the ticket, p_X for the helper, chat.input_id). Lines from before that rule, and what this page just sent,
+  // have no linked id: the same words at the same moment are the same message.
+  const lines = (Array.isArray(t.history) ? t.history : []).filter(e => e && e.chat_message === true && /^human:/.test(String(e.by || '')));
+  const ids = new Set(lines.map(e => String(e.id || '')).filter(x => x.startsWith('m_')).map(x => 'p_' + x.slice(2)));
+  const twice = m => (typeof m.id === 'string' && ids.has(m.id))
+    || lines.some(e => clean0(e.text) === clean0(m.text) && (typeof m.id !== 'string' || Math.abs(liveChatTime(e.at) - liveChatTime(m.at)) < LIVE_CHAT_SAME));
   for (const m of Array.isArray(sent) ? sent : []) {
-    if (!m || !clean0(m.text) || !Number.isFinite(liveChatTime(m.at)) || (!m.pending && said.has(clean0(m.text)))) continue;
+    if (!m || !clean0(m.text) || !Number.isFinite(liveChatTime(m.at)) || (!m.pending && twice(m))) continue;
     const part = liveChatSplit(m.text), who = m.by && !mine(m.by) ? liveChatWho(m.by) : '';
     // ORCH-3977: on its way it says Sending (Still sending once it takes long), through it says Sent until orch lists it
     const slow = m.pending && Date.now() - liveChatTime(m.at) > LIVE_SEND_SLOW;
@@ -199,6 +217,19 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = []) {
   // oldest first; at the same moment the step goes before what the helper said about it (the order pushed)
   return rows.map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1]))
     .map(x => x[0]).slice(-LIVE_CHAT_MAX);
+}
+// ORCH-4701: a line between two days ("Yesterday", "21 Dec"), and over the first row when the chat starts before today.
+// day(at): the day's word, or '' when unknown.
+function liveChatDays(rows, day, today = '') {
+  const out = [];
+  let was = today;
+  for (const r of rows) {
+    const word = Number.isFinite(liveChatTime(r.at)) ? day(r.at) : '';
+    if (word && word !== was) out.push({w:'day', text:word, at:r.at});
+    if (word) was = word;
+    out.push(r);
+  }
+  return out;
 }
 // The real conversation counts when orch could read it and it has turns; else the chat is the ticket's summary.
 function liveTalkReal(talk) {

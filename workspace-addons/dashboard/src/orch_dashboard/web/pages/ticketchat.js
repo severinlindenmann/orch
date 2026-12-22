@@ -70,7 +70,7 @@ function tcItems(t) {
   const asks = array(t.questions).filter(q => q && typeof q.text === 'string' && (q.kind == null || ['plain', 'relay:request', 'relay:allow', 'relay:webhook-hold'].includes(q.kind)));
   const asked = asks.map(q => ({kind:'question', at:q.asked_at || t.updated_at, key:'q-' + q.id, q, e:{by:'helper', at:q.asked_at}}));
   const answers = asks.filter(q => q.answer != null && !q.taken_back)
-    .map(q => ({kind:'answer', at:q.answered_at || q.asked_at || t.updated_at, key:'a-' + q.id, q, e:{by:q.answered_by, at:q.answered_at}}));
+    .map(q => ({kind:'answer', at:q.answered_at || q.asked_at || t.updated_at, key:'a-' + q.id, q, e:{by:q.answered_by, at:q.answered_at, via:q.via}}));
   // a question that no longer matters (taken back, the ticket moved on): one plain line, never an open card. A take-back
   // also writes "Taken back: <reason>" as the answer (ORCH-4616: that answer hid this line and kept the card)
   const gone = asks.filter(q => q.taken_back && typeof q.taken_back === 'object')
@@ -85,7 +85,8 @@ function tcWho(e, g = null) {
   const person = /^human:/.test(String(e.by || '')), own = tcShared(g) ? chatWorkspace() : '';
   if (person) return {mine:true, name:'You', typed:clean(e.by_name || ''), ws:own};
   const label = name(e.by);
-  if (/^(relay|phone|ph_)/.test(label)) return {mine:false, name:'Your phone', typed:'', ws:''};
+  // by how the line came in (orch writes via), never by its name: a workspace named "Phone" is not your phone (ORCH-4701)
+  if (e.via === 'phone') return {mine:false, name:'Your phone', typed:'', ws:''};
   const member = g ? chatObjects(g.members).find(m => !m.host && clean(m.name) === label) : null;
   if (member) return {mine:false, name:tcHelperName(member.name), typed:'', ws:clean(member.name), member, helper:true};
   return {mine:false, name:own ? tcHelperName(own) : CHAT_HELPER, typed:'', ws:own, helper:true};

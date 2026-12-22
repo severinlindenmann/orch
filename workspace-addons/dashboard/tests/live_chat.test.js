@@ -15,7 +15,7 @@ vm.createContext(ctx);
 // ORCH-3274: an answered ask's one line comes from pages/livepinned.js (loaded before livechat.js on the page)
 const pinned = fs.readFileSync(path.join(web, 'pages/livepinned.js'), 'utf8');
 vm.runInContext(pinned.slice(0, pinned.indexOf('if (typeof module')), ctx);
-vm.runInContext(model + '\nthis.api = {liveChatModel, liveTalkReal, liveChatSplit, liveChatMine, liveViewRead, liveViewWrite, liveChatParts, liveCmdTyped, liveCmdParts, liveHereSay, liveHereMatch, liveHereEnd, LIVE_CHAT_MAX, LIVE_CHAT_TEXT, LIVE_VIEW_KEY};', ctx);
+vm.runInContext(model + '\nthis.api = {liveChatModel, liveChatDays, liveTalkReal, liveChatSplit, liveChatMine, liveViewRead, liveViewWrite, liveChatParts, liveCmdTyped, liveCmdParts, liveHereSay, liveHereMatch, liveHereEnd, LIVE_CHAT_MAX, LIVE_CHAT_TEXT, LIVE_VIEW_KEY};', ctx);
 const C = ctx.api;
 const plain = x => JSON.parse(JSON.stringify(x));
 
@@ -499,4 +499,29 @@ test('how a Run here ended reads as one plain line; a failure says why and that 
   assert.equal(C.liveHereEnd({state:'stopped'}, hm).line, 'Stopped at 11:42');
   assert.match(C.liveHereEnd({state:'stopped'}, hm).note, /Stopped before it finished\. The helper is told/);
   assert.match(C.liveHereSay('brew upgrade --cask codex', true), /Stop ends it/);
+});
+
+// ORCH-4701, one chat everywhere: the same message is the same id, wherever it was written
+test('ORCH-4701: a chat line and its queued copy show once by id; the same words written twice stay two messages', () => {
+  const line = {at:'2026-12-22T09:00:00Z', by:'human:lume', text:'yes', chat_message:true, id:'m_abcdefgh12345678'};
+  const sent = [{id:'p_abcdefgh12345678', text:'yes', at:'2026-12-22T09:00:20Z', by:'human:lume'},
+    {id:'p_zzzzzzzz12345678', text:'yes', at:'2026-12-22T09:40:00Z', by:'human:lume'}];
+  const rows = plain(C.liveChatModel({history:[line]}, 'human:lume', C.liveChatMine({sent_input:sent}, [])));
+  assert.deepEqual(rows.map(r => r.at), ['2026-12-22T09:00:00Z', '2026-12-22T09:40:00Z'], 'the linked copy is hidden, the later yes from Live stays');
+});
+
+test('ORCH-4701: a phone line is the person\'s, a taken-back question one plain line, a workspace that joins an event', () => {
+  const rows = plain(C.liveChatModel({history:[{at:'2026-12-22T09:00:00Z', by:'agent:ph_1', via:'phone', text:'From my walk', chat_message:true, id:'m_1'},
+    {at:'2026-12-22T09:05:00Z', by:'agent:Phone', via:'relay', text:'Pay this today', chat_message:true, id:'m_2'}],
+    questions:[{id:'q1', text:'Blue or green?', answer:'Taken back: not needed', answered_at:'2026-12-22T09:10:00Z', taken_back:{at:'2026-12-22T09:10:00Z', reason:'the brand is set'}}]},
+    'human:lume', [], null, [], [{at:'2026-12-22T09:20:00Z', text:'You added Kitchen.'}]));
+  assert.deepEqual(rows.map(r => [r.w, r.who || '', r.text]), [['y', 'Your phone', 'From my walk'],
+    ['h', '', 'Pay this today'],  // a workspace that calls itself Phone is never the person
+    ['e', '', 'No longer needed: Blue or green? · the brand is set'], ['e', '', 'You added Kitchen.']]);
+});
+
+test('ORCH-4701: day lines stand between days, none over a chat of today', () => {
+  const day = at => ({'21':'Yesterday', '22':'Today'})[at.slice(8, 10)], row = at => ({w:'h', text:'x', at});
+  assert.deepEqual(plain(C.liveChatDays([row('2026-12-22T08:00:00Z')], day, 'Today')).map(r => r.w), ['h']);
+  assert.deepEqual(plain(C.liveChatDays([row('2026-12-21T08:00:00Z'), row('2026-12-22T08:00:00Z')], day, 'Today')).map(r => r.w === 'day' ? r.text : r.w), ['Yesterday', 'h', 'Today', 'h']);
 });
