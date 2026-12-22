@@ -64,7 +64,7 @@ try {
     return { sideways: document.documentElement.scrollWidth > innerWidth + 1, primaries: all('.btn.primary').map((b) => b.textContent.trim()), small, h1: all('h1').length, uneven };
   });
   // SNAP=<folder>: Your workspaces is the Start screen of the mockup (snap.mjs)
-  const snap = makeSnap(page, { 'workspaces-1280': 'start' });
+  const snap = makeSnap(page, { 'workspaces-1280': 'start', 'hidden-1280': 'start-hidden' });
   const shot = async (name) => {
     await page.waitForTimeout(300);
     await snap(name);
@@ -113,6 +113,52 @@ try {
   await shot('workspaces-1920');
   await page.setViewportSize({ width: 390, height: 844 });
   await shot('workspaces-390');
+
+  // ---- Hide and Show (ORCH-4525) ----
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const fold = page.locator('[data-places-hidden]');
+  const cards = () => page.locator('.x-start-grid > .x-start').evaluateAll((cs) => cs.map((c) => c.getAttribute('aria-label')).join(', '));
+  must(!(await fold.count()), 'nothing hidden: no Hidden');
+  const hide = async (n) => { await card(n).locator('summary').click(); await shot('hide-menu-' + n.split(' ')[0].toLowerCase()); await card(n).getByRole('button', { name: 'Hide' }).click(); };
+  await card('Personal').locator('summary').click();
+  await page.keyboard.press('Escape');
+  must(!(await page.locator('[data-place-menu][open]').count()), 'Escape closes the menu');
+  await card('Personal').locator('summary').click();
+  await question(orch, 10); // something new arrives: the list is drawn again, the menu stays open
+  await page.getByText('11 things need you in 2 workspaces.').waitFor({ timeout: 20000 });
+  must(await card('Personal').getByRole('button', { name: 'Hide' }).isVisible(), 'the menu stays open when something new arrives');
+  await page.getByRole('heading', { name: 'Your workspaces' }).click();
+  must(!(await page.locator('[data-place-menu][open]').count()), 'a click elsewhere closes the menu');
+  await hide('Publish site');
+  await fold.getByText('Hidden (1)').waitFor();
+  await page.getByText('Publish site is hidden. You find it under Hidden.').waitFor();
+  await hide('Fernscout');
+  await fold.getByText('Hidden (2)').waitFor();
+  await page.getByText('Fernscout is hidden. You find it under Hidden.').waitFor();
+  must((await cards()) === 'Demo dashboard, Management, ORCH Development, Personal', 'the hidden ones left the tiles');
+  must(await page.getByText('11 things need you in 2 workspaces.').isVisible(), 'what waits in a hidden workspace still counts');
+  await page.reload();
+  await fold.getByText('Hidden (2)').waitFor({ timeout: 20000 });
+  must((await cards()) === 'Demo dashboard, Management, ORCH Development, Personal', 'still hidden after a reload: the relay keeps it');
+  must(!(await fold.getByText('Fernscout').isVisible()), 'Hidden starts closed');
+  await fold.locator('summary').click();
+  must(await fold.getByText('7 need you').isVisible() && (await fold.getByRole('link', { name: 'Open dashboard of Fernscout' }).getAttribute('href')) === 'https://fernscout.example.org', 'a hidden workspace says what waits and still opens');
+  await page.locator('.toast').waitFor({ state: 'detached' });
+  await shot('hidden-1280');
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await shot('hidden-1920');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot('hidden-390');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route('**/app/places/hidden', (r) => r.fulfill({ status: 500, json: { error: 'x' } }), { times: 1 });
+  await fold.getByRole('button', { name: 'Show Fernscout' }).click();
+  await page.getByText('The change was not saved. Try again.').waitFor();
+  must(await fold.getByText('Hidden (2)').isVisible(), 'a Show the relay did not take goes back');
+  await fold.getByRole('button', { name: 'Show Fernscout' }).click();
+  await fold.getByText('Hidden (1)').waitFor();
+  await fold.getByRole('button', { name: 'Show Publish site' }).click();
+  await fold.waitFor({ state: 'detached' });
+  must(await card('Fernscout').isVisible() && await card('Publish site').isVisible(), 'Show brings them back');
   must(!errors.length, 'no errors on the page: ' + errors.join(' | '));
   log('places: every check passed');
 } catch (e) {
