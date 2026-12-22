@@ -417,12 +417,17 @@ rc=$?
 kill "$cutter" 2>/dev/null; wait "$cutter" 2>/dev/null
 R "rollback: setup exit $rc after $(( $(date +%s) - t0 )) s; firewall line: $(grep -i firewall "$W/rollback-setup.log" | tail -1)"
 R "rollback: timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), public ssh allowed now: $(public_ssh)"
+due=$(tx sed -n 's/^OnCalendar=//p' /etc/systemd/system/orch-fleet-firewall-rollback.timer 2>/dev/null)
 for _ in $(seq 1 120); do  # the timer (900 s) removes its own units when it put the old firewall back
   tx test -f /var/lib/orch-fleet/firewall-rolled-back && break; sleep 10
 done
 sleep 10
 tx sh -c 'ufw status numbered' > "$W/ufw-after-rollback.txt" 2>&1
-R "rollback: old firewall came back at $(tx cat /var/lib/orch-fleet/firewall-rolled-back 2>/dev/null || echo never)"
+back=$(tx cat /var/lib/orch-fleet/firewall-rolled-back 2>/dev/null)
+# setup reloads systemd after the timer started, so this also shows that a reload does not move the deadline
+late=$(( $(date -d "${back:-2100-01-01}" +%s) - $(date -d "${due:-1970-01-01}" +%s) ))
+if [ "$late" -ge -2 ] && [ "$late" -le 30 ]; then ok=ok; else ok=FAIL; fi
+R "$ok rollback: deadline ${due:-none}, old firewall came back at ${back:-never} ($late s after it)"
 R "rollback: after the deadline timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), rules as before: $(cmp -s "$W/ufw-before-rollback.txt" "$W/ufw-after-rollback.txt" && echo yes || echo no), public ssh allowed: $(public_ssh)"
 ox wg-quick up wt0 >/dev/null 2>&1
 collect rollback

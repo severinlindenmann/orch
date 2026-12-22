@@ -1,6 +1,7 @@
 """The firewall step with a fake ufw: rules, the owner block, the SSH safety net, the rollback timer and confirm."""
 
 import subprocess
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -183,7 +184,11 @@ def test_old_handshake_does_not_confirm(fw, state_dir):
     assert "orch fleet server confirm before" in lines[-1]["line"]
     paths = serversetup.Paths(fw.root)
     timer = (fw.root / f"etc/systemd/system/{firewall.UNIT}.timer").read_text()
-    assert "OnActiveSec=600" in timer and "OnBootSec" not in timer and "OnCalendar" not in timer
+    assert "OnActiveSec=600" in timer and "OnBootSec" not in timer
+    # a fixed end too: a daemon-reload starts OnActiveSec again (walk 22 Dec); it is the time the line promises
+    end = next(ln for ln in timer.splitlines() if ln.startswith("OnCalendar="))
+    assert end == time.strftime("OnCalendar=%Y-%m-%d %H:%M:%S UTC", time.gmtime(NOW + 600))
+    assert f"confirm before {end.split()[1][:5]} UTC" in lines[-1]["line"]
     script = (state_dir / "firewall-rollback.sh").read_text()
     assert "cp -p" in script and "ufw --force disable" in script and "-X orch-fleet-owner" in script
     assert script.index("firewall-rolled-back") < script.index("cp -p")

@@ -285,7 +285,7 @@ date -u +%Y-%m-%dT%H:%M:%SZ > {shlex.quote(str(d / "firewall-rolled-back"))}
 while read -r f; do [ -n "$f" ] && rm -f "$f"; done < "$K/absent"
 if [ "$(cat "$K/was-active")" = yes ]; then ufw reload; else ufw --force disable; fi
 for t in iptables ip6tables; do $t -F {CHAIN} 2>/dev/null; $t -X {CHAIN} 2>/dev/null; done
-systemctl disable {UNIT}.timer
+systemctl disable --now {UNIT}.timer
 rm -f {units}
 systemctl daemon-reload
 logger -t orch-fleet "firewall rolled back to the saved one (change not confirmed)"
@@ -293,8 +293,12 @@ logger -t orch-fleet "firewall rolled back to the saved one (change not confirme
 
 
 def arm(sysm, paths, keep: Path, d: Path, after: int, clock=time.time) -> str:
-    """A timer that counts from its start: now, and again at every boot while it stays enabled. At the end the saved
-    firewall comes back. Checked to be running before the firewall is touched."""
+    """A timer for a fixed time of day (OnCalendar), and counted from its start (OnActiveSec), whichever is first; at
+    the end the saved firewall comes back. The count alone is not enough: every `systemctl daemon-reload` (setup's own,
+    a package's) starts it again, so the deadline moved (walk 22 Dec, ORCH-4486). It stays for a boot after the fixed
+    time has passed. No OnBootSec: that fires at once on a server up longer than the delay. Checked to be running
+    before the firewall is touched."""
+    end = time.gmtime(clock() + after)
     script = d / "firewall-rollback.sh"
     script.write_text(rollback_script(keep, d))
     script.chmod(0o700)
@@ -311,6 +315,7 @@ ExecStart=/bin/sh {script}
 Description=orch fleet: firewall rollback deadline
 
 [Timer]
+OnCalendar={time.strftime("%Y-%m-%d %H:%M:%S UTC", end)}
 OnActiveSec={after}
 AccuracySec=1s
 
@@ -323,7 +328,7 @@ WantedBy=timers.target
     sysm.run(["systemctl", "restart", f"{UNIT}.timer"])  # restart: the count starts again from now
     if sysm.run(["systemctl", "is-active", f"{UNIT}.timer"], check=False).stdout.strip() != "active":
         raise Refused("The firewall safety timer did not start, so the firewall was not touched.")
-    return time.strftime("%H:%M UTC", time.gmtime(clock() + after))
+    return time.strftime("%H:%M UTC", end)
 
 
 def armed(paths) -> bool:
