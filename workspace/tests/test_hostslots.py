@@ -314,6 +314,42 @@ def test_a_pytest_run_below_a_holder_never_waits(slots, tmp_path):
         assert "USED 2" in out and "waiting" not in err
 
 
+def test_a_brand_test_run_without_the_orch_package_takes_its_place_too(slots):
+    """brand/tests runs without orch-workspace: its conftest loads the plugin from the repository."""
+    brand = Path(SRC).parents[1] / "brand" / "tests"
+    hostslots.set_limit("workers", 2, slots)
+    p = _holder(slots, tag="ORCH-1 pytest", workers=2)
+    skip = ("PYTEST_", "ORCH_", "RUNNER_ENVIRONMENT", "PYTHONPATH")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(skip)}
+    env |= {hostslots.ENV_DIR: str(slots), hostslots.ENV_SHARED: str(slots.parent / "shared")}
+    # the installed plugin is switched off, as where orch is not installed; conftest.py holds no tests
+    cmd = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:orch_hostslots",
+        "-p",
+        "no:cacheprovider",
+        "conftest.py",
+    ]
+    pipe = subprocess.PIPE
+    run = subprocess.Popen(cmd, cwd=brand, env=env, stdout=pipe, stderr=pipe, text=True)
+    try:
+        line = run.stderr.readline()
+        assert "waiting for 1 worker of the test budget (2 on this computer)" in line
+        assert run.poll() is None
+        p.kill()
+        p.wait()
+        out, err = run.communicate(timeout=60)
+        assert run.returncode == 5, out + err  # no tests in that file; it went on once a place was free
+    finally:
+        for x in (p, run):
+            x.kill()
+            x.wait()
+
+
 # ---------------------------------------------------------------- the pytest plugin
 
 
