@@ -119,7 +119,7 @@ def build(root, page: int = 1) -> dict:
     if suggested:
         rows = [_suggestion(root, r) for r in suggested[:MAX_ROWS]]
         view["blocks"].insert(0, {"type": "list", "title": SUGGESTED, "count": len(suggested), "items": rows})
-    if counts := flow.week(data["lessons"], journal.read(root)):
+    if counts := flow.week(root, data["lessons"], journal.read(root)):
         view["blocks"].append({"type": "footnote", "text": counts})
     notes = []
     n = data["unreadable"]

@@ -1,8 +1,8 @@
 """What an add-on adds to the text a run of a ticket starts with (manifest `ticket_text = true`, ORCH-4728).
 
-`<orch's python> -m <run> ticket-text --json <ticket> [--again]` prints {"text": "<lines>"}. `--again`: the same
-conversation goes on. The core names no add-on; one that fails, is slow or answers something else adds nothing and
-never holds up a start. The text is data for the helper, never the person's words.
+`<orch's python> -m <run> ticket-text --json <ticket> [--again]` prints {"text": "<lines>"}. `--again`: the
+same conversation goes on. The core names no add-on; one that fails, is slow or answers something else adds
+nothing and never holds up a start. The text is data for the helper, never the person's words.
 """
 
 from __future__ import annotations

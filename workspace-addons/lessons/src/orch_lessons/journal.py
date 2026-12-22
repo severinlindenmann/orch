@@ -30,7 +30,9 @@ def write(root: Path, kind: str, at: str, **data) -> None:
         with contextlib.suppress(OSError):  # not there yet, or Windows while a reader has it open: next time
             if p.stat().st_size > ROTATE_BYTES:
                 os.replace(p, p.with_name(FILE + ".1"))
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        flags = (
+            os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        )
         fd = os.open(p, flags, 0o600)
         try:
             os.write(fd, line)  # one write: lines of two helpers never mix

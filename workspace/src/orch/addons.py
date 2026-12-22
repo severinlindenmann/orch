@@ -56,8 +56,8 @@ PAGE_PATH_RE = re.compile(r"/[A-Za-z0-9_./-]{0,200}")
 TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page "
-    "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start ticket_text docs "
-    "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
+    "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
+    "ticket_text api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
     "ticket_panel rule_area".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and

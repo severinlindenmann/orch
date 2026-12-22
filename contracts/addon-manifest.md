@@ -401,7 +401,7 @@ the copy in `.agents/skills/` is always `orch-<name>`), written like the core sk
 
 ### Live text under an add-on block
 
-An active add-on may keep text that changes between starts (Lessons: what earlier helpers learned) in
+An active add-on may keep text that changes between starts (Lessons: the few that fit most tickets) in
 `.orch/addons/<name>/AGENTS-extra.md`. `harness.rebuild()` appends it right under that add-on's block in
 `AGENTS.orch.md` (so the start text and every copy's `.orch-harness/AGENTS.orch.md` carry it), only while the add-on's
 block exists (turned on here). The core names no add-on: it reads the file for every add-on block. Hard cap **3072 bytes**

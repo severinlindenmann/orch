@@ -7,8 +7,9 @@ metadata:
 ---
 # orch lessons
 
-Lessons are short notes that earlier helpers left for later ones. Every helper start reads them (newest first, at most
-3 KB). They stay on this computer and are never sent anywhere. The person sees, edits and deletes them in one list.
+Lessons are short notes that earlier helpers left for later ones. A run starts with the lessons that fit its ticket (at
+most 5); every start also reads the few that fit most tickets (at most 1 KB). The person sees, edits and deletes them in
+one list. They stay on this computer, except lessons about orch itself (`--target orch`).
 
 ## When to use
 - You found out how something works here and a fresh helper would trip over it ("the web tests need npm run test:web").
@@ -21,20 +22,36 @@ Lessons are short notes that earlier helpers left for later ones. Every helper s
 
     orch lessons add "Run the web tests with npm run test:web; plain npm test skips them." --ticket <id>
 
-The same text twice is saved once. A secret is refused and named; take it out and try again.
+Nearly the same text is saved once and counted. A secret is refused and named; take it out and try again.
+
+**Say where it belongs**: a lesson fixes little while it only sits in the list.
+
+    orch lessons add "<text>" --ticket <id> --target orch                  # orch itself is wrong or unclear
+    orch lessons add "<text>" --ticket <id> --target rules                 # a rule of this workspace (AGENTS.md)
+    orch lessons add "<text>" --ticket <id> --target tools/mail/README.md  # one skill, script or project: its .md file
+
+- `orch`: reported to the people who build orch, once, where problem reports are already sent. Leave out names of
+  customers and people.
+- `rules` or a file: does your ticket already work on that file? Then change it now and run `orch lessons fixed <id>`.
+  Else leave it: the person finds it under Suggested changes on the Lessons page. Never ask about it.
+- Fits none of them: no `--target`.
+
+**Asked to write one** (after a send-back or the same refusal twice): only when it would help on another ticket too.
 
 **See, change or remove**
 
+    orch lessons for <ticket>             # the ones that fit a ticket
     orch lessons list
     orch lessons edit <id> "<new text>"
     orch lessons review <id>
     orch lessons rm <id>
+    orch lessons fixed <id>               # its place was changed: it leaves the list
+    orch lessons restore <id>             # back from the archive
 
 `list` flags a lesson as outdated when nobody added, edited or reviewed it for 90 days. Check it against what you see:
 still true, `review` it; changed, `edit` it; wrong, `rm` it.
 
-**Over 3 KB**: helpers see only the newest lessons. Merge related ones with `orch lessons edit` and remove the old
-ones with `orch lessons rm`. Nobody needs to be asked.
+A lesson that fitted none of the last 300 tickets goes to the archive (`.orch/addons/lessons/archive/`) by itself.
 
 ## Rules
 - One line, one fact. No task progress, no secrets, nothing a skill already says.

@@ -14,6 +14,10 @@ ticket_text = true                         # a run starts with the lessons that 
 # The Chat shows a lesson a helper saved as a quiet line (its text)
 chat_notes = [{ args = ["add"], kind = "lesson", take = "text" }]
 
+[acts.use]
+summary = "Add a suggested change to the rules or readme it belongs to"
+who = "people"                              # the core refuses it for a helper, whatever --by says
+
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]
 group = "helper"

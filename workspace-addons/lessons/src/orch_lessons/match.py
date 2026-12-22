@@ -13,14 +13,77 @@ SAME = 0.5  # share of the words two lessons have in common (tried on 1,368 real
 SAME_WORDS = 4  # and at least this many words, so two short lessons merge only when they are equal
 FITS = 1.1  # a lesson below this shares only common words with the ticket
 FITS_WORDS = 2
-SHORT = 50  # a list shorter than this counts as this long: ten lessons on one topic still fit that topic
+SHORT = 200  # a list shorter than this counts as this long: ten lessons on one topic still fit that topic
 COMMON = 200  # a word in more lessons than this finds no candidates (it still counts in the comparison)
 
 _WORD = re.compile(r"[^\W_][\w./-]{2,}")
 _STOP = frozenset(
-    "the and for with not that when this are use its then than only never but was has have from into out "
-    "can will all any each one two after before you your they them there also just must does did see "
-    "der die das und für mit nicht wenn dass ein eine ist sind den dem des auf aus bei von nur auch".split()
+    [
+        "the",
+        "and",
+        "for",
+        "with",
+        "not",
+        "that",
+        "when",
+        "this",
+        "are",
+        "use",
+        "its",
+        "then",
+        "than",
+        "only",
+        "never",
+        "but",
+        "was",
+        "has",
+        "have",
+        "from",
+        "into",
+        "out",
+        "can",
+        "will",
+        "all",
+        "any",
+        "each",
+        "one",
+        "two",
+        "after",
+        "before",
+        "you",
+        "your",
+        "they",
+        "them",
+        "there",
+        "also",
+        "just",
+        "must",
+        "does",
+        "did",
+        "see",
+        "der",
+        "die",
+        "das",
+        "und",
+        "für",
+        "mit",
+        "nicht",
+        "wenn",
+        "dass",
+        "ein",
+        "eine",
+        "ist",
+        "sind",
+        "den",
+        "dem",
+        "des",
+        "auf",
+        "aus",
+        "bei",
+        "von",
+        "nur",
+        "auch",
+    ]
 )
 _NOT = re.compile(r"\b(?:not|no|never|cannot|without|nicht|keine?[mnrs]?|nie|ohne)\b|n['’]t\b", re.IGNORECASE)
 _OPPOSITE = (

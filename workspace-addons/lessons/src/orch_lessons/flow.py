@@ -4,6 +4,7 @@ when it leaves. Contract: contracts/addons/lessons/README.md. No AI call and not
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -92,7 +93,9 @@ def _with_line(text: str, line: str) -> str:
 
 def use(root: Path, lid: str, by: str) -> tuple[dict, str]:
     """A person's Use it: the lesson's line goes into the file it belongs to, and the lesson leaves."""
-    if not by.startswith("human:"):
+    from orch import tickets
+
+    if tickets.agent_tool() or not by.startswith("human:"):  # as the core does for acts of people only
         raise Refused(
             f"Use it is the person's click. When your ticket works on that file, change it and run: "
             f"orch lessons fixed {lid}"
@@ -111,7 +114,9 @@ def use(root: Path, lid: str, by: str) -> tuple[dict, str]:
         try:
             old = path.read_bytes().decode("utf-8") if path.exists() else ""
         except (OSError, UnicodeDecodeError):
-            raise Refused(f"{path.name} could not be read. Add the line by hand, then delete it here.") from None
+            raise Refused(
+                f"{path.name} could not be read. Add the line by hand, then delete it here."
+            ) from None
         new = _with_line(old, row["text"])
         if new != old:
             _write_like(path, new)
@@ -146,12 +151,33 @@ def _may_report(root: Path) -> bool:
     return cli_report._relay_ready(root) or report_tickets.enabled(root)
 
 
-def send_waiting(root: Path) -> int:
+def send_refusals(root: Path) -> None:
+    """Commands orch refused again and again on this computer: one report with orch's own words, no names."""
+    with contextlib.suppress(Exception):
+        if not _may_report(root):
+            return
+        from orch import cli_report, refusals
+
+        rows = refusals.due()
+        if not rows:
+            return
+        said = "; ".join(f"{r['times']} times on {r['tickets']} tickets: {r['text'][:150]}" for r in rows)
+        try:
+            res = cli_report.report(root, "problem", f"Refused again and again: {said}", content=False)
+            if res.get("share_error"):
+                raise Refused(res["share_error"])
+        except Exception:
+            refusals.untold(rows)
+            raise
+        journal.write(root, "refusal", store.now(), n=len(rows), ref=res["ref"])
+
+
+def send_waiting(root: Path, lessons: list[dict]) -> int:
     """Lessons about orch that nobody was told of yet, each once. A failed one is tried with the next lesson."""
     sent = 0
     with contextlib.suppress(Exception):  # a report never stops a lesson from being saved
         gone = {e.get("id") for e in journal.read(root) if e["k"] == "sent"}
-        todo = [r for r in store._read(root)[0] if r.get("target") == "orch" and r["id"] not in gone]
+        todo = [r for r in lessons if r.get("target") == "orch" and r["id"] not in gone]
         if not todo or not _may_report(root):
             return 0
         from orch import cli_report
@@ -190,7 +216,7 @@ def fitting(root: Path, tid: str) -> tuple[list[dict], list[str]]:
 
 
 def _ask_for_lesson(root: Path, tid: str, log: list[dict]) -> list[str]:
-    """One line for each time the person sent the ticket back with words, once."""
+    """One line for each send-back with the person's words and each repeated refusal, once."""
     asked = {(e.get("ticket"), e.get("q")) for e in log if e["k"] == "asked"}
     since = (datetime.now(UTC) - timedelta(days=ASK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = []
@@ -206,6 +232,14 @@ def _ask_for_lesson(root: Path, tid: str, log: list[dict]) -> list[str]:
             continue
         journal.write(root, "asked", store.now(), ticket=tid, q=q.get("id"))
         out.append(f'The person sent this back: "{text[:160]}".')
+    with contextlib.suppress(Exception):  # an older orch does not count them
+        from orch import refusals
+
+        for text in refusals.twice(root, tid):
+            q = "refused:" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+            if (tid, q) not in asked:
+                journal.write(root, "asked", store.now(), ticket=tid, q=q)
+                out.append(f'orch refused the same thing more than once here: "{text[:160]}".')
     return out
 
 
@@ -224,7 +258,7 @@ def ticket_text(root: Path, tid: str, again: bool = False) -> str:
     if why:
         lines += why[-2:]
         lines.append(
-            "Do what is asked first. Then, only if it would help on another ticket too, write one lesson: "
+            "Do your work first. Then, only if it would help on another ticket too, write one lesson: "
             f'orch lessons add "<one line>" --ticket {tid} (its --target says where it belongs). Else write none.'
         )
     out, used = [], 0
@@ -242,20 +276,19 @@ def ticket_text(root: Path, tid: str, again: bool = False) -> str:
 def _look_after(root: Path) -> None:
     """Before a ticket gets its lessons: starter lessons for an empty new list, equal ones merged once, and the
     ones that fitted nothing for a long time put away. A lesson that is being saved right now goes first."""
-    with contextlib.suppress(Refused, OSError):
-        with store._locked(root, wait=2.0):
+    with contextlib.suppress(Refused, OSError), store._locked(root, wait=2.0):
+        rows, _ = store._read(root)
+        log = journal.read(root)
+        changed = False
+        if not rows and not log:
+            changed = _starters(root)
+        elif rows and not any(e["k"] == "merged" for e in log):
+            changed = _merge(root, rows) > 0
             rows, _ = store._read(root)
-            log = journal.read(root)
-            changed = False
-            if not rows and not log:
-                changed = _starters(root)
-            elif rows and not any(e["k"] == "merged" for e in log):
-                changed = _merge(root, rows) > 0
-                rows, _ = store._read(root)
-                journal.write(root, "merged", store.now())
-            changed = _put_away(root, rows, log) > 0 or changed
-            if changed:
-                store.sync_agents_text(root)
+            journal.write(root, "merged", store.now())
+        changed = _put_away(root, rows, log) > 0 or changed
+        if changed:
+            store.sync_agents_text(root)
 
 
 def _starters(root: Path) -> bool:
@@ -311,12 +344,22 @@ def _put_away(root: Path, rows: list[dict], log: list[dict]) -> int:
 # --- counts --------------------------------------------------------------
 
 
-def week(rows: list[dict], log: list[dict]) -> str:
+def _refused(root: Path) -> int:
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        return refusals.here(root, 7)
+    return 0
+
+
+def week(root: Path, rows: list[dict], log: list[dict]) -> str:
     """The one line of counts on the Lessons page; "" in a week with nothing."""
     since = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     kinds = Counter(e["k"] for e in log if e["at"] >= since)
     new = sum(r["at"] >= since and r["by"] != "agent:orch" for r in rows)  # a starter lesson is not new
     parts = [f"{new} new"] if new else []
     parts += [f"{kinds['again']} learned again"] if kinds["again"] else []
-    parts += [f"{kinds['sent']} sent to orch"] if kinds["sent"] else []
+    sent = kinds["sent"] + sum(e.get("n") or 0 for e in log if e["k"] == "refusal" and e["at"] >= since)
+    parts += [f"{refused} refused commands"] if (refused := _refused(root)) else []
+    parts += [f"{sent} sent to orch"] if sent else []
     return f"Last 7 days: {', '.join(parts)}." if parts else ""

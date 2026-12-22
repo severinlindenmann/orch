@@ -100,9 +100,12 @@ def run(args) -> int:
     if cmd == "add":
         _secrets(root, store.clean_text(args.text))
         target = flow.clean_target(root, args.target)
-        row, added, _ = store.add_loaded(root, args.text, _actor(args.by), _ticket(root, args.ticket), target)
-        nxt = SAVED if added else f"Already saved as {row['id']}: \"{row['text']}\". Counted once more."
-        if row.get("target") == "orch" and flow.send_waiting(root):
+        row, added, data = store.add_loaded(
+            root, args.text, _actor(args.by), _ticket(root, args.ticket), target
+        )
+        nxt = SAVED if added else f'Already saved as {row["id"]}: "{row["text"]}". Counted once more.'
+        flow.send_refusals(root)
+        if flow.send_waiting(root, data["lessons"]) and row.get("target") == "orch":
             nxt += " Reported to the people who build orch."
         elif flow.is_suggestion(row):
             nxt += (
