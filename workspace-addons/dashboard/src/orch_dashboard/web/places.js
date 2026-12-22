@@ -234,7 +234,11 @@
   // relay's `current`, this computer's `here` and the saved row of `hereUrl`/`hereWsid`. Two rows that share nothing
   // both stay. opts: {computer, pageLocal (this page is open at 127.0.0.1/localhost), hereUrl, hereWsid, hereNeeds}.
   // Each row: {name, icon, color, here, needs, sources: {relay, computer, saved}, webUrl (https), localUrl, plainUrl
-  // (http, not local), saved (the saved place), href (where a click goes, or null), reason (why not), line}.
+  // (http, not local), saved (the saved place), href (where a click goes, or null), reason (why not), line,
+  // hidden (ORCH-4525: under "Hidden (N)"; never the current one), hide (what a Hide or Show changes: {relay: id} on
+  // the relay, {local: key} in this browser for a workspace only this computer knows, or null: an older relay, or
+  // only a saved place), shownAgain (the current one is hidden everywhere else: it offers Show)}.
+  // opts.hiddenHere: the keys hidden in this browser. Once the relay lists a workspace, the relay decides.
   function merge(relay, local, saved, opts) {
     const o = opts || {}, computer = SHORT(o.computer) || 'this computer';
     const rows = [];
@@ -302,6 +306,9 @@
         else if (w && !w.url) reason = 'Not running';
         else if (r) reason = 'Address not set';
       }
+      const localKey = !r && w ? 'l:' + (SHORT(w.folder) || SHORT(w.name)).toLowerCase() : null;
+      const hide = r ? (typeof r.hidden === 'boolean' && r.id ? {relay: r.id} : null) : localKey ? {local: localKey} : null;
+      const marked = r ? r.hidden === true : !!(localKey && Array.isArray(o.hiddenHere) && o.hiddenHere.includes(localKey));
       const lineParts = [];
       if (here) lineParts.push('Current');
       else if (reason) lineParts.push(reason);
@@ -309,7 +316,7 @@
       return {
         key: row.keys.has('here') ? 'here' : [...row.keys][0] || name,
         name, icon: (r && r.icon) || (w && w.icon) || (p && p.icon) || null, color: (r && r.color) || (w && w.color) || (p && p.color) || null,
-        here, needs, offline, webUrl, localUrl, plainUrl, href, reason, lineParts, sources: row.sources,
+        here, needs, offline, hide, hidden: marked && !here, shownAgain: marked && here, webUrl, localUrl, plainUrl, href, reason, lineParts, sources: row.sources,
         insecure: !!(!webUrl && plainUrl && !isLocal(plainUrl)),
         saved: p || null, relayRow: r || null, local: w || null, folder: w && typeof w.folder === 'string' ? w.folder : null,
       };
@@ -323,6 +330,20 @@
   }
   function save(store, list, now) {
     try { (store || localStorage).setItem(KEY, JSON.stringify(tidy(list, now))); return true; } catch (_) { return false; }
+  }
+
+  // The workspaces only this computer knows that the person hid (ORCH-4525): kept in this browser, the relay has no
+  // entry for them.
+  const HIDDEN_KEY = 'orch.places.hidden';
+  function hiddenHere(store) {
+    try {
+      const v = JSON.parse((store || localStorage).getItem(HIDDEN_KEY) || '[]');
+      return Array.isArray(v) ? v.filter(k => typeof k === 'string' && k.length <= 300).slice(0, 200) : [];
+    } catch (_) { return []; }
+  }
+  function hideHere(store, key, hidden) {
+    const list = hiddenHere(store).filter(k => k !== key);
+    try { (store || localStorage).setItem(HIDDEN_KEY, JSON.stringify((hidden ? [key] : []).concat(list).slice(0, 200))); return true; } catch (_) { return false; }
   }
 
   // ---- arrival: the list is taken out of the address bar at once (before the router reads it) and kept for this
@@ -346,7 +367,7 @@
   const incoming = (store, now) => { try { return unpack((store || sessionStorage).getItem(INCOMING) || '', now); } catch (_) { return []; } };
   const clearIncoming = store => { try { (store || sessionStorage).removeItem(INCOMING); } catch (_) { /* nothing kept */ } };
 
-  const api = {KEY, INCOMING, MAX, NAME_MAX, KINDS, COLORS, address, isLocal, isSecure, check, tidy, live, add, rename, remove,
+  const api = {hiddenHere, hideHere, KEY, INCOMING, MAX, NAME_MAX, KINDS, COLORS, address, isLocal, isSecure, check, tidy, live, add, rename, remove,
     restore, describe, norm, merge, pack, unpack, arrive, keep, takeFromHash, openUrl, shareUrl, load, save, newId, stash, incoming, clearIncoming};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined' && window.location) {
