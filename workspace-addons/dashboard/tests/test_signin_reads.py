@@ -279,6 +279,8 @@ def _ticket_page(root):
     (d / "p.htm").write_text("<p>private</p>")
     (d / "style.css").write_text("body{color:red}")
     (d / "a b.css").write_text("i{color:red}")
+    (d / "app.js").write_text("1")
+    (d / "pic.png").write_bytes(b"\x89PNG")
 
 
 def test_signing_out_one_browser_ends_the_ticket_page_keys_it_was_given(live):
@@ -301,6 +303,25 @@ def test_signing_out_one_browser_ends_the_ticket_page_keys_it_was_given(live):
     # signing out everywhere ends the rest
     assert call(port, "POST", "/session/end", second, {"all": True})[0] == 200
     assert call(port, "GET", stays, bare)[0] == 401
+
+
+def test_a_ticket_page_still_loads_its_stylesheet_script_and_picture_by_the_key(live):
+    """The page opens for the signed-in browser; its own files come from the sandboxed frame without a cookie."""
+    root, port = live
+    _ticket_page(root)
+    me = _browser(root, port)
+    page = _page_address(port, me)
+    assert call(port, "GET", page, me)[0] == 200
+    frame = {"Host": f"127.0.0.1:{port}", "Sec-Fetch-Site": "cross-site"}
+    for dest, name, want in (
+        ("style", "style.css", b"body{color:red}"),
+        ("script", "app.js", b"1"),
+        ("image", "pic.png", b"\x89PNG"),
+    ):
+        st, _, body = call(
+            port, "GET", page.rsplit("/", 1)[0] + "/" + name, {**frame, "Sec-Fetch-Dest": dest}
+        )
+        assert (st, body) == (200, want), name
 
 
 @pytest.mark.parametrize("name", ["p%2Ehtml", "p.%68tml", "P%2EHTM", "p%2ehtm", "p.htm%6C"])
