@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import jsonschema
 import pytest
@@ -27,9 +28,18 @@ from orch_factory.store import Store
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
-def request(srv, path, method="GET", headers=None, host=None):
+def reader():
+    """What the dashboard sends for a signed-in person who only reads (the workspace is ORCH_ROOT of the ws fixture)."""
+    from orch import pagesession
+
+    root = Path(os.environ["ORCH_ROOT"])
+    pagesession.vouch_key(root, create=True)
+    return {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(root)}
+
+
+def request(srv, path, method="GET", headers=None, host=None, signed_in=True):
     port = srv.server_address[1]
-    h = {"Host": host or f"127.0.0.1:{port}", **(headers or {})}
+    h = {"Host": host or f"127.0.0.1:{port}", **(reader() if signed_in else {}), **(headers or {})}
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     c.request(method, path, headers=h)
     r = c.getresponse()
@@ -518,6 +528,21 @@ def test_bad_host_is_403(srv):
     assert request(srv, "/api/home", host=f"localhost:{srv.server_address[1]}")[0] == 200
 
 
+def test_reads_need_the_dashboards_word_on_this_computer_too(srv):
+    """ORCH-4975: a program on this computer sets Host and Sec-Fetch-Site freely; only the vouch opens /api/."""
+    order = "/api/order/t_abc123"
+    paths = ("home", "autopilot", "reach")
+    for path in (*("/api/" + p for p in paths), order, order + "/draft/1", order + "/file/a.png",
+                 order + "/stop/1/scan", order + "/result/t_abc124/a.png"):  # fmt: skip
+        code, body, _ = request(srv, path, signed_in=False)
+        assert code == 403 and body.startswith(b"Sign in to "), path
+        guess = {"X-Orch-Reader": "guess", "X-Orch-Person": "guess"}
+        assert request(srv, path, headers=guess, signed_in=False)[0] == 403, path
+        assert request(srv, path)[0] != 403, path
+    for path in ("/", "/web/factory.js", "/kit/tokens.css"):
+        assert request(srv, path, signed_in=False)[0] == 200, path
+
+
 def test_cross_site_api_read_is_403(srv):
     assert request(srv, "/api/home", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
     assert request(srv, "/api/home", headers={"Sec-Fetch-Site": "same-origin"})[0] == 200
@@ -718,7 +743,7 @@ def test_status_and_start_return_the_page_url(ws, run, monkeypatch):
 def http_get(url, path):
     host = url.removeprefix("http://")
     c = http.client.HTTPConnection(host, timeout=10)
-    c.request("GET", path, headers={"Host": host})
+    c.request("GET", path, headers={"Host": host, **reader()})
     r = c.getresponse()
     return r.status, json.loads(r.read()), r
 

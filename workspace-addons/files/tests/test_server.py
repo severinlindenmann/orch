@@ -21,11 +21,26 @@ def srv(built):
     s.server_close()
 
 
-def get(s, path, headers=None):
+def vouch(s, act=True):
+    """What the dashboard sends for a signed-in person who may act (or, act=False, who only reads)."""
+    from orch import pagesession
+
+    root = s.indexer.root
+    key = pagesession.vouch_key(root, create=True)
+    if act:
+        return {pagesession.VOUCH_HEADER: key}
+    return {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(root)}
+
+
+def get(s, path, headers=None, signed_in=True):
     port = s.server_address[1]
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}{path}",
-        headers={"Host": f"127.0.0.1:{port}", **(headers or {})},
+        headers={
+            "Host": f"127.0.0.1:{port}",
+            **(vouch(s, act=False) if signed_in else {}),
+            **(headers or {}),
+        },
     )
     try:
         with urllib.request.urlopen(req, timeout=WAIT) as r:
@@ -34,13 +49,14 @@ def get(s, path, headers=None):
         return e.code, dict(e.headers), e.read()
 
 
-def post(s, body, headers=None):
+def post(s, body, headers=None, who=None):
     port = s.server_address[1]
     data = json.dumps(body).encode()
     h = {
         "Content-Type": "application/json",
         "Origin": f"http://127.0.0.1:{port}",
         "Sec-Fetch-Site": "same-origin",
+        **(vouch(s) if who is None else who),
         **(headers or {}),
     }
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/act", data=data, headers=h, method="POST")
@@ -141,6 +157,30 @@ def test_files_are_served_sandboxed_and_private_ones_never(srv):
     assert get(srv, "/api/file?p=prod.env")[0] == 404
     assert get(srv, "/api/file?p=node_modules%2Fpkg%2Findex.js")[0] == 404  # not in the index
     assert get(srv, "/api/file?p=..%2F..%2Fetc%2Fpasswd")[0] == 404
+
+
+def test_reads_need_the_dashboards_word_on_this_computer_too(srv):
+    """ORCH-4975: a program on this computer sets Host and Sec-Fetch-Site freely; only the vouch opens /api/."""
+    paths = ("status", "tree", "folder?p=Finance", "tickets", "ticket-files?ids=t_abc123", "search?q=a", "recent")
+    paths += ("new", "starred", "preview?p=notes.md", "file?p=notes.md")
+    for p in paths:
+        code, _h, body = get(srv, "/api/" + p, signed_in=False)
+        assert code == 403 and body.startswith(b"Sign in to "), p
+        assert get(srv, "/api/" + p, {"X-Orch-Reader": "guess", "X-Orch-Person": "guess"})[0] == 403, p
+        assert get(srv, "/api/" + p)[0] == 200, p
+        assert get(srv, "/api/" + p, vouch(srv), signed_in=False)[0] == 200, p
+    for p in ("/", "/web/files.js", "/kit/tokens.css"):
+        assert get(srv, p, signed_in=False)[0] == 200, p
+
+
+def test_a_click_needs_the_word_of_someone_who_may_act(srv, built):
+    body = {"op": "show_ignored", "args": {"on": True}}
+    reader = vouch(srv, act=False)
+    assert post(srv, body, who={})[0] == 403
+    assert post(srv, body, who=reader)[0] == 403
+    assert post(srv, body, who={"X-Orch-Person": reader["X-Orch-Reader"]})[0] == 403  # a reader's word never acts
+    assert state.load(built)["show_ignored"] is False
+    assert post(srv, body)[0] == 200
 
 
 def test_fence_refuses_other_sites(srv):
