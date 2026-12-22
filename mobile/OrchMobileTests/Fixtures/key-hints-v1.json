@@ -102,6 +102,17 @@
       "suggest": "orch-token"
     },
     {
+      "name": "relay connect code",
+      "text": "the connect code {V}",
+      "value": {
+        "prefix": "orcc_",
+        "fill": "Hk7w",
+        "n": 6
+      },
+      "want": "one",
+      "suggest": "orch-token"
+    },
+    {
       "name": "bearer header",
       "text": "Authorization: Bearer {V}",
       "value": {

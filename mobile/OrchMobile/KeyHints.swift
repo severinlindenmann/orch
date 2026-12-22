@@ -21,7 +21,7 @@ enum KeyHints {
         Rule(regex: try! NSRegularExpression(pattern: pattern, options: caseless ? [.caseInsensitive] : []), name: name, group: group)
     }
     private static let rules: [Rule] = [
-        rule(#"(?<![A-Za-z0-9])(?:orn|orp|ora|ors|whk|opk|apv|odt)_[A-Za-z0-9_-]{16,}"#, "orch-token"),
+        rule(#"(?<![A-Za-z0-9])(?:orn|orcc|orp|ora|ors|whk|opk|apv|odt)_[A-Za-z0-9_-]{16,}"#, "orch-token"),
         rule(#"(?<![A-Za-z0-9])(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"#, "api-key"),
         rule(#"(?<![A-Za-z0-9])whsec_[A-Za-z0-9]{24,}"#, "webhook-secret"),
         rule(#"(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"#, "github-token"),

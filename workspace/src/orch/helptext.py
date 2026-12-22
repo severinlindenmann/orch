@@ -256,7 +256,6 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     ),
     "relay connect": (
         "orch relay connect https://relay.example.com --workspace web",
-        "orch relay connect --paste",
         "orch relay connect https://relay.example.com --code",
     ),
     "relay whoami": ("orch relay whoami",),

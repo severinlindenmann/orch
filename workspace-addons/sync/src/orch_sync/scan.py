@@ -16,6 +16,7 @@ from dataclasses import dataclass
 PATTERNS = {
     "orp-token": rb"(?<![A-Za-z0-9_])orp_[A-Za-z0-9_-]{20,}",
     "orn-token": rb"(?<![A-Za-z0-9_])orn_[A-Za-z0-9_-]{20,}",
+    "orcc-code": rb"(?<![A-Za-z0-9_])orcc_[A-Za-z0-9_-]{20,}",  # the relay's one-time connect code (ORCH-4461)
     "private-key": rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
     "github-token": rb"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})",
     "api-key": rb"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",

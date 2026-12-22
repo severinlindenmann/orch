@@ -120,6 +120,20 @@ async fn moving_a_connected_workspace_is_said_and_ends_the_old_machine() {
 }
 
 #[tokio::test]
+async fn a_code_never_takes_over_a_workspace_that_connected_meanwhile() {
+    let t = start().await;
+    let a = t.add_ws("Raced").await;
+    let (_, v) = make(&t, &a.id, json!({})).await;
+    // the access key the admin handed out is used first
+    assert_eq!(t.call(&a, "GET", "/v1/whoami", None).await.0, 200);
+    assert_eq!(
+        redeem(&t, v["code"].as_str().unwrap(), &key('A')).await.0,
+        410
+    );
+    assert_eq!(t.call(&a, "GET", "/v1/whoami", None).await.0, 200);
+}
+
+#[tokio::test]
 async fn a_code_ends() {
     let t = start().await;
     let a = t.add_ws("A").await;

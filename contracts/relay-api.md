@@ -199,6 +199,7 @@ A workspace on another machine joins the relay with a code; no key file is copie
   ends the older one, and so do Replace access key and deleting the workspace. Making a code changes nothing else.
 - A workspace that has called the relay or registered a key counts as connected: its code needs `move: true`, because
   using it disconnects the computer it is on now. An unlinked workspace needs no `move`.
+  This is checked again when the code is used: connected in the meantime and no `move` → `410`.
 - The new machine makes its own access key and sends it with the code (`POST /v1/connect`, https only, never after a
   redirect). In one transaction the relay stores the key's hash, stops the old access key and drops the stored signing
   key and a waiting key change (the same as `POST …/token`). The machine then registers its own signing key, which
