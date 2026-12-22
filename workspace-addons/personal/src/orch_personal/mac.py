@@ -1029,9 +1029,8 @@ def explain(rec: dict) -> str:
         )
         return f"{label}: refused. {who}{why}"
     if s == "failed" and rec.get("reason") == "upload_failed":
-        return (
-            f"{label}: it ran on the Mac, but its file did not reach the relay."
-            + (DONT_RESEND if changes else " Ask again.")
+        return f"{label}: it ran on the Mac, but its file did not reach the relay." + (
+            DONT_RESEND if changes else " Ask again."
         )
     if s == "failed":
         return (

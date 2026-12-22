@@ -1935,7 +1935,7 @@ fn store_answer(
 ) -> Res<(StatusCode, Json<Value>, Vec<String>)> {
     let c = app.db.lock().unwrap();
     let mac = computer_auth(app, &c, h, method, uri, body)?;
-    let v = parse_body(&body)?;
+    let v = parse_body(body)?;
     let env = v["envelope"].clone();
     let signed = macsig::verify(&env, "msg", &mac.sign_key).map_err(sig_refused)?;
     let m =

@@ -813,7 +813,9 @@ def test_why_a_session_did_not_start_or_a_file_did_not_come_is_said(ws):
     rec = {"action": "mac.session", "state": "refused", "decided": "rule", "reason": "front_never_listed"}
     assert "in front" in mac.explain(rec) and "already running" not in mac.explain(rec)
     rec = {"action": "mac.screenshot", "state": "failed", "reason": "upload_failed"}
-    assert mac.explain(rec) == "Screenshot: it ran on the Mac, but its file did not reach the relay. Ask again."
+    assert (
+        mac.explain(rec) == "Screenshot: it ran on the Mac, but its file did not reach the relay. Ask again."
+    )
 
 
 def test_adding_this_mac_names_its_own_next_step(ws, rig, capsys):
