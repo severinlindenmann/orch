@@ -47,7 +47,7 @@
   $('[data-step="app"]').addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.currentTarget, b = f.querySelector('button');
-    const code = f.elements.code.value.replace(/\s/g, '');
+    const code = f.elements.code.value.replace(/[\s-]/g, '');
     if (!/^\d{6}$/.test(code)) { say(f, 'Type the 6 digits your app shows.'); return }
     b.disabled = true;
     try {

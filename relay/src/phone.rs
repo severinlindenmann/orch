@@ -100,7 +100,7 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
         )
         .optional()?;
     let Some((pid, exp, used)) = row else {
-        return Err(unauthorized());
+        return Err(unknown_pair_code());
     };
     if used || exp < now() {
         return Err(gone("This pairing code was already used or has expired."));

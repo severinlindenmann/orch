@@ -38,6 +38,22 @@ async fn phone_pair_once_workspaces_and_signout() {
     let pv: serde_json::Value = r.json().await.unwrap();
     assert_eq!(pv["workspaces"], json!([{"id": a.id, "name": "A"}]));
     assert_eq!(pair().await.unwrap().status(), 410, "one use only");
+    // a code the relay does not know: the sentence is about the code, not about a token (ORCH-4938)
+    let r = t
+        .http
+        .post(format!("{}/v1/phone/pair", t.base))
+        .json(&json!({"code": "pc_unknownunknownunknown0", "name": "My iPhone"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let v: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(v["error"], "unauthorized");
+    let line = v["message"].as_str().unwrap();
+    assert!(
+        line.contains("pairing code") && !line.contains("token"),
+        "{line}"
+    );
     let p = (
         pv["phone_id"].as_str().unwrap().to_string(),
         pv["token"].as_str().unwrap().to_string(),
