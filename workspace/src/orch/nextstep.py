@@ -27,6 +27,9 @@ EXEMPT = {
 HINT_TO_STDERR = {"ticket export"}
 
 
+NOT_SET_UP = "No orch workspace here (no .orch/ folder). Go to your workspace folder, or run: orch init"
+
+
 def remember(args, data) -> None:
     """Each command's result, kept for its hint (the printed shapes are not touched)."""
     args._next_data = data
@@ -178,6 +181,9 @@ def _status(data, args) -> str:
 
 
 def _list(data, args) -> str:
+    root = getattr(args, "orch_root", None)
+    if root is not None and not (root / ".orch").is_dir():
+        return "set this folder up: orch init"
     words = (getattr(args, "search", None) or "").strip().replace('"', "'")
     if words or getattr(args, "waiting", False) or getattr(args, "blocked", False):
         return _list_picked(data, args, words)
