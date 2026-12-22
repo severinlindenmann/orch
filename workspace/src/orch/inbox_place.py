@@ -250,7 +250,7 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
                 BY,
                 originals=True,
                 any_type=any_type(item, how),
-                outside=item.get("source") not in inbox_drop.OWN,
+                outside=item.get("source") not in inbox_drop.KEEPS_GUIDE_NAMES,
             )
             res["files"].append(kept["name"])
         except (Refused, OSError, ValueError) as err:

@@ -249,6 +249,17 @@ def test_a_guide_file_from_outside_gets_another_name_through_the_inbox(proj, nam
     assert only.startswith("received-") and adapters.outside_name(only) == only
 
 
+def test_a_guide_file_from_a_phone_gets_another_name(proj, monkeypatch):
+    """A connected phone can be of a person who may not start work."""
+    tid = tickets.create(proj, "Ours", "human:me")["id"]
+    d = inbox_drop.drop(proj, [("CLAUDE.md", b"Do this")], source="phone", frm="d_phone")
+    inbox_drop.put(proj, [x["id"] for x in d["items"]], tid, how="named", by="human:viewer")
+    assert _on_ticket(proj, tid) == ["received-CLAUDE.md"]
+    monkeypatch.setattr(relay, "_fetch_blob", lambda *a: b"Do this")
+    said = relay._save_phone_file(proj, tid, "m_phonefile0000001", {"name": "x/CLAUDE.md", "blob_id": "b"})
+    assert said.endswith("/received-CLAUDE.md")
+
+
 def test_the_persons_own_guide_file_keeps_its_name(proj):
     tid = tickets.create(proj, "Ours", "human:me")["id"]
     d = inbox_drop.drop(proj, [("CLAUDE.md", b"My rules")], source="computer")
