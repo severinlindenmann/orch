@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -171,14 +172,34 @@ def test_check_runner_uses_orch_edge_only_while_every_runner_there_is_idle(tmp_p
     """Three jobs at once starved its disk and groups waited behind each other (22 Dec, ORCH-4821)."""
     labels = [{"name": x} for x in ("self-hosted", "Linux", "ARM64", "orch-edge")]
     runners = [{"status": "online", "busy": b, "labels": labels} for b in busy]
-    runners += [{"status": "offline", "busy": True, "labels": labels},  # an offline one does not count
-                {"status": "online", "busy": True, "labels": [{"name": "orch-mac"}]}]  # nor another machine
+    runners += [{"status": "offline", "busy": True, "labels": [{"name": "orch-mac"}]}]  # another machine does not count
     out = tmp_path / "output"
     out.touch()
     lookup = textwrap.dedent((WF / "check-runner.yml").read_text().split("        run: |\n")[1])
     env = {**os.environ, "GITHUB_OUTPUT": str(out), "RUNNERS": json.dumps({"runners": runners})}
     subprocess.run(["bash", "-c", 'gh() { echo "$RUNNERS"; }\n' + lookup], env=env, check=True)
     assert ("orch-edge" in out.read_text()) is edge
+    # one runner offline: the rest would be too few for a group's jobs (ORCH-4835)
+    out.write_text("")
+    env["RUNNERS"] = json.dumps({"runners": [*runners, {"status": "offline", "busy": False, "labels": labels}]})
+    subprocess.run(["bash", "-c", 'gh() { echo "$RUNNERS"; }\n' + lookup], env=env, check=True)
+    assert "orch-edge" not in out.read_text()
+
+
+def test_the_workspace_shards_never_run_on_orch_edge(tmp_path):
+    """Three long shards of one queue group filled all three runners and the next group stood in line (ORCH-4835)."""
+    ws = (WF / "workspace.yml").read_text()
+    plan = textwrap.dedent(ws.split("python3 - <<'PY2'\n")[1].split("          PY2\n")[0])
+    out = tmp_path / "output"
+    # even with the pick's answer in the environment, the plan sends every Linux part to GitHub's machines
+    env = {**os.environ, "GITHUB_OUTPUT": str(out), "LINUX": "true", "FULL": "false", "WINDOWS": "false",
+           "MAC_RUNS_ON": '"macos-latest"', "CHECKS": json.dumps(EDGE)}
+    subprocess.run([sys.executable, "-c", plan], env=env, check=True, capture_output=True)
+    rows = json.loads(out.read_text().removeprefix("matrix="))["include"]
+    assert [(r["runs_on"], r["limit"]) for r in rows] == [("ubuntu-latest", 15)] * 3
+    # and ci.yml does not hand the pick to them (the add-on suites and the contract check still get it)
+    assert "outputs.checks" not in _job(CI, "workspace") and "outputs.edge" not in _job(CI, "workspace")
+    assert "outputs.checks" in _job(CI, "addons") and "outputs.checks" in _job(CI, "contracts")
 
 
 def test_brand_never_runs_on_the_edge_runner():
