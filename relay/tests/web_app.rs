@@ -2198,3 +2198,82 @@ async fn hide_on_the_phone_is_for_the_person_and_apart_from_mute() {
         .await;
     assert_eq!(s, 404);
 }
+
+#[tokio::test]
+async fn hidden_is_one_list_on_the_dashboard_your_workspaces_and_the_phone() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Alpha").await, t.add_ws("Beta").await);
+    let anna = person(&t, "Anna", rights(&[(&a, "member"), (&b, "owner")])).await;
+    let ck = sign_in(&t, &anna).await;
+    let phone = t.pair_phone(&[&a, &b]).await;
+    // Anna's phone, and her live sign-in on Beta's dashboard
+    let hid = {
+        let c = t.app.db.lock().unwrap();
+        c.execute(
+            "UPDATE phones SET person_id=?1 WHERE id=?2",
+            [&anna.id, &phone.0],
+        )
+        .unwrap();
+        let gen: i64 = c
+            .query_row("SELECT gen FROM people WHERE id=?1", [&anna.id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        orch_relay::places::new_handover(&c, &b.id, &anna.id, gen).unwrap()
+    };
+    let path = format!("/v1/phone/workspaces/{}", a.id);
+    // each place changes it in turn; the other two (and itself) read the same afterwards
+    for (from, hidden) in [
+        ("web", true),
+        ("dashboard", false),
+        ("phone", true),
+        ("web", false),
+        ("phone", true),
+        ("dashboard", false),
+    ] {
+        let s = match from {
+            "web" => {
+                app_hide(&t, &ck, json!({"workspace": a.id, "hidden": hidden}))
+                    .await
+                    .0
+            }
+            "phone" => {
+                t.phone(&phone, "PATCH", &path, Some(json!({ "hidden": hidden })))
+                    .await
+                    .0
+            }
+            _ => {
+                let body = json!({"handover": hid, "workspace": a.id, "hidden": hidden});
+                t.call(&b, "POST", "/v1/signin/places/hidden", Some(body))
+                    .await
+                    .0
+            }
+        };
+        assert_eq!(s, 200, "{from}");
+        let want = vec![(a.id.clone(), hidden), (b.id.clone(), false)];
+        assert_eq!(my_places(&t, &ck).await, want, "web, after {from}");
+        let (_, dash) = t
+            .call(
+                &b,
+                "POST",
+                "/v1/signin/places",
+                Some(json!({ "handover": hid })),
+            )
+            .await;
+        let (_, ph) = t.phone(&phone, "GET", "/v1/phone/workspaces", None).await;
+        for (name, v) in [("dashboard", dash), ("phone", ph)] {
+            let got: Vec<(String, bool)> = v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| {
+                    (
+                        i["id"].as_str().unwrap().to_string(),
+                        i["hidden"].as_bool().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(got, want, "{name}, after {from}");
+        }
+    }
+}
