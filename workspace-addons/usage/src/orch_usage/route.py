@@ -6,10 +6,10 @@
   every running session moves with it.
 
 Exclusive: one or the other. A workspace that used Usage before this setting keeps `switch`, written as the
-setting the first time this version looks; a new one gets `start`, also on a computer whose accounts Usage already
-knows (computer.used_before: the workspace's own traces count, never the computer's shared files). `start` is used only while the switcher can
-run one helper alone (probe(): its per-start run with the require-session option); otherwise starts go on as
-with `switch`.
+setting the first time this version looks; a new one gets `start`, also on a computer whose accounts Usage
+already knows (computer.used_before: the workspace's own traces count, never the computer's shared files).
+`start` is used only while the switcher can run one helper alone (probe(): its per-start run with the
+require-session option); otherwise starts go on as with `switch`.
 
 Starts in flight: the switcher's numbers lag behind the helpers just sent to an account, so each start Usage
 sent to a subscription after the switcher last read it counts as START_PCT more use there (inflight()), under
@@ -80,8 +80,8 @@ def _probe_path(root: Path) -> Path:
 
 def probe(root: Path, at: datetime | None = None, run=subprocess.run, seconds: float = PROBE_SECONDS) -> bool:
     """The switcher can run one helper alone here: its per-start run knows the require-session option. Kept a
-    day for the same program (its path and change time), so a start does not ask every time. `seconds`: what the caller has left for
-    asking; without any, only a kept answer counts."""
+    day for the same program (its path and change time), so a start does not ask every time. `seconds`: what
+    the caller has left for asking; without any, only a kept answer counts."""
     if os.name == "nt":
         return False  # the per-start run cannot share the conversations there
     cmd = cswap.command()
