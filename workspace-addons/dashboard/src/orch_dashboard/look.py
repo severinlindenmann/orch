@@ -1,6 +1,6 @@
 """The workspace look (icon + colour), its description and the workspace switcher.
 
-Everything goes through the `orch` command: `orch look show|set|shared-pages`, `orch status --json` (the workspaces
+Everything goes through the `orch` command: `orch look show|set|shared-pages|link-previews`, `orch status --json` (the workspaces
 orch knows on this computer, with their look) and `orch <service> profile` (the description proposal, which the owner
 approves in the service's admin page). The caller is always the signed-in session user: actions.py adds
 `--by human:<user>`; no request field names a caller. The lines that name a service live here only.
@@ -54,6 +54,14 @@ def _look_shared(a):
     return ["look", "shared-pages", "on" if a["on"] else "off"], [], []
 
 
+def _look_previews(a):
+    """Show a preview of shared files in chats: `orch look link-previews on|off`."""
+    _actions()._only(a, ("on",))
+    if not isinstance(a.get("on"), bool):
+        raise _bad("Say on or off.")
+    return ["look", "link-previews", "on" if a["on"] else "off"], [], []
+
+
 TAG = re.compile(r"[a-z0-9-]{1,24}")
 MAX_TAGS = 4
 
@@ -92,7 +100,12 @@ def _look_profile(a):
     return [a["service"], "profile"], args, []
 
 
-LOOK_OPS = {"look.set": _look_set, "look.shared": _look_shared, "look.profile": _look_profile}
+LOOK_OPS = {
+    "look.set": _look_set,
+    "look.shared": _look_shared,
+    "look.previews": _look_previews,
+    "look.profile": _look_profile,
+}
 
 
 def forget(root: Path) -> None:
@@ -206,6 +219,7 @@ def load_look(root: Path, orch_bin: str | None, fresh: bool = False) -> dict | N
         _CACHE[key] = (time.monotonic(), None)
         return None
     shared = run_orch(orch_bin, ["look", "shared-pages", "--json"], root)
+    previews = run_orch(orch_bin, ["look", "link-previews", "--json"], root)
     services = show.get("services") if isinstance(show.get("services"), dict) else {}
     service, description, pending = None, None, None
     relay_name, tags, pending_tags = None, [], None
@@ -228,6 +242,10 @@ def load_look(root: Path, orch_bin: str | None, fresh: bool = False) -> dict | N
         "shared_pages": shared.get("on")
         if isinstance(shared, dict) and isinstance(shared.get("on"), bool)
         else True,
+        # None: this orch does not know chat previews yet (no switch is shown)
+        "link_previews": previews.get("on")
+        if isinstance(previews, dict) and isinstance(previews.get("on"), bool)
+        else None,
         "service": service,
         "description": description,
         "pending": pending,

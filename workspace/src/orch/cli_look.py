@@ -19,6 +19,10 @@ def add_parsers(sub, common) -> None:
         help="show or set: the workspace name and icon on shared pages",
     )
     x.add_argument("value", nargs="?", choices=("on", "off"), help="on or off; leave out to show")
+    x = s.add_parser(
+        "link-previews", parents=[common], help="show or set: the preview chats show for shared files"
+    )
+    x.add_argument("value", nargs="?", choices=("on", "off"), help="on or off; leave out to show")
     x = s.add_parser("set", parents=[common], help="pick the icon and colour")
     x.add_argument(
         "--icon", metavar="ID|none", help="an icon id from 'orch look list'; none = the first letter"
@@ -82,6 +86,11 @@ def dispatch(args, root: Path) -> bool:
         on = look.shared_pages(root)
         state = "on" if on else "off"
         _out(args, {"on": on}, f"Shared file pages show the workspace name and icon: {state}")
+    elif args.sub == "link-previews":
+        if args.value is not None:
+            look.set_link_previews(root, args.value == "on", _actor(args))
+        on = look.link_previews(root)
+        _out(args, {"on": on}, f"Shared files show a preview in chats: {'on' if on else 'off'}")
     else:
         if args.icon is None and args.color is None:
             raise Refused("Say what to change: --icon <id>|none or --color <token>|auto.")

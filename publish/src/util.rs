@@ -380,6 +380,35 @@ fn too_many_marks(d: &str) -> bool {
     false
 }
 
+/// A name as one plain line for a chat preview: characters `good_char` refuses are left out, spaces joined, cut
+/// at `max` characters.
+pub fn plain_line(s: &str, max: usize) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let s: String = s
+        .nfc()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| good_char(*c))
+        .collect();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= max {
+        return s;
+    }
+    let cut: String = s.chars().take(max - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Plain one-line text with the rules of a description, up to `max` characters.
+pub fn valid_line(d: &str, max: usize, field: &str) -> Result<String, String> {
+    use unicode_normalization::UnicodeNormalization;
+    let d: String = d.trim().nfc().collect();
+    if d.chars().count() > max || !d.chars().all(good_char) || too_many_marks(&d) {
+        return Err(format!(
+            "`{field}` must be plain text on one line, at most {max} characters."
+        ));
+    }
+    Ok(d)
+}
+
 /// Plain one-line text, up to 280 characters (own or admin-written).
 pub fn valid_description(d: &str) -> Result<String, &'static str> {
     use unicode_normalization::UnicodeNormalization;
