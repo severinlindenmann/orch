@@ -1172,7 +1172,7 @@
       ['files_put', 'Puts a file from a ticket into “From orch” in your Downloads.']]],
     ['Talks to you', [['tell', 'Shows a note or a question on the Mac. You answer there.'], ['clipboard', 'Puts text on your clipboard so you can paste it, or reads it.']]],
   ];
-  let macFail = null, macTimer = null, macRender = 0;
+  let macFail = null, macTimer = null, macRender = 0, macWrites = 0;
   const macShort = m => m.fingerprint ? String(m.fingerprint).split(' ')[0] : '';
   const msDay = ms => ms ? new Date(ms).toLocaleDateString([], {day: 'numeric', month: 'short'}) : '';
   function macDot(kind) { const d = el('span', 'dot ' + kind); d.setAttribute('aria-hidden', 'true'); return d; }
@@ -1285,14 +1285,14 @@
     return card;
   }
   async function macFeature(f, sw, words) {
-    sw.disabled = true;
+    sw.disabled = true; macWrites++;
     try {
       await act('mac_feature', {feature: f.id, on: sw.checked});
       words.textContent = sw.checked ? 'On' : 'Off';
       today = null;
       say(sw.checked ? 'Helpers may ask your Mac for ' + f.label + ' again. Your Mac still decides.' : 'Helpers cannot ask your Mac for ' + f.label + ' any more.');
     } catch (e) { sw.checked = !sw.checked; say(e.message); }
-    sw.disabled = false;
+    sw.disabled = false; macWrites++;
   }
   function mayCard(d, partOn, ready) {
     const card = el('section', 'card');
@@ -1345,9 +1345,10 @@
     clearTimeout(macTimer);
     const mine = ++macRender;
     const partOn = today.parts.some(p => p.part === 'mac');
-    let d;
-    try { d = await read('/api/mac'); }
-    catch (e) { return [state('error', 'This Mac can’t be shown right now', e.message)]; }
+    let d, w;
+    // a switch pressed while the page was read: read again, so it never shows the old value
+    try { do { w = macWrites; d = await read('/api/mac'); } while (w !== macWrites && mine === macRender); }
+    catch (e) { return mine !== macRender ? null : [state('error', 'This Mac can’t be shown right now', e.message)]; }
     if (mine !== macRender) return null;  // a newer render runs; it draws the page
     if (!partOn || !d.on) return [macOffCard(), mayCard(d, false, false)];
     d.workspace = d.workspace || 'this workspace';
@@ -1374,7 +1375,8 @@
       const look = () => {
         if (mine !== macRender || !(location.hash === '#mac' || (!location.hash && location.pathname.endsWith('/mac')))) return;
         const typing = document.activeElement && document.activeElement.id === 'mac-code';
-        if (typing || macFail) { macTimer = setTimeout(look, 10000); return; }
+        const over = d.code && Date.now() >= (d.code.until_ms || 0);  // a code past its time goes, also while typing
+        if ((typing && !over) || macFail) { macTimer = setTimeout(look, 10000); return; }
         route();
       };
       macTimer = setTimeout(look, 10000);
@@ -1520,6 +1522,7 @@
     const start = location.pathname.split('/').pop();  // /addon/personal/notes opens Notes (the dashboard's deep link)
     const h = decodeURIComponent(location.hash.slice(1)) || (['notes', 'meetings', 'mail', 'messages', 'calendar', 'mac', 'parts'].includes(start) ? start : '');
     view.setAttribute('aria-busy', 'true');
+    macRender++;  // a This Mac read still on its way must not draw over the page opened now
     try { if (!today) today = await read('/api/today'); }
     catch (e) {
       view.replaceChildren(e.notYours ? state('empty', e.owner ? 'This is ' + e.owner + '’s Personal' : 'This Personal is not yours', e.message)

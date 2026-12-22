@@ -665,7 +665,7 @@ def test_the_page_lists_what_helpers_asked_the_mac_and_home_shows_the_macs(ws, r
     store.update_settings(ws, lambda d: d["parts"]["mac"].setdefault("features", {}).update(files_put=False))
     home = api.today(ws, api.Who(helper=False, by="human:anna"))
     tile = next(t for t in home["parts"] if t["part"] == "mac")
-    assert tile["macs"][0]["name"] and tile["uses"].endswith("off here: Put a file")
+    assert tile["macs"][0]["name"] and tile["uses"].endswith("off here: Put a file, Mouse and keyboard")
 
 
 def test_odd_saved_rounds_and_requests_never_break_home_or_the_page(ws, rig):
@@ -673,6 +673,7 @@ def test_odd_saved_rounds_and_requests_never_break_home_or_the_page(ws, rig):
 
     with mac.locked(ws) as st:
         st["rounds"]["mr_bad"] = {"state": "codes", "codes_ms": mac._now_ms()}  # no Mac, no code A
+        st["rounds"]["mr_none"] = {"state": "codes", "at_ms": None, "mac": "ph_x", "code_a": "111111"}
         st["requests"]["mq_odd"] = {"action": "mac.nothing", "at_ms": mac._now_ms()}
     home = api.today(ws, api.Who(helper=False, by="human:anna"))
     assert any(t["part"] == "mac" for t in home["parts"])

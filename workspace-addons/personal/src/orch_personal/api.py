@@ -174,7 +174,7 @@ def helper_uses(name: str, p: dict) -> str:
         off = [
             mac_mod.ACTIONS[acts[0]][0]
             for k, acts in mac_mod.FEATURES.items()
-            if (p.get("features") or {}).get(k) is False
+            if not mac_mod.feature_on(p, k)
         ]
         return "what your Mac allows" + (f" · off here: {', '.join(off)}" if off else "")
     if name in store.INBOX_PARTS:

@@ -506,7 +506,7 @@ def _on_check(root: Path, st: dict, item: dict) -> None:
 
 
 def _round_fresh(r: dict) -> bool:
-    return 0 <= _now_ms() - r.get("at_ms", 0) < ROUND_MS
+    return 0 <= _now_ms() - (r.get("at_ms") or 0) < ROUND_MS
 
 
 def pending_code(st: dict) -> dict | None:
@@ -936,7 +936,7 @@ def collect(root: Path, wait: int = 0) -> dict:
             del st["requests"][rid]
             with contextlib.suppress(OSError):
                 _out_path(root, rid).unlink()
-        for rid in [r for r, x in st["rounds"].items() if now - x.get("at_ms", 0) > DAY_MS]:
+        for rid in [r for r, x in st["rounds"].items() if now - (x.get("at_ms") or 0) > DAY_MS]:
             del st["rounds"][rid]
     with contextlib.suppress(Refused):
         ensure_seal_key(root)

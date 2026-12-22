@@ -23,8 +23,8 @@ function node(tag) {
 const all = (n, ok, out = []) => { if (n && typeof n === 'object') { if (ok(n)) out.push(n); (n.children || []).forEach(c => all(c, ok, out)); } return out; };
 const tick = () => new Promise(r => setTimeout(r, 20));
 
-async function page(mac, {on = true, answer = () => ({result: {}})} = {}) {
-  const ids = {}, posts = [];
+async function page(mac, {on = true, answer = () => ({result: {}}), gate = null} = {}) {
+  const ids = {}, posts = [], timers = [], hooks = {};
   const document = {documentElement: {dataset: {prefix: ''}}, getElementById: id => ids[id] || (ids[id] = node(id)), createElement: node, activeElement: null};
   const parts = on ? [{part: 'mac', label: 'This Mac', uses: 'what your Mac allows'}] : [];
   const today = {parts, can_add: on ? [] : [{part: 'mac'}], needs_you: [], activity: [], ways: [], soon: [], later: []};
@@ -35,14 +35,15 @@ async function page(mac, {on = true, answer = () => ({result: {}})} = {}) {
       const r = answer(body);
       return {ok: !r.error, status: r.error ? 409 : 200, json: async () => r};
     }
-    return {ok: true, status: 200, json: async () => (url.endsWith('/api/mac') ? mac : today)};
+    if (gate && url.endsWith('/api/mac')) await gate();
+    return {ok: true, status: 200, json: async () => (url.endsWith('/api/mac') ? structuredClone(mac) : today)};
   };
-  const ctx = vm.createContext({document, fetch, addEventListener() {}, location: {pathname: '/', hash: '#mac'},
-    AbortSignal: {timeout: () => undefined}, Node: Object, window: {}, decodeURIComponent, setTimeout: (f, ms) => (ms >= 1000 ? 0 : setTimeout(f, ms)), clearTimeout() {}, Date, Math,
+  const ctx = vm.createContext({document, fetch, addEventListener(t, f) { hooks[t] = f; }, location: {pathname: '/', hash: '#mac'},
+    AbortSignal: {timeout: () => undefined}, Node: Object, window: {}, decodeURIComponent, setTimeout: (f, ms) => (ms >= 1000 ? timers.push(f) : setTimeout(f, ms)), clearTimeout() {}, Date, Math,
     matchMedia: () => ({matches: true})});
   vm.runInContext(SRC, ctx);
   await tick();
-  return {view: ids.view, ids, posts};
+  return {view: ids.view, ids, posts, timers, hooks, ctx, document};
 }
 const base = extra => ({on: true, relay_switch: true, workspace_on: true, workspace: 'Pilatus', features: FEATURES, lately: [], code: null, macs: [], ...extra});
 
@@ -133,4 +134,27 @@ test('mouse and keyboard is off until the person turns it on; too many checks sa
   sw.checked = true;
   await sw.on.change();
   assert.deepEqual(posts.at(-1), {op: 'mac_feature', args: {feature: 'control', on: true}});
+});
+
+test('a code past its time goes, also while its field has the focus; before that typing is left alone', async () => {
+  const code = {code_a: '482913', name: MAC.name, mac: MAC.id, until_ms: Date.now() + 250};
+  const mac = base({macs: [MAC], code});
+  const {view, timers, document} = await page(mac);
+  assert.match(view.text, /482 913/);
+  document.activeElement = {id: 'mac-code'};
+  mac.code = null;  // the server no longer has the round
+  timers.at(-1)(); await tick();
+  assert.match(view.text, /482 913/);
+  await new Promise(r => setTimeout(r, 300));
+  timers.at(-1)(); await tick();
+  assert.doesNotMatch(view.text, /482 913/);
+});
+
+test('a This Mac read that ends late does not draw over the page opened meanwhile', async () => {
+  let open;
+  const {view, hooks, ctx} = await page(base({macs: [MAC]}), {gate: () => new Promise(r => { open = r; })});
+  ctx.location.hash = '#parts';
+  await hooks.hashchange();
+  open(); await tick();
+  assert.doesNotMatch(view.text, /What helpers may do/);
 });
