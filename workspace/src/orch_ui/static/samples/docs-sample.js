@@ -223,7 +223,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "orch picks the model",
-     "detail": "Design, look, security, concepts or long text: the big model. Clearly small (a typo, one word): the smaller one. Unclear: the big one.",
+     "detail": "The smaller one first. The big one when the plan shows design, security or several parts.",
      "branch": [
       {
        "if": "You picked a model",
@@ -538,19 +538,19 @@ window.DOCS_SAMPLE = {
    "id": "models",
    "icon": "chip",
    "title": "Which model works on it",
-   "one": "The smaller model for small work, the big one for the rest. It only ever moves up.",
+   "one": "The smaller model first, the big one only with a real reason. It only ever moves up.",
    "steps": [
     {
      "who": "orch",
-     "text": "Before each start, orch reads the ticket",
+     "text": "Before each start, orch looks at the plan",
      "decision": true,
      "branch": [
       {
-       "if": "Clearly small: a typo, one word, a label",
+       "if": "Most tickets",
        "then": "Smaller model"
       },
       {
-       "if": "Design, look, security, concepts, add-ons, long or unclear",
+       "if": "A draft or design, several tickets in one, or 8 or more open tasks",
        "then": "Big model"
       }
      ]
@@ -562,7 +562,7 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "helper",
-     "text": "Can ask to move up, with one line why"
+     "text": "Moves up when its plan shows design, security or several parts, with one line why"
     },
     {
      "who": "you",
@@ -628,7 +628,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
-    "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings."
+    "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings.",
+    "Helpers take turns on a shared browser, mailbox or app deploy. A turn ends by itself, and you never wait for one."
    ],
    "related": [
     "by-itself"
@@ -650,6 +651,10 @@ window.DOCS_SAMPLE = {
      [
       "orch resume",
       "turn them back on"
+     ],
+     [
+      "orch lock list",
+      "which ticket uses a shared thing now"
      ]
     ],
     "live": [
@@ -2884,6 +2889,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Off never deletes a file. On removes only the lines orch wrote; a line written by hand stays.",
+    "In a workspace several people share, personal skills start off for helpers. Turn on the ones you need.",
     "No AI call: the list and the switches are a program on this computer."
    ],
    "related": [
