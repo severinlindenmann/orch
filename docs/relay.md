@@ -52,7 +52,7 @@ a workspace the relay has already. The whole flow for a Linux machine: [remote-l
 $ orch relay invite "Finance" --code --admin-url https://relay-admin.example  # skip
 ```
 
-### Its signing key
+### The key each workspace makes
 
 Connecting also makes the workspace's own signing key. The private key stays on this computer in orch's protected
 folder; it is never shown or sent. The relay keeps only the public key. `orch relay key` shows the fingerprint, eight

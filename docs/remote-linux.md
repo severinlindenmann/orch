@@ -40,7 +40,7 @@ $ orch relay connect https://relay.example --code  # skip
 ```
 
 - The code works once, for one hour, and is shown only once. A new code for the same workspace ends the older one.
-- The Linux machine makes its own access key and its own signing key. Nothing secret comes from your computer.
+- The Linux machine makes both of its keys itself. Nothing secret comes from your computer.
 - The connection dropped in the middle? Run the same line again with the same code.
 - "Already used, was replaced or has run out": make a new code (see Move below when the relay lists the workspace as
   connected).

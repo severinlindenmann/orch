@@ -368,7 +368,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
 - 2026-12-22 (ORCH-4461, from the setup of a remote Linux workspace): **a workspace on another machine joins the relay
-  with a one-time connect code; keys are never copied.** The new machine makes its own access key and signing key; a
+  with a one-time connect code; keys are never copied.** The new machine makes both of its keys itself; a
   code for a connected workspace must be asked for as a move and disconnects the old computer when it is used. A
   workspace can have up to 5 dashboard addresses for sign-in with the relay, each matched exactly; the first is the
   one lists and phones show.
