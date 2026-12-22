@@ -7647,7 +7647,16 @@ def children_counts(all_: list[dict], tid: str) -> dict:
 
 
 def open_children(root: Path, tid: str) -> list[dict]:
-    return [k for k in children_of(list_all(root), tid) if k.get("status") not in CLOSED]
+    """The open sub-tickets of one ticket, by creation time: their rows of the ticket index (id, key, title,
+    status ...), as _kids_count counts them. Never a read of every ticket file (ORCH-4889: each Review card
+    over open sub-tickets read all 10,000 files: the Review cards took 37 s to build instead of under 1)."""
+    from orch import ticketindex
+
+    try:
+        kids = ticketindex.children(root, tid)
+    except (OSError, ValueError):
+        kids = children_of(list_all(root), tid)
+    return [k for k in kids if k.get("status") not in CLOSED]
 
 
 KIDS_WAIT = (
@@ -7665,7 +7674,8 @@ def _kids_count(root: Path, tid: str) -> dict:
     from orch import ticketindex
 
     try:
-        return ticketindex.children_counts(ticketindex.rows(root)).get(tid) or ticketindex.no_children()
+        kids = ticketindex.children(root, tid)
+        return ticketindex.children_counts(kids).get(tid) or ticketindex.no_children()
     except (OSError, ValueError):
         return ticketindex.no_children()
 
