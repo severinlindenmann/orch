@@ -340,7 +340,7 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
     limit = runs_live.idle_seconds(root)  # the idle limit: the cache is gone after it
     crowded = runs_live._crowded(root)
     noted = limitstop.read(root).get("tickets") or {}
-    held = limitstop.active(root, now) is not None
+    held_all = limitstop.active(root, now) is not None  # no automatic start has anywhere to go
     out = []
     for rec in runs_live.records(root):
         if runs.state(rec) != "alive" or (only is not None and rec["ticket"] != only):
@@ -389,7 +389,8 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
             if hit is not None and tid not in noted:
                 # stopped on the usage limit: note it, nothing else until the reset
                 key = runs_live.ref(root, tid)
-                out.append({"ticket": tid, "key": key, "run": rec["run"], "action": "limit", "info": hit})
+                out.append({"ticket": tid, "key": key, "run": rec["run"], "action": "limit", "info": hit,
+                            "src": limitstop.rec_source(rec)})  # fmt: skip
                 continue
         if tid in noted:
             continue  # held until the reset; then _resumes starts it again
@@ -449,8 +450,8 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
             continue
         if any(w.get("kind") == "external" for w in waits):
             continue  # Waiting on something outside (R2.6): quiet, no reminder and no fresh start (#1339)
-        if held:
-            continue  # the usage limit: a reminder or a fresh start would only stop on it again
+        if limitstop.active(root, now, limitstop.rec_source(rec)) is not None:
+            continue  # its own account is used up: a reminder or a fresh start would only stop again
         seen = state.get(tid) or {}
         nudged = _ts(seen.get("nudged_at")) if seen.get("run") == rec["run"] else None
         if nudged is None:
@@ -480,17 +481,22 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
                 out.append({**row, "action": "leave"})
             continue
         out.append({**row, "action": "restart"})
-    if only is not None or held or any(r["action"] == "limit" for r in out):
+    if only is not None:
+        return out
+    out += _resumes(root, now)
+    if held_all or any(r["action"] == "limit" for r in out):
         return out  # nothing is woken while the limit holds
-    return out + _resumes(root, now) + _wakes(root)
+    return out + _wakes(root)
 
 
 def _resumes(root: Path, now: float) -> list[dict]:
-    """Tickets that stopped on the usage limit, now that it reset: start them again where they stood. A ticket
-    that is finished, waits on something that wakes it, or is worked on again already is only forgotten."""
+    """Tickets that stopped on the usage limit and may go on (it reset, the account has room again or was
+    switched, or an add-on may find another account): start them again where they stood. A ticket that is
+    finished, waits on something that wakes it, or is worked on again already is only forgotten."""
     out = []
-    for tid in limitstop.due(root, now):
-        row: dict = {"ticket": tid, "key": tid, "action": "resume"}
+    data = limitstop.read(root)
+    for tid, why in limitstop.ready(root, now).items():
+        row: dict = {"ticket": tid, "key": tid, "action": "resume", "why": why}
         try:
             t = tickets.load(root, tid)
         except Exception:  # noqa: BLE001 - a ticket that is gone is forgotten
@@ -498,11 +504,17 @@ def _resumes(root: Path, now: float) -> list[dict]:
             continue
         row.update(key=_key(t), t=t)
         rec = runs.read(root, tid)
-        waits = runwatch.waiting_on(root, None, t, [])
+        own = [w for w in tickets.active_waits(t) if limitstop.own_wait(data, tid, w)]
+        if own and (why != "reset" or own[0].get("kind") != "time"):
+            row["w"], waits = own[0], []  # it only waits for this limit; a time that came wakes it by itself
+        else:
+            waits = runwatch.waiting_on(root, None, t, [])
         if t.get("status") in FINISHED or any(w.get("kind") in WAIT_KINDS for w in waits):
             out.append({**row, "action": "unlimit"})  # the answer, the time or the other ticket wakes it
             continue
         if rec and runs.state(rec) == "alive":
+            if why == "elsewhere" and rec.get("mode") != "live":
+                continue  # the one-step run that hit the limit is still closing: the next pass
             if rec.get("mode") != "live" or limit_of(root, rec) is None:
                 out.append({**row, "action": "unlimit"})  # it goes on already (a person, or a new turn)
                 continue
@@ -617,16 +629,19 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
-    if limitstop.active(root, now) is not None:
-        return {"paused": False, "actions": [], "queue": []}  # nothing is woken while the limit holds
+    held = limitstop.active(root, now) is not None  # nothing is woken while the limit holds
     done = []
     with _lock(root, 30.0):
-        for row in _wakes(root):
+        # ORCH-4784: also the tickets that stopped on a limit and may go on, now or on another account
+        for row in _resumes(root, now) + ([] if held else _wakes(root)):
             public = {k: row[k] for k in ("ticket", "key", "action") if k in row}
             if dry_run:
                 done.append({**public, "done": False})
                 continue
-            line = _wake(root, row)
+            if row["action"] == "unlimit":
+                limitstop.forget(root, [row["ticket"]])
+                continue
+            line = _resume(root, row) or None if row["action"] == "resume" else _wake(root, row)
             if line is None:
                 continue
             if line:
@@ -634,7 +649,7 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                     tickets.log(root, row["ticket"], line, BY)
             done.append({**public, "done": True, "text": line})
         if (
-            not dry_run
+            not dry_run and not held
         ):  # ORCH-4502: tickets waiting for a free helper of their space start once there is room
             from orch import spaces_work
 
@@ -738,6 +753,8 @@ def _computer_switch(root: Path, state: dict, now: float) -> list[dict]:
     at = _ts(row.get("at") if isinstance(row.get("at"), str) else None)
     ticks = limitstop.read(root).get("tickets") or {}
     # only helpers held before that switch: a hold noted after it is about the new account's own limit
+    data = limitstop.read(root)
+    ticks = {t: v for t, v in ticks.items() if limitstop.on_switched_login(data, t)}
     noted = [t for t, v in ticks.items() if at is not None and (_ts_num(v) or 0) < at + 1]  # whole seconds
     if not noted:
         return []
@@ -785,17 +802,42 @@ def _resume(root: Path, row: dict) -> str:
     tid = row["ticket"]
     if row.get("rec") and not _end(root, row):
         return ""
+    if row.get("w") and not tickets.clear_wait_if(root, tid, row["w"], BY):
+        return ""  # someone else ended that wait first and starts it
     data = limitstop.read(root)
+    entry = (data.get("tickets") or {}).get(tid) or {}
+    words = limitstop.why_words(data, tid, row["why"])
     limitstop.forget(root, [tid])
-    runs.pending_add(root, tid, BY, "event", limitstop.resume_text(row["key"], data), VIA)
+    if "wait" not in entry:  # else that line already waits for the next start
+        runs.pending_add(root, tid, BY, "event", limitstop.resume_text(row["key"], words), VIA)
     try:
         r = runs.start(root, tid, runs_live.AUTOMATION_BY)
         how = f"run {r['run']}"
     except runs.Busy:
         how = "it waits in line for a free slot"
     except Exception as e:  # noqa: BLE001 - the reason goes into the history
+        if row.get("w"):
+            _wait_again(root, tid, row["w"])
+        if row["why"] == "elsewhere":  # no other account has room: it goes on when its own one does
+            wait = tickets.load(root, tid).get("waiting_on")
+            limitstop.kept(root, tid, entry, wait if isinstance(wait, dict) else {})
+            return f"No other account could take it yet: {e}"
         how = f"it could not start: {e}"
-    return f"Started the helper again: the usage limit reset at {limitstop.clock(data.get('until'))} ({how})."
+    return f"Started the helper again: {words} ({how})."
+
+
+def _wait_again(root: Path, tid: str, w: dict) -> None:
+    """The start failed after its wait was cleared: the wait is back (unless the start set its own), so its
+    time still wakes the ticket and it is never left with nothing that starts it."""
+
+    def op(t):
+        if t.get("waiting_on") or t.get("status") in FINISHED:
+            return tickets.NO_WRITE
+        t["status"], t["waiting_on"] = "waiting", w
+        tickets.add_history(t, BY, "Waiting again: the helper could not start")
+
+    with contextlib.suppress(Exception):
+        tickets.apply_op(root, tid, op, by=BY)
 
 
 def run(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
@@ -825,7 +867,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             continue
         line = ""
         if action == "limit":
-            if limitstop.note(root, tid, row["info"], now):
+            if limitstop.note(root, tid, row["info"], now, row.get("src")):
                 line = limitstop.stopped_text(row["info"])
         elif action == "unlimit":
             limitstop.forget(root, [tid])

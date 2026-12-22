@@ -285,6 +285,38 @@ def _words_time(iso: str, tz=None) -> str:
     return store.to_time(iso).astimezone(tz).strftime("%a %d %b %H:%M")
 
 
+def _empties(req: dict, at: datetime) -> list[dict]:
+    """The request's `empty` entries still in force."""
+    out = []
+    for e in req.get("empty") if isinstance(req.get("empty"), list) else []:
+        try:
+            if isinstance(e, dict) and store.to_time(e["until"]) > at:
+                out.append(e)
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def empty_now(root: Path, at: datetime) -> tuple[list[dict], dict]:
+    """(the entries of `empty`, {tool: provider}) read from the core itself, for `orch usage ask`, which gets no
+    request. Nothing when the core is not importable here."""
+    try:
+        from orch import adapters, limitstop
+
+        rows = [
+            {**e, "until": store.utc_text(datetime.fromtimestamp(e["until"], UTC))}
+            for e in limitstop.empties(root, at.timestamp())
+            if e["agent"]
+        ]
+        return rows, adapters.providers([e["agent"] for e in rows], root)
+    except Exception:  # noqa: BLE001 - asking goes on by the numbers
+        return [], {}
+
+
+def _empty_words(a: dict) -> str:
+    return f"{a['label']} said it is used up"
+
+
 class _Subs:
     """The switcher's view, once per answer: the loop's last look when fresh, else one short read.
     check(): (go, why, wake, candidate) for a subscription."""
@@ -297,6 +329,8 @@ class _Subs:
         self.starts: list[dict] | None = (
             None  # per-start route (ORCH-4396): starts sent lately, counted as use
         )
+        self.empty: list[dict] = []  # accounts that just said they are used up (the request's `empty`)
+        self.providers: dict = {}
         self.stale = False  # an account was passed over because its numbers are too old
         self.cfg = switching.config(root)
         memory = switching._read(switching.memory_path(root))
@@ -314,12 +348,40 @@ class _Subs:
         except cswap.ReaderError:
             return []
 
+    def said_empty(self, a: dict, f=None) -> str | None:
+        """ORCH-4784: until when the account is used up by the helper tool's own words, or None. An entry without
+        an account is the tool's own login: the subscription in use, or an account that runs that tool."""
+        for e in self.empty:
+            if e.get("account"):
+                mine = str(e["account"]).lower() == a["label"][:64].lower()
+            elif a["type"] == "subscription":
+                # no switcher here says which login is in use: the provider's subscription is the one
+                here = f.active if f is not None else not any(x.active for x in self.found or [])
+                whose = self.providers.get(e.get("agent"))
+                mine = here and whose is not None and whose == a.get("provider")
+            else:
+                mine = a.get("tool") == e.get("agent") and not a.get("keyname") and not a.get("gateway")
+            if mine:
+                return e["until"]
+        return None
+
+    def stuck(self, a: dict, c) -> bool:
+        """The login in use is used up and Usage may not switch it: a start sent to `a` would run on it anyway."""
+        if c is None or c.use.active or switching.switching_on(self.root):
+            return False
+        now = next((x for x in self.found or [] if x.active), None)
+        used = {"type": "subscription", "label": "", "provider": a.get("provider")}
+        return now is not None and self.said_empty(used, now) is not None
+
     def check(
         self, a: dict, model: str | None = None
     ) -> tuple[bool, str, str | None, switching.Candidate | None]:
         if self.found is None:
             self.found = self._read()
         f = next((x for x in self.found if x.key == a.get("source", {}).get("key")), None)
+        said = self.said_empty(a, f)
+        if said:
+            return False, _empty_words(a), said, None
         if f is None or (f.active and switching.stale(f, self.at)):
             return True, "", None, None  # use cannot be read (or is too old): never block on it
         if switching.stale(f, self.at):
@@ -489,6 +551,8 @@ def decide(
     elif policy == "fallback":
         usable = [a for a in usable if a.get("gateway")] + [a for a in usable if not a.get("gateway")]
     subs = _Subs(root, at, clock)
+    subs.empty = _empties(req, at)
+    subs.providers = req["providers"] if isinstance(req.get("providers"), dict) else {}
     per = any(a["type"] == "subscription" for a in usable) and route.per_start(root, at)
     reasons: list[str] = []
     wakes: list[str] = []
@@ -497,6 +561,11 @@ def decide(
         if locked:
             subs.starts = route.recent(root, at)
         for i, a in enumerate(usable):
+            said = subs.said_empty(a) if a["type"] != "subscription" else None
+            if said:
+                reasons.append(_empty_words(a))
+                wakes.append(said)
+                continue
             if a.get("gateway"):
                 ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
                 if not ok:
@@ -516,6 +585,8 @@ def decide(
                 return {"go": False, "why": why[:200], "until": again}
             if a["type"] == "subscription":
                 ok, why, wake, c = subs.check(a, _model(a, req) or _family(req.get("model")))
+                if ok and not per and subs.stuck(a, c):
+                    ok, why = False, f"{a['label']} has room, but switching is off"
                 if ok:
                     more = _more_rooms(usable[i + 1 :], req, subs) if per and c and not c.use.active else []
                     out = _go(

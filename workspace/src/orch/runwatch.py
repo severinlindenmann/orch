@@ -560,7 +560,7 @@ def limit_state(root: Path, tid: str, rec: dict | None = None, now: float | None
         except (TypeError, ValueError):
             pass
     now = time.time() if now is None else now
-    at = limitstop.until(data)  # the reset plus the short wait: when the watcher starts it again
+    at = limitstop.until(data, tid)  # the reset plus the short wait: when the watcher starts it again
     detail = f"Continues at {limitstop.clock(at)}" if at is not None and at > now else "Continues shortly"
     return {"state": "limit", "word": HELPER_WORDS["limit"], "detail": detail}
 
