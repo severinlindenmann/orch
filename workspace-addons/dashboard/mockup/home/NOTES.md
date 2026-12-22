@@ -143,3 +143,4 @@ Home: the question is body text; answering moves the card out, the next one in, 
 ## ORCH-4802
 
 - Needs you: an open question stands before finished results, so the three rows never hide what holds up work (uxcore-1).
+- A result row is headed by its ticket; the second line says what waits ("Result ready" and its first sentence, or the card's own need) (uxcore-5).

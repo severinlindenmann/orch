@@ -410,6 +410,13 @@ function changedWords(t) {
   const n = typeof completionNotes === 'function' ? completionNotes(t)[0] : null;
   return n ? {head:n.head, detail:n.body} : null;
 }
+// The first plain sentence of a result waiting to be checked: what the helper wrote changed, else the last finished
+// task's own line. '' when there is none.
+function resultSentence(t) {
+  const task = array(t.checklist).filter(c => c && c.done && !c.wont_do).at(-1);
+  const words = typeof outcomeOf === 'function' && outcomeOf(t).changed || (task ? window.DashHelpers.outcome(task) : '');
+  return words === 'Completed.' ? '' : plainChanged(String(words).split('\n')[0], 90);
+}
 // Plain words only (ORCH-407, report r-1118-0544: whole helper summaries with commit ids, file
 // and test names, 8+ lines each): the sentences without technical names, in order, up to CHANGED_CHARS; when no
 // sentence is plain, the first one, cut short.
@@ -533,12 +540,13 @@ function reviewCardOf(id) { return array(state?.review?.cards).find(c => c && c.
 const needAddress = id => '#review?card=' + encodeURIComponent(id);
 // the row of a Needs you item: its round icon, its words and where it comes from, and its buttons at the end
 const fullName = t => [typeof t.key === 'string' && !/^t_/.test(t.key) ? t.key : '', clean(t.title)].filter(Boolean).join(' ');
-function needItemRow(id, tone, icon, title, t, side) {
+// The second line names the ticket; a result row, whose title is the ticket, says there what waits (fact).
+function needItemRow(id, tone, icon, title, t, side, fact) {
   return h('div', {className:'short-row short-wrap home-need-row', 'data-key':'need-' + id, 'data-need-row':id, 'data-counts':'1'},
     h('span', {className:'short-ic', 'data-tone':tone, 'aria-hidden':'true'}, iconEl(icon)),
     // a long question or ticket name is cut (two lines, one line) and says itself whole on hover
     h('span', {className:'grow'}, h('span', {className:'short-title', title}, title),
-      h('span', {className:'short-fact', title:fullName(t)}, window.DashHelpers.keyTag(t, h), clean(t.title))),
+      h('span', {className:'short-fact', title:fact ? fullName(t) + ' · ' + fact : fullName(t)}, window.DashHelpers.keyTag(t, h), fact || clean(t.title))),
     h('span', {className:'short-side'}, side));
 }
 // A question: the plain ones (the core's one_tap: no money, nothing that cannot be undone, nothing sent out) with one or
@@ -560,12 +568,14 @@ function needResultRow(item, fill) {
   const t = ticketOf(item.ticket);
   if (!t) return null;
   // the card's short need ("A part you asked for may be missing") when it has one; its long ask names Review's buttons
-  const id = 'core:review:' + t.id, card = reviewCardOf(id), need = clean(card?.card?.need || '').replace(/\.?$/, '.');
+  const id = 'core:review:' + t.id, card = reviewCardOf(id), need = clean(card?.card?.need || '').replace(/\.$/, '');
+  // ORCH-4802: the ticket is the row's title (the only thing that differs between results); what waits is the second line
+  const said = need ? '' : resultSentence(t);
   const here = !snapshot && card && !card.card?.blocked && typeof card.digest === 'string';
   const side = here ? [h('div', {'data-result':id, 'data-fill':fill ? '1' : null, 'data-key':'need-close-' + id}),
     h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-comment-' + id}, 'Comment')]
     : h('a', {className:'btn outline sm', href:snapshot ? href(t.id) : needAddress(id), 'data-key':'need-open-' + id}, snapshot ? 'Open' : 'Open to decide');
-  return needItemRow(id, 'ok', 'check', need.length > 1 ? need : 'The result is ready to check.', t, side);
+  return needItemRow(id, 'ok', 'check', clean(t.title), t, side, need || 'Result ready' + (said ? ': ' + said : ''));
 }
 // ORCH-4412: one row per Space that waits ("World Trip 2027 · 3 waiting"), so a Space not opened for days is never
 // forgotten; it opens that Space's Review.

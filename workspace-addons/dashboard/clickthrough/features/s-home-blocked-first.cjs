@@ -57,7 +57,7 @@ module.exports = {
     const rrow = needs.locator(`[data-need-row="core:review:${left}"]`);
     await rrow.waitFor({ timeout: 15000 });
     must(await rrow.getByRole('link', { name: 'Comment' }).count() === 1, 'the result row has no Comment: ' + await rrow.innerText());
-    must(/paint the meeting room/.test(await rrow.innerText()), 'the result row does not name its ticket');
+    must(/paint the meeting room/.test(await rrow.locator('.short-title').innerText()) && /Result ready/.test(await rrow.locator('.short-fact').innerText()), 'the result row is not headed by its ticket: ' + await rrow.innerText());
     must(await page.locator('main .btn.primary').count() <= 1, 'more than one filled button on Home');
 
     const doneRow = page.locator('[data-key="done-today"]');
