@@ -708,7 +708,7 @@ def _clean_full(t: str) -> str:
     return clean_untrusted(t, len(t) * 3 + 16)  # NFC grows a text by at most three times
 
 
-_PICTURE_STARTS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8", b"RIFF")
+_PICTURE_STARTS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"RIFF")
 
 
 def _has_secret(data: bytes, name: str | None = None) -> bool:
@@ -722,7 +722,8 @@ def _has_secret(data: bytes, name: str | None = None) -> bool:
     scans = secretscan.passes(data)
     # a picture's own bytes with no proof: a label counts only in a run of plain text (#997). Never its
     # unpacked metadata (_meta_readings): that is text, and every line of it is read.
-    coded = len(scans) == 1 and (data.startswith(_PICTURE_STARTS) or data[4:8] == b"ftyp")
+    picture = data.startswith(_PICTURE_STARTS) or data[4:8] == b"ftyp"
+    coded = picture and len(scans) == 1 and not secretscan._is_utf8_text(data)
     return any(_scrubbed(blob, labels, name, coded) for blob, labels in scans)
 
 

@@ -110,3 +110,8 @@ def test_a_picture_orch_cannot_decode_needs_a_run_of_text():
 def test_a_short_password_in_a_pictures_metadata_is_found():
     """Metadata is text (a PNG comment: keyword, NUL, words), never read as coded picture data."""
     assert phone_view._has_secret(b"Comment\x00pw=Zx81q")
+
+
+@pytest.mark.parametrize("start", ["RIFF", "GIF89a", "1234ftyp"])
+def test_a_text_that_starts_like_a_picture_is_read_as_text(start):
+    assert phone_view._scan_texts(f"{start}\npw=Zx81q\n".encode(), "notes.txt")[0] == "secret"
