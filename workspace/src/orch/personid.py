@@ -173,7 +173,7 @@ def remember(root: Path, label, name) -> None:
                 return
         from orch import tickets
 
-        with tickets._locked(Path(root), "person-names"):
+        with tickets.locked(Path(root), "person-names"):
             names = _read(root)
             if names.get(label) != name:
                 names.pop(label, None)

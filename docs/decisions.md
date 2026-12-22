@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4927, owner): **the big core files are split by topic with pure moves.** First the names other
+  modules use become public (no module uses `tickets._x` of another), then one topic per pull request at quiet hours.
+  A core file has at most 2500 lines; larger ones are listed with a ceiling that only goes down (lint test).
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.

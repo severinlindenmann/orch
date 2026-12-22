@@ -540,7 +540,7 @@ def test_index_of_version_7_is_rebuilt_with_the_space(proj, run):
     """ORCH-4222: rows carry the ticket's space; an index made before it is rebuilt."""
     assert run("init")[0] == 0
     a = _new(run, "Look at me")
-    tickets._write(proj, {**tickets.load(proj, a), "space": "s_abc123"})
+    tickets.write(proj, {**tickets.load(proj, a), "space": "s_abc123"})
     p = ticketindex.index_path(proj)
     ticketindex.rows(proj)
     data = json.loads(p.read_text(encoding="utf-8"))

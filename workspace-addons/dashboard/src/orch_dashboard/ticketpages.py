@@ -52,7 +52,7 @@ def _hidden(t: dict) -> bool:
     try:
         from orch import tickets as core
 
-        return core.is_hidden(t) or bool(core._newer_format(t))
+        return core.is_hidden(t) or bool(core.newer_format(t))
     except ImportError:
         return t.get("general") is True or t.get("manager") is True
 

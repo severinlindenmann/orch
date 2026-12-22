@@ -24,7 +24,7 @@ t = tickets.load(root, tid)
 at = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=1)).isoformat(timespec="seconds")
 t.setdefault("history", []).append({"at": at, "by": "agent:standin", "chat_message": True,
     "text": "The footer is fixed. Check it with this:\\n\`npm test\`"})
-tickets._write(root, t)
+tickets.write(root, t)
 `, tid);
     // the live layer shows with the live-session add-on on (as f-session-reopen.cjs: the page's state is told so)
     const live = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,

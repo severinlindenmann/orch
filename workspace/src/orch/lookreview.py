@@ -87,7 +87,7 @@ def triage(
     None (stays with the owner), {"verdict": "back", why} or {"verdict": "queue", why}. Pure."""
     from orch import reviewer
 
-    if res.get("verdict") != "leave" or tickets._open_questions(ticket) or ownerpick.carries_draft(ticket):
+    if res.get("verdict") != "leave" or tickets.open_questions(ticket) or ownerpick.carries_draft(ticket):
         return None  # ORCH-582: a ticket with a draft stays with the owner
     if res.get("kind_block"):  # ORCH-645: a draft, or a kind this workspace does not accept by itself
         return None

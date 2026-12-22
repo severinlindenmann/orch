@@ -329,7 +329,7 @@ def _content(root: Path, scope: dict, activity: list[dict], w: _Writer) -> None:
     ids = [scope["ticket"]] if scope.get("ticket") else []
     for tid in ids:
         with contextlib.suppress(Exception):
-            t = tickets._load_raw(root, tid)
+            t = tickets.load_raw(root, tid)
             w.put_json(f"content/ticket-{tid}.json", t)
     rows = []
     for e in activity[-500:]:

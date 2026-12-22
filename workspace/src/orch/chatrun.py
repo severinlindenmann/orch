@@ -139,7 +139,7 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
             raise
     with contextlib.suppress(Refused, OSError):
         tickets.note_history(
-            root, tid, by, f"Opened a chat command in the terminal: {line[:200]}", tickets._env_via()
+            root, tid, by, f"Opened a chat command in the terminal: {line[:200]}", tickets.env_via()
         )
     return {"ok": True, "terminal": term["id"], "job": job, "command": line}
 

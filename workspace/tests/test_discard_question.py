@@ -39,7 +39,7 @@ def test_a_person_discards_and_the_ticket_can_move_on(tk, run, monkeypatch):
     assert q["taken_back"]["by"] == "human:pat" and q["taken_back"]["reason"] == tickets.DISCARDED
     assert q["answer"] == tickets.TAKEN_BACK + tickets.DISCARDED
     assert t["waiting_on"] is None and t["status"] != "waiting"
-    assert tickets._open_questions(t) == []
+    assert tickets.open_questions(t) == []
     tickets._check_not_too_early(root, t)  # no refusal any more
     assert json.loads(run("needs", "--json")[1]) == []
     # the helper is told; none is started for a discard (ORCH-3443)

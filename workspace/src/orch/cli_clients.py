@@ -1448,7 +1448,7 @@ def _run_relay(args, root: Path, out) -> None:
                 text += " (relay not reached: last known lists)"
             out(args, v, text + ".")
         elif args.wsub in ("check", "released") and (
-            tickets._helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")
+            tickets.helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")
         ):
             raise Refused(
                 "Only the automation checks webhook calls and starts released ones; a helper does not."

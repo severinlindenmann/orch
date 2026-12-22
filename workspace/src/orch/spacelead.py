@@ -39,7 +39,7 @@ TITLE_MAX = 120
 def lead_id(root: Path, sid: str) -> str | None:
     """The id of the space's hidden lead ticket, or None before the lead was first needed (the oldest wins
     when one was made twice)."""
-    for t in tickets._hidden_tickets(root):
+    for t in tickets.hidden_tickets(root):
         if (
             isinstance(t, dict)
             and t.get("session") == tickets.SPACE_LEAD
@@ -66,7 +66,7 @@ def ensure(root: Path, sid: str, by: str) -> str:
     if tid := lead_id(root, sid):
         return tid
     sp = spaces.load(root, sid)
-    with tickets._locked(root, f"once-lead-{sid}"):
+    with tickets.locked(root, f"once-lead-{sid}"):
         if tid := lead_id(root, sid):
             return tid
         t = tickets.now()

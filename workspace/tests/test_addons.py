@@ -1159,10 +1159,10 @@ def test_stale_lock_is_claimed_by_one_waiter_only(proj, new_ticket):
     lock.write_text("", encoding="utf-8")
     old = lock.stat().st_mtime - 120
     os.utime(lock, (old, old))
-    assert tickets._break_stale(lock) is True and not lock.exists()
-    assert tickets._break_stale(lock) is False  # second waiter finds nothing to take
+    assert tickets.break_stale(lock) is True and not lock.exists()
+    assert tickets.break_stale(lock) is False  # second waiter finds nothing to take
     lock.write_text("", encoding="utf-8")  # a fresh lock someone else holds is put back, not broken
-    assert tickets._break_stale(lock) is False and lock.exists()
+    assert tickets.break_stale(lock) is False and lock.exists()
 
 
 # ---- owner bugs 5 Nov: built-in add-on from a git install ------------------------------------------

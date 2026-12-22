@@ -130,7 +130,7 @@ def quiet(root, tickets: list[dict]) -> dict:
             held = False
         if held or t["id"] in merging:
             out["queue"].append(t["id"])
-        elif t["id"] in ready or core._open_questions(t):
+        elif t["id"] in ready or core.open_questions(t):
             out["folded"].append(t["id"])
     return out
 

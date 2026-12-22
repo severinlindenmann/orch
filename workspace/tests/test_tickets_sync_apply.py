@@ -10,7 +10,7 @@ def test_sync_apply_holds_ticket_lock_on_gate_thread(proj):
     with syncgate.hold(proj), tickets.sync_apply(proj, tid):
         assert lock.exists()
         with pytest.raises(Refused, match="busy"):
-            with tickets._locked(proj, tid, wait=0):
+            with tickets.locked(proj, tid, wait=0):
                 pytest.fail("A second writer acquired the ticket lock")
     assert not lock.exists()
 

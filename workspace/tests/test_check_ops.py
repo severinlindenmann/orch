@@ -980,7 +980,7 @@ def test_a_persons_yes_to_the_wont_do_question_marks_the_step(proj, run, new_tic
     run("answer", tid, "q4", "ok", "--by", "human:tester")
     assert "wont_do" not in read(proj, tid)["checklist"][2]
     stored = {"check": "c3", "text": "Mark the gateway check as won't do?", "options": ["yes", "No, later"]}
-    assert not tickets._wont_do_yes(stored, "yes")  # an older question in other words still marks nothing
+    assert not tickets.wont_do_yes(stored, "yes")  # an older question in other words still marks nothing
     # an answer written from inside an agent session never marks it
     run(
         "ask",

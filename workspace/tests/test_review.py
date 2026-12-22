@@ -448,7 +448,7 @@ def test_card_question_keeps_agent_blocking(tk):
     root, tid = tk
     _ask(root, tid, DRAFT)
     q = tickets.load(root, tid)["questions"][0]
-    assert q.get("kind") is None and tickets._open_questions(tickets.load(root, tid)) == ["q1"]
+    assert q.get("kind") is None and tickets.open_questions(tickets.load(root, tid)) == ["q1"]
     assert q["card"]["kind"] == "draft" and q["shown"]["digest"]
 
 

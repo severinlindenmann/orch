@@ -132,7 +132,7 @@ def dispatch(args, root: Path) -> bool:
 
     if args.ticket:
         args.ticket = tickets.resolve(root, args.ticket)  # the key (ORCH-81) works too
-    cli_diag._check_id(args.ticket, "ticket", tickets._ID_RE)
+    cli_diag._check_id(args.ticket, "ticket", tickets.ID_RE)
     res = report(
         root,
         args.about,

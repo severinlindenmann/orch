@@ -956,7 +956,7 @@ def test_h5_stored_values_never_leave_in_any_text_of_the_view(proj, run, new_tic
     t["title"] = f"Rotate {VALUE} today"
     t["checklist"][0]["text"] = f"Use {VALUE} for the db"
     t["history"][-1]["text"] = f"Rotated the DB credentials, new value {VALUE}"
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     # evidence and artifact files: covered by the backlog upload-gate PR (phone_view.attachments), not #497
 
     def op(t):

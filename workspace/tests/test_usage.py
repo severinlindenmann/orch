@@ -34,7 +34,7 @@ def make(proj, title, sids, up=False, model=None):
         raw["model"] = {"name": model, "by": "orch"}
     if up:  # as tickets.move_up stores it
         raw["model"]["up"] = {"from": "sonnet", "at": tickets.now(), "by": "agent:claude"}
-    tickets._write(proj, raw)
+    tickets.write(proj, raw)
     return tickets.load(proj, t["id"])
 
 
@@ -231,11 +231,11 @@ def test_team_finished_open_and_stuck(proj, env):
     a = make(proj, "Anna works", [SID])
     raw = tickets.load(proj, a["id"])
     raw["owner"], raw["due"] = "anna", "2020-01-01"  # past due: stuck
-    tickets._write(proj, raw)
+    tickets.write(proj, raw)
     b = tickets.create(proj, "Ben done", "human:t")
     raw = tickets.load(proj, b["id"])
     raw["owner"], raw["status"] = "ben", "done"
-    tickets._write(proj, raw)
+    tickets.write(proj, raw)
     tickets.create(proj, "Nobody's", "human:t")
     write(
         projects(env) / "-x" / f"{SID}.jsonl",
@@ -253,7 +253,7 @@ def _finished(proj, title, status="done"):
     t = make(proj, title, [SID])
     raw = tickets.load(proj, t["id"])
     raw["status"] = status
-    tickets._write(proj, raw)
+    tickets.write(proj, raw)
     return raw["id"]
 
 
@@ -300,7 +300,7 @@ def test_workspace_usage_with_the_index_reads_only_what_counts(proj, env, monkey
     old = make(proj, "Finished long ago", [SID2], model="sonnet")
     raw = tickets.load(proj, old["id"])
     raw.update(status="done", updated_at="2020-01-01T00:00:00Z", done_at="2020-01-01T00:00:00Z")
-    tickets._write(proj, raw)
+    tickets.write(proj, raw)
     write(projects(env) / "-p" / f"{SID}.jsonl", line("claude-opus-5-5", "a", 100, 10))
     every = usage.workspace_usage(proj, 30, env)
     mod = types.ModuleType("orch.ticketindex")

@@ -760,7 +760,7 @@ def test_adoption_serializes_with_record_session(proj, new_ticket, monkeypatch):
             writer = pool.submit(record)
             assert recording.wait(5)
             with pytest.raises(Refused):
-                with tickets._locked(proj, "own-sessions", wait=0):
+                with tickets.locked(proj, "own-sessions", wait=0):
                     pass
             assert not writer.done()
         finally:

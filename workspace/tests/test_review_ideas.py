@@ -92,7 +92,7 @@ def test_save_part_keeps_some_and_leaves_the_rest_as_a_smaller_card(proj, run, n
     assert left["asked_by"] == "agent:helper" and left["answer"] is None
     # the helper works on what was kept: the ticket no longer waits, and the leftover never holds it up
     assert t["status"] != "waiting" and t["waiting_on"] is None
-    assert tickets._open_questions(t) == []
+    assert tickets.open_questions(t) == []
     assert any("1 idea left for later: q2" in h.get("text", "") for h in t["history"])
     assert [c["key"] for c in review.stack(proj) if c["ticket"] == tid] == ["q2"]
 
