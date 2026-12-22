@@ -483,5 +483,3 @@ def test_the_lint_catches_every_person_field(tmp_path):
     found = violations(src, tmp_path)
     assert len(found) == 9, found
     assert not [v for v in found if " ok:" in v], found
-
-# probe (ORCH-4807), removed again before the merge
