@@ -2,7 +2,8 @@
 
 The dashboard, Automation (with its relay long poll) and the other long-running add-ons ask orch something all
 day. Automation alone started about 15,000 `orch ... --json` processes a day in a workspace where nobody
-worked, and each server kept warm workers of its own. Now they all ask this one process, which answers from one shared
+worked, and each server kept warm workers of its own. Now they all ask this one process, which answers from
+one shared
 set of warm workers (orch.readworker).
 
 Nobody has to know it exists. It is only a faster way to the same answer:
@@ -20,7 +21,8 @@ A read whose answer got lost is asked again by the caller. A poll that was taken
 its answer is LOST and the caller's next round asks again. Every other command keeps its own process.
 
 Wire format: the terminal host's local socket or named pipe and its key check (orch.ptyhost: only this user,
-and both sides prove they know the key). JSON, one request at a time per connection, which the caller keeps open:
+and both sides prove they know the key). JSON, one request at a time per connection, which the caller keeps
+open:
   request  {"root", "argv": [...], "env": {...}, "timeout": s, "wait": true for the relay long poll}
   answers  {"taken": true}, then {"code": <exit code or null: not answered>, "out": "<stdout>"}
            ("ran": false with it: no worker was free, the command never ran)
@@ -226,7 +228,8 @@ def ask(
     root: Path, argv: list[str], *, timeout: float = 10.0, environ=None, wait: bool = False, gone=None
 ) -> tuple[int, str] | None:
     """(exit code, stdout) of `orch <argv>` answered by the workspace's resident; None: not answered there,
-    the caller answers it the way it did before. A poll that was taken is LOST instead, never None. `gone()` true:
+    the caller answers it the way it did before. A poll that was taken is LOST instead, never None.
+    `gone()` true:
     the caller stops waiting and its request is ended."""
     if _serving or os.environ.get(OFF):
         return None
