@@ -123,7 +123,9 @@ module.exports = {
     await open('#settings/inbox');
     const phone = page.locator('[data-key="source-phone"]');
     await phone.waitFor();
-    must(/You accepted 3[0-3] of 3[0-3] proposals/.test(await phone.innerText()), 'the phone row does not say how many proposals were accepted');
+    // other click-throughs on this server decide phone proposals too (f-chat-sorted: 2 not accepted), so at least the 30 here
+    const said = (await phone.innerText()).match(/You accepted (\d+) of (\d+) proposals/);
+    must(said && Number(said[1]) >= 30 && Number(said[2]) >= Number(said[1]), 'the phone row does not say how many proposals were accepted: ' + await phone.innerText());
     const computer = page.locator('[data-key="source-computer"]');
     must(/Decide 30 more to unlock/.test(await computer.innerText()), 'the computer row is not locked');
     must(await computer.getByRole('switch').isDisabled(), 'a locked source can be turned on');
