@@ -201,7 +201,7 @@ def _plain_doc(p: dict) -> dict:
     paras = [p["status"]["text"]] if isinstance(p.get("status"), dict) else []
     paras += [p["headline"]] if p.get("headline") else []
     pr = p.get("progress")
-    paras += [f"{pr['done']} of {pr['total']} steps done"] if isinstance(pr, dict) else []
+    paras += [f"{pr['done']} of {pr['total']} tasks done"] if isinstance(pr, dict) else []
     paras += [", ".join(c["text"] for c in p.get("chips") or [])] if p.get("chips") else []
     paras += [" → ".join(p["flow"])] if p.get("flow") else []
     paras += list(p.get("paras") or [])
@@ -1275,7 +1275,7 @@ def _checks_chips(ticket: dict) -> list[dict]:
 def accept_blocked(ticket: dict) -> str:
     """Why Close it is off on this Test results, with what to press (ORCH-548); "" when nothing stops it.
     Only an open question stops it: since ORCH-2593 (owner picked draft C, 30 Nov) an open step no longer
-    does; the card says what is left and Close it says "Closes with 1 step not done"."""
+    does; the card says what is left and Close it says "Closes with 1 task not done"."""
     asks = sum(
         1
         for q in ticket.get("questions") or []
@@ -1332,24 +1332,23 @@ def _open_steps(ticket: dict) -> list[str]:
 
 def check_left(ticket: dict, uncovered: list) -> dict:
     """What is left on a finished-work card (ORCH-2593 draft C): the strip above its two buttons. tone ok =
-    nothing is left (Close it is the suggested button), warn = a step is open or a Done-when part has no
+    nothing is left (no words then: ORCH-4802, the card already says it is done; check_card drops the empty strip; (Close it is the suggested button), warn = a step is open or a Done-when part has no
     task and no step is open (Close it is suggested, the part is a note); an open step suggests Keep
     working."""
     steps = _open_steps(ticket)
-    total = sum(1 for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do"))
     parts = [_clip(str(p), 120) for p in uncovered]
     if (
         parts and not steps
     ):  # ORCH-3271: every step is done with evidence; an unmatched word is a note, not a stop
         return {
             "tone": "ok",
-            "title": "All steps are done",
-            "text": "Not matched to a step: " + "; ".join(parts[:3]) + ("…" if len(parts) > 3 else ""),
+            "title": "All tasks are done",
+            "text": "Not matched to a task: " + "; ".join(parts[:3]) + ("…" if len(parts) > 3 else ""),
         }
     if steps or parts:  # both kinds together when a ticket has both: nothing left out of the strip or the box
         n, m = len(steps), len(parts)
-        heads = ([("1 step is left" if n == 1 else f"{n} steps are left")] if n else []) + (
-            [("1 part has no step" if m == 1 else f"{m} parts have no step")] if m else []
+        heads = ([("1 task is left" if n == 1 else f"{n} tasks are left")] if n else []) + (
+            [("1 part has no task" if m == 1 else f"{m} parts have no task")] if m else []
         )
         items = steps + parts
         return {
@@ -1358,11 +1357,7 @@ def check_left(ticket: dict, uncovered: list) -> dict:
             "text": "; ".join(items[:3]) + ("…" if len(items) > 3 else ""),
             "fill": "\n".join(items[:5]),
         }
-    return {
-        "tone": "ok",
-        "title": "All steps are done",
-        "text": "The one step is done." if total == 1 else f"All {total} steps are done." if total else "",
-    }
+    return {"tone": "ok", "title": "", "text": ""}
 
 
 def _unmerged_prs(ticket: dict) -> list[str]:
@@ -1389,7 +1384,7 @@ def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
     n_open = len(_open_steps(ticket))
     if n_open:
         done = (
-            ("Closes with 1 step not done." if n_open == 1 else f"Closes with {n_open} steps not done.")
+            ("Closes with 1 task not done." if n_open == 1 else f"Closes with {n_open} tasks not done.")
             + (" The missing part is dropped." if uncovered else "")
             + " Nothing else starts."
         )
@@ -1565,7 +1560,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         total, done = total + (state != "Won't do"), done + (state == "Done")
         rows.append((state, _clip(str(c.get("text", "")), 120), _step_evidence(c)))
     # ORCH-1686: each step once, its proof on the same line; the bar already says "N of N steps done", so a
-    # list where every step is done drops the "Done:" in front of each.
+    # list where every step is done drops the "Done:" in front of each. ORCH-4802: no bar at all when all
+    # are done and the card's own line says so already.
     all_done = bool(rows) and all(st == "Done" for st, _, _ in rows)
     titles = [
         _clip(("" if all_done else f"{st}: ") + text + (f" — {said}" if said else ""), 1200)
@@ -1666,6 +1662,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     _evidence_strip(card, ticket.get("proof_check"))
     if kids["open"]:
         _kids_strip(card, ticket, kids, root)
+    if not (card["left"]["title"] or card["left"]["text"]):
+        del card["left"]  # nothing is left and nothing more to say
     url = _check_open(ticket)
     if url:
         card["open"] = url
@@ -1683,7 +1681,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
             pv["headline"] = _short(ask, 200)
         elif summary_text:
             pv["headline"] = _short(summary_text, 200)
-        if total:
+        if total and not (done == total and why):
             pv["progress"] = {"done": done, "total": total}
         if problem:
             chips.insert(0, {"text": "Problem found", "tone": "bad"})
