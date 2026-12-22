@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import pytest
 from conftest import T, add_ticket, calls, runs_started
+from test_inbox import _pickups, relay_on
 
 from orch_automation import loop
 from orch_automation.loop import Scheduler, ask_failure, script_worked
@@ -163,3 +164,16 @@ def test_the_same_failure_left_as_it_is_is_not_asked_again_until_it_worked(ws):
     update_state(ws, TID, worked="2026-11-04T07:30:00Z")
     ask_failure(ws, TID, text)
     assert len(asks(ws)) == 2
+
+
+def test_a_yes_to_work_on_it_is_not_lost_when_the_start_was_refused(ws):
+    """Two requests from another workspace got the person's yes, both starts were refused, and nothing ever ran."""
+    relay_on(ws, [])
+    add_ticket(ws, TID)
+    (ws / f"capped-{TID}").write_text("")
+    (ws / f"ended-{TID}").write_text("")
+    _pickups(ws, [{"id": "m_1", "from": "ws_a", "ticket": TID, "general": False}])
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == [] and asks(ws) == []
+    (ws / f"capped-{TID}").unlink()
+    assert s.tick(T(8, 5)) == [TID]

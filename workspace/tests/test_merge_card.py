@@ -1051,3 +1051,85 @@ def test_an_unread_checks_list_merges_only_when_github_has_no_required_checks(mo
     with pytest.raises(ghmerge.MergeFailed, match="Required status check"):
         ghmerge.merge(PR, HEAD)
     assert gh.state == "OPEN"
+
+
+# ------------------------------------------------- ORCH-4722: a new commit makes the open card outdated
+
+NEW = "b" * 40
+GREEN = [{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+
+def _moved(gh, rollup, state="OPEN"):
+    gh.head, gh.rollup, gh.state = NEW, rollup, state
+    gh.summary = {"title": "Release 27", "baseRefName": "main", "headRefOid": NEW, "commits": [],
+                  "statusCheckRollup": rollup}  # fmt: skip
+
+
+def _look(root, now=10_000.0):
+    from orch import stuck
+
+    stuck.look(root, tickets.list_all(root), now=now)
+    return tickets.load(root, FakeGh.tid)
+
+
+def _open(t):
+    return [q for q in t["questions"] if q["answer"] is None]
+
+
+def test_a_new_green_commit_replaces_the_open_merge_card(tk, run, gh):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    _moved(gh, [{"name": "ci", "status": "IN_PROGRESS"}])
+    assert [q["id"] for q in _open(_look(root))] == ["q1"]  # its checks still run: one new card, later
+    _moved(gh, GREEN)
+    t = _look(root, 20_000.0)
+    (q,) = _open(t)
+    assert q["id"] == "q2" and q["action"] == {"merge": PR, "head": NEW} and review.merge_url(q) == PR
+    assert q["text"] == t["questions"][0]["text"] and NEW[:7] in q["card"]["preview"]["foot"]
+    assert "new commit" in t["questions"][0]["taken_back"]["reason"]
+    assert t["status"] == "waiting" and t["waiting_on"]["ref"] == "q2"
+    assert len(_look(root, 30_000.0)["questions"]) == 2 and gh.merges == []  # once, and nothing merged
+
+
+@pytest.mark.parametrize("how", ["release", "same", "answer lost", "merged"])
+def test_a_merge_card_that_must_stay_is_left_alone(tk, run, gh, how):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid, *(["--release"] if how == "release" else []))[0] == 0
+    _moved(gh, GREEN, "MERGED" if how == "merged" else "OPEN")
+    if how == "same":
+        gh.head = HEAD
+    if how == "answer lost":
+        gh.summary = None
+    assert [q["id"] for q in _open(_look(root))] == ["q1"]
+
+
+def test_the_new_card_keeps_what_the_old_one_said_but_not_a_passed_deadline(tk, run, gh, monkeypatch):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert (
+        _ask(run, tid, "--fact", "Two fixes", "--if-wait", "It waits", "--due", "2099-01-01T08:00:00Z")[0]
+        == 0
+    )
+    _moved(gh, GREEN)
+    real = tickets.now
+    monkeypatch.setattr(tickets, "now", lambda: "2099-02-01T08:00:00Z")
+    (q,) = _open(_look(root))
+    monkeypatch.setattr(tickets, "now", real)
+    assert q["id"] == "q2" and "due" not in q
+    assert (q["facts"], q["if_wait"], q["card"]["then"]) == (
+        ["Two fixes"],
+        "It waits",
+        "Release 27 goes to main.",
+    )
+
+
+def test_needs_looks_at_the_pull_request_of_an_open_merge_card(tk, run, gh, monkeypatch):
+    from orch import stuck
+
+    root, tid = tk
+    assert _ask(run, tid)[0] == 0
+    looks = []
+    monkeypatch.setattr(stuck, "_spawn_look", looks.append)
+    assert stuck._unmerged_rows(root, tickets.list_all(root), 10_000.0) == [] and looks == [root]
