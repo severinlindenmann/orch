@@ -561,15 +561,16 @@ def take_out(root: Path, ref, item: str, by: str) -> dict:
             if cur in {x["ticket"] for x in _line(sp)}:
                 _drop_from_line(root, sp["id"], {cur}, by, f"Took {_key(root, cur)} out of Run now")
                 hit = True
-            w = ct.get("waiting_on") if ct.get("status") == "waiting" else None
-            if isinstance(w, dict) and w.get("kind") == "ticket" and not w.get("workspace"):
-                tickets.wait(root, cur, None, None, by, clear=True)
+            refs = {str(w.get("ref") or "").casefold() for w in spaces.ticket_waits(ct)}
+            if cur != t["id"]:  # one that waits for a ticket taken out: only that wait goes
+                refs = {r for r in refs if (startwhen._load(root, r) or {}).get("id") in seen}
+            for ref in refs:
+                tickets.wait(root, cur, None, f"ticket:{ref}", by, clear=True)  # its other waits stay
                 hit = True
             if hit:
                 taken.append(_key(root, cur))
                 for o in spaces.tickets_of(root, sp["id"]):  # the ones that wait for this one go too
-                    ow = o.get("waiting_on") if o.get("status") == "waiting" else None
-                    if isinstance(ow, dict) and ow.get("kind") == "ticket" and not ow.get("workspace"):
+                    for ow in spaces.ticket_waits(o):
                         other = startwhen._load(root, str(ow.get("ref") or ""))
                         if other and other["id"] == cur:
                             todo.append(o["id"])

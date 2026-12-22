@@ -307,3 +307,33 @@ def test_taking_out_a_running_ticket_leaves_its_waiters(proj, sent):
     with pytest.raises(Refused, match="does not wait in Run now"):
         spaces_work.take_out(proj, sp["id"], rows["d1"]["key"], BY)
     assert tickets.load(proj, rows["d2"]["ticket"])["status"] == "waiting"
+
+
+def test_a_second_wait_neither_hides_the_first_nor_goes_with_it(proj, sent):
+    """ORCH-4656: a ticket can wait on several things; waiting_on then shows only one of them (the time)."""
+    sp = space(proj)
+    todo(proj, sp, "A")
+    todo(proj, sp, "B")
+    out = spaces_work.run_now(proj, sp["id"], [{"item": "d1"}, {"item": "d2", "after": "d1"}], BY)
+    rows = ids(out["items"])
+    b = rows["d2"]["ticket"]
+    tickets.wait(proj, b, "2099-01-01T08:00:00Z", None, BY, also=True)
+    assert tickets.load(proj, b)["waiting_on"]["kind"] == "time"
+    row = next(x for x in spaces.view(proj, spaces.load(proj, sp["id"]))["rows"] if x["id"] == b)
+    assert row["after"]["key"] == rows["d1"]["key"]
+    assert spaces_work.take_out(proj, sp["id"], rows["d2"]["key"], BY)["taken"] == [rows["d2"]["key"]]
+    t = tickets.load(proj, b)
+    assert t["status"] == "waiting" and [w["kind"] for w in tickets.waits_of(t)] == ["time"]
+
+
+def test_taking_one_out_leaves_its_waiters_other_ticket_waits(proj, sent):
+    sp = space(proj)
+    for i in range(5):
+        todo(proj, sp, f"T{i}")
+    items = [{"item": f"d{i}"} for i in range(1, 5)] + [{"item": "d5", "after": "d4"}]
+    rows = ids(spaces_work.run_now(proj, sp["id"], items, BY)["items"])
+    e = rows["d5"]["ticket"]
+    tickets.wait(proj, e, None, f"ticket:{rows['d1']['key']}", BY, also=True)
+    spaces_work.take_out(proj, sp["id"], rows["d4"]["key"], BY)
+    t = tickets.load(proj, e)
+    assert t["status"] == "waiting" and [w["ref"] for w in tickets.waits_of(t)] == [rows["d1"]["key"]]

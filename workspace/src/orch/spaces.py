@@ -1084,16 +1084,21 @@ def drop(root: Path, ref, items: list[str] | None, by: str) -> tuple[dict, list[
 # ---- one view for show and the pages ----------------------------------------------------------------------
 
 
+def ticket_waits(t: dict) -> list[dict]:
+    """The tickets of this workspace it waits for now; a ticket can wait on other things too (ORCH-4656)."""
+    return [w for w in tickets.active_waits(t) if w.get("kind") == "ticket" and not w.get("workspace")]
+
+
 def _run_now_fields(root: Path, t: dict, line: list[str]) -> dict:
     """ORCH-4502: a ticket that waits to be started by Run now: on the space's line (waits for a free helper,
     its place from 1) or waiting for another ticket to be finished (that one's key and title)."""
     out: dict = {}
     if t["id"] in line:
         out["in_line"] = line.index(t["id"]) + 1
-    w = t.get("waiting_on") if t.get("status") == "waiting" else None
-    if isinstance(w, dict) and w.get("kind") == "ticket" and not w.get("workspace"):
+    if waits := ticket_waits(t):
         from orch import startwhen
 
+        w = waits[0]
         other = startwhen._load(root, str(w.get("ref") or ""))
         out["after"] = {
             "id": (other or {}).get("id"),
