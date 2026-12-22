@@ -1,5 +1,5 @@
-"""ORCH-4902 (owner picked A, 22 Dec): which finished tickets may stand in the one Review list that closes with one
-click. In doubt a result stays its own card."""
+"""ORCH-4902 (owner picked A, 22 Dec): which finished tickets may stand in the one Review list that closes
+with one click. In doubt a result stays its own card."""
 
 import pytest
 
@@ -83,7 +83,15 @@ def test_a_picture_keeps_its_own_card(proj, run, new_ticket, folder):
         lambda t: t.update(checklist=[]),
         lambda t: t.update(done_when="The flyer is printed in blue"),
     ],
-    ids=["open step", "no evidence", "sent back by you", "failed check", "draft", "no steps", "part not covered"],
+    ids=[
+        "open step",
+        "no evidence",
+        "sent back by you",
+        "failed check",
+        "draft",
+        "no steps",
+        "part not covered",
+    ],
 )
 def test_what_is_not_plainly_done_keeps_its_own_card(proj, run, new_ticket, change):
     tid = _finished(proj, run, new_ticket)
@@ -103,7 +111,9 @@ def test_a_pull_request_not_merged_keeps_its_own_card(proj, run, new_ticket):
         "id": "t_abcdef",
         "title": "Fix",
         "refs": [{"kind": "github-pr", "url": "https://github.com/acme/app/pull/12", "status": "open"}],
-        "checklist": [{"text": "Fix it", "done": True, "evidence": [{"type": "command", "ref": "pytest", "exit": 0}]}],
+        "checklist": [
+            {"text": "Fix it", "done": True, "evidence": [{"type": "command", "ref": "pytest", "exit": 0}]}
+        ],
     }
     assert review.closes_in_list(t, review.check_card(t)) is None
     t["refs"][0]["status"] = "merged"

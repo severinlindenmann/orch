@@ -1713,11 +1713,12 @@ def _evidence_strip(card: dict, stored: dict | None) -> None:
 
 
 def closes_in_list(ticket: dict, card: dict, root: Path | None = None) -> dict | None:
-    """ORCH-4902 (owner picked A, 22 Dec): {got, tested} for a finished ticket whose card may stand in the one list
-    "N results are ready to close"; None = it stays its own card. In the list only: orch itself suggests closing it,
-    every step is done and has evidence, closing has no side note (a pull request not merged, an open sub-ticket),
-    nothing on it is there to look at (a picture, a page, a PDF), it holds no draft, the Reviewer asked nothing
-    about it and it was never sent back. got: what the person got, one line; tested: a check really ran."""
+    """ORCH-4902 (owner picked A, 22 Dec): {got, tested} for a finished ticket whose card may stand in the
+    one list "N results are ready to close"; None = it stays its own card. In the list only: orch itself
+    suggests closing it, every step is done and has evidence, closing has no side note (a pull request not
+    merged, an open sub-ticket), nothing on it is there to look at (a picture, a page, a PDF), it holds no
+    draft, the Reviewer asked nothing about it and it was never sent back. got: what the person got, one
+    line; tested: a check really ran."""
     steps = [c for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do")]
     left = card.get("left") or {}
     if (
@@ -2400,7 +2401,7 @@ def stack(root: Path) -> list[dict]:
             proposal = reviewer.proposal(
                 hist
             )  # Reviewer mode "propose" (owner, 25 Nov): its verdict, one click
-            # ORCH-4902: may stand in the one list that closes with one click (beside the card, not in its digest)
+            # ORCH-4902: may close from the one list (beside the card, not in its digest)
             listed = None if proposal and proposal["verdict"] != "accept" else closes_in_list(t, card, root)
             out.append(
                 {
