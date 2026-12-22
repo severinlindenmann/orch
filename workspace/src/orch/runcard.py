@@ -257,7 +257,8 @@ def _orch_op(argv: list[str], root: Path | None = None) -> dict:
 
 
 def command_in(root: Path, text: str) -> str | None:
-    """The orch command a run card takes at the start of `text` (more words may follow it), or None."""
+    """The orch command a run card runs by a click, at the start of `text` (more words may follow it), or
+    None. Only a typed operation counts: when _orch_op names none for a command, it is not one."""
     words = text.split()[:COMMAND_WORDS]
     for n in range(len(words), 1, -1):
         for tail in (".,;:!?)", ".,;:!?)\"'"):  # the sentence's own marks; a quote may be the command's
@@ -265,8 +266,8 @@ def command_in(root: Path, text: str) -> str | None:
             if "'" in command or any(c in _SHELL for c in command):
                 continue
             with contextlib.suppress(Refused, ValueError):
-                _orch_op(shlex.split(command), root)
-                return command
+                if _orch_op(shlex.split(command), root):
+                    return command
     return None
 
 

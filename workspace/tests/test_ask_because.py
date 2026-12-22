@@ -90,7 +90,7 @@ def test_a_command_no_card_takes_gets_the_step_that_works(proj, run, new_ticket)
     """ORCH-4855: the hint named --run for a command a run card refuses."""
     tid = new_ticket("Files")
     out = _ask_text(run, tid, "Only you can: will you run orch review security 1 fixed-by 2?")
-    assert "--run" not in out and "no card can run" in out
+    assert "--run" not in out and "no card runs by a click" in out
     back = re.search(r"orch ask .*? --take-back q\d+", out).group()
     code, out, err = run(*shlex.split(back.replace("<reason>", "Not needed"))[1:], "--by", "agent:helper")
     assert code == 0, out + err

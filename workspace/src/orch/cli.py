@@ -1518,9 +1518,9 @@ def _command_hint(t: dict, q: dict, held: tuple[str, bool]) -> str:
             f"a run card: orch ask {tid} \"<question>\" --run '{held[0]}' (then take this one back: {back})."
         )
     return (
-        "Hint: the question holds an orch command that no card can run. If you may run it, run it and take "
-        f"this question back: {back}. If only the person may, the question must say: type it in a terminal "
-        "in the workspace folder."
+        "Hint: the question holds an orch command that no card runs by a click. If you may run it, run it "
+        f"and take this question back: {back}. If only the person may, the question must say: type it in a "
+        "terminal in the workspace folder."
     )
 
 
