@@ -2705,15 +2705,6 @@ def start(
         )
     )
 
-    def start_opts(how: str) -> dict:
-        """The start's own choices (runs_live.again plus model and priority), names and words only."""
-        o = runs_live.again(how, agent, fresh, allow, credit)
-        if model:
-            o["model"] = model
-        if priority != "normal":
-            o["priority"] = priority
-        return o
-
     if asks and not brake.is_person(by):
         from orch import limitstop
 
@@ -2728,6 +2719,16 @@ def start(
                 f"{runs_live.ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
                 {"pending": True, "held": why},
             )
+
+    def start_opts(how: str) -> dict:
+        """The start's own choices (runs_live.again plus model and priority), names and words only."""
+        o = runs_live.again(how, agent, fresh, allow, credit)
+        if model:
+            o["model"] = model
+        if priority != "normal":
+            o["priority"] = priority
+        return o
+
     if mode == "live":
         notice = adapters.command_notice(name, mode, root)
         r = runs_live.start_live(

@@ -3128,14 +3128,14 @@ def start_waiting(root: Path) -> list[str]:
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.held(root, tid):
             continue
-        if _line_limit(root, tid):
-            continue  # ORCH-4784: its account is used up; one behind it on another account may go
         if auto_hold(root, tid, items[0]["by"]):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
         if _status(root, tid) in ("done", "dropped"):
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
         if holders.holder(root, tid) is not None:
             continue  # ORCH-2510: a live session outside orch works it; it starts once that session ends
+        if _line_limit(root, tid):
+            continue  # ORCH-4784: its account is used up; one behind it on another account may go
         phone = items[0].get("phone")
         if phone and not people.phone_may_start(root, str(phone), items[0].get("at")):
             continue  # ORCH-1161: the phone that asked for it was cut, unpaired or tied again meanwhile
