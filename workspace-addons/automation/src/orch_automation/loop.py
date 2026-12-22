@@ -100,7 +100,7 @@ RETRY = "retry_start"  # automation state: {"n": tries planned so far, "at": the
 RETRY_MINUTES = (5, 15, 60, 240, 720)
 NEEDS_PERSON = (
     "not allowed on this computer",
-    "needs local approval",
+    "needs local ",  # a command or add-on this computer has to be told to trust
     "no helper is set yet",
     "not started on",  # a credit or account that is used up or refused (runs.py)
 )
