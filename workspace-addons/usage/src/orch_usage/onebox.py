@@ -27,6 +27,12 @@ def _time(value: object) -> datetime | None:
     return t if t is None or t.tzinfo else t.replace(tzinfo=UTC)
 
 
+def _second(value: object) -> str | None:
+    """A time as Usage writes it, to the second: two sources of the same reset then read the same."""
+    t = _time(value)
+    return store.utc_text(t) if t else None
+
+
 def full(acc: dict, at: datetime) -> bool:
     """The account is on, here, and has used all it may. A window that started again since the last look is not full."""
     if not acc.get("on") or acc.get("missing") or not spread.skipped(acc):
@@ -50,7 +56,10 @@ def free_at(acc: dict, at: datetime) -> str | None:
 
 
 def first_back(accounts: list[dict], at: datetime) -> tuple[dict, str] | None:
-    """(the full account that starts again first, when), or None when no time is known."""
+    """(the full account that starts again first, when), or None when it is not known: a subscription without a time
+    may be the first. A credit without one never starts again by itself."""
+    if any(a["type"] == "subscription" and not free_at(a, at) for a in accounts):
+        return None
     known = [(t, a) for a in accounts if (t := free_at(a, at))]
     if not known:
         return None
@@ -89,11 +98,12 @@ def pick(m: dict, at: datetime | None = None, moves: bool = False, starts: dict 
                 failed.append(hit[1])
         elif w != switching.ALL_AT_LIMIT_ALERT and not w.startswith(NO_SWITCHER):
             unread.append(w)
-    if unread:
-        return {"kind": "unread", "tone": "attn", "title": None, "text": " ".join(unread)}
-    box = _none_has_room(m, subs, starts) if starts is not None else _all_full(m, subs, in_use, at, moves)
+    box = _none_has_room(m, subs, starts, at) if starts is not None else _all_full(m, subs, in_use, at, moves)
     if box:
         return box
+    if unread:
+        again = {"do": "again", "words": "Try again"}
+        return {"kind": "unread", "tone": "attn", "title": None, "text": " ".join(unread), "button": again}
     waiting = m.get("waiting") or []
     if waiting:
         kinds = _names([w["kind"] for w in waiting])
@@ -101,7 +111,7 @@ def pick(m: dict, at: datetime | None = None, moves: bool = False, starts: dict 
             "kind": "waiting",
             "tone": "attn",
             "title": f"Work for {kinds} waits",
-            "text": f"{waiting[0]['why']} Raise a stop or limit, or allow another account for {kinds} with Change rules.".strip(),
+            "text": f"{' '.join(dict.fromkeys(w['why'] for w in waiting))} Raise a stop or limit, or allow another account for {kinds} with Change rules.".strip(),
         }
     stuck = in_use is None or full(in_use, at)  # nothing takes the work until the person or a reset helps
     room = [a for a in subs if a is not in_use and _room(a, at)]
@@ -166,15 +176,21 @@ def _all_full(m: dict, subs: list[dict], in_use: dict | None, at: datetime, move
     return _full_box(m, fulls, back[0]["label"] if back else None, back[1] if back else None)
 
 
-def _none_has_room(m: dict, subs: list[dict], starts: dict) -> dict | None:
+def _none_has_room(m: dict, subs: list[dict], starts: dict, at: datetime) -> dict | None:
     """One account per helper: the start's own judgement says that none has room and when the first has again."""
     if starts["account"] or not starts["until"]:
         return None
+    until = _second(starts["until"])
     first = next(
-        (a["label"] for a in subs if starts["until"] in [b.get("resets_at") for b in a["bars"]]), None
+        (
+            a["label"]
+            for a in subs
+            if until and until in [_second(b.get("resets_at")) for b in a.get("bars") or []]
+        ),
+        None,
     )
     fulls = [a for a in m["accounts"] if a["on"] and not a["missing"]]
-    return _full_box(m, fulls, first or "one", starts["until"])
+    return _full_box(m, fulls, first or "one", until)
 
 
 def _full_box(m: dict, fulls: list[dict], first: str | None, until: str | None) -> dict:

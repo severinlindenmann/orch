@@ -2267,7 +2267,7 @@
    "label": "Usage",
    "order": 35
   },
-  "description": "Every account the helpers spend on, its limits, its order and a history of every change.",
+  "description": "Every account the helpers spend on, where it stops, its order and a history of every change.",
   "docs": "docs.json",
   "docs_pages": [
    {

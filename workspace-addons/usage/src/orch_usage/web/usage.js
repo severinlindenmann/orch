@@ -904,6 +904,7 @@
       add.click();
       add.scrollIntoView({block: 'center'});
     }),
+    again: b => boxButton(b, e => { e.currentTarget.disabled = true; load(true); }),
     'switch-on': b => boxButton(b, e => act('switching', 'on', e.currentTarget)),
     // ORCH-2522: a stop of its own gets a button, never a typed command
     raise: b => boxButton(b, e => act('limit', b.value.account + ':' + b.value.period + ':' + b.value.value, e.currentTarget)),
@@ -911,6 +912,7 @@
     seen: b => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(b.value || '') ? boxButton(b, e => act('seen', 'runs-out:' + b.value, e.currentTarget)) : null,
   };
   const boxButton = (b, onclick) => h('button', {className: 'btn outline sm', type: 'button', 'data-box-do': b.do, text: b.words, onclick});
+  const STANDS = new Set(['sign-in', 'all-full', 'unread', 'waiting', 'switch-failed']);
   function oneBox(b) {
     let title = b.title, text = b.text;
     if (b.kind === 'flapping') {
@@ -1261,14 +1263,16 @@
     $('auto-row').hidden = elsewhere || !!m.per_start;
     $('owner-tag').hidden = !tag;
     $('owner-tag').textContent = tag || '';
-    if (elsewhere && !own.followed && !(m.box && !editing)) {  // ORCH-4912: one box at a time, the one that matters now first
+    // ORCH-4912: one box at a time: work that stands still first, then the choice who switches, then the rest
+    const ask = elsewhere && !own.followed && (editing || !m.box || !STANDS.has(m.box.kind));
+    if (ask) {
       parts.push(h('div', {className: 'banner', role: 'status'}, h('div', {className: 'grow'},
         h('h3', {text: own.words.title}), h('p', {text: own.words.text}),
         h('div', {className: 'row space-top'},
           h('button', {className: 'btn primary sm', type: 'button', text: own.words.follow, onclick: e => act('switcher', 'follow', e.currentTarget)}),
           h('button', {className: 'btn outline sm', type: 'button', text: own.words.take, onclick: e => act('switcher', 'take-over', e.currentTarget)})))));
     }
-    parts.push(...(editing ? editView(m) : overview(m)));
+    parts.push(...(editing ? editView(m) : overview(ask ? {...m, box: null} : m)));
     // ORCH-2746: whose accounts these are
     parts.push(h('p', {className: 'meta'}, m.computer_wide ? 'Subscriptions are shared by every workspace on this computer; API credits and helper tools added here belong to this workspace. ' : '',
       'Logins and keys are never shown here.'));

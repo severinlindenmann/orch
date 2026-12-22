@@ -190,3 +190,29 @@ def test_with_one_account_per_helper_the_starts_judgement_counts():
     ]
     unread = {"account": None, "rooms": 0, "until": None}
     assert onebox.pick(m, AT, moves=True, starts=unread) is None
+
+
+def test_all_full_is_not_hidden_by_a_smaller_notice():
+    m = model(acc("anna", 100, active=True), warnings=["1 account(s) in the Usage folder could not be read."])
+    assert onebox.pick(m, AT, moves=True)["kind"] == "all-full"
+
+
+def test_a_subscription_without_a_time_may_be_first_so_no_time_is_named():
+    m = model(acc("anna", 100, active=True, back=None), acc("ben", 100))
+    assert onebox.pick(m, AT, moves=True)["until"] is None
+    never = model(
+        acc("anna", 100, active=True), credit("Key", 50.0)
+    )  # a spent credit does not come back by itself
+    assert onebox.pick(never, AT, moves=True)["until"] == SOON
+
+
+def test_the_starts_time_finds_its_account_in_the_switchers_own_format():
+    m = model(acc("anna", 100, active=True, back="2026-12-22T20:53:00.25+00:00"), acc("ben", 100, back=LATER))
+    box = onebox.pick(m, AT, moves=True, starts={"account": None, "rooms": 0, "until": SOON})
+    assert "when anna starts again" in box["text"] and box["until"] == SOON
+
+
+def test_each_kind_that_waits_keeps_its_own_reason():
+    rows = [{"kind": "Code", "why": "No room for Code."}, {"kind": "Reviews", "why": "No room for Reviews."}]
+    text = onebox.pick(model(acc("anna", 5, active=True), waiting=rows), AT)["text"]
+    assert "No room for Code." in text and "No room for Reviews." in text
