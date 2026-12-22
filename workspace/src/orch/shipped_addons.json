@@ -785,6 +785,40 @@
   "ticket_view": [],
   "version": "0.1.0"
  },
+ "fleet": {
+  "about": {
+   "can": "Set up servers and customer workspaces from one fleet file",
+   "group": "computer",
+   "until": "Servers are set up by hand"
+  },
+  "acts": {},
+  "agents_block": "skills/orch-fleet/AGENTS-block.md",
+  "background": false,
+  "before_start": false,
+  "chat_notes": [],
+  "checks_own_stop": false,
+  "description": "Set up a whole orch installation on a Linux server from one fleet file.",
+  "gitignore": [],
+  "home_card": [],
+  "leave": false,
+  "name": "fleet",
+  "needs": false,
+  "orch_api": 1,
+  "recommended": false,
+  "requires": [],
+  "run": "orch_fleet",
+  "run_card": [],
+  "runs_agents": false,
+  "schema": "orch.addon/1",
+  "selfcheck": [],
+  "skill": "skills/orch-fleet",
+  "ticket_ext_inert": false,
+  "ticket_fields_section": null,
+  "ticket_links": [],
+  "ticket_panel": [],
+  "ticket_view": [],
+  "version": "0.1.0"
+ },
  "focus": {
   "about": {
    "can": "Watch helpers work live and answer them",
