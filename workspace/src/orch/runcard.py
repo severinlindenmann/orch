@@ -20,7 +20,8 @@ Safety (plan challenged on 19 Nov, see the ticket's run-card-plan.md):
   for word in its manifest ([[run_card]], with its words; ORCH-1749). Any other `orch ...` never runs by a
   click (ORCH-4903, owner picked A on 22 Dec): it is a card of class "copy" that only Run in terminal starts,
   after the person's Enter there; Run once, the phone and helpers are refused. It runs this orch, by its own
-  path, without a helper's variables, and may not name who runs it (--by).
+  path, without a helper's variables, and may not name who runs it (--by). A browser that may not open the
+  card's window types it into the plain terminal instead (ORCH-3197), also without Enter.
 - Other commands (with one more confirm): one program, no shell, no interpreter with inline code, no sudo or
   env prefix, resolved to an absolute path in the system folders (never inside the workspace or a temp
   folder), a small fixed environment. The click must say `confirmed`.
@@ -413,6 +414,10 @@ def parse(root: Path, command, changes=None, undo=None, *, login: bool = False) 
         return spec
     if base.casefold() in ("orch", "orch.exe") and prog != "orch":
         _refuse("Run orch by its name: orch ...")
+    from orch import runonce
+
+    if base in (*runonce.WRAPPERS, "uv", "uvx") and any(a.rsplit("/", 1)[-1] == "orch" for a in argv[1:]):
+        _refuse("Run orch by its name: orch ...")  # not env orch ...: it would get Run once
     op = _orch_op(argv, root) if base == "orch" else None
     if op is not None:
         if "before" in op:

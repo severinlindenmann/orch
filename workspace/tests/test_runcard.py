@@ -83,6 +83,8 @@ def test_the_helper_cannot_put_its_own_words_on_an_orch_card(tk, run):
         ("orch review security 5670 fixed-by 5728 --by=human:x", "Leave --by out"),
         ("orch", "whole orch command"),
         ("ORCH review security 5670 fixed-by 5728", "by its name"),
+        ("env orch review security 5670 fixed-by 5728", "by its name"),
+        ("uv run orch review security 5670 fixed-by 5728", "by its name"),
         ("/tmp/orch config set workflow.reviewer on", "by its name"),
         ("orch config set workflow.reviewer on; rm -rf ~", "no shell operators"),
         ("orch config set workflow.reviewer on && true", "no shell operators"),
