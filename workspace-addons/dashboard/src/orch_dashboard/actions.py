@@ -25,7 +25,14 @@ from . import people, runfiles
 from .data import forget_static, publish_connected, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
-from .mobile import MOBILE_OPS, MOBILE_REQUIRED_ADDONS, MOBILE_STDIN_OPS, OWNER_ONLY_OPS, WEB_APP_OWNER_ONLY
+from .mobile import (
+    EVERYONE_MOBILE_OPS,
+    MOBILE_OPS,
+    MOBILE_REQUIRED_ADDONS,
+    MOBILE_STDIN_OPS,
+    OWNER_ONLY_OPS,
+    WEB_APP_OWNER_ONLY,
+)
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
 try:
@@ -2888,9 +2895,84 @@ BROWSER_ENV = "ORCH_BROWSER_PERSON"  # orch.people.BROWSER_ENV: the core refuses
 REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "orch_request_person", default=None
 )
+# ORCH-4980 (owner, 22 Dec 2026): a person signed in under their own name works on tickets; everything that runs a
+# command or changes helpers, add-ons, connections, publish, updates or settings is the owner's alone. One rule, no rights per
+# action (R4.1): the list says what everyone may do, so an op nobody put here is the owner's.
+EVERYONE_OPS = frozenset(
+    {
+        # tickets: their fields, tasks, files, references, questions and cards
+        *("answer", "question.discard", "review.answer", "review.undo", "log"),
+        *("ticket.new", "ticket.paste", "ticket.attach", "ticket.patch", "ticket.changes", "ticket.edit"),
+        *("ticket.order", "ticket.model", "ticket.kind", "ticket.field", "ticket.wait", "triage.start"),
+        *(
+            "check.add",
+            "check.set",
+            "check.wont_do",
+            "check.reopen",
+            "check.edit",
+            "check.remove",
+            "check.move",
+        ),
+        *("ref.add", "ref.rm", "pull.merge", "copies.ask-update"),
+        # a ticket's helper: start, stop and write to it
+        *("run.start", "run.stop", "run.interrupt", "run.send", "run.take_back", "run.continue"),
+        *("session.new", "session.reopen", "session.end", "session.bind", "session.unbind"),
+        *("session.pin", "session.name"),
+        # chat, also with phones and connected workspaces
+        *("chat.say", "chat.read", "chat.make_ticket", "chat.name", "chat.pin", "chat.on", "chat.model"),
+        *("chat.delete", "chat.seen", "chat.rate", "chat.again", "chat.card", "chat.make", "chat.unmake"),
+        *("chat.move", "chat.send_ws", "chat.sync_ws"),
+        *EVERYONE_MOBILE_OPS,
+        # the Inbox and spaces
+        *("inbox.drop", "inbox.put", "inbox.new", "inbox.delete", "inbox.restore", "inbox.back"),
+        *("space.new", "space.edit", "space.todo", "space.done", "space.move", "space.run", "space.unrun"),
+        *("space.remove", "space.notes", "space.lead", "space.finish", "space.reopen"),
+        # who this browser is: the server answers these for a person with their own sign-in
+        *("person.set", "person.add"),
+    }
+)
+# The add-on buttons that are work on a ticket or only read; every other add-on button is the owner's.
+EVERYONE_ACTS = frozenset(
+    {
+        *(("sync", "status"), ("services", "list"), ("pull-requests", "refresh")),
+        *(("context", v) for v in ("new-ticket", "keep", "link", "accept", "decline")),
+        *(("factory", "idea"), ("factory", "ask")),
+    }
+)
+OWNER_ONLY = "Only the owner can run commands or change the setup, so ask the owner to do this."
+TYPE_OWNER_ONLY = (
+    "Only the owner can type into a helper's screen or allow what it asks there, so write to the helper in its chat "
+    "or ask the owner."
+)
+
+
+def _is_terminal(root: Path | None, args: dict) -> bool:
+    """These session arguments name the plain terminal: by its kind, or by its id whatever kind is said."""
+    sid = args.get("session")
+    if args.get("kind") == "terminal" or root is None or not isinstance(sid, str):
+        return args.get("kind") == "terminal"
+    from orch import sessions
+
+    try:
+        return sessions.find(root, sid)[0] == "terminal"  # the core finds it the same way
+    except Exception:  # noqa: BLE001 - no such session: the core refuses the op in its own words
+        return False
+
+
+def everyone_may(op, args, root: Path | None = None) -> bool:
+    """May a person who is not the owner do this (ORCH-4980)? Anything not listed: no."""
+    a = args if isinstance(args, dict) else {}
+    if op == "addon.act":
+        addon, verb = a.get("addon"), a.get("verb")
+        return isinstance(addon, str) and isinstance(verb, str) and (addon, verb) in EVERYONE_ACTS
+    if not isinstance(op, str) or op not in EVERYONE_OPS:
+        return False
+    return not (op.startswith("session.") and _is_terminal(root, a))  # a shell on this computer
+
+
 # ORCH-4350: this request is the workspace's owner on their own password or remote sign-in (tokenlogin.is_owner,
-# from the session record on the server, never the request). Set by the server per request; it lets only the
-# OWNER_SIGNIN_OPS through (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
+# from the session record on the server, never the request). Set by the server per request; the core's own walls
+# (BROWSER_ENV) open only for the OWNER_SIGNIN_OPS (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
 # that Run in terminal turns on first), nothing else that is the owner's alone (people list, web apps).
 OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | {"terminal-typing.set"}
 REQUEST_OWNER: contextvars.ContextVar[bool] = contextvars.ContextVar("orch_request_owner", default=False)
@@ -3342,6 +3424,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(
             ADDON_LINK_OWNER_ONLY
         )  # outside code runs as the owner: never another person's click
+    if REQUEST_PERSON.get() and not REQUEST_OWNER.get() and not everyone_may(op, args, root):
+        raise NeedsPerson(OWNER_ONLY)  # ORCH-4980: the server refuses it first; this is the second wall
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op == "addon.link":  # an add-on from a git link (ORCH-4320)
@@ -3752,6 +3836,8 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
                 else "orch cannot renew logins in this workspace."
             ) from None
         fds = () if fd is None else (fd,)
+    elif op in SESSION_GRANT_OPS and REQUEST_PERSON.get() and not REQUEST_OWNER.get():
+        pass  # ORCH-4980: raising a session's permission mode is the owner's; without the grant the core refuses it
     elif op in (DRAFT_GRANT_OPS | SESSION_GRANT_OPS) and session:
         # ORCH-582: a draft (and the Check of a ticket with one) is answered only by a signed-in person; the
         # core takes nothing else as proof, whatever --by or --via say. Without a session: no grant, and the

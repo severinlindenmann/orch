@@ -1,0 +1,233 @@
+"""ORCH-4980: a person signed in under their own name who is not the owner works on tickets; everything that runs a
+command or changes helpers, add-ons, relay, publish, updates or settings is the owner's alone, whichever way the owner
+signed in (the sign-in link, their own password or the relay)."""
+
+import json
+
+import pytest
+
+pytest.importorskip("orch")
+
+from orch import pagelaunch, pagesession
+
+from orch_dashboard import actions, tokenlogin
+
+from .test_token_login import _relay_signin, live, req  # noqa: F401  (live is a fixture)
+
+# Ops the server itself runs (never in actions.OPS)
+SERVER_OPS = {
+    "update.start",
+    "dashboard.restart",
+    "tools.update",
+    "addon.add",
+    "addon.link",
+    "app.env.set",
+    "link.connect",
+    "link.share",
+    "logins.code",
+    "logins.replace",
+    "relay.connect",
+    "relay.web_app",
+    "update.note.dismiss",
+    "update.check.dismiss",
+}
+OWNERS = sorted((set(actions.OPS) | SERVER_OPS) - actions.EVERYONE_OPS - {"addon.act"})
+# Ops the owner's own password or relay sign-in never had: only the sign-in link's session (ORCH-1486, 4190, 4320)
+LINK_ONLY = {op for op in OWNERS if op.startswith("people.")} | {"relay.web_app", "addon.link"}
+TERM = {
+    "/api/term/input": {"ticket": "t_abc123", "data": "!id\r"},
+    "/api/term/keys": {"ticket": "t_abc123", "items": [{"text": "!id"}]},
+    "/api/term/confirm": {"ticket": "t_abc123", "answer": "yes", "digest": "a" * 64},
+    "/api/term/typing": {"ticket": "t_abc123", "page": "p", "on": True},
+}
+
+
+def _password(monkeypatch, owner):
+    """A password sign-in as orch.dashlogin keeps it; the person's record says whether they are the owner."""
+    from orch import personid, signin
+
+    cookie, page = _relay_signin(monkeypatch, "member")
+    before = tokenlogin.current
+
+    def current(h, need_page=True):
+        tok = before(h, need_page=need_page)
+        return {**tok, "door": "password", "person": "p_abcdefgh"} if tok else None
+
+    monkeypatch.setattr(tokenlogin, "current", current)
+    monkeypatch.setattr(signin, "person", lambda root, pid: {"id": pid, "name": "Anna", "owner": owner})
+    monkeypatch.setattr(personid, "signin_label", lambda door, pid: f"pw.{pid}")
+    return cookie, page
+
+
+def _link(root, port):
+    host = f"127.0.0.1:{port}"
+    tok = pagelaunch.write_launch_token(root, "dashboard")
+    st, ck, body = req(port, "POST", "/session", {"token": tok}, host=host, https=False)
+    assert st == 200
+    return {"host": host, "https": False, "cookie": ck.split(";")[0], "page": json.loads(body)["secret"]}
+
+
+def test_the_rule_covers_what_the_owner_named():
+    named = {
+        *("config.agent.add", "config.agent.test", "copies.set", "config.permissions", "card.run"),
+        *("checks.approve", "private.allow", "askwhen.set", "setting.set", "relay.connect", "link.connect"),
+        *("addon.add", "addon.set", "addon.uninstall", "update.start", "tools.update", "dashboard.restart"),
+        *("logins.replace", "ticket.key", "config.agent", "workflow.set", "update.auto", "app.set"),
+    }
+    assert named <= set(OWNERS)
+    # nothing in the list that does not exist (a typo would silently be the owner's)
+    assert actions.EVERYONE_OPS <= set(actions.OPS) | {
+        *("inbox.drop", "session.pin", "session.name", "person.set", "person.add"),
+    }
+
+
+@pytest.mark.parametrize("door", ["relay", "password"])
+def test_another_person_is_refused_every_owner_op_and_nothing_runs(live, monkeypatch, door):  # noqa: F811
+    _root, start, calls = live
+    port = start()
+    cookie, page = (
+        _relay_signin(monkeypatch, "member") if door == "relay" else _password(monkeypatch, owner=False)
+    )
+    for op in OWNERS:
+        for key in (page, None):  # with the page key, and with the cookie alone
+            st, _, body = req(port, "POST", "/api/act", {"op": op, "args": {}}, cookie=cookie, page=key)
+            text = body.decode()
+            assert st == 403 and text.startswith("Only the owner"), (op, st, text)
+    assert not calls
+
+
+@pytest.mark.parametrize("door", ["link", "relay", "password"])
+def test_the_owner_is_never_refused_by_the_rule(live, monkeypatch, door):  # noqa: F811
+    root, start, _calls = live
+    port = start()
+    ran = []
+    monkeypatch.setattr(
+        actions,
+        "run_op",
+        lambda r, b, op, args, session=False: (ran.append((op, session)), (422, "ran", None))[1],
+    )
+    if door == "link":
+        kw = _link(root, port)
+    else:
+        c, p = _relay_signin(monkeypatch, "owner") if door == "relay" else _password(monkeypatch, owner=True)
+        kw = {"cookie": c, "page": p}
+    ops = [op for op in OWNERS if op in actions.OPS and (door == "link" or op not in LINK_ONLY)]
+    for op in ops:
+        st, _, body = req(port, "POST", "/api/act", {"op": op, "args": {}}, **kw)
+        assert (st, body) == (422, b"ran"), (op, st, body)
+    assert ran == [(op, True) for op in ops]
+
+
+@pytest.mark.parametrize("path", sorted(TERM))
+def test_typing_and_the_helpers_prompt_are_the_owners(live, monkeypatch, path):  # noqa: F811
+    from orch_dashboard import server, termbridge, termsession
+
+    _root, start, _calls = live
+    port = start()
+    hit = []
+    monkeypatch.setattr(server, "_typing_allowed", lambda root, plain=False: True)
+    for mod, name in (
+        (termbridge, "type_text"),
+        (termbridge, "claim"),
+        (termsession, "keys"),
+        (termsession, "answer"),
+    ):
+        monkeypatch.setattr(mod, name, lambda *a, **k: (hit.append(1), (200, "{}"))[1])
+    cookie, page = _relay_signin(monkeypatch, "member")
+    st, _, body = req(port, "POST", path, TERM[path], cookie=cookie, page=page)
+    assert st == 403 and body.startswith(b"Only the owner can type") and not hit, (st, body)
+    cookie, page = _relay_signin(monkeypatch, "owner")
+    st, _, body = req(port, "POST", path, TERM[path], cookie=cookie, page=page)
+    assert st == 200 and hit == [1], (st, body)
+    st, _, body = req(port, "POST", path, TERM[path], **_link(_root, port))
+    assert st == 200 and hit == [1, 1], (st, body)
+
+
+def test_another_person_still_works_on_tickets(live, monkeypatch):  # noqa: F811
+    _root, start, calls = live
+    port = start()
+    cookie, page = _relay_signin(monkeypatch, "member")
+    for op, args in (
+        ("log", {"ticket": "t_abc123", "text": "hello"}),
+        ("run.start", {"ticket": "t_abc123"}),
+        ("session.new", {"kind": "empty"}),
+    ):
+        calls.clear()
+        st, _, body = req(port, "POST", "/api/act", {"op": op, "args": args}, cookie=cookie, page=page)
+        assert b"Only the owner" not in body and calls, (op, st, body)
+        assert any("human:relay.rp_sev01" in argv for argv in calls), (op, calls)
+
+
+@pytest.mark.parametrize(
+    "op, args, ok",
+    [
+        ("session.new", {"kind": "terminal"}, False),
+        ("session.new", {"kind": "empty"}, True),
+        ("addon.act", {"addon": "services", "verb": "start", "target": "x"}, False),
+        ("addon.act", {"addon": "automation", "verb": "allow-script", "target": "x"}, False),
+        ("addon.act", {"addon": "factory", "verb": "start", "target": "x"}, False),
+        ("addon.act", {"addon": "services", "verb": "list", "target": "services"}, True),
+        ("addon.act", {"addon": "context", "verb": "link", "target": "x", "value": "A-1"}, True),
+        ("addon.act", {"addon": ["services"], "verb": "list"}, False),
+        ("addon.act", None, False),
+        ("something.new", {}, False),
+    ],
+)
+def test_what_depends_on_the_arguments(op, args, ok):
+    assert actions.everyone_may(op, args) is ok
+
+
+@pytest.mark.parametrize("op", ["session.new", "session.end", "session.bind", "session.unbind"])
+def test_the_plain_terminal_named_by_its_id_is_the_owners(live, op):  # noqa: F811
+    """kind says "empty", the id is the terminal's: the core goes by the id, so the rule does too."""
+    from orch import tickets
+
+    root, _start, calls = live
+    shell = tickets.ensure_session(root, "terminal", "human:t")
+    empty = tickets.ensure_session(root, "empty", "human:t")
+    args = {"kind": "empty", "session": shell}
+    assert actions.everyone_may(op, args, root) is False
+    assert actions.everyone_may(op, {**args, "session": empty}, root) is True
+    tok = actions.REQUEST_PERSON.set("relay.rp_sev01")
+    try:
+        with pytest.raises(actions.NeedsPerson, match="Only the owner"):
+            actions.run_op(root, pagesession.SELF, op, args, session=True)
+    finally:
+        actions.REQUEST_PERSON.reset(tok)
+
+
+def test_run_op_is_a_second_wall(tmp_path):
+    tok = actions.REQUEST_PERSON.set("relay.rp_sev01")
+    try:
+        for op in OWNERS:
+            with pytest.raises(actions.NeedsPerson, match="Only the owner"):
+                actions.run_op(tmp_path, pagesession.SELF, op, {}, session=True)
+    finally:
+        actions.REQUEST_PERSON.reset(tok)
+
+
+def test_another_person_gets_no_grant_to_raise_a_permission_mode(live):  # noqa: F811
+    from orch import renew
+
+    root, _start, _calls = live
+    tok = actions.REQUEST_PERSON.set("relay.rp_sev01")
+    try:
+        env, fds = actions._person_env(root, pagesession.SELF, "session.new", True)
+        assert renew.GRANT_ENV not in env and fds == ()
+    finally:
+        actions.REQUEST_PERSON.reset(tok)
+
+
+def test_session_me_lists_what_another_person_may_do(live, monkeypatch):  # noqa: F811
+    _root, start, _calls = live
+    port = start()
+    for right in ("owner", "member"):
+        cookie, page = _relay_signin(monkeypatch, right)
+        st, _, body = req(port, "GET", "/session/me", cookie=cookie, page=page)
+        me = json.loads(body)
+        assert st == 200
+        if right == "owner":
+            assert "may" not in me
+        else:
+            assert me["may"]["ops"] == sorted(actions.EVERYONE_OPS)
+            assert ["services", "list"] in me["may"]["acts"] and me["may"]["why"] == actions.OWNER_ONLY

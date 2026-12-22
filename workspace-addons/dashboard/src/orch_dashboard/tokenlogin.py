@@ -278,6 +278,14 @@ def me_get(h) -> None:
         out = {"login": "link", "person": listed["me"]}
     else:
         out = {"login": None, "person": None}
+    if h._other_person():  # ORCH-4980: the page greys what only the owner may do, from the server's own list
+        from . import actions
+
+        out["may"] = {
+            "ops": sorted(actions.EVERYONE_OPS),
+            "acts": sorted(actions.EVERYONE_ACTS),
+            "why": actions.OWNER_ONLY,
+        }
     out["people"] = listed["people"]
     out["sign_in_page"] = (
         _dashlogin() is not None

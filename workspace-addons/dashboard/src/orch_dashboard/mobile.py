@@ -285,6 +285,16 @@ MOBILE_STDIN_OPS = {
 }
 
 
+# ORCH-4980: talking to phones and connected workspaces is work on tickets; the connection itself, who is trusted and
+# the webhooks are the owner's (actions.EVERYONE_OPS).
+EVERYONE_MOBILE_OPS = frozenset(
+    {
+        *("message.send", "relay.reply", "relay.topic"),
+        *("group.say", "group.share", "group.add", "group.remove"),
+    }
+)
+
+
 MOBILE_OPS = {
     "group.say": _group_say,
     "group.share": _group_share,

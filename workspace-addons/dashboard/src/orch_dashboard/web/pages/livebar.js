@@ -33,7 +33,7 @@ const LIVEBAR_NEW = [
 // (Settings > People, "Let me type into the plain terminal"); without that it could only be watched.
 const LIVEBAR_PAID = 'uses paid helper time';
 function liveBarNewKinds(settings) {
-  return LIVEBAR_NEW.filter(n => n.kind !== 'terminal' || settings?.terminal_typing_on === true);
+  return LIVEBAR_NEW.filter(n => n.kind !== 'terminal' || (settings?.terminal_typing_on === true && (typeof window !== 'object' || window.orchLogin?.may?.('session.new', {kind:'terminal'}) !== false)));
 }
 const liveBarNewCost = kind => kind === 'terminal' ? 'no helper time' : LIVEBAR_PAID;
 
