@@ -26,7 +26,7 @@ function run(status, text, opts = {}, made = []) {
     location: loc,
     history: { replaceState() { loc.hash = ''; } }, navigator: nav, Headers: class { constructor() { this.got = {}; } set(k, v) { this.got[k] = v; } }, URL, Object, JSON, Promise,
   };
-  if (opts.login) window.orchLogin = { available: () => true, showLogin: (n) => { opts.shown.push(n); } };
+  if (opts.login) window.orchLogin = { available: () => true, linkFailed: () => { opts.shown.push(window.orchLinkNote); } };
   vm.runInNewContext(src, ctx);
   if (opts.paste) {  // a sign-in link pasted into the open tab: only the hash changes, no load
     loc.hash = opts.paste;

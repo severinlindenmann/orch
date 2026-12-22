@@ -95,21 +95,35 @@
     var login = window.orchLogin;
     if (login && login.available() && t.indexOf("watch-only") === -1) {
       var first = (/^[^.]*\./.exec(t) || ["This sign-in link did not work."])[0];
-      login.showLogin(first + " Ask the person who sent it for a new one.");
+      tell(login, first + " Ask the person who sent it for a new one.");
       return undefined;
     }
     showSignIn(t);
     return new Promise(function () { /* a refused link: nothing starts, the words stay */ });
   }
+  // the page address before the token stays (a live page address of one ticket, then #launch=...)
+  function cleanAddress() {
+    history.replaceState(null, "", location.pathname + location.search + (location.hash || "").replace(/[#&]launch=.*$/, ""));
+  }
+  // The line about a link that did not work waits in window.orchLinkNote: login.js shows it above the sign-in, and only
+  // in a browser that is not signed in (a signed-in one keeps its dashboard, ORCH-4883).
+  function tell(login, words) {
+    window.orchLinkNote = words;
+    if (login) login.linkFailed();
+  }
   function spend(loading) {
-    var m = /[#&]launch=([A-Za-z0-9_-]{20,64})/.exec(location.hash || "");
-    if (!m) return false;
+    if (!/[#&]launch=/.test(location.hash || "")) return false;
+    var m = /[#&]launch=([A-Za-z0-9_-]{20,64})(?![A-Za-z0-9_-])/.exec(location.hash);
+    if (!m) {  // cut off, too long or with other characters (ORCH-4883): no code to send, so say it did not work
+      cleanAddress();
+      tell(window.orchLogin, "This sign-in link did not work. Part of it may be missing: copy the whole link, or ask the person who sent it for a new one.");
+      return true;
+    }
     // The app must NOT fetch (or read a one-time notice) before the session exists. While the page loads, its scripts
     // keep loading: every request waits for this sign-in (pendingSignIn) and app.js starts after it. Never window.stop() and
     // reload here: that aborted every script already on its way and loaded the page twice (ORCH-1670). A tab that was
     // already open (a pasted link) did start without the session, so it reloads once signed in.
-    // the page address before the token stays (a live page address of one ticket, then #launch=...)
-    history.replaceState(null, "", location.pathname + location.search + (location.hash || "").replace(/[#&]launch=[A-Za-z0-9_-]+$/, ""));
+    cleanAddress();
     var failed = "This sign-in link did not work. Sign in again: run orch login in your own terminal, or click Open dashboard in the orch menu.";
     // the page secret this browser already holds goes along: the server then knows it is this browser's own link
     // opened again and keeps the session instead of ending it (ORCH-3773)
