@@ -1706,8 +1706,12 @@ async fn admin_list(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
     let items: Vec<Value> = rows
         .iter()
         .filter(|r| seen.insert(r.relay_id.clone()))
-        .map(|r| row_json(r, &code))
-        .collect();
+        .map(|r| {
+            let mut v = row_json(r, &code);
+            v["offers"] = crate::fedlinks::offers(&c, r)?.into(); // links their admin offers (ORCH-3386)
+            Ok(v)
+        })
+        .collect::<rusqlite::Result<_>>()?;
     let invites: Vec<Value> = c
         .prepare(
             "SELECT id, label, created_at, expires_at, used_at, cancelled_at, tries FROM partner_invites

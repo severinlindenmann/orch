@@ -726,7 +726,7 @@ function partnerLog(lines,names){if(!lines||!lines.length)return sub('Nothing ye
 // Links between one workspace of ours and one of theirs (ORCH-3386): live only while both admins have it on.
 const LINK_SHOWN={offer:['Answer','warning'],waiting_them:['Waiting for them','outline'],live:['Live','success'],waiting:['Waiting','outline'],off:['Off','outline'],off_them:['Off on their side','outline'],declined:['Declined','outline'],refused:['Refused','danger'],key_changed:['Share again','warning'],nothing_passes:['Nothing passes','warning']};
 const LINK_NOTE={waiting_them:n=>'Their admin has not answered yet. Nothing passes until then.',waiting:n=>'It works once the pause ends and '+n+'’s relay has your newest choice.',off:n=>'You switched it off. Texts from '+n+' are refused.',off_them:n=>n+' switched it off. You can leave yours on.',declined:n=>n+' said no to this link.',refused:n=>n+'’s relay did not accept this link. Switch it off and share the workspace again.',key_changed:n=>'Your workspace has a new signing key. Switch this link off, then share the workspace again.',nothing_passes:n=>'You both allow a different direction, so nothing passes.'};
-const LINK_DIRS=[['both','Both ways',true,true],['send','We send only',true,false],['receive','We receive only',false,true]];
+const LINK_DIRS=[['both','Both ways',true,true],['send','Send only',true,false],['receive','Receive only',false,true]];
 const linkDir=(s,r)=>s&&r?'⇄ Both ways':s?'→ You send':r?'← You receive':'–';
 const linkWs=w=>w?w.name:'–';
 async function linkSave(p,l,body,done){const r=await api('/partners/'+enc(p.id)+'/links'+(l?'/'+enc(l.id):''),'POST',body);
@@ -736,7 +736,7 @@ function linkSheet(p,l,after){const name=p.name||'Partner',offer=l&&l.state==='o
  const seg=el('div',{class:'segmented',role:'group','aria-label':'Direction'}),say=sub('');
  const fill=()=>{const c=LINK_DIRS.find(x=>x[0]===dir),out=c[2]&&(!l||l.their_receive),inn=c[3]&&(!l||l.their_send);
   seg.replaceChildren(...LINK_DIRS.map(([k,t])=>el('button',{type:'button',class:'btn','aria-pressed':String(k===dir),onclick:()=>{dir=k;fill()}},t)));
-  say.textContent=!l?'Texts pass once '+name+' switches it on too. You can switch it off alone at any time.':out||inn?'Live will be: '+(out&&inn?'texts both ways':out?'texts from you to them':'texts from them to you')+'. You can switch it off alone at any time.':'Nothing would pass: '+name+' allows only the other direction.'};fill();
+  say.textContent=!l?'Texts pass once '+name+' switches it on too. You can switch it off at any time without them.':out||inn?'When live, texts go '+(out&&inn?'both ways':out?'from you to them':'from them to you')+'. You can switch it off at any time without them.':'Nothing would pass: '+name+' allows only the other direction.'};fill();
  const box=pick?el('select',{name:'workspace'},el('option',{value:''},'Pick a workspace'),workspaces.filter(w=>!w.unlinked_at).map(w=>el('option',{value:w.id},w.name))):null;
  const f=form(async f=>{const c=LINK_DIRS.find(x=>x[0]===dir),body={send:c[2],receive:c[3]};if(pick){if(!box.value)throw new FieldError('Pick one of your workspaces.','workspace');body.workspace=box.value}
    await linkSave(p,l,body,!l?'Shared with '+name+'.':'Link switched on.');await back()},
@@ -752,7 +752,7 @@ function linkSheet(p,l,after){const name=p.name||'Partner',offer=l&&l.state==='o
 function partnerLinks(p,open){const ls=p.links||[],name=p.name||'they';
  return el('div',{class:'stack'},el('div',{class:'row'},el('h3',{class:'grow'},'Links'),p.state==='active'?button('Share a workspace',()=>open(null),'outline'):null),
   sub('Texts between one of your workspaces and one of theirs. Live only while you and '+name+' both have it on.'),
-  ls.length?ls.map(l=>{const [t,c]=LINK_SHOWN[l.state]||[l.state,'outline'];return el('div',{class:'card-row'},el('div',{class:'grow'},el('strong',{},(l.ours?linkWs(l.ours):'Pick one of yours')+(l.passes_out&&l.passes_in?' ⇄ ':l.passes_out?' → ':l.passes_in?' ← ':' – ')+(l.theirs?linkWs(l.theirs):'not answered')),
+  ls.length?ls.map(l=>{const [t,c]=LINK_SHOWN[l.state]||[l.state,'outline'];return el('div',{class:'card-row'},el('div',{class:'grow'},el('strong',{},(!l.ours?'Their '+linkWs(l.theirs)+' – pick one of yours':!l.theirs?linkWs(l.ours)+' – they have not picked one yet':linkWs(l.ours)+(l.passes_out&&l.passes_in?' ⇄ ':l.passes_out?' → ':l.passes_in?' ← ':' – ')+linkWs(l.theirs))),
    sub('You allow: '+linkDir(l.send,l.receive)),sub('They allow: '+linkDir(l.their_receive,l.their_send))),
    l.state==='offer'?null:el('span',{class:'chip '+c},t),p.state==='active'&&l.state!=='declined'&&l.state!=='refused'||l.send||l.receive?button(l.state==='offer'?'Answer':'Change',()=>open(l),l.state==='offer'?'primary':'ghost'):null)}):sub('No links yet.'))}
 async function partnerLogCsv(){const r=await fetch('/admin/api/partners/log.csv',{headers:{'X-Orch-Admin':token},cache:'no-store'});if(!r.ok)throw Error('The log could not be loaded. Try again.');const url=URL.createObjectURL(await r.blob());const a=el('a',{href:url,download:'partner-log.csv'});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -792,7 +792,7 @@ function acceptInviteSheet(){let d;
   sub('Paste the invite text their admin sent. Your relay fetches their relay’s card and checks it matches the invite.'),
   field('Invite text',chk(el('textarea',{name:'invite',rows:4,autocomplete:'off',spellcheck:false}),needs('Paste the invite text.'))),submit('Check the invite'));
  d=sheet('Accept invite',f);f.elements.invite.focus()}
-const PARTNER_FILTERS=[['','All',()=>true],['needs','Needs you',p=>p.shown==='needs_you'],['live','Connected',p=>p.state==='active'],['ended','Ended',p=>p.state==='removed']];
+const PARTNER_FILTERS=[['','All',()=>true],['needs','Needs you',p=>p.shown==='needs_you'||p.offers>0],['live','Connected',p=>p.state==='active'],['ended','Ended',p=>p.state==='removed']];
 async function partnersPage(v){
  const [data,rc]=await Promise.all([api('/partners'),api('/relay-card').catch(()=>null)]);if(v!==epoch)return;const rows=data.items||[];
  const lv=listView({label:'Partners',quiet:true,search:'partnerSearch',find:'Find a partner',filters:PARTNER_FILTERS.map(([k,l])=>[k,l]),more:15,noun:['partner','partners'],cols:[['Partner','title-cell'],['Address'],['State'],['Last contact']],id:p=>p.id,
@@ -800,10 +800,10 @@ async function partnersPage(v){
   cells:p=>[el('span',{},el('strong',{},p.name||hostOf(p.origin)),p.label&&p.label!==p.name?el('span',{class:'muted'},' · '+p.label):null),hostOf(p.origin),partnerChip(p),p.last_ok_at?ago(p.last_ok_at):'–'],
   none:()=>empty('No partners yet','A partner is another company’s relay. Make an invite, send it to their admin, then compare one code on a call.',button('Add partner',()=>addPartnerSheet(),'primary'))});
  await lv.draw();if(v!==epoch)return;
- const needs=rows.filter(p=>p.shown==='needs_you');
+ const needs=rows.filter(p=>p.shown==='needs_you'||p.offers),nm=p=>p.name||hostOf(p.origin);
  const invites=(data.invites||[]).filter(i=>i.state==='open');
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Partners'),el('p',{class:'muted'},'Other companies’ relays you trust. Both admins compare one code on a call before anything can pass.')),
-  needs.length?panel('Needs you · '+needs.length,...needs.map(p=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},p.name||hostOf(p.origin)),sub('Compare the code with their admin on a call.')),button('Compare the code',()=>setParams({open:p.id},true),'primary')))):null,
+  needs.length?panel('Needs you · '+needs.length,...needs.map(p=>p.offers?el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},nm(p)),sub(p.offers===1?'Offers a link to one of their workspaces.':'Offers links to '+p.offers+' of their workspaces.')),button('Answer',()=>setParams({open:p.id},true),'primary')):el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},nm(p)),sub('Compare the code with their admin on a call.')),button('Compare the code',()=>setParams({open:p.id},true),'primary')))):null,
   lv.node,
   invites.length?panel('Invites you sent · '+invites.length,...invites.map(i=>el('div',{class:'card-row'},el('div',{class:'grow'},el('strong',{},i.label?'Invite for “'+i.label+'”':'Invite'),sub('Made '+time(i.created_at)+' · works once, until '+time(i.expires_at))),
    button('Take back',async()=>{await api('/partners/invites/'+enc(i.id),'DELETE');toast('Invite taken back. It no longer works.');await route()},'ghost')))):null,

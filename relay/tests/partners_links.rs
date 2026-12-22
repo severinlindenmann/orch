@@ -130,6 +130,13 @@ async fn a_one_sided_link_is_refused_until_the_other_admin_answers() {
         (&json!(true), &json!("waiting_them"))
     );
     let id = l["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        (
+            b.only().await["offers"].clone(),
+            a.only().await["offers"].clone()
+        ),
+        (json!(1), json!(0))
+    );
     let offer = &b.links(&ib).await[0];
     assert_eq!(
         (&offer["state"], &offer["theirs"]["name"]),
@@ -144,6 +151,7 @@ async fn a_one_sided_link_is_refused_until_the_other_admin_answers() {
 
     // B lets its workspace only send: A may not
     b.link(&ib, Some(&id), WS_B, true, false).await;
+    assert_eq!(b.only().await["offers"], 0);
     let (s, v, _) = a.send(WS_A, WS_B, "hi").await;
     assert_eq!(
         (s, v["error"].as_str().unwrap()),
@@ -227,6 +235,20 @@ async fn a_waiting_text_stops_when_our_admin_switches_off_and_waits_when_theirs_
 
     // on again; now B's side goes off while a text waits: it stays and goes out when B is back on
     b.up().await;
+    // the same while our own pause holds the text
+    a.link(&ia, Some(&l), "", true, true).await;
+    b.sql("UPDATE partners SET paused_us=1");
+    let (_, _, held) = a.send(WS_A, WS_B, "held").await;
+    tried(&a).await;
+    a.sql("UPDATE partners SET paused_us=1");
+    a.link(&ia, Some(&l), "", false, false).await;
+    drained(&a).await;
+    assert!(a
+        .inbox(WS_A)
+        .await
+        .iter()
+        .any(|m| m["reply_to"] == held.as_str()));
+    a.sql("UPDATE partners SET paused_us=0");
     a.link(&ia, Some(&l), "", true, true).await;
     b.sql("UPDATE partners SET paused_us=1");
     let (s, _, two) = a.send(WS_A, WS_B, "two").await;

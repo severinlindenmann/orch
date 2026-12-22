@@ -124,10 +124,11 @@ pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// A waiting text ends without being delivered (`why` = a short code). `tell_senders` tells its sender.
+/// A waiting text ends without being delivered (`why` = a short code). `tell_senders` tells its sender. One that ended
+/// while its call was under way (given up, partner removed) stays as it is, so its sender hears it once.
 fn end_item(c: &Connection, id: &str, why: &str) -> rusqlite::Result<()> {
     c.execute(
-        "UPDATE fed_outbox SET state='ended', last_fail=?2 WHERE id=?1",
+        "UPDATE fed_outbox SET state='ended', last_fail=?2 WHERE id=?1 AND state='waiting'",
         params![id, why],
     )?;
     Ok(())
@@ -1218,13 +1219,17 @@ fn next_batch(
     let c = app.db.lock().unwrap();
     let me = partners::me(app, &c).ok()?;
     let row = partners::get_row(&c, &app.key, partner_id).ok()??;
-    if row.state != "active" || row.paused_us {
+    if row.state != "active" {
         return None;
     }
-    let origin = row.card.as_ref()?.origin.clone();
+    // also during a pause: a text whose link was switched off ends now, not when the pause does
     let live = live_links(app, &c, &row)
         .map_err(|e| tracing::warn!("fed links: {e}"))
         .ok()?;
+    if row.paused_us {
+        return None;
+    }
+    let origin = row.card.as_ref()?.origin.clone();
     let rows: Vec<(String, Vec<u8>, String, String, i64)> = c
         .prepare(
             "SELECT id, item, from_addr, to_addr, size FROM fed_outbox WHERE partner_id=?1 AND state='waiting'

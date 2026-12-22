@@ -82,7 +82,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     }
     c.execute_batch(
         "CREATE INDEX IF NOT EXISTS fed_inbox_day ON fed_inbox(partner_id, received_at);
-         CREATE INDEX IF NOT EXISTS fed_inbox_msg ON fed_inbox(msg_id);",
+         CREATE INDEX IF NOT EXISTS fed_inbox_msg ON fed_inbox(msg_id);
+         CREATE INDEX IF NOT EXISTS msg_unread ON messages(id) WHERE acked_at IS NULL;",
     )
 }
 
@@ -518,6 +519,7 @@ fn read_fields(m: &Map<String, Value>) -> Option<Stmt> {
     let ok = valid_id(&st.id, "fl_", 20)
         && who_ok
         && (st.peer.is_empty() || ws_ok(&st.peer))
+        && st.ver >= 1
         && st.ver <= m["created_ms"].as_i64()?;
     ok.then_some(st)
 }
@@ -804,9 +806,19 @@ pub async fn retry(app: &AppState) {
             vec![]
         })
     };
+    // partners side by side, and one that does not answer is left alone until the next round
+    let mut of: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for (p, l) in due {
-        tell(app, &p, &l).await;
+        of.entry(p).or_default().push(l);
     }
+    futures_util::future::join_all(of.iter().map(|(p, links)| async move {
+        for l in links {
+            if !tell(app, p, l).await {
+                break;
+            }
+        }
+    }))
+    .await;
 }
 
 /// Offers nobody answered in 14 days end on both sides.
@@ -844,6 +856,19 @@ fn state_word(c: &Connection, p: &Row, l: &Link) -> &'static str {
     } else {
         "nothing_passes"
     }
+}
+
+/// How many offers of a connected partner wait for our admin's answer.
+pub fn offers(c: &Connection, p: &Row) -> rusqlite::Result<i64> {
+    if p.state != "active" {
+        return Ok(0);
+    }
+    c.query_row(
+        "SELECT COUNT(*) FROM fed_links WHERE partner_id=?1 AND local_ws IS NULL AND our_ver=0
+         AND (their_send OR their_recv)",
+        [&p.id],
+        |r| r.get(0),
+    )
 }
 
 /// The links of a partner for its admin page. Offers the partner took back and ones we declined are left out.

@@ -435,8 +435,10 @@ does not know yet. A call that was already sent may still arrive.
 
 `POST /v1/messages` with `to` = the partner workspace's id. The relay takes a signed `text` without files whose body
 has only `text`, `via`, `update` (without `title`), `general`, `day`, `by`: what the sender's ticket is about never
-goes to a partner. Everything else is `403 not_allowed`, also a
-link that is not live (with why, in plain words). A workspace without a link gets the same `404` as for any id it
+goes to a partner. The signed message does name the sender's ticket by its id and short key (`ticket`, `key`), so an
+answer finds its way back; a workspace continues a ticket a partner names only when it wrote to that partner's
+workspace about it, or got it from there. Everything else is `403 not_allowed`, also a link that is not live (with
+why, in plain words). A workspace without a link gets the same `404` as for any id it
 cannot reach. The message row and the outbox row are one database step.
 
 While a link that both admins switched on exists, the partner's workspace is an entry of `workspaces.json` with the
@@ -472,10 +474,12 @@ any workspace **of its own**, never as one of ours or of another partner.
 A text that ends without being delivered (refused, given up, stopped, partner removed) is told to its sender with a
 relay-made message: `type` `control`, `from` `admin`, `reply_to` = the message id, body
 `{"control":"partner_failed","why":<code>}`. `why` is `gave_up`, `link_off`, `partner_removed`, `unreadable` or the
-refusal code of 10.4 or 9.4. It is written in the same database step as the outbox change.
+refusal code of 10.4 or 9.4. The outbox keeps the ended text until that message is written, in one database step, so a
+restart neither loses nor doubles it. A text whose call was under way when it ended may still have arrived.
 
 ### 10.6 Admin
 
+`GET /admin/api/partners` adds `offers` per partner (links that wait for our answer).
 `GET /admin/api/partners/<id>` adds `links`: `{id, mine, ours, theirs, send, receive, their_send, their_receive,
 passes_out, passes_in, state, refused, linked_before}`. `state` is `offer`, `declined`, `refused`, `off`,
 `key_changed`, `waiting_them`, `off_them`, `live`, `waiting` or `nothing_passes`. `linked_before` = this workspace id
