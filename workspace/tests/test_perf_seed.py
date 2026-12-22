@@ -134,8 +134,8 @@ def test_a_seed_with_live_records_leaves_no_process_behind(proj, run, capsys):
 
 def test_nothing_in_the_seed_falls_due_while_it_is_measured(proj, run, capsys):
     """ORCH-4593: the perf runs seed with a fixed --now (18 Nov). Its time waits and weekly repeats were weeks
-    overdue on the real clock, so the automation add-on started them one after the other during the page times:
-    ticket files changed every few seconds and the dashboard rebuilt its state under the pages."""
+    overdue on the real clock, so the automation add-on started them one by one during the page times: ticket
+    files changed every few seconds and the dashboard rebuilt its state under the pages."""
     seed = _seed_module()
     ws = _ws(proj, run, "quiet")
     assert seed.main([str(ws), "--tickets", "400", "--live", "0", "--now", NOW]) == 0
