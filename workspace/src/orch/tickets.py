@@ -21,7 +21,20 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import config, diag, history, net, ownerpick, people, personid, procs, saferead, syncgate, term
+from orch import (
+    config,
+    diag,
+    history,
+    macheld,
+    net,
+    ownerpick,
+    people,
+    personid,
+    procs,
+    saferead,
+    syncgate,
+    term,
+)
 from orch.errors import LockBusy, Refused, SecretInTicket
 from orch.session_ids import SESSION_ID_RE as SESSION_ID_RE
 from orch.session_ids import valid_session_id
@@ -4706,6 +4719,8 @@ def _output_tail(root: Path, source: str | None, tid: str | None = None) -> str 
         if real.is_relative_to(own) and not real.is_relative_to(Path(root).resolve()):
             base = own
     data = saferead.safe_read_tail(base, source, 8192)
+    if macheld.file_held(root, Path.cwd() / source):  # mac.md §2.1: the whole file, not only its end
+        raise Refused(f"The output file: {macheld.KEPT_TEXT}")
     return clean_untrusted(data.decode("utf-8", "replace"), 100_000)[-TAIL_MAX:]
 
 
@@ -6759,18 +6774,32 @@ def run_started(root: Path, tid: str, run: str, agent: str) -> None:
 
 
 def run_ended(root: Path, tid: str, run: str) -> None:
-    """The run ended: its record gets the end time and its whole minutes. A run with no record (it never got
-    going) or one that ended already is left alone."""
+    """The run ended: its record gets the end time and its whole working minutes (ORCH-4717: a live session
+    that stood open over night is not work); the time from start to end where the agent tool keeps no
+    conversation. A run with no record (it never got going) or one that ended already is left alone."""
+    ended, minutes = now(), None
+    with contextlib.suppress(Exception):  # read before the ticket's lock is taken: a long file takes a moment
+        from orch import usage
+
+        t = load(root, tid)
+        r = _run_entry(t, run)
+        if r is not None and not r.get("ended"):
+            start, end = (
+                datetime.fromisoformat(str(x).replace("Z", "+00:00")).timestamp()
+                for x in (r["started"], ended)
+            )
+            minutes = max(0, round((end - start) / 60))
+            worked = usage.worked_seconds(root, t, start, end)
+            if worked is not None:
+                minutes = min(minutes, round(worked / 60))
 
     def op(t):
         r = _run_entry(t, run)
         if r is None or r.get("ended"):
             return NO_WRITE
-        r["ended"] = now()
-        with contextlib.suppress(TypeError, ValueError):
-            start = datetime.fromisoformat(str(r["started"]).replace("Z", "+00:00"))
-            end = datetime.fromisoformat(r["ended"].replace("Z", "+00:00"))
-            r["minutes"] = max(0, round((end - start).total_seconds() / 60))
+        r["ended"] = ended
+        if minutes is not None:
+            r["minutes"] = minutes
 
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 
@@ -7198,6 +7227,26 @@ ATTACH_ORIGINALS = {
     "odp": (b"PK\x03\x04",),
     "rtf": (b"{\\rtf",),
 }
+# ORCH-3941: a file `orch ticket attach` keeps (`any_type=True`: a helper's own result, or the person's file
+# from the dashboard, which attaches through that command) may be any other type too: a web page, code, a
+# notebook, an SVG, a zip, a data export. It is kept byte for byte; orch never opens or runs it, and the
+# dashboard shows it in its file viewer (a web page only in a sandboxed frame, every file under a sandbox
+# CSP) or hands it out as a download. The Inbox does the same for what a person puts on a ticket and for the
+# person's own drops (ORCH-4692, inbox_place.any_type). Files that run when a person opens them
+# (double-click) stay out: programs, installers, scripts Windows runs by itself, shortcuts, Office files with
+# macros. What is put on a ticket from outside with no person's click keeps the short lists above.
+ATTACH_REFUSED = frozenset(
+    {
+        *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
+        *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg", "reg", "url", "scf", "command", "jse"),
+        *("wsc", "msp", "appx", "appxbundle", "msixbundle", "appref-ms", "chm", "msc", "jnlp", "gadget"),
+        *("inf", "library-ms", "search-ms", "settingcontent-ms", "desktop", "diagcab", "iqy", "slk", "ws"),
+        *("pyw", "terminal", "workflow", "scpt", "ade", "adp", "mde", "accde"),
+        *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
+        *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "xla", "xlm", "xlw", "xll", "wll", "ppa"),
+        *("sldm",),
+    }
+)
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)
 LONG_TEXT = 1500  # a text longer than this is kept as a file (note.md); the Note stays short
 PASTED_NAME = "note.md"
@@ -7206,10 +7255,11 @@ LONG_TEXT_MAX = 500_000  # characters of a long text a new ticket keeps as note.
 LONG_TEXT_FIELD = "pasted text"
 
 
-def attach_name(hint, originals: bool = False) -> str:
+def attach_name(hint, originals: bool = False, any_type: bool = False) -> str:
     """The file name the SERVER keeps: the base name of the hint only, safe characters, an allowed type.
     A name from a browser or a phone is a hint, never a path. `originals`: a file a helper made (a
-    presentation, a document, a spreadsheet, a PDF) is allowed too."""
+    presentation, a document, a spreadsheet, a PDF) is allowed too. `any_type` (`orch ticket attach`,
+    the Inbox): any type but one that runs when opened (ATTACH_REFUSED, ORCH-3941)."""
     base = re.split(r"[\\/]", clean_untrusted(str(hint), 1000))[-1].strip().strip(". ")
     base = _name_chars(base)
     base = re.sub(r"\.{2,}", ".", base)
@@ -7219,13 +7269,21 @@ def attach_name(hint, originals: bool = False) -> str:
     allowed = ext in ATTACH_TEXT or ext in ATTACH_IMAGES or ext in ATTACH_AUDIO
     if originals and ext in ATTACH_ORIGINALS:
         allowed = True
+    if any_type:  # ORCH-3941: any type but one that runs when opened (ATTACH_REFUSED)
+        allowed = bool(re.fullmatch(r"[a-z0-9_-]{1,16}", ext)) and ext not in ATTACH_REFUSED
     if not dot or not stem.strip("._ -") or not allowed:
+        if any_type and dot and ext in ATTACH_REFUSED:
+            raise Refused(
+                "That kind of file cannot be attached: it runs when someone opens it (a program, an "
+                "installer, a shortcut or an Office file with macros). Save a document as docx, xlsx or "
+                "pptx, or zip the file."
+            )
+        if any_type:
+            raise Refused("That file needs a name with a type at the end, like report.html or data.csv.")
         if originals:
             raise Refused(
-                "That kind of file cannot be attached. Text files, pictures, voice recordings, PDF and "
-                "Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can. Any other file (a web "
-                "page, a table, code, a zip): put it in the ticket's artifacts folder (orch ticket "
-                "artifacts-dir <id>); it shows on the ticket by itself."
+                "That kind of file cannot be attached here. Text files, pictures, voice recordings, PDF "
+                "and Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can."
             )
         raise Refused("That kind of file cannot be attached. Text files, pictures and voice recordings can.")
     if stem.split(".")[0].lower() in _WIN_RESERVED:
@@ -7255,7 +7313,7 @@ def _check_attach(name: str, data) -> str:
         )
         if not ok:
             raise Refused("That recording is not what its name says.")
-    else:
+    elif ext in ATTACH_TEXT:
         if b"\x00" in data:
             raise Refused("That file is not plain text. Save it as plain text and add it again.")
         try:
@@ -7319,6 +7377,7 @@ def attach(
     folder: str | None = None,
     request: bool = False,
     originals: bool = False,
+    any_type: bool = False,
 ) -> dict:
     """The file is written under gate -> ticket lock; the history line (its own lock) comes after.
     Keep `data` as a file in .orch/tickets/<id>/artifacts/ (name picked by attach_name; a clash gets
@@ -7332,7 +7391,7 @@ def attach(
     ticket_path(root, tid)
     with _locked(root, tid):
         _refuse_closed_agent(root, tid, by)  # before the file is written
-        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else (), originals)
+        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else (), originals, any_type)
     text = f"Attached {res['name']}"
     # done before: only the history line may be missing (an earlier call was refused as busy after the file
     # was written); add it if it is not there
@@ -7394,10 +7453,17 @@ def note_results(root: Path, ticket: dict, by: str) -> None:
 
 
 def _attach_write(
-    root: Path, tid: str, hint, data: bytes, exact: str | None, sub: tuple = (), originals: bool = False
+    root: Path,
+    tid: str,
+    hint,
+    data: bytes,
+    exact: str | None,
+    sub: tuple = (),
+    originals: bool = False,
+    any_type: bool = False,
 ) -> dict:
     load(root, tid)  # the id has the shape of a ticket id and the ticket exists
-    name = attach_name(exact or hint, originals)
+    name = attach_name(exact or hint, originals, any_type)
     if exact and name != exact:
         raise Refused("That file name is not allowed.")
     ext = _check_attach(name, data)

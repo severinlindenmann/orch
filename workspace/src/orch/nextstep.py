@@ -674,6 +674,11 @@ HINTS = {
     "ext unset": _on_ticket,
     "needs": _needs,
     "counts": _counts,
+    "lock take": lambda data, args: (
+        f"use it, then give it back at once: orch lock free {(data or {}).get('name')}"
+    ),
+    "lock free": "go on with your ticket",
+    "lock list": "wait for one and use it alone: orch lock take <name>",
     "tokens": "keep working: orch ticket list",
     "changes": "keep working: orch ticket list",
     "triage": _triage,
