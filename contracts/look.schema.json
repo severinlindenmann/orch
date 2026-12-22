@@ -204,9 +204,12 @@
     },
     "show_on_shared_pages": {
      "type": "boolean"
+    },
+    "link_previews": {
+     "type": "boolean"
     }
    },
-   "description": "PATCH /v1/me look body on publish: the relay body plus show_on_shared_pages (default true)."
+   "description": "PATCH /v1/me look body on publish: the relay body plus show_on_shared_pages and link_previews (both default true)."
   },
   "file_meta": {
    "type": "object",
