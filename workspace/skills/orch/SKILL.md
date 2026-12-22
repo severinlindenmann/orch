@@ -234,10 +234,10 @@ To keep a text file, a picture or a file you made (pptx, docx, xlsx, pdf) with a
 
 **The work needs a bigger model**
 
-orch starts a ticket on Opus unless it is clearly a small, mechanical fix (a typo, a word, a label, one
-line), which starts on Sonnet; design, look, layout, concept, security and feature work always start on
-Opus, and the ticket shows in one line why. When your plan shows design, security or several parts, or you
-failed twice at the same problem, move the ticket up; one history line says why:
+orch starts every ticket on Sonnet. It picks Opus itself only when the kind of work is a draft or design, the
+ticket holds several tickets, or its plan has 8 or more open tasks; the ticket shows in one line why. Once your
+tasks are written, judge the plan yourself: when the work itself is design, security or several parts, or you
+failed twice at the same problem, move the ticket up (a word in the text is no reason); one history line says why:
 
     orch ticket model <id> up --why "<what makes it hard, a few plain words>"
 

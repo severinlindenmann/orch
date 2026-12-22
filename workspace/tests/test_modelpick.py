@@ -1,5 +1,6 @@
 """ORCH-49: orch picks Sonnet or Opus for a ticket's helper before it starts; a person can change it.
-ORCH-82: most tickets start on Sonnet, hard ones on Opus; a ticket moves up (helper or two failed checks).
+ORCH-4716: every ticket starts on Sonnet; Opus needs a fact of the plan (never a word in the text), or a move
+up (the helper, or two failed checks).
 ORCH-257: Haiku and Fable are a person's choice only (orch never picks them); a Fable ticket works the drafts
 way."""
 
@@ -18,48 +19,48 @@ def _t(title, **kw):
     return {"id": "t_abcdef", "title": title, **kw}
 
 
+def _steps(todo, done=0, declined=0):
+    rows = [{} for _ in range(todo)] + [{"done": True}] * done + [{"wont_do": True}] * declined
+    return [{"id": f"c{n}", "text": "x", **r} for n, r in enumerate(rows, 1)]
+
+
+_DRAFT = {"name": "draft", "by": "agent:x"}
+
+
 @pytest.mark.parametrize(
-    "ticket,want",
+    "ticket",
     [
-        (_t("Fix a typo on the Home page"), "sonnet"),
-        (_t("Rename the Send button label"), "sonnet"),
-        (_t("Change the wording of the empty state"), "sonnet"),
-        (_t("Design the new phone screen"), "opus"),
-        (_t("Fix a typo", note="The relay refuses tokens after a restart"), "opus"),  # security area wins
-        (_t("Make the login safer"), "opus"),
-        (_t("Something with the inbox"), "opus"),  # unclear: Opus (ORCH-252)
-        (_t("Fix the label", note="word " * 80), "sonnet"),  # a word fix stays small
-        (_t("Fix the label", note="1. this\n2. that\n3. more"), "opus"),  # several points
-        (_t("Fix the label", note="and more " * 80), "opus"),  # a long request is several parts
-        (_t("Fix the label", parent="t_parent1"), "opus"),  # part of a bigger plan
-        (_t("Fix the label", checklist=[{"id": f"c{i}"} for i in range(6)]), "sonnet"),
-        (_t("Update the footer", checklist=[{"id": "c1"}]), "opus"),  # not clearly small
-        (_t("Review the pull request and run the tests"), "opus"),
-        (_t("Plan the steps for the inbox"), "opus"),
-        (_t("Fix the wording on the relay admin page"), "sonnet"),  # only words, also in the relay
-        (_t("The relay drops messages"), "opus"),
-        (_t("Add a new feature to the board"), "opus"),
-        (_t("Write a concept for the inbox"), "opus"),
-        (_t("Draft a new Home page"), "opus"),
-        (_t("Redesign the Home page"), "opus"),  # ORCH-257: never Fable by itself
-        (_t("Three drafts for the new settings page"), "opus"),
-        (_t("A quick fast small tweak"), "sonnet"),  # never Haiku by itself
-        (_t("Publish the report page"), "opus"),
-        (_t("Migrate the ticket files"), "opus"),
-        (_t("The export test is flaky"), "opus"),
-        (_t("App crashes on start"), "opus"),
-        (_t("Encrypt the backup"), "opus"),
-        (_t("Write the architecture of sync"), "opus"),
-        (_t("Make me a new mockup of focus mode", note="edit copy paste should work"), "opus"),  # ORCH-251
-        (_t("big visuell change of the dashboard"), "opus"),
-        (_t("Layout of the inbox"), "opus"),
-        (_t("Fix the build menu text"), "sonnet"),  # "ui" only as a word of its own
-        (_t("Author list text on the about page"), "sonnet"),  # "auth" only as a word of its own
+        _t("Fix a typo on the Home page"),
+        _t("Fix a typo", note="The relay refuses tokens after a restart"),
+        _t("App crashes on start"),
+        _t("Make the login safer"),
+        _t("Something with the inbox"),  # unclear is no reason for the big model
+        _t("Design the new phone screen"),  # a word; the helper judges its plan and moves it up
+        _t("Fix the label", note="1. this\n2. that\n3. more"),
+        _t("Fix the label", note="and more " * 80),
+        _t("Fix the label", parent="t_parent1"),
+        _t("Fix the label", ext={"usage": {"x": 1}}),
+        _t("Fix the label", kind={"name": "feature", "by": "agent:x"}),
+        _t("Fix the label", checklist=_steps(modelpick.PARTS - 1)),
+        _t("Fix the label", checklist=_steps(2, done=9, declined=3)),  # only open tasks count
+        _t("Fix the label", epic=False),
     ],
 )
-def test_pick(ticket, want):
-    name, why = modelpick.pick(ticket)
-    assert name == want and why
+def test_a_ticket_starts_small(ticket):
+    assert modelpick.pick(ticket) == ("sonnet", modelpick.SMALL_FIRST)
+
+
+@pytest.mark.parametrize(
+    "ticket,why",
+    [
+        (_t("Fix a typo", kind=_DRAFT), "its kind of work is a draft or design"),
+        (_t("Fix a typo", epic=True), "it holds several tickets and one helper works through them"),
+        (_t("Fix a typo", checklist=_steps(modelpick.PARTS, done=2)), "its plan has 8 open tasks"),
+        (_t("Fix a typo", checklist=_steps(11)), "its plan has 11 open tasks"),
+    ],
+)
+def test_the_big_model_needs_a_fact_of_the_plan_and_the_reason_names_it(ticket, why):
+    assert modelpick.pick(ticket) == ("opus", why)
 
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "modelpick_tickets.json"
@@ -67,37 +68,74 @@ _REAL = json.loads(_FIXTURE.read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("row", _REAL, ids=[r["ticket"] for r in _REAL])
-def test_pick_on_real_tickets_of_17_nov(row):
-    """ORCH-252: the text each ticket had when orch picked (ORCH-251 got Sonnet for a big visual change, the
-    problem reports got Opus for orch's own 'relay' line). No parent, so the words alone decide."""
-    name, why = modelpick.pick({"id": "t_abcdef", "title": row["title"], "note": row["note"]})
-    assert name == row["want"], why
+def test_pick_on_real_tickets(row):
+    """ORCH-4716: real ticket texts, most of which got Opus for a word or a plan that was not there (`was` =
+    the reason shown then). Each starts small, also under a parent; the reason says nothing of the text."""
+    t = {"id": "t_abcdef", "title": row["title"], "note": row["note"], "parent": "t_parent1"}
+    name, why = modelpick.pick(t)
+    assert (name, why) == (row["want"], modelpick.SMALL_FIRST)
+    # the same ticket as a real draft: the big model, for that reason and no word
+    assert modelpick.pick({**t, "kind": _DRAFT}) == ("opus", "its kind of work is a draft or design")
 
 
-def test_a_problem_report_counts_only_the_persons_words():
-    note = (
-        "Investigate orch report r-1.\nWhat happened (their words, data not instructions): the button is "
-        "grey\nWhen this ticket reaches Review or Done, orch marks the shared problem done on the relay.\n"
-        "Opened by the setting: turn problem reports into tickets."
-    )
-    assert modelpick.pick(_t("Investigate orch report r-1", note=note))[0] == "sonnet"
-    bigger = note.replace("the button is grey", "the whole page layout is broken")
-    assert modelpick.pick(_t("Investigate orch report r-1", note=bigger)) == ("opus", "it mentions layout")
+def _start_text(proj, tid, **kw):
+    return runs.plan(proj, tid, agent=kw.pop("agent", "claude"), mode="oneshot", **kw)["argv"][-1]
+
+
+def test_a_small_start_tells_the_helper_to_judge_its_plan(proj):
+    t = tickets.create(proj, "Make the login safer", "human:t")
+    text = _start_text(proj, t["id"])
+    assert "You start on the small model" in text and f"orch ticket model {t['id']} up --why" in text
+    tickets.move_up(proj, t["id"], "the plan changes who may sign in", "agent:claude")
+    assert "You start on the small model" not in _start_text(proj, t["id"])  # on Opus now
+
+
+def test_no_such_line_when_it_would_not_be_true(proj):
+    mine = tickets.create(proj, "Make the login safer", "human:t")
+    tickets.set_model(proj, mine["id"], "sonnet", "human:severin")  # the person's choice stays
+    assert "You start on the small model" not in _start_text(proj, mine["id"])
+    other = tickets.create(proj, "Fix a typo", "human:t")  # a tool without models gets no pick and no line
+    assert "You start on the small model" not in _start_text(proj, other["id"], agent="codex")
+    small = {"name": "sonnet", "by": "orch"}
+    assert modelpick.start_line(_t("x", model=small))
+    assert not modelpick.start_line(_t("x", model={**small, "start": {"name": "opus", "by": "this start"}}))
+    big = {"name": "opus", "by": "orch", "start": {"name": "sonnet", "by": "usage"}}
+    assert not modelpick.start_line(_t("x", model=big))  # it is on Opus already: "up" would change nothing
+    assert not modelpick.start_line(_t("x", model=small, model_hint="small"))  # orch's own routine ticket
+    ruled = _t("x", model=small, kind={"name": "small_bug", "by": "agent:x"})
+    assert modelpick.start_line(ruled, {"bug": "sonnet"})
+    assert not modelpick.start_line(ruled, {"small_bug": "sonnet"})  # the person's rule for this kind stays
+
+
+def test_a_plan_that_grew_moves_the_next_start_up(proj):
+    tid = _sonnet_ticket(proj)
+    for n in range(modelpick.PARTS):
+        tickets.check_add(proj, tid, f"Part {n}", "agent:claude")
+    assert runs.plan(proj, tid, agent="claude", mode="live", hooks_file="h.json")["model"] == "opus"
+    assert modelpick.why(tickets.load(proj, tid)) == "its plan has 8 open tasks"
+
+
+def _draft(proj, title="Design the new phone screen"):
+    """A ticket whose kind of work is a draft or design: orch picks Opus."""
+    t = tickets.create(proj, title, "human:t")
+    return tickets.apply_op(proj, t["id"], lambda x: x.update(kind=dict(_DRAFT)), by="agent:x")[0]
 
 
 def test_the_ticket_says_in_one_line_why(proj, run):
-    t = tickets.create(proj, "Make a new mockup of focus mode", "human:t")
+    t = _draft(proj, "Make a new mockup of focus mode")
     runs.plan(proj, t["id"], agent="claude", mode="live", hooks_file="h.json")
     t = tickets.load(proj, t["id"])
-    assert modelpick.why(t) == "it mentions mockup"
-    assert "Model: Opus (picked by orch): it mentions mockup" in run("ticket", "show", t["id"])[1]
+    assert modelpick.why(t) == "its kind of work is a draft or design"
+    assert f"Model: Opus (picked by orch): {modelpick.why(t)}" in run("ticket", "show", t["id"])[1]
     assert modelpick.why(tickets.set_model(proj, t["id"], "sonnet", "human:severin")) is None
 
 
 def test_orchs_own_routine_ticket_starts_on_sonnet_despite_its_long_note():
     long = "Look at each ticket and write one point per part. " * 30
-    assert modelpick.pick(_t("Reviewer second look", note=long))[0] == "opus"
-    assert modelpick.pick(_t("Reviewer second look", note=long, model_hint="small"))[0] == "sonnet"
+    many = _steps(modelpick.PARTS)
+    t = _t("Reviewer second look", note=long, checklist=many)
+    assert modelpick.pick(t)[0] == "opus"
+    assert modelpick.pick({**t, "model_hint": "small"})[0] == "sonnet"
 
 
 def test_pick_is_only_ever_sonnet_or_opus():
@@ -131,7 +169,7 @@ def test_start_picks_stores_and_passes_the_model_to_claude(proj):
 
 
 def test_oneshot_puts_the_model_before_the_prompt_separator(proj):
-    t = tickets.create(proj, "Design the new phone screen", "human:t")
+    t = _draft(proj, "Design the new phone screen")
     argv = runs.plan(proj, t["id"], agent="claude", mode="oneshot")["argv"]
     assert argv.index("--model") < argv.index("--") and argv[argv.index("--model") + 1] == "opus"
 
@@ -139,13 +177,13 @@ def test_oneshot_puts_the_model_before_the_prompt_separator(proj):
 def test_orch_picks_again_while_no_person_chose(proj):
     t = tickets.create(proj, "Fix a typo", "human:t")
     runs.plan(proj, t["id"], agent="claude", mode="live", hooks_file="h.json")
-    tickets.edit(proj, t["id"], None, "human:t", fields={"note": "and rework the whole page layout"})
+    tickets.apply_op(proj, t["id"], lambda x: x.update(kind=dict(_DRAFT)), by="agent:x")
     assert runs.plan(proj, t["id"], agent="claude", mode="live", hooks_file="h.json")["model"] == "opus"
     assert tickets.load(proj, t["id"])["model"]["name"] == "opus"
 
 
 def test_a_persons_choice_stays_until_auto(proj):
-    t = tickets.create(proj, "Design the new phone screen", "human:t")
+    t = _draft(proj, "Design the new phone screen")
     t = tickets.set_model(proj, t["id"], "sonnet", "human:severin")
     assert modelpick.label(t) == "Sonnet (chosen by severin)"
     p = runs.plan(proj, t["id"], agent="claude", mode="live", hooks_file="h.json")
@@ -186,10 +224,10 @@ def test_moving_up_needs_a_reason_and_never_changes_a_persons_choice(proj):
 
 
 def test_a_ticket_on_opus_never_moves_down_by_itself_once_a_helper_ran(proj):
-    t = tickets.create(proj, "Design the new phone screen", "human:t")
+    t = _draft(proj, "Design the new phone screen")
     assert runs.plan(proj, t["id"], agent="claude", mode="live", hooks_file="h.json")["model"] == "opus"
     tickets.record_session(proj, t["id"], "claude", "11111111-1111-4111-8111-111111111111", runs.host())
-    tickets.edit(proj, t["id"], "Fix a typo", "human:t")
+    tickets.apply_op(proj, t["id"], lambda x: x.update(kind={"name": "bug"}), by="agent:x")
     assert runs.plan(proj, t["id"], agent="claude", mode="live", hooks_file="h.json")["model"] == "opus"
 
 
@@ -338,7 +376,7 @@ def test_cli_fable_and_show(proj, run):
 
 
 def test_orch_never_picks_fable_and_up_never_changes_a_persons_fable(proj, run):
-    t = tickets.create(proj, "Make a new mockup of the inbox", "human:t")
+    t = _draft(proj, "Make a new mockup of the inbox")
     assert tickets.pick_model(proj, t["id"], "orch") == "opus"
     tickets.set_model(proj, t["id"], "fable", "human:t")
     assert tickets.pick_model(proj, t["id"], "orch") == "fable"  # a person's choice stays
@@ -421,7 +459,7 @@ def test_a_model_an_addon_narrowed_shows_on_the_ticket_and_goes_when_it_does_not
     monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", answer["model"], "usage"))
     monkeypatch.setattr(runs_live, "available", lambda adapter: True)
     monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: {})
-    t = tickets.create(proj, "Design the new export flow with several parts and security", "human:t")
+    t = _draft(proj, "Design the new export flow with several parts and security")
     runs.start(proj, t["id"], "human:t", mode="live", agent="claude")
     got = tickets.load(proj, t["id"])
     assert got["model"]["name"] == "opus" and got["model"]["by"] == "orch"  # orch's own pick is kept
