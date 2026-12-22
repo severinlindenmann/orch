@@ -91,7 +91,10 @@ on the ticket (record `port` and `share: {dir, mark}`, schema): it binds 127.0.0
 bind, answers GET and HEAD with the folder's files (405 for anything else; 404 for a path, or the index page of a
 folder, whose real location is outside the folder or private at any depth: every dot name (`.orch`, `.ssh`, `.git`,
 `.env*`, `.npmrc`, ...) and key-like files (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.kdbx`, `id_rsa*`, `id_ed25519*`, ...),
-any case; those are also left out of the folder list; files are opened by the real path that was checked) and adds `X-Orch-Share: M` to every answer. The link check asks `http://<share_check>:N/`
+any case; those are also left out of the folder list; files are opened by the real path that was checked) and adds `X-Orch-Share: M` to every answer. Any method is answered 403, with nothing of the folder, unless the request has exactly one `Host`
+and it names `127.0.0.1`, `localhost`, `share_name` or `share_check` (read from the settings at each request, never from the
+request; settings that cannot be read allow only the first two), so a website whose name leads to 127.0.0.1 reads nothing (ORCH-4977).
+The link check asks `http://<share_check>:N/`
 without proxies or redirects for up to 10 s and passes only on 200 with that mark; another server's answer or a
 server that stopped fails it. A failed check removes only the service this call made and tries the next port (3
 ports at most; one with `--port`), then refuses with what answered ("Nothing was left running"). When the service tool refuses to stop or remove it, the

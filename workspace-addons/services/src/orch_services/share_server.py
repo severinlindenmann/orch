@@ -4,6 +4,9 @@ Never sits next to another server on the same port: the socket is bound without 
 SO_EXCLUSIVEADDRUSE), so a server that listens on every address (`*:<port>`, a dashboard) makes this bind fail
 instead of quietly taking the 127.0.0.1 part of that port (report r-1118-2103-ws). Every answer carries the
 X-Orch-Share header with this share's mark, so the link check can tell this server from any other one.
+
+Only a request for this computer or for the share's own name is answered (ORCH-4977): a website the person visits can
+make its own name lead to 127.0.0.1 and would otherwise read the folder through the browser.
 """
 
 from __future__ import annotations
@@ -65,6 +68,24 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
+
+    def parse_request(self):
+        """Every request, whatever its method, is refused here when its Host is not one of this share's."""
+        if not super().parse_request():
+            return False
+        if self._own_host():
+            return True
+        self.send_error(403, "Open the link that orch services share printed")
+        return False
+
+    def _own_host(self) -> bool:
+        try:
+            from orch_ui.origin import check_request
+        except ImportError:  # never without the check
+            return False
+        port = self.server.server_address[1]
+        # GET: only the Host rule; what may be done here at all is the business of do_POST and the others
+        return check_request("GET", self.headers, port, extra_hosts=own_names(self.workspace)) is None
 
     def _allowed(self, path: str) -> bool:
         """The file's real place lies inside the shared folder and on no private folder (.orch, .ssh, ...), and
@@ -148,8 +169,23 @@ def from_mac(workspace: Path | None, path: Path) -> bool:
     return macheld.file_held(workspace, path)
 
 
+def own_names(workspace: Path | None) -> tuple[str, ...]:
+    """The names this share is reached under besides 127.0.0.1 and localhost: share_name and share_check of the
+    workspace's settings, never the request. Read each time, so a share started before this rule, or before the name
+    was changed, answers to the link orch prints now."""
+    if workspace is None:
+        return ()
+    try:
+        from . import share
+
+        cfg = share.settings(workspace)
+    except Exception:  # noqa: BLE001 - settings that cannot be read allow no other name
+        return ()
+    return cfg["name"], cfg["check"]
+
+
 def workspace_of(folder: str) -> Path | None:
-    """The workspace a shared folder lies in (a share started before `--workspace` was passed)."""
+    """The workspace a folder lies in (a share started before `--workspace` was passed)."""
     return next((p for p in (Path(folder), *Path(folder).parents) if (p / ".orch").is_dir()), None)
 
 
@@ -171,11 +207,15 @@ def main(argv=None) -> int:
     ap.add_argument("--workspace")
     a = ap.parse_args(argv)
     folder = Path(a.dir)
+    # a share started before `--workspace` was passed still runs in its workspace's folder (or is told where it is)
+    workspace = (
+        Path(a.workspace) if a.workspace else workspace_of(os.environ.get("ORCH_SERVICE_DIR") or os.getcwd())
+    )
     if not folder.is_dir():
         sys.stderr.write(f"The folder {folder} does not exist.\n")
         return 2
     try:
-        srv = make(folder, a.port, a.mark, Path(a.workspace) if a.workspace else None)
+        srv = make(folder, a.port, a.mark, workspace)
     except ValueError as e:
         sys.stderr.write(f"{e}\n")
         return 2

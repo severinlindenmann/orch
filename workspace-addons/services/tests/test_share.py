@@ -9,6 +9,7 @@ import socket
 import sys
 import threading
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from conftest import FakeDriver, jrun
@@ -29,7 +30,9 @@ class RunningDriver(FakeDriver):
 
             a = dict(zip(argv[argv.index("--dir") :: 2], argv[argv.index("--dir") + 1 :: 2], strict=False))
             try:
-                srv = share_server.make(__import__("pathlib").Path(a["--dir"]), int(a["--port"]), a["--mark"])
+                srv = share_server.make(
+                    Path(a["--dir"]), int(a["--port"]), a["--mark"], Path(a["--workspace"])
+                )
             except OSError:  # like the real service: the port was taken, the server ends at once
                 self.entries[spec.sid]["running"] = False
                 return
@@ -467,15 +470,23 @@ def test_the_service_keeps_this_python_unresolved(cli, fake, base, folder):
     assert argv[1:5] == ["-I", "-P", "-m", "orch_services.share_server"]
 
 
-def test_the_real_service_command_serves_the_link(cli, ws, fake, base, folder, monkeypatch):
+@pytest.mark.parametrize("old", [False, True])
+def test_the_real_service_command_serves_the_link(cli, ws, fake, base, folder, monkeypatch, old):
     """The service's own command line, started as its own process the way the computer's service tool does."""
+    import os
     import subprocess
 
     procs = {}
+    core = Path(__file__).resolve().parents[3] / "workspace" / "src"
+    env = {**os.environ, "PYTHONPATH": str(core)}
 
     def start(spec):
         FakeDriver.start(fake, spec)
-        procs[spec.sid] = subprocess.Popen(spec.argv, cwd=spec.cwd, stderr=subprocess.PIPE)
+        # an install has the core in this Python; the test finds it by path, which -I would ignore
+        argv = [word for word in spec.argv if word != "-I"]
+        if old:  # a share kept from before the workspace was passed: it only starts in its folder
+            argv = argv[: argv.index("--workspace")]
+        procs[spec.sid] = subprocess.Popen(argv, cwd=spec.cwd, env=env, stderr=subprocess.DEVNULL)
 
     def stop(spec):
         FakeDriver.stop(fake, spec)
@@ -491,6 +502,8 @@ def test_the_real_service_command_serves_the_link(cli, ws, fake, base, folder, m
         assert code == 0, out
         status, _, body = _get(f"http://127.0.0.1:{out['port']}/")
         assert status == 200 and "hello share" in body
+        assert b"hello share" in _raw(base, f"Host: my-server.example:{base}")
+        assert b"hello share" not in _raw(base, f"Host: evil.example:{base}")
     finally:
         for p in procs.values():
             p.terminate()
@@ -689,3 +702,71 @@ def test_a_file_from_the_mac_is_not_shared(base, tmp_path, given):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ---- only this share's own names (ORCH-4977): a website whose name leads to 127.0.0.1 reads nothing
+
+
+def _raw(port, *headers, path="/", method="GET"):
+    """The whole answer to a request with exactly these header lines."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        s.sendall("\r\n".join([f"{method} {path} HTTP/1.1", *headers, "Connection: close", "", ""]).encode())
+        got = b""
+        while part := s.recv(65536):
+            got += part
+    return got
+
+
+@pytest.fixture
+def shared(cli, ws, fake, base, folder):
+    """A share made by the command, with a folder list and a file in it."""
+    (folder / "index.html").unlink()
+    (folder / "plan.txt").write_text("the plan", encoding="utf-8")
+    cfg = ws / ".orch" / "config.toml"
+    cfg.write_text(cfg.read_text("utf-8") + 'share_check = "localhost"\n', encoding="utf-8")
+    code, out = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    assert code == 0, out
+    return out["port"]
+
+
+@pytest.mark.parametrize("name", ["127.0.0.1", "localhost", "my-server.example"])
+def test_a_share_answers_to_its_own_names(shared, name):
+    host = f"Host: {name}:{shared}"
+    listing, file = _raw(shared, host), _raw(shared, host, path="/plan.txt")
+    assert b" 200 " in listing.split(b"\r\n")[0] and b"plan.txt" in listing
+    assert b" 200 " in file.split(b"\r\n")[0] and file.endswith(b"the plan")
+
+
+@pytest.mark.parametrize(
+    "hosts",
+    [
+        ["evil.example"],
+        ["my-server.example.evil.example"],
+        [],
+        ["127.0.0.1", "evil.example"],
+        ["evil.example", "127.0.0.1"],
+        ["127.0.0.1", "127.0.0.1"],
+    ],
+)
+@pytest.mark.parametrize("path", ["/", "/plan.txt"])
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_a_share_refuses_every_other_host(shared, hosts, path, method):
+    got = _raw(shared, *(f"Host: {h}:{shared}" for h in hosts), path=path, method=method)
+    assert b" 403 " in got.split(b"\r\n")[0]
+    assert b"plan.txt" not in got and b"the plan" not in got
+
+
+def test_a_share_answers_to_the_check_address_and_a_changed_name(shared, ws):
+    cfg = ws / ".orch" / "config.toml"
+    text = (
+        cfg.read_text("utf-8")
+        .replace("my-server.example", "new.example")
+        .replace('"localhost"', '"10.0.0.7"')
+    )
+    cfg.write_text(text, encoding="utf-8")
+    for name in ("new.example", "10.0.0.7"):
+        assert b"plan.txt" in _raw(shared, f"Host: {name}:{shared}"), name
+    assert b"plan.txt" not in _raw(shared, f"Host: my-server.example:{shared}")
+    cfg.write_text("not toml [", encoding="utf-8")  # settings that cannot be read: this computer only
+    assert b"plan.txt" in _raw(shared, f"Host: 127.0.0.1:{shared}")
+    assert b"plan.txt" not in _raw(shared, f"Host: new.example:{shared}")
