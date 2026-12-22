@@ -49,7 +49,8 @@ ATTACH_REFUSED = frozenset(
         *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
         *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg", "reg", "url", "scf", "command", "jse"),
         *("wsc", "msp", "appx", "appxbundle", "msixbundle", "appref-ms", "chm", "msc", "jnlp", "gadget"),
-        *("inf", "library-ms", "search-ms"),
+        *("inf", "library-ms", "search-ms", "settingcontent-ms", "desktop", "diagcab", "iqy", "slk", "ws"),
+        *("pyw", "terminal", "workflow", "scpt", "ade", "adp", "mde", "accde"),
         *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
         *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "xla", "xlm", "xlw", "xll", "wll", "ppa"),
         *("sldm",),
@@ -470,13 +471,14 @@ def attachments(op, args) -> list[tuple[str, bytes]]:
                 raise BadRequest("That file could not be read. Add it again.") from None
         else:
             raise BadRequest("That file could not be read. Add it again.")
-        ext = f["name"].rsplit(".", 1)[-1].lower() if "." in f["name"] else ""
+        stem, _, ext = f["name"].rpartition(".")
+        ext = ext.lower()
         if ext in ATTACH_REFUSED:
             raise BadRequest(
                 f"{f['name'][:60]}: this kind of file runs when opened (a program or an Office file with "
                 "macros) and cannot be added. Save a document as docx, xlsx or pptx, or zip the file."
             )
-        if not ATTACH_TYPE.fullmatch(ext):
+        if not stem.strip("._ -") or not ATTACH_TYPE.fullmatch(ext):
             raise BadRequest(
                 f"{f['name'][:60]}: the file needs a name with a type at the end, like report.html."
             )

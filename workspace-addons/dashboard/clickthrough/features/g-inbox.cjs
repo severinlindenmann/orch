@@ -119,6 +119,9 @@ module.exports = {
     must(/handover\.zip/.test(kept), 'the zip is not on the new ticket: ' + kept);
     await reload();
     must(await zipCard.count() === 0, 'the zip still waits in the Inbox');
+    await open('#inbox/put');
+    await page.getByText('handover.zip').first().waitFor();
+    await shot('inbox-zip-on-ticket');
 
     // Settings › Inbox: the phone is unlocked, this computer is not
     await open('#settings/inbox');

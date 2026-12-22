@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -2146,6 +2147,17 @@ def test_a_voice_note_is_a_ticket_file_like_a_picture():
     assert actions.attachments("ticket.attach", args) == [("voice-note-0931.webm", rec)]
     # the dashboard's early check refuses exactly what orch itself refuses (ORCH-3941: any other type is kept)
     assert actions.ATTACH_REFUSED == tickets.ATTACH_REFUSED
+    pages = Path(actions.__file__).parent / "web" / "pages"  # and so do the two pages (ORCH-4692)
+    runs = re.search(
+        r"TICKET_FILE_RUNS = /\\\.\(([^)]*)\)", (pages / "newticket.js").read_text("utf-8")
+    ).group(1)
+    assert set(runs.split("|")) == tickets.ATTACH_REFUSED
+    talk = re.search(r"TALK_REFUSED = \[([^\]]*)\]", (pages / "ticket.js").read_text("utf-8")).group(1)
+    assert set(re.findall(r"'([^']+)'", talk)) == tickets.ATTACH_REFUSED
+    with pytest.raises(actions.BadRequest, match="type at the end"):
+        actions.attachments(
+            "ticket.attach", {"ticket": "t_abcdef12", "files": [{"name": ".env", "text": "x"}]}
+        )
     page = b"<!doctype html><p>Report</p>"
     got = actions.attachments(
         "ticket.attach", {"ticket": "t_abcdef12", "files": [{"name": "report.html", "text": page.decode()}]}
