@@ -278,10 +278,18 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
     for at most `text_seconds` (None: all of them). Returns what was done."""
     root = Path(root).resolve()
     t0 = time.monotonic()
+    asked = time.time()
     pr = Progress()
-    with _LOCK:
+    with _LOCK, _one_pass(root) as got:
+        if not got:
+            raise RuntimeError("The files are still being read by another search. Try again in a minute.")
         con = connect(root, write=True)
         try:
+            if _covered(con, asked):  # a pass that began after this one was asked for has just done it all
+                pr.total = con.execute("SELECT count(*) FROM files").fetchone()[0]
+                pr.seconds = round(time.monotonic() - t0, 3)
+                return pr
+            began = time.time()
             folds = _folds(con)
             tickets = _tickets(root)
             known_tickets = {r[0] for r in con.execute("SELECT id FROM tickets")}
@@ -349,6 +357,7 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
             if pr.changed or pr.removed or changed_tickets or set(tickets) != set(known_tickets):
                 _bump(con)
             con.execute("INSERT OR REPLACE INTO meta VALUES('names_at', ?)", (str(time.time()),))
+            con.execute("INSERT OR REPLACE INTO meta VALUES('names_from', ?)", (str(began),))
             con.execute("INSERT OR REPLACE INTO meta VALUES('ignored_shown', ?)", ("1" if show else "0",))
             con.commit()
             con.execute("UPDATE files SET text_state=0 WHERE text_state=3")  # last pass could not read them
@@ -359,11 +368,54 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
             pr.total = con.execute("SELECT count(*) FROM files").fetchone()[0]
             pr.unread = con.execute("SELECT count(*) FROM files WHERE text_state=0").fetchone()[0]
             con.execute("INSERT OR REPLACE INTO meta VALUES('checked_at', ?)", (str(time.time()),))
+            con.execute("INSERT OR REPLACE INTO meta VALUES('texts_from', ?)", (str(began),))
             con.commit()
         finally:
             con.close()
     pr.seconds = round(time.monotonic() - t0, 3)
     return pr
+
+
+PASS_WAIT = 120.0  # seconds a refresh waits for another process's one
+
+
+@contextlib.contextmanager
+def _one_pass(root: Path):
+    """One refresh of this workspace at a time, over all processes (the page's server, searches). Yields False when
+    another one still runs after PASS_WAIT."""
+    try:
+        from orch.procs import file_lock
+    except ImportError:  # no core here: only the lock inside this process
+        yield True
+        return
+    with file_lock(cache_dir(root) / "refresh.lock", wait=PASS_WAIT) as got:
+        yield got
+
+
+def _from(con: sqlite3.Connection, k: str) -> float:
+    row = con.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
+    return float(row[0]) if row else 0.0
+
+
+def _covered(con: sqlite3.Connection, asked: float) -> bool:
+    return (
+        _from(con, "texts_from") > asked
+        and con.execute("SELECT 1 FROM files WHERE text_state=0 LIMIT 1").fetchone() is None
+    )
+
+
+def checked_since(root: Path, asked: float) -> tuple[bool, bool]:
+    """(names, texts): whether a pass that began after `asked` has listed every file, and has read their text."""
+    try:
+        con = connect(root)
+    except (FileNotFoundError, sqlite3.Error):
+        return False, False
+    try:
+        return _from(con, "names_from") > asked, _from(con, "texts_from") > asked
+    except sqlite3.Error:
+        return False, False
+    finally:
+        con.close()
 
 
 def _bump(con: sqlite3.Connection) -> None:

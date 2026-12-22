@@ -550,6 +550,10 @@ def _when(event: dict) -> datetime:
     return _time(event["at"], "at")
 
 
+_LOOK_MANY = 200  # from this many runs on, events_since looks at their times side by side
+_LOOK_WORKERS = 8
+
+
 def events_since(root: Path, since: datetime) -> list[dict]:
     """Every event of every run written since `since` (orch.feed, ORCH-4231), read on the checked path. Only
     run files (or their pending writes) changed since then are opened: a plain look at their times picks them,
@@ -557,15 +561,33 @@ def events_since(root: Path, since: datetime) -> list[dict]:
     record query` tells about it."""
     base = record.record_dir(root)
     edge = since.timestamp() - 60  # a line's time is set before its write lands
-    picked = []
-    for run in _known(root):
-        for path in (base / "runs" / f"{run}.jsonl", base / "pending" / run):
+    try:
+        pending = set(os.listdir(base / "pending"))  # one look, not one per run (ORCH-4755)
+    except OSError:
+        pending = set()
+    runs_dir, pending_dir = os.fspath(base / "runs"), os.fspath(base / "pending")
+
+    def new(run: str) -> bool:
+        paths = [os.path.join(runs_dir, f"{run}.jsonl")]
+        if run in pending:
+            paths.append(os.path.join(pending_dir, run))
+        for path in paths:
             try:
                 if os.lstat(path).st_mtime >= edge:
-                    picked.append(run)
-                    break
+                    return True
             except OSError:
                 continue
+        return False
+
+    known = _known(root)
+    if len(known) < _LOOK_MANY:
+        picked = [run for run in known if new(run)]
+    else:
+        # file times that left the computer's memory wait for the disk: 6,000 one after another took 14 s
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=_LOOK_WORKERS) as pool:
+            picked = [run for run, yes in zip(known, pool.map(new, known), strict=True) if yes]
     by_run, _ = _events(root, picked, None, tell=False)
     return [e for events in by_run.values() for e in events]
 
