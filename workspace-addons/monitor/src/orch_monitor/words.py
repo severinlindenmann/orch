@@ -197,8 +197,12 @@ def sentence(status: dict[str, Any], computer: dict[str, Any]) -> dict[str, Any]
         days = days_word(disk.get("full_in_days"))
         bit = f"The disk is full {days} at this pace" if days else f"The disk has {gb(disk.get('free_gb'))} free"
         more.append(bit + (f"; {gb(can_go)} of finished helper folders can go." if can_go else "."))
-    if can_go and tone != CALM:
+    held = hold.get("why") if hold.get("on") and cid == "this" else None
+    # removing folders frees disk only: offered when the disk is what hurts, never for a busy processor or memory
+    if can_go and (d_tone != CALM or held == "disk"):
         actions.append({"label": f"See what can go ({gb(can_go)})", "show": "can-go", "primary": not actions})
+    if hold.get("on") and cid == "this" and held != "disk" and not actions:
+        more.append("They start by themselves when it calms down.")
     if status.get("paused"):
         more.append("orch pause is on: Monitor tells and suggests; it stops and removes nothing.")
     if tone == CALM and not more:

@@ -69,8 +69,11 @@ def _tile(n: dict[str, Any], big: str, unit: str, sub: str | None, chart: dict[s
     return n
 
 
-def numbers(c: dict[str, Any]) -> list[dict[str, Any]]:
-    """The Lean four (q11): processor busy, memory pressure, disk free (+ days to full), helpers."""
+def numbers(c: dict[str, Any], hold: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The Lean four (q11): processor busy, memory pressure, disk free (+ days to full), helpers.
+
+    While new helpers wait for the processor or the memory, that tile says so: the hold has its own rule (load per
+    core, pressure), so the number on the tile alone can look fine."""
     cpu, mem = c.get("cpu") or {}, c.get("memory") or {}
     disk = w.main_disk(c)
     total = float(mem.get("total_gb") or 0)
@@ -154,6 +157,10 @@ def numbers(c: dict[str, Any]) -> list[dict[str, Any]]:
         f"{wait} wait to start" if wait else None,
         {"key": "helpers", "max": 4, "limit": None},
     )
+    if (hold or {}).get("on") and c.get("id") == "this" and hold.get("why") != "disk":
+        tile = out[0 if hold.get("why") == "processor" else 1]
+        if tile["tone"] != w.FULL:  # "Nearly full" already explains it
+            tile.update(tone=w.FULL, state="Helpers wait")
     return out
 
 
@@ -367,7 +374,7 @@ def build(status: dict[str, Any]) -> dict[str, Any]:
         cid = c["id"]
         views[cid] = {
             "sentence": w.sentence(status, c),
-            "numbers": numbers(c) if c.get("up", True) else [],
+            "numbers": numbers(c, status.get("hold")) if c.get("up", True) else [],
             "details": details(c) if c.get("up", True) else [],
             "helpers": helpers(status, cid),
             "can_go": can_go(status, cid),
