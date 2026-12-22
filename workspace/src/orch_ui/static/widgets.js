@@ -1209,7 +1209,7 @@ UI.pulseTrace=o=>{o=o||{};const from=Number(o.from),to=Number(o.to),span=Math.ma
 UI.pulseLegend=o=>{o=o||{};const box=el('div','pulse-legend'),item=(node,w)=>{const s=el('span');s.append(node,document.createTextNode(w));box.append(s)};
  item(el('i','pulse-spike'),'a step');item(el('i','pulse-file'),'a file written');
  [['helper','a helper\u2019s line'],['person','a person'],['needs','needs you']].forEach(([t,w])=>item(el('i','pulse-mark is-'+t),w));
- [['working','working'],['you','needs you'],['review','review'],['done','done'],['quiet','quiet']].forEach(([t,w])=>item(el('i','pulse-sw is-'+t),w));
+ [['working','working'],['review','review'],['done','done'],['quiet','quiet']].forEach(([t,w])=>item(el('i','pulse-sw is-'+t),w));
  const m=el('span','meta',o.note||'The thin line under a trace shows the state of the ticket over time.');box.append(m);return box};
 /* One activity line (ORCH-4232): UI.actRow({id, when, exact, icon, key, title, say:[parts], tier, end:[nodes], sel, fold})
    -> li.act-row with one button (data-id). say parts: a string, or {b:'name'} for a bold name. */

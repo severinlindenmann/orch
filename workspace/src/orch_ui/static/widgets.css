@@ -4369,7 +4369,6 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .pulse-n{color:var(--text-muted);font-size:var(--fs-body);line-height:20px;white-space:nowrap}
 .pulse-n b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
 .pulse-last{color:var(--text-muted);overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
-.pulse-go{justify-self:start;display:inline-flex;align-items:center;min-height:var(--s5);padding:0;border:0;background:none;color:var(--warning);font:inherit;font-weight:600;text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .pulse-fold{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:var(--touch);padding:var(--s2) var(--s4);border:0;border-top:1px solid var(--border);background:none;color:var(--text-muted);font:inherit;text-align:left;cursor:pointer}
 .pulse-fold:hover{background:var(--surface-2);color:var(--text)}
 .pulse-fold:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
