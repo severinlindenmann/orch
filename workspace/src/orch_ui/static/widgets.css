@@ -3828,8 +3828,8 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
  .usage-bar .bulk-actions{margin-left:auto}
  .usage-bar .bulk-actions .btn{min-height:36px}
 }
-/* ORCH-4397 (owner picked draft D, 18 Dec): which account each helper started on today. .split-bar: today's starts per account as parts of one bar (data-tone 1..3, never
-   the teal and amber of the use bars) with its legend (.split-legend, .split-key). .start-row: one helper start (time,
+/* ORCH-4397 (owner picked draft D, 18 Dec): which account each helper started on today. .split-bar: today's starts
+   per account as parts of one bar (data-tone 1..3, never the teal and amber of the use bars) with its legend (.split-legend, .split-key). .start-row: one helper start (time,
    ticket, why) with its model and account chips (.acc-chip with the account's tone). */
 .usage-tiles:has(>.usage-tile.is-sub){grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))}
 .split-bar{display:flex;gap:2px;height:var(--s5);border-radius:var(--r1);overflow:hidden}

@@ -269,6 +269,11 @@ def _cut(text: str, n: int) -> str:
     return head.rstrip(" ,;:.-") + "…"
 
 
+def _parts(words: str) -> list[str]:
+    """The parts of an account's line; a comma inside brackets ("90% (5 hours, default)") does not split one."""
+    return re.split(r", (?![^(]*\))", words.rstrip("."))
+
+
 def _pair(now: str, after: str) -> str:
     """One account, now and after on one line: "lindenmann: 98% per week → 85% per week." Parts both lines
     share (on, place 2) are left out, so the line says only what Apply changes."""
@@ -276,14 +281,15 @@ def _pair(now: str, after: str) -> str:
     a_label, a_sep, a_rest = after.partition(": ")
     if not sep or not a_sep or label != a_label:
         return f"{now.rstrip('.')} → {after}"
-    old, new = rest.rstrip(".").split(", "), a_rest.rstrip(".").split(", ")
+    old, new = _parts(rest), _parts(a_rest)
     if len(old) == len(new) and old != new:  # the same parts: only the ones that change
         old, new = zip(*[(o, n) for o, n in zip(old, new, strict=True) if o != n], strict=True)
         return f"{label}: {', '.join(old)} → {', '.join(new)}."
-    while len(old) > 1 and len(new) > 1 and old[0] == new[0]:
-        old, new = old[1:], new[1:]
+    # the end first: a stop that is new stands right after the other stops, so the line names the stops before and after
     while len(old) > 1 and len(new) > 1 and old[-1] == new[-1]:
         old, new = old[:-1], new[:-1]
+    while len(old) > 1 and len(new) > 1 and old[0] == new[0]:
+        old, new = old[1:], new[1:]
     return f"{label}: {', '.join(old)} → {', '.join(new)}."
 
 

@@ -318,12 +318,12 @@ def test_three_accounts_show_now_and_after_for_each(cli, ws, rules, ticket):
     facts = tickets.load(ws, ticket)["questions"][0]["facts"]
     assert facts[:3] == [
         "first: 85% (week) → 50% (week).",
-        "second: " + facts[1].split(": ", 1)[1],
+        "second: stops at 90% (5 hours, default) → stops at 90% (5 hours, default), 60% (week).",
         "TEAMCO: " + facts[2].split(": ", 1)[1],
     ]
     # ORCH-3065: the last line says what it means for how long the work lasts
     assert facts[3:] == [] or facts[3].startswith("Then: ")
-    assert facts[1].endswith("→ 60% (week).") and facts[2].endswith("→ 70% (week).")
+    assert facts[2].endswith("70% (week).")
     assert not any("more lines" in f for f in facts)
 
 
