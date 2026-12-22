@@ -25,7 +25,11 @@ function noteRow(row) {
   const t = ticketOf(row.ticket), source = !t && row.source ? addonName(row.source) : '', when = typeof age === 'function' ? age(row.since) : '';
   const meta = [t ? [window.DashHelpers.ticketKey(t), clean(t.title)].filter(Boolean).join(' ') : source, when].filter(Boolean).join(' · ');
   const said = shortQuestion(needQuestion(row)), title = source && String(said).trim().toLowerCase() === String(row.source).toLowerCase() ? source : window.DashHelpers.plainWhy(said, 'The helper');
-  return listRow(key, clean(title), meta, t ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':key + '-open'}, 'Open') : null, {'data-need-row':row.id});
+  // ORCH-4802: Monitor's row has no ticket: what happens next is its second line, and Monitor is one click away
+  const watch = !t && row.source === 'monitor';
+  const open = t ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':key + '-open'}, 'Open')
+    : watch ? h('a', {className:'btn outline sm', href:'#addon/monitor', 'data-key':key + '-open'}, 'Open Monitor') : null;
+  return listRow(key, clean(title), watch && row.kind === 'monitor:hold' ? clean(row.text) : meta, open, {'data-need-row':row.id});
 }
 // The Factory page's address of an order's draft or proposal (the Review card links there); the ticket without that page.
 function factoryOrderHref(id, part) {

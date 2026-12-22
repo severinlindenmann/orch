@@ -145,3 +145,4 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - Needs you: an open question stands before finished results, so the three rows never hide what holds up work (uxcore-1).
 - A result row is headed by its ticket; the second line says what waits ("Result ready" and its first sentence, or the card's own need) (uxcore-5).
 - Comment opens the result's card on Review with the comment box open and focused (uxcore-9).
+- Monitor's hold row says why new helpers wait and what happens next, with Open Monitor (uxcore-12).

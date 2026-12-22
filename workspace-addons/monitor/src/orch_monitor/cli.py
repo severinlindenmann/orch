@@ -724,6 +724,14 @@ def _hash(s: str) -> str:
     return hashlib.sha1(s.encode()).hexdigest()[:12]
 
 
+def _hold_words(why: str) -> tuple[str, str]:
+    """A hold's row in plain words (Home and `orch needs`): no rule name and no measure name (ORCH-4802)."""
+    if " free_gb " in why:
+        return "the disk is nearly full", "They start by themselves once there is room again: free some space."
+    reason = "memory is nearly full" if " memory_pct " in why or " pressure " in why else "this computer is busy"
+    return reason, "They start by themselves when it calms down."
+
+
 def needs_rows(root: Path) -> list[dict]:
     doc = api.status(root)
     rows = []
@@ -734,8 +742,8 @@ def needs_rows(root: Path) -> list[dict]:
                 "source": "monitor",
                 "kind": "monitor:hold",
                 "ticket": None,
-                "title": "New helpers wait",
-                "text": h["why"][:500],
+                "title": f"New helpers wait: {_hold_words(h['why'])[0]}",
+                "text": _hold_words(h["why"])[1],
                 "tone": "bad",
                 "since": h.get("since") or api.iso(time.time()),
                 "cli": "orch monitor",

@@ -159,6 +159,13 @@ test('ORCH-4802: an open question stands before finished results, so the three r
   const needs = key(c.home(), 'needs-card');
   assert.deepEqual(keys(needs, /^need-core:/).map(n => n.attrs['data-key']), ['need-core:q:t1:q1', 'need-core:review:r1', 'need-core:review:r2']);
 });
+test('ORCH-4802: "New helpers wait" says why, what happens next and has Open Monitor', () => {
+  const c = homeCtx([{id:'o1', title:'Plan the trip', status:'ready'}], [], {}, {age:() => '5 min ago'});
+  const row = c.noteRow({id:'monitor:hold-1', source:'monitor', kind:'monitor:hold', ticket:null, tone:'bad', since:at,
+    title:'New helpers wait: this computer is busy', text:'They start by themselves when it calms down.'});
+  assert.equal(text(row), 'New helpers wait: this computer is busyThey start by themselves when it calms down.Open Monitor');
+  assert.equal(key(row, 'need-monitor:hold-1-open').attrs.href, '#addon/monitor');
+});
 test('Home A: with nothing blocked there is no Blocked card; the first row fills its suggested answer; nothing waiting says so', () => {
   const {tickets, rows} = BUSY();
   const calm = rows.filter(r => r.kind === 'question'), list = tickets.filter(t => !['t7'].includes(t.id));
