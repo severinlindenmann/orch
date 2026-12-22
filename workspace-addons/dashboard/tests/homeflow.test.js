@@ -133,7 +133,7 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   assert.equal(text(key(needs, 'need-open-core:q:t2:q1')), 'Open to decide');
   // a result closes in its row through the Review path, Comment opens its card
   assert.equal(key(needs, 'need-close-core:review:r1').attrs['data-result'], 'core:review:r1');
-  assert.equal(key(needs, 'need-comment-core:review:r1').attrs.href, '#review?card=' + encodeURIComponent('core:review:r1'));
+  assert.equal(key(needs, 'need-comment-core:review:r1').attrs.href, '#review?card=' + encodeURIComponent('core:review:r1') + '&comment=1', 'Comment opens the card with the comment box open');
   assert.equal(text(key(page, 'review-all')), 'All 6 in Review →');
   assert.equal(key(page, 'review-all').attrs.href, '#review');
   // a filled Renew in Blocked now is the one filled button: no Needs you row fills its suggested answer

@@ -1213,13 +1213,24 @@ function mountReview(main) {
     const queue = () => main.querySelector('[data-review-queue]');  // looked up at each change: a narrow page has another place
     const nav = main.querySelector('[data-review-nav]') || undefined;
     const want = /[?&]card=([^&]+)/.exec(typeof location === 'undefined' ? '' : location.hash || '');  // the ticket page's "Look and answer" opens this card
+    let startId = null;
+    try { startId = want ? decodeURIComponent(want[1]) : null; } catch (_) { /* a cut-off address: no card to open */ }
+    // ORCH-4802: Home's Comment (&comment=1) opens the card with the comment box open. It waits until that card is on
+    // screen (the deck can draw late) and then leaves the address, so a reload or Back does not open the box again
+    let comment = startId && /[?&]comment=1/.test(location.hash) ? startId : null;
+    const openComment = deck => {
+      if (!comment || deck?.items[deck.index]?.id !== comment) return;
+      comment = null;
+      history.replaceState(history.state, '', String(location.hash).replace('&comment=1', ''));
+      deck.openComment();
+    };
     // with helpers waiting on their screen (listed above the deck) the empty deck does not say "Nothing waits for you"
     // ORCH-1643: never "No cards to check" beside things that wait: the list above says it all
     // ORCH-3780: a workspace with no tickets yet has nothing answered either: the step is New ticket, not See answers
     const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed ' + (reviewExtraFirst() ? 'above.' : 'below.')}
       : !snapshot && reviewNoTickets() ? {step:{label:'New ticket', href:'#new'}} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
-    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
+    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); openComment(deck); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
     mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
   });
   mountReviewPanel(main);

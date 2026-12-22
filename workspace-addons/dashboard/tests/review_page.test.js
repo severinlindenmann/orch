@@ -305,6 +305,29 @@ test('Review opens at the card the ticket page asked for (#review?card=...)', ()
   assert.equal(calls[0].startId, 'core:q:t_abcdef:q2');
 });
 
+test("ORCH-4802: Home's Comment opens the comment box once, when the card is drawn, and leaves the address", () => {
+  const calls = [], addresses = [], id = 'core:review:t_abcdef';
+  const location = {hash:'#review?card=' + encodeURIComponent(id) + '&comment=1'};
+  const history = {state:null, replaceState:(state, title, hash) => { location.hash = hash; addresses.push(hash); }};
+  const UI = {reviewPage:(host, api, o) => { calls.push(o); return {destroy() {}, tick() {}}; }};
+  const c = ctx({}, {location, history, setTimeout:() => 0, window:{DashHelpers:helpers, UI}});
+  c.reviewDrawSide = c.reviewSetWaiting = c.reviewTicketFollow = c.reviewGroupFollow = () => {};
+  const mount = () => { const host = h('div'); c.mountReview({querySelectorAll: sel => sel === '[data-review-host]' ? [host] : [], querySelector: () => h('div')}); return calls.at(-1); };
+  let opened = 0;
+  const deck = ids => ({items:ids.map(x => ({id:x})), index:0, openComment:() => { opened++; }});
+  const first = mount();
+  first.onChange(null);
+  first.onChange(deck(['core:q:t_other:q1']));
+  assert.equal(opened, 0, 'the card is not drawn yet');
+  assert.deepEqual(addresses, [], 'and the wish stays in the address');
+  first.onChange(deck([id]));
+  first.onChange(deck([id]));
+  assert.equal(opened, 1);
+  assert.equal(location.hash, '#review?card=' + encodeURIComponent(id));
+  mount().onChange(deck([id]));
+  assert.equal(opened, 1, 'a reload or Back does not open it again');
+});
+
 test('"What the Reviewer did": hidden when empty, a link and the why line per row, one tap sends back with a note (ORCH-77)', async () => {
   const row = (ticket, extra = {}) => ({ticket, key:'ORCH-' + ticket.slice(-2), title:'Fix ' + ticket, why:'pull request #12 merged, 17 checks green.', sent_back:false, ...extra});
   const c = ctx({review:{cards:[], accepted:[]}}, {iconEl:n => n});

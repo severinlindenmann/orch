@@ -563,7 +563,7 @@ function needQuestionRow(item, fill) {
   return needItemRow(id, 'attn', 'comment', shortQuestion(clean(q.text)), t, side);
 }
 // A result to check: the card's own OK word (Close it) answers it through the Review page's path (review.answer, after the
-// same 5 s Undo); Comment opens its card on Review. A card that cannot be closed yet (a question still open) opens there.
+// same 5 s Undo); Comment opens its card on Review with the comment box open. A card that cannot be closed yet (a question still open) opens there.
 function needResultRow(item, fill) {
   const t = ticketOf(item.ticket);
   if (!t) return null;
@@ -573,7 +573,7 @@ function needResultRow(item, fill) {
   const said = need ? '' : resultSentence(t);
   const here = !snapshot && card && !card.card?.blocked && typeof card.digest === 'string';
   const side = here ? [h('div', {'data-result':id, 'data-fill':fill ? '1' : null, 'data-key':'need-close-' + id}),
-    h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-comment-' + id}, 'Comment')]
+    h('a', {className:'btn outline sm', href:needAddress(id) + '&comment=1', 'data-key':'need-comment-' + id}, 'Comment')]
     : h('a', {className:'btn outline sm', href:snapshot ? href(t.id) : needAddress(id), 'data-key':'need-open-' + id}, snapshot ? 'Open' : 'Open to decide');
   return needItemRow(id, 'ok', 'check', clean(t.title), t, side, need || 'Result ready' + (said ? ': ' + said : ''));
 }

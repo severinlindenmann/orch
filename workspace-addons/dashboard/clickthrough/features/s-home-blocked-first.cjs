@@ -86,9 +86,11 @@ module.exports = {
     await qrow.waitFor();
     await shot('home');
 
-    // Comment opens the result's card on Review
+    // Comment opens the result's card on Review with the comment box open and focused (ORCH-4802)
     await rrow.getByRole('link', { name: 'Comment' }).click();
     await page.waitForFunction(() => location.hash.startsWith('#review'), null, { timeout: 10000 });
+    await page.locator('.swipe-sheet textarea').waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => !!document.activeElement?.closest('.swipe-sheet') && document.activeElement.tagName === 'TEXTAREA', null, { timeout: 5000 });
 
     // one click answers the question in its row: Undo for 5 s, then the ticket page's send
     await open('#home');
