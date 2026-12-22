@@ -447,6 +447,8 @@ def claim(tid: str, page, on, may=None) -> tuple[int, str]:
     if not isinstance(page, str) or not 0 < len(page) <= 64 or not isinstance(on, bool):
         return 400, "That request could not be read."
     w = watching(tid)
+    if w is None and not on:
+        return 200, "{}"  # the session ended first: nobody types there any more (ORCH-4903)
     if w is None:
         return 409, "There is no live session to type into."
     if not on:

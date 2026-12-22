@@ -211,7 +211,8 @@ def _may_record(root: Path, n: int, e: dict) -> None:
 
     nobody = (
         "Only the security review helper of this pull request or a person records its verdict or its fix. "
-        f"Ask the person: orch review security {n} fixed-by <fix pull request>."
+        'Ask the person with a run card: orch ask <ticket> "<which fix, in plain words>" '
+        f'--run "orch review security {n} fixed-by <fix pull request>".'
     )
     try:
         me = worktrees._agent_ticket(root)

@@ -730,6 +730,8 @@ def test_one_page_types_at_a_time_and_the_other_hears_it(helper, server, tmp_pat
     for bad in ({"page": "", "on": True}, {"page": pa, "on": 1}, {"page": pa}, {"page": 5, "on": True}):
         assert post(port, "/api/term/typing", {"ticket": TID, **bad})[0] == 400
     assert post(port, "/api/term/typing", {"ticket": "t_other0002", "page": pa, "on": True})[0] == 409
+    # giving typing back always works, also when the session ended first (ORCH-4903)
+    assert post(port, "/api/term/typing", {"ticket": "t_other0002", "page": pa, "on": False}) == (200, b"{}")
     a.close()
 
 

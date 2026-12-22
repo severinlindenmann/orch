@@ -438,3 +438,15 @@ test('refused: the card says how to run it, keeps Copy and shows no Run once', (
   const plain = UI.runCard(copyItem(), {once: () => Promise.resolve({ok: true})});
   assert.equal(plain.all(n => 'refused' in n.dataset).length, 0, 'no line without a reason');
 });
+
+// ORCH-4903 (owner picked A): any other orch command is a terminal card; it never runs by a click alone.
+test('an orch command orch did not check: Run in terminal only, never Run once', () => {
+  const {UI} = load();
+  const orchItem = () => item('copy', {command: 'orch review security 5670 fixed-by 5728'});
+  const once = async () => ({ok: true});
+  const c = UI.runCard(orchItem(), {termRun: once, once, no: once});
+  assert.ok(c.btns().includes('Run in terminal') && !c.btns().includes('Run once'));
+  const plain = UI.runCard(orchItem(), {typeIn: once, once});
+  assert.ok(plain.btns().includes('Run in terminal') && !plain.btns().includes('Run once'));
+  assert.doesNotMatch(plain.textContent, /Run once/);
+});
