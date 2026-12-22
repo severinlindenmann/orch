@@ -9,8 +9,11 @@ X-Orch-Share header with this share's mark, so the link check can tell this serv
 from __future__ import annotations
 
 import argparse
+import contextlib
+import functools
 import html
 import io
+import ipaddress
 import os
 import socket
 import sys
@@ -55,6 +58,61 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+# names that public DNS cannot point anywhere, so no website can rebind them
+LOCAL_ENDINGS = (".localhost", ".local", ".lan", ".internal", ".home.arpa")
+
+
+@functools.cache
+def own_names() -> set[str]:
+    """This computer's own names. Looked up once: a name lookup can take seconds."""
+    out = set()
+    for get in (socket.gethostname, socket.getfqdn):
+        with contextlib.suppress(OSError):
+            name = get().lower().rstrip(".")
+            out |= {name, name.split(".")[0] + ".local"}
+    return out
+
+
+def set_names(workspace: Path | None) -> set[str]:
+    """[services] share_name and share_check: the name in the link orch prints. Read on each request that needs
+    it, so a share that already runs follows a changed setting."""
+    if workspace is None:
+        return set()
+    try:
+        try:
+            from orch import config
+
+            doc = config.read(workspace)
+        except ImportError:  # this server runs alone (`-I`)
+            import tomllib
+
+            doc = tomllib.loads((workspace / ".orch" / "config.toml").read_text(encoding="utf-8"))
+        t = doc.get("services") or {}
+        return {str(t.get(k) or "").strip().lower().rstrip(".") for k in ("share_name", "share_check")} - {""}
+    except Exception:  # noqa: BLE001 - settings that cannot be read name no other computer
+        return set()
+
+
+def host_allowed(header: str | None, workspace: Path | None) -> bool:
+    """ORCH-4802: the name a browser asked for. Another website can point its own name at this computer (DNS
+    rebinding) and would then read the shared files; so a name must be one no website can own (an address, a
+    name without a dot, a local ending), this computer's own, or the configured one."""
+    if header is None:  # not a browser
+        return True
+    h = header.strip().lower()
+    if h.startswith("["):
+        h = h[1:].split("]")[0]
+    elif h.count(":") == 1:
+        h = h.split(":")[0]
+    h = h.rstrip(".")
+    if not h:
+        return False
+    with contextlib.suppress(ValueError):
+        ipaddress.ip_address(h)
+        return True
+    return "." not in h or h.endswith(LOCAL_ENDINGS) or h in set_names(workspace) or h in own_names()
+
+
 class Handler(SimpleHTTPRequestHandler):
     mark = ""
     root = ""
@@ -89,6 +147,9 @@ class Handler(SimpleHTTPRequestHandler):
     def send_head(self):
         """Only files that really lie inside the shared folder: a link that leads out of it (to the home folder,
         say), a private folder or name, or an index page that is such a link is answered as not found."""
+        if not host_allowed(self.headers.get("Host"), self.workspace):
+            self.send_error(421, "Unknown name: use the link orch gave you, or set [services] share_name")
+            return None
         asked = super().translate_path(self.path)
         path = os.path.realpath(asked)
         bad = not self._allowed(asked)
@@ -184,6 +245,7 @@ def main(argv=None) -> int:
         return 3
     sys.stderr.write(f"Sharing {folder} on http://{HOST}:{a.port}/\n")
     try:
+        own_names()  # at the start, so no request waits for the lookup
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
