@@ -1,13 +1,17 @@
 'use strict';
 const EMPTY_TICKET = 'Describe what needs doing before you continue.';
 // ORCH-2742: a PDF or an Office document is kept as it is (orch's ATTACH_ORIGINALS); the helper reads it.
+// ORCH-3941: any other type too (a web page, code, a notebook, a zip), kept as it is; only a file that runs when
+// opened (orch's ATTACH_REFUSED: programs, installers, Office files with macros) is refused.
 const ticketFileTypes = {text:/\.(txt|md|csv|tsv|json|log|yml|yaml|toml|ini)$/i, image:/\.(png|jpg|jpeg|gif|webp)$/i,
   document:/\.(pdf|docx|xlsx|pptx|odt|ods|odp|rtf)$/i};
+const TICKET_FILE_RUNS = /\.(exe|msi|msix|com|scr|bat|cmd|dll|sys|cpl|pif|vbs|vbe|wsf|wsh|hta|lnk|jar|apk|app|dmg|pkg|reg|url|scf|command|jse|wsc|msp|appx|appxbundle|msixbundle|appref-ms|settingcontent-ms|desktop|diagcab|iqy|slk|ws|pyw|terminal|workflow|scpt|ade|adp|mde|accde|chm|msc|jnlp|gadget|inf|library-ms|search-ms|doc|dot|docm|dotm|xls|xlt|xlsm|xltm|xlsb|xlam|ppt|pot|pps|pptm|potm|ppsm|ppam|xla|xlm|xlw|xll|wll|ppa|sldm)$/i;
 function ticketFileType(name) {
-  return Object.keys(ticketFileTypes).find(type => ticketFileTypes[type].test(name)) || '';
+  return Object.keys(ticketFileTypes).find(type => ticketFileTypes[type].test(name)) || (/^[^.].*\.[a-z0-9_-]{1,16}$/i.test(name) ? 'file' : '');
 }
 function ticketFileError(file, files) {
-  if (!ticketFileType(file.name)) return file.name + ': only text files, pictures, PDF and Office documents';
+  if (TICKET_FILE_RUNS.test(file.name)) return file.name + ': a program or an Office file with macros cannot be added';
+  if (!ticketFileType(file.name)) return file.name + ': the file needs a name with a type at the end';
   if (file.size > 25 * 1024 * 1024) return file.name + ' is over 25 MB';
   if (files.reduce((sum, item) => sum + item.size, file.size) > 100 * 1024 * 1024) return 'Files are over 100 MB';
   return '';
@@ -66,7 +70,7 @@ function ticketFileChip(file, remove, label = file.name) {
   const row = el('li', 'new-ticket-file');
   const body = button('', 'new-ticket-file-main', () => ticketPreview(file));
   if (file.type === 'image' && file.url) { const thumb = el('img', 'thumbnail'); thumb.alt = ''; thumb.src = file.url; body.append(thumb); }  // ORCH-185: a picture shows itself
-  else { const kind = el('span', 'new-ticket-file-kind', (file.name.match(/\.([a-z0-9]{1,4})$/i)?.[1] || 'file').toUpperCase()); kind.setAttribute('aria-hidden', 'true'); body.append(kind); }  // ORCH-2162: MD, CSV, …
+  else { const kind = el('span', 'new-ticket-file-kind', (file.name.match(/\.([a-z0-9]{1,5})$/i)?.[1] || 'file').toUpperCase()); kind.setAttribute('aria-hidden', 'true'); body.append(kind); }  // ORCH-2162: MD, CSV, …
   body.append(el('span', '', label));
   if (label === file.name && typeof sizeText === 'function') body.append(el('span', 'meta', sizeText(file.size)));
   const x = button('Remove', 'btn ghost xs new-ticket-file-remove', remove); x.setAttribute('aria-label', 'Remove ' + (label === file.name ? file.name : 'pasted text'));
@@ -263,7 +267,6 @@ function ticketForm(t, {host = null} = {}) {
     // ORCH-2162 (owner chose option A): the files sit in a row right under the request, with Add files and Split
     // into parts as two plain buttons beside them; drops anywhere on the form land here.
     const picker = el('input'); picker.type = 'file'; picker.multiple = true; picker.hidden = true;
-    picker.accept = '.txt,.md,.csv,.tsv,.json,.log,.yml,.yaml,.toml,.ini,.png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.rtf';
     const attach = button('＋ Add files', 'btn outline sm new-ticket-attach', () => picker.click());
     const fileError = el('p', 'bad new-ticket-file-error'); fileError.setAttribute('role', 'alert');
     const chips = el('ul', 'new-ticket-files'); chips.setAttribute('aria-label', 'Added files');
@@ -348,7 +351,7 @@ function ticketForm(t, {host = null} = {}) {
       });
       const text = el('textarea', 'input'); text.name = 'step'; text.rows = 1; text.maxLength = 500000;
       text.placeholder = 'What needs doing in this part?';
-      const stepPicker = el('input'); stepPicker.type = 'file'; stepPicker.multiple = true; stepPicker.hidden = true; stepPicker.accept = picker.accept;
+      const stepPicker = el('input'); stepPicker.type = 'file'; stepPicker.multiple = true; stepPicker.hidden = true;
       step.attach = button('＋ Files', 'btn ghost sm new-ticket-step-files', () => stepPicker.click());
       top.append(step.head, text, step.attach, step.remove);
       const stepError = el('p', 'bad new-ticket-file-error'); stepError.setAttribute('role', 'alert');

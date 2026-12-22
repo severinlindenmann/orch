@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import re
 from pathlib import Path
 
 from orch import chat, net, phone_view, runs, tickets
@@ -29,6 +30,14 @@ CONTEXT_LINES = 6  # what the helper is told when the person goes back to an old
 FEEDBACK = ("good", "bad")
 KINDS = ("ticket", "space", "epic")
 MAX_STEPS = 8
+# Chat's Auto has one message and no plan to judge, so words decide here (tickets: modelpick, ORCH-4716).
+_HARD = re.compile(
+    r"\b(design\w*|redesign\w*|architect\w*|concept\w*|mock-?ups?|drafts?|visual\w*|visuell\w*|ui|ux|"
+    r"layout\w*|look and feel|security|secure|secrets?|login|password\w*|auth|authenticat\w*|"
+    r"authori[sz]\w*|tokens?|encrypt\w*|decrypt\w*|crypto\w*|migrat\w*|rewrite|refactor\w*|crash\w*|"
+    r"race|flaky|deadlock\w*|epic|features?|add-?ons?)\b",
+    re.I,
+)
 
 
 # ---------------------------------------------------------------- the record, split into chats
@@ -714,13 +723,11 @@ def set_model(root: Path, cid: str, model: str, by: str | None = None) -> dict:
 
 
 def model_for(choice: str | None, text: str, files: int = 0) -> tuple[str, str | None]:
-    """(model to run, what Auto chose: fast | best | None). Auto: best for hard or long work (modelpick's hard
-    words, a long text), fast for the rest. Fast is Sonnet and Best is Opus (orch's own two); Haiku only by name."""
-    from orch import modelpick
-
+    """(model to run, what Auto chose: fast | best | None). Auto: best for hard or long work (the hard
+    words above, a long text), fast for the rest. Fast is Sonnet and Best is Opus (orch's own two); Haiku only by name."""
     if choice in MODEL_OF:
         return MODEL_OF[choice], None
-    hard = bool(modelpick._HARD.search(text or "")) or len(text or "") > 800 or files > 2
+    hard = bool(_HARD.search(text or "")) or len(text or "") > 800 or files > 2
     how = "best" if hard else "fast"
     return MODEL_OF[how], how
 
