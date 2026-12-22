@@ -307,7 +307,12 @@
           n('div', {className: 'grow'}, n('h3', {}, 'Shared pages: show workspace name and icon'),
             n('p', {className: 'meta'}, 'On files you share with a link. Turn off to show nothing.')),
           n('span', {className: 'switch-text', 'aria-hidden': 'true'}, on ? 'On' : 'Off'),
-          n('button', {type: 'button', className: 'switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Show workspace name and icon on shared pages', 'data-lk': 'shared', 'data-key': 'lk-shared', 'data-testid': 'look-shared-pages', disabled: busy}))),
+          n('button', {type: 'button', className: 'switch', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Show workspace name and icon on shared pages', 'data-lk': 'shared', 'data-key': 'lk-shared', 'data-testid': 'look-shared-pages', disabled: busy})),
+        typeof look.link_previews === 'boolean' ? n('div', {className: 'card-row lk-shared-row', 'data-key': 'lk-previews-row'},
+          n('div', {className: 'grow'}, n('h3', {}, 'Show a preview in chats'),
+            n('p', {className: 'meta'}, 'Anyone with the link, and some chat apps, can see the preview picture and title. The file itself stays encrypted.')),
+          n('span', {className: 'switch-text', 'aria-hidden': 'true'}, look.link_previews ? 'On' : 'Off'),
+          n('button', {type: 'button', className: 'switch', role: 'switch', 'aria-checked': String(look.link_previews), 'aria-label': 'Show a preview in chats', 'data-lk': 'previews', 'data-key': 'lk-previews', 'data-testid': 'look-link-previews', disabled: busy})) : null),
       null);
   }
 
@@ -386,6 +391,12 @@
         const want = look.shared_pages === false;
         const r = await run('look.shared', {on: want});
         if (r && r.ok) { look.shared_pages = want; status = want ? 'Shared pages show the workspace name and icon.' : 'Shared pages no longer show the workspace name and icon.'; statusTone = 'ok'; repaint(); }
+        break;
+      }
+      case 'previews': {
+        const want = look.link_previews === false;
+        const r = await run('look.previews', {on: want});
+        if (r && r.ok) { look.link_previews = want; repaint(); }
         break;
       }
     }

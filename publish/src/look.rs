@@ -36,6 +36,7 @@ pub struct Patch {
     pub icon: Option<Option<String>>,
     pub color: Option<Option<String>>,
     pub shared: Option<bool>,
+    pub previews: Option<bool>,
 }
 
 impl Patch {
@@ -43,7 +44,7 @@ impl Patch {
         self.icon.is_some() || self.color.is_some()
     }
     pub fn is_empty(&self) -> bool {
-        !self.has_look() && self.shared.is_none()
+        !self.has_look() && self.shared.is_none() && self.previews.is_none()
     }
 }
 
@@ -64,38 +65,43 @@ pub fn parse(v: &Value) -> ApiResult<Patch> {
         icon: field(v, "icon", |s| lists().icons.contains(s))?,
         color: field(v, "color", |s| lists().colors.contains(s))?,
         shared: None,
+        previews: None,
     })
 }
 
 /// True when the body carries a look field or the shared-pages switch.
 pub fn is_look_body(v: &Value) -> bool {
-    ["icon", "color", "show_on_shared_pages"]
+    ["icon", "color", "show_on_shared_pages", "link_previews"]
         .iter()
         .any(|k| v.get(*k).is_some())
 }
 
-/// `PATCH /v1/me` look body: only these three fields, nothing else.
+fn switch(v: &Value, key: &str) -> ApiResult<Option<bool>> {
+    match v.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(ApiError::invalid(format!("`{key}` must be true or false."))),
+    }
+}
+
+/// `PATCH /v1/me` look body: only these four fields, nothing else.
 pub fn parse_me(v: &Value) -> ApiResult<Patch> {
     let o = v
         .as_object()
         .ok_or_else(|| ApiError::invalid("Send a JSON object."))?;
-    if o.keys()
-        .any(|k| !matches!(k.as_str(), "icon" | "color" | "show_on_shared_pages"))
-    {
+    if o.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "icon" | "color" | "show_on_shared_pages" | "link_previews"
+        )
+    }) {
         return Err(ApiError::invalid(
             "Send the icon, colour and shared-pages switch on their own, not with other fields.",
         ));
     }
     let mut p = parse(v)?;
-    p.shared = match v.get("show_on_shared_pages") {
-        None => None,
-        Some(Value::Bool(b)) => Some(*b),
-        Some(_) => {
-            return Err(ApiError::invalid(
-                "`show_on_shared_pages` must be true or false.",
-            ))
-        }
-    };
+    p.shared = switch(v, "show_on_shared_pages")?;
+    p.previews = switch(v, "link_previews")?;
     Ok(p)
 }
 
@@ -121,6 +127,26 @@ pub fn apply(c: &Connection, id: &str, p: &Patch, by: &str) -> rusqlite::Result<
             "UPDATE workspaces SET show_on_shared_pages=?2 WHERE id=?1",
             params![id, s as i64],
         )?;
+        if !s {
+            // the sender's pictures carry the name and icon: back to the cards drawn here, which follow the switch
+            c.execute(
+                "UPDATE previews SET image=NULL WHERE file IN (SELECT id FROM files WHERE workspace=?1)",
+                [id],
+            )?;
+        }
+    }
+    if let Some(p) = p.previews {
+        c.execute(
+            "UPDATE workspaces SET link_previews=?2 WHERE id=?1",
+            params![id, p as i64],
+        )?;
+        if !p {
+            // off means gone, not hidden: they are the one thing here that is not encrypted
+            c.execute(
+                "DELETE FROM previews WHERE file IN (SELECT id FROM files WHERE workspace=?1)",
+                [id],
+            )?;
+        }
     }
     Ok(())
 }
