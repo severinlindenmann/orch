@@ -29,7 +29,7 @@ function serverSignin(item, {done} = {}) {
   const body = h('div', {className:'stack'});
   d.append(body, actions);
   const cancel = actions.firstChild;
-  let id = '', link = '', step = '', began = '', timer = null, ended = false, turn = 0;
+  let id = '', link = '', direct = false, step = '', began = '', timer = null, ended = false, turn = 0;
   const where = () => clean(state.settings?.ws_name || state.workspace || 'this workspace');
   const stop = () => { clearTimeout(timer); timer = null; };
   d.addEventListener('close', () => {
@@ -51,6 +51,14 @@ function serverSignin(item, {done} = {}) {
   // the browser let orch open the page (or the person did): wait for them, with the box for the other computer
   const showWait = () => {
     step = 'link';
+    if (direct) {  // the browser comes back to an https address of orch: this window goes on by itself
+      body.replaceChildren(
+        h('p', {className:'muted'}, `Sign in on the ${label} page that just opened, then come back here.`),
+        h('p', {className:'meta', role:'status'}, h('span', {className:'spinner', 'aria-hidden':'true'}), ' Waiting for you to sign in…'),
+      );
+      actions.replaceChildren(cancel, opener('Open the page again', 'ghost'));
+      return;
+    }
     const input = h('input', {className:'input', id:'server-signin-address', autocomplete:'off', spellcheck:'false', autocapitalize:'off', placeholder:'http://127.0.0.1…'});
     const error = h('p', {className:'meta bad', role:'alert', id:'server-signin-error', hidden:true});
     const wrong = text => { error.textContent = text; error.hidden = false; input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', error.id); input.focus(); };
@@ -121,7 +129,7 @@ function serverSignin(item, {done} = {}) {
     if (a.state === 'checking' && step !== 'checking') { working('Checking the sign-in…'); step = 'checking'; }
     if (a.state === 'link' && a.link && step !== 'link') {
       const first = !link;
-      link = a.link;
+      link = a.link; direct = a.direct === true;
       const w = first ? window.open('', '_blank') : null;  // null: the browser wants a press for it
       if (w) { w.opener = null; w.location.replace(link); }
       if (w || !first) showWait(); else showOpen();
@@ -137,10 +145,10 @@ function serverSignin(item, {done} = {}) {
   async function begin(another) {
     const mine = ++turn;
     stop();
-    ended = false; id = ''; link = '';
+    ended = false; id = ''; link = ''; direct = false;
     began = window.UI?.clock ? window.UI.clock(new Date().toISOString()) : '';
     working('Starting the sign-in…');
-    const r = await signinCall('mcp.signin.start', another ? {name, another:true} : {name});
+    const r = await signinCall('mcp.signin.start', {name, at:location.origin, ...(another ? {another:true} : {})});
     if (mine !== turn) return;
     if (!d.open) { if (r.ok && r.answer.id) signinCall('mcp.signin.cancel', {name, id:r.answer.id}); return; }
     if (!r.ok) return failed(r.text);

@@ -201,6 +201,8 @@ def test_the_sign_in_steps_build_one_fixed_argv():
     base = ["mcp", "signin", "my_docs", "--page"]
     assert argv("mcp.signin.start", name="my_docs")[:5] == [*base, "start"]
     assert argv("mcp.signin.start", name="my_docs", another=True)[:6] == [*base, "start", "--another"]
+    at = "https://ws-orch.example.org:8443"
+    assert argv("mcp.signin.start", name="my_docs", at=at) == [*base, "start", "--at", at]
     assert argv("mcp.signin.status", name="my_docs")[:5] == [*base, "status"]
     assert argv("mcp.signin.keep", name="my_docs", id=SID) == [*base, "keep", "--id", SID]
     assert argv("mcp.signin.cancel", name="my_docs", id=SID) == [*base, "cancel", "--id", SID]
@@ -208,6 +210,8 @@ def test_the_sign_in_steps_build_one_fixed_argv():
         ("mcp.signin.start", {"name": "--page"}),
         ("mcp.signin.start", {"name": "../x"}),
         ("mcp.signin.start", {"name": "docs", "another": "yes"}),
+        ("mcp.signin.start", {"name": "docs", "at": "https://a.example/x"}),
+        ("mcp.signin.start", {"name": "docs", "at": "--id"}),
         ("mcp.signin.keep", {"name": "docs"}),
         ("mcp.signin.keep", {"name": "docs", "id": "--x"}),
         ("mcp.signin.status", {"name": "docs", "id": SID}),

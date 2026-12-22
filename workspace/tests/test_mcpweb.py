@@ -35,7 +35,9 @@ def page(two, web, monkeypatch):  # noqa: F811
     workers = []
 
     def go(root, argv, **k):
-        w = threading.Thread(target=mcpweb.work, args=(root, "docs", "--another" in argv), daemon=True)
+        at = argv[argv.index("--at") + 1] if "--at" in argv else None
+        name = argv[argv.index("signin") + 1]
+        w = threading.Thread(target=mcpweb.work, args=(root, name, "--another" in argv, at), daemon=True)
         workers.append(w)
         w.start()
         return True

@@ -87,6 +87,7 @@ def add_parsers(sub, common) -> None:
     )
     i.add_argument("--id", help=argparse.SUPPRESS)  # --page: which attempt (the dashboard's Sign in window)
     i.add_argument("--another", action="store_true", help=argparse.SUPPRESS)
+    i.add_argument("--at", help=argparse.SUPPRESS)  # --page start: the origin the person's page is open at
     i.add_argument("--no-browser", action="store_true", help="print the address instead of opening a browser")
     o2 = s.add_parser("signout", parents=[common], help="forget the sign-in of a server")
     o2.add_argument("name")
@@ -378,7 +379,7 @@ def _signin_cmd(args, root: Path) -> None:
     if args.page:  # the dashboard's Sign in window (mcpweb.py): its own person check, the page's grant
         from orch import mcpweb
 
-        got = mcpweb.dispatch(root, name, args.page, args.id, _actor(args), args.another, sys.stdin.read)
+        got = mcpweb.dispatch(root, name, args.page, args.id, _actor(args), args.another, sys.stdin.read, args.at)
         if isinstance(got, dict):
             _out(args, got, f"{name}: {got['state']}")
         return

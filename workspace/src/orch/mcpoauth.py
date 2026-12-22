@@ -56,6 +56,10 @@ class Denied(Refused):
     """The authorization server refused (invalid_grant and the like): a new sign-in is needed."""
 
 
+class NoWay(Refused):
+    """This https return address does not work with this sign-in server (or not now): another way back may."""
+
+
 class UnknownClient(Denied):
     """It refused orch itself (invalid_client): a kept registration is of no use any more."""
 
@@ -286,6 +290,7 @@ def discover(server_url: str) -> dict:
         "userinfo_endpoint": who if isinstance(who, str) and who.startswith("https://") else None,
         "scope": scope or None,
         "resource": resource,
+        "pkce": bool(methods),
         "client_document": meta.get("client_id_metadata_document_supported") is True,
         "iss_param": bool(meta.get("authorization_response_iss_parameter_supported")),
         "auth_methods": [
@@ -463,6 +468,8 @@ def start(
             f"{name} is a program, not an address: give it a key with orch mcp signin {name} --token"
         )
     meta = discover(t["server"]["url"])
+    if via and not meta.get("pkce"):  # the code passes other computers: it must be worthless without the verifier
+        raise NoWay("This sign-in server does not say that it uses the safe sign-in method (PKCE S256).")
     kept = None if client_key or via else kept_client(root, meta["issuer"])
     sock = None
     kept_port = (
@@ -486,7 +493,10 @@ def start(
         if client_key:
             client = {**given_client(root, client_key), "redirect_uri": want}
         elif via:
-            client = _https_client(root, meta, via)
+            try:
+                client = _https_client(root, meta, via)
+            except Refused as e:
+                raise NoWay(str(e)) from None
         elif kept is not None and kept.get("redirect_uri") == want:
             client = kept
         else:
@@ -555,6 +565,8 @@ def finish(root: Path, name: str, address: str, *, hold: bool = False) -> dict:
     if _is_https(want) and came.partition("?")[0] != want:  # one address per sign-in server (mix-up)
         raise Refused("This address does not belong to the sign-in orch started. Start again.")
     q = urllib.parse.parse_qs(urllib.parse.urlsplit(came).query)
+    if any(len(v) > 1 for v in q.values()):  # two readers could take two different ones
+        raise Refused("This address does not belong to the sign-in orch started. Start again.")
     one = {k: v[0] for k, v in q.items() if v}
     if not hmac.compare_digest(str(one.get("state", "")).encode(), str(pend["state"]).encode()):
         raise Refused("This address does not belong to the sign-in orch started. Start again.")

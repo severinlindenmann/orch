@@ -2893,6 +2893,8 @@ REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 # OWNER_SIGNIN_OPS through (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
 # that Run in terminal turns on first), nothing else that is the owner's alone (people list, web apps).
 OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | {"terminal-typing.set"}
+# ORCH-4621: a hash of the session of this request's browser: an MCP sign-in is confirmed where it was started
+REQUEST_SESSION: contextvars.ContextVar[str] = contextvars.ContextVar("orch_request_session", default="")
 REQUEST_OWNER: contextvars.ContextVar[bool] = contextvars.ContextVar("orch_request_owner", default=False)
 
 
@@ -3683,6 +3685,7 @@ def _checks_approve(a):
 
 # ORCH-4619: the Sign in window of an MCP server (`orch mcp signin <name> --page ...`, workspace/src/orch/mcpweb.py)
 SERVER_NAME = re.compile(r"[a-z0-9_-]{1,64}")
+PAGE_ORIGIN = re.compile(r"https?://[A-Za-z0-9.:\[\]_-]{1,255}")  # location.origin
 SIGNIN_ID = re.compile(r"[0-9a-f]{16}")
 
 
@@ -3701,12 +3704,15 @@ def _mcp_page(a, step: str) -> tuple[list, list]:
 
 
 def _mcp_signin_start(a):
-    _only(a, ("name", "another"))
+    _only(a, ("name", "another", "at"))
     if a.get("another") not in (None, True, False):
         raise BadRequest("another is yes or no.")
+    at = a.get("at")
+    if at is not None and not (isinstance(at, str) and PAGE_ORIGIN.fullmatch(at)):
+        raise BadRequest("at is the address this page is open at.")
     return (
         ["mcp", "signin", _mcp_name(a)],
-        ["--page", "start", *(["--another"] if a.get("another") else [])],
+        ["--page", "start", *(["--another"] if a.get("another") else []), *(["--at", at] if at else [])],
         [],
     )
 
@@ -3787,6 +3793,8 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         env.pop(
             BROWSER_ENV, None
         )  # the owner's own sign-in (ORCH-4350): the core's walls take it as the owner
+    if op in ("mcp.signin.start", "mcp.signin.keep") and REQUEST_SESSION.get():
+        env["ORCH_MCP_PAGE_SESSION"] = REQUEST_SESSION.get()
     fds: tuple[int, ...] = ()
     if op in PERSON_GRANT_OPS:
         if not session:

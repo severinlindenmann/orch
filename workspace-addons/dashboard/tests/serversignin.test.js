@@ -32,7 +32,7 @@ function setup(answers, {popup = true} = {}) {
   };
   const c = vm.createContext({h, button, dialog, fetch, snapshot:false, clean:v => String(v ?? ''), state:{settings:{ws_name:'Pilatus'}}, accept:x => accepted.push(x),
     setTimeout:f => { timers.push(f); return timers.length; }, clearTimeout() { timers.length = 0; }, JSON,
-    window:{DashHelpers:require(WEB + 'helpers.js'), orch:{close}, UI:{clock:() => '11:26'},
+    location:{origin:'https://ws-orch.example.org'}, window:{DashHelpers:require(WEB + 'helpers.js'), orch:{close}, UI:{clock:() => '11:26'},
       open:() => { if (!popup) return null; const w = {opener:1, location:{replace:u => opened.push(u)}}; return w; }}});
   for (const s of SRC) vm.runInContext(s, c);
   const press = t => { const b = dialogs[0].all.find(n => (n.tag === 'button' || n.tag === 'a') && n.text === t); assert.ok(b, `no ${t} in: ${dialogs[0].text}`); return b.click(); };
@@ -118,7 +118,7 @@ test('Cancel ends it, Use another account starts again, a failure says why', asy
   await s.tick();
   await s.press('Use another account');
   await flush();
-  assert.deepEqual(s.calls.at(-1), {op:'mcp.signin.start', args:{name:'docs', another:true}});
+  assert.deepEqual(s.calls.at(-1), {op:'mcp.signin.start', args:{name:'docs', at:'https://ws-orch.example.org', another:true}});
   now = {state:'failed', error:'This server answered without a sign-in: it needs none.'};
   s = setup(() => now);
   s.c.serverSignin({name:'docs'});
@@ -149,4 +149,22 @@ test('an add-on page asks by name only, right after a click, from the shown ship
   assert.equal(posts[1].type, 'orch.act.failed');
   shipped = false;
   assert.equal(ctx.embedSigninRequest(msg()), null);
+});
+
+test('an https way back: nothing to paste, the window goes on by itself, the start says where the page is open', async () => {
+  let now = {state:'link', link:LINK, direct:true};
+  const s = setup(() => now);
+  s.c.serverSignin({name:'docs', label:'Docs'});
+  await flush();
+  assert.deepEqual(s.calls[0], {op:'mcp.signin.start', args:{name:'docs', at:'https://ws-orch.example.org'}});
+  const d = s.dialogs[0];
+  assert.match(d.text, /Waiting for you to sign in/);
+  assert.doesNotMatch(d.text, /error|paste|phones/i);
+  assert.ok(!d.all.find(n => n.tag === 'input') && !d.all.find(n => n.text === 'Finish sign-in'));
+  assert.ok(d.all.find(n => n.text === 'Open the page again'));
+  now = {state:'confirm', account:'bo@example.ch'};
+  await s.tick();
+  assert.match(d.text, /bo@example\.ch/);
+  await s.press('Use another account');
+  assert.deepEqual(s.calls.at(-1).args, {name:'docs', at:'https://ws-orch.example.org', another:true});
 });

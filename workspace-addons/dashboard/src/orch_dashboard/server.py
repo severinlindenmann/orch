@@ -15,6 +15,7 @@ import threading
 import time
 from functools import partial
 from http.client import HTTPConnection
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
@@ -143,6 +144,35 @@ def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, ra
 
 
 MCP_CLIENT = re.compile(r"/mcp/client/[0-9a-f]{32}")
+MCP_RETURN = re.compile(r"/mcp/return/([0-9a-f]{32})")
+MCP_RETURN_CSP = (
+    "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+
+
+def _mcp_page(title: str, *lines: str) -> bytes:
+    """The small door card with one of the two answers of the way back; the relay says the same (relay/src/mcpreturn.rs)."""
+    body = "".join(f'<p class="door-text">{line}</p>' for line in lines)
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · orch</title>'
+        '<link rel="stylesheet" href="/kit/tokens.css"><link rel="stylesheet" href="/kit/components.css">'
+        '<link rel="stylesheet" href="/kit/widgets.css"></head><body>'
+        '<div class="door" role="main"><div class="door-inner"><img class="door-mark" src="/logo.svg" alt="">'
+        f'<h1 class="door-title">{title}</h1><div class="door-card">{body}</div></div></div></body></html>'
+    ).encode()
+
+
+MCP_TAKEN = _mcp_page(
+    "Go back to orch",
+    "orch goes on with the sign-in. You can close this page.",
+    "You did not start this sign-in in orch yourself? Then take away orch’s access in the settings of that service.",
+)
+MCP_GONE = _mcp_page(
+    "This sign-in is not waiting any more",
+    "It was used already or took longer than 10 minutes.",
+    "Go back to orch and press Sign in again.",
+)
 PING_PATH = "/api/ping"
 
 
@@ -952,6 +982,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return True
         if MCP_CLIENT.fullmatch(path):  # ORCH-4620: a sign-in server reads it; no data in it
             return True
+        if MCP_RETURN.fullmatch(path):  # ORCH-4621: the browser comes from the provider, without our cookie
+            return getattr(self, "command", "") == "GET"
         if local and path == "/api/session-state":
             return (
                 True  # the sign-in chip's own state (signed in, view only, helper): no data, so it can say so
@@ -983,6 +1015,18 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         extra = {"Cache-Control": "public, max-age=300"}
         return self._send(200, json.dumps(doc).encode(), "application/json", extra)
 
+    def _mcp_return(self, path: str, query: str) -> None:
+        """The browser comes back from an MCP server's sign-in to this workspace's https name (contracts/mcp-return.md):
+        its answer goes to the sign-in that waits for it. Two fixed pages, nothing of the address in them."""
+        try:
+            from orch import mcpback
+
+            took = mcpback.arrive(self.root, MCP_RETURN.fullmatch(path).group(1), query)
+        except Exception:  # noqa: BLE001 - an older orch, no key folder: nothing waits here; never a trace with the query
+            took = False
+        code, page = (200, MCP_TAKEN) if took else (410, MCP_GONE)
+        self._send(code, page, "text/html; charset=utf-8", {"Referrer-Policy": "no-referrer"}, csp=MCP_RETURN_CSP)
+
     def _signin_only(self) -> bool:
         """ORCH-3438: a browser that is not signed in gets the sign-in page alone (signin.html), never the dashboard's
         markup, menu or buttons with the sign-in laid over them a moment later. A server where nobody signs in (a
@@ -993,6 +1037,23 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         """What ties a ticket page's key to the current sign-in: a new or ended sign-in changes it."""
         session = getattr(self, "session", None)
         return str(getattr(session, "cookie", "") or "") if session is not None else ""
+
+    def _browser_tag(self) -> str:
+        """A hash of the sign-in cookies this browser sent (ORCH-4621): an MCP sign-in is confirmed in the browser that
+        started it. Empty without one."""
+        names = []
+        if getattr(self, "session", None) is not None:
+            names.append(self.session.cookie_name(self._page_port()))
+        with contextlib.suppress(Exception):  # a stand-alone dashboard without orch next to it
+            from orch import dashlogin
+
+            names.append(dashlogin.cookie_name(self.root))
+        try:
+            jar = SimpleCookie(self.headers.get("Cookie") or "")
+        except CookieError:
+            return ""
+        sent = "\n".join(f"{n}={jar[n].value}" for n in names if n in jar)
+        return hashlib.sha256(b"mcp-signin\n" + sent.encode()).hexdigest()[:32] if sent else ""
 
     def _view_key_ok(self, kv) -> bool:
         return ticketfiles.view_key_ok(kv.group(1), kv.group(2), self._signin_tag())
@@ -1122,6 +1183,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         self.__dict__.pop("_tok_cache", None)
         actions.REQUEST_PERSON.set(None)
         actions.REQUEST_OWNER.set(False)
+        actions.REQUEST_SESSION.set("")
         header = self.headers.get(framepass.FRAME_HEADER)
         file = None
         if header is None and query and framepass.FRAME_PARAM in parse_qs(query, keep_blank_values=True):
@@ -1470,6 +1532,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return relaylogin.back_get(self, query)
         if MCP_CLIENT.fullmatch(path):  # how an MCP sign-in server knows orch (contracts/mcp-return.md)
             return self._mcp_client(path)
+        if MCP_RETURN.fullmatch(path):  # the way back of an MCP sign-in
+            return self._mcp_return(path, query)
         px = PROXY.fullmatch(path)
         if (
             px
@@ -3065,6 +3129,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from orch.pagesession import SIGNIN_MSG
 
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
+        actions.REQUEST_SESSION.set(self._browser_tag())
         session = self._can_act()  # a retired token's last session: as the profile it picked (REQUEST_PERSON)
         launch = self._launch_session()
         if str(body.get("op") or "").startswith(actions.PEOPLE_OPS) and (
@@ -3552,6 +3617,8 @@ def _signin_answer(extra) -> dict:
     for k, most in (("name", 64), ("id", 16), ("account", 120), ("error", 300)):
         if isinstance(extra.get(k), str):
             out[k] = extra[k][:most]
+    if extra.get("direct") is True:  # the browser comes back by itself from any device
+        out["direct"] = True
     return out
 
 
