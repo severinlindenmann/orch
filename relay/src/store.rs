@@ -770,7 +770,7 @@ fn can(f: Option<[bool; 4]>) -> Value {
 }
 
 /// workspaces.schema.json: every workspace with a pair rule to or from `me`.
-pub fn directory(c: &Connection, me: &str) -> rusqlite::Result<Value> {
+pub fn directory(c: &Connection, key: &Key, me: &str) -> rusqlite::Result<Value> {
     let mut st = c.prepare(&format!(
         "SELECT {} FROM workspaces WHERE id!=?1 AND unlinked_at IS NULL AND (
            id IN (SELECT to_id FROM rules WHERE from_id=?1) OR id IN (SELECT from_id FROM rules WHERE to_id=?1)
@@ -795,6 +795,9 @@ pub fn directory(c: &Connection, me: &str) -> rusqlite::Result<Value> {
             w
         })
         .collect();
+    // ORCH-3386: partners' workspaces linked to this one ("Acme AG · Procurement")
+    let mut items = items;
+    items.extend(crate::fedlinks::directory(c, key, me)?);
     Ok(
         json!({"schema": "orch.workspaces/1", "self": me, "updated_at": fmt_time(now()), "workspaces": items,
             "phones": phones_of(c, me)?}),

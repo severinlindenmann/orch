@@ -121,6 +121,7 @@ fn statements() {
             "relay-hello" => &orch_relay::partners::HELLO_FIELDS,
             "relay-accept" => &orch_relay::partners::ACCEPT_FIELDS,
             "relay-state" => &orch_relay::partners::STATE_FIELDS,
+            "relay-link" => &orch_relay::fedlinks::LINK_FIELDS,
             _ => panic!("{name}: unknown purpose"),
         };
         assert_eq!(fields, want_fields, "{name}");

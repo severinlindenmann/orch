@@ -586,6 +586,11 @@ async fn post_message(
                 "This message id was already used for another message.",
             ));
         }
+        // ORCH-3386: to a partner's workspace: the link decides, and the text waits in the partner's outbox
+        if let Some(partner) = crate::fedlinks::send(&app, &c, &me, &msg, &gate, &digest)? {
+            crate::fed::wake(&app, &partner);
+            return Ok((StatusCode::CREATED, Json(json!({"id": id}))));
+        }
         let mut stored = rules::authorize(&c, &app.key, &me, msg)?;
         if let crate::signgate::Gate::Signed {
             envelope,
