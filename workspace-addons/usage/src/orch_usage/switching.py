@@ -8,8 +8,8 @@ Pace: how fast the work uses a subscription (percent per minute per window), mea
 the last minutes and applied to every candidate (the same work moves with the switch). It is remembered across a
 switch, so an account left early is not taken back until its use drops (a reset) or the work slows down.
 
-Files in the Usage folder of this computer (computer.py): `settings.json` {"switching": bool, "pace_order": bool} (written by the command; off until the person turns
-it on) and `switching.json` (the loop's own memory: samples, pace, the last choice). Each look also writes `budget.json`
+Files in the Usage folder of this computer (computer.py): `settings.json` {"switching": bool, "pace_order": bool} (written by the command; switching is
+off until the person turns it on, pace_order is on until they turn it off) and `switching.json` (the loop's own memory: samples, pace, the last choice). Each look also writes `budget.json`
 in this workspace's .orch/addons/usage/ (the week and 5-hour use of every subscription that is on, read by orch's
 dispatcher, ORCH-507). Only labels, numbers and times.
 

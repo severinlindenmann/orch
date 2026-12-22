@@ -1,5 +1,5 @@
-"""Order by pace (ORCH-4653): with the setting on, the subscription furthest behind its even pace toward its own
-weekly reset is first, with no person moving it. Faked account switcher, fake clock."""
+"""Order by pace (ORCH-4653, ORCH-4831): the subscription that loses more at its own weekly reset is first, with no
+person moving it, until a person turns that off. Faked account switcher, fake clock."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -54,37 +54,54 @@ def order_after(accounts, found):
     return [a["label"] for a in sorted(accounts, key=lambda a: a["order"])], rows
 
 
-def test_pace_counts_to_each_accounts_own_reset_and_limit():
-    half = T0  # 3.5 days left: half of the week is over
-    assert evenpace.ratio(acc("a", 1), use("a", 50.0, 3.5), half) == pytest.approx(1.0)
-    assert evenpace.ratio(acc("a", 1, week=80.0), use("a", 40.0, 3.5), half) == pytest.approx(1.0)
-    assert evenpace.ratio(acc("a", 1), use("a", 50.0, 0.7), half) == pytest.approx(50 / 90)
-    assert evenpace.ratio(acc("a", 1), use("a", 1.0, 7), half) == pytest.approx(
-        1.0
-    )  # just reset: no huge number
+def test_what_is_lost_counts_to_each_accounts_own_reset_and_limit():
+    assert evenpace.loses(acc("a", 1), use("a", 20.0, 26 / 24), T0) == pytest.approx(80 / 26)
+    assert evenpace.loses(acc("a", 1, week=80.0), use("a", 40.0, 1), T0) == pytest.approx(40 / 24)
+    assert evenpace.loses(acc("a", 1, week=30.0), use("a", 35.0, 1), T0) == 0.0
+    # over its limit: nothing to lose; one minute before the reset: no huge number
+    assert evenpace.loses(acc("a", 1), use("a", 98.0, 1 / 1440), T0) == pytest.approx(2.0)
 
 
-def test_right_after_a_reset_a_small_limit_counts_like_a_big_one():
-    assert evenpace.ratio(acc("a", 1, week=10.0), use("a", 0.1, 7), T0) == pytest.approx(1.0)
-
-
-def test_the_account_furthest_behind_goes_first_not_the_one_used_least():
-    # b used more of its week than a, but its week is nearly over: it is the one behind
-    names, rows = order_after([acc("a", 1), acc("b", 2)], [use("a", 40.0, 5), use("b", 60.0, 0.7)])
-    assert names == ["b", "a"]
+def test_22_december_the_one_that_loses_more_goes_first():
+    accounts = [acc("later", 1), acc("sooner", 2)]
+    found = [use("later", 27.0, 40 / 24, short=58.0), use("sooner", 20.0, 26 / 24)]
+    names, rows = order_after(accounts, found)
+    assert names == ["sooner", "later"]
     assert rows[0]["who"] == "usage" and (rows[0]["before"], rows[0]["after"]) == (2, 1)
-    assert rows[0]["why"] == "b used 67% of its even pace to its weekly reset, a 140%"
+    assert rows[0]["why"] == "sooner loses 3.1% per hour left to its weekly reset, later 1.8%"
 
 
 def test_a_small_difference_keeps_the_order():
-    assert order_after([acc("a", 1), acc("b", 2)], [use("a", 50.0, 3.5), use("b", 43.0, 3.5)])[0] == [
-        "a",
-        "b",
-    ]
-    assert order_after([acc("a", 1), acc("b", 2)], [use("a", 50.0, 3.5), use("b", 42.0, 3.5)])[0] == [
-        "b",
-        "a",
-    ]
+    # the same reset for both: 40 % unused against 49 % is under 1.25 times, against 50 % is not
+    a = use("a", 60.0, 3.5)
+    assert order_after([acc("a", 1), acc("b", 2)], [a, use("b", 51.0, 3.5)])[0] == ["a", "b"]
+    assert order_after([acc("a", 1), acc("b", 2)], [a, use("b", 50.0, 3.5)])[0] == ["b", "a"]
+
+
+def test_hours_of_work_do_not_move_the_order_back_and_forth():
+    """The first account is used 2 % an hour, looked at every 5 minutes, until the first reset of the two."""
+    accounts, week = [acc("later", 1), acc("sooner", 2)], {"later": 27.0, "sooner": 20.0}
+    ends = {"later": 40.0, "sooner": 26.0}
+    moves = []
+    for step in range(26 * 12):
+        gone = step / 12
+        found = [use(n, float(int(week[n])), (ends[n] - gone) / 24) for n in week]  # whole percents, as read
+        rows = []
+        if evenpace.reorder(accounts, found, rows, T0):
+            moves.append(gone)
+        first = min(accounts, key=lambda a: a["order"])["label"]
+        week[first] += 2.0 / 12
+    assert moves == [0.0]
+
+
+def test_two_alike_accounts_take_turns_in_long_stretches():
+    accounts, week, moves = [acc("a", 1), acc("b", 2)], {"a": 20.0, "b": 20.0}, []
+    for step in range(30 * 12):  # 30 hours at 2 % an hour, both reset in 48 hours
+        found = [use(n, float(int(week[n])), (48 - step / 12) / 24) for n in week]
+        if evenpace.reorder(accounts, found, [], T0):
+            moves.append(step / 12)
+        week[min(accounts, key=lambda a: a["order"])["label"]] += 2.0 / 12
+    assert len(moves) <= 3 and all(b - a > 5 for a, b in zip([0.0, *moves], moves, strict=False))
 
 
 @pytest.mark.parametrize("short,first", [(84.0, "b"), (85.0, "a"), (99.0, "a")])
@@ -147,24 +164,32 @@ def labels(ws):
 
 
 def ahead_and_behind(tmp_path):
-    """first is far ahead of its pace; TEAMCO's week ends in a day with little used. Nobody is near a limit."""
+    """first loses little at its reset; TEAMCO's week ends in a day with half unused. Nobody is near a limit."""
     data = switcher_data(first=(20.0, 80.0), second=(20.0, 70.0), third=(20.0, 50.0))
     for x, left in zip(data["accounts"], (4, 3, 1), strict=True):
         x["usage"]["sevenDay"]["resetsAt"] = iso(T0 + timedelta(days=left))
     (tmp_path / "switcher.json").write_text(json.dumps(data), encoding="utf-8")
 
 
-def test_off_until_a_person_turns_it_on(cli, switcher, ws, tmp_path):
+def test_on_by_itself_until_a_person_turns_it_off(cli, switcher, ws, tmp_path):
     ahead_and_behind(tmp_path)
-    assert jrun(cli, "pace")[1]["pace_order"] is False
+    assert jrun(cli, "pace")[1]["pace_order"] is True
+    code, _, err = cli("pace", "off", "--by", "agent:claude")
+    assert code == 2 and "Only a person" in err and evenpace.is_on(ws) is True
     switching.look(ws, T0)
-    assert labels(ws)[0] == "first"
-    code, _, err = cli("pace", "on", "--by", "agent:claude")
-    assert code == 2 and "Only a person" in err and evenpace.is_on(ws) is False
+    assert labels(ws)[0] == "TEAMCO"
+    d = jrun(cli, "order", "first", "1", *ME)[1]
+    assert "orch usage pace off" in d["next"]  # else the next look moves it back and nobody knows why
+    jrun(cli, "pace", "off", *ME)
+    assert "pace off" not in jrun(cli, "order", "first", "2", *ME)[1]["next"]
+    jrun(cli, "order", "first", "1", *ME)
+    switching.look(ws, T0 + timedelta(seconds=30))
+    assert labels(ws)[0] == "first"  # a person's order stays
 
 
 def test_with_the_setting_on_the_loop_puts_it_first_and_switches_to_it(cli, switcher, ws, tmp_path):
     ahead_and_behind(tmp_path)
+    jrun(cli, "pace", "off", *ME)
     jrun(cli, "switching", "on", *ME)
     assert switching.look(ws, T0)["did"] == "stay"
     code, d = jrun(cli, "pace", "on", *ME)
@@ -178,7 +203,7 @@ def test_with_the_setting_on_the_loop_puts_it_first_and_switches_to_it(cli, swit
         assert switching.look(ws, T0 + timedelta(seconds=s))["did"] == "stay"
     moves = [h for h in store.history(ws) if h["what"].endswith("by pace")]
     assert len(moves) == 1 and moves[0]["who"] == "usage" and moves[0]["label"] == "TEAMCO"
-    assert "of its even pace to its weekly reset" in cli("history")[1]
+    assert "per hour left to its weekly reset" in cli("history")[1]
 
     jrun(cli, "switching", "off", *ME)
     assert evenpace.is_on(ws) is True  # and the other way round
@@ -191,6 +216,5 @@ def test_with_the_setting_on_the_loop_puts_it_first_and_switches_to_it(cli, swit
 
 def test_it_also_orders_while_switching_is_off(cli, switcher, ws, tmp_path):
     ahead_and_behind(tmp_path)
-    jrun(cli, "pace", "on", *ME)
     r = switching.look(ws, T0)
     assert labels(ws)[0] == "TEAMCO" and r["did"] == "would switch" and switcher.changes() == []
