@@ -323,7 +323,8 @@ final class MacScreenTree<Node> {
             guard live(), d <= depth else { return nil }
             guard visits < 1500, items.count < 1500, size < 56 * 1024 else { full = true; cut = true; return nil }
             visits += 1
-            let role = text(e, kAXRoleAttribute) ?? ""
+            // No role (a slow or failed answer): it could be an embedded page or a password field, so leave it out.
+            guard let role = text(e, kAXRoleAttribute) else { return nil }
             // Embedded web areas can belong to a different site; never walk them under the top page's allowance.
             if address != nil, d > 0, role == "AXWebArea" { return nil }
             let title = text(e, kAXTitleAttribute) ?? text(e, kAXDescriptionAttribute) ?? ""
@@ -402,6 +403,7 @@ final class MacControl: MacControlHandler {
     var stillAllowed: @MainActor (MacSession) -> String? = { _ in nil }
     private let source = CGEventSource(stateID: .privateState)
     @MainActor private var busy = false
+    @MainActor private var frontAddress: String?  // the browser address the latest frontCheck saw
 
     func run(_ r: MacRequest, _ s: MacSession, core: MacSessionCore) async -> MacActionResult {
         await runOnMain(r, s, core: core)
@@ -472,6 +474,7 @@ final class MacControl: MacControlHandler {
 
     /// The front app is a session app (and never on the never-list); a browser's front tab is on a session site.
     @MainActor private func frontCheck(_ s: MacSession, core: MacSessionCore) -> String? {
+        frontAddress = nil
         guard core.running?.sid == s.sid else { return "stopped" }
         guard let front = NSWorkspace.shared.frontmostApplication, let b = front.bundleIdentifier?.lowercased() else { return "app_not_allowed" }
         if macIsNeverListed(b) { core.front(bundle: b, now: macMono()); return "never_listed" }
@@ -483,6 +486,7 @@ final class MacControl: MacControlHandler {
                 core.setOutside(true)
                 return "site_not_allowed"
             }
+            frontAddress = u
         }
         core.setOutside(false)
         return nil
@@ -693,7 +697,7 @@ final class MacControl: MacControlHandler {
         let bundle = front.bundleIdentifier ?? ""
         let appName = front.localizedName ?? ""
         let browser = macBrowsers.contains(bundle.lowercased())
-        let address = browser ? macFrontTab(bundle)?["url"] : nil
+        let address = browser ? frontAddress : nil  // every read comes right after a passed frontCheck
         if browser, address == nil { return ["items": [], "cut": "page_unavailable"] }
         let isAllowed: @MainActor @Sendable () -> Bool = {
             core.running?.sid == s.sid && macMono() < s.ends && !macScreenClosed()
@@ -742,7 +746,7 @@ final class MacControl: MacControlHandler {
         guard core.running?.sid == s.sid, macMono() < s.ends, !macScreenClosed(), stillAllowed(s) == nil,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               frontCheck(s, core: core) == nil else { return ["items": [], "cut": "stopped"] }
-        if browser, macFrontTab(bundle)?["url"] != address { return ["items": [], "cut": "page_changed"] }
+        if browser, frontAddress != address { return ["items": [], "cut": "page_changed"] }
         elements = result.1
         return result.0
     }
@@ -861,16 +865,16 @@ private func macScreenTreeSelftest(_ check: (Bool, String) -> Void) {
     check(sibling.cut && childCalls == 1 && calls == afterLeaf, "screen: a slow child prevents every subsequent sibling call")
 
     clock = 0; childCalls = 0
-    let wide = MacScreenTree<String>(deadline: 1.5, attribute: { _, _ in nil }, child: { _, _ in
+    let wide = MacScreenTree<String>(deadline: 1.5, attribute: { _, key in key == kAXRoleAttribute ? "AXGroup" : nil }, child: { _, _ in
         childCalls += 1; return "child"
     }, same: ==)
     wide.now = { clock }
     _ = wide.read(window: "window", focus: nil, address: nil, depth: 1)
     check(childCalls == 1499, "screen: visited-node budget bounds an endless list even when nodes emit no items")
 
-    var scriptError: NSDictionary?
-    check(NSAppleScript(source: macQuickScript("if 1 > 0 then get \"tab\""))?.executeAndReturnError(&scriptError).stringValue == "tab",
-          "screen: the browser question has a time limit and still answers")
+    let tab = macTabAnswer("if 1 > 0 then get {\"Offer\", \"https://example.com/\"}")
+    check(tab?.0 == "Offer" && tab?.1 == "https://example.com/" && macTabAnswer("if 1 > 2 then get {\"a\", \"b\"}") == nil,
+          "screen: one timed browser question gives title and address, or nothing")
 
     // A long or slow page is given in part; a page that changed, or a stop, after the limit gives nothing.
     func partial(url: String, stop: Bool) -> [String: Any] {
@@ -891,6 +895,14 @@ private func macScreenTreeSelftest(_ check: (Bool, String) -> Void) {
           "screen: a page that changed after the limit gives nothing")
     check((partial(url: address, stop: true)["items"] as? [[String: Any]])?.isEmpty == true,
           "screen: a stop after the limit gives nothing")
+
+    // An embedded page whose role does not answer in time is left out, not walked as part of the approved page.
+    let mute = MacScreenTree<String>(deadline: 1.5, attribute: { e, key in e == "frame" && key == "AXRole" ? nil : nodes[e]?[key] },
+                                     child: { e, i in e == "page" && i < 2 ? ["text", "frame"][i] : nil }, same: ==)
+    mute.now = { 0 }
+    let muteOut = String(data: try! JSONSerialization.data(withJSONObject: mute.read(window: "window", focus: "text", address: address, depth: 12)),
+                         encoding: .utf8)!
+    check(muteOut.contains("Allowed page content") && !muteOut.contains("private_"), "screen: an element without a role is left out")
 
     // A slow provider occupies a worker, while a Stop scheduled on the main queue is processed.
     let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0), finished = DispatchSemaphore(value: 0)

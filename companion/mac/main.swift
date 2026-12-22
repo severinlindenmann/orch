@@ -421,7 +421,7 @@ final class CoreAudioSource: Source {
 
 /// The title of the browser's front tab, or nil (not running, no permission, Firefox: no AppleScript for tabs).
 /// Only the title is read, never the address or the page, and it is never written anywhere.
-func frontTabTitle(_ bundle: String, quick: Bool = false) -> String? {
+func frontTabTitle(_ bundle: String) -> String? {
     let what: String
     switch bundle {
     case "com.apple.Safari": what = "name of current tab of front window"
@@ -431,7 +431,7 @@ func frontTabTitle(_ bundle: String, quick: Bool = false) -> String? {
     guard NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty == false else { return nil }
     let src = "tell application id \"\(bundle)\" to if (count of windows) > 0 then get \(what)"
     var err: NSDictionary?
-    return NSAppleScript(source: quick ? macQuickScript(src) : src)?.executeAndReturnError(&err).stringValue
+    return NSAppleScript(source: src)?.executeAndReturnError(&err).stringValue
 }
 
 /// Test source: "<seconds> <bundle-id> on|off" lines, applied by time since start; "<seconds> answer yes|no"
