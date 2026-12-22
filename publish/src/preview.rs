@@ -182,6 +182,9 @@ pub async fn frame(
     Query(q): Query<FrameQ>,
 ) -> ApiResult<Json<Value>> {
     let w = crate::api::auth(&st, &h)?;
+    if !w.rights.files {
+        return Err(ApiError::forbidden("This workspace may not upload files."));
+    }
     let svg = card::overlay(Who::of(&w).as_ref(), q.mosaic.as_deref() == Some("1"));
     let png = card::png(&st, svg).await?;
     let png = base64::engine::general_purpose::STANDARD.encode(png.as_slice());
