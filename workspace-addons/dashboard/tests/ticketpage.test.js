@@ -769,3 +769,8 @@ test('a sent-back ticket says it was sent back, not "Not started" (ORCH-460)', (
   assert.match(ctx.ticketStripModel(asked, null, true).sentence, /^Sent back\./);
   assert.match(ctx.ticketStripModel({...asked, checklist:[]}, null, true).sentence, /^Not started\./);
 });
+
+test('ORCH-4802: the warnings are handed out of the pinned bar, and the bar has an edge', () => {
+  assert.match(source, /ticketChangesEditor\(t, notes\)/);
+  assert.match(fs.readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/components.css'), 'utf8'), /\.card-pinned-actions\{[^}]*box-shadow:0 -1px 0/);
+});

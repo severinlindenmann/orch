@@ -593,3 +593,16 @@ test('ORCH-4802: What was asked and Done when keep the reading width on a wide s
   assert.ok(has(all.find(n => n.attrs?.['data-key'] === 'description'), 'reading'));
   assert.ok(has(all.find(n => /(^| )review-check( |$)/.test(n.attrs?.className || '')), 'reading'));
 });
+
+test('ORCH-4802: in Review the drop place is under the result, not above it, and the two buttons are pinned', () => {
+  const c = ctx({window:{DashHelpers:helpers, orch:{}, UI:{...kit.UI, ...require('./kit_state.js'), composer:() => null, statusIcon:name => h('svg', {className:'st ' + name})}}, mounts:new Map()});
+  const tree = c.detail({...base, status:'review', summary:'Done.'});
+  const strip = nodes(tree).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')), all = nodes(tree);
+  assert.ok(!nodes(strip).some(n => n.attrs?.['data-ticket-drop']), 'no drop place above the result');
+  assert.equal(all.filter(n => n.attrs?.['data-ticket-drop']).length, 1, 'still one drop place on the page');
+  assert.ok(all.findIndex(n => /review-card/.test(n.attrs?.className || '')) < all.findIndex(n => n.attrs?.['data-ticket-drop']));
+  const actions = all.find(n => n.attrs?.['data-key'] === 'review-actions-t_one');
+  assert.match(actions.attrs.className, /\bcard-pinned-actions\b/);
+  const open = nodes(c.detail({...base, status:'ready'})).find(n => /(^| )strip( |$)/.test(n.attrs?.className || ''));
+  assert.ok(nodes(open).some(n => n.attrs?.['data-ticket-drop']), 'every other state keeps it under the buttons');
+});
