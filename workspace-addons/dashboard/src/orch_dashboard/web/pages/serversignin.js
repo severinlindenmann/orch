@@ -175,7 +175,7 @@ function serverSigninRow(row) {
   const link = t ? h('a', {href:href(t.id), 'data-key':key + '-ticket'}, window.DashHelpers.keyTag(t, h), clean(t.title)) : 'in Chat';
   const more = row.waits.length - 1;
   const why = [...(signinWaits(wait) ? ['A helper waits until ' + at + ': ', link] : ['The helper went on without it at ' + at + ': ', link]),
-    more ? ' and ' + more + (more === 1 ? ' more ticket' : ' more tickets') : null];
+    more ? ' and ' + more + ' more' : null];
   return blockedRow(key, 'signin', h('strong', {}, clean(row.label) + ' needs you to sign in again.'), why, serverSigninAgain(row, null, key + '-go'));
 }
 // The ticket and its chat: this ticket's waits. chat: the words of a conversation.
