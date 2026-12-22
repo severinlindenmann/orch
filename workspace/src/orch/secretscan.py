@@ -975,6 +975,8 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         return _literal(t[start:], name=name, test=test, lenient=True)
     if before.endswith("${"):  # `: "${API_TOKEN:=changeme}"`: the name of a reference, judged as one
         return _value_shape(t[len(before) - 2 :])
+    if _password_name(name) and _file_name(_unquoted((hit.group(3).split() or [""])[0])):
+        return True  # ORCH-4774: `password: sunny-beach-2024.png`: after a password word this is a value
     if code == FENCED or _quoted_code(before, t[start:]):
         return _text_code_value(t[start:])
     value = hit.group(3)

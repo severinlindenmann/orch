@@ -728,12 +728,13 @@ def _has_secret(data: bytes, name: str | None = None) -> bool:
 
 
 def _scrubbed(data: bytes, labels: bool, name: str | None = None, coded: bool = False) -> bool:
-    if coded and labels:
-        runs = secretscan._text_lines(data.decode("latin-1"), True)
-        return _scrubbed(data, False) or _scrubbed(runs.encode(), True, name)
     text = data.decode(errors="ignore")
     cleaned = _clean_full(text)
     forms = (text, cleaned, unicodedata.normalize("NFKC", text), unicodedata.normalize("NFKC", cleaned))
+    if coded and labels:  # the runs of each form: a label split by coded bytes or in full width counts too
+        if _scrubbed(data, False):
+            return True
+        forms = tuple(secretscan._text_lines(t, True) for t in (data.decode("latin-1"), *forms))
     how = {
         "code": secretscan.is_code(name),
         "markup": secretscan.is_markup(name),
