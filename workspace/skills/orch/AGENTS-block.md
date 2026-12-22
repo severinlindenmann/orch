@@ -11,6 +11,8 @@ Work task-based first, then evidence-based, then context-based:
 
 Shell: keep each command plain, with literal paths. A longer job (several steps, a heredoc, a background program, `cd ... &&`) goes in a script file you write first, then one call runs it (`bash <file>`): a long mixed command can stop and wait for the person's yes even when permissions are off.
 
+Facts that change (a sign-in, a schedule): look them up, never write them into AGENTS.md or a lesson. What every helper must know about this workspace's services, people or style and AGENTS.md does not say: `orch rules add services|people|style "<line>"`. A line there that is wrong: `orch rules change` at once.
+
 Every `orch` command prints the next step: do it. While you wait for an answer, set `orch ticket status <id> waiting`.
 
 Plans may change. There are no signing or planning gates. Details, notes, files and icon: the orch skill (`.agents/skills/orch/SKILL.md`).

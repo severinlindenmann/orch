@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4724, owner): **A workspace has its own rules file**, `.orch/workspace-rules.md` (services, people,
+  style; `orch rules`). It wins over orch's general rules, the person's AGENTS.md wins over it. Old lines (4 weeks) are
+  listed once a week to a helper, never to the person. Owner picked the full version (q1).
 - 2026-12-12 (ORCH-4021, owner): **orch publish no longer scans what is inside shared files for secrets** (R5.2
   changed): every compressed video and some pictures were refused. The shared name, every path inside and the
   `--note` are still scanned, and secret-looking files (dot files, keys, `credentials*.json`) stay left out of a
