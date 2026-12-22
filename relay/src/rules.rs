@@ -226,6 +226,10 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
             if q.typ != "question" || q.from != to || q.to != sender {
                 return Err(not_allowed("That is not a question for you to answer."));
             }
+            // ORCH-2798: nothing is stored for an unlinked workspace, also not an answer
+            if crate::idle::unlinked(c, &to) {
+                return Err(not_allowed(crate::idle::unlinked_refusal(c, &to)));
+            }
             let prev = c
                 .query_row(
                     "SELECT 1 FROM messages WHERE reply_to=?1 AND type='answer'",
@@ -266,6 +270,9 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
                 return Err(not_allowed(
                     "An allow must answer a delegate or start sent to you.",
                 ));
+            }
+            if crate::idle::unlinked(c, &to) {
+                return Err(not_allowed(crate::idle::unlinked_refusal(c, &to)));
             }
             Ok(msg)
         }

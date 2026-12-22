@@ -321,7 +321,7 @@ pub fn add_usage(c: &Connection, phone: &str, at: i64, delta: f64) -> rusqlite::
     let month = month_of(at);
     c.execute(
         "UPDATE phone_settings SET tts_used_usd = MAX(0, (CASE WHEN tts_month=?2 THEN tts_used_usd ELSE 0 END) + ?3),
-            tts_month=?2 WHERE phone=?1",
+            tts_month=?2, person=COALESCE((SELECT p.person_id FROM phones p WHERE p.id=?1), person) WHERE phone=?1",
         params![phone, month, delta],
     )?;
     Ok(())

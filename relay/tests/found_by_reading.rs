@@ -77,13 +77,8 @@ async fn an_unlinked_workspace_gets_no_webhook_call_and_no_inbox_file() {
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status(), 403, "a call for an unlinked workspace");
-    let v: Value = r.json().await.unwrap();
-    assert!(v.to_string().contains("unlinked"), "{v}");
-    assert!(
-        !v.to_string().contains("Alpha"),
-        "the outside is not told whose address it is: {v}"
-    );
+    let call = r.status().as_u16();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
     let r = t
         .http
         .post(format!("{}&name=a.txt", local(&t, &inbox)))
@@ -91,7 +86,16 @@ async fn an_unlinked_workspace_gets_no_webhook_call_and_no_inbox_file() {
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status(), 403, "a file for an unlinked workspace");
+    assert_eq!(
+        (call, r.status().as_u16()),
+        (403, 403),
+        "(a webhook call, an Inbox file) for an unlinked workspace"
+    );
+    assert!(v.to_string().contains("unlinked"), "{v}");
+    assert!(
+        !v.to_string().contains("Alpha"),
+        "the outside is not told whose address it is: {v}"
+    );
     assert_eq!(
         count(&t, "SELECT COUNT(*) FROM messages WHERE to_addr=?1", &a.id),
         0,
@@ -172,11 +176,9 @@ async fn an_unlinked_workspace_gets_no_answer() {
     let ans = json!({"schema": "orch.msg/1", "id": mid(), "from": a.id, "to": b.id, "type": "answer",
         "ticket": "t_7k3f9q", "reply_to": q_ws["id"], "created_at": "2026-11-04T10:01:00Z",
         "body": {"question_id": "q1", "answer": "DATE", "answered_by": "agent:a"}});
-    let (s, v) = t.call(&a, "POST", "/v1/messages", Some(ans)).await;
-    assert_eq!(s, 403, "a workspace's answer: {v}");
-    assert!(v.to_string().contains("unlinked"), "{v}");
+    let from_ws = t.call(&a, "POST", "/v1/messages", Some(ans)).await;
 
-    let (s, v) = t
+    let from_phone = t
         .phone(
             &p,
             "POST",
@@ -184,8 +186,6 @@ async fn an_unlinked_workspace_gets_no_answer() {
             Some(json!({"question_message_id": q_phones["id"], "answer": "DATE"})),
         )
         .await;
-    assert_eq!(s, 403, "a phone's answer: {v}");
-    assert!(v.to_string().contains("unlinked"), "{v}");
 
     let signed = json!({"schema": "orch.msg/2", "id": mid(), "from": d.0, "to": b.id,
         "chat": "c_secondserver0001", "created_at": "2026-12-02T09:00:00Z", "kind": "message",
@@ -193,9 +193,16 @@ async fn an_unlinked_workspace_gets_no_answer() {
         "answer": {"option": "start", "label": "Start work", "client_id": "0b0c3f5e-6f3a-4d2b-9c41-2f0a8e7d6c5b"}});
     let mut body = signed.clone();
     body["envelope"] = envelope(&sk, &signed);
-    let (s, v) = t.phone(&d, "POST", "/v1/feed/messages", Some(body)).await;
-    assert_eq!(s, 403, "a device's signed answer: {v}");
-    assert!(v.to_string().contains("unlinked"), "{v}");
+    let from_device = t.phone(&d, "POST", "/v1/feed/messages", Some(body)).await;
+
+    assert_eq!(
+        (from_ws.0, from_phone.0, from_device.0),
+        (403, 403, 403),
+        "an answer from (a workspace, a phone, a device with a key): {from_ws:?} {from_phone:?} {from_device:?}"
+    );
+    for v in [&from_ws.1, &from_phone.1, &from_device.1] {
+        assert!(v.to_string().contains("unlinked"), "{v}");
+    }
 
     assert_eq!(to_beta(), before, "nothing is stored for it");
     assert_eq!(
@@ -210,10 +217,10 @@ async fn an_unlinked_workspace_gets_no_answer() {
 }
 
 /// The workspace's inbox long poll, started now; the handle gives (seconds it took, items).
-fn waiting_inbox(t: &T, w: &Ws) -> tokio::task::JoinHandle<(f64, Vec<Value>)> {
+fn waiting_inbox(t: &T, w: &Ws, wait: u32) -> tokio::task::JoinHandle<(f64, Vec<Value>)> {
     let req = t
         .http
-        .get(format!("{}/v1/inbox?wait=20", t.base))
+        .get(format!("{}/v1/inbox?wait={wait}", t.base))
         .header("X-Orch-Workspace", &w.id)
         .header("Authorization", format!("Bearer {}", w.token));
     tokio::spawn(async move {
@@ -245,6 +252,7 @@ async fn a_change_of_the_phones_wakes_the_waiting_inbox() {
         .to_string();
     let second: std::sync::Mutex<Option<P>> = std::sync::Mutex::new(None);
     let steps = ["pairs", "says what it reads", "drops the workspace", "signs out"];
+    let mut late = vec![];
     for step in steps {
         t.app
             .db
@@ -252,7 +260,7 @@ async fn a_change_of_the_phones_wakes_the_waiting_inbox() {
             .unwrap()
             .execute("DELETE FROM messages WHERE type='refresh-hint'", [])
             .unwrap();
-        let poll = waiting_inbox(&t, &a);
+        let poll = waiting_inbox(&t, &a, 6);
         tokio::time::sleep(Duration::from_millis(400)).await;
         let status = match step {
             "pairs" => {
@@ -304,11 +312,14 @@ async fn a_change_of_the_phones_wakes_the_waiting_inbox() {
             items.iter().any(|m| m["type"] == "refresh-hint"),
             "a phone {step}: the workspace is told to refresh: {items:?}"
         );
-        assert!(
-            secs < 5.0,
-            "a phone {step}: the waiting inbox answered after {secs:.1} s, not at once"
-        );
+        if secs > 3.0 {
+            late.push(format!("{step}: after {secs:.1} s"));
+        }
     }
+    assert!(
+        late.is_empty(),
+        "the waiting inbox answered only when its long poll ran out: {late:?}"
+    );
 }
 
 /// A phone for `person` (who has a right on the workspace already), paired.

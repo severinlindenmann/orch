@@ -1780,5 +1780,6 @@ async fn del_phone(
     crate::idle::remember_removed(&c, &id, "admin", None);
     let old = crate::idle::remove_phone(&c, &id)?;
     store::bump_and_hint(&c, &app.key, &old)?;
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
