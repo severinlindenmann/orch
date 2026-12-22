@@ -517,7 +517,17 @@
     }
     return [text, cls];
   }
-  const statePill = a => { const [t, c] = stateOf(a); return t === 'Ready' ? null : h('span', {className: c, text: t}); };
+  // ORCH-4911: with one account per helper no account is "in use": the login is only marked, with its state when it is
+  // full, and the account the next helper starts on says so
+  function statePill(a) {
+    const [t, c] = stateOf(a), pill = (text, cls) => h('span', {className: cls, text});
+    if (!model.starts) return t === 'Ready' ? null : pill(t, c);
+    const next = a.id === model.starts.account ? pill('Next helper starts here', 'pill') : null;
+    if (!a.active) return next || (t === 'Ready' ? null : pill(t, c));
+    const full = a.full_until ? 'full until ' + stamp(a.full_until) : a.state === 'in-use' ? '' : t.charAt(0).toLowerCase() + t.slice(1);
+    return [next, pill('This computer’s login' + (full ? ' · ' + full : ''), full ? 'pill needs' : 'pill')].filter(Boolean);
+  }
+  const earlyWords = v => (model.per_start ? 'takes helpers up to ' : 'switches at ') + num(v) + '% (default)';
   const kindsLong = list => list.length ? 'Only for ' + list.map(x => KIND_WORD[x]).join(', ') : 'For every kind of work';
   const kindsShort = list => !list.length ? 'Every kind of work' : list.length <= 3 ? list.map(x => KIND_WORD[x]).join(', ') : list.length + ' kinds of work';
   function useText(a) {
@@ -535,13 +545,13 @@
     const head = used == null ? 'not read yet' : amount(used, b.unit) + (b.estimated ? ' (estimated)' : '');
     const right = b.unit === '%' ? resetWords(b.resets_at, used) : (b.until ? 'ends ' + dateWords(b.until) : b.resets_at ? resetWords(b.resets_at, true) : '');
     if (b.unit === '%' && !b.until) {  // ORCH-4397 (draft D): one line per window or model: used, its stop, its reset
-      const stop = b.limit != null ? 'Stop at ' + amount(b.limit, b.limit_unit || '%') : b.early != null ? 'switches at ' + num(b.early) + '% (default)' : 'no stop';
+      const stop = b.limit != null ? 'Stop at ' + amount(b.limit, b.limit_unit || '%') : b.early != null ? earlyWords(b.early) : 'no stop';
       return [h('span', {}, (b.model ? b.model.charAt(0).toUpperCase() + b.model.slice(1) : SHORT[b.period] || b.label) + ' ' + head + ' ',
         h('span', {className: 'meta', text: stop + (right ? ' · ' + right : '')}))];
     }
     return [h('span', {}, (SHORT[b.period] || b.label) + ' ' + head + ' ',
       b.limit != null ? h('span', {className: 'meta', text: 'of ' + amount(b.limit, b.limit_unit)})
-        : b.early != null ? h('span', {className: 'meta', text: 'switches at ' + num(b.early) + '% (default)'}) : null),
+        : b.early != null ? h('span', {className: 'meta', text: earlyWords(b.early)}) : null),
     right ? h('span', {className: 'meta', text: right}) : null];
   }
   const limitWords = a => a.limits.length ? a.limits.map(l => 'Limit ' + amount(l.value, l.unit || a.unit) + ' ' + PERIOD[l.period].replace('per ', 'a ')).join(', ') : 'No limit';
@@ -858,10 +868,17 @@
   function statusLine(st) {
     const tone = st.tone === 'attn' ? 'attn' : st.tone === 'none' ? '' : 'info';
     const time = st.resets_at ? resetWords(st.resets_at, true) : '';
-    const [name, ...rest] = st.account ? [st.account, st.text.slice(st.account.length)] : [null, st.text];
+    const bold = [st.head, st.account].filter(Boolean), words = [];  // the names in the sentence, in their order
+    let rest = st.text;
+    for (const b of bold) {
+      const i = rest.indexOf(b);
+      if (i < 0) continue;
+      words.push(rest.slice(0, i), h('strong', {text: b}));
+      rest = rest.slice(i + b.length);
+    }
     // no live region: the page draws it again every 30 s and a reader would hear it each time
     return h('div', {className: ('banner slim ' + tone).trim(), 'data-status-line': ''},
-      h('p', {className: 'grow'}, name ? h('strong', {text: name}) : null, rest.join(''), st.full ? ' · ' + fullWords(st.full) : time ? ' · ' + time : ''));
+      h('p', {className: 'grow'}, words, rest, st.full ? ' · ' + fullWords(st.full) : time ? ' · ' + time : ''));
   }
 
   // ORCH-4912 (owner picked A): the one box above the accounts, picked by onebox.pick; the page only draws it
@@ -903,7 +920,7 @@
         h('h2', {text: 'One account found'}), h('p', {text: 'Usage shows its use and warns before it runs out. Switching needs a second account.'})));
     }
     const inOrder = 'used in this order';
-    const subsNote = m.one_account ? '' : !m.switcher ? 'Usage shows and warns; switching by itself is not set up on this computer.' : m.switching ? inOrder : 'Switching by itself is off: Usage only shows and warns.';
+    const subsNote = m.one_account ? '' : m.starts ? 'each helper starts on the first one with room' : !m.switcher ? 'Usage shows and warns; switching by itself is not set up on this computer.' : m.switching ? inOrder : 'Switching by itself is off: Usage only shows and warns.';
     const left = [], adds = [];
     // ORCH-3740: a kind of account with nothing in it is only an Add button at the end of the page
     const later = (b) => { if (b) adds.push(b); return b; };
@@ -958,7 +975,7 @@
     const G = groupsOf(m);
     const parts = [h('p', {className: 'banner slim usage-editnote'}, h('span', {className: 'grow', text: 'Change what you like below. Nothing is used until you press Save.'}))];
     const sections = [
-      ['sub', 'Subscriptions', 'Used in this order. Switched early, before a limit is reached.'],
+      ['sub', 'Subscriptions', m.starts ? 'Each helper starts on the first one with room.' : 'Used in this order. Switched early, before a limit is reached.'],
       ['tool', 'Helper tools', 'Helpers ask here which one to use and stop at the limit.'],
       ['api', 'API credits', 'Type what the provider shows as left; orch counts down from it. At 0, off or ended, calls are refused.'],
       ['gw', 'Model gateways', 'Helpers run here by the order, for the kinds of work you pick, up to the limit.']];
@@ -1192,10 +1209,12 @@
     edit.disabled = !embedded || !m.accounts.length || null;
     const parts = [];
     // ORCH-943: another workspace on this computer switches the accounts; this one follows it, or a person takes over
-    const own = m.switcher_owner, elsewhere = !!(own && !own.mine && own.running && own.words);
-    $('auto-row').hidden = elsewhere;
-    $('owner-tag').hidden = !elsewhere;
-    $('owner-tag').textContent = elsewhere ? own.words.tag : '';
+    const own = m.switcher_owner, elsewhere = !!(!m.per_start && own && !own.mine && own.running && own.words);
+    // ORCH-4911: with one account per helper nothing is switched: the way's name stands where the switch was
+    const tag = elsewhere ? own.words.tag : m.starts ? m.way : '';
+    $('auto-row').hidden = elsewhere || !!m.per_start;
+    $('owner-tag').hidden = !tag;
+    $('owner-tag').textContent = tag || '';
     if (elsewhere && !own.followed && !(m.box && !editing)) {  // ORCH-4912: one box at a time, the one that matters now first
       parts.push(h('div', {className: 'banner', role: 'status'}, h('div', {className: 'grow'},
         h('h3', {text: own.words.title}), h('p', {text: own.words.text}),

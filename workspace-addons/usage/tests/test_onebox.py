@@ -121,9 +121,9 @@ def test_switching_off_with_room_elsewhere_names_the_fix_that_works():
 
 
 def test_a_failed_switch_is_said_as_one_and_goes_when_it_worked():
-    lines = [
-        f"Could not switch to {n}; Usage tries the next account in order." for n in ("anna", "ben")
-    ] + [switching.ALL_AT_LIMIT_ALERT]
+    lines = [f"Could not switch to {n}; Usage tries the next account in order." for n in ("anna", "ben")] + [
+        switching.ALL_AT_LIMIT_ALERT
+    ]
     m = model(acc("TEAMCO", 100, active=True), acc("anna", 42), acc("ben", 5), warnings=lines)
     box = onebox.pick(m, AT, moves=True)
     assert box["title"] == "Could not switch to anna and ben" and box["kind"] == "switch-failed"
@@ -176,4 +176,17 @@ def test_the_page_model_drops_the_top_line_when_all_are_full(cli, fake_switcher,
     assert jrun(cli, "switching", "on", "--by", "human:owner")[0] == 0
     m = page.build(usage_cli.gather(ws), ws)
     assert m["box"]["title"] == "All 3 accounts are full" and m["status"] is None
-    assert m["box"]["until"] is not None
+    assert m["box"]["until"].endswith("Z") and "when first starts again" in m["box"]["text"]
+
+
+def test_with_one_account_per_helper_the_starts_judgement_counts():
+    m = model(acc("anna", 95), acc("ben", 100, active=True, back=LATER))
+    room = {"account": "anna", "rooms": 1, "until": None}
+    assert onebox.pick(m, AT, moves=True, starts=room) is None
+    none = {"account": None, "rooms": 0, "until": SOON}
+    box = onebox.pick(m, AT, moves=True, starts=none)
+    assert (box["title"], box["until"]) == ("All 2 accounts are full", SOON) and "when anna starts" in box[
+        "text"
+    ]
+    unread = {"account": None, "rooms": 0, "until": None}
+    assert onebox.pick(m, AT, moves=True, starts=unread) is None

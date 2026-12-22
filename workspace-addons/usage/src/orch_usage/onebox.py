@@ -20,10 +20,11 @@ def _names(names: list[str]) -> str:
 
 
 def _time(value: object) -> datetime | None:
-    try:
-        return store.to_time(str(value)) if value else None
+    try:  # the switcher writes +00:00 and parts of a second, Usage's own times end in Z
+        t = datetime.fromisoformat(str(value)) if value else None
     except ValueError:
         return None
+    return t if t is None or t.tzinfo else t.replace(tzinfo=UTC)
 
 
 def full(acc: dict, at: datetime) -> bool:
@@ -62,8 +63,9 @@ def _room(acc: dict, at: datetime) -> bool:
     return bool(acc.get("on") and not acc.get("missing") and acc.get("bars") and not full(acc, at))
 
 
-def pick(m: dict, at: datetime | None = None, moves: bool = False) -> dict | None:
+def pick(m: dict, at: datetime | None = None, moves: bool = False, starts: dict | None = None) -> dict | None:
     """The one box for the page model `m`, or None. `moves`: work goes to another account by itself.
+    `starts`: with one account per helper, where the next one starts (routing.next_start, ORCH-4911).
 
     {kind, tone, title, text, until?, button?}: `until` is a time the page writes after the title; `button` is
     {do, words, value?}, one click (the page knows each `do`)."""
@@ -89,7 +91,7 @@ def pick(m: dict, at: datetime | None = None, moves: bool = False) -> dict | Non
             unread.append(w)
     if unread:
         return {"kind": "unread", "tone": "attn", "title": None, "text": " ".join(unread)}
-    box = _all_full(m, subs, in_use, at, moves)
+    box = _none_has_room(m, subs, starts) if starts is not None else _all_full(m, subs, in_use, at, moves)
     if box:
         return box
     waiting = m.get("waiting") or []
@@ -103,7 +105,7 @@ def pick(m: dict, at: datetime | None = None, moves: bool = False) -> dict | Non
         }
     stuck = in_use is None or full(in_use, at)  # nothing takes the work until the person or a reset helps
     room = [a for a in subs if a is not in_use and _room(a, at)]
-    if stuck and failed:
+    if stuck and failed and starts is None:
         who = _names(failed)
         still = "it is" if len(failed) == 1 else "they are"
         return {
@@ -161,9 +163,24 @@ def _all_full(m: dict, subs: list[dict], in_use: dict | None, at: datetime, move
         fulls = [in_use]
     else:
         back = first_back(fulls, at)
+    return _full_box(m, fulls, back[0]["label"] if back else None, back[1] if back else None)
+
+
+def _none_has_room(m: dict, subs: list[dict], starts: dict) -> dict | None:
+    """One account per helper: the start's own judgement says that none has room and when the first has again."""
+    if starts["account"] or not starts["until"]:
+        return None
+    first = next(
+        (a["label"] for a in subs if starts["until"] in [b.get("resets_at") for b in a["bars"]]), None
+    )
+    fulls = [a for a in m["accounts"] if a["on"] and not a["missing"]]
+    return _full_box(m, fulls, first or "one", starts["until"])
+
+
+def _full_box(m: dict, fulls: list[dict], first: str | None, until: str | None) -> dict:
     one = len(fulls) == 1
-    if back:
-        when = "it" if one else back[0]["label"]
+    if until:
+        when = "it" if one else first
         text = f"Helpers wait and go on by themselves when {when} starts again. Nothing to do."
     else:
         text = "Helpers wait until an account has room again."
@@ -172,7 +189,7 @@ def _all_full(m: dict, subs: list[dict], in_use: dict | None, at: datetime, move
         "kind": "all-full",
         "tone": "attn",
         "title": f"{fulls[0]['label']} is full" if one else f"All {len(fulls)} accounts are full",
-        "until": back[1] if back else None,
+        "until": until,
         "text": text,
         "button": {"do": "add-key", "words": "Add an API key"} if can_add else None,
     }
