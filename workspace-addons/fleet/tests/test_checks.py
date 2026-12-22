@@ -136,6 +136,8 @@ def test_prepare_pulls_by_digest_once(host):
     assert checks.prepare(host) == "changed"
     assert ["kiri", "pull", checks.PROBE_IMAGE] in host.ran
     assert "@sha256:" in checks.PROBE_IMAGE
+    # publish deletes an app with a helper in this image: pulled now, not inside the first delete (ORCH-4486)
+    assert ["kiri", "pull", checks.APP_IMAGE] in host.ran
 
 
 def test_schedule_writes_the_publish_dropin_and_a_daily_timer(host, tmp_path):

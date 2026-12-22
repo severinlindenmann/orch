@@ -351,18 +351,29 @@ tx sh -c 'ufw status numbered' > "$W/ufw-before-rollback.txt" 2>&1
 tx python3 - <<'PY'
 import yaml
 d = yaml.safe_load(open("/etc/orch-fleet/fleet.yaml"))
-d["servers"][0]["firewall"].update({"keep_public_ssh": True, "rollback_after": 120})
+d["servers"][0]["firewall"].update({"keep_public_ssh": True, "rollback_after": 900})
 yaml.safe_dump(d, open("/root/fleet-rollback.yaml", "w"), sort_keys=False)
 PY
 tx chmod 600 /root/fleet-rollback.yaml
-ox wg-quick down wt0 >/dev/null 2>&1
+# the store sits behind the private network and setup reads it first, so the network goes away only once setup is
+# past its keys (its caddy line), right before the firewall step
+( for _ in $(seq 1 900); do
+    grep -q '^caddy: ' "$W/rollback-setup.log" 2>/dev/null && { ox wg-quick down wt0 >/dev/null 2>&1; break; }; sleep 1
+  done ) &
+cutter=$!
 t0=$(date +%s)
-tx sh -c "$SERVERPY server setup /root/fleet-rollback.yaml" > "$W/rollback-setup.log" 2>&1
-R "rollback: setup exit $? after $(( $(date +%s) - t0 )) s; firewall line: $(grep -i firewall "$W/rollback-setup.log" | tail -1)"
+tx env PYTHONUNBUFFERED=1 sh -c "$SERVERPY server setup /root/fleet-rollback.yaml" > "$W/rollback-setup.log" 2>&1
+rc=$?
+kill "$cutter" 2>/dev/null; wait "$cutter" 2>/dev/null
+R "rollback: setup exit $rc after $(( $(date +%s) - t0 )) s; firewall line: $(grep -i firewall "$W/rollback-setup.log" | tail -1)"
 R "rollback: timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), public ssh allowed now: $(tx ufw status | grep -cE '^22(/tcp)? +ALLOW +Anywhere')"
-sleep 200
+for _ in $(seq 1 120); do  # the timer (900 s) removes its own units when it put the old firewall back
+  tx test -f /var/lib/orch-fleet/firewall-rolled-back && break; sleep 10
+done
+sleep 10
 tx sh -c 'ufw status numbered' > "$W/ufw-after-rollback.txt" 2>&1
-R "rollback: after 200 s timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), rules as before: $(cmp -s "$W/ufw-before-rollback.txt" "$W/ufw-after-rollback.txt" && echo yes || echo no), public ssh allowed: $(tx ufw status | grep -cE '^22(/tcp)? +ALLOW +Anywhere')"
+R "rollback: old firewall came back at $(tx cat /var/lib/orch-fleet/firewall-rolled-back 2>/dev/null || echo never)"
+R "rollback: after the deadline timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), rules as before: $(cmp -s "$W/ufw-before-rollback.txt" "$W/ufw-after-rollback.txt" && echo yes || echo no), public ssh allowed: $(tx ufw status | grep -cE '^22(/tcp)? +ALLOW +Anywhere')"
 ox wg-quick up wt0 >/dev/null 2>&1
 collect rollback
 

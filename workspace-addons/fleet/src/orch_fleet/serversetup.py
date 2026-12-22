@@ -438,7 +438,7 @@ def _setup(ff: FleetFile, sysm, store, paths: Paths | None, steps: Steps | None,
     if "publish" in roles:
         kiri(ff, sysm, steps, cache, paths)
         if ff.server.get("apps") == "kiri":
-            steps("probe image", checks.prepare(sysm), "for the isolation check")
+            steps("app images", checks.prepare(sysm), "for the isolation check and for apps")
     for role in roles:
         install_role(ff, role, private_ip, source, sysm, store, paths, steps, cache)
     if roles:

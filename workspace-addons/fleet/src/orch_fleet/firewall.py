@@ -429,8 +429,16 @@ def apply(ff: FleetFile, sysm, paths, steps, private_ip: str | None, d: Path | N
         sysm.run(["ufw", "--force", "enable"])
     runstate._write_private(rec_path, json.dumps({"rules": want, "ours": ours}, indent=1) + "\n")
     line = f"{added} rule(s) added, {len(gone)} removed, {len(want)} in all{note}"
-    if private_ip and sshd_listens(sysm, private_ip) and _wait_handshake(ff, sysm, since, clock):
+    stays = bool(private_ip) and sshd_listens(sysm, private_ip) and _wait_handshake(ff, sysm, since, clock)
+    if stays:
         confirm(sysm, paths)
+    if (
+        d / "firewall-rolled-back"
+    ).exists():  # rollback_after can be shorter than the wait: the timer was first
+        raise Refused("The old firewall came back: no peer of the private network answered before the safety timer "
+                      "ended. Check the private network (or raise firewall.rollback_after), then run "
+                      "again.")  # fmt: skip
+    if stays:
         return steps("firewall", "changed", line + "; the private network still works, so it stays")
     return steps("firewall", "changed", line + f"; not confirmed yet: reconnect over the private network and run "
                  f"orch fleet server confirm before {at}, or the old firewall comes back")  # fmt: skip

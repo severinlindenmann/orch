@@ -192,6 +192,23 @@ def test_old_handshake_does_not_confirm(fw, state_dir):
     assert firewall.confirm(fw, paths) == "ok"
 
 
+@pytest.mark.parametrize("handshake_after", [100, None])
+def test_a_timer_that_fired_during_the_wait_is_never_called_kept(fw, state_dir, handshake_after):
+    """rollback_after may be shorter than the wait for a handshake: the old firewall is back by then (ORCH-4486)."""
+    fw.handshake_after = handshake_after
+    unit = fw.root / f"etc/systemd/system/{firewall.UNIT}.timer"
+
+    def sleep(s):
+        fw.t += s
+        if fw.t >= NOW + 60 and unit.exists():  # what the rollback script does
+            unit.unlink()
+            (state_dir / "firewall-rolled-back").write_text("2026-12-21T08:27:00Z\n")
+
+    fw.sleep = sleep
+    with pytest.raises(Refused, match="old firewall came back"):
+        _apply(_ff(rollback_after=60), fw, state_dir)
+
+
 def test_a_second_run_keeps_the_first_save_while_unconfirmed(fw, state_dir):
     fw.handshake_after = None
     _apply(_ff(), fw, state_dir)

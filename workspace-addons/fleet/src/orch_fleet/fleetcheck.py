@@ -251,12 +251,18 @@ def _why(r) -> str:
 
 
 def remove_items(cleanup: list) -> list[str]:
-    """Removes the test items, newest first; every item gets its try. Returns what stayed, with why."""
+    """Removes the test items, newest first; every item gets its try, and one more when that fails (a delete that
+    ran out of time may have ended on the server: then the item is gone). Returns what stayed, with why."""
     left = []
     for label, undo in reversed(cleanup):
         try:
             r = undo()
-            if getattr(r, "returncode", 0):
+            if not getattr(r, "returncode", 0):
+                continue
+            first = _why(r)
+            r = undo()
+            gone = "No such" in _why(r) and "No such" not in first
+            if getattr(r, "returncode", 0) and not gone:
                 left.append(f"{label} ({_why(r)})")
         except Exception as e:  # noqa: BLE001 - every item gets its try
             left.append(f"{label} ({type(e).__name__}: {str(e)[:100]})")

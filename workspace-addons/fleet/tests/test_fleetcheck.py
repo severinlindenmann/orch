@@ -428,3 +428,22 @@ def test_a_dashboard_still_starting_gets_a_moment(world, st):
     world.get = lambda u, follow=False: next(answers) if u == url else real(u, follow)
     by = {x["check"]: x for x in _inside(world, st)}
     assert by["kunde-a: dashboard opens"]["ok"] is True
+
+
+@pytest.mark.parametrize("second", [(0, ""), (2, "Refused: No such app.")])
+def test_a_removal_that_timed_out_is_tried_once_more(second):
+    """The first delete may run out of time although publish finishes it, or needs a second go (ORCH-4486)."""
+    answers = [(2, "Refused: Publish can't be reached right now."), second]
+    left = fleetcheck.remove_items(
+        [("a: app", lambda: subprocess.CompletedProcess([], *_rc(answers.pop(0))))]
+    )
+    assert left == [] and answers == []
+
+
+def test_no_such_item_on_the_first_try_still_counts_as_left():
+    r = subprocess.CompletedProcess([], 2, "", "Refused: No such app.")
+    assert fleetcheck.remove_items([("a: app", lambda: r)]) == ["a: app (Refused: No such app.)"]
+
+
+def _rc(x):
+    return x[0], "", x[1]

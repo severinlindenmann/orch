@@ -21,6 +21,8 @@ from .fleetfile import FleetFile
 
 # python:3.12-slim, multi-arch index, read from Docker Hub on 18 Dec 2026; pulled once by digest during setup
 PROBE_IMAGE = "python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
+# what publish itself runs for Python apps and to clear an app's folder when it is deleted (its runner.rs)
+APP_IMAGE = "python:3.12-slim"
 NET = {"a": ("orch-fleet-probe-a", "10.213.255.224/28"), "b": ("orch-fleet-probe-b", "10.213.255.240/28")}
 TARGET = "orch-fleet-probe-target"
 TARGET_PORT = 8000
@@ -77,11 +79,15 @@ def _probe_result(text: str) -> dict | None:
 
 
 def prepare(sysm) -> str:
-    """The probe image by its digest (once; the checks themselves never pull)."""
-    if _engine(sysm, "image", "inspect", PROBE_IMAGE).returncode == 0:
-        return "ok"
-    _engine(sysm, "pull", PROBE_IMAGE, check=True)
-    return "changed"
+    """The probe image by its digest and publish's own app image, once (the checks themselves never pull). Without
+    the second one the first app delete on a fresh server pulls it inside the request, which then runs out of time
+    (seen in the full walk of 21 Dec, ORCH-4486)."""
+    did = "ok"
+    for image in (PROBE_IMAGE, APP_IMAGE):
+        if _engine(sysm, "image", "inspect", image).returncode != 0:
+            _engine(sysm, "pull", image, check=True)
+            did = "changed"
+    return did
 
 
 def isolation(ff: FleetFile, sysm, private_ip: str | None) -> list[dict]:

@@ -149,14 +149,14 @@ R "missing-key: ws-c user $(id -u ws-c >/dev/null 2>&1 && echo made || echo none
 BUDGET_A=25 file a b
 run_apply back-to-two
 
-say "6. a new pinned helper tool version"
+say "5. a new pinned helper tool version"
 HELPER=2.1.353 BUDGET_A=25 file a b
 run_apply helper-new
 tool helper-new
 HELPER=2.1.353 BUDGET_A=25 file a b
 run_apply helper-new-again
 
-say "5. no key value in any log, journal, command line or state file"
+say "6. no key value in any log, journal, command line or state file"
 for n in a b; do
   v=$(cat /root/store/key-ws-$n)
   hits=$( { cat "$OUT"/*.json "$OUT"/*.err "$OUT"/*.log; journalctl --no-pager 2>/dev/null; cat /var/log/orch* 2>/dev/null;
