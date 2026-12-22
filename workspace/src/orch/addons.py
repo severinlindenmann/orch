@@ -57,8 +57,8 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
-    "ticket_text api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel rule_area".split()
+    "ticket_text api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch "
+    "home_card ticket_panel rule_area".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.

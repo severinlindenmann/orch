@@ -309,5 +309,6 @@ def test_a_repeated_refusal_is_due_once_and_again_when_it_doubled(proj):
     _lines(("Often.", "t1"))
     again = refusals.due()
     assert [r["times"] for r in again] == [10]
-    refusals.untold(again)
+    refusals.untold(again)  # as before: told at 5, so 10 is due again
+    assert json.loads((addons.home() / refusals.TOLD).read_text(encoding="utf-8")) == {"Often.": 5}
     assert [r["times"] for r in refusals.due()] == [10]

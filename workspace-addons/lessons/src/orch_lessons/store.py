@@ -173,7 +173,7 @@ def _parse(path: Path) -> dict | None:
 
 def _public(row: dict) -> dict:
     out = {"id": row["id"], "text": row["text"], "by": row["by"], "at": row["at"]}
-    for k in ("ticket", "changed_by", "changed_at", "reviewed_by", "reviewed_at", "target"):
+    for k in ("ticket", "changed_by", "changed_at", "reviewed_by", "reviewed_at", "target", "sent"):
         if row.get(k):
             out[k] = row[k]
     out["outdated"] = is_outdated(row)
@@ -404,7 +404,8 @@ def _add(root: Path, text: str, by: str, ticket: str | None, target: str | None)
             same["_meta"]["target"] = same["target"] = target
             same["_keys"].append("target")
             _atomic_write(_guard_dir(root) / f"{same['id']}.md", _render(same))
-        journal.write(root, "again", now(), id=same["id"], ticket=ticket)
+        said = {} if same_text(same["text"], text) else {"text": text}  # these words are kept in the log
+        journal.write(root, "again", now(), id=same["id"], ticket=ticket, **said)
         data = _assemble(root, rows, unreadable)
         return next(x for x in data["lessons"] if x["id"] == same["id"]), False, data
     meta = {"by": by, "at": now()}
@@ -448,6 +449,15 @@ def fixed(root: Path, lid: str, by: str) -> dict:
         out = _archive(root, get(root, lid), "fixed at the source", by)
         sync_agents_text(root)
     return out
+
+
+def mark_sent(root: Path, lid: str, ref: str) -> None:
+    with _locked(root):
+        row = get(root, lid)
+        row["_meta"]["sent"] = ref
+        if "sent" not in row["_keys"]:
+            row["_keys"].append("sent")
+        _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
 
 
 def restore(root: Path, lid: str) -> dict:

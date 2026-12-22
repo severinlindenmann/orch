@@ -99,6 +99,17 @@ def test_old_lists_are_merged_once_and_can_be_brought_back(cli, ws):
     assert jrun(cli, "restore", "l_older1")[0] == 2
 
 
+def test_a_slow_merge_goes_on_at_the_next_ticket(cli, ws, monkeypatch):
+    put(ws, "l_older1", PICTURE, "2026-11-01T10:00:00Z")
+    put(ws, "l_newer1", PICTURE2, "2026-12-01T10:00:00Z")
+    monkeypatch.setattr(flow, "MERGE_SECONDS", -1)
+    asked(cli)
+    assert len(store.load(ws)["lessons"]) == 2
+    monkeypatch.setattr(flow, "MERGE_SECONDS", 3)
+    asked(cli)
+    assert [r["id"] for r in store.load(ws)["lessons"]] == ["l_newer1"]
+
+
 # --- what a ticket gets
 
 
@@ -162,6 +173,15 @@ def test_a_send_back_asks_once_for_a_lesson(cli, ws):
     ticket(ws, questions=[back("Old.", ago(30)), back("Merge failed on GitHub, please fix it", ago(1), "q2"),
                           back("", ago(1), "q3"), {"id": "q4", "decision": {"action": "approve"}}, "odd"])  # fmt: skip
     assert asked(cli, "--again") == ""
+
+
+def test_the_ask_for_a_lesson_is_never_cut_off(cli, ws):
+    for i in range(6):
+        put(ws, f"l_long0{i}", (f"Umlaut export breaks {'xyzuvw'[i] * 5} " + "ü" * 200)[:200])
+    ticket(ws, title="Umlaut export breaks", questions=[back("Wrong " * 60, ago(1))])
+    text = asked(cli)
+    assert text.startswith(flow.HEAD) and text.endswith("Else write none.")
+    assert len(text.encode()) <= flow.TEXT_CAP
 
 
 def test_an_empty_new_list_starts_with_the_starter_lessons_once(cli, ws):
@@ -260,12 +280,16 @@ def test_orch_lessons_are_reported_once_and_only_where_reports_go(cli, ws, monke
     jrun(cli, "add", "orch ask hides the reason of a refused card.", "--target", "orch")
     jrun(cli, "add", "The coffee machine is on floor two.")
     assert len(sent) == 1 and sent[0][0] == "problem" and sent[0][2] == {"content": False}
+    journal.path(ws).unlink()  # the log turned over: still not told twice
+    jrun(cli, "add", "orch ask hides the reason of a refused card.", "--target", "orch")
+    assert len(sent) == 1
+    validator(LIST).validate(jrun(cli, "list")[1])
     assert len(store.load(ws)["lessons"]) == 2  # it stays: helpers need it until orch is fixed
     _, page = jrun(cli, "view")
     validator(VIEW).validate(page)
     assert page["blocks"][-1] == {
         "type": "footnote",
-        "text": "Last 7 days: 2 new, 2 learned again, 1 sent to orch.",
+        "text": "Last 7 days: 2 new, 1 learned again.",
     }
 
 

@@ -30,6 +30,7 @@
         "reviewed_at": { "$ref": "#/$defs/time" },
         "outdated": { "type": "boolean", "description": "true = added, edited and reviewed more than 90 days ago: the person keeps it (`review`), edits it or removes it." },
         "target": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[^\\u0000-\\u001f<>]+$", "description": "Where the lesson belongs: `orch`, `rules` (the workspace's AGENTS.md or CLAUDE.md) or the path of a .md file in the workspace." },
+        "sent": { "type": "string", "maxLength": 80, "description": "The problem report a lesson about orch went out as." },
         "times": { "type": "integer", "minimum": 1, "description": "How often it was learned." },
         "shown": { "type": "boolean", "description": "false = not in the AGENTS text (a ticket it fits still gets it)." }
       }

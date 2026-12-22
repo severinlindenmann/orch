@@ -64,12 +64,12 @@ Unknown id → refused `No lesson <id>. See them: orch lessons list`.
 Words only, no AI call; nothing here asks, waits for or refuses the person.
 - **Same** (`match.py`): at least 4 words and half of all words (rare ones count more) in common, and neither says "not",
   an opposite word (before/after, on/off …) or a number the other does not. An existing list is merged once, at the first
-  ticket after the update: the newest stays, the others go to the archive.
+  tickets after the update (3 seconds each at most): the newest stays, the others go to the archive.
 - **Fits a ticket**: enough rare words shared with its title, description, note and tasks. Nothing fits → nothing is said.
 - **Target** (`target` in the front matter): `orch`; `rules` (`AGENTS.md`, else `CLAUDE.md`, of the workspace); or the
   path of an existing `.md` file in the workspace, outside `.orch`. A target other than `orch` is a suggested change:
   **Use it** adds `- <text>` at the end of the file's `## Lessons` part (made when missing) and archives the lesson.
-- **orch**: reported once per lesson through `orch report problem` without ticket content, only where reports already go
+- **orch**: reported once per lesson (`sent` = the report, on the lesson) through `orch report problem` without ticket content, only where reports already go
   (the relay is connected, or `diag.report_tickets` is on). With the next lesson, repeated refusals are reported too
   (contracts/diag.md, `refusals`). The secret check runs first; it does not know names, so the skill says to leave them out.
 - **Asked for a lesson**: after a person's send-back with words (7 days) or the same refusal twice on a ticket, the next

@@ -260,7 +260,7 @@ def due(limit: int = 3) -> list[dict]:
     with statefile.locked(path.with_name(TOLD + ".lock"), wait=2.0, stale_after=30):
         told = _told(path)
         out = [
-            r
+            {**r, "before": told.get(r["text"])}
             for r in summary(limit=500)["refusals"]
             if not r["text"].startswith("(orch ")  # an add-on's own refusal: there are no words to report
             and r["times"] >= max(DUE_TIMES, 2 * told.get(r["text"], 0))
@@ -274,8 +274,8 @@ def due(limit: int = 3) -> list[dict]:
 def untold(rows: list[dict]) -> None:
     path = _path().with_name(TOLD)
     with statefile.locked(path.with_name(TOLD + ".lock"), wait=2.0, stale_after=30):
-        gone = {r["text"] for r in rows}
-        _save_told(path, {k: v for k, v in _told(path).items() if k not in gone})
+        told = _told(path) | {r["text"]: r["before"] for r in rows}  # as it was before `due`
+        _save_told(path, {k: v for k, v in told.items() if v})
 
 
 def _told(path: Path) -> dict[str, int]:
