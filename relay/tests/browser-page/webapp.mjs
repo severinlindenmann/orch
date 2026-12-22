@@ -52,6 +52,8 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   const browser = await headless.launch(chromium, {});
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' });
   const page = await ctx.newPage();
+  // the page's 10 s timer can be held (window.__noPoll) to see what the live stream alone brings (ORCH-4939)
+  await page.addInitScript(() => { const every = window.setInterval.bind(window); window.setInterval = (f, ms, ...a) => every(ms === 10000 ? () => { if (!window.__noPoll) f(); } : f, ms, ...a); });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   // an old invitation link says browser links are over and offers the sign-in
@@ -98,10 +100,8 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   await page.setViewportSize({ width: 1280, height: 800 });
   // a helper's text and question in the old format show within 2 seconds while the page says Live
   await page.locator('#b-conn[data-conn=live]').waitFor();
+  await page.evaluate(() => { window.__noPoll = true; }); // only the live stream may bring them, never the 10 s timer
   const within2s = async (what, send, loc) => {
-    // right after a read, so the 10 s timer is far away and only the live stream can bring it in time
-    await page.waitForResponse((r) => r.url().includes('/v1/phone/messages'), { timeout: 15000 });
-    await page.waitForTimeout(1500);
     const from = Date.now();
     await send();
     const ok = await loc.first().waitFor({ timeout: 2000 }).then(() => true, () => false);
@@ -125,6 +125,7 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   await page.waitForTimeout(150);
   await page.screenshot({ path: `${OUT}/webapp-waiting-390.png` });
   await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => { window.__noPoll = false; });
   await tickets(page);
   await page.getByText('Quote Meier AG').first().click();
 

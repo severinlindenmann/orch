@@ -340,6 +340,8 @@
     const pfocus = V.shown === key && document.activeElement && pane.contains(document.activeElement) ? keepFocus() : null;
     if (V.shown === key) { const o = $('#b-thread details[data-more][open]'); F.moreOpen = o ? o.dataset.more : null; }
     const firstDraw = V.shown !== key;
+    // Details somebody opened stay open while the pane is drawn again (ORCH-4939)
+    const folds = new Set(firstDraw ? [] : $$('details[data-fold][open]', pane).map((d) => d.dataset.fold));
     const typed = firstDraw ? null : keepTyped(pane);
     V.shown = key;
     const t = V.kind === 'ticket' ? tById(V.id) : null, w = V.kind === 'chat' ? wsById(V.id) : t ? wsById(t.ws) : null;
@@ -350,6 +352,7 @@
     else if (V.kind === 'new') { if (firstDraw || !pane.querySelector('[data-new]')) pane.innerHTML = newPane(); else refreshNew(); }
     else if (V.kind === 'settings') pane.innerHTML = settingsPane();
     else pane.innerHTML = `<div class="x-pick"><div class="empty-state"><span class="ico">${ic('chat', 20)}</span><strong>Pick a chat on the left</strong><p>Or start something new.</p><button type="button" class="btn outline" data-go="new">${ic('pencil', 16)}New topic</button></div></div>`;
+    $$('details[data-fold]', pane).forEach((d) => { if (folds.has(d.dataset.fold)) d.open = true; });
     // Inline style attributes are blocked by the page's content rules; the workspace colours are set through the DOM.
     $$('[data-c]').forEach((el) => el.style.setProperty('--c', el.dataset.c));
     $$('#b-thread [data-ic], #tabbar [data-ic]').forEach((el) => { if (!el.firstChild) el.innerHTML = ic(el.dataset.ic, 20); });
