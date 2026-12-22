@@ -1,5 +1,5 @@
-"""ORCH-4701, one conversation per ticket: a chat line and the helper's input that carries it have one id, so a view
-that reads both shows the message once; a message sent only to the helper never enters the ticket file."""
+"""ORCH-4701, one conversation per ticket: a chat line and the helper's input that carries it have one id, so a
+view that reads both shows the message once; a message sent only to the helper never enters the ticket file."""
 
 import json
 
