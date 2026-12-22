@@ -2945,6 +2945,10 @@ TYPE_OWNER_ONLY = (
     "or ask the owner."
 )
 
+BROWSE_OWNER_ONLY = (
+    "Only the owner can use or take over a browser on this computer, so ask the owner to do this."
+)
+
 
 def _is_terminal(root: Path | None, args: dict) -> bool:
     """These session arguments name the plain terminal: by its kind, or by its id whatever kind is said."""

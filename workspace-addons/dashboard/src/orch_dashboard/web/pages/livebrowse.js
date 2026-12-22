@@ -98,7 +98,7 @@ function liveBrowseView(ticket, b, own = false) {
   // the person's own browser (O-20) sits on the Browser page: nothing to hide into, and its Close is on the page
   // (ORCH-2458: with the master's own words: no helper is named and nothing is "given back")
   b.ui = window.UI.browserView({label:own ? 'Your browser' : 'The helper’s browser', own, onStop:gen => liveBrowseStop(ticket, gen),
-    onHide:own ? null : () => browseSetOpen(ticket, false), control:liveBrowseControl(ticket, b)});
+    onHide:own ? null : () => browseSetOpen(ticket, false), control:window.orchLogin?.may?.('browse.take') === false ? null : liveBrowseControl(ticket, b)});  // null: no Take over (ORCH-4980)
   liveBrowseReplay(b, b.ui);
   return b.ui;
 }

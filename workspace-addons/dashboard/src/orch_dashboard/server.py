@@ -2602,8 +2602,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from orch.pagesession import SIGNIN_MSG
 
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
-        if path == "/api/browse/sites" and self._other_person():  # which sites open is a setting (ORCH-4980)
-            return self._send(403, actions.OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if (
+            self._other_person()
+        ):  # which sites open is a setting, the browser runs on this computer (ORCH-4980)
+            said = actions.OWNER_ONLY if path == "/api/browse/sites" else actions.BROWSE_OWNER_ONLY
+            return self._send(403, said.encode(), "text/plain; charset=utf-8")
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         fields, most = BROWSE_OWN[path]
@@ -2645,6 +2648,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
+        if (
+            path != "/api/browse/give" and self._other_person()
+        ):  # as typing into a helper's screen (ORCH-4980)
+            return self._send(403, actions.BROWSE_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         cmd, fields, most = BROWSE_PERSON[path]
         try:
             n = int(self.headers.get("Content-Length") or "")

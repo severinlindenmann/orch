@@ -101,9 +101,9 @@ once; `orch login --status` says how people sign in here).
 name (password or relay) works on tickets; the owner runs the computer.
 - **They can:** make, change and finish tickets, answer questions and cards, add files, start, stop and write to a
   ticket's helper, merge a finished pull request, use Chat (also with phones and connected workspaces), the Inbox and
-  Spaces, and manage their own sign-in.
+  Spaces, and see and sign out their own devices.
 - **Only the owner can:** run a command (a "!" line, a run card, the plain terminal, typing into a helper's screen or
-  allowing what it asks there), and change helpers, add-ons, the relay, publish and shared links, logins and keys,
+  allowing what it asks there, using or taking over a browser), and change helpers, add-ons, the relay, publish and shared links, logins and keys,
   updates and every setting.
 - The page greys what they may not do, and the server refuses it with "Only the owner can …". The owner is the person
   with the sign-in link, or the owner on their own password or relay sign-in; the people list, the Web app switch and

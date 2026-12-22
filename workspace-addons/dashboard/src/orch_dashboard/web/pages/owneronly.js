@@ -31,6 +31,7 @@ const OWNER_CONTROLS = [
   ['[data-key^="addons-on-"], [data-action="addon-catalog"]', 'addon.set'],
   ['[data-chat-key="show"], [data-chat-key="copy"], [data-chat-key^="delete"], [data-chat-key="undo"]', 'chat.key.show'],
   ['[data-key^="role-setting-"] button, [data-key^="role-setting-"] select, [data-key^="role-setting-"] input', 'schedule'],
+  ['[data-browse-act="open"], [data-browse-act="add"], [data-browse-act="confirm"], [data-browse-act="remove"]', 'browse.take'],
   ['[data-native]:not([data-native$="-copy"], [data-native$="-open"], [data-native="link-text"])', 'link.share'],
 ];
 // What stays open in Settings: finding, opening and closing, copying, this person's own sign-in, reporting a problem.
@@ -70,7 +71,11 @@ function ownerOnlySet(may) {
   ownerOnly.seen.observe(document.body, {childList:true, subtree:true, attributes:true, attributeFilter:['disabled']});
   ownerPaint();
 }
-// The line on top of Settings for a person who is not the owner (null for the owner).
+// The line on top of Settings and Add-ons for a person who is not the owner (null for the owner).
+function ownerAddonsNote() {
+  if (!ownerOnly.may) return null;
+  return pageNotice({tone:'info', what:'Only the owner can turn on add-ons.', still:'Ask the owner to turn one on.', dataKey:'addons-owner-only'});
+}
 function ownerSettingsNote() {
   if (!ownerOnly.may) return null;
   return pageNotice({tone:'info', what:'Only the owner can change these settings.', still:'You can look at them and change your own sign-in. Ask the owner for a change.', dataKey:'settings-owner-only'});

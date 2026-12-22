@@ -143,6 +143,40 @@ def test_typing_and_the_helpers_prompt_are_the_owners(live, monkeypatch, path): 
     assert st == 200 and hit == [1, 1], (st, body)
 
 
+BROWSE = {
+    "/api/browse/take": {"ticket": "t_abc123", "generation": 1, "page": "p", "epoch": 1, "action": "take"},
+    "/api/browse/input": {
+        "ticket": "t_abc123",
+        "generation": 1,
+        "page": "p",
+        "epoch": 1,
+        "w": 9,
+        "h": 9,
+        "events": [],
+    },
+    "/api/browse/send": {"ticket": "t_abc123", "generation": 1, "page": "p", "epoch": 1, "site": ""},
+    "/api/browse/open": {"address": "https://example.com"},
+    "/api/browse/sites": {"scope": "workspace", "ticket": "", "add": "a.ch", "remove": "", "check": False},
+}
+
+
+@pytest.mark.parametrize("path", sorted(BROWSE))
+def test_a_browser_on_this_computer_is_the_owners(live, monkeypatch, path):  # noqa: F811
+    from orch_dashboard import browseview
+
+    _root, start, _calls = live
+    port = start()
+    hit = []
+    for name in ("person", "open_own", "sites_change"):
+        monkeypatch.setattr(browseview, name, lambda *a, **k: (hit.append(1), (200, "{}"))[1])
+    cookie, page = _relay_signin(monkeypatch, "member")
+    st, _, body = req(port, "POST", path, BROWSE[path], cookie=cookie, page=page)
+    assert st == 403 and body.startswith(b"Only the owner can") and not hit, (st, body)
+    cookie, page = _relay_signin(monkeypatch, "owner")
+    st, _, body = req(port, "POST", path, BROWSE[path], cookie=cookie, page=page)
+    assert st == 200 and hit == [1], (st, body)
+
+
 def test_another_person_still_works_on_tickets(live, monkeypatch):  # noqa: F811
     _root, start, calls = live
     port = start()
@@ -231,3 +265,26 @@ def test_session_me_lists_what_another_person_may_do(live, monkeypatch):  # noqa
         else:
             assert me["may"]["ops"] == sorted(actions.EVERYONE_OPS)
             assert ["services", "list"] in me["may"]["acts"] and me["may"]["why"] == actions.OWNER_ONLY
+
+
+@pytest.mark.parametrize("right", ["member", "owner"])
+def test_another_person_signs_out_only_their_own_devices(live, monkeypatch, right):  # noqa: F811
+    from orch import dashlogin
+
+    root, start, _calls = live
+    port = start()
+    link = _link(root, port)
+    cookie, page = _relay_signin(monkeypatch, right)
+    st, _, body = req(port, "GET", "/session/list", cookie=cookie, page=page)
+    assert st == 200
+    owners = [r["sid"] for r in dashlogin.list_sessions(root) if r["door"] == "link"]
+    assert owners
+    shown = {r["sid"] for r in json.loads(body)["sessions"]}
+    assert set(owners) <= shown if right == "owner" else not set(owners) & shown
+    if right == "owner":
+        return
+    st, _, body = req(port, "POST", "/session/end", {"sid": owners[0]}, cookie=cookie, page=page)
+    assert st == 403 and body.startswith(b"Only the owner can")
+    req(port, "POST", "/session/end", {"all": True}, cookie=cookie, page=page)
+    assert owners[0] in {r["sid"] for r in dashlogin.list_sessions(root)}
+    assert req(port, "GET", "/session/list", **link)[0] == 200  # the owner is still in
