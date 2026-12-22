@@ -1920,14 +1920,11 @@ def run(args: argparse.Namespace) -> None:
             if args.status or args.all or args.ext or picked
             else sum(1 for t in everything if t["status"] in ("done", "dropped"))
         )
-        txt = (
-            "\n".join(
-                _line(t)
-                + (" - parent missing" if not args.ext and t.get("parent") and t["parent"] not in ids else "")
-                for t in ts
-            )
-            or ("No orch workspace here yet." if _needs_setup(root) else "No open tickets.")
-        )
+        txt = "\n".join(
+            _line(t)
+            + (" - parent missing" if not args.ext and t.get("parent") and t["parent"] not in ids else "")
+            for t in ts
+        ) or ("No orch workspace here yet." if _needs_setup(root) else "No open tickets.")
         if hidden and not args.json:
             txt += f"\n({hidden} finished - show them with: orch ticket list --all)"
         for name in getattr(args, "_broken_tickets", ()):  # ORCH-2019: never left out silently
