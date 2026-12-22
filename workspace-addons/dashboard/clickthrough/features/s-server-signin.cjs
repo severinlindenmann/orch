@@ -2,6 +2,9 @@
 // back by itself, or (another computer) the person pastes the address of the last page. Nothing is kept before the person
 // says whose account it is. Then the sign-in runs out while a helper waits: one Sign in again button on Home and on the
 // ticket, and signing in takes both away. The service's sign-in page is played here: it is never a real one.
+const fs = require('fs');
+const path = require('path');
+
 module.exports = {
   name: 'Skills: sign in to an MCP server, see the account, use it',
   covers: ['page:home', 'mcp.signin.start', 'mcp.signin.status', 'mcp.signin.paste', 'mcp.signin.keep', 'mcp.signin.cancel'],
@@ -34,6 +37,45 @@ module.exports = {
     await dlg.getByText('Waiting for you to sign in').waitFor({ timeout: 20000 });
     await shot('waiting', dlg);
     await act('mcp.signin.cancel', () => dlg.getByRole('button', { name: 'Cancel' }).click());
+    // 1b. ORCH-4621: the dashboard is open at its https name: the browser comes back there, nothing to paste. The page
+    // here is on 127.0.0.1, so the start names the https address and the browser's way to it is played (without a cookie).
+    const NAME = 'https://ws-orch.example.org';
+    const config = path.join(workspace, '.orch', 'config.toml'), before = fs.readFileSync(config, 'utf8');
+    must(!/^\[dashboard\]/m.test(before), 'the demo has a [dashboard] part now: add the https name to it here');
+    fs.writeFileSync(config, before + `\n[dashboard]\nlisten = "127.0.0.1"\nlisten_port = 8791\nlisten_url = "${NAME}"\n`);
+    const back = [];
+    const named = r => {
+      const b = r.request().postDataJSON();
+      return b?.op === 'mcp.signin.start' ? r.continue({ postData: JSON.stringify({ ...b, args: { ...b.args, at: NAME } }) }) : r.fallback();
+    };
+    const arrives = async r => {
+      const u = new URL(r.request().url());
+      const got = await fetch(new URL(u.pathname + u.search, page.url()), { headers: { 'Sec-Fetch-Site': 'cross-site' }, redirect: 'manual' });
+      const body = Buffer.from(await got.arrayBuffer());
+      if (u.pathname.startsWith('/mcp/return/')) back.push({ status: got.status, text: body.toString() });  // not its style sheets
+      return r.fulfill({ status: got.status, headers: Object.fromEntries(got.headers), body });
+    };
+    await page.route('**/api/act', named);
+    await page.context().route(u => u.origin === NAME, arrives);
+    await act('mcp.signin.start', () => signIn.click());
+    await dlg.getByText('Waiting for you to sign in').waitFor({ timeout: 20000 });
+    must(!(await dlg.getByRole('textbox').count()), 'the window asks for an address although the browser comes back by itself');
+    must(asked.get('redirect_uri').startsWith(NAME + '/mcp/return/'), 'the sign-in does not come back to the https name');
+    await shot('waiting-https', dlg);
+    const answer = `${asked.get('redirect_uri')}?code=anna&state=${asked.get('state')}`;
+    const tab = await page.context().newPage();
+    await tab.goto(answer);
+    await tab.getByRole('heading', { name: 'Go back to orch' }).waitFor({ timeout: 20000 });
+    await dlg.getByText('anna@example.ch').waitFor({ timeout: 30000 });
+    await tab.goto(answer);
+    await tab.getByRole('heading', { name: 'This sign-in is not waiting any more' }).waitFor({ timeout: 20000 });
+    await tab.close();
+    must(back.map(b => b.status).join() === '200,410' && !back.some(b => b.text.includes(asked.get('state'))), 'a used answer was taken again, or shown: ' + back.map(b => b.status).join());
+    must(!/anna@example/.test(await row.innerText()), 'the sign-in is in use before the person confirmed it');
+    await act('mcp.signin.cancel', () => dlg.getByRole('button', { name: 'Cancel' }).click());
+    await page.unroute('**/api/act', named);
+    fs.writeFileSync(config, before);
+    asked = null;
     // 2. from another computer: the wrong address is named, the right one goes on, the account is not shown
     await act('mcp.signin.start', () => signIn.click());
     const box = dlg.getByRole('textbox');
