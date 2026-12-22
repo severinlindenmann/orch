@@ -50,3 +50,14 @@ test('linkParts: only https becomes a link, without the sentence around it', () 
   assert.strictEqual(R.linkParts('a https://x.example "q" <b>').map((p) => p.text).join(''), 'a https://x.example "q" <b>');
   assert.deepStrictEqual(links('<https://x.example> "https://y.example"'), ['https://x.example', 'https://y.example']);
 });
+// ORCH-4998: a long run of closing brackets after an address is cut in one pass (it took 18 s at 64 KiB before).
+test('linkParts: a 64 KiB run of closing brackets does not freeze the page', () => {
+  for (const tail of [')'.repeat(65536), ')]}'.repeat(21845), '.)'.repeat(32768), '(' + ')'.repeat(65535)]) {
+    const t0 = process.hrtime.bigint();
+    const parts = R.linkParts('see https://x.ch/' + tail);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    assert.ok(ms < 500, `took ${Math.round(ms)} ms for ${tail.slice(0, 4)}...`);
+    assert.strictEqual(parts.map((p) => p.text).join(''), 'see https://x.ch/' + tail);
+    assert.deepStrictEqual(parts.filter((p) => p.href).map((p) => p.href), [tail[0] === '(' ? 'https://x.ch/()' : 'https://x.ch/']);
+  }
+});
