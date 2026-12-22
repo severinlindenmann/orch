@@ -45,15 +45,23 @@ write_files:
         aarch64) want="${uv_sha256.aarch64}" ;;
         *) echo "orch fleet: no uv checksum for $arch" >&2; exit 1 ;;
       esac
+      # a download that breaks off is tried again (5 times, longer pauses), so one bad moment does not end the boot
+      again() {
+        n=1
+        until "$@"; do
+          [ "$n" -lt 5 ] || { echo "orch fleet: gave up after 5 tries: $1" >&2; return 1; }
+          sleep $((n * 10)); n=$((n + 1))
+        done
+      }
       work=$(mktemp -d /root/orch-fleet-boot.XXXXXX)
       tgz="uv-$arch-unknown-linux-gnu.tar.gz"
-      curl -fsSL --proto '=https' -o "$work/$tgz" "https://github.com/astral-sh/uv/releases/download/${uv_version}/$tgz"
+      again curl -fsSL --proto '=https' -o "$work/$tgz" "https://github.com/astral-sh/uv/releases/download/${uv_version}/$tgz"
       echo "$want  $work/$tgz" | sha256sum -c -
       tar -xzf "$work/$tgz" -C "$work"
       install -m 0755 "$work/uv-$arch-unknown-linux-gnu/uv" /usr/local/bin/uv
       commit=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["releases"]["orch"]["commit"])' /etc/orch-fleet/fleet.yaml)
       git init -q "$work/orch"
-      git -C "$work/orch" fetch -q --depth 1 https://github.com/severinlindenmann/orch "$commit"
+      again git -C "$work/orch" fetch -q --depth 1 https://github.com/severinlindenmann/orch "$commit"
       git -C "$work/orch" checkout -q FETCH_HEAD
       [ "$(git -C "$work/orch" rev-parse HEAD)" = "$commit" ] || { echo "orch fleet: wrong commit" >&2; exit 1; }
       PYTHONPATH="$work/orch/workspace-addons/fleet/src" python3 -P -m orch_fleet.bootstrap /etc/orch-fleet/fleet.yaml

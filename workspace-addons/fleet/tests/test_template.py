@@ -107,3 +107,21 @@ def test_a_refused_setup_says_not_ok_in_the_result_marker(state_dir, monkeypatch
     d = json.loads((runstate.state_dir() / "result.json").read_text())
     assert d["ok"] is False and d["failed"] == ["server setup"]
     assert "orch fleet server setup" in d["again"]
+
+
+@pytest.mark.parametrize(("breaks", "code", "tries"), [(2, 0, 3), (9, 1, 5)])
+def test_a_download_that_breaks_off_is_tried_again(tmp_path, breaks, code, tries):
+    """Found on the end-to-end walk: one broken git fetch left a rebuilt server with nothing installed."""
+    files = {f["path"]: f for f in yaml.safe_load(render())["write_files"]}
+    script = files["/usr/local/lib/orch-fleet/first-boot.sh"]["content"]
+    again = script[script.index("again() {") : script.index("work=$(mktemp")]
+    test = (
+        f"set -eu\nsleep() {{ :; }}\n{again}\n"
+        f"get() {{ echo x >> tries; [ $(wc -l < tries) -gt {breaks} ]; }}\nagain get\n"
+    )
+    r = subprocess.run(["sh", "-c", test], cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert r.returncode == code
+    assert (tmp_path / "tries").read_text().count("x") == tries
+    assert ("gave up after 5 tries" in r.stderr) == bool(code)
+    for download in ("curl -fsSL", 'git -C "$work/orch" fetch'):
+        assert f"again {download}" in script

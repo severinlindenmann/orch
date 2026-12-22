@@ -13,6 +13,8 @@
 #    secret value over all logs, destroy and rebuild (same keys from the store), fleet check again.
 # Lines starting with RESULT are the evidence (also in results.txt). Logs of every phase go to logs/<phase>/.
 # Takes the harness lock (one VM run at a time with vm.sh). WALK_KEEP=1 keeps both machines for a look;
+# WALK_PHASES picks what follows the first boot (default: "rerun kill reboot rollback rebuild"), so machines side by
+# side can share the walk; the first boot, its check and the secret grep always run.
 # WALK_FILE=walk-fleet-relay.yaml.in walks a server without publish; WALK_MEMORY and WALK_CPU size the server.
 set -uo pipefail
 
@@ -62,6 +64,21 @@ remove
 trap finish EXIT
 ox() { incus exec "$O" -- "$@"; }
 tx() { incus exec "$T" -- "$@"; }
+PHASES=" ${WALK_PHASES:-rerun kill reboot rollback rebuild} "
+phase() { [[ "$PHASES" == *" $1 "* ]]; }
+# A long command runs inside the server on its own and is asked about, so a dropped incus connection (seen 22 Dec:
+# "tls: bad record MAC") neither ends it nor counts as its result.  tstart <name> <command>; twait <name> <log file>
+tstart() {
+  tx sh -c "rm -f /root/$1.rc; setsid sh -c '( $2 ) > /root/$1.log 2>&1; echo \$? > /root/$1.rc' >/dev/null 2>&1 </dev/null &"
+}
+twait() {
+  local rc=""
+  for _ in $(seq 1 1440); do
+    rc=$(tx cat "/root/$1.rc" 2>/dev/null) && [ -n "$rc" ] && break; rc=""; sleep 5
+  done
+  for _ in 1 2 3 4 5; do tx cat "/root/$1.log" > "$2" 2>/dev/null && break; sleep 5; done
+  return "${rc:-124}"
+}
 
 # --- OpenTofu, pinned by checksum, renders the template like a Terraform user ------------------------------------
 TOFU_V=1.13.12
@@ -125,7 +142,8 @@ ox sh -c "set -e; a=\$(uname -m); cd /root/walk
               aarch64) s=8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef ;; esac
   curl -fsSL -o uv.tgz https://github.com/astral-sh/uv/releases/download/0.14.0/uv-\$a-unknown-linux-gnu.tar.gz
   echo \"\$s  uv.tgz\" | sha256sum -c - >/dev/null && tar -xzf uv.tgz && install -m 755 uv-\$a-unknown-linux-gnu/uv /usr/local/bin/uv
-  git init -q $OUT_ORCH && git -C $OUT_ORCH fetch -q --depth 1 https://github.com/severinlindenmann/orch $COMMIT
+  git init -q $OUT_ORCH
+  for n in 1 2 3 4 5; do git -C $OUT_ORCH fetch -q --depth 1 https://github.com/severinlindenmann/orch $COMMIT && break; sleep 10; done
   git -C $OUT_ORCH checkout -q FETCH_HEAD
   cd $OUT_ORCH/workspace && uv sync -q --no-dev" >/dev/null 2>&1 || { R "FAIL outside orch and uv"; exit 1; }
 R "outside host up: WireGuard $(ox wg show wt0 listen-port) on $O_LAN, store and orch $(ox git -C $OUT_ORCH rev-parse --short HEAD)"
@@ -171,6 +189,7 @@ bootcmd:
     X
     printf '[Match]\nName=wt0\n[Network]\nAddress=$T_IP/24\n' > /etc/systemd/network/50-wt0.network
     chown root:systemd-network /etc/systemd/network/50-wt0.netdev && chmod 640 /etc/systemd/network/50-wt0.netdev
+    modprobe wireguard || true  # loaded before networkd needs it: on a slow VM networkd gave up waiting (22 Dec)
     systemctl enable systemd-networkd >/dev/null 2>&1 || true
     systemctl restart systemd-networkd && networkctl reload || true
     install -d -m 700 /root/.ssh
@@ -182,8 +201,23 @@ bootcmd:
     grep -q fleetwalk /etc/hosts || echo '127.0.0.1 relay.fleetwalk.internal publish.fleetwalk.internal' >> /etc/hosts
     printf '[Path]\\nPathExists=$CADDY_ROOT\\n[Install]\\nWantedBy=multi-user.target\\n' > /etc/systemd/system/walk-trust-caddy.path
     printf '[Service]\\nType=oneshot\\nExecStart=/bin/sh -c "cp $CADDY_ROOT /usr/local/share/ca-certificates/walk-caddy.crt && update-ca-certificates"\\n' > /etc/systemd/system/walk-trust-caddy.service
+    # networkd that timed out leaves wt0 without its peer: make it again until the peer is there
+    cat > /usr/local/sbin/walk-wt0 <<'X'
+    #!/bin/sh
+    for _ in \$(seq 1 90); do
+      if command -v wg >/dev/null; then
+        wg show wt0 peers 2>/dev/null | grep -q . && exit 0
+        ip link del wt0 2>/dev/null; systemctl restart systemd-networkd
+      fi
+      sleep 20
+    done
+    exit 1
+    X
+    chmod 755 /usr/local/sbin/walk-wt0
+    printf '[Service]\\nType=oneshot\\nExecStart=/usr/local/sbin/walk-wt0\\n[Install]\\nWantedBy=multi-user.target\\n' > /etc/systemd/system/walk-wt0.service
     systemctl daemon-reload || true  # this early in boot: never wait on a start (it would deadlock cloud-init)
     systemctl enable walk-trust-caddy.path && systemctl --no-block start walk-trust-caddy.path
+    systemctl enable walk-wt0.service && systemctl --no-block start walk-wt0.service
 write_files:
   - path: /usr/local/bin/orch-store-walk
     permissions: "0755"
@@ -297,11 +331,15 @@ R "first: firewall safety timer $(tx systemctl is-active orch-fleet-firewall-rol
 R "first: store items $(ox sh -c 'ls /var/lib/walk-vault | tr "\n" " "')"
 check first
 
+if phase rerun; then
 say "rerun of the whole first boot"
-tx sh /usr/local/lib/orch-fleet/first-boot.sh > "$W/rerun.log" 2>&1
+tstart rerun "sh /usr/local/lib/orch-fleet/first-boot.sh"
+twait rerun "$W/rerun.log"
 R "rerun: exit $?, steps changed: $(grep -c ': changed' "$W/rerun.log"), last line: $(tail -1 "$W/rerun.log")"
+fi
 
-say "kill-and-rerun: apply with a third workspace, killed after 25 s, then again"
+if phase kill; then
+say "kill-and-rerun: apply with a third workspace, killed while it makes it, then again"
 tx python3 - <<'PY'
 import yaml
 p = "/etc/orch-fleet/fleet.yaml"
@@ -320,18 +358,24 @@ if not any(w["name"] == "walk-c" for w in d["workspaces"]):
                             "group": "walk", "addons": ["dashboard"], "relay": True, "dashboard": {"port": 8423}})
 yaml.safe_dump(d, open(p, "w"), sort_keys=False)
 PY
-tx sh -c "setsid $SERVERPY apply /etc/orch-fleet/fleet.yaml > /root/kill-run.log 2>&1 & echo \$! > /root/kill.pid"
-sleep 25
+tx sh -c "PYTHONUNBUFFERED=1 setsid $SERVERPY apply /etc/orch-fleet/fleet.yaml > /root/kill-run.log 2>&1 & echo \$! > /root/kill.pid"
+# killed at its first line about the new workspace, so a fast machine has not finished yet
+for _ in $(seq 1 600); do tx grep -q walk-c /root/kill-run.log 2>/dev/null && break; sleep 1; done
+running=$(tx sh -c 'kill -0 "$(cat /root/kill.pid)" 2>/dev/null && echo yes || echo no')
 # /bin/kill: dash's own kill does not take "--" and its error was hidden, so nothing was killed (walk 20 Dec)
 tx sh -c '/bin/kill -s KILL -- -"$(cat /root/kill.pid)"'
 sleep 2
-R "kill: killed apply after 25 s: $(tx sh -c 'kill -0 "$(cat /root/kill.pid)" 2>/dev/null && echo "still running" || echo gone'); its last line: $(tx tail -1 /root/kill-run.log)"
-tx sh -c "$SERVERPY apply /etc/orch-fleet/fleet.yaml" > "$W/after-kill.log" 2>&1
+R "kill: apply was running before the kill: $running; after it: $(tx sh -c 'kill -0 "$(cat /root/kill.pid)" 2>/dev/null && echo "still running" || echo gone'); its last line: $(tx tail -1 /root/kill-run.log)"
+tstart after-kill "$SERVERPY apply /etc/orch-fleet/fleet.yaml"
+twait after-kill "$W/after-kill.log"
 R "kill: apply again exit $?, last line: $(tail -1 "$W/after-kill.log"); walk-c user $(tx id -u walk-c >/dev/null 2>&1 && echo yes || echo no)"
-tx sh -c "$SERVERPY apply /etc/orch-fleet/fleet.yaml" > "$W/after-kill-2.log" 2>&1
+tstart after-kill-2 "$SERVERPY apply /etc/orch-fleet/fleet.yaml"
+twait after-kill-2 "$W/after-kill-2.log"
 R "kill: third apply exit $?, last line: $(tail -1 "$W/after-kill-2.log")"
 collect kill
+fi
 
+if phase reboot; then
 say "reboot"
 t0=$(date +%s)
 incus restart "$T" >/dev/null
@@ -345,7 +389,9 @@ sleep 60  # the dashboards and the handshake after a boot
 R "reboot: services $(tx sh -c 'for u in orch-relay orch-publish caddy; do printf "%s=%s " $u $(systemctl is-active $u); done'), wt0 $(tx wg show wt0 latest-handshakes 2>/dev/null | awk '{print ($2 > 0 ? "handshake" : "no handshake")}'), ufw $(tx ufw status 2>/dev/null | head -1)"
 check reboot
 collect reboot
+fi
 
+if phase rollback; then
 say "firewall rollback timer: a change with no private network answering"
 public_ssh() { tx ufw status | grep -E '^22(/tcp)?( \(v6\))?( on [^ ]+)? +ALLOW' | grep -vc ' on wt0'; }  # rules, not wt0's
 tx sh -c 'ufw status numbered' > "$W/ufw-before-rollback.txt" 2>&1
@@ -358,12 +404,14 @@ PY
 tx chmod 600 /root/fleet-rollback.yaml
 # the store sits behind the private network and setup reads it first, so the network goes away only once setup is
 # past its keys (its caddy line), right before the firewall step
+tx rm -f /root/rollback-setup.log  # an older run's caddy line must not count
 ( for _ in $(seq 1 900); do
-    grep -q '^caddy: ' "$W/rollback-setup.log" 2>/dev/null && { ox wg-quick down wt0 >/dev/null 2>&1; break; }; sleep 1
+    tx grep -q '^caddy: ' /root/rollback-setup.log 2>/dev/null && { ox wg-quick down wt0 >/dev/null 2>&1; break; }; sleep 1
   done ) &
 cutter=$!
 t0=$(date +%s)
-tx env PYTHONUNBUFFERED=1 sh -c "$SERVERPY server setup /root/fleet-rollback.yaml" > "$W/rollback-setup.log" 2>&1
+tstart rollback-setup "PYTHONUNBUFFERED=1 $SERVERPY server setup /root/fleet-rollback.yaml"
+twait rollback-setup "$W/rollback-setup.log"
 rc=$?
 kill "$cutter" 2>/dev/null; wait "$cutter" 2>/dev/null
 R "rollback: setup exit $rc after $(( $(date +%s) - t0 )) s; firewall line: $(grep -i firewall "$W/rollback-setup.log" | tail -1)"
@@ -377,7 +425,9 @@ R "rollback: old firewall came back at $(tx cat /var/lib/orch-fleet/firewall-rol
 R "rollback: after the deadline timer $(tx systemctl is-active orch-fleet-firewall-rollback.timer 2>&1), rules as before: $(cmp -s "$W/ufw-before-rollback.txt" "$W/ufw-after-rollback.txt" && echo yes || echo no), public ssh allowed: $(public_ssh)"
 ox wg-quick up wt0 >/dev/null 2>&1
 collect rollback
+fi
 
+if phase rebuild; then
 say "destroy and rebuild from the same user-data"
 store_values
 ox sh -c 'cd /var/lib/walk-vault && sha256sum * 2>/dev/null' > "$W/store-before.txt"
@@ -386,6 +436,7 @@ boot rebuild
 ox sh -c 'cd /var/lib/walk-vault && sha256sum * 2>/dev/null' > "$W/store-after.txt"
 R "rebuild: store items unchanged (keys found again, none made new): $(cmp -s "$W/store-before.txt" "$W/store-after.txt" && echo yes || { echo no; diff "$W/store-before.txt" "$W/store-after.txt" | head -5; })"
 check rebuild
+fi
 
 say "secret grep over every log"
 store_values
