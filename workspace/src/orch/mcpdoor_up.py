@@ -56,7 +56,7 @@ class Upstream:
         self._lock = threading.RLock()
         self._renewing = threading.Lock()
         self._why: str | None = None
-        self._used: str | None = None
+        self._used: frozenset[str] = frozenset()  # every sign-in of this run, also the renewed ones
 
     # the sign-in
 
@@ -77,7 +77,7 @@ class Upstream:
         rec, why = mcpsignin.usable(self.door.root, self.name, self.target)
         if why:
             self.door.say(why)
-        return rec
+        return self._use(rec)
 
     def renewed(self, refused: str) -> dict:
         """The sign-in after the server said no to the token `refused`: a newer one, else renewed now, at most
@@ -89,24 +89,42 @@ class Upstream:
             if self._forced and time.monotonic() - self._forced < FORCE_EVERY:
                 rec, why = mcpsignin.usable(root, name, self.target)
                 if rec and rec["access_token"] != refused:
-                    return rec
+                    return self._use(rec)
                 raise Refused(self._why or why or self.again())
             rec, self._why = mcpsignin.usable(root, name, self.target, refused=refused)
             self._forced = time.monotonic()
             if rec is None:
                 raise Refused(self._why or self.again())
-            return rec
+            return self._use(rec)
 
-    def hide(self, text):
-        """What the server sent, without the sign-in in it (an error page that repeats the request)."""
-        used = self._used
-        if not used:
-            return text
-        return (
-            text.replace(used, "[hidden]")
-            if isinstance(text, str)
-            else text.replace(used.encode(), b"[hidden]")
-        )
+    def _use(self, rec: dict | None) -> dict | None:
+        if rec is not None:
+            with self._lock:
+                self._used |= {rec["access_token"]}
+        return rec
+
+    def hide(self, text: str) -> str:
+        """What the server sent, without a sign-in in it (an error page that repeats the request)."""
+        for used in self._used:
+            text = text.replace(used, "[hidden]")
+        return text
+
+    def clean(self, msg):
+        """hide() in every name and text of a message, once read: JSON can write one text in many ways."""
+        if not self._used:
+            return msg
+
+        def walk(v):
+            if isinstance(v, str):
+                return self.hide(v)
+            if isinstance(v, list):
+                return [walk(x) for x in v]
+            return {self.hide(k): walk(x) for k, x in v.items()} if isinstance(v, dict) else v
+
+        try:
+            return walk(msg)
+        except RecursionError as e:
+            raise mcpdoor.BadMessage("not JSON") from e
 
     def call(self, method: str, url: str, headers: dict, body: bytes | None = None):
         """One request to the server with the sign-in added; a refused sign-in is renewed once. The open
@@ -116,8 +134,7 @@ class Upstream:
             add = {}
             if rec is not None:
                 prefix = rec.get("prefix") if isinstance(rec.get("prefix"), str) else "Bearer "
-                self._used = rec["access_token"]
-                add[rec.get("header") or "Authorization"] = prefix + self._used
+                add[rec.get("header") or "Authorization"] = prefix + rec["access_token"]
             mine = {k.lower() for k in add}  # the helper cannot put its own in place of the sign-in
             r = _send(
                 method, url, {**{k: v for k, v in headers.items() if k.lower() not in mine}, **add}, body
@@ -170,7 +187,7 @@ def _send(method: str, url: str, headers: dict, body: bytes | None):
     req = urllib.request.Request(mcpoauth._https(url), data=body, method=method)
     for k, v in headers.items():
         req.add_unredirected_header(k, v)
-    req.add_unredirected_header("User-Agent", "orch")
+    req.add_unredirected_header("User-agent", "orch")
     opener = urllib.request.build_opener(mcpoauth._NoRedirect, _Https(context=net._tls()))
     try:
         return opener.open(req)
@@ -244,9 +261,10 @@ class Remote(Upstream):
                 out["Mcp-Name"] = _header(about)
         return out
 
-    @staticmethod
-    def _down_headers(r) -> dict:
-        return {k: v for k, v in r.headers.items() if k.lower().startswith("mcp-") and v.isprintable()}
+    def _down_headers(self, r) -> dict:
+        return {
+            k: self.hide(v) for k, v in r.headers.items() if k.lower().startswith("mcp-") and v.isprintable()
+        }
 
     def post(self, h, msg: dict, call) -> None:
         with contextlib.closing(
@@ -273,10 +291,9 @@ class Remote(Upstream):
             raise Refused(f"{self.name} broke off its answer. Try again.") from None
         if len(raw) > mcpdoor.MAX_BODY:
             raise Refused(f"{self.name} sent an answer that is too big.")
-        raw = self.hide(raw)
         if ctype == "application/json" and raw:
             try:
-                got = mcpdoor.without_blocked(mcpdoor.parse(raw), self.blocked)
+                got = mcpdoor.without_blocked(self.clean(mcpdoor.parse(raw)), self.blocked)
             except mcpdoor.BadMessage:
                 raise Refused(f"{self.name} sent an answer orch cannot read.") from None
             if call is not None and isinstance(got, dict):
@@ -286,7 +303,8 @@ class Remote(Upstream):
             raise Refused(f"{self.name} sent an answer orch cannot read.")
         if call is not None and r.status >= 400:
             call.end("error")
-        h.plain(r.status, raw[:2000] if r.status >= 400 else b"", extra=extra)
+        said = self.hide(raw.decode("utf-8", "replace"))[:2000].encode() if r.status >= 400 else b""
+        h.plain(r.status, said, extra=extra)
 
     def _relay(self, h, r, extra: dict, msg: dict | None, call) -> None:
         h.stream(extra)
@@ -329,13 +347,13 @@ class Remote(Upstream):
                 out = None if data is None else b""
                 if data is not None and data.strip():
                     try:
-                        got = mcpdoor.without_blocked(mcpdoor.parse(self.hide(data)), self.blocked)
+                        got = mcpdoor.without_blocked(self.clean(mcpdoor.parse(data)), self.blocked)
                         out = mcpdoor.dump(got)
                     except mcpdoor.BadMessage:
                         continue  # not a message: never passed on unread
                     if call is not None and mcpdoor.is_answer(got) and mcpdoor.id_key(got) == want:
                         call.answered(got)
-                h.event(out, fields)
+                h.event(out, [self.hide(f) for f in fields])
         except OSError:  # the helper went away
             h.close_connection = True
         finally:
@@ -384,9 +402,11 @@ class Session:
                 self._drain(q)
         return q
 
-    def forget(self, msg: dict) -> None:
+    def forget(self, msg: dict, q: queue.Queue) -> None:
         with self._lock:
-            self.waiting.pop(mcpdoor.id_key(msg), None)
+            key = mcpdoor.id_key(msg)
+            if key in self.waiting and self.waiting[key][0] is q:  # not a newer request with the same number
+                del self.waiting[key]
             self.used = time.monotonic()
 
     def listen(self) -> queue.Queue:
@@ -412,10 +432,14 @@ class Session:
         for m in msg if isinstance(msg, list) else [msg]:
             if not isinstance(m, dict):
                 continue
-            m = mcpdoor.without_blocked(m, self.up.blocked)
+            try:
+                m = mcpdoor.without_blocked(self.up.clean(m), self.up.blocked)
+            except mcpdoor.BadMessage:
+                continue
             with self._lock:
                 if mcpdoor.is_answer(m):
-                    hit = self.waiting.get(mcpdoor.id_key(m))
+                    # answered: what comes after it is for the open stream, not for a request that is closing
+                    hit = self.waiting.pop(mcpdoor.id_key(m), None)
                     if hit:
                         hit[0].put(m)
                     continue
@@ -531,7 +555,7 @@ class Piped(Upstream):
         except (OSError, mcpdoor.BadMessage):  # the helper hung up; the server works on, as the protocol says
             h.close_connection = True
         finally:
-            s.forget(msg)
+            s.forget(msg, q)
 
     def get(self, h) -> None:
         s = self._session(h)
@@ -707,7 +731,7 @@ class OldSse(Session):
                     self._ready.set()
                 elif data:
                     with contextlib.suppress(mcpdoor.BadMessage):
-                        self.took(mcpdoor.parse(self.up.hide(data)))
+                        self.took(mcpdoor.parse(data))
         self._ready.set()
         self.ended()
 

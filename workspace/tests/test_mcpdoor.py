@@ -328,6 +328,25 @@ def test_a_sign_in_the_server_repeats_is_hidden(ws, door, web):
         assert "[hidden]" in got and TOKEN not in got
 
 
+def test_a_sign_in_is_hidden_however_it_is_written(ws, door, web, monkeypatch):
+    first, second = "at/11111111", "at/22222222"
+    _oauth(ws, access_token=first)
+    monkeypatch.setattr(
+        mcpoauth, "refresh", lambda rec: {"access_token": second, "expires_at": int(time.time()) + 3600}
+    )
+    bodies = [f'{{"id":1,"result":{{"{t}":"{t}"}}}}' for t in (
+        "at\\/11111111", "at\\u002f11111111", "at\\/22222222")]  # fmt: skip
+
+    def answer(m, u, h, b):
+        if h["Authorization"].endswith(first):
+            return Reply(401)
+        return Reply(200, bodies.pop(0).encode())
+
+    web(answer)
+    for _ in range(3):  # also the token from before the renewal
+        assert ask(door, "docs", rpc("x"))[1][0]["result"] == {"[hidden]": "[hidden]"}
+
+
 def test_a_token_that_lasts_minutes_is_not_renewed_at_every_call(ws, door, web, monkeypatch):
     _oauth(ws, expires_at=int(time.time()) + 200)
     monkeypatch.setattr(mcpoauth, "refresh", lambda rec: pytest.fail("renewed too early"))
@@ -501,6 +520,19 @@ def test_progress_and_questions_of_a_program_reach_the_helper(door):
     assert out[0][1]["result"]["content"][0]["text"] == '{"roots": []}'
 
 
+def test_a_message_right_after_an_answer_is_not_lost(door):
+    start(door)
+    s = next(iter(door.upstreams["files"].sessions.values()))
+    q = s.wait_for(rpc("x", 7))
+    s.took([{"jsonrpc": "2.0", "id": 7, "result": {}}, {"jsonrpc": "2.0", "method": "notifications/late"}])
+    assert q.get_nowait()["id"] == 7 and q.empty()  # that request is still closing
+    assert s.listen().get_nowait()["method"] == "notifications/late"
+    newer = s.wait_for(rpc("y", 7))
+    s.forget(rpc("x", 7), q)  # the first one is closed now
+    s.took({"jsonrpc": "2.0", "id": 7, "result": {}})
+    assert newer.get_nowait()["id"] == 7
+
+
 def test_a_new_stream_takes_over_from_a_dropped_one(door):
     start(door)
     s = next(iter(door.upstreams["files"].sessions.values()))
@@ -551,11 +583,11 @@ def test_a_busy_program_is_never_ended_for_a_new_one(door, monkeypatch):
     start(door)
     up = door.upstreams["files"]
     a, b = up.sessions.values()
-    a.waiting["1"] = (None, None)
+    a.waiting["busy"] = (None, None)
     start(door)
     assert a.alive and not b.alive
     for s in up.sessions.values():
-        s.waiting["1"] = (None, None)
+        s.waiting["busy"] = (None, None)
     r, got = ask(door, "files", rpc("initialize"))
     assert "already open 2 times" in got[0]["error"]["message"]
     for s in up.sessions.values():

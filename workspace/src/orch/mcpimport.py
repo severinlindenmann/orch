@@ -131,7 +131,7 @@ def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
         # moved without its limit, helpers could use more of the server than the person allowed
         out["why"] = "it limits which of its tools may be used, and orch cannot keep that limit yet"
         return out
-    # an empty value says nothing (Claude writes "env": {}); a key field of the other kind is an odd entry
+    # an empty value says nothing (one tool writes "env": {}); a key field of the other kind is an odd entry
     entry = {k: v for k, v in raw.items() if k not in skip and v not in (None, {}, [], "")}
     if entry.get("type") in ("streamable-http", "streamable_http"):
         entry["type"] = "http"
@@ -199,7 +199,7 @@ def _env_key(raw: dict, env: dict) -> dict:
     if not all(isinstance(v, str) for v in table.values()):
         return {"why": "its settings are not readable"}
     values = {str(k): _fill(v, env) for k, v in table.items()}
-    for n in names:  # Codex: passed on from the environment, by name
+    for n in names:  # passed on from the environment, by name
         n = n.get("name") if isinstance(n, dict) else n
         if isinstance(n, str):
             values.setdefault(n, env.get(n))

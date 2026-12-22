@@ -1,7 +1,7 @@
-"""`orch mcp list | add | import | remove | ok | signin | signout | log`: the workspace's one MCP server list,
-for every helper tool (mcplist.py, ORCH-4405), servers moved in from a tool (mcpimport.py, ORCH-4622), and one
-sign-in per server kept by orch (mcpsignin.py, mcpoauth.py, ORCH-4406). Servers the relay admin shared are listed
-too; only the admin changes those."""
+"""`orch mcp list | add | import | remove | ok | signin | signout | log`: the workspace's one MCP server
+list, for every helper tool (mcplist.py, ORCH-4405), servers moved in from a tool (mcpimport.py, ORCH-4622),
+and one sign-in per server kept by orch (mcpsignin.py, mcpoauth.py, ORCH-4406). Servers the relay admin shared
+are listed too; only the admin changes those."""
 
 from __future__ import annotations
 
@@ -49,10 +49,10 @@ def add_parsers(sub, common) -> None:
     m = s.add_parser(
         "import",
         parents=[common],
-        help="the servers set up inside Claude, Codex or Copilot; with names: move those into this workspace",
+        help="the servers set up inside a helper tool; with names: move those into this workspace",
     )
     m.add_argument("name", nargs="*", help="the servers to move; none: only list them")
-    m.add_argument("--from", dest="from_tool", metavar="TOOL", help="take it from this tool, such as codex")
+    m.add_argument("--from", dest="from_tool", metavar="TOOL", help="take it from this tool")
     m.add_argument("--as", dest="rename", metavar="NAME", help="another name for it in this workspace")
     m.add_argument(
         "--signs-in-here",
