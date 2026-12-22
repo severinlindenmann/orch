@@ -343,7 +343,9 @@ def test_settings_agents_carry_their_install_page(ws, monkeypatch):
     url = "https://tool.example/install"
     row = {"name": "tool", "label": "Tool", "found": False, "status": "not found", "install_url": url}
     monkeypatch.setattr(data, "run_orch", lambda b, a, r: [row] if a == ["agents", "--json"] else None)
-    assert [(a["name"], a["install_url"]) for a in data.load_settings(ws, "orch")["agents"]] == [("tool", url)]
+    assert [(a["name"], a["install_url"]) for a in data.load_settings(ws, "orch")["agents"]] == [
+        ("tool", url)
+    ]
 
 
 def test_settings_splits_installed_and_available(ws, monkeypatch):
