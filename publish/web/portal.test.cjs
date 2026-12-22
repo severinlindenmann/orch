@@ -37,6 +37,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  // The master date formatter is not yet served by the portal kit (b301 handoff).
  w.eval(read('workspace/src/orch_ui/static/date.js'));await go('files');
  check('P-026 encryption explanation precedes files and master timestamps distinguish them',()=>{assert.match(d.querySelector('.page-heading').textContent,/File names and contents are encrypted/);const times=[...d.querySelectorAll('.item p.meta')].map(p=>p.textContent);assert.equal(new Set(times).size,3);assert.equal(d.querySelectorAll('[data-menu]').length,3)});
+ check('ORCH-4629 only a file with a chat preview offers Remove preview',()=>assert.equal(d.querySelectorAll('[data-unpreview]').length,1));
+ click(d.querySelector('[data-unpreview]'));await tick();check('ORCH-4629 Remove preview takes it away and keeps the file',()=>{assert.equal(d.querySelectorAll('[data-unpreview]').length,0);assert.equal(d.querySelectorAll('.item').length,3)});
  await go('workspaces');check('PFX-02 change card says Confirm and Needs your OK',()=>{assert.match(d.querySelector('#view').textContent,/Needs your OK/);assert.equal(d.querySelector('[data-act=approve]').textContent,'Confirm')});
  click(d.querySelector('[data-act=approve]'));await tick();check('PFX-02 confirmation uses existing endpoint and shows result',()=>{assert.equal(w.portalDemo.workspaces[0].pending,null);assert.match(d.querySelector('#view').textContent,/Confirmed. The new text is now in use/)});
  const demoFetch=w.fetch;let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const pending=w.testPortal.render();click(d.querySelector('#sign-out'));finish();await pending;
