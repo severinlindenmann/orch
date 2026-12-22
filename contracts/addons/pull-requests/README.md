@@ -101,7 +101,8 @@ merges, so sync holds a changed block until a person allows it.
   requests merged in 24 hours into the branch the queue last worked on, open tickets by status, the Health card's words.
   `All fine` is recommended only when all of it is known and nothing is down. A ticket with that title that exists
   already is the day's card. `daily.json` keeps `{"day", "open"}`: the last day with a card and the ticket whose
-  answer is still to be seen. A card nobody answered is replaced by the next one (Superseded). Any other value is off.
+  answer is still to be seen. The ticket has the person as `owner` (nothing starts a helper on it by itself); an answer
+  other than `All fine` takes the owner off. A card nobody answered is replaced by the next one (Superseded). Any other value is off.
 
 ## Queue file `.orch/addons/pull-requests/queue.json`
 `{"entries": [{url, repo, number, ticket, by, added, state, why, base, login, [head, title, closes, group, tries,

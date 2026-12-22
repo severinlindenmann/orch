@@ -8,8 +8,8 @@ is down.
 
 - One card a day: a ticket with the day's title that exists already (made on another computer, or by a script)
   counts as the day's card.
-- "All fine" closes the ticket, so no helper is ever started for it. Any other answer leaves the ticket in To do
-  with the person's words: a helper goes on from there.
+- The ticket has the person as its owner, so no helper starts on it by itself. "All fine" closes it in the next
+  round. Any other answer takes the owner off and leaves it in To do with the person's words, for a helper.
 - A card nobody answered is replaced by the next day's card (its ticket: Won't do, Superseded).
 
 daily.json: {"day": the last day with a card, "open": the ticket whose answer is still to be seen | null}
@@ -28,6 +28,7 @@ from . import health, poll, settings, store
 SETTING = "daily_summary"
 KIND = "pull-requests:daily-summary"  # an add-on's own question: the Reviewer never answers it for the person
 BY = "orch"
+TITLE = "Daily summary "
 FROM_HOUR = 7
 FINE, CHANGE = "All fine", "Something to change"
 SHOWN = ("active", "ready", "waiting", "review", "open")  # the open statuses, in the order of the card
@@ -85,7 +86,7 @@ def _merged(root: Path, github, now: float) -> tuple[str | None, bool]:
     since = datetime.fromtimestamp(now, UTC) - timedelta(days=1)
     try:
         got = github().merged_prs(row["repo"], base, since.strftime("%Y-%m-%dT%H:%M:%SZ"))
-    except store.Refused:  # no gh on this computer
+    except Exception:  # noqa: BLE001 - no gh on this computer, a timeout, a garbled answer: said on the card
         got = None
     if got is None:
         return f"Merged into {base} in the last 24 hours: not known, GitHub did not answer", False
@@ -96,7 +97,7 @@ def _merged(root: Path, github, now: float) -> tuple[str | None, bool]:
 def _open_tickets(all_: list[dict]) -> str:
     from orch import tickets
 
-    n = Counter(t.get("status") for t in all_)
+    n = Counter(t.get("status") for t in all_ if not str(t.get("title")).startswith(TITLE))
     parts = [f"{n[s]} {tickets.STATUS_WORDS[s]}" for s in SHOWN if n[s]]
     return "Open tickets: " + (", ".join(parts) or "none")
 
@@ -104,7 +105,10 @@ def _open_tickets(all_: list[dict]) -> str:
 def summary(root: Path, github, now: float, all_: list[dict]) -> tuple[list[str], bool]:
     """(the lines of the card, whether everything is known and nothing is down)."""
     merged, known = _merged(root, github, now)
-    view = health.view(root, now)
+    try:
+        view = health.view(root, now)
+    except Exception:  # noqa: BLE001 - said on the card, as GitHub above
+        view = {"blocks": [{"items": []}], "notice": "Health: not known."}
     chips = view["blocks"][0]["items"]
     lines = [merged, _open_tickets(all_), " · ".join(c["label"] for c in chips), view.get("notice")]
     fine = known and not view.get("notice") and all(c["tone"] == "good" for c in chips)
@@ -112,48 +116,56 @@ def summary(root: Path, github, now: float, all_: list[dict]) -> tuple[list[str]
 
 
 # -- once a day -----------------------------------------------------------------------------------------------
-def _settle(root: Path, data: dict) -> None:
-    """The last card was answered: All fine closes its ticket, any other answer leaves it to a helper."""
+def _own(ticket: dict) -> dict | None:
+    """The daily question of a card orch made, None on any other ticket."""
+    return next((q for q in ticket.get("questions") or [] if q.get("kind") == KIND), None)
+
+
+def _settle(root: Path, data: dict) -> dict:
+    """The last card was answered: All fine closes its ticket, any other answer hands it to a helper."""
     from orch import tickets
     from orch.errors import Refused
 
     tid = data.get("open")
     if not tid:
-        return
+        return data
     try:
         t = tickets.load(root, tid)
     except Refused:  # the ticket is gone
         t = {"status": "dropped"}
-    q = next((q for q in t.get("questions") or [] if q.get("kind") == KIND), None)
     if t["status"] not in tickets.CLOSED:
+        q = _own(t)
         if q is None or q.get("answer") is None:
-            return
+            return data
         if q["answer"] == FINE:
             tickets.set_status(root, tid, "done", BY)
         else:
-            tickets.set_priority(root, tid, "normal", BY)  # now it is the person's own work
-    _write(root, {**data, "open": None})
+            tickets.edit(root, tid, None, BY, {"owner": None})
+    data = {**data, "open": None}
+    _write(root, data)
+    return data
 
 
-def _post(root: Path, github, now: float, day: str) -> str | None:
-    """Make the day's card. Returns its ticket, None when the day has one already."""
+def _card(root: Path, github, now: float, day: str) -> tuple[dict, bool]:
+    """(the day's ticket, made now): made here unless the day has one already."""
     from orch import tickets
 
-    title = f"Daily summary {day}"
+    title = f"{TITLE}{day}"
     all_ = tickets.list_all(root)
     mine = next((t for t in all_ if t.get("title") == title), None)
     if mine and (mine.get("questions") or mine["status"] in tickets.CLOSED):
-        return None
-    lines, fine = summary(root, github, now, [t for t in all_ if t is not mine])
+        return mine, False
+    lines, fine = summary(root, github, now, all_)
     if mine is None:  # else: the last round made the ticket and could not ask
         mine = tickets.create(
             root,
             title,
             BY,
-            fields={"note": NOTE, "summary": lines[0], "priority": "low"},
+            # a person holds it: nothing starts a helper on it between the answer and the next round
+            fields={"note": NOTE, "summary": lines[0], "owner": tickets.current_actor_login()},
             human_review=False,
         )
-    tickets.ask(
+    mine, _ = tickets.ask(
         root,
         mine["id"],
         f"{title}: anything to change?",
@@ -164,7 +176,7 @@ def _post(root: Path, github, now: float, day: str) -> str | None:
         because="Nothing above needs you" if fine else None,
         facts=lines,
     )
-    return mine["id"]
+    return mine, True
 
 
 def tend(root: Path, github, now: float | None = None) -> str | None:
@@ -172,18 +184,20 @@ def tend(root: Path, github, now: float | None = None) -> str | None:
     from orch import chat, tickets
 
     data = _read(root)
-    _settle(root, data)  # also when turned off: a card that is still open is closed by its answer
+    try:
+        data = _settle(root, data)  # also when turned off: a card that is still open is closed by its answer
+    except Exception as e:  # noqa: BLE001 - one broken ticket never holds up the next day's card
+        print(f"Daily summary: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
     if not is_on(root):
         return None
     now = time.time() if now is None else now
     local = datetime.fromtimestamp(now, UTC).astimezone(chat.tz_of(root))
     day = local.date().isoformat()
-    data = _read(root)
     if local.hour < FROM_HOUR or data.get("day") == day:
         return None
-    tid = _post(root, github, now, day)
+    card, made = _card(root, github, now, day)
     old = data.get("open")
-    _write(root, {"day": day, "open": tid})
-    if tid and old and old != tid:
-        tickets.set_status(root, old, "dropped", BY, superseded_by=tid)
-    return tid
+    _write(root, {"day": day, "open": card["id"] if _own(card) else None})
+    if old and old != card["id"]:
+        tickets.set_status(root, old, "dropped", BY, superseded_by=card["id"])
+    return card["id"] if made else None

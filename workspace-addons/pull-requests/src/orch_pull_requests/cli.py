@@ -285,7 +285,8 @@ def _round(root: Path) -> None:
     try:
         _watch_round(root)
     finally:  # last: a slow server never holds up a merge
-        for name, part in (("Health", health.tend), ("Daily summary", daily.tend)):  # the card reads the health
+        # health first: the daily card says its answers
+        for name, part in (("Health", health.tend), ("Daily summary", daily.tend)):
             try:
                 part(root, _github)
             except Exception as e:  # noqa: BLE001 - neither ends the round

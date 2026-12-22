@@ -4,8 +4,8 @@ import json
 from datetime import UTC, datetime
 
 import pytest
-
 from orch import tickets
+
 from orch_pull_requests import cli, daily, health, store
 
 PR = "https://github.com/acme/app/pull/7"
@@ -125,6 +125,7 @@ def test_all_fine_closes_the_ticket(ws, on):
 def test_a_watcher_a_helper_started_is_not_that_helper(ws, monkeypatch):
     """As the helper it would send the answered card to Review instead of closing it."""
     from orch import procs
+
     from orch_pull_requests import service
 
     got = {}
@@ -143,12 +144,15 @@ def test_a_watcher_a_helper_started_is_not_that_helper(ws, monkeypatch):
 
 
 def test_something_to_change_is_left_for_a_helper(ws, on):
+    from orch import dispatcher
+
     tid = daily.tend(ws, Hub(), at(22, 7))
-    assert tickets.priority(tickets.load(ws, tid)) == "low"
     answer(ws, tid, "Something to change")
+    # answered, not seen yet by the watcher (the same minute after All fine): nothing starts a helper
+    assert dispatcher.why_not(ws, tickets.load(ws, tid)) == "a person holds it"
     daily.tend(ws, Hub(), at(22, 8))
     t = tickets.load(ws, tid)
-    assert (t["status"], tickets.priority(t)) == ("ready", "normal")
+    assert t["status"] == "ready" and dispatcher.why_not(ws, t) is None
     daily.tend(ws, Hub(), at(23, 7))  # the next card does not take it away
     assert tickets.load(ws, tid)["status"] == "ready"
 
@@ -156,6 +160,9 @@ def test_something_to_change_is_left_for_a_helper(ws, on):
 def test_a_card_nobody_answered_is_replaced_by_the_next(ws, on):
     first = daily.tend(ws, Hub(), at(22, 7))
     second = daily.tend(ws, Hub(), at(23, 7))
+    assert (
+        "Open tickets: none" in tickets.load(ws, second)["questions"][0]["facts"]
+    )  # not the old card itself
     old = tickets.load(ws, first)
     assert old["status"] == "dropped" and old["superseded_by"]
     assert [t["id"] for t in cards(ws) if t["status"] == "waiting"] == [second]
@@ -179,6 +186,40 @@ def test_a_round_that_broke_off_goes_on_with_the_same_ticket(ws, on, monkeypatch
     monkeypatch.setattr(tickets, "ask", real)
     assert daily.tend(ws, Hub(), at(22, 7, 1)) == cards(ws)[0]["id"]
     assert len(cards(ws)) == 1
+
+
+def test_a_card_orch_made_and_did_not_note_is_still_closed(ws, on, monkeypatch):
+    """Stopped between the question and its own file, or made by orch on another computer."""
+    old = daily.tend(ws, Hub(), at(21, 7))
+    real = daily._write
+    monkeypatch.setattr(daily, "_write", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        daily.tend(ws, Hub(), at(22, 7))
+    monkeypatch.setattr(daily, "_write", real)
+    assert daily.tend(ws, Hub(), at(22, 7, 1)) is None  # nothing new
+    tid = next(t["id"] for t in cards(ws) if t["title"].endswith("-22"))
+    assert tickets.load(ws, old)["status"] == "dropped"
+    answer(ws, tid, "All fine")
+    daily.tend(ws, Hub(), at(22, 8))
+    assert tickets.load(ws, tid)["status"] == "done"
+
+
+def test_a_failing_part_never_holds_up_the_card(ws, on, monkeypatch, capsys):
+    first = daily.tend(ws, Hub(), at(21, 7))
+    answer(ws, first, "All fine")
+    real = tickets.set_status
+    monkeypatch.setattr(tickets, "set_status", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(health, "view", lambda *a: 1 / 0)
+    hub = Hub()
+    monkeypatch.setattr(hub, "merged_prs", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):  # closing the old one fails too, after the new card is there
+        daily.tend(ws, hub, at(22, 7))
+    monkeypatch.setattr(tickets, "set_status", real)
+    assert "ZeroDivisionError" in capsys.readouterr().out
+    assert daily.tend(ws, hub, at(22, 7, 1)) is None
+    q = next(t for t in cards(ws) if t["title"].endswith("-22"))["questions"][0]
+    assert "not known" in q["facts"][0] and q["facts"][-1] == "Health: not known."
+    assert q["recommended"] is None
 
 
 def test_the_reviewer_never_answers_it(ws, on):
