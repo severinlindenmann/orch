@@ -26,7 +26,7 @@ use tokio::sync::Notify;
 pub const WAIT: Duration = Duration::from_secs(600);
 /// After the workspace fetched the answer, it can fetch it again this long (a lost reply).
 pub const AGAIN: Duration = Duration::from_secs(60);
-/// Sign-ins one workspace may wait for at once.
+/// How many answers one workspace may wait for at once.
 pub const OPEN_MAX: usize = 20;
 /// The longest answer taken.
 pub const QUERY_MAX: usize = 8 * 1024;
@@ -103,7 +103,7 @@ fn limited_now() -> ApiError {
     ApiError {
         status: StatusCode::TOO_MANY_REQUESTS,
         code: "rate_limited",
-        message: "Too many sign-ins are waiting. Try again in ten minutes.".into(),
+        message: "This workspace waits for too many answers. Try again in ten minutes.".into(),
     }
 }
 
