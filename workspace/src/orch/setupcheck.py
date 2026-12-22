@@ -72,7 +72,7 @@ def _helper(root: Path) -> dict | None:
     except Exception:  # noqa: BLE001
         return _row(
             "helper", "Helper tool", False, "No helper tool is found on this computer.",
-            "Install one (orch agents lists them), then run orch init again.",
+            "Install one, then pick it in Settings > Your helper.",
         )  # fmt: skip
     return _row("helper", "Helper tool", None, f"{label} is chosen. orch cannot check its sign-in.")
 
