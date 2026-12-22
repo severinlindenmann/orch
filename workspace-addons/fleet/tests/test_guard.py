@@ -91,9 +91,12 @@ def test_loaded_once_and_put_back_when_someone_changes_it(srv):
     assert guard.ensure(_ff(), srv, paths) == "changed" and guard.standing(srv, paths)
     unit = srv.p(f"/etc/systemd/system/{guard.UNIT}").read_text()
     assert f"nft -f {guard.RULES}" in unit and "Before=sysinit.target" in unit and "ExecStop" not in unit
-    assert (
-        "ReloadPropagatedFrom=nftables.service" in unit
-        and f"ExecReload=/usr/sbin/nft -f {guard.RULES}" in unit
+    flush = srv.p(
+        guard.FLUSH_DROPIN
+    ).read_text()  # nftables.service empties every table: ours comes right back
+    assert all(
+        f"{x}=-/usr/sbin/nft -f {guard.RULES}" in flush
+        for x in ("ExecStartPost", "ExecReload", "ExecStopPost")
     )
     assert ["systemctl", "enable", guard.UNIT] in srv.ran
     srv.ran.clear()

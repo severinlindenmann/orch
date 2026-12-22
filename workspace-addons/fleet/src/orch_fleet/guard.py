@@ -34,8 +34,6 @@ UNIT_TEXT = f"""# orch fleet: port and sign-in protection, before the network an
 Description=orch fleet: protect the service ports and the metadata address
 DefaultDependencies=no
 After=local-fs.target systemd-modules-load.service nftables.service
-PartOf=nftables.service
-ReloadPropagatedFrom=nftables.service
 Before=sysinit.target network-pre.target
 Wants=network-pre.target
 
@@ -43,10 +41,17 @@ Wants=network-pre.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f {RULES}
-ExecReload=/usr/sbin/nft -f {RULES}
 
 [Install]
 WantedBy=sysinit.target
+"""
+# the system's own nftables service empties every table when it starts, reloads or stops: ours comes back right after
+FLUSH_DROPIN = "/etc/systemd/system/nftables.service.d/orch-fleet.conf"
+FLUSH_DROPIN_TEXT = f"""# orch fleet: this service empties all tables; the port protection comes back right after
+[Service]
+ExecStartPost=-/usr/sbin/nft -f {RULES}
+ExecReload=-/usr/sbin/nft -f {RULES}
+ExecStopPost=-/usr/sbin/nft -f {RULES}
 """
 CADDY_ADMIN = (
     2019  # Caddy's admin address on 127.0.0.1 has no sign-in: whoever reaches it owns the web server
@@ -162,7 +167,7 @@ def ensure(ff: FleetFile, sysm, paths) -> str:
     dashboards = {w["dashboard"]["port"]: _uid(sysm, w["user"]) for w in ff.data.get("workspaces", [])
                   if (w.get("dashboard") or {}).get("port")}  # fmt: skip
     text = table(ff.server["private_if"], public_if(sysm), uids, dashboards)
-    rules, unit = paths(RULES), paths(f"/etc/systemd/system/{UNIT}")
+    rules = paths(RULES)
     if sysm.read(rules) != text or not standing(sysm, paths):
         rules.parent.mkdir(parents=True, exist_ok=True)
         new = rules.with_name(rules.name + ".new")
@@ -176,9 +181,11 @@ def ensure(ff: FleetFile, sysm, paths) -> str:
             )
         paths(LISTING).write_text(now, encoding="utf-8")
         did = "changed"
-    if sysm.read(unit) != UNIT_TEXT:
-        unit.parent.mkdir(parents=True, exist_ok=True)
-        unit.write_text(UNIT_TEXT, encoding="utf-8")
+    units = {paths(f"/etc/systemd/system/{UNIT}"): UNIT_TEXT, paths(FLUSH_DROPIN): FLUSH_DROPIN_TEXT}
+    if any(sysm.read(p) != text for p, text in units.items()):
+        for p, text in units.items():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
         sysm.run(["systemctl", "daemon-reload"])
         sysm.run(["systemctl", "enable", UNIT])
         did = "changed"
