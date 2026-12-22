@@ -94,7 +94,7 @@ module.exports = {
       if (was !== 'true') await shot('auto-review-390');
       await act('away.set', () => away.click());
       await page.waitForFunction(w => document.querySelector('dialog[data-review-sheet] [data-key="review-switch-away"]')?.getAttribute('aria-checked') !== w, was);
-      // the switch menu stays open and in place through the page's own refreshes
+      // the switches stay open and in place: through a refresh of the page, and under a tap on Close (one tap closes)
       must(await sheet.locator('[data-key="review-auto"]').evaluate(d => d.open), 'the switches closed by themselves');
       await sheet.getByRole('button', { name: 'Close', exact: true }).click();
       await sheet.waitFor({ state: 'detached' });

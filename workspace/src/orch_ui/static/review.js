@@ -278,15 +278,15 @@ UI.reviewBar=(slot,o)=>{
  const ic=n=>{const t=document.createElement('template');t.innerHTML=window.icon?window.icon(n,16):'';return t.content};
  list.append(ic('cards'),el('span','','Review'),pos);list.setAttribute('aria-haspopup','dialog');undo.append('Undo');prev.append('←');next.append('→');
  wide.append(o.nav);row.append(list,undo,prev,next);slot.append(wide,row);
- let sheet=null,box=null,menu=null,line=null,menuSig='';
+ let sheet=null,box=null,menu=null,line=null,menuWas='';
  const words=()=>{const d=o.deck(),p=d?d.place:{at:-1,n:0},g=o.group?o.group():'',x=o.extra?o.extra():0;
   if(o.view()==='answered')return 'Answered';
   if(g)return p.n?(Math.max(p.at,0)+1)+' of '+p.n+' in '+g:g;
   const n=p.n+x;return !n?(o.loading&&o.loading()?'':'Nothing waits'):n===1?'1 needs you':p.n?(Math.max(p.at,0)+1)+' of '+n+' need you':n+' need you'};
  const drawSheet=()=>{if(!sheet)return;const d=o.deck(),m=o.menu?o.menu():null,t=o.text?o.text():'';
   if(line.textContent!==t)line.textContent=t;line.hidden=!t;
-  const sig=m?String(m.outerHTML).replace(/ open(="")?/,''):'';/* drawn again only when it says something else, so an open menu and the keyboard's place stay */
-  if(sig!==menuSig){menuSig=sig;menu.replaceChildren(...(m?[m]:[]))}
+  const now=m?String(m.outerHTML).replace(/^(<[^>]*?) open(="")?/,'$1'):'';/* drawn again only when it says something else, so an open menu and the keyboard's place stay */
+  if(now!==menuWas){menuWas=now;/* part of the sheet, not a floating menu: a press beside it must not fold it, or Close and the rows jump away under the finger (components.js menus()) */if(m)m.dataset.menuReady='true';menu.replaceChildren(...(m?[m]:[]))}
   if(d&&d.place.n)d.drawList(box);else box.replaceChildren()};
  const sync=()=>{const d=o.view()==='deck'?o.deck():null,p=d?d.place:{at:-1,n:0};undo.hidden=!(d&&d.undoable);
   const w=undo.hidden||p.n<2?words():words().replace(/ (need you|in .+)$/,'');/* beside Undo and the arrows there is room for the number alone */if(pos.textContent!==w)pos.textContent=w;
@@ -295,7 +295,7 @@ UI.reviewBar=(slot,o)=>{
  const open=()=>{if(sheet)return;const body=el('div','stack review-bar-sheet');line=el('p','meta');menu=el('div');box=el('div','review-list');
   body.append(line,o.nav,menu,box);sheet=el('dialog','dialog sheet-phone');sheet.setAttribute('aria-label','Review');sheet.dataset.reviewSheet='';
   sheet.append(el('h2','','Review'),body);document.body.append(sheet);sheet.showModal();/* the kit's sheet from below; overlay.js gives it its one Close */
-  sheet.addEventListener('close',()=>{sheet.remove();wide.append(o.nav);sheet=box=menu=line=null;menuSig='';sync()},{once:true});
+  sheet.addEventListener('close',()=>{sheet.remove();wide.append(o.nav);sheet=box=menu=line=null;menuWas='';sync()},{once:true});
   body.addEventListener('click',e=>{const t=e.target;if(!t.closest)return;
    if(t.closest('.review-row')){if(o.view()!=='deck'&&o.toDeck)o.toDeck();close()}else if(o.nav.contains(t)&&t.closest('button'))close()});
   drawSheet();const now=box.querySelector('[aria-current]');if(now&&now.scrollIntoView)now.scrollIntoView({block:'nearest'})};
