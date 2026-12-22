@@ -796,13 +796,13 @@ def workflow_check(url: str, head: str, own: bool = False, must_read: bool = Fal
             return unread()
         c = read(gh, ["api", f"repos/{repo}/compare/{base}...{head}", "--jq", ".files"], 30)
         files = json.loads(c.stdout) if c.returncode == 0 else None
-        if not isinstance(files, list):
+        if not isinstance(files, list) or (must_read and len(files) >= COMPARE_MAX):
             return unread()
         if not any(
             isinstance(f, dict) and (_is_ci(f.get("filename")) or _is_ci(f.get("previous_filename")))
             for f in files
         ):
-            return unread() if len(files) >= COMPARE_MAX else None
+            return None
         whole = _whole_texts(read, gh, repo, head, files)
     except GitHubUnreachable:
         if own or must_read:  # ORCH-1415: a blip here would skip the review and make the merge look refused

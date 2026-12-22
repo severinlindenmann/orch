@@ -1107,7 +1107,10 @@ def test_a_merge_card_that_must_stay_is_left_alone(tk, run, gh, how):
     if how == "files unread":  # else the new card would lack the warning about a CI workflow
         gh.files = None
     if how == "too many files":  # GitHub cuts the list at 300: a workflow may be behind it
-        gh.files = [{"filename": f"docs/{n}.md"} for n in range(300)]
+        gh.files = [
+            {"filename": ".github/workflows/ci.yml"},
+            *({"filename": f"docs/{n}.md"} for n in range(299)),
+        ]
     assert [q["id"] for q in _open(_look(root))] == ["q1"]
 
 
