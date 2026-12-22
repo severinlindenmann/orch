@@ -297,6 +297,16 @@ async fn a_partner_relay_cannot_forge_replay_or_misaddress() {
         &sg(7, &|m| m["body"]["update"] = json!({"kind": "result"})),
     );
     assert_eq!(push_raw(&a, &b, 7, WS_B, upd).await, refused("not_allowed"));
+    let line = seal_msg(
+        &k,
+        &sg(11, &|m| {
+            m["body"]["ticket_line"] = json!({"id": "t_7k3f9q", "title": "x"})
+        }),
+    );
+    assert_eq!(
+        push_raw(&a, &b, 11, WS_B, line).await,
+        refused("not_allowed")
+    );
     assert!(b.inbox(WS_B).await.is_empty());
     // the same message in a new item is stored once; other bytes under its id are refused
     let m = sg(8, &|_| {});

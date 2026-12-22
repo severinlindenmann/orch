@@ -434,7 +434,8 @@ does not know yet. A call that was already sent may still arrive.
 ### 10.3 Sending
 
 `POST /v1/messages` with `to` = the partner workspace's id. The relay takes a signed `text` without files whose body
-has only `text`, `via`, `ticket_line`, `update`, `general`, `day`, `by`; everything else is `403 not_allowed`, also a
+has only `text`, `via`, `update` (without `title`), `general`, `day`, `by`: what the sender's ticket is about never
+goes to a partner. Everything else is `403 not_allowed`, also a
 link that is not live (with why, in plain words). A workspace without a link gets the same `404` as for any id it
 cannot reach. The message row and the outbox row are one database step.
 

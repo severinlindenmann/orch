@@ -50,16 +50,8 @@ pub const OFFER_KEEP_S: i64 = 14 * 86400;
 pub const TEXTS_PER_LINK_DAY: i64 = 500;
 pub const TEXTS_PER_PARTNER_DAY: i64 = 2000;
 /// The only body fields a text may carry to a partner (everything else belongs to one relay: tickets on phones,
-/// files, groups, answers).
-pub const BODY_FIELDS: [&str; 7] = [
-    "text",
-    "via",
-    "ticket_line",
-    "update",
-    "general",
-    "day",
-    "by",
-];
+/// files, groups, answers). What the sender's ticket is about never goes along: no `ticket_line`, no `update.title`.
+pub const BODY_FIELDS: [&str; 6] = ["text", "via", "update", "general", "day", "by"];
 /// Refusals of a statement that sending it again cannot change.
 const FINAL: [&str; 7] = [
     "too_many",
@@ -323,7 +315,10 @@ fn not_plain(m: &Map<String, Value>) -> Option<&'static str> {
     }
     let body = m.get("body").and_then(Value::as_object)?;
     if body.keys().any(|k| !BODY_FIELDS.contains(&k.as_str())) {
-        return Some("Only plain texts can go to a partner's workspace.");
+        return Some("Only plain texts can go to a partner's workspace, without what your ticket is about. Update orch and send it again.");
+    }
+    if body.get("update").is_some_and(|u| u.get("title").is_some()) {
+        return Some("The title of your ticket does not go to a partner's workspace. Update orch and send it again.");
     }
     None
 }
@@ -772,6 +767,10 @@ async fn tell(app: &AppState, partner_id: &str, id: &str) -> bool {
         &why,
     );
     if ok {
+        let _ = c.execute(
+            "UPDATE partners SET last_ok_at=?2, last_fail=NULL WHERE id=?1 AND state='active'",
+            params![partner_id, now()],
+        );
         if let Err(e) = hint(app, &c, partner_id) {
             tracing::warn!("partner link hint: {e}");
         }

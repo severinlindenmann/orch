@@ -229,16 +229,13 @@ def walk(tmp: Path, a: Relay, b: Relay) -> None:
     until("switched off while it waited: its ticket says Not delivered", told)
     b.start()
     code, out = buying.run("relay", "send", sales.id, "Hello?", "--ticket", req["id"])
-    # B does not know yet: it takes the text, A's relay refuses it, and B's ticket hears it
-    if code == 0:
+    check("A is off and B does not know yet: B's relay takes the text", code == 0, out)
 
-        def refused():
-            buying.orch("relay", "inbox")
-            return "Not delivered" in buying.history(req["id"])
+    def refused():
+        buying.orch("relay", "inbox")
+        return "Not delivered (their admin does not let texts in" in buying.history(req["id"])
 
-        until("A is off, B does not know yet: refused by A's relay, B's ticket says so", refused)
-    else:
-        check("A is off: B's relay refuses the text", "off" in out or "let" in out, out)
+    until("A's relay refuses it, and B's ticket says so", refused)
     if os.environ.get("HOLD"):  # something to look at on the pages
         a.api(f"/partners/{ia}/links/{link['id']}", {"send": True, "receive": True})
         for n in ("Support", "Engineering"):

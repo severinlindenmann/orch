@@ -927,6 +927,14 @@ mod tests {
             a(&["admin", "partners", "unlink", "pt_1", "fl_1"]).what,
             link(Some("fl_1"), "", false, false)
         );
+        for bad in [
+            &["admin", "partners", "links"][..],
+            &["admin", "partners", "link", "pt_1", "ws_1"],
+            &["admin", "partners", "link", "pt_1", "both"],
+            &["admin", "partners", "unlink", "pt_1"],
+        ] {
+            assert!(p(bad).is_err(), "{bad:?}");
+        }
         let c = a(&["admin", "--env-file", "/x/env", "cleanup", "--dry-run"]);
         assert_eq!(
             (c.what, c.dry_run, c.env_file),
