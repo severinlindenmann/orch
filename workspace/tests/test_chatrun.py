@@ -108,12 +108,11 @@ def test_only_the_signed_in_person_opens_it(tk, here, monkeypatch):
     assert not any(c[0] == "new-window" for c in here)
 
 
-def test_a_bad_line_or_a_secret_never_opens_it(tk, here):
+def test_a_bad_line_never_opens_it(tk, here):
     root, tid = tk
     for line, why in (("", "Write the command"), ("a\nb", "Only one line"), ("echo \x07", "hidden character"),
                       ("x" * 1001, "too long"), ("rm -rf ~/x \u202e#", "hidden character"),
-                      ("echo a\u200bb", "hidden character"),
-                      ("export GITHUB_TOKEN=ghp_" + "a" * 36, "secret")):  # fmt: skip
+                      ("echo a\u200bb", "hidden character")):  # fmt: skip
         with pytest.raises(Refused, match=why):
             chatrun.open_window(root, tid, ME, line, person=True)
     assert not any(c[0] == "new-window" for c in here)

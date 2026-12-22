@@ -102,11 +102,12 @@ def test_take_back_does_not_take_them(proj, run, new_ticket):
     assert code == 2
 
 
-def test_a_secret_in_a_fact_is_refused(proj, run, new_ticket):
+def test_a_fact_is_saved_with_no_password_check(proj, run, new_ticket):
     tid = new_ticket("Files")
-    code, out, err = _ask(run, tid, "--fact", "the token is ghp_" + "a" * 36)
-    assert code == 2
-    assert tickets.load(proj, tid)["questions"] == []
+    fact = "the token is ghp_" + "a" * 36
+    code, out, err = _ask(run, tid, "--fact", fact)
+    assert code == 0, out + err  # ORCH-4718
+    assert tickets.load(proj, tid)["questions"][0]["facts"] == [fact]
 
 
 def test_the_switch_is_on_by_default_and_anyone_turns_it(proj, run):

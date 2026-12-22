@@ -129,6 +129,23 @@ def value_hider(root: Path):
         return None
 
 
+def cut_hidden(root: Path, text: str, n: int) -> str:
+    """`text` with at most n characters. A text that has to be cut first gets each password and saved key as
+    [hidden]: half a key is one that no later check knows (sync, a send; ORCH-4804). A text that fits stays as
+    written."""
+    text = str(text)
+    if len(text) <= n:
+        return text
+    from orch.phone_view import redact
+
+    h = value_hider(root)
+    if h is None:
+        return CUT  # not compared with the saved keys: no part of it
+    own = h.hide_text(text)
+    shown = h.hide_text(redact(own))
+    return (shown if own != text or CUT in shown else text)[:n]
+
+
 # Known gaps of the value hider and the pattern scrub: the one list is ACCEPTED GAPS in orch/phone_view.py.
 CUT = "[hidden]"
 
