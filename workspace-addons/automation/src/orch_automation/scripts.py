@@ -184,8 +184,17 @@ def showable(argv: list[str]) -> bool:
     )
 
 
-def allow(root: Path, name: str, given_key: str, by: str | None = None) -> None:
-    """A person's yes for exactly ONE entry, and only if it is still what was shown (the key matches now)."""
+def allow_line(root: Path, name: str, argv: list[str]) -> str:
+    """The line a person runs, also from a run card (ORCH-4459): the command is part of it, so the card shows it."""
+    import shlex
+
+    line = ["orch", "automation", "script", "allow", name, "--expect", key(root, name, argv)]
+    return shlex.join([*line, "--runs", shown(argv)] if showable(argv) else line)
+
+
+def allow(root: Path, name: str, given_key: str, by: str | None = None, runs: str | None = None) -> None:
+    """A person's yes for exactly ONE entry, and only if it is still what was shown (the key matches now).
+    `runs`: the command the person read on a run card; another one is refused."""
     if an_agent(by):
         raise ScriptError("Only a person can allow a script, not an agent.")
     argv = load(root).get(name) if isinstance(name, str) else None
@@ -193,6 +202,8 @@ def allow(root: Path, name: str, given_key: str, by: str | None = None) -> None:
         raise ScriptError(f"There is no script named {name} on this computer.")
     if not isinstance(given_key, str) or key(root, name, argv) != given_key:
         raise ScriptError("That script changed since you looked. Look again: orch automation script list")
+    if runs is not None and runs != shown(argv):
+        raise ScriptError(f"That script runs something else: {shown(argv)[:200]}. Nothing was allowed.")
     if not showable(argv):
         raise ScriptError(
             "That command cannot be shown safely (too long or odd characters), so it cannot be allowed."
@@ -360,7 +371,7 @@ def missing(root: Path, name: str) -> str:
     if defined(root, name):
         return (
             f"the script {name} is not allowed on this computer yet. "
-            f"A person allows it once: orch automation script list, then orch automation script allow {name} --expect <hash>"
+            f"A person allows it once: orch automation script list (it prints the line to run: orch automation script allow {name} --expect <hash> ...)"
         )
     return (
         f"there is no script named {name} on this computer. "

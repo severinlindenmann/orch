@@ -4049,6 +4049,28 @@ def test_two_refreshes_at_once_never_take_each_others_files(proj, run, rel, monk
     assert not (proj / ".orch/tmp-refresh").exists() and not (proj / ".orch/refresh.lock").exists()
 
 
+def test_an_older_answer_never_replaces_a_newer_refresh(proj, run, rel, monkeypatch):
+    """ORCH-4459: a refresh whose answer came before another refresh went in asks the relay again."""
+    from orch import relay
+
+    connect(run, rel)
+    rel.snapshot.update(version=5)
+    real, asked = relay._api, []
+
+    def slow(root, method, path, *a, **kw):
+        out = real(root, method, path, *a, **kw)
+        if path == "/v1/refresh":
+            asked.append(1)
+            if len(asked) == 1:  # while this answer (5) is on its way, another refresh brings 6 in
+                rel.snapshot.update(version=6)
+                relay.refresh(proj)
+        return out
+
+    monkeypatch.setattr(relay, "_api", slow)
+    relay.refresh(proj)
+    assert json.loads((proj / ".orch/secrets/shared.json").read_text())["version"] == 6 and len(asked) == 3
+
+
 def _locked_replace(monkeypatch, match):
     """procs.replace (every state write of net.write_atomic) raises a Windows lock for targets whose name
     matches, until undone."""

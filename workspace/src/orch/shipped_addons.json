@@ -118,9 +118,11 @@
      "allow",
      "{name}",
      "--expect",
-     "{hash}"
+     "{hash}",
+     "--runs",
+     "{command}"
     ],
-    "changes": "Lets the script {name} run by itself here (orch automation script list shows what it runs)",
+    "changes": "Lets the script {name} run by itself on this computer. It runs: {command}",
     "undo": [
      "script",
      "remove",

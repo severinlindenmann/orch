@@ -349,22 +349,26 @@ def test_the_allow_line_goes_on_a_run_card_and_a_person_runs_it(ws, agent, monke
     monkeypatch.setattr(secretscan, "find", lambda text, root: find(text, None, strict=False))
     with pytest.raises(Exception, match="password or key"):  # the old line, still refused
         runcard.parse(ws, "orch automation script allow watch --key " + "9c1185a5" * 8)
-    assert cli.main(["--dir", str(ws), "script", "add", "watch", "--", "true"]) == 0
+    assert cli.main(["--dir", str(ws), "script", "add", "watch", "--", "echo", "two words"]) == 0
     added = capsys.readouterr().out
     cli.main(["--dir", str(ws), "script", "list"])
     for text in (added, capsys.readouterr().out):
-        (line,) = re.findall(r"orch automation script allow watch --\S+ [0-9a-f]{64}", text)
+        (line,) = re.findall(r"orch automation script allow watch --\S+ [0-9a-f]{64}.*", text)
         spec = runcard.parse(ws, line)
         assert spec["class"] == "orch" and spec["undo"] == "orch automation script remove watch"
-        assert "script watch run by itself" in spec["changes"] and "script list" in spec["changes"]
+        assert spec["changes"].endswith("It runs: echo 'two words'")  # the person reads what they allow
+    with pytest.raises(Exception, match="cannot run from a card"):  # never a card that hides the command
+        runcard.parse(ws, line.split(" --runs")[0])
     # what the card runs: the same words plus the person, outside any helper
     argv = ["--dir", str(ws), *shlex.split(line)[2:]]
     monkeypatch.setattr(scripts, "an_agent", REAL_AN_AGENT)
     monkeypatch.setattr(tickets, "_helper_tool", lambda: "claude")
     assert cli.main([*argv, "--by", "human:Pat"]) == 2 and scripts.command(ws, "watch") is None
     monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    lie = [*argv[:-1], "echo hello", "--by", "human:Pat"]  # the card said another command than the script's
+    assert cli.main(lie) == 2 and scripts.command(ws, "watch") is None
     assert cli.main([*argv, "--by", "human:Pat"]) == 0
-    assert scripts.command(ws, "watch") == ["true"]
+    assert scripts.command(ws, "watch") == ["echo", "two words"]
 
 
 def test_cli_script_run_waits_and_reports(ws, person, capsys):

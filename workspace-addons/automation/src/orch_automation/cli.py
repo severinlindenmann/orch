@@ -345,6 +345,9 @@ def main(argv: list[str] | None = None) -> int:
     sw.add_argument(
         "--expect", "--key", dest="key", metavar="HASH", required=True, help="the hash script list shows"
     )
+    sw.add_argument(
+        "--runs", metavar="COMMAND", help="what it runs, as shown: refused when it is something else"
+    )
     sw.add_argument("--by", help="who allows it (a run card passes the person)")
     sr = scs.add_parser("remove", parents=[common], help="remove a script")
     sr.add_argument("name")
@@ -628,10 +631,7 @@ def _script(args, root: Path, out) -> int:
             f'"every 15 minutes" --script {args.name}'
         )
         if not ok:
-            text += (
-                f"\nIt runs only after a person allows it: orch automation script allow {args.name} "
-                f"--expect {scripts.key(root, args.name, cmd)}"
-            )
+            text += f"\nIt runs only after a person allows it: {scripts.allow_line(root, args.name, cmd)}"
         out({"script": args.name, "command": cmd, "allowed": ok}, text)
     elif args.script_cmd == "list":
         rows = []
@@ -647,7 +647,7 @@ def _script(args, root: Path, out) -> int:
                 + (
                     ""
                     if r["allowed"]
-                    else f"\n  not allowed yet: orch automation script allow {r['script']} --expect {r['key']}"
+                    else f"\n  not allowed yet: {scripts.allow_line(root, r['script'], r['command'])}"
                 )
                 for r in rows
             )
@@ -655,7 +655,7 @@ def _script(args, root: Path, out) -> int:
         )
     elif args.script_cmd == "allow":
         try:
-            scripts.allow(root, args.name, args.key, args.by)
+            scripts.allow(root, args.name, args.key, args.by, runs=args.runs)
         except scripts.ScriptError as e:
             raise Refused(str(e)) from None
         out({"script": args.name, "allowed": True}, f"Script {args.name} allowed on this computer.")

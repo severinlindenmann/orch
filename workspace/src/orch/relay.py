@@ -6979,18 +6979,32 @@ def _safe_rel(rel: str) -> Path:
     return Path(*parts)
 
 
+def _snapshot(root: Path) -> dict:
+    _, snap = _api(root, "GET", "/v1/refresh")
+    if not isinstance(snap, dict) or not isinstance(snap.get("version"), int):
+        raise Refused("The relay sent an unreadable snapshot. Nothing changed.")
+    return snap
+
+
+def _applied_version(root: Path):
+    """The version of the last refresh that went in whole (shared.json), else None."""
+    d = net.read_json(net.secrets_dir(root) / "shared.json", None)
+    return d.get("version") if isinstance(d, dict) else None
+
+
 def refresh(root: Path) -> str:
     """Apply the full snapshot whole or not at all. Returns a plain-words line."""
     # a cut phone the relay still lists: try again (ORCH-1162), before the snapshot, so it shows the result
     people.drop_cut_phones(root)
-    _, snap = _api(root, "GET", "/v1/refresh")
-    if not isinstance(snap, dict) or not isinstance(snap.get("version"), int):
-        raise Refused("The relay sent an unreadable snapshot. Nothing changed.")
+    had = _applied_version(root)
+    snap = _snapshot(root)
     stage = root / ".orch" / "tmp-refresh"
     skipped: list[str] = []
     # ORCH-4459: one refresh writes at a time. The background service refreshes too (right after the relay was
     # turned on), and the one that ended first deleted the files the other was about to move into place.
     with locked(root, wait=LOCK_STALE, name="refresh.lock"):
+        if _applied_version(root) not in (had, snap["version"]):
+            snap = _snapshot(root)  # another refresh ended meanwhile: ours may be older, never put it back
         if stage.exists():
             shutil.rmtree(stage)
         removed = skills.removed_shared(root)
