@@ -1695,8 +1695,8 @@ def _check_rule_area(m: dict) -> None:
 
 def _check_replaces(m: dict) -> None:
     """[replaces.<old name>] (ORCH-4795): this add-on took over a part of one that left orch. commands = the
-    old commands it answers for one release; title and text = the Home row of a workspace that had only the old
-    one."""
+    old commands it answers for one release; title and text = the Home row of a workspace that had only the
+    old one."""
     r = m.get("replaces")
     if r is None:
         return

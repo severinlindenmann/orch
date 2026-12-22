@@ -925,7 +925,7 @@ def _record_delete(a):
     """This workspace > What helpers did (ORCH-4795): delete what one ticket's helpers did, step by step; the ticket
     and the counts stay. `orch record delete-detail <ticket>`, a person's own decision."""
     _only(a, ("ticket",))
-    return ["record", "delete-detail", _tid(a)], [], []
+    return ["record", "delete-detail", _tid(a.get("ticket"))], [], []
 
 
 ASK_WHEN_LINES, ASK_WHEN_LINE = 30, 200

@@ -1,14 +1,13 @@
 """An add-on that is part of another one now (ORCH-4795: Insights went into Usage and Skills).
 
 The manifest of the add-on that took a part over says so (`[replaces.<old name>]`,
-contracts/addon-manifest.md):
-`commands` = the old commands it answers for one release, `title` and `text` = the words of the one Home row a
-workspace gets that had the old add-on on and not this one. Only the add-ons orch ships are read (the bundled
-manifests), so an add-on from elsewhere can never take another one's place. Nothing is turned on by itself.
+contracts/addon-manifest.md): `commands` = the old commands it answers for one release, `title` and `text` =
+the words of the one Home row a workspace gets that had the old add-on on and not this one. Only the add-ons
+orch ships are read (the bundled manifests), so an add-on from elsewhere can never take another one's place.
+Nothing is turned on by itself.
 
 The row lives in `.orch/addons/<old name>/moved.json` (kept out of git, like everything there) until the
-person
-turns the new add-on on or says Not now; then it never comes back.
+person turns the new add-on on or says Not now; then it never comes back.
 """
 
 from __future__ import annotations
@@ -60,9 +59,8 @@ def _write(root: Path, old: str, data: dict) -> None:
 
 def retired(root: Path, old: str, on: set[str]) -> list[str]:
     """`orch update` took `old` off this workspace; `on` = what was on here. Leaves the Home row where the
-    add-on
-    that shows its numbers is off, and stops a repeat only that add-on's commands could serve. Lines for the
-    person; [] when nothing took its place."""
+    add-on that shows its numbers is off, and stops a repeat only that add-on's commands could serve. Lines
+    for the person; [] when nothing took its place."""
     new = successors(old)
     if not new:
         return []
@@ -95,7 +93,7 @@ def _stop_repeat(root: Path, old: str, on: set[str]) -> bool:
         ext = (tickets.load(root, tid).get("ext") or {}) if isinstance(tid, str) else {}
         found = addons.discover()
         for name, v in ext.items():
-            if isinstance(v, dict) and v.get("recurring") is True and name in on and name in found:
+            if isinstance(v, dict) and v.get("next_run") and name in on and name in found:
                 done = subprocess.run(
                     addons.command(found[name], "repeat", tid, "--off", "--json"),
                     cwd=root,
@@ -163,8 +161,7 @@ def command(old: str, argv: list[str]) -> str | None:
 
 def dispatch(root: Path, old: str, argv: list[str]) -> int:
     """`orch <old> …` for one release: the same command of the add-on that has it now, which is named on
-    stderr
-    (stdout stays the command's own answer)."""
+    stderr (stdout stays the command's own answer)."""
     import sys
 
     name = command(old, argv)

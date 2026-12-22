@@ -100,8 +100,7 @@ def _skill_read(name: str, inp: dict) -> dict | None:
 
 def _mcp_server(server: str) -> str:
     """A plugin's connection is named mcp__plugin_<plugin>_<server>__<tool> by the agent tool: the server's
-    own
-    name is the one in its settings (the inventory), e.g. plugin_playwright_playwright -> playwright."""
+    own name is the one in its settings (the inventory), e.g. plugin_playwright_playwright -> playwright."""
     if server.startswith("plugin_") and "_" in server[7:]:
         return server[7:].split("_", 1)[1] or server
     return server

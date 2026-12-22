@@ -1,6 +1,6 @@
 """ORCH-4795: Insights is part of Usage and Skills now (orch/addonmoved.py). What an update does in a
-workspace that had it: nothing is lost, nothing is turned on by itself, and one that had only Insights gets one row on
-Home."""
+workspace that had it: nothing is lost, nothing is turned on by itself, and one that had only Insights gets
+one row on Home."""
 
 import json
 import sys
@@ -118,7 +118,7 @@ def test_the_weekly_health_check_stops_only_where_skills_is_off(
     from orch import tickets
 
     t = tickets.create(proj, "Workspace health check", "human:a")
-    t["ext"] = {"automation": {"recurring": True}}
+    t["ext"] = {"automation": {"next_run": "2026-12-28T07:00:00Z"}}
     tickets.save(proj, t)
     _had_insights(proj, "usage", "automation", *(["skills"] if skills_on else []))
     (proj / ".orch" / "insights" / "checkups.json").write_text(json.dumps({"weekly_ticket": t["id"]}))

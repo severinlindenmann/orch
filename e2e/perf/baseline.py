@@ -6,7 +6,7 @@ usage: python e2e/perf/baseline.py <base folder> --sizes 500,2000,10000,50000 [-
 Run it inside a throwaway home where orch is installed as a tool (PATH finds that orch; ORCH_HOME under
 ~/.orch-test with ORCH_HOME_STRICT=1, HOME a temp folder; PW_DIR for Playwright). Per size it uses
 <base>/ws<N>, seeding it first (e2e/perf/seed.py) when it does not exist, turns on the dashboard, focus,
-factory, insights and sync add-ons, then measures:
+factory, usage and sync add-ons, then measures:
 - the CLI (measure_cli.py): ticket list / list --all / show / new / status and needs, time and peak memory;
 - the phone's share of a relay pull (measure_phone.py);
 - sync on this computer (orch sync set --mode local, then orch sync now twice);
@@ -31,7 +31,7 @@ sys.path.insert(0, str(HERE))
 
 from seed import stand_in_end  # noqa: E402
 
-ADDONS = ("dashboard", "focus", "factory", "insights", "sync")
+ADDONS = ("dashboard", "focus", "factory", "usage", "sync")
 
 
 def sh(args: list[str], cwd: Path, timeout: int = 3600, check: bool = True) -> subprocess.CompletedProcess:
@@ -184,7 +184,7 @@ def table(results: list[dict]) -> str:
         return cell
 
     for name in ("First load", "Home", "Tickets list", "Tickets board", "Search", "Review", "One ticket", "Focus",
-                 "Factory", "Insights"):  # fmt: skip
+                 "Factory", "Usage"):  # fmt: skip
         row(f"{name}: usable after", page(name, "time"))
         row(f"{name}: fetched", page(name, "bytes"))
     row("Idle Home minute: fetched", page("Idle Home", "bytes"))

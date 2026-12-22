@@ -17,7 +17,7 @@ const WEB = path.join(SRC, 'web');
 const FEATURES = path.join(__dirname, 'features');
 
 // Router kinds that are not a page of their own: `page`, `addon` and `live` show an add-on's own page in a frame
-// (each add-on tests its page itself, e.g. e2e/focus_insights_smoke.cjs).
+// (each add-on tests its page itself, e.g. e2e/dash_usage_work.cjs).
 const ADDON_FRAMES = new Set(['page', 'addon', 'live']);
 
 const read = f => fs.readFileSync(f, 'utf8');

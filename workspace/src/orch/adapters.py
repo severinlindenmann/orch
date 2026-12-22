@@ -585,8 +585,7 @@ def reminder_doc(name: str, root: Path | None = None) -> dict | None:
 
 
 # The output formats orch reads itself (ORCH-4795: what a helper did is recorded with every add-on off). An
-# add-on
-# that is on and names the same format in its `event_formats` goes first.
+# add-on that is on and names the same format in its `event_formats` goes first.
 COLLECTORS = {
     "claude-stream-json/1": "orch.collect_streamjson",
     "claude-transcript/1": "orch.collect_streamjson",
