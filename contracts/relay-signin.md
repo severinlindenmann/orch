@@ -59,8 +59,8 @@ a ticket signed by another key; connecting the relay again (`orch relay connect 
 
 **What the switches cover in "Your workspaces" (ORCH-4842).** `GET /app/places` lists every right by name and
 dashboard address, whatever the switches say. `pins` (a file pin's link carries its key) and `local_port` are given
-only for a workspace the web app may open: its Web app switch on, no veto by the workspace, and the person's `devices`
-switch on. Otherwise the item has `pins: []` and `local_port: null`.
+only for a workspace this browser reaches: its Web app switch on, no veto by the workspace, the person's `devices`
+switch on, and neither side dropped the other (`DELETE /v1/phones/<id>`, relay-api.md). Otherwise the item has `pins: []` and `local_port: null`.
 
 ## A Mac signs in (ORCH-4450)
 

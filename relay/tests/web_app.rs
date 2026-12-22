@@ -2065,6 +2065,34 @@ async fn your_workspaces_gives_pins_and_port_only_where_the_web_app_may_open() {
 }
 
 #[tokio::test]
+async fn a_browser_the_workspace_dropped_gets_no_pins_or_port_of_it() {
+    let t = start().await;
+    let (a, b) = (
+        ws_with_pin(&t, "Alpha").await,
+        ws_with_pin(&t, "Beta").await,
+    );
+    switch(&t, &a, true).await;
+    switch(&t, &b, true).await;
+    let p = person(&t, "Anna", rights(&[(&a, "owner"), (&b, "owner")])).await;
+    let ck = sign_in(&t, &p).await;
+    let dev = device_of(&t, &p.id);
+    assert_eq!(places(&t, &ck).await[0]["pins"][0]["url"], PIN);
+    let (s, v) = t
+        .call(&a, "DELETE", &format!("/v1/phones/{dev}"), None)
+        .await;
+    assert_eq!(s, 204, "{v}");
+    let items = places(&t, &ck).await;
+    assert_eq!(items[0]["name"], "Alpha", "still listed");
+    assert_eq!(items[0]["pins"], json!([]));
+    assert_eq!(items[0]["local_port"], Value::Null);
+    assert_eq!(items[1]["pins"][0]["url"], PIN, "only that workspace");
+    assert_eq!(items[1]["local_port"], 64381);
+    // another browser of the same person was not dropped
+    let ck2 = sign_in(&t, &p).await;
+    assert_eq!(places(&t, &ck2).await[0]["pins"][0]["url"], PIN);
+}
+
+#[tokio::test]
 async fn phones_and_browsers_off_ends_the_persons_browser_sessions() {
     let t = start().await;
     let a = ws_with_pin(&t, "Alpha").await;
@@ -2125,7 +2153,9 @@ async fn a_session_left_from_before_the_update_ends_when_the_switch_is_off() {
         .execute("UPDATE people SET devices=0 WHERE id=?1", [&p.id])
         .unwrap();
     // the list itself keeps them back too, whoever asks for it
-    let items = orch_relay::places::places_of(&t.app.db.lock().unwrap(), &t.app.key, &p.id, true);
+    let dev = device_of(&t, &p.id);
+    let items =
+        orch_relay::places::places_of(&t.app.db.lock().unwrap(), &t.app.key, &p.id, Some(&dev));
     let items = items.unwrap();
     assert_eq!(items[0]["pins"], json!([]));
     assert_eq!(items[0]["local_port"], Value::Null);
