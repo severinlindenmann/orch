@@ -6547,7 +6547,6 @@ def apply_request_answers(root: Path) -> list[str]:
     if not held:
         return notes
     decided: dict[str, tuple[str, str | None]] = {}
-    always: set[tuple[str, str]] = set()
     for r in held:
         try:
             t = history.shown_ticket(root, tickets.load(root, r["ticket"]))
@@ -6570,13 +6569,12 @@ def apply_request_answers(root: Path) -> list[str]:
             if q["answer"] == REQUEST_ALWAYS:  # ORCH-4702: a person's answer (checked above) is the Always
                 from orch import grants
 
-                # ORCH-5002: only for the workspace the card names (the one this ticket was made for), never
-                # for the sender of another message that waits on the same card (moved or linked there)
+                # ORCH-5002: only for the workspace the card names: the sender of the very message this ticket
+                # was made for (orch's own pickup record, which must agree with the ticket), never the sender
+                # of another message that waits on the same card (moved or linked there)
                 asked = (t.get("ext") or {}).get("relay") or {}
-                named = asked.get("from") if asked.get("request_message") else None
-                if isinstance(named, str) and named and (t["id"], named) not in always:
-                    always.add((t["id"], named))
-                    grants.record(root, named, "make_ticket", {"of": "workspace"}, str(q["answered_by"]))
+                if r["id"] == asked.get("request_message") and r["from"] == asked.get("from"):
+                    grants.record(root, r["from"], "make_ticket", {"of": "workspace"}, str(q["answered_by"]))
             decided[r["id"]] = ("go", None)
         else:
             decided[r["id"]] = ("chat", None)  # No: the Chat helper answers them in plain words
