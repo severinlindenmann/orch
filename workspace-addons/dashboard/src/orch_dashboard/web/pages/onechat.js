@@ -9,6 +9,8 @@
 //   - on Review the card asks the question: the chat only says where to answer, so it is asked once on the page
 const ONE_CHAT_MAX = 2000;       // characters of one chat line (chat.say, group.say)
 const oneChatAsks = t => (Array.isArray(t?.questions) ? t.questions : []).filter(q => q && q.answer == null && !q.taken_back);
+// Someone wrote in the ticket's chat already (a person, a helper, the phone).
+const oneChatSpoken = t => (Array.isArray(t?.history) ? t.history : []).some(e => e && (e.chat_message === true || e.in_chat === true));
 const oneChatClosed = t => ['done', 'dropped'].includes(t?.status);
 // What the box says it does: everyone in a shared chat reads it, else the ticket's helper.
 function oneChatWords(shared) {
@@ -16,7 +18,7 @@ function oneChatWords(shared) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {oneChatAsks, oneChatClosed, oneChatWords};
+  module.exports = {oneChatAsks, oneChatSpoken, oneChatClosed, oneChatWords};
 }
 // --- the page ---
 let oneChatWant = '';  // the ticket whose box gets the cursor once it is on the page (Ask about this)
@@ -75,6 +77,8 @@ function oneChatMake(host) {
       draft:liveMsgDraft.get(id) || '', onDraft:v => oneDraft(id, v, composer?.field || null), sendAttrs:{'data-key':'one-send'}, fieldAttrs:{'data-live-msg-text':id},
       onSend:message => oneChatSend(id, message)});
     box = {composer, voice:typeof window.voiceBox === 'function' ? window.voiceBox(root) : null};
+    // in the panel: the way to the Start choice (livestopped.js), as Fresh start in a stopped helper's chat
+    if (place === 'panel') foot.append(h('div', {className:'row'}, h('button', {type:'button', className:'btn ghost xs', 'data-live-fresh':id, 'data-key':'one-start'}, 'Start a helper')));
     const names = shared ? tcOthers(tcGroupOf(ticketOf(id))).map(m => '@' + clean(m.name)).filter(n => n.length > 1) : [];
     if (names.length) foot.append(h('p', {className:'meta', 'data-key':'one-names'}, 'Type ' + names.join(' or ') + ' to ask that workspace\'s helper.'));
   };

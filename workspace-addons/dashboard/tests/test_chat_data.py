@@ -442,3 +442,16 @@ def test_inbox_list_and_files_are_read_only_and_previews_are_safe(ws, orch, monk
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_made_here_is_only_the_servers_own_mark(tmp_path, monkeypatch):
+    """ORCH-4701: Run here depends on it, so a mark in the file counts for nothing and only a local helper line gets it."""
+    from orch import history
+    from orch_dashboard import data
+
+    line = lambda **k: {"by": "agent:helper", "text": "`ls`", "chat_message": True, **k}  # noqa: E731
+    rows = [line(), line(made_here=True), line(via="relay"), line(via="phone"), line(by="human:you"), line(chat_message=False)]
+    monkeypatch.setattr(history, "made_here", lambda root, tid, lines: [i != 1 for i in range(len(lines))])
+    got = data.mark_made_here(tmp_path, "t_abc123", rows)
+    assert [h.get("made_here") for h in got] == [True, None, None, None, None, None]
+    assert "made_here" not in rows[0]  # the ticket that was read is not changed

@@ -757,6 +757,21 @@ def lines(root: Path, ticket) -> list:
     return hist if isinstance(hist, list) else []
 
 
+def made_here(root: Path, tid, lines) -> list[bool]:
+    """For each history line: did this core write exactly that line on this computer? (ORCH-4701: the page offers
+    to run a command only from such a line.) The own-lines store answers it; sync never enabled: every line in the
+    file was written here. A line, ticket or store that cannot be read counts as not from here (fail closed)."""
+    lines = lines if isinstance(lines, list) else []
+    try:
+        root = _need_root(root)
+        if not sync_enabled(root):
+            return [isinstance(h, dict) for h in lines]
+        own = (_own(root, tid) or {}).get("lines", ())
+        return [isinstance(h, dict) and (d := _digest("lines", h)) is not None and d in own for h in lines]
+    except Exception:  # noqa: BLE001 - never vouch for a line that could not be checked
+        return [False] * len(lines)
+
+
 def last_chat_id(ticket) -> str | None:
     """The id of the stored ticket's newest chat line (a message id, never an author), or None."""
     hist = ticket.get("history") if isinstance(ticket, dict) else None

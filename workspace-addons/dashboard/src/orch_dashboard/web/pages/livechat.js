@@ -277,18 +277,19 @@ function liveSubagentRow(x) {
     teaser:str(x.teaser), text:str(x.text), ...(tech && Object.keys(tech).length ? {tech} : {}),
     sub:str(x.key) || str(x.tech?.tool) || str(x.tech?.task) || str(x.at)};
 }
-// A command gets Run here only in the words of this workspace's own helper (ORCH-4701, security review): a ticket line
-// from another workspace, the relay or the phone is text, never something to run on this computer. Both signs must be
-// clean: how the line came in (chat_groups.py writes every other workspace's line with via "relay") and its writer (no
-// member of the shared chat, also one that left). A line without a known writer counts as foreign.
+// A command gets Run here only in the words of this workspace's own helper, written on this computer (ORCH-4701,
+// security review). The server says so on the line (made_here: data.py mark_made_here, the core's own record); a line
+// without the mark is text: from another workspace, the relay, the phone, another computer through sync. On top of it,
+// never a line signed like a member of the shared chat, also one that left.
 function liveOwnHelper(e, g) {
   const by = String(e?.by || '');
-  if (!/^agent:./.test(by) || /^agent:relay\b/.test(by) || ['relay', 'phone'].includes(e.via)) return false;
+  if (e?.made_here !== true || !/^agent:./.test(by) || /^agent:(relay|sync)\b/i.test(by) || ['relay', 'phone'].includes(e.via)) return false;
   const name = by.slice(6).trim().toLowerCase();
   return !(Array.isArray(g?.members) ? g.members : []).some(m => m && !m.host && String(m.name || '').trim().toLowerCase() === name);
 }
-// The parts of a row's words: commands only where they may be run (a row without a ticket line is the helper's own screen)
-function liveRowParts(r, text, g) { return !r.e || liveOwnHelper(r.e, g) ? liveCmdParts(text) : [{t:'text', text}]; }
+// The parts of a row's words: commands only from such a line or from the helper's own conversation (r.talk). Anything
+// else (a step's result line, a row with no known writer) is text.
+function liveRowParts(r, text, g) { return (r.e ? liveOwnHelper(r.e, g) : r.talk === true) ? liveCmdParts(text) : [{t:'text', text}]; }
 // ---- Run here (ORCH-4307, owner picked draft A on ORCH-4303): a command in a helper's message runs in a small
 // terminal right under it. These are the plain parts the page draws from (tested in tests/live_chat.test.js).
 // The parts of a helper's words with each command marked when the helper offers it only as a fallback: the words

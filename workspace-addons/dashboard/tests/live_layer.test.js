@@ -560,7 +560,7 @@ test('ORCH-1643: a suggested answer is highlighted only with the helper\'s reaso
 test('ORCH-1643: a layer never placed opens on the right on a desktop under 1600 px (the page keeps its height), at the bottom at 1920 and on a phone; a saved place wins', () => {
   const {liveLayerFirstPlace, liveLayerRead, LIVE_LAYER_KEY} = load();
   assert.equal(liveLayerFirstPlace(1280, false), 'right');
-  assert.equal(liveLayerFirstPlace(1920, false), 'bottom');
+  assert.equal(liveLayerFirstPlace(1920, false), 'right');  // ORCH-4701: the chat comes along at the right
   assert.equal(liveLayerFirstPlace(390, true), 'bottom');
   assert.equal(liveLayerRead(null, '', 'right').last, 'right');
   const st = {getItem:() => JSON.stringify({mode:'bar', last:'bottom', panes:[]})};

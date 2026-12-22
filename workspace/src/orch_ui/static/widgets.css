@@ -1345,6 +1345,11 @@ button.live-pt:hover{color:var(--brand)}
 .live-cmd .live-run{flex:none}
 .live-cmd .live-run .menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:176px}
 .live-cmd .live-run .menu-pop .btn{width:100%;justify-content:flex-start}
+/* the chat comes along (ORCH-4701): the line under the panel's head says what the chat does and offers the other chats */
+.chat-follow{position:relative;display:flex;flex:none;flex-wrap:wrap;gap:var(--s1);align-items:center;padding:var(--s1) var(--s2) var(--s1) var(--s3);border-bottom:1px solid var(--border);background:var(--surface-2)}
+.chat-follow-say{flex:1 1 12ch;min-width:0}
+.chat-follow-pop{top:calc(100% + var(--s1));right:var(--s2);bottom:auto;width:min(360px,calc(100% - var(--s4)));max-height:60vh;overflow-y:auto}
+.chat-filter{flex-wrap:wrap}
 /* ORCH-4701, one chat everywhere (draft C): your words are a bubble at the right, the helper's are plain text at the left */
 .live-chat-msg[data-w=h]>p,.live-chat-msg[data-w=h] .live-talk-words>p{padding:0;background:none}
 .live-chat-msg[data-w=y]{align-self:flex-end;justify-items:end;max-width:min(85%,var(--reading-width))}
