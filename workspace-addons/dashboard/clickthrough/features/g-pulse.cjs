@@ -80,7 +80,7 @@ async function pulseWalk({ page, open, reload, orch, python, must, shot }) {
     await page.setViewportSize({ width: 390, height: 844 });
     const small = await page.$$eval('[data-key="pulse-mon"] button', bs => bs.map(b => [b.innerText.trim().slice(0, 30), b.getBoundingClientRect().height]).filter(([, h]) => h > 0 && h < 43.5));
     must(!small.length, 'Pulse has rows under 44 px on a phone: ' + JSON.stringify(small));
-    await shot('pulse-390');
+    await shot('pulse-phone', page.locator('[data-key="pulse-fold"], [data-key="pulse-mon"] .pulse-row').last());
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // filter chips: Files dims the marks that are not files; counts are on the chips
