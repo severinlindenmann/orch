@@ -478,15 +478,16 @@ def next_start(root: Path, found: list | None, at: datetime | None = None) -> di
     accounts, order and judgement as decide(), but nothing is written, switched or asked over the network.
     None: helpers do not start this way here. Else {account: id or None, rooms, until}: `rooms` counts the accounts
     with room; no account and `until` None means it cannot be told now."""
-    if route.setting(root) != "start" or not route.probe(root, at):
-        return None  # setting(), never ensure(): looking at the page does not write the setting
+    if not route.in_use(root, at):
+        return None
     from orch import adapters
 
     at = at or datetime.now(UTC)
     doc = store.load(root)
     # the helper tools set up here count only for an account that has one: no lookup without it
     req = {"agents": adapters.found_names(root) if any(a.get("tool") for a in doc["accounts"]) else []}
-    usable, _, _ = _usable(root, doc["accounts"], "helpers", req, at, when.zone(root))
+    usable, policy, _ = _usable(root, doc["accounts"], "helpers", req, at, when.zone(root))
+    unknown = {"account": None, "rooms": 0, "until": None}
     subs = _Subs(root, at)
     subs.found = list(found or [])
     subs.starts = route.recent(root, at)
@@ -495,14 +496,17 @@ def next_start(root: Path, found: list | None, at: datetime | None = None) -> di
     for a in usable:
         if a.get("gateway"):
             if (checks.get(a["id"]) or {}).get("ok") is False:
-                continue  # its last check failed; the start itself asks again
+                if first or policy in ("fallback", "gateway"):
+                    continue
+                return unknown  # its last check failed: the start asks it again and waits when it fails again
             ok, _, wake = _credit_room(a, at, doc["accounts"], doc["together"], root)
         elif a["type"] == "subscription":
             use = next((f for f in subs.found if f.key == (a.get("source") or {}).get("key")), None)
             if use is None:
-                if first:
-                    continue
-                return {"account": None, "rooms": 0, "until": None}  # not read: the start goes, unknown where
+                if not first:
+                    return unknown  # not read: the start goes, and where it runs cannot be told
+                rooms += 1  # never a reason to say that `first` is the last one with room
+                continue
             ok, _, wake, _ = subs.check(a, _model(a, req))
         else:
             ok, _, wake = _credit_room(a, at, doc["accounts"], doc["together"], root)

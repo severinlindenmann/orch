@@ -524,7 +524,7 @@
     if (!model.starts) return t === 'Ready' ? null : pill(t, c);
     const next = a.id === model.starts.account ? pill('Next helper starts here', 'pill') : null;
     if (!a.active) return next || (t === 'Ready' ? null : pill(t, c));
-    const full = a.full_until ? 'full until ' + stamp(a.full_until) : a.state === 'in-use' ? '' : t.charAt(0).toLowerCase() + t.slice(1);
+    const full = a.full_until ? 'full until ' + window.UI.clock(a.full_until) : a.state === 'in-use' ? '' : t.charAt(0).toLowerCase() + t.slice(1);
     return [next, pill('This computer’s login' + (full ? ' · ' + full : ''), full ? 'pill needs' : 'pill')].filter(Boolean);
   }
   const earlyWords = v => (model.per_start ? 'takes helpers up to ' : 'switches at ') + num(v) + '% (default)';
