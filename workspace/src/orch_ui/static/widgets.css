@@ -1345,8 +1345,18 @@ button.live-pt:hover{color:var(--brand)}
 .live-cmd .live-run{flex:none}
 .live-cmd .live-run .menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:176px}
 .live-cmd .live-run .menu-pop .btn{width:100%;justify-content:flex-start}
-.live-chat-msg[data-w=y]{align-self:flex-end;justify-items:end}
+/* ORCH-4701, one chat everywhere (draft C): your words are a bubble at the right, the helper's are plain text at the left */
+.live-chat-msg[data-w=h]>p,.live-chat-msg[data-w=h] .live-talk-words>p{padding:0;background:none}
+.live-chat-msg[data-w=y]{align-self:flex-end;justify-items:end;max-width:min(85%,var(--reading-width))}
 .live-chat-msg[data-w=y] p{background:var(--brand-soft)}
+.live-chat>.day-line{flex:none}
+/* a ticket's chat inside a page (the Chat page, Review's panel; pages/onechat.js): the conversation scrolls, what waits
+   and the message box stay under it */
+.live-pb.one-chat{flex:1 1 auto;min-height:0;overflow:hidden;padding:var(--s3) var(--s4)}
+.one-chat-foot{display:grid;flex:none;gap:var(--s1);min-width:0}
+.one-chat-foot>p{margin:0}
+.chat-main>.one-chat>*{width:100%;max-width:880px;margin-inline:auto}
+.review-ticket-b>.one-chat{min-height:min(60vh,520px);padding:0}
 .live-ev{margin:0;overflow-wrap:anywhere}
 /* ORCH-3272: a stopped helper's chat: the quiet stopped line with Fresh start, a "!" command with its output, and a
    suggested command from before the stop (greyed, no Run in terminal) */
@@ -2669,9 +2679,6 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .review-ticket-tabs{flex:0 1 auto;flex-wrap:nowrap;margin-right:auto}
 .review-ticket-tabs .btn,.review-ticket-h>.btn{white-space:nowrap;text-decoration:none}
 .review-ticket[data-tab=chat] .review-ticket-b,.review-ticket[data-tab=helper] .review-ticket-b{display:flex;flex-direction:column;min-height:0}
-.review-panel-chat{display:flex;flex-direction:column;gap:var(--s3);flex:1 1 auto;min-height:0}
-.review-panel-log{display:flex;flex-direction:column;gap:var(--s3);flex:1 1 auto;min-height:0}
-.review-panel-box{position:sticky;bottom:0;padding-top:var(--s2);background:var(--surface)}
 .review-panel-term{display:flex;flex-direction:column;flex:1 1 auto;min-height:calc(var(--s9) * 5)}
 @media (max-width:720px){.swipe-acts-row>.swipe-later kbd{display:none}}/* a phone has no keys: Later keeps the answers' row */
 @media (max-width:720px){.swipe-pair-answers{flex:1 1 auto;margin-left:0}.swipe-pair-acts{flex-wrap:wrap-reverse}}/* a phone side: Later beside the answers, under them only when there is no room */

@@ -527,3 +527,10 @@ test('ORCH-4701: day lines stand between days, none over a chat of today', () =>
   assert.deepEqual(plain(C.liveChatDays([row('2026-12-22T08:00:00Z')], day, 'Today')).map(r => r.w), ['h']);
   assert.deepEqual(plain(C.liveChatDays([row('2026-12-21T08:00:00Z'), row('2026-12-22T08:00:00Z')], day, 'Today')).map(r => r.w === 'day' ? r.text : r.w), ['Yesterday', 'h', 'Today', 'h']);
 });
+
+test('ORCH-4701: a long answer in your own words is your message, whole; a picked one stays one line', () => {
+  const long = 'Take the blue one, but only for the shops in Bern and Basel, and tell Anna before it goes out on Monday.';
+  const q = answer => ({id:'q1', text:'Which colour?', answer, answered_by:'human:lume', answered_at:'2026-12-22T09:00:00Z'});
+  const rows = plain(C.liveChatModel({questions:[q(long), {...q('Blue'), id:'q2'}]}, 'human:lume'));
+  assert.deepEqual(rows.map(r => [r.w, r.text, r.ask]), [['y', long, 'Which colour?'], ['d', 'You answered: Blue', 'Which colour?']]);
+});

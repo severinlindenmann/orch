@@ -75,9 +75,9 @@ module.exports = {
 
     // @ in the shared chat: the box says how to ask Kitchen's helper; "@Kitchen" asks it (chat-groups v2 §6)
     must(/Type @Kitchen to ask that workspace's helper\./.test(await chat.innerText()), 'the chat box does not say how to ask Kitchen with @');
-    const box = chat.locator('textarea[data-thread]');
+    const box = chat.locator('[data-live-msg-text]');
     await box.fill('@Kitchen please check row 3 again');
-    await act('group.say', () => chat.locator('[data-key="send"]').click());
+    await act('group.say', () => chat.locator('[data-key="one-send"]').click());
     const asked = python('import json, sys; from pathlib import Path; from orch import chat_groups as cg\n' +
       'st = cg._load(Path(sys.argv[1]))\n' +
       'print(json.dumps(sorted({ws for g in st["hosted"].values() if g.get("ticket") == sys.argv[2] for a in (g.get("asks") or {}).values() for ws in (a.get("to") or {})})))', workspace, tid).trim();

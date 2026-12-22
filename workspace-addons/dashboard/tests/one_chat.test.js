@@ -106,3 +106,9 @@ test('there is one drawing of a ticket\'s conversation: the old threads are gone
   assert.match(review, /oneChat\(t, 'review'\)/);
   assert.ok(!review.includes('UI.composer(host, {voice:false, layout:\'box\', attach:false'), 'Review has no message box of its own');
 });
+
+test('the page scripts share one global scope: no name is declared twice (the browser would drop the whole second file)', () => {
+  const files = [...read('index.html').matchAll(/<script src="((?:pages\/)?[a-z0-9-]+\.js)"/g)].map(m => m[1]).filter(f => fs.existsSync(path.join(web, f)));
+  assert.ok(files.includes('pages/live-layer.js') && files.includes('pages/onechat.js') && files.length > 40, 'the scripts of index.html: ' + files.length);
+  assert.doesNotThrow(() => new vm.Script(files.map(read).join('\n;\n')));
+});

@@ -38,19 +38,19 @@ module.exports = {
     await shot('open-chat', page.locator('.chat-page'));
 
     // write to the helper: a chat line on the ticket, still there after a reload
-    await page.locator('.chat-page textarea[data-thread]').fill('Please keep the logo small');
-    await act('chat.say', () => page.locator('.chat-page [data-key="send"]').click());
+    await page.locator('.one-chat [data-live-msg-text]').fill('Please keep the logo small');
+    await act('chat.say', () => page.locator('.one-chat [data-key="one-send"]').click());
     await reload();
     must((await text()).includes('Please keep the logo small'), 'the message is gone after a reload');
     must(!(await row.locator('.count').count()), 'the opened chat still shows unread after a reload');
 
     // answer the question in the chat: it shows under Decided
-    const q = page.locator('.chat-log [data-question]').first();
-    await act('answer', () => q.getByRole('button', { name: /Glacier blue/ }).first().click());  // one tap answers
+    const q = page.locator('.one-chat .live-pin').first();
+    await act('answer', () => q.getByRole('button', { name: /Glacier blue/ }).first().click(), { timeout: 20000 });  // one tap answers (after its Undo window)
     await reload();
-    must(!(await page.locator('.chat-log [data-question]').count()), 'the question is still open after a reload');
-    const answered = chat => chat.locator('.thread-line', { hasText: 'Answered in the workspace' }).first();
-    const line = answered(page.locator('.chat-log'));
+    must(!(await page.locator('.one-chat .live-pin').count()), 'the question is still open after a reload');
+    const answered = chat => chat.locator('[data-key="live-done"]').first();
+    const line = answered(page.locator('.one-chat'));
     await line.waitFor({ timeout: 20000 });
     must(/Glacier blue/.test(await line.innerText()) && /Which colour leads the campaign\?/.test(await line.innerText()), 'the answer is not in the chat with its question after a reload');
     await shot('decided', line);

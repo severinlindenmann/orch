@@ -14,7 +14,7 @@
 // The open question is not a message: the pane shows it as its question card (live-layer.js liveAskFill).
 // Each pane chooses Chat or Terminal (its last lines until the terminal comes); the choice is kept per browser.
 // where the one chat stands (ORCH-4701): the Live panel, a page's chat (pages/onechat.js), a Space's panes
-const LIVE_PLACES = ':is(#live-dock, [data-one-chat], [data-space-chat])';
+const LIVE_CHAT_PLACES = ':is(#live-dock, [data-one-chat], [data-space-chat])';
 const LIVE_CHAT_MAX = 60;       // rows kept, the newest
 const LIVE_CHAT_TEXT = 600;     // characters of one message; a longer question reads in full on the ticket
 const LIVE_CHAT_SAME = 10000;   // ms between a chat line and the queued copy of it, where the two have no linked id
@@ -166,8 +166,10 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = [], events
       continue;
     }
     if (q.answer == null) continue;
-    const line = done ? done(q, me) : null;
-    if (line) rows.push(line);
+    const line = done ? done(q, me) : null, said = clean0(q.answer);
+    // an answer in the person's own words is their message, whole, with the question it answers (ORCH-4701)
+    if (line && said.length > 60 && /^human:/.test(String(q.answered_by || '')) && q.card?.kind !== 'run') rows.push({w:'y', text:said, at:line.at, who:line.who, ask:line.ask});
+    else if (line) rows.push(line);
   }
   for (const e of Array.isArray(t.history) ? t.history : []) {
     if (!e || typeof e !== 'object' || !Number.isFinite(liveChatTime(e.at))) continue;
@@ -907,6 +909,7 @@ function liveChatRow(r, tid = '') {
       : h('span', {className:'meta'}, (r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : '')),
     ...(r.w === 'h' && r.full && typeof chatBody === 'function' ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at})]
       : (r.w === 'h' && r.text ? liveCmdParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
+    r.ask ? h('span', {className:'meta'}, 'Answered: ' + r.ask) : null,
     liveChatFiles(tid, r.files),
     links.length ? h('div', {className:'live-links'}, links) : null,
     widgets ? resultsHost(tid, {key:'chat-results-' + tid + '-' + r.step, step:r.step, cls:'live-results', label:'Results of this step'}) : null);
@@ -917,6 +920,8 @@ function liveChatSrc(id) {
   return h('p', {className:'meta live-chat-src', 'data-key':'live-chat-src'}, h('span', {}, 'Summary from the ticket'),
     h('button', {type:'button', className:'btn ghost xs', 'data-live-view':'term', 'data-session':id, 'data-key':'live-chat-open-term'}, 'Open terminal'));
 }
+// "Show the whole message" opened, or its text shown beside the chat (chat.js chatBody): the row is drawn again
+const liveFoldSig = key => typeof chatUi !== 'object' || !chatUi ? '' : (chatUi.folds?.has(key) ? 'open' : '') + (chatUi.reader === key ? 'side' : '');
 // Written only when the rows change, so the scroll and a selection stay; follows the end while it is at the end.
 function liveChatFill(box) {
   // ORCH-4227: a space's lead helper has a hidden ticket the state does not list; the Space page hands it in
@@ -949,7 +954,7 @@ function liveChatFill(box) {
   // what the widgets read from the ticket (a pull request's checks, a step done, the queue) draws them again
   const tsig = [JSON.stringify((t.refs || []).map(x => x && [x.url, x.status])), JSON.stringify((t.ext || {})['pull-requests'] || {}), t.status, [...queued].join(' '),
     (t.checklist || []).map(c => c && (c.done ? 1 : 0) + (c.state || '') + (Array.isArray(c.evidence) ? c.evidence.length : 0)).join(','), (t.history || []).filter(e => /^Merged /.test(String(e?.text || ''))).length].join('\u0003');
-  const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, r.media ? JSON.stringify(r.media) : '', (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
+  const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, r.media ? JSON.stringify(r.media) : '', r.full ? liveFoldSig('live-' + id + '-' + r.at) : '', (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
     (r.did || []).map(s => (s.id || '') + ':' + s.state + (s.note ? ':' + JSON.stringify(s.note) : '')).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : '',
     r.old ? 'old' : '', r.pending ? 'p' + (r.slow ? 's' : '') : r.done ? 'd' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : '',
     r.w === 'r' && typeof window === 'object' && typeof window.liveReportSig === 'function' ? window.liveReportSig(r) : ''].join('\u0001'))];
@@ -1072,9 +1077,9 @@ function liveViewApply(body) {
 }
 if (typeof window === 'object' && typeof document === 'object' && !(typeof module === 'object' && module.exports)) {
   document.addEventListener('click', e => {
-    const f = e.target.closest?.(LIVE_PLACES + ' [data-live-file]');
+    const f = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-file]');
     if (f && typeof previewFile === 'function') { previewFile(f.dataset.ticket, 'artifacts', f.dataset.liveFile); return; }
-    const here = e.target.closest?.(LIVE_PLACES + ' [data-live-here]');
+    const here = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-here]');
     if (here && e.target.closest('[data-live-here-run]')) { e.target.closest('details')?.removeAttribute('open'); liveHereRun(here); return; }
     if (here && e.target.closest('[data-live-here-out]')) {
       const k = here.dataset.liveHere;
@@ -1083,11 +1088,11 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       here.querySelector('[data-live-here-out]')?.focus();
       return;
     }
-    const stop = e.target.closest?.(LIVE_PLACES + ' [data-live-here-stop]');
+    const stop = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-here-stop]');
     if (stop && here) { liveHereStop(here, stop); return; }
-    const run = e.target.closest?.(LIVE_PLACES + ' [data-live-run]');
+    const run = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-run]');
     if (run) { run.closest('details')?.removeAttribute('open'); if (typeof liveRunIn === 'function') liveRunIn(run.dataset.liveRun, run.dataset.ticket, run.dataset.cmd); return; }
-    const b = e.target.closest?.(LIVE_PLACES + ' button[data-live-view]');  // the pane body carries data-live-view too
+    const b = e.target.closest?.(LIVE_CHAT_PLACES + ' button[data-live-view]');  // the pane body carries data-live-view too
     if (!b) return;
     const id = b.dataset.session, view = b.dataset.liveView === 'term' ? 'term' : 'chat';
     liveViewSet(id, view);
