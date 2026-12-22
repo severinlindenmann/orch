@@ -8,7 +8,6 @@ import csv
 import errno
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -23,18 +22,32 @@ NO_ADDRESS = (errno.EADDRNOTAVAIL, 10049)
 RESTART = "restart the dashboard: orch stop, then orch start."
 
 
+def system_program(name: str) -> str | None:
+    """lsof, ss, netstat or tasklist from the system's own folders only, never from PATH or the current folder:
+    the server runs in the workspace, where a planted netstat.exe would be found first."""
+    if os.name == "nt":
+        found = [Path(runfiles.system_icacls()).with_name(f"{name}.exe")]
+    else:
+        found = [Path(d) / name for d in ("/usr/sbin", "/usr/bin", "/sbin", "/bin")]
+    return next((str(p) for p in found if p.is_file()), None)
+
+
 def _out(argv: list[str], end: float) -> str:
     left = end - time.monotonic()
     if left <= 0:
         return ""
-    exe = shutil.which(argv[0]) or next(
-        (p for p in (f"/usr/sbin/{argv[0]}", f"/sbin/{argv[0]}") if Path(p).is_file()), None
-    )
+    exe = system_program(argv[0])
     if not exe:
         return ""
     try:
         return subprocess.run(
-            [exe, *argv[1:]], capture_output=True, text=True, errors="replace", timeout=left, check=False
+            [exe, *argv[1:]],
+            cwd=Path(exe).parent,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=left,
+            check=False,
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return ""

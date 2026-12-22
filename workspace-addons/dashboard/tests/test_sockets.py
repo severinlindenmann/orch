@@ -69,6 +69,17 @@ def test_all_looks_share_one_time_limit(monkeypatch):
     assert p["holder"] is None
 
 
+def test_a_planted_program_is_never_run(tmp_path, monkeypatch):
+    for name in ("lsof", "ss", "netstat", "netstat.exe", "tasklist.exe"):
+        (tmp_path / name).write_text("#!/bin/sh\n")
+        (tmp_path / name).chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for name in ("lsof", "ss", "netstat", "tasklist"):
+        exe = sockets.system_program(name)
+        assert exe is None or (os.path.isabs(exe) and not exe.startswith(str(tmp_path)))
+
+
 def test_the_three_lists_are_read():
     assert sockets.from_lsof("p12\ncssh\nf3\nn100.64.0.9:8791\nn*:8791\n") == [
         ("100.64.0.9", 12, "ssh"),
