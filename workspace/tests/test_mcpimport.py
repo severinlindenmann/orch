@@ -181,6 +181,8 @@ def test_a_helper_may_look_but_not_move(proj, monkeypatch, capsys):
         {"command": "npx", "args": ["mcp-remote", f"https://x.example/s/{KEY}/mcp"]},
         {"command": "npx", "args": ["x-mcp", f"--url=https://x.example/s/{KEY}/mcp"]},
         {"command": "x", "args": ["postgres://me:short@db.example/crm"]},
+        {"command": "uvx", "args": ["--from", f"git+https://{KEY}@git.example/a/b", "server"]},
+        {"command": "npx", "args": ["x-mcp", "--url=https://shorttoken@x.example/mcp"]},
         {"url": f"https://x.example/mcp?apiKey={KEY}"},
         {"url": f"https://x.example/s/{KEY}/mcp"},
     ],
@@ -203,6 +205,7 @@ def test_a_key_in_the_arguments_or_the_address_never_reaches_the_list(proj, pers
             "command": "/opt/my tools/node",
             "args": ["/Users/me/projects/mcp-2026/dist/index.js", "--port=8080"],
         },
+        {"command": "uvx", "args": ["--from", "git+ssh://git@github.com/a/b", "server"]},
         {"url": "https://mcp.example.com/v1/sse?region=eu"},
     ],
 )

@@ -261,6 +261,7 @@ def _address_holds_key(url: str) -> bool:
     pairs = parse_qsl(parts.query, keep_blank_values=True) + parse_qsl(parts.fragment)
     return (
         bool(parts.password)
+        or parts.username not in (None, "", "git")  # a token is often given as the user name
         or any(v and (KEY_NAME.search(k) or _random(v)) for k, v in pairs)
         or any(_random(unquote(p)) for p in parts.path.split("/"))
     )
