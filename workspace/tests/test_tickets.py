@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from conftest import CONTRACTS
+from fakes import helper_on
 
 from orch import runs, runs_live, tickets
 from orch.errors import Refused
@@ -264,14 +265,13 @@ def test_wait_until_and_on(proj, run, new_ticket, validate):
 def test_wait_clear_hands_back_to_dispatcher_unless_a_helper_runs(proj, run, new_ticket, monkeypatch):
     """ORCH-4047: after `orch wait --clear` a ticket with no run is To do (the dispatcher starts it), not
     Working with no helper; while a helper still runs on it, it stays Working."""
-    from orch import runs
 
     tid = new_ticket()
     assert run("wait", tid, "--on", "external:Monitor")[0] == 0
     assert run("wait", tid, "--clear")[0] == 0
     t = read(proj, tid)
     assert t["waiting_on"] is None and t["status"] == "ready"
-    monkeypatch.setattr(runs, "held", lambda root, key: True)
+    helper_on(monkeypatch, lambda root, key: True)
     assert run("wait", tid, "--on", "external:Monitor")[0] == 0
     assert run("wait", tid, "--clear")[0] == 0
     assert read(proj, tid)["status"] == "active"

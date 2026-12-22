@@ -338,7 +338,7 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
     held = limitstop.active(root, now) is not None
     out = []
     for rec in runs_live.records(root):
-        if runs.state(rec) != "alive" or (only is not None and rec["ticket"] != only):
+        if not runs.snapshot(root, rec=rec).alive or (only is not None and rec["ticket"] != only):
             continue
         tid = rec["ticket"]
         live_now = rec.get("mode") == "live" and not rec.get("closing")
@@ -494,7 +494,7 @@ def _resumes(root: Path, now: float) -> list[dict]:
         if t.get("status") in FINISHED or any(w.get("kind") in WAIT_KINDS for w in waits):
             out.append({**row, "action": "unlimit"})  # the answer, the time or the other ticket wakes it
             continue
-        if rec and runs.state(rec) == "alive":
+        if runs.snapshot(root, rec=rec).alive:
             if rec.get("mode") != "live" or limit_of(root, rec) is None:
                 out.append({**row, "action": "unlimit"})  # it goes on already (a person, or a new turn)
                 continue

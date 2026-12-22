@@ -89,7 +89,7 @@ def finish_hint(ticket: dict) -> str | None:
 def _helper(root: Path, ticket: dict) -> tuple[str, dict | None]:
     """(none | idle | busy, run record): busy = a helper works or waits on something; idle = at its prompt."""
     rec = runs.read(root, ticket["id"])
-    if not rec or runs.state(rec) != "alive":
+    if not runs.snapshot(root, rec=rec).alive:
         return "none", rec
     sig = runwatch.signal(rec, runwatch.waiting_on(root, rec, ticket))
     return ("idle" if sig == "idle" else "busy"), rec
@@ -299,7 +299,7 @@ def _permission_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]
         live = (rec or {}).get("live") or {}
         if not rec or rec.get("mode") != "live" or live.get("state") != "attention":
             continue
-        if runs.state(rec) != "alive":
+        if not runs.snapshot(root, rec=rec).alive:
             continue
         secs = runwatch._age(live.get("since"), now)
         if secs is None or secs < PERMISSION_MINUTES * 60:

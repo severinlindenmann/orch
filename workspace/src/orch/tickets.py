@@ -3598,7 +3598,7 @@ def prepare_state(root: Path, ticket: dict) -> dict | None:
         from orch import runs, runs_live
 
         try:
-            gone = not runs.running(root, ticket["id"]) and ticket["id"] not in {
+            gone = not runs.snapshot(root, ticket["id"]).held and ticket["id"] not in {
                 t for t, _ in runs_live.waiting_line(root)
             }
         except Exception:  # noqa: BLE001 - a reader never fails on this
@@ -5736,7 +5736,7 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
             ticket["waiting_on"] = None
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
-                ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
+                ticket["status"] = "ready" if chat or not runs.snapshot(root, tid).held else "active"
 
 
 PICKED_UP = "Picked up the answer to "
@@ -6269,7 +6269,7 @@ def wait(
 
         # ORCH-4047: a cleared wait hands the ticket back to the dispatcher (To do); Working only while a
         # helper still runs on it, else it showed Working with no run and nothing ever started it
-        back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
+        back = "active" if runs.snapshot(root, load(root, tid)["id"]).held else "ready"
 
         def op(ticket):
             from orch import parked
@@ -6517,7 +6517,7 @@ def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wa
     stay on the ticket and count again when the run it woke ends."""
     from orch import runs  # runs imports tickets
 
-    back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
+    back = "active" if runs.snapshot(root, load(root, tid)["id"]).held else "ready"
 
     def op(ticket):
         if ticket.get("status") != "waiting" or expected not in active_waits(ticket):

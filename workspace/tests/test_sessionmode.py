@@ -4,6 +4,7 @@ allows, remembered per kind; raising it needs the signed-in person."""
 import os
 
 import pytest
+from fakes import helper_on
 
 from orch import adapters, config, manager, ownerpick, runs, runs_live, sessionmode, sessions, tickets
 from orch.errors import Refused
@@ -34,7 +35,7 @@ def fake_start(monkeypatch, claude):
     shells = set()
     monkeypatch.setattr(sessions, "shell_on", lambda root, tid: tid in shells)
     monkeypatch.setattr(sessions, "start_shell", lambda root, tid: shells.add(tid) is None)
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid in started)
+    helper_on(monkeypatch, lambda root, tid: tid in started)
     monkeypatch.setattr(
         runs, "read", lambda root, tid: {"permissions": modes.get(tid)} if tid in modes else None
     )

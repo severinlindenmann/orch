@@ -42,7 +42,7 @@ def scan(root: Path, now: datetime | None = None) -> tuple[list[dict], int]:
             not rec
             or rec.get("mode") != "live"
             or live.get("state") != "attention"
-            or runs.state(rec) != "alive"
+            or not runs.snapshot(root, rec=rec).alive
         ):
             continue
         try:

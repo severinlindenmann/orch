@@ -8,6 +8,7 @@ import subprocess
 import time
 
 import pytest
+from fakes import helper_on
 
 from orch import conpty, manager, runs, runs_live, sessions, tend, tickets
 from orch.errors import Refused
@@ -28,7 +29,7 @@ def fake_start(monkeypatch):
         return {"run": "r_x", "notes": []}
 
     monkeypatch.setattr(runs, "start", start)
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid in [s[0] for s in started])
+    helper_on(monkeypatch, lambda root, tid: tid in [s[0] for s in started])
     return started
 
 
@@ -115,7 +116,7 @@ def test_new_starts_each_helper_on_the_tool_and_model_picked(proj, monkeypatch):
         return {"run": "r_x", "notes": []}
 
     monkeypatch.setattr(runs, "start", start)
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid in [s[0] for s in started])
+    helper_on(monkeypatch, lambda root, tid: tid in [s[0] for s in started])
     monkeypatch.setattr(runs_live, "running", lambda root, tid: False, raising=False)
     monkeypatch.setattr(adapters, "load", lambda name, root=None: {"name": name, "capabilities": {}})
     c = sessions.new(proj, "chat", "human:t", model="haiku", agent="codex")
@@ -362,7 +363,7 @@ def test_session_stop_interrupts_the_helper_and_never_the_terminal(proj, monkeyp
     assert sessions.interrupt(proj, "empty")["interrupted"] is False  # never made
     tid = tickets.ensure_session(proj, "empty", "human:t")
     _, sent = _live(proj, tid, monkeypatch)
-    monkeypatch.setattr(runs, "running", lambda root, t: t == tid)
+    helper_on(monkeypatch, lambda root, t: t == tid)
     d = sessions.interrupt(proj, "empty")
     assert d["interrupted"] and d["open"] and d["id"] == tid and len(sent) == 1
 
@@ -377,7 +378,7 @@ def test_cli_session_stop_and_end_and_run_interrupt(proj, run, monkeypatch):
     assert code == 0 and "Ended the Plain terminal." in out and "History" not in out
     tid = tickets.ensure_session(proj, "empty", "human:t")
     _, sent = _live(proj, tid, monkeypatch)
-    monkeypatch.setattr(runs, "running", lambda root, t: t == tid)
+    helper_on(monkeypatch, lambda root, t: t == tid)
     code, out, _ = run("session", "stop", "empty")
     assert code == 0 and "Stopped the current step of the Empty helper" in out and len(sent) == 1
     code, out, _ = run("run", "interrupt", tid)

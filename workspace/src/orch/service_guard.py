@@ -33,7 +33,7 @@ def require_change(root: Path, by: str | None = None) -> None:
     if isolated(root):
         return
     if any(pagelaunch.remote_base(root, a) for a in addons.active(root)) or any(
-        runs.state(rec) == "alive" for rec in runs_live.records(root)
+        runs.snapshot(root, rec=rec).alive for rec in runs_live.records(root)
     ):
         raise Refused(
             "A helper shell cannot change services here while helpers or remote sign-in are active; "

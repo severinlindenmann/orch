@@ -7,8 +7,9 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+from fakes import helper_on
 
-from orch import runs, spaces, tickets
+from orch import spaces, tickets
 from orch.errors import Refused
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -234,9 +235,9 @@ def test_notes_edit_finish_and_reopen(proj, run, new_ticket, monkeypatch):
     assert doc["goal"] == "See Japan" and "icon" not in doc
     t = new_ticket("Flights")
     ok(run, "space", "add", sp["id"], t)
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid == t)
+    helper_on(monkeypatch, lambda root, tid: tid == t)
     assert "A helper works on" in refused(run, "space", "finish", sp["id"])
-    monkeypatch.setattr(runs, "running", lambda root, tid: False)
+    helper_on(monkeypatch, lambda root, tid: False)
     ok(run, "space", "finish", sp["id"])
     assert ticket(proj, t)["space"] == sp["id"]  # open tickets keep their space
     assert ok(run, "space", "list")["spaces"] == []
@@ -382,7 +383,7 @@ def test_finish_looks_again_under_the_lock(proj, run, new_ticket, monkeypatch):
         looks.append(tid)
         return len(looks) > 1
 
-    monkeypatch.setattr(runs, "running", running)
+    helper_on(monkeypatch, running)
     assert "A helper works on" in refused(run, "space", "finish", sp["id"])
     assert "finished_at" not in space_file(proj, sp["id"])
 

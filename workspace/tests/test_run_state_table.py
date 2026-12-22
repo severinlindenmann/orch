@@ -1,11 +1,13 @@
-"""ORCH-4930: what orch answers about a run for every combination of its stores (the claim record, the process,
-the terminal session, the ticket's status, the waiting input), and what each repair function does with it.
-These answers are pinned: a change here is a change of behaviour."""
+"""ORCH-4930: what orch answers about a run for every combination of its stores (the claim record, the
+process, the terminal session, the ticket's status, the waiting input), and what each repair function does
+with it. These answers are pinned: a change here is a change of behaviour."""
 
 import itertools
 import json
 import os
+import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -63,14 +65,68 @@ def _ticket(proj, tid, **fields):
 
 
 @pytest.mark.parametrize("kind", RECORDS)
-def test_state_held_and_running_for_every_record(proj, new_ticket, kind):
+def test_the_reader_for_every_record(proj, new_ticket, kind):
     tid = new_ticket()
     _put(proj, tid, kind)
     want = RECORDS[kind][1]
     rec = runs.read(proj, tid)
     assert (runs.state(rec) if rec else None) == want
-    assert runs.held(proj, tid) is (want in HELD)
-    assert runs.running(proj, tid) is (want in HELD)
+    for snap in (runs.snapshot(proj, tid), runs.snapshot(proj, rec=rec), runs.snapshot(None, rec=rec)):
+        assert snap.rec == rec and snap.state == want
+        assert snap.alive is (want == "alive") and snap.held is (want in HELD)
+
+
+WHY = {
+    "none": "no helper holds the ticket",
+    "process runs": "its process runs",
+    "process gone": "its process is gone",
+    "only the agent runs": "its process runs",
+    "both gone": "its process is gone",
+    "by hand, fresh": "claimed without a process, last heard of at 20",
+    "by hand, quiet 40 min": "claimed without a process, last heard of at 20",
+    "no process, no time": "claimed without a process, last heard of at an unknown time",
+}
+
+
+@pytest.mark.parametrize("kind", RECORDS)
+def test_the_reader_says_why(proj, new_ticket, kind):
+    tid = new_ticket()
+    _put(proj, tid, kind)
+    assert runs.snapshot(proj, tid).why.startswith(WHY[kind])
+
+
+def test_the_reader_brings_the_waiting_input_and_the_terminal_session(proj, new_ticket, monkeypatch):
+    tid = new_ticket()
+    asked = []
+    monkeypatch.setattr(runs_live, "session_exists", lambda root, t: asked.append(t) or True)
+    rec = _put(proj, tid, "process runs")
+    runs.pending_add(proj, tid, "human:tester", "text", "and the footer")
+    snap = runs.snapshot(proj, rec=rec)
+    assert snap.held and asked == []  # the terminal program is asked only when somebody wants to know
+    assert [i["text"] for i in snap.pending] == ["and the footer"]
+    assert snap.session is True and snap.session is True and asked == [tid]
+
+
+def test_the_reader_judges_a_record_at_a_given_time(proj, new_ticket):
+    rec = _put(proj, new_ticket(), "by hand, fresh")
+    assert runs.snapshot(proj, rec=rec, at=time.time() + 40 * MIN).state == "maybe-stale"
+
+
+def test_nothing_else_decides_whether_a_helper_runs():
+    """ORCH-4925: outside runs.py every caller asks runs.snapshot(), so no two surfaces can disagree."""
+    repo = Path(runs.__file__).resolve().parents[3]
+    folders = [repo / "workspace" / "src", *(repo / "workspace-addons").glob("*/src")]
+    assert len(folders) > 5
+    old = re.compile(r"\b\w*runs\.(state|held|running)\(|from orch\.runs import .*\b(state|held|running)\b")
+    found = [
+        f"{p.relative_to(repo)}:{n}"
+        for folder in folders
+        for p in folder.rglob("*.py")
+        if p != Path(runs.__file__).resolve()
+        for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+        if old.search(line)
+    ]
+    assert found == [], "ask runs.snapshot(root, tid) or runs.snapshot(root, rec=rec) instead"
 
 
 @pytest.mark.parametrize("kind", RECORDS)

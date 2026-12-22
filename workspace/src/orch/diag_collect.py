@@ -167,7 +167,7 @@ def runs_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]:
             "pid_started": rec.get("pid_started"),
             "agent_pid": rec.get("agent_pid"),
             "agent_pid_started": rec.get("agent_pid_started"),
-            "process": runs.state(rec, now),  # alive | dead | maybe-stale (pure)
+            "process": runs.snapshot(root, rec=rec, at=now).state,  # alive | dead | maybe-stale (pure)
             "live_state": live.get("state"),
             "live_since": live.get("since"),
             "live_age_s": _age(live.get("since"), now),

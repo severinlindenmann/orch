@@ -4,6 +4,7 @@ import json
 import shutil
 
 import pytest
+from fakes import helper_on
 
 from orch import manager, runs, runs_live, session_ids, tickets
 
@@ -16,7 +17,7 @@ def fake_manager(monkeypatch):
         "start",
         lambda root, tid, by, fresh=False, **kw: started.append(tid) or {"run": "r_x", "notes": []},
     )
-    monkeypatch.setattr(runs, "running", lambda root, tid: bool(started))
+    helper_on(monkeypatch, lambda root, tid: bool(started))
     monkeypatch.setattr(runs_live, "stop", lambda root, tid, hold=False: bool(started.clear()) or True)
     return started
 
