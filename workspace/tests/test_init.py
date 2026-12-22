@@ -273,9 +273,23 @@ def test_refuses_skills_dir_pointing_outside(proj, run, tmp_path_factory):
 
 
 def test_init_says_what_it_linked_and_what_is_next(proj, run):
-    code, out, _ = run("init")
-    assert code == 0 and "Linked for: Claude" in out and "Your agent can now use tickets." in out
-    assert "Your agent will be allowed to work in this folder." in out
+    code, out, _ = run("init", "--json")
+    said = json.loads(out)["details"]
+    assert code == 0 and any(x.startswith("Linked for: Claude") for x in said)
+    assert "Your helper is allowed to work in this folder." in said
+
+
+def test_init_prints_the_short_text_and_doctor_the_facts(proj, run):
+    """ORCH-4900: a few short lines; the long facts moved to orch doctor."""
+    assert run("init", "--code", "MP")[0] == 0
+    out = run("init")[1].splitlines()
+    assert out[0] == "orch is ready in this folder."
+    assert "Tickets     .orch/tickets/ (stay on this computer), keys MP-1, MP-2, ..." in out
+    assert "Details: orch doctor" == out[-2] and out[-1] == 'Next: orch ticket new "<title>"'
+    assert not [x for x in out if x.startswith(("Skill", "Ticket keys", "Permissions", "Linked for"))], out
+    facts = run("doctor")[1]
+    assert "ok       Ticket keys MP-1, MP-2" in facts and "ok       Permissions auto: helpers" in facts
+    assert "Your helper is allowed to work in this folder." in facts
 
 
 def test_no_agent_found_links_nothing(proj, run, monkeypatch):
@@ -1085,7 +1099,7 @@ def _ours(doc, event):
 
 
 def test_reminder_settings_created_with_both_hooks(proj, run):
-    code, out, _ = run("init")
+    code, out, _ = run("init", "--json")
     assert code == 0 and "Reminder" in out
     doc = _local_settings(proj)
     for event in ("SessionStart", "UserPromptSubmit"):
@@ -1619,7 +1633,7 @@ def test_new_workspace_checks_only_what_it_adds(proj, run, monkeypatch, tmp_path
     monkeypatch.delenv("DATABRICKS_CONFIG_FILE", raising=False)
     monkeypatch.setattr(health.shutil, "which", lambda b: f"/bin/{b}" if b == "databricks" else None)
     assert "databricks" in [r["name"] for r in health.known_recipes()]  # set up on this computer
-    code, out, _ = run("init")
+    code, out, _ = run("init", "--json")
     assert code == 0
     assert checkfiles.present(proj)
     assert "databricks" not in [r["name"] for r in health.recipes(proj)]
