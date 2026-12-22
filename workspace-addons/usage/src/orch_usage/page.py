@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, batch, computer, gateway, routing, share, spread, store, switching, when
+from . import apikey, batch, computer, gateway, onebox, routing, share, spread, store, switching, when
 from .store import PERIOD_WORDS
 
 HISTORY_DAYS = 30
@@ -174,11 +174,11 @@ def starts_line(accounts: list[dict], starts: dict) -> dict:
     return {**line, "text": text}
 
 
-def status_line(accounts: list[dict], all_at_limit: bool = False, starts: dict | None = None) -> dict | None:
+def status_line(accounts: list[dict], starts: dict | None = None) -> dict | None:
     """The one plain line at the top of the page (ORCH-640): the account in use, what is left and when it resets.
 
     `text` is the sentence without the time; `resets_at` is the time the page writes after it (UI.stamp, R7.5).
-    `tone`: ok, attn (little left, full, over its limit, every account at its limit) or none (no account in use).
+    `tone`: ok, attn (little left, full, over its limit) or none (no account in use).
     Always a line, so the page opens with it (ORCH-3740): with no subscription it says what is missing."""
     subs = [a for a in accounts if a["type"] == "subscription"]
     if not subs:
@@ -188,16 +188,6 @@ def status_line(accounts: list[dict], all_at_limit: bool = False, starts: dict |
         return starts_line(accounts, starts)
     cur = next((a for a in subs if a.get("active")), None)
     if cur is None:
-        if all_at_limit:
-            resets = sorted(
-                str(b["resets_at"]) for a in subs if a["on"] for b in a["bars"] if b.get("resets_at")
-            )
-            return {
-                "tone": "attn",
-                "account": None,
-                "text": "Every account is at its limit",
-                "resets_at": resets[0] if resets else None,
-            }
         return {"tone": "none", "account": None, "text": "No account in use right now", "resets_at": None}
     tight = _tightest(cur)
     head = f"{cur['label']} in use"
@@ -209,7 +199,7 @@ def status_line(accounts: list[dict], all_at_limit: bool = False, starts: dict |
             "resets_at": None,
         }
     (value, unit, share), b = tight
-    low = share <= LOW_LEFT or cur["state"] in ("full", "limit") or all_at_limit
+    low = share <= LOW_LEFT or cur["state"] in ("full", "limit")
     return {
         "tone": "attn" if low else "ok",
         "account": cur["label"],
@@ -453,8 +443,7 @@ def _runs_out(root: Path, fc: dict | None) -> dict | None:
 
 
 def build(data: dict, root: Path) -> dict:
-    """The page model from `cli.gather()` (accounts with use) plus switching, the warning and the history."""
-    memory = switching._read(switching.memory_path(root))
+    """The page model from `cli.gather()` (accounts with use) plus switching, the one box and the history."""
     tz, now = when.zone(root), datetime.now(UTC)
     accounts, removed = [], []
     checks = gateway.last_checks(root)
@@ -518,16 +507,13 @@ def build(data: dict, root: Path) -> dict:
             acc["state"] = "limit"
     fc = _forecast(root, data)  # ORCH-3065: how long each kind of work lasts at today's pace
     subs = [a for a in accounts if a["type"] == "subscription"]
-    on_subs = [a for a in subs if a["on"]]
-    all_at_limit = bool(memory.get("all_at_limit")) and len(on_subs) > 0
+    owner = computer.view(root, computer.shared_dir(root))
     starts = data.get(
         "starts"
     )  # ORCH-4911: one account per helper: where the next one starts (routing.next_start)
     per_start = starts is not None
-    if per_start:  # the start's own judgement counts, not the loop's: it looks for an account to switch to
-        all_at_limit = starts["account"] is None and starts["until"] is not None
     shown = starts if len(subs) > 1 else None  # with one account there is no choice to name
-    return {
+    model = {
         "schema": "orch.usage-page/1",
         "at": store.now(),
         "signed_out": _signed_out(root),
@@ -536,29 +522,23 @@ def build(data: dict, root: Path) -> dict:
         # helpers start on their own account here, so the login is never switched and Switch by itself does nothing
         "per_start": per_start,
         "starts": {"account": shown["account"], "until": shown["until"]} if shown else None,
+        "way": PER_HELPER if shown else None,
         # ORCH-943: the one workspace on this computer that switches (None: the workspace keeps Usage alone)
-        "switcher_owner": computer.view(root, computer.shared_dir(root)),
-        # the loop's last look said no account is good: helpers wait soon
-        "all_at_limit": all_at_limit,
+        "switcher_owner": owner,
         "one_account": len(subs) <= 1,
         "flapping": None if per_start else switch_flapping(root),
-        # the page draws its own banner for "every account is at its limit": no second box with the same sentence
         "near": data.get("near"),  # the same line `orch usage list` prints (near.warning)
         "near_fix": data.get(
             "near_fix"
         ),  # the click that raises that limit (near.button): the page shows a button
-        "warnings": [
-            w
-            for w in data["warnings"]
-            if not ((all_at_limit or per_start) and w == switching.ALL_AT_LIMIT_ALERT)
-        ],
+        "warnings": list(data["warnings"]),
         # kinds of work whose starts wait now (routing): one line each, in the kinds' order
         "waiting": [
             {"kind": store.KIND_WORDS[k], "why": h.get("why") or "", "tickets": len(h.get("tickets") or [])}
             for k, h in sorted(routing.held(root).items(), key=lambda kv: store.KINDS.index(kv[0]))
         ],
         "accounts": accounts,
-        "status": status_line(accounts, all_at_limit, shown),
+        "status": status_line(accounts, shown),
         "removed": removed,
         "spread": spread.build(root, accounts),
         # one money limit over every account of a provider (one row per provider with a money account)
@@ -586,6 +566,14 @@ def build(data: dict, root: Path) -> dict:
         "others": others_view(data.get("others") or [], root),
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
+    # ORCH-4912: at most one box above the accounts; a full account whose work moved on is said in the top line only
+    moves = per_start or model["switching"] or bool(owner and not owner.get("mine") and owner.get("running"))
+    model["box"] = box = onebox.pick(model, now, moves, starts)
+    if box and (box["kind"] == "all-full" or box["kind"] == "unread" and not shown):
+        model["status"] = None  # the box says it; a line about the account in use would say it twice or guess
+    elif not shown:
+        model["status"]["full"] = onebox.moved_on(model, now, moves)
+    return model
 
 
 def stops(data: dict, root: Path) -> dict:

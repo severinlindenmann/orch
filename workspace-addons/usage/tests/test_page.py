@@ -177,10 +177,8 @@ def test_bad_clicks_are_refused_and_change_nothing(cli, fake_switcher, ws, verb,
     assert (store.usage_dir(ws) / "accounts.json").read_text() == before
 
 
-def test_all_at_limit_and_one_account(cli, fake_switcher, ws):
+def test_accounts_gone_from_the_switcher_still_count(cli, fake_switcher, ws):
     _seed(cli)
-    switching._write(switching.memory_path(ws), {"all_at_limit": True})
-    assert page.build(usage_cli.gather(ws), ws)["all_at_limit"] is True
     data = switcher_data()
     data["accounts"] = data["accounts"][:1]
     fake_switcher.answer(data)
@@ -202,16 +200,6 @@ def test_gone_from_the_switcher_says_so_while_off(cli, fake_switcher, ws):
     assert row["state"] == "off" and row["missing"] is True
     shown = page.build(usage_cli.gather(ws), ws)["accounts"][0]
     assert shown["missing"] is False
-
-
-def test_every_account_at_limit_is_one_box_not_two(cli, fake_switcher, ws):
-    _seed(cli)
-    switching._write(
-        switching.memory_path(ws), {"all_at_limit": True, "alerts": [switching.ALL_AT_LIMIT_ALERT]}
-    )
-    m = page.build(usage_cli.gather(ws), ws)
-    assert m["all_at_limit"] is True
-    assert switching.ALL_AT_LIMIT_ALERT not in m["warnings"]
 
 
 def test_one_account_only(cli, fake_switcher, ws):
@@ -356,30 +344,6 @@ def test_status_line_states_without_numbers_or_without_an_account_in_use():
         "text": "No account in use right now",
         "resets_at": None,
     }
-    full = [
-        {
-            "period": "5h",
-            "label": "Last 5 hours",
-            "unit": "%",
-            "used": 100.0,
-            "resets_at": "2026-11-24T20:00:00Z",
-        }
-    ]
-    soon = [
-        {
-            "period": "5h",
-            "label": "Last 5 hours",
-            "unit": "%",
-            "used": 99.0,
-            "resets_at": "2026-11-24T19:00:00Z",
-        }
-    ]
-    line = page.status_line([_acc("P1", bars=full), _acc("P2", bars=soon)], all_at_limit=True)
-    assert (line["tone"], line["text"], line["resets_at"]) == (
-        "attn",
-        "Every account is at its limit",
-        "2026-11-24T19:00:00Z",
-    )  # the first one to start again
 
 
 def test_page_model_carries_the_status_line(cli, fake_switcher, ws):

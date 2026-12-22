@@ -67,7 +67,7 @@ def test_no_full_account_warning_while_another_account_takes_the_work(full_login
     switching.look(ws, switch=lambda slot: pytest.fail("switched the login"))
     m = _page(ws)
     assert m["near"] is None and m["near_fix"] is None
-    assert m["all_at_limit"] is False and m["flapping"] is None and m["warnings"] == []
+    assert m["box"] is None and m["flapping"] is None and m["warnings"] == []
 
 
 def test_the_last_account_with_room_is_still_worth_a_warning(full_login, ws):
@@ -80,9 +80,9 @@ def test_the_last_account_with_room_is_still_worth_a_warning(full_login, ws):
 def test_every_account_full_says_when_there_is_room_again(full_login, ws):
     full_login.answer(switcher_data(first=(100.0, 44.0), second=(100.0, 61.0), third=(100.0, 20.0)))
     m = _page(ws)
-    assert m["all_at_limit"] is True and m["starts"]["account"] is None
-    assert m["status"]["text"] == "One account per helper · no account has room now"
-    assert m["status"]["tone"] == "attn" and m["status"]["resets_at"] == m["starts"]["until"]
+    assert m["box"]["title"] == "All 3 accounts are full" and m["starts"]["account"] is None
+    assert m["box"]["until"] == m["starts"]["until"] and m["status"] is None  # the box says it (ORCH-4912)
+    assert m["way"] == "One account per helper"
     assert m["starts"]["until"].startswith("2026-11-16T19:")
 
 
@@ -130,7 +130,7 @@ def test_an_account_whose_use_is_not_read_counts_as_room(full_login, ws):
 def test_use_that_cannot_be_read_names_no_account(full_login, ws):
     full_login.answer("not json")
     m = _page(ws)
-    assert m["starts"] == {"account": None, "until": None} and m["all_at_limit"] is False
+    assert m["starts"] == {"account": None, "until": None} and m["box"]["kind"] == "unread"
     assert m["status"]["text"] == "One account per helper · each helper starts on the first account with room"
 
 
