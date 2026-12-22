@@ -82,8 +82,8 @@ def found(root: Path, *, account_home: Path | None = None, environ: dict | None 
 
 
 def _same(there: dict, row: dict) -> bool:
-    """The workspace list has this very server under this name already."""
-    mine = there.get(row["as"])
+    """The workspace list has this very server under this name already, blocked tools aside."""
+    mine = {k: v for k, v in (there.get(row["as"]) or {}).items() if k != "blocked_tools"}
     return bool(mine) and row["entry"] is not None and _shape(mine) == _shape(row["entry"])
 
 
@@ -131,7 +131,7 @@ def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
         # moved without its limit, helpers could use more of the server than the person allowed
         out["why"] = "it limits which of its tools may be used, and orch cannot keep that limit yet"
         return out
-    # an empty value says nothing (Claude writes "env": {}); a key field of the other kind is an odd entry
+    # an empty value says nothing (some tools write "env": {}); a key field of the other kind is an odd entry
     entry = {k: v for k, v in raw.items() if k not in skip and v not in (None, {}, [], "")}
     if entry.get("type") in ("streamable-http", "streamable_http"):
         entry["type"] = "http"
@@ -199,7 +199,7 @@ def _env_key(raw: dict, env: dict) -> dict:
     if not all(isinstance(v, str) for v in table.values()):
         return {"why": "its settings are not readable"}
     values = {str(k): _fill(v, env) for k, v in table.items()}
-    for n in names:  # Codex: passed on from the environment, by name
+    for n in names:  # passed on from the environment, by name
         n = n.get("name") if isinstance(n, dict) else n
         if isinstance(n, str):
             values.setdefault(n, env.get(n))
@@ -395,6 +395,8 @@ def move(
             raise Refused(f"{new} is an https address: orch signs in to it with orch mcp signin {new}.")
         if old and old.get("label"):  # the name a person gave it here stays
             row["entry"] = {**row["entry"], "label": old["label"]}
+        if old and old.get("blocked_tools"):  # moving a server in again never unblocks a tool
+            row["entry"] = {**row["entry"], "blocked_tools": old["blocked_tools"]}
         row["own_signin"] = own_signin or row["own_signin"] or (old or {}).get("signin") == "computer"
         if row["own_signin"]:
             row["entry"]["signin"] = "computer"

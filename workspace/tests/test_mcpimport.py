@@ -394,3 +394,12 @@ def test_odd_files_and_the_next_step(proj):
     assert [r["name"] for r in rows] == ["docs"]
     assert "orch mcp import <name>" in nextstep.hint("mcp import", {"servers": rows}, None)
     assert "orch mcp list" in nextstep.hint("mcp import", {"moved": []}, None)
+
+
+def test_moving_a_server_in_again_keeps_its_blocked_tools(proj, person):
+    """ORCH-4595: the list a person set here is not lost when the tool's own entry is moved in again."""
+    mcplist.add(proj, "drive", url="https://d.example/mcp", block=["create_file"])
+    _claude({"drive": {"url": "https://d.example/mcp"}})
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    assert _listed(proj)["drive"]["blocked_tools"] == ["create_file"]
+    assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file"]

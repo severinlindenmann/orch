@@ -43,12 +43,17 @@ refused.
 
     orch mcp list                              # what helpers get: source, state, one sign-in state per server
     orch mcp add <name> --url https://...      # a server for this workspace (or: orch mcp add <name> -- <program> [args])
-    orch mcp import                            # the servers set up inside Claude, Codex or Copilot (names only, no keys)
+    orch mcp add <name> --url https://... --block create_file,delete_file   # single tools helpers do not get
+    orch mcp import                            # the servers set up inside a helper tool (names only, no keys)
     orch mcp import <name>                     # move one in: its key goes to orch's key store (a person only)
     orch mcp remove <name>
     orch mcp ok <name> --seen <version>        # a person's OK for a new or changed server (a person only)
     orch mcp signin <name>                     # sign in once for every tool; kept by orch outside the folder (a person only)
     orch mcp signout <name>
+
+Blocked tools (a read-only Drive): exact names, as the server lists them. Adding the server again keeps its list;
+`--block-none` clears it. Any change waits for a person's OK. A helper tool that cannot block single tools does not get
+that server. A blocked tool is not offered to helpers; for a hard limit give the server a sign-in with fewer rights.
 
 A server a helper adds waits for a person's OK. The relay admin's servers come with `orch relay refresh`; a workspace
 server cannot take their name. Never write a key into `.orch/mcp.json`: the sign-in is the only way a key reaches it.
