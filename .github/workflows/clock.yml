@@ -4,6 +4,8 @@ name: clock
 # (#1421); each time develop stayed red for an hour and the merge queue dropped about ten pull requests.
 # 22:30 catches "now + a few hours" that crosses midnight; 23:59:40 ticks over midnight in the first seconds, so a
 # fixture made "a few minutes ago" lands on yesterday. scripts/at-clock.sh moves only the wall clock (libfaketime).
+# ORCH-4970: a merge queue group runs 23:59:40 only (ci.yml passes `at`); every other run takes both hours. In 535
+# group checks of 15-22 Dec, 22:30 alone caught no real day or midnight mistake.
 # ORCH-1118: one cell ran everything in a row (about 15 min, and up to the 30-minute limit when it hung); now each hour
 # runs in four parts at the same time, about 5 min each, with a short limit per step.
 # ORCH-2363 (owner 27 Nov): quarantined (it made most red merge queue groups); back in ci.yml with ORCH-2427 after its
@@ -18,6 +20,10 @@ on:
         description: "where it runs, as a JSON list of runs-on values, one leg each: [\"ubuntu-latest\"], or the orch edge runner's labels, or both on a release pull request (ci.yml job route, ORCH-1126)"
         type: string
         default: '["ubuntu-latest"]'
+      at:
+        description: "the fake hours (UTC), as a JSON list, one set of four parts each"
+        type: string
+        default: '["22:30:00", "23:59:40"]'
 permissions:
   contents: read
 env:
@@ -32,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        at: ["22:30:00", "23:59:40"]
+        at: ${{ fromJSON(inputs.at) }}
         # parts of about the same length (20 Nov at the fake clock: sync 4.6 min, factory 3.2 + dashboard 1.5,
         # workspace 3.5, the rest 1.5 min plus the page tests)
         part: [sync, factory-dashboard, workspace, rest]
