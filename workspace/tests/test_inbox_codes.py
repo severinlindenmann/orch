@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from orch import config, inbox_codes, inbox_drop, inbox_sorted, inbox_suggest, runs, tickets
+from orch import config, inbox_codes, inbox_drop, inbox_place, inbox_sorted, inbox_suggest, runs, tickets
+from orch.errors import Refused
 
 ME = "human:tester"
 AIRLINE = (
@@ -167,10 +168,17 @@ def test_a_sure_model_guess_from_outside_is_only_proposed(proj, monkeypatch, sou
     config.set_sort_on(proj, source)
     config.set_sort_sure(proj, "50")
     t = _ticket(proj, "Tax return")
-    _model(monkeypatch, t["key"], 99)
+    _model(monkeypatch, t["key"], 100)
     (mid,) = _drop(proj, "Re: Tax return, new bank details", source=source)
     r = inbox_suggest.run(proj)
     assert r["put"] == [] and _row(proj, mid)["guess"]["ticket"]["id"] == t["id"] and not _notes(proj, t)
+    for put in (
+        lambda: inbox_drop.put(proj, [mid], t["id"], how="guess", by="orch"),
+        lambda: inbox_place.put(proj, mid, t["id"], how="guess", by="orch"),
+    ):
+        with pytest.raises(Refused, match="may not reach"):  # the lock at the door, whoever calls it
+            put()
+    assert _row(proj, mid)["ticket"] is None and not _notes(proj, t)
 
 
 @pytest.mark.parametrize("text", ["About {key}", "Order 123456789", "We use SHA256"])
