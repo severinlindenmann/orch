@@ -212,7 +212,10 @@ final class MacLink {
         relay = MacRelay(keys: keys, tokens: tokens, device: dev)
         let puts = MacPuts(home: home)
         putPath = { puts.path($0) }
-        if let dev { files.write("lastdevice.json", [dev.device]) }
+        if let dev {
+            if let last = files.read("lastdevice.json", [String].self), last != [dev.device] { newDevice(dev.device) }
+            files.write("lastdevice.json", [dev.device])
+        }
         session.onStop = { [weak self] s, reason in self?.sessionStopped(s, reason) }
     }
 
@@ -235,7 +238,7 @@ final class MacLink {
         save()
         if !on {
             endSession(.gone)
-            for id in sessionCards { closeCard(id); cards[id]?(.cancelled) }
+            endCards()
         }
     }
 
@@ -288,8 +291,7 @@ final class MacLink {
         do {
             let s = try await relay.startSignIn(origin: origin, name: name, base: base)
             let back = try await open(s.url)
-            let d = try await relay.finishSignIn(s, callback: back, name: name)
-            newDevice(d.device)
+            _ = try await relay.finishSignIn(s, callback: back, name: name) { self.newDevice($0) }
             problem = nil
             save()
             startStream()
@@ -312,12 +314,20 @@ final class MacLink {
         places = []
         sentTicks = nil
         lastEventId = nil
+        files.write("ticked.json", ticked)
+        files.write("checked.json", checked)
+        files.write("grants.json", grants)
         files.write("lastdevice.json", [id])
+    }
+
+    /// End the open cards (of one workspace): what they ask for can no longer be allowed.
+    private func endCards(of ws: String? = nil) {
+        for id in Array(cards.keys) where ws == nil || cardWs[id] == ws { closeCard(id); cards[id]?(.cancelled) }
     }
 
     func signOut() async {
         endSession(.gone)
-        for id in Array(cards.keys) { closeCard(id); cards[id]?(.cancelled) }
+        endCards()
         streamTask?.cancel()
         streamTask = nil
         await relay.signOut()
@@ -379,6 +389,7 @@ final class MacLink {
             if let k = place.signKey, MS.b64urlEncode(k) != c.key {
                 c.keyChanged = true
                 if session.sessionWs == place.id { endSession(.gone) }
+                endCards(of: place.id)
             } else if place.signKey != nil {
                 c.keyChanged = false
             }
@@ -415,7 +426,7 @@ final class MacLink {
         guard let place = places.first(where: { $0.id == ws }) else { return "This workspace is not offered now." }
         guard let key = place.signKey else { return "This workspace has no key yet. Open orch there once and try again." }
         if let c = checked[ws], c.key == MS.b64urlEncode(key), !c.keyChanged {
-            return await setTicked(ticked + [ws])
+            return await addTick(ws)
         }
         return await startCheck(place, key: key)
     }
@@ -434,15 +445,19 @@ final class MacLink {
         if session.sessionWs == ws { endSession(.gone) }
         ticked.removeAll { $0 == ws }
         save()
+        endCards(of: ws)
         if places.isEmpty { await refreshPlaces() }
         _ = await sendTicks(ticked)
     }
 
-    private func setTicked(_ list: [String]) async -> String? {
-        let l = Array(NSOrderedSet(array: list)) as? [String] ?? list
-        if let why = await sendTicks(l) { return why }
-        ticked = l
+    private func addTick(_ ws: String) async -> String? {
+        let before = ticked
+        if let why = await sendTicks(before.filter { $0 != ws } + [ws]) { return why }
+        // the list may have changed while the relay answered (an untick): add to the list as it is now
+        let changed = ticked != before
+        if !ticked.contains(ws) { ticked.append(ws) }
         save()
+        if changed { _ = await sendTicks(ticked) }
         return nil
     }
 
@@ -523,7 +538,7 @@ final class MacLink {
             c.sealCreated = st.createdMs
         }
         // ticked first: code B would let the workspace count this Mac as checked although nothing is ticked
-        if await setTicked(ticked + [ws]) != nil {
+        if await addTick(ws) != nil {
             guard rounds[ws]?.id == r.id else { return false }
             r.state = .failed("relay")
             rounds[ws] = r
@@ -678,6 +693,11 @@ final class MacLink {
                              opens: r.action == "mac.open_file" ? macOpens(r.args) : "")
             let a = await askCard(ask, ws: r.ws)
             asking.remove(r.id)
+            // the card may have waited minutes: what the person turned off meanwhile stays off
+            if a == .once || a == .always, let why = noLonger(r, key: c.key) {
+                await answer(r, status: "refused", decided: "off", reason: why, line: line)
+                return
+            }
             switch a {
             case .once: decided = "once"
             case .always:
@@ -712,6 +732,13 @@ final class MacLink {
             result = .failed("not_available")
         }
         await answer(r, status: result.status, decided: decided, reason: result.reason, line: line, result: result)
+    }
+
+    /// Why a request may not run any more after its card was answered (nil: it may).
+    private func noLonger(_ r: MacRequest, key: String) -> String? {
+        guard signedIn, settings.on, usable(r.ws), checked[r.ws]?.key == key,
+              let f = macFeature(for: r.action), settings.rule(f) != .off else { return "off" }
+        return nil
     }
 
     /// Show a card and wait for the person (at most 5 minutes, then expired).

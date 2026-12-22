@@ -182,7 +182,8 @@ final class MacRelay {
     }
 
     /// The callback `orch-companion://signin/back?code=…&state=…` → the device. Sends the seal statement right after.
-    func finishSignIn(_ start: SignInStart, callback: URL, name: String) async throws -> MacDevice {
+    /// `known` gets the device id before anything else can fail or use it.
+    func finishSignIn(_ start: SignInStart, callback: URL, name: String, known: @MainActor (String) -> Void = { _ in }) async throws -> MacDevice {
         let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard callback.scheme == "orch-companion", items.first(where: { $0.name == "state" })?.value == start.state,
               let code = items.first(where: { $0.name == "code" })?.value else {
@@ -192,6 +193,7 @@ final class MacRelay {
                                        signed: false, base: start.base)
         guard s == 200, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let dev = o["device"] as? String,
               let tok = o["token"] as? String, let p = o["person"] as? [String: Any] else { throw fail(s, data) }
+        await known(dev)
         tokens.write(tok)
         let d = MacDevice(origin: start.origin, device: dev, personId: p["id"] as? String ?? "", personName: p["name"] as? String ?? "",
                           name: name, signedIn: Date().timeIntervalSince1970, base: start.base)
