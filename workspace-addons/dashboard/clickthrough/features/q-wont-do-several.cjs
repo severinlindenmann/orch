@@ -2,7 +2,7 @@
 // that are not needed, one yes marks them all, and an answer given on a phone says which phone it was.
 module.exports = {
   name: "Question: one yes for several tasks, and the phone's name on an answer",
-  covers: [],
+  covers: ['page:ticket', 'answer'],
   async run({ page, open, reload, must, orch, python, workspace, until, shot }) {
     const tid = JSON.parse(orch('ticket', 'new', 'Newsletter for spring', '--json')).id;
     for (const step of ['Write the text', 'Print it on paper', 'Send it by post']) orch('check', 'add', tid, step);
