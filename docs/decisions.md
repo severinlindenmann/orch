@@ -375,3 +375,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
+- 2026-12-22 (ORCH-4904, owner pick B on q1, `security`): **orch does not ask its own repeat questions.** A security
+  review with a problem makes no card: the release waits (as before) and one line under Answered names the pull request
+  and the finding, with Release anyway; only a person's click on it lets the release go. A Usage rule the person said is
+  applied at once by `orch usage propose`, with one line and Undo (2 days, while nobody changed the rule since). This
+  replaces "a rule said becomes a card the person applies" (ORCH-3037). Accepted: a helper names the person's words
+  itself; every change is in the Usage history with those words.

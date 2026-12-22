@@ -677,13 +677,15 @@ function reviewListGroup(g) {
 // The Reviewer's line under the list (W-036): what it did today in one line; Look opens Answered, where each entry
 // has its reason and Undo.
 function reviewReviewerLine() {
-  const rows = reviewAccepted().filter(a => !a.earlier && a.undone !== true && !reviewUndone.has(reviewRowKey(a)));
-  if (!rows.length) return null;
+  const all = reviewAccepted().filter(a => !a.earlier && a.undone !== true && !reviewUndone.has(reviewRowKey(a)));
+  if (!all.length) return null;
+  const rows = all.filter(a => !a.itself), own = all.length - rows.length;
   const acc = rows.filter(a => !a.answer && !a.back).length, back = rows.filter(a => a.back).length, ans = rows.filter(a => a.answer).length;
   const parts = [acc ? 'accepted ' + acc : '', back ? 'sent back ' + back : '', ans ? 'answered ' + ans : ''].filter(Boolean);
   const look = h('button', {type:'button', className:'btn ghost sm', 'data-review-look':''}, 'Look');
   look.onclick = () => reviewShow('answered');
-  return h('div', {className:'card-row', 'data-review-reviewer':''}, h('p', {className:'meta grow'}, 'The Reviewer ' + parts.join(', ') + ' for you today.'), look);
+  return h('div', {className:'card-row', 'data-review-reviewer':''}, h('p', {className:'meta grow'}, 
+    [parts.length ? 'The Reviewer ' + parts.join(', ') + ' for you today.' : '', own ? 'orch did ' + own + (own === 1 ? ' thing' : ' things') + ' by itself.' : ''].filter(Boolean).join(' ')), look);
 }
 function reviewListNodes(deck, follow = false) {
   const m = reviewListModel(deck, follow), queue = reviewQueueLine(), reviewer = reviewScope ? null : reviewReviewerLine();
@@ -815,9 +817,36 @@ function reviewAcceptedRow(a) {
 // W-036 / O-04: the first block of the Answered view (no longer a column under the list): every entry with its reason,
 // Send back and Undo. What the Reviewer may accept is unchanged.
 function reviewAcceptedCard() {
-  const rows = reviewAccepted();
+  const rows = reviewAccepted().filter(a => !a.itself);
   if (!rows.length) return null;
   return card('review-accepted', 'What the Reviewer did', '', rows.map(reviewAcceptedRow));
+}
+// ORCH-4904 (owner's pick B, 22 Dec): what orch did itself instead of asking a question that always gets the same answer:
+// one line each (a release that waits for a security fix, a Usage rule as you said it) with its details and the one way
+// back (Release anyway, Undo). A click is the person's answer; the part of orch that did it acts on it.
+const reviewChosen = new Map();
+async function reviewTakeBack(a) {
+  if (snapshot || !a.undo) return false;
+  const r = await act('review.undo', {ticket:a.ticket, question:a.question});
+  window.orch.toast(r.ok ? (a.undo_label === 'Undo' ? 'Undone' : clean(a.undo_label) + ': saved') : String(r.text || 'Could not save it. Try again.').slice(0, 200), r.ok ? 'ok' : 'error');
+  if (r.ok) { reviewChosen.set(reviewRowKey(a), a.undo_label); reviewUndone.add(reviewRowKey(a)); render(); }
+  return r.ok;
+}
+function reviewItselfRow(a) {
+  const key = reviewRowKey(a), line = clean(a.why || ''), cut = line.indexOf(': ');
+  const chosen = a.chosen || reviewChosen.get(key);
+  const note = chosen ? (chosen === 'Undo' ? 'Undone' : 'You chose: ' + clean(chosen)) : a.over ? 'Settled: ' + clean(a.over) : '';
+  const back = !a.undo || chosen || snapshot ? null : h('button', {type:'button', className:'btn ghost sm', 'data-key':key + '-undo'}, clean(a.undo_label));
+  if (back) back.onclick = () => reviewTakeBack(a);
+  return h('div', {className:'card-row', 'data-key':key},
+    h('div', {className:'grow'},
+      h('p', {}, cut > 0 ? h('strong', {}, line.slice(0, cut + 1)) : null, cut > 0 ? line.slice(cut + 1) : line),
+      ...array(a.facts).map(f => h('p', {className:'meta'}, clean(f))),
+      h('p', {className:'meta'}, h('a', {href:'#ticket/' + encodeURIComponent(a.ticket)}, clean(a.key || 'Ticket')), note ? ' · ' + note : null)), back);
+}
+function reviewItselfCard() {
+  const rows = reviewAccepted().filter(a => a.itself);
+  return rows.length ? card('review-itself', 'Done by itself', '', rows.map(reviewItselfRow)) : null;
 }
 // W-043: questions that closed by themselves today because their cause is gone (a helper or orch itself took its
 // own question back, with the reason): Answered says so in one line each.
@@ -1167,7 +1196,7 @@ function reviewPage(scope = '') {
   const spaces = answered ? null : reviewInSpaces(), own = scope ? '-' + scope : '';
   const main = h('div', {className:'review-main stack', 'data-key':'review-main'},
     h('div', {'data-review-nav':'', 'data-key':'review-nav' + own}),
-    answered ? reviewAcceptedCard() : null, answered ? reviewClosedCard() : null,
+    answered ? reviewItselfCard() : null, answered ? reviewAcceptedCard() : null, answered ? reviewClosedCard() : null,
     !answered && reviewExtraFirst() ? reviewExtraCard() : null,
     h('div', {'data-review-host':'', 'data-key':'review-host' + own}),
     narrow ? spaces : null,
@@ -1294,7 +1323,7 @@ function reviewMotion(main, open) {
     if (g && Date.now() - g.at < 1500 && o.leave) o.leave(g.node, g.rect, main.querySelector('.review-layout') || document.body, {x:g.x, y:g.y});
     if (side) o.reveal(side, {y:0});
   }
-  if (now.view !== was.view) main.querySelectorAll('[data-key="review-accepted"],[data-key="review-closed"]').forEach(n => o.reveal(n, {y:4}));
+  if (now.view !== was.view) main.querySelectorAll('[data-key="review-itself"],[data-key="review-accepted"],[data-key="review-closed"]').forEach(n => o.reveal(n, {y:4}));
   return true;
 }
 function reviewCloseTicket() {

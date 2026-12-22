@@ -513,6 +513,11 @@
         "decision": { "type": "object", "description": "Optional (Review stack), set when answered. action (approve|use|use_with_changes|send_back|dont|none_of_these), picked, allows, changes[], words{text,voice[]}, pins[], summary (the one plain line that is also `answer`), replaces (an earlier entry this one answers again), replaced_by (set later on the old entry; never part of the signed binding).", "required": ["action", "summary"], "properties": { "action": { "enum": ["approve", "use", "use_with_changes", "send_back", "dont", "none_of_these"] }, "picked": { "type": ["string", "null"] }, "allows": { "type": ["string", "null"] }, "changes": { "type": "array", "items": { "type": "string" } }, "words": { "type": "object" }, "pins": { "type": "array", "items": { "type": "object" } }, "summary": { "type": "string" }, "replaces": { "type": ["string", "null"] }, "replaced_by": { "type": ["string", "null"] } } },
         "at": { "$ref": "#/$defs/time", "description": "Optional (Review stack). When the decision was made." },
         "owner_only": { "type": "boolean", "const": true, "description": "Optional (ORCH-425). The owner undid an answer the Reviewer or Away mode gave (orch review undo): the question waits for the owner and is never answered for them again." },
+        "itself": {
+          "type": "object", "additionalProperties": false,
+          "properties": { "stays": { "type": "boolean" }, "over": { "$ref": "#/$defs/time" }, "why": { "type": "string", "maxLength": 120 } },
+          "description": "Optional (ORCH-4904). orch or an add-on did the suggested thing without asking: the question was written already answered (options: the answer taken, the way back) and is one line under Answered on Review. A person's click on the way back (orch review undo <ticket> <question>) replaces the answer; `over`/`why`: it can no longer be taken. stays: listed until it is over, not only on its day. Never set from an incoming message."
+        },
         "taken_back": {
           "type": "object", "additionalProperties": false, "required": ["at", "by", "reason"],
           "properties": { "at": { "$ref": "#/$defs/time" }, "by": { "$ref": "#/$defs/who" }, "reason": { "type": "string", "minLength": 1, "maxLength": 300 } },
