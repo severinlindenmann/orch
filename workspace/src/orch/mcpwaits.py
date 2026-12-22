@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
+import stat
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +25,9 @@ from pathlib import Path
 SCHEMA = "orch.mcp-wait/1"
 WAIT = 300  # seconds a call waits for the person
 KEEP = 7 * 86400  # an old record of a server nobody signed in to again
+SIZE = 4096  # bytes of a record: a helper can write here, so nothing in it is trusted
+# a link is not followed and a pipe never blocks the page or a sign-out
+_OPEN = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
 _RUN = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 
@@ -65,24 +70,34 @@ def _records(root: Path):
         return
     for p in files:
         try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            fd = os.open(p, _OPEN)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    continue
+                raw = os.read(fd, SIZE)  # a longer one is cut, so it is no JSON
+            finally:
+                os.close(fd)
+            doc = json.loads(raw)
+        except (OSError, ValueError, RecursionError):
             continue
         if (
             isinstance(doc, dict)
             and doc.get("schema") == SCHEMA
             and all(isinstance(doc.get(k), str) for k in ("server", "run", "ticket"))
-            and isinstance(doc.get("until"), (int, float))
+            and type(doc.get("until")) in (int, float)
+            and 0 <= doc["until"] <= time.time() + WAIT + 60  # not NaN, not endless
         ):
             yield p, doc
 
 
 def clear(root: Path, server: str) -> None:
-    """The person signed in (or signed out): nobody waits for this server any more."""
-    for p, doc in _records(root):
-        if doc["server"] == server or time.time() - doc["until"] > KEEP:
-            with contextlib.suppress(OSError):
-                p.unlink()
+    """The person signed in (or signed out): nobody waits for this server any more. It never raises: a notice
+    must not stop a sign-in or a sign-out."""
+    with contextlib.suppress(Exception):
+        for p, doc in _records(root):
+            if doc["server"] == server or time.time() - doc["until"] > KEEP:
+                with contextlib.suppress(OSError):
+                    p.unlink()
 
 
 def label(entry: dict) -> str:

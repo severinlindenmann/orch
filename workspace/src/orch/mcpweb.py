@@ -39,7 +39,9 @@ import os
 import secrets
 import subprocess
 import tempfile
+import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 from orch.errors import Refused
@@ -306,6 +308,9 @@ def _take(root: Path, d: Path, name: str, sid: str, address: str) -> None:
     try:
         got = mcpoauth.finish(root, name, address, hold=True)
     except Exception as e:
+        if not isinstance(e, Refused):  # the code is used up or the server is gone: nothing left to paste for
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(address).query)
+            mcpsignin.pending_drop(root, name, q.get("state", [""])[0])
         why = str(e)[:300] if isinstance(e, Refused) else "The sign-in did not finish. Try again."
         with _lock(d):  # a wrong address only: the sign-in still waits for the right one
             now = _load(d / "state.json")
@@ -326,21 +331,27 @@ def _take(root: Path, d: Path, name: str, sid: str, address: str) -> None:
         _write(d / "state.json", out)
 
 
-def _open(root: Path, name: str, another: bool, at: str | None) -> tuple[dict, str | None]:
+def _open(root: Path, name: str, another: bool, at: str | None, save) -> tuple[dict, str | None]:
     """(the begun sign-in, its way back): the first way this sign-in server takes; the last is 127.0.0.1."""
-    from orch import mcpback, mcpoauth, mcpreturn, mcpsignin
+    from orch import mcpback, mcpoauth, mcpreturn
+
+    mine: dict = {}
+
+    def keep_mine(root: Path, name: str, doc: dict) -> None:
+        save(root, name, doc)
+        mine.update(doc)
 
     for way in mcpback.ways(root, at):
         if way is None:
             break
         try:
-            got = mcpoauth.start(root, name, via=way, another=another)
+            got = mcpoauth.start(root, name, via=way, another=another, save=keep_mine)
             if way == mcpreturn.RELAY:
-                mcpback.announce(root, mcpsignin.pending_read(root, name) or {})
+                mcpback.announce(root, mine)
             return got, way
         except mcpoauth.NoWay:
             continue
-    return mcpoauth.start(root, name, port=None, bind=True, another=another), None
+    return mcpoauth.start(root, name, port=None, bind=True, another=another, save=save), None
 
 
 def work(root: Path, name: str, another: bool = False, at: str | None = None) -> int:
@@ -364,20 +375,37 @@ def work(root: Path, name: str, another: bool = False, at: str | None = None) ->
         now = _load(d / "state.json")
         return not now or now.get("id") != sid or now.get("state") not in ("link", "checking")
 
-    sock = None
+    def save(root: Path, name: str, doc: dict) -> None:
+        with _lock(d):  # one pending sign-in per server: a slow old attempt never replaces a newer one's
+            now = _load(d / "state.json")
+            if not now or now.get("id") != sid or now.get("state") != "starting":
+                raise Refused("This sign-in was replaced by a newer one.")
+            mcpsignin.pending_write(root, name, doc)
+        pend.clear()
+        pend.update(doc)  # this attempt's own, also when a newer one replaces the file
+
+    pend: dict = {}
+    sock, linked = None, threading.Event()
+
+    def beat() -> None:  # asking the sign-in server for its addresses can take longer than BEAT
+        while not linked.wait(BEAT / 3):
+            _beat(d)
+
     try:
         _beat(d)
-        got, way = _open(root, name, another, at)
+        threading.Thread(target=beat, daemon=True).start()
+        try:
+            got, way = _open(root, name, another, at, save)
+        finally:
+            linked.set()
         sock = got["sock"]
-        pend = mcpsignin.pending_read(root, name) or {}
         if not _set(d, sid, "link", link=got["url"], **({"way": way} if way else {})):
             return 0
         end = time.time() + mcpoauth.PENDING_SECONDS
         if way:
             address = mcpback.wait(root, d, sid, way, pend, end, over)
         else:
-            state = str(pend.get("state") or "")
-            address = mcpoauth.wait_callback(sock, end, state, stop=over, page=mcpoauth.CONFIRM_PAGE)
+            address = mcpoauth.wait_callback(sock, end, got["state"], stop=over, page=mcpoauth.CONFIRM_PAGE)
         if address:
             _take(root, d, name, sid, address)
         elif not over():

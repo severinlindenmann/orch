@@ -58,6 +58,7 @@ class Upstream:
         self._renewing = threading.Lock()
         self._why: str | None = None
         self._until: float | None = None  # a call waits for the person until then
+        self._waiting = 0  # calls that wait now
         self._gave_up = False  # nobody signed in in time: later calls of this run do not wait again
         self._used: frozenset[str] = frozenset()  # every sign-in of this run, also the renewed ones
 
@@ -104,6 +105,7 @@ class Upstream:
         if rec is not None:
             with self._lock:
                 self._used |= {rec["access_token"]}
+                self._gave_up = False  # signed in: when it runs out again, a call waits again
         return rec
 
     def hide(self, text: str) -> str:
@@ -140,37 +142,59 @@ class Upstream:
         """The sign-in ran out and only a person can sign in again: hold this call until they did, at most
         mcpwaits.WAIT seconds, and show it on Home, the ticket, Chat and the phone. The new sign-in, or None
         when nobody did. Calls of one run wait together. beat: a sign of life to the helper's tool."""
-        from orch import mcpsignin, mcpwaits
+        from orch import mcpwaits
 
         door, who = self.door, (self.door.root, self.door.run, self.name, self.door.tid)
         with self._lock:
             if self._gave_up:
                 return None
-            first = self._until is None
-            if first:
+            fresh = self._until is None or self._until <= time.time()
+            if fresh:
                 self._until = time.time() + mcpwaits.WAIT
-            until = self._until
-        if first:
-            mcpwaits.begin(*who, until)
-            door.say(f"{self.name} needs a new sign-in. The helper waits for it.")
-            threading.Thread(target=self._tell_phone, args=(until,), daemon=True).start()
-        rec, beaten = None, time.monotonic()
-        while rec is None and time.time() < until and not door.closed:
+            until, first = self._until, not self._waiting
+            self._waiting += 1
+        rec = None
+        try:
+            if (
+                first
+            ):  # also a helper whose tool hung up and asks again: the same wait goes on, no second push
+                mcpwaits.begin(*who, until)
+            if fresh:
+                door.say(f"{self.name} needs a new sign-in. The helper waits for it.")
+                threading.Thread(target=self._tell_phone, args=(until,), daemon=True).start()
+            rec = self._look_until(until, beat)
+        finally:  # beat() raises when the helper went away
+            with self._lock:
+                self._waiting -= 1
+                last = not self._waiting
+                if rec is not None:
+                    self._until = None
+                elif time.time() >= until:
+                    self._gave_up = True
+            if rec is not None:
+                mcpwaits.clear(door.root, self.name)
+            elif last and self.ran_out():
+                mcpwaits.left(*who, min(until, time.time()))
+                door.say(f"Nobody signed in to {self.name} in time. The helper goes on without it.")
+        return self._use(rec)
+
+    def _look_until(self, until: float, beat) -> dict | None:
+        from orch import mcpsignin
+
+        door, beaten = self.door, time.monotonic()
+        while time.time() < until and not door.closed:
             time.sleep(WAIT_LOOK)
-            if not self.ran_out():
+            st = mcpsignin.state(door.root, self.name, self.source, self.server)
+            if st in (None, "other-address"):  # signed out, or another address: nothing to wait for
+                return None
+            if st != mcpsignin.AGAIN:
                 rec, _why = mcpsignin.usable(door.root, self.name, self.target)
+                if rec is not None:
+                    return rec
             if time.monotonic() - beaten >= mcpdoor.KEEPALIVE:
                 beat()
                 beaten = time.monotonic()
-        with self._lock:
-            last, self._until = self._until is not None, None
-            self._gave_up = rec is None
-        if rec is not None:
-            mcpwaits.clear(door.root, self.name)
-        elif last:
-            mcpwaits.left(*who, min(until, time.time()))  # earlier when the run ended
-            door.say(f"Nobody signed in to {self.name} in time. The helper goes on without it.")
-        return self._use(rec)
+        return None
 
     def _tell_phone(self, until: float) -> None:
         from orch import mcpwaits

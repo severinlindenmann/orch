@@ -214,3 +214,55 @@ def test_a_held_sign_in_is_hidden_ends_by_itself_and_with_a_sign_out(page, web, 
     mcpweb.paste(page, "docs", st["id"], _answer(st["link"]))
     held.write_text(json.dumps({**json.loads(held.read_text()), "at": time.time() - 601}))
     assert mcpweb.held(page) == [] and not held.exists()  # its worker was killed: the next look removes it
+
+
+def test_a_slow_old_attempt_never_touches_the_newer_one(page, web, monkeypatch):  # noqa: F811
+    web({("POST", AS + "/token"): (200, {}, dict(TOKEN))})
+    real, hold, inside = mcpoauth.start, threading.Event(), threading.Event()
+
+    def slow(root, name, **k):
+        save = k.pop("save")
+
+        def late(*a):  # its sign-in server took long: the person pressed Sign in again meanwhile
+            inside.set()
+            hold.wait(5)
+            save(*a)
+
+        return real(root, name, save=late, **k)
+
+    monkeypatch.setattr(mcpoauth, "start", slow)
+    monkeypatch.setattr(mcpweb, "LINK_WAIT", 0)
+    mcpweb.start(page, "docs")
+    assert inside.wait(5)
+    monkeypatch.setattr(mcpoauth, "start", real)
+    st = _begin(page)
+    mine = mcpsignin.pending_read(page, "docs")["state"]
+    hold.set()
+    time.sleep(0.2)
+    assert mcpsignin.pending_read(page, "docs")["state"] == mine
+    mcpsignin.pending_drop(page, "docs", "another")
+    assert mcpweb.paste(page, "docs", st["id"], _answer(st["link"]))["state"] == "confirm"
+
+
+def test_an_exchange_that_breaks_leaves_nothing(page, web, monkeypatch):  # noqa: F811
+    web({})
+    st = _begin(page)
+
+    def broken(*a, **k):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(mcpoauth, "_token_call", broken)
+    with pytest.raises(ValueError):
+        mcpweb.paste(page, "docs", st["id"], _answer(st["link"]))
+    assert mcpweb.status(page, "docs")["state"] == "failed"
+    assert mcpsignin.pending_read(page, "docs") is None
+
+
+def test_a_refused_sign_in_does_not_say_almost_done(page, web):  # noqa: F811
+    import urllib.request
+
+    web({})
+    st = _begin(page)
+    said = urllib.request.urlopen(_answer(st["link"]).replace("code=c0de", "error=access_denied")).read()
+    assert b"did not finish" in said
+    assert "not allowed" in _until(page, "failed")["error"]

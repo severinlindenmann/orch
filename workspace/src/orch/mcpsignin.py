@@ -129,15 +129,17 @@ def forget(root: Path, name: str) -> bool:
         return False
     from orch import mcpwaits, mcpweb
 
-    mcpweb.forget(root, name)
-    mcpwaits.clear(root, name)
     gone = False
-    with lock(root, name):  # never while a refresh writes: a signed-out server does not come back
-        for suffix in (".json", ".pending.json"):
-            p = _path(d, name, suffix)
-            with contextlib.suppress(FileNotFoundError):
-                p.unlink()
-                gone = gone or suffix == ".json"
+    try:
+        mcpweb.forget(root, name)  # first: a sign-in that waits for a yes cannot be kept after this
+    finally:  # the kept sign-in goes whatever happens to the rest
+        with lock(root, name):  # never while a refresh writes: a signed-out server does not come back
+            for suffix in (".json", ".pending.json"):
+                p = _path(d, name, suffix)
+                with contextlib.suppress(FileNotFoundError):
+                    p.unlink()
+                    gone = gone or suffix == ".json"
+    mcpwaits.clear(root, name)
     return gone
 
 
@@ -161,9 +163,12 @@ def pending_write(root: Path, name: str, doc: dict) -> None:
     _write_file(_path(_dir(root, create=True), name, ".pending.json"), doc)
 
 
-def pending_drop(root: Path, name: str) -> None:
+def pending_drop(root: Path, name: str, state: str | None = None) -> None:
+    """state: only the sign-in with this state; a newer one that took its place stays."""
     d = _dir(root, create=False)
     if d is not None:
+        if state is not None and (pending_read(root, name) or {}).get("state") != state:
+            return
         with contextlib.suppress(FileNotFoundError):
             _path(d, name, ".pending.json").unlink()
 

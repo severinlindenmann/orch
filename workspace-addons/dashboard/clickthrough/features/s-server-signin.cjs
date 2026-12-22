@@ -112,8 +112,8 @@ from orch import mcpsignin, mcpwaits, tickets
 root = Path(sys.argv[1])
 mcpsignin._save(root, {**mcpsignin.read(root, "shop"), "state": mcpsignin.AGAIN})
 t = next(t for t in tickets.list_all(root) if t["status"] == "open")
-mcpwaits.begin(root, "r_demo", "shop", t["id"], time.time() + 300)
-mcpwaits.begin(root, "r_chat", "shop", tickets.ensure_general(root, "human:owner"), time.time() + 400)
+mcpwaits.begin(root, "r_demo", "shop", t["id"], time.time() + 280)
+mcpwaits.begin(root, "r_chat", "shop", tickets.ensure_general(root, "human:owner"), time.time() + 299)
 print(t["id"])`;
     const tid = python(waits, workspace).trim();
     await open('#ticket/' + tid);

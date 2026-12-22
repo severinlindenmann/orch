@@ -1,6 +1,7 @@
 """A helper's call waits for the person to sign in again (ORCH-4619): the door, the notices, the phone."""
 
 import json
+import os
 import threading
 import time
 
@@ -186,3 +187,94 @@ def test_it_is_one_thing_of_the_blocked_count(ws, door):  # noqa: F811
     got = counts.now(ws)["blocked"]
     assert got["count"] == before + 1
     assert {"kind": "signin", "name": "docs", "text": "Docs needs you to sign in again."} in got["items"]
+
+
+def test_a_broken_record_never_stops_a_sign_out(ws, door):  # noqa: F811
+    _oauth(ws)
+    d = mcpwaits.folder(ws)
+    d.mkdir(parents=True, exist_ok=True)
+    base = {"schema": mcpwaits.SCHEMA, "server": "docs", "run": "r", "ticket": door.tid, "left": False}
+    for n, until in enumerate((10**400, float("nan"), float("inf"), True, -1, time.time() + 1e9)):
+        (d / f"{n}.json").write_text(json.dumps({**base, "until": until}))
+    (d / "deep.json").write_text("[" * 200_000)
+    (d / "folder.json").mkdir()
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(d / "pipe.json")
+        (d / "link.json").symlink_to(d / "0.json")
+    assert mcpwaits.rows(ws) == []
+    if os.path.isdir("/dev/fd"):  # nothing stays open, however often the page looks
+        before = len(os.listdir("/dev/fd"))
+        for _ in range(50):
+            mcpwaits.rows(ws)
+        assert len(os.listdir("/dev/fd")) < before + 50
+    assert mcpsignin.forget(ws, "docs") is True
+    assert mcpsignin.read(ws, "docs") is None
+
+
+def _again(ws):  # noqa: F811
+    mcpsignin._save(ws, {**mcpsignin.read(ws, "docs"), "state": mcpsignin.AGAIN})
+
+
+def test_when_it_runs_out_a_second_time_a_call_waits_again(ws, door, web, monkeypatch, quick):  # noqa: F811
+    monkeypatch.setattr(mcpwaits, "WAIT", 0.3)
+    _signed_out(ws)
+    web(_only_new)
+    ask(door, "docs", tool("read"))  # nobody came
+    _sign_in(ws)
+    assert ask(door, "docs", tool("read"))[1][0]["result"] == {"content": []}
+    _again(ws)
+    began = time.monotonic()
+    ask(door, "docs", tool("read"))
+    assert time.monotonic() - began >= 0.3
+    _until(lambda: len(quick) == 2)
+
+
+def test_a_helper_that_hangs_up_and_asks_again_goes_on_with_the_same_wait(ws, door, web, quick):  # noqa: F811
+    _signed_out(ws)
+    _again(ws)
+    up = door.upstreams["docs"]
+
+    def gone():
+        raise OSError
+
+    with pytest.raises(OSError):
+        up.wait_signin(gone)
+    assert mcpwaits.rows(ws)[0]["waits"][0]["waiting"] is False  # nobody waits now, and the page says so
+    got = []
+    t = threading.Thread(target=lambda: got.append(up.wait_signin(lambda: None)))
+    t.start()
+    _until(lambda: mcpwaits.rows(ws)[0]["waits"][0]["waiting"])
+    _sign_in(ws)
+    t.join(5)
+    assert got[0]["access_token"] == "at-99999999" and len(quick) == 1
+
+
+def test_a_sign_out_ends_the_wait(ws, door, web):  # noqa: F811
+    _signed_out(ws)
+    web(_only_new)
+    out = []
+    t = threading.Thread(target=lambda: out.append(ask(door, "docs", tool("read"))))
+    t.start()
+    _until(lambda: mcpwaits.rows(ws))
+    mcpsignin.forget(ws, "docs")
+    t.join(5)
+    assert out and mcpwaits.rows(ws) == [] and not list(mcpwaits.folder(ws).glob("*"))
+
+
+def test_after_a_stream_the_same_connection_answers_the_next_request(ws, door, web, monkeypatch):  # noqa: F811
+    import http.client
+
+    monkeypatch.setattr(mcpwaits, "WAIT", 0.3)
+    _signed_out(ws)
+    web(lambda m, u, h, b: Reply(401) if m == "POST" else Reply(405))
+    c = http.client.HTTPConnection("127.0.0.1", door.http.server_address[1], timeout=10)
+    h = {"Authorization": f"Bearer {door.key}", "Accept": "application/json, text/event-stream"}
+    c.request("POST", "/docs", json.dumps(tool("read")).encode(), h)
+    r = c.getresponse()
+    assert r.getheader("Content-Type").startswith("text/event-stream") and b"data: " in r.read()
+    for method in ("DELETE", "GET"):
+        c.request(method, "/docs", headers=h)
+        r = c.getresponse()
+        r.read()
+        assert r.status >= 400
+    c.close()

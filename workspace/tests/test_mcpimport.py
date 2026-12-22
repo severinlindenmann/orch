@@ -418,3 +418,15 @@ def test_a_list_changed_since_the_ok_is_asked_again(proj, person, capsys):
     text = capsys.readouterr().out
     assert "not as it was at the last OK. Blocked tools: none" in text and "orch mcp ok drive --seen" in text
     assert "drive" not in mcplist.handed(proj)
+
+
+@pytest.mark.parametrize("odd", [["\x1b[2Kdelete"], "delete", [1]])
+def test_an_odd_list_of_blocked_tools_is_never_printed(proj, person, capsys, odd):
+    """The list is a file a helper can write: its control characters must not reach the terminal."""
+    entry = {"url": "https://d.example/mcp"}
+    _claude({"drive": entry})
+    mcplist.put(proj, "drive", {**entry, "blocked_tools": odd})
+    assert cli.main(["mcp", "import", "drive"]) != 0
+    got = capsys.readouterr()
+    assert "cannot be read" in got.out + got.err and "\x1b" not in got.out + got.err
+    assert _listed(proj)["drive"]["blocked_tools"] == odd and "drive" not in mcplist.handed(proj)

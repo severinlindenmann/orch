@@ -463,8 +463,11 @@ class _Handler(BaseHTTPRequestHandler):
             if (k.lower() in PASS_UP or k.lower().startswith("mcp-")) and v.isprintable()
         }
 
-    def do_POST(self) -> None:
+    def parse_request(self) -> bool:  # one connection carries several requests: each starts anew
         self.streaming, self.asked = False, None
+        return super().parse_request()
+
+    def do_POST(self) -> None:
         up = self._upstream()
         if up is None:
             return
