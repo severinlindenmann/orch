@@ -150,9 +150,29 @@ def test_init_yes_says_when_no_helper_is_signed_in(proj, run, fake_path):
     _signed_out_claude(fake_path)
     code, out, err = run("init", "--yes")
     assert code == 0 and config.agent_name(proj) == "claude", (code, out, err)
-    line = "is not signed in yet: run claude auth login, or pick another helper in Settings > Helper."
+    # ORCH-4891: no dashboard here, so the line names the command and no Settings page
+    line = "is not signed in yet: run claude auth login, or pick another helper: orch config agent <name>"
     body = [x for x in out.splitlines() if not x.startswith("Next:")]
     assert body[-1].endswith(line), out
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_the_signin_note_names_the_settings_page_only_with_the_dashboard_on(proj, monkeypatch, on):
+    """ORCH-4891: the page is called "Your helper" (settings-home.js); it exists only with the dashboard."""
+    from orch import addons, init
+
+    monkeypatch.setattr(addons, "active", lambda root: {"dashboard": {}} if on else {})
+    why = "Codex is not signed in yet: run x, or pick another helper"
+    monkeypatch.setitem(init._SIGNIN_NOTE, str(proj), why)
+    note = init.signin_note(proj)
+    assert note == why + (" in Settings > Your helper." if on else ": orch config agent <name>")
+    assert init.signin_note(proj) is None  # once
+
+
+def test_the_starter_task_names_the_settings_page_as_it_is_called():
+    from orch import init
+
+    assert "(Settings > This workspace)" in init.STARTER_NOTE and "General" not in init.STARTER_NOTE
 
 
 def test_init_nothing_found(proj, run, fake_path):

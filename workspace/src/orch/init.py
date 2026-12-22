@@ -110,7 +110,7 @@ STARTER_STEPS = (
 )
 STARTER_NOTE = """\
 orch added this task when the workspace was set up. Start it to let your helper fill in the workspace profile.
-You can change everything later in the dashboard (Settings > General > Workspace profile), or drop this task.
+You can change everything later in the dashboard (Settings > This workspace), or drop this task.
 
 For the helper:
 - Read the folder (README, file names, a few files; never .orch/secrets/) to see what the work is about.
@@ -293,7 +293,7 @@ def _login_works(name: str) -> tuple[bool | None, str | None]:
 def _signed_in_first(found: list[dict]) -> tuple[dict, str | None]:
     """init --yes: the first found helper that is signed in (e2e r12: it took a signed-out helper and the
     first Home was blocked). The first found one stays when it is signed in or cannot tell; when none is
-    signed in it stays too, with the one line init ends with."""
+    signed in it stays too, with the start of the one line init ends with (signin_note)."""
     works, how = _login_works(found[0]["name"])
     if works is not False:
         return found[0], None
@@ -302,12 +302,20 @@ def _signed_in_first(found: list[dict]) -> tuple[dict, str | None]:
             return r, None
     label = found[0]["label"]
     run = f"run {how}" if how else "sign in to it"
-    return found[0], f"{label} is not signed in yet: {run}, or pick another helper in Settings > Helper."
+    return found[0], f"{label} is not signed in yet: {run}, or pick another helper"
 
 
 def signin_note(root: Path) -> str | None:
-    """The line init ends with when the helper it picked is not signed in, once."""
-    return _SIGNIN_NOTE.pop(str(root), None)
+    """The line init ends with when the helper it picked is not signed in, once. It names the Settings page
+    only when the dashboard is on here (init may have turned it on just now), else the command (R1.1)."""
+    from orch import addons
+
+    why = _SIGNIN_NOTE.pop(str(root), None)
+    if not why:
+        return None
+    if "dashboard" in addons.active(root):
+        return f"{why} in Settings > Your helper."
+    return f"{why}: orch config agent <name>"
 
 
 def choose_agent(root: Path, yes: bool = False, interactive: bool = False) -> str:
