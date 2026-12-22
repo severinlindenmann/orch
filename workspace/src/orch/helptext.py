@@ -158,6 +158,13 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "ext unset": (f"orch ext unset {K} <add-on>", f"orch ext unset {K} <add-on>.budget"),
     "needs": ("orch needs",),
     "counts": ("orch counts",),
+    "lock": (f"orch lock take browser:gmail --ticket {K}", "orch lock list"),
+    "lock take": (
+        f"orch lock take browser:gmail --ticket {K}",
+        f"orch lock take deploy:shop --ticket {K} --for 1h",
+    ),
+    "lock free": ("orch lock free browser:gmail",),
+    "lock list": ("orch lock list",),
     "review": ("orch review list", "orch review link"),
     "review list": ("orch review list", "orch review list --answered"),
     "review answer": (f"orch review answer {K} q1 --verdict ok",),
@@ -372,6 +379,11 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
         f'orch space send "World Trip 2026" {K} --model sonnet',
         'orch space send "World Trip 2026" d3',
     ),
+    "space run": (
+        'orch space run "World Trip 2026" d1 d2 d3 --after d2=d1',
+        f'orch space run "World Trip 2026" {K} d4 --model sonnet',
+    ),
+    "space unrun": (f'orch space unrun "World Trip 2026" {K}',),
     "space hold": (f'orch space hold "World Trip 2026" {K}', 'orch space hold "World Trip 2026"'),
     "space release": (f'orch space release "World Trip 2026" {K}', 'orch space release "World Trip 2026"'),
 }

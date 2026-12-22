@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const {addonsList, addonsHit, addonsSentence, addonsCountWords} = require('../src/orch_dashboard/web/pages/addons.js');
 const WEB = path.join(__dirname, '..', 'src', 'orch_dashboard', 'web');
 
@@ -115,4 +116,22 @@ test('E2E r12 #20: the menu count means the same in every workspace: on of all, 
   assert.equal(addonsCountWords(addonsList({})), '');
   const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
   assert.match(app, /DashAddons\?\.countWords\?\.\(\)/, 'the menu row reads the words, not the bare total');
+});
+
+// ORCH-4743: an add-on made here needs a yes to its card, so no Turn on button may send the plain switch for it.
+function clickTurnOn(addon) {
+  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
+  const from = app.indexOf("  if (action === 'settings-addon') {"), to = app.indexOf("  if (action === 'addon-remove') {", from);
+  assert.ok(from > 0 && to > from);
+  const seen = [];
+  const c = vm.createContext({seen, state:{settings:{addons:[addon]}, addons:[]}, settingsBusy:new Set(), array:v => Array.isArray(v) ? v : [], render() {},
+    addonRowLabel:a => a.name, addonSet() {}, ownOpenCard:async n => { seen.push('card ' + n); },
+    settingsConfirm:title => { seen.push('ask ' + title); }, settingsSend:async (op, a) => { seen.push(op + ' ' + a.on); return {ok:true}; }});
+  const run = vm.runInContext('(async (action, control) => {\n' + app.slice(from, to) + '\n})', c);
+  return run('settings-addon', {dataset:{name:addon.name}}).then(() => seen);
+}
+test('Turn on of an add-on made here opens its card; turning it off, and every other add-on, stays the switch', async () => {
+  for (const s of ['new', 'changed', 'off']) assert.deepEqual(await clickTurnOn({name:'ink', active:false, own:{state:s}}), ['card ink']);
+  assert.deepEqual(await clickTurnOn({name:'ink', active:true, own:{state:'on'}}), ['addon.set false']);
+  assert.deepEqual(await clickTurnOn({name:'lessons', active:false}), ['ask Turn on lessons?']);
 });

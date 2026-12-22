@@ -41,41 +41,22 @@ MAX_TEXT = 2000
 LONG_TEXT = 1500  # a longer new-ticket text is kept as a file (note.md), the Note stays short
 PASTED = "note.md"  # tickets.PASTED_NAME
 MAX_LONG = 500_000  # characters of one long text (core refuses a file over 2 MB)
-# Mirror of orch.tickets (ATTACH_TEXT/ATTACH_IMAGES/ATTACH_AUDIO/ATTACH_ORIGINALS/ATTACH_MAX): refuse early, before a
-# ticket is made. orch decides.
-ATTACH_EXT = frozenset(
+# Mirror of orch.tickets (ATTACH_REFUSED/ATTACH_MAX): refuse early, before a ticket is made. orch decides. A file
+# the person adds may be any type (ORCH-3941) but one that runs when opened: a program, an installer, an Office file
+# with macros.
+ATTACH_REFUSED = frozenset(
     {
-        "txt",
-        "md",
-        "csv",
-        "tsv",
-        "json",
-        "log",
-        "yml",
-        "yaml",
-        "toml",
-        "ini",
-        "png",
-        "jpg",
-        "jpeg",
-        "gif",
-        "webp",
-        "webm",
-        "ogg",
-        "m4a",
-        "mp3",
-        "wav",
-        # ORCH-2742: a PDF or an Office document, kept as it is (ATTACH_ORIGINALS)
-        "pdf",
-        "docx",
-        "xlsx",
-        "pptx",
-        "odt",
-        "ods",
-        "odp",
-        "rtf",
+        *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
+        *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg", "reg", "url", "scf", "command", "jse"),
+        *("wsc", "msp", "appx", "appxbundle", "msixbundle", "appref-ms", "chm", "msc", "jnlp", "gadget"),
+        *("inf", "library-ms", "search-ms", "settingcontent-ms", "desktop", "diagcab", "iqy", "slk", "ws"),
+        *("pyw", "terminal", "workflow", "scpt", "ade", "adp", "mde", "accde"),
+        *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
+        *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "xla", "xlm", "xlw", "xll", "wll", "ppa"),
+        *("sldm",),
     }
 )
+ATTACH_TYPE = re.compile(r"[a-z0-9_-]{1,16}")
 ATTACH_MAX = 25 * 1024 * 1024
 TID = re.compile(r"t_[a-z0-9]{6,16}")
 QID = re.compile(r"q[0-9]{1,4}")
@@ -490,11 +471,16 @@ def attachments(op, args) -> list[tuple[str, bytes]]:
                 raise BadRequest("That file could not be read. Add it again.") from None
         else:
             raise BadRequest("That file could not be read. Add it again.")
-        ext = f["name"].rsplit(".", 1)[-1].lower() if "." in f["name"] else ""
-        if ext not in ATTACH_EXT:
+        stem, _, ext = f["name"].rpartition(".")
+        ext = ext.lower()
+        if ext in ATTACH_REFUSED:
             raise BadRequest(
-                f"{f['name'][:60]}: only text files, pictures, voice recordings, PDF and Office documents "
-                "can be added."
+                f"{f['name'][:60]}: this kind of file runs when opened (a program or an Office file with "
+                "macros) and cannot be added. Save a document as docx, xlsx or pptx, or zip the file."
+            )
+        if not stem.strip("._ -") or not ATTACH_TYPE.fullmatch(ext):
+            raise BadRequest(
+                f"{f['name'][:60]}: the file needs a name with a type at the end, like report.html."
             )
         if len(raw) > ATTACH_MAX:
             raise BadRequest(f"{f['name'][:60]} is over 25 MB. Choose a smaller file.")
@@ -2569,6 +2555,47 @@ def _space_move(a):
     return ["space", "move", _sid(a.get("space")), _space_item(a.get("item"))], flags, []
 
 
+SPACE_RUN_MODELS = ("haiku", "sonnet", "opus", "fable")
+
+
+def _space_run(a):
+    """Run now (ORCH-4502): several to-dos or tickets of a space at once; an item may start after another one of
+    the same call. One `orch space run`, so orch checks everything first and refuses the whole call on a bad item."""
+    _only(a, ("space", "items", "model"))
+    items = a.get("items")
+    if not isinstance(items, list) or not items:
+        raise BadRequest("Pick what to run.")
+    if len(items) > 20:
+        raise BadRequest("Run at most 20 at once.")
+    names: list[str] = []
+    flags: list[str] = []
+    for row in items:
+        if not isinstance(row, dict) or set(row) - {"item", "after"}:
+            raise BadRequest("That is not something to run.")
+        item = _space_item(row.get("item"))
+        if item in names:
+            raise BadRequest("The same one is in the list twice.")
+        names.append(item)
+        if row.get("after") is not None:
+            other = _space_item(row["after"])
+            if other == item:
+                raise BadRequest("It cannot wait for itself.")
+            flags.append(f"--after={item}={other}")
+    for f in flags:
+        if f.split("=", 2)[2] not in names:
+            raise BadRequest("It can only wait for another one in the list.")
+    if a.get("model") is not None:
+        if a["model"] not in SPACE_RUN_MODELS:
+            raise BadRequest("The model is haiku, sonnet, opus or fable.")
+        flags.append(f"--model={a['model']}")
+    return ["space", "run", _sid(a.get("space"))], flags, names
+
+
+def _space_unrun(a):
+    _only(a, ("space", "item"))
+    return ["space", "unrun", _sid(a.get("space")), _space_item(a.get("item"))], [], []
+
+
 def _space_remove(a):
     _only(a, ("space", "item"))
     return ["space", "remove", _sid(a.get("space")), _space_item(a.get("item"))], [], []
@@ -2730,6 +2757,8 @@ OPS = {
     "space.todo": _space_todo,
     "space.done": _space_done,
     "space.move": _space_move,
+    "space.run": _space_run,
+    "space.unrun": _space_unrun,
     "space.remove": _space_remove,
     "space.notes": _space_notes,
     "space.lead": _space_lead,
@@ -2963,11 +2992,6 @@ def _addon_row(root: Path, orch_bin: str, name: str) -> dict | None:
     return None
 
 
-def _addon_known(root: Path, orch_bin: str, name: str) -> bool:
-    """Listed by core: installed, or shipped with orch and available (`installed: false`; turning it on is the Add)."""
-    return _addon_row(root, orch_bin, name) is not None
-
-
 def _agent_exists(root: Path, orch_bin: str, name: str) -> bool:
     """Fails closed: when the list cannot be read, the name counts as taken (core refuses an existing name too)."""
     rows = run_orch(orch_bin, ["agents", "--json"], root)
@@ -3179,7 +3203,7 @@ def _op_timeout(op, args) -> int:
         return 150
     if op == "checks.approve":  # the approved check runs once at once (checkfiles.TIMEOUT_MAX: 2 minutes)
         return 150
-    if op == "run.start":
+    if op in ("run.start", "space.run"):
         # a slow computer: the copy step may wait for its lock (worktrees.LOCK_WAIT, 150 s); cutting the start
         # off sooner kills it half way (ORCH-2362), so it must end by itself first
         return 180
@@ -3415,8 +3439,13 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise BadRequest("That add-on is not on in this workspace. Turn it on in Settings > Add-ons first.")
     if op in ("addon.act", "ticket.field") and not _addon_is_on(root, orch_bin, args["addon"]):
         raise BadRequest("That add-on is not on in this workspace. Turn it on in Settings > Add-ons first.")
-    if op == "addon.set" and not _addon_known(root, orch_bin, args["name"]):
-        raise BadRequest("That add-on is not installed. Add it in Settings > Add-ons first.")
+    if op == "addon.set":
+        row = _addon_row(root, orch_bin, args["name"])
+        if row is None:
+            raise BadRequest("That add-on is not installed. Add it in Settings > Add-ons first.")
+        if args.get("on") is True and row.get("source") == "own":
+            # its yes needs the hash of the card the person read (addon.link, own_on; ORCH-4743)
+            raise BadRequest("This add-on was made here. Open it in Settings > Add-ons and turn it on there.")
     if op == "addon.uninstall":
         row = _addon_row(root, orch_bin, args["name"])
         if row is None or row.get("installed") is False:
@@ -3467,7 +3496,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op == "addon.set" and args.get("on") is True:  # the install may still finish on its own
             forget_static()
             return 504, "Still adding it. Check again in a minute.", None
-        if op == "run.start":
+        if op in ("run.start", "space.run"):
             return 504, "Starting is slow on this computer. Wait a minute, then press Start again.", None
         return 504, "That took too long. Please try again.", None
     except ValueError:  # an argument subprocess cannot pass on (ORCH-3704): the page still gets an answer
