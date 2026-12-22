@@ -159,9 +159,9 @@ def test_frame_request_ok(headers, ok):
     ],
 )
 def test_a_chromium_without_the_connection_list_gets_no_app(agent, ok):
-    frame = {"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin", "User-Agent": agent}
+    frame = {"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin", "user-agent": agent}
     assert mcpapps.frame_request_ok(frame) is ok
-    assert mcpapps.frame_request_ok({"User-Agent": agent}) is ok
+    assert mcpapps.frame_request_ok({"user-agent": agent}) is ok
 
 
 class Person:

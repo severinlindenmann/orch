@@ -58,7 +58,7 @@ function caLink(raw) {
 }
 
 // Words an app suggests for the box: text only, at most CA_SUGGEST_MAX, and nothing the person cannot see but a helper
-// would read (control, direction-changing, zero-width, tag, filler and private characters; a picture sign keeps its one U+FE0F).
+// would read (control, direction-changing, zero-width, tag, filler and private characters; an emoji keeps its one U+FE0F).
 function caSuggest(params) {
   const c = params && params.content;
   const parts = Array.isArray(c) ? c : c ? [c] : [];

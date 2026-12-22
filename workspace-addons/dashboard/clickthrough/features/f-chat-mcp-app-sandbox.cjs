@@ -80,7 +80,7 @@ async function prerenderOut({ page, base, id, must }) {
   try {
     const ways = ['script', 'markup', 'late'];
     await Promise.all(ways.map(w => one('control', w)));
-    for (const w of ways) must(got.some(u => u.startsWith(`/control/${w}?d=Bern`)), `the control run sent no prerender request (${w}), so the locked run proves nothing`);
+    for (const w of ways) must(got.some(u => u.startsWith(`/control/${w}?d=Bern`)), `the control run sent no prerender request (${w}), so the locked run proves nothing; arrived: ${got.join(' ') || 'none'}`);
     await Promise.all(ways.map(w => one('locked', w)));
     must(!got.some(u => u.startsWith('/locked/')), 'an app got out with a prerender link: ' + got.join(' '));
   } finally {

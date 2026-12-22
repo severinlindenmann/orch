@@ -173,7 +173,7 @@ def frame_request_ok(headers) -> bool:
     sandboxed page (cross-site) gets nothing. A browser sends no Sec-Fetch headers to a plain-http address of another
     computer: then the page still runs only sandboxed (its policy says so), opened in a tab too. A Chromium too old
     for the Connection-Allowlist gets nothing: a prerender link would get out of it."""
-    old = _CHROMIUM.search(headers.get("User-Agent") or "")
+    old = _CHROMIUM.search(headers.get("user-agent") or "")  # names ignore case
     if old and int(old[1]) < ALLOWLIST_SINCE:
         return False
     dest, site = headers.get("Sec-Fetch-Dest"), headers.get("Sec-Fetch-Site")
