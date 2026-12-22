@@ -85,7 +85,7 @@ for h, key, title, model, on, why in [
       const card = await tile(north).innerText();
       must(/Stop reached/.test(card) && /5 hours 74% stops at 70%/.test(card) && /Week 61% no stop/.test(card) && /Fable 48% stops at 48%/.test(card), 'the card does not say where NORTHWIND stops: ' + card);
       const said = await frame.locator('body').innerText();
-      must(!/switches at|At its stop|own limit|How work is spread/i.test(said), 'the page still has an old word for a stop, or the spread');
+      must(!/switches at|At its stop|takes helpers up to|own limit|How work is spread/i.test(said), 'the page still has an old word for a stop, or the spread');
       await shot('usage');
 
       // Change rules: a week stop typed, the 5 hours stop of HARBOR emptied, the Fable stop changed; one Save
