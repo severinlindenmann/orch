@@ -345,13 +345,14 @@ function cwMeter(meter) {
 }
 
 // ---------------------------------------------------------------- what goes out with the message
+hcPicks = text => cwUi.mentions.filter(m => String(text || '').includes('@' + m.label)).slice(0, 8);
+hcPutPicks = picks => picks.forEach(p => { if (!cwUi.mentions.some(m => m.kind === p.kind && m.id === p.id)) cwUi.mentions.push(p); });
 const cwSayWithoutWork = chatSayArgs;
 chatSayArgs = args => {
   const out = cwSayWithoutWork(args);
   if (!cwLive()) return out;
-  const field = cwField(), text = String(out.text || '');
-  const picked = cwUi.mentions.filter(m => text.includes('@' + m.label));
-  if (picked.length) out.mentions = picked.slice(0, 8).map(m => ({kind:m.kind, id:m.id}));
+  const picked = hcPicks(out.text);
+  if (picked.length) out.mentions = picked.map(m => ({kind:m.kind, id:m.id}));
   if (out.new) {
     const p = cwUi.pending;
     if (p.on) out.on = {kind:p.on.kind, id:p.on.id, anyway:!!p.on.anyway};
