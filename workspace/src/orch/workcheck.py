@@ -131,21 +131,43 @@ def _walk_names(root: Path, deadline: float) -> list[str]:
 
 
 def last_event(root: Path) -> float | None:
-    """Time (epoch seconds) of the newest ticket event of this workspace; else when orch was set up here."""
-    from orch import tickets
-    from orch.runs import _parse
+    """Time (epoch seconds) of the newest ticket event of this workspace; else when orch was set up here.
+
+    From the ticket index (ORCH-4802: this runs before every message to a helper, and reading and parsing
+    every ticket took over a second at 3,000). A file the index has no row or no time for is read here."""
+    from orch import ticketindex
 
     best = 0.0
-    for t in tickets.list_all(root, include_general=True):
-        stamps = [t.get("created_at"), t.get("updated_at"), *[h.get("at") for h in t.get("history") or []]]
-        for s in stamps:
-            with contextlib.suppress(Exception):
-                best = max(best, _parse(s))
+    with ticketindex.reuse():
+        unknown = ticketindex.without_row(root)
+        for r in ticketindex.rows(root, include_hidden=True):
+            at = r.get("event_at", "")  # a row without it says nothing (another orch version wrote the index)
+            if at is None or isinstance(at, int | float):
+                best = max(best, at or 0.0)
+            else:
+                unknown.append(f"{r['id']}.json")
+        for name in unknown:
+            best = max(best, _file_event(root, name) or 0.0)
     if best:
         return best
     try:
         return (root / ".orch" / ".gitignore").stat().st_mtime
     except OSError:
+        return None
+
+
+def _file_event(root: Path, name: str) -> float | None:
+    """The newest event of a ticket file without an index row, when tickets.list_all would still list it."""
+    from orch import ticketindex, tickets
+
+    try:
+        t = json.loads(tickets.read_text(tickets.tickets_dir(root) / name))
+        if not isinstance(t, dict) or f"{t.get('id')}.json" != name:
+            return None
+        if tickets._newer_format(t) or tickets.shape_problem(t):
+            return None
+        return ticketindex.event_at(tickets.fill_missing(t))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         return None
 
 
