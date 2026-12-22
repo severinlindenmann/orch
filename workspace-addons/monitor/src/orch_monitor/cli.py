@@ -497,7 +497,7 @@ def cmd_dry_run(args, root: Path) -> int:
         history=store.series(root, targets.TREND_WINDOW_S),
         orch_disk=od.id if od else None,
     )
-    from .judge import met, pick
+    from .judge import met_all, pick, readings
 
     out = []
     all_rules, _ = store.all_rules(root)
@@ -505,8 +505,8 @@ def cmd_dry_run(args, root: Path) -> int:
         if args.id and r["id"] != args.id:
             continue
         for tg in targets.build(r, ctx):
-            v = tg["values"].get(r["when"]["metric"])
-            hit = v is not None and met(r["when"], v)
+            v, second = readings(r["when"], tg["values"])
+            hit = met_all(r["when"], v, second)
             would = None
             if hit:
                 if r["then"]["do"] == "stop":

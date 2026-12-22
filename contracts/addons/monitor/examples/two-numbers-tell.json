@@ -1,0 +1,12 @@
+{
+  "schema": "orch.monitor.rule/1",
+  "id": "r_two4861a",
+  "title": "Processor really overloaded",
+  "computer": "this",
+  "watch": { "computer": "this" },
+  "when": { "metric": "load_per_core", "over": 1.5, "for": "10m", "clear": 1.0, "and": { "metric": "cpu_pct", "over": 80, "clear": 60 } },
+  "then": { "do": "tell" },
+  "tell": "home",
+  "state": "on",
+  "made_by": "agent:claude"
+}
