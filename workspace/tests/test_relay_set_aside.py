@@ -301,3 +301,17 @@ def test_done_and_the_home_button_clear_a_set_aside_line(proj, run, rel):
         code, _, err = run("relay", *how, POISON)
         assert code == 0, err
         assert not relay.set_aside(proj)
+
+
+def test_a_discarded_allow_question_is_not_asked_again(proj, run, rel):
+    connect(run, rel)
+    m = msg(NEXT, "delegate", {"title": "Check the numbers", "checklist": []})
+    rel.inbox.append(m)
+    assert run("relay", "inbox")[0] == 0
+    (tid,) = [t["id"] for t in tickets.list_all(proj)]
+    p = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(p.read_text("utf-8"))
+    t["questions"] = []  # the person took the question away
+    p.write_text(json.dumps(t), "utf-8")
+    assert relay._ensure_allow_question(proj, m) == tid
+    assert not tickets.load(proj, tid)["questions"]

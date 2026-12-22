@@ -4569,8 +4569,10 @@ def _allow_ticket(root: Path, mid: str) -> str | None:
 
 
 def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
-    """A delegate/start without an allow becomes a waiting ticket with the relay:allow question, once."""
-    if (tid := _allow_ticket(root, msg["id"])) is not None:
+    """A delegate/start without an allow becomes a waiting ticket with the relay:allow question, once. A
+    ticket an earlier pull made whose question was never asked (refused, or busy just then) gets it now."""
+    tid = _allow_ticket(root, msg["id"])
+    if tid is not None and not _unasked(root, tid):
         return tid
     v2 = isinstance(msg.get("v2"), dict)  # a command in the new format (commands.py, ORCH-2622)
     if v2:
@@ -4581,10 +4583,11 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
         peer = _shown_name(root, msg["from"], "another workspace")
     me = _shown_name(root, _cfg(root)["workspace"], "")
     task, by = _task_of(msg), _by_relay(msg["from"])
-    t = tickets.create(root, f"{peer} wants to: {task}"[:200], by)
-    tid = t["id"]
+    if tid is None:
+        tid = tickets.create(root, f"{peer} wants to: {task}"[:200], by)["id"]
     b = msg.get("body", {})
-    ext = {"origin": "workspace", "from": msg["from"], "allow_message": msg["id"]}
+    # unasked: our own note that the question is still to be asked; a question a person discards stays gone
+    ext = {"origin": "workspace", "from": msg["from"], "allow_message": msg["id"], "unasked": True}
     if named := _shown_name(root, msg["from"], ""):
         ext["from_name"] = named  # shown as who asked (Home: "<Name> asked"); a label only, never checked
     tickets.ext_set(root, tid, "relay", json.dumps(ext), by)
@@ -4601,6 +4604,13 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
         text = f"{peer} wants {me or 'this workspace'} to: {task}. Allow it?"
     else:  # RP4 A: who it is from, the task, their own words, and what allowing it does
         said = clean_untrusted(str(b.get("text") or b.get("note") or ""), 300)
+        if said:  # ORCH-4802: words the secret check refuses are left out, so the person can still answer
+            from orch import secretscan
+
+            try:
+                secretscan.refuse_if_secret_in(root, {"text": said}, "question", verb="saved")
+            except Refused:
+                said = "(Their words are not shown: they look like they hold a password or token.)"
         text = (
             f"Task from {peer}: {task}"
             + (f'\n\n"{said}"' if said and said != task else "")
@@ -4611,6 +4621,8 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
     if v2:
         options = commands.options(root, msg)
     _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:allow", action=json.dumps(action))
+    with contextlib.suppress(Refused, OSError):
+        tickets.ext_set(root, tid, "relay", json.dumps({"unasked": False}), by)
     if v2:
         with contextlib.suppress(Refused, OSError):
             commands.note(root, msg, "waiting")  # its card now waits for the person, here and on the phones
@@ -4625,6 +4637,19 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
     ):  # a task from a group: the host hears "waiting for approval", our phones the question
         _group_waiting(root, msg, tid)
     return tid
+
+
+def _unasked(root: Path, tid: str) -> bool:
+    """An open ticket made for a message's allow question that never got it (ORCH-4802). Not the ticket of a
+    task that was allowed: that one has the message under `message`."""
+    t = tickets.load(root, tid)
+    ext = t.get("ext", {}).get("relay") or {}
+    return (
+        ext.get("unasked") is True
+        and t.get("status") not in tickets.CLOSED
+        and "message" not in ext
+        and not any(q.get("kind") == "relay:allow" for q in t.get("questions") or [])
+    )
 
 
 def _group_waiting(root: Path, msg: dict, tid: str) -> None:
