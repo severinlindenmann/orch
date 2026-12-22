@@ -61,15 +61,18 @@ module.exports = {
       must((await frame.locator('#owner-tag').innerText()) === 'One account per helper', 'the way has no name where the switch was');
       await shot('usage-per-helper');
 
-      // every account full: the line says so and when there is room again
+      // every account full: the one box says so and when work goes on (ORCH-4912), no second line above it
       say([acct(1, 'NORTHWIND', true, 100, 44), acct(2, 'HARBOR', false, 100, 61), acct(3, 'LAKESIDE', false, 100, 20)]);
       await look();
       await reload();
-      await line.getByText('no account has room now').waitFor({ timeout: 30000 });
-      must(/resets in/.test(await line.innerText()), 'the line does not say when there is room again');
+      const box = frame.locator('[data-box="all-full"]');
+      await box.waitFor({ timeout: 30000 });
+      must(/full until/.test(await box.innerText()), 'the box does not say when there is room again: ' + await box.innerText());
+      must((await frame.locator('[data-box], [data-status-line]').count()) === 1, 'more than one box above the accounts');
       await shot('usage-per-helper-full');
 
       // set back to switching: the account in use and the switch are there again
+      say([acct(1, 'NORTHWIND', true, 30, 44), acct(2, 'HARBOR', false, 42, 61), acct(3, 'LAKESIDE', false, 5, 20)]);
       orchAsPerson('usage', 'route', 'switch');
       await look();
       await reload();
