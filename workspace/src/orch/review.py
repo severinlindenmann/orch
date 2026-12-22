@@ -999,6 +999,31 @@ def _ideas_sorted(q: dict, note) -> tuple[dict, object]:
     return {w: [x for x, got in zip(ideas, word, strict=True) if got == w] for w in IDEAS_SORT}, rest
 
 
+def _line_picks(q: dict, note) -> tuple[dict, object]:
+    """ORCH-4983: a card whose lines have their own answers (`idea_words`). The page sends them in the places
+    of Keep, Later and No: the first answer, a second one, and the last (which changes nothing). A line not
+    named stays unanswered; no line at all is refused, never taken as a yes to everything.
+    Returns ({"1": "Move it up"}, the note without "ideas")."""
+    sorted_note = note
+    if isinstance(note, str) and note.strip():
+        try:
+            sorted_note = json.loads(note)
+        except ValueError as e:
+            raise BadVerdict("A note must be JSON.") from e
+    got = sorted_note.get("ideas") if isinstance(sorted_note, dict) else None
+    if got is None:
+        raise BadVerdict("Answer at least one line, then save.")
+    _, rest = _ideas_sorted(q, sorted_note)  # the same checks: known words, known numbers, once each
+    picks = {}
+    for word in IDEAS_SORT:
+        for n in got.get(word) or []:
+            words = q["idea_words"][n - 1]
+            if word == "later" and len(words) < 3:
+                raise BadVerdict(f"Line {n} has only two answers.")
+            picks[str(n)] = words[0] if word == "keep" else words[-1] if word == "no" else words[1]
+    return dict(sorted(picks.items(), key=lambda x: int(x[0]))), rest
+
+
 def ideas_summary(sorted_: dict) -> str:
     """One plain line for the helper: "Keep: A; B. No: C. Later: D." (empty parts left out)."""
     names = {"keep": "Keep", "no": "No", "later": "Later"}
@@ -1011,6 +1036,12 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
     if verdict == "ok" and isinstance(q.get("ideas"), list) and "card" not in q:
         if picked is not None:
             raise BadVerdict("An ideas question has no options to pick: sort the ideas.")
+        if isinstance(q.get("idea_words"), list):
+            picks, note = _line_picks(q, note)
+            d = _bare("approve", None, [], _note_bv(note))
+            d["picks"] = picks
+            d["summary"] = _clip("; ".join(f"{n} {w}" for n, w in picks.items()), 400) + "."
+            return d
         sorted_, note = _ideas_sorted(q, note)
         d = _bare("approve", None, [], _note_bv(note))
         d["ideas"], d["summary"] = sorted_, ideas_summary(sorted_)
@@ -2347,6 +2378,8 @@ def stack(root: Path) -> list[dict]:
                             if isinstance(q.get("ideas"), list)
                             else {}
                         ),
+                        # ORCH-4983: each line's own answers (triage's card)
+                        **({"idea_words": q["idea_words"]} if isinstance(q.get("idea_words"), list) else {}),
                         **({"left_from": q["left_from"]} if isinstance(q.get("left_from"), str) else {}),
                         # ORCH-3205: pictures of the card the phone did not get (the phone secret check)
                         **(
