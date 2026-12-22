@@ -1,9 +1,8 @@
 """ORCH-4729: the setup check, `orch doctor workspace`: is this workspace ready for its helpers?
 
-One row per part, each a plain fact and at most one next step: the helper tool, a first finished run, each sign-in
-that ran out, the folder, the relay, publish, paired phones, and one row per add-on that brings its own
-([[setup_check]] in its manifest: core names no add-on). A part that is off has no row and no word
-(R1.1).
+One row per part, each a plain fact and at most one next step: the helper tool, a first finished run, each
+sign-in that ran out, the folder, the relay, publish, paired phones, and one row per add-on that brings its own
+([[setup_check]] in its manifest: core names no add-on). A part that is off has no row and no word (R1.1).
 
 It only informs. Work waits for one thing alone, the helper tool (toolhold.py); nothing here asks, sends,
 publishes, starts a helper or costs a token. The relay and publish are asked who this workspace is,
