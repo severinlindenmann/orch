@@ -303,7 +303,7 @@ def _card(root: Path, state: dict) -> dict | None:
 
 def _move(root: Path, a: dict) -> dict:
     """Do one rule's change through the same calls a person's click uses, and say it on the ticket. Returns
-    what Undo needs. Raises Refused when the ticket may not move (a proof is missing, someone took it)."""
+    what Undo needs. Raises Refused when the ticket may not move (evidence is missing, someone took it)."""
     t = tickets.load(root, a["id"])
     if runs.held(root, t["id"]):
         raise Refused("a helper works on it now")
@@ -318,7 +318,7 @@ def _move(root: Path, a: dict) -> dict:
     else:
         if not proofcheck.by_program(root, t, BY) and (gone := proofcheck.check(root, t)["missing"]):
             # asked before the move: a refused move counts as a round of the Reviewer's, every night
-            raise Refused(f"every step is done, but proof is missing ({len(gone)} points)")
+            raise Refused(f"every step is done, but evidence is missing ({len(gone)} points)")
         tickets.set_status(root, t["id"], "review", BY)
         tickets.log(root, t["id"], line, BY)
     now = tickets.load(root, t["id"])

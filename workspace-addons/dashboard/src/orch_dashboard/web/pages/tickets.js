@@ -1613,7 +1613,7 @@ async function triageDo(op) {
   if (triageBusyRule || (typeof changeUnavailable === 'function' && changeUnavailable())) return;
   triageBusyRule = op; drawTriage();
   let result;
-  try { result = await act('triage.' + op, {}); } finally { triageBusyRule = ''; }
+  try { result = op === 'undo' ? await act('triage.undo', {}) : await act('triage.run', {}); } finally { triageBusyRule = ''; }
   await loadTriage();
   if (!result.ok) return window.orch.toast(changeError(result), 'error');
   const did = result.state?.triage || {}, n = op === 'undo' ? did.undone : did.moved, count = n === 1 ? '1 ticket' : (n || 0) + ' tickets';
