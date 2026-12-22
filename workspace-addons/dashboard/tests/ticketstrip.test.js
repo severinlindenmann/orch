@@ -584,3 +584,12 @@ test('ORCH-4802: Open in Live is never the filled button while no helper runs; n
   assert.ok(!got.cost, 'a start that cannot be pressed shows no cost');
   assert.match(got.open.attrs.className, /\boutline\b/);
 });
+
+test('ORCH-4802: What was asked and Done when keep the reading width on a wide screen', () => {
+  const tree = ctx().detail({...base, status:'review', note:'Please do this.', description:'A long ask. '.repeat(40), done_when:'The site shows the new hours.'});
+  const has = (key, cls) => new RegExp('(^| )' + cls + '( |$)').test(key.attrs.className || '');
+  const all = nodes(tree);
+  assert.ok(has(all.find(n => n.attrs?.['data-key'] === 'ticket-note'), 'reading'));
+  assert.ok(has(all.find(n => n.attrs?.['data-key'] === 'description'), 'reading'));
+  assert.ok(has(all.find(n => /(^| )review-check( |$)/.test(n.attrs?.className || '')), 'reading'));
+});
