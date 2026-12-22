@@ -310,9 +310,11 @@ pub fn stray_files(c: &Connection, dir: &std::path::Path, at: i64) -> Vec<String
         .filter_map(|f| f.file_name().into_string().ok())
         .filter(|id| {
             // any doubt (a database error) keeps the file
-            c.query_row("SELECT EXISTS(SELECT 1 FROM mac_blobs WHERE id=?1)", [id], |r| {
-                r.get::<_, bool>(0)
-            })
+            c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM mac_blobs WHERE id=?1)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )
             .is_ok_and(|known| !known)
         })
         .collect()
@@ -2569,7 +2571,9 @@ pub fn macs_of(
         .collect();
     let blocks = c
         .prepare("SELECT sign_key, name, at FROM computer_blocks WHERE person=?1 ORDER BY at DESC")?
-        .query_map([person], |r| Ok(block_json(r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .query_map([person], |r| {
+            Ok(block_json(r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
         .collect::<Result<_, _>>()?;
     Ok((macs, blocks))
 }

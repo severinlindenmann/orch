@@ -1487,7 +1487,9 @@ async fn a_signed_out_mac_counts_as_offline_in_the_phone_list() {
     let (t, _w, _k, _p, mac) = setup().await;
     let out = format!("/admin/api/computers/{}/signout", mac.id);
     assert_eq!(t.admin_json("POST", &out, None).await.0, 204);
-    let (_, v) = t.admin_json("GET", "/admin/api/phones?limit=10", None).await;
+    let (_, v) = t
+        .admin_json("GET", "/admin/api/phones?limit=10", None)
+        .await;
     assert_eq!(
         (&v["counts"]["waiting"], &v["counts"]["offline"]),
         (&json!(0), &json!(1)),
