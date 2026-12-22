@@ -3,6 +3,10 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4620): **an MCP sign-in from another device comes back to an https address**, the workspace's own or
+  the relay's, one per sign-in server and on the relay also per workspace, so no consent is shared between
+  workspaces. Google: the Desktop client stays for the way back on the same computer; the https address needs a "Web
+  application" client of the person's own, one per workspace. Contract `contracts/mcp-return.md`.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
