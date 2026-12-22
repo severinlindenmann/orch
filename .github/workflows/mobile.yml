@@ -217,7 +217,7 @@ jobs:
         if: always() && !inputs.w2w
         uses: actions/upload-artifact@v4
         with:
-          name: phone-shots${{ strategy.job-total > 1 && format('-{0}', strategy.job-index + 1) || '' }}
+          name: phone-shots${{ matrix.part == '1/2' && '-1' || matrix.part == '2/2' && '-2' || '' }}
           path: ${{ runner.temp }}/phone-shots
           if-no-files-found: ignore
       # A red run keeps its evidence (ORCH-2572): the full log, the machine's load and the result bundle with the
@@ -227,7 +227,7 @@ jobs:
         if: failure() || (always() && github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v4
         with:
-          name: mobile-red-run${{ strategy.job-total > 1 && format('-{0}', strategy.job-index + 1) || '' }}
+          name: mobile-red-run${{ matrix.part == '1/2' && '-1' || matrix.part == '2/2' && '-2' || '' }}
           path: |
             mobile/xcb.log
             mobile/xcb-first.log

@@ -54,4 +54,4 @@ def test_only_the_full_suite_is_split():
 
 def test_the_two_jobs_upload_under_names_of_their_own():
     for name in ("phone-shots", "mobile-red-run"):
-        assert f"name: {name}${{{{ strategy.job-total > 1 && format('-{{0}}', strategy.job-index + 1) || '' }}}}" in WF
+        assert f"name: {name}${{{{ matrix.part == '1/2' && '-1' || matrix.part == '2/2' && '-2' || '' }}}}" in WF
