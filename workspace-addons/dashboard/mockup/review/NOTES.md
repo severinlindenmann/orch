@@ -281,3 +281,7 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 17 Dec (ORCH-2408, owner said yes): the decision-first card is the default here and in the product
   (`workflow.decision_first` on by default; `orch config set workflow.decision_first off` brings the old card back).
   `review.html` shows it without a parameter; `?decide=0` shows the old card.
+
+## One chat (ORCH-4701)
+
+- `review-along.html`: the panel shows the chat of the card's ticket. `review-chat.html`: Ask about this opens the same chat beside the card, and the panel steps aside.

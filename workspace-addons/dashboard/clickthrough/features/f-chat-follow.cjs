@@ -128,6 +128,7 @@ module.exports = {
     await panel.locator('[data-key="one-answer-on-card"]').waitFor({ timeout: 10000 });
     must(!(await panel.locator('.live-pin').count()), 'the question is asked twice on Review');
     await shot('review', panel);
+    await panel.locator('[data-live-msg-text]').fill('');  // the words from before still wait there: they would hold the chat
     await open('#ticket/' + a.id);
     await shows(a, 'the chat did not come back to the ticket');
 
