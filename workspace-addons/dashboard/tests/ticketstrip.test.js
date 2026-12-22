@@ -568,3 +568,19 @@ test('ORCH-3735: the one filled button is the next step: the start while it can 
   out.window.DashHelpers = {...helpers, helperStartReason:() => 'Claude is not signed in yet.'};
   assert.ok(!filled(nodes(out.detail({...base, status:'ready', sessions:[]}))).includes('start'));
 });
+
+test('ORCH-4802: Open in Live is never the filled button while no helper runs; no cost line under a start that cannot be pressed', () => {
+  const live = {liveFocusButton:() => h('button', {}, 'Open'), liveLayerName:() => 'Live'};
+  const view = (c, t) => { c.window.LiveLayer = {open(){}}; const all = nodes(c.detail({...base, ...t}));
+    return {open:all.find(n => n.attrs?.['data-key'] === 'ticket-open-layer'), cost:all.find(n => n.attrs?.['data-key'] === 'ticket-start-cost')}; };
+  for (const t of [{status:'waiting', questions:[{id:'q', text:'Which day?'}]}, {status:'ready', sessions:[]}, {status:'active'}]) {
+    const got = view(ctx({state:{runs:{}}, ...live}), t);
+    assert.match(got.open.attrs.className, /\boutline\b/, t.status);
+  }
+  assert.ok(!view(ctx({state:{runs:{}}, ...live}), {status:'waiting', questions:[{id:'q', text:'Which day?'}]}).cost, 'a question first: no paid-time line');
+  const out = ctx({state:{runs:{}}, ...live});
+  out.window.DashHelpers = {...helpers, helperStartReason:() => 'Claude is not signed in yet.'};
+  const got = view(out, {status:'ready', sessions:[]});
+  assert.ok(!got.cost, 'a start that cannot be pressed shows no cost');
+  assert.match(got.open.attrs.className, /\boutline\b/);
+});

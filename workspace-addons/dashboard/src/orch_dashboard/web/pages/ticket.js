@@ -2867,7 +2867,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
   const quiet = t.quiet_since ? window.DashHelpers.quietWords(t.quiet_since, now()) : '';  // G2
   if (quiet) m.sentence = (/^(Updated |No helper is working on it)/.test(m.sentence || '') || !m.sentence ? '' : m.sentence + ' ') + quiet + '.';  // one line: Quiet since replaces Updated (and the no-helper line, ORCH-415)
   if (ticketHelperLive(t, run)) return ticketWorkingStrip(t, run, m, quiet, menu, tabs);
-  let filled = false, cost = null;
+  let cost = null;
   if (!snapshot) {
     // Reopen puts it back in To do (ORCH-235): Working is only shown while a helper runs
     // ORCH-2140: Looks good / Send back sit under the Result card (W4) and a question is answered in its card (W3),
@@ -2875,7 +2875,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
     // ORCH-3735: a Won't do ticket is closed too: Reopen, never a start or a paid-time line
     const closed = t.status === 'done' || t.status === 'dropped';
     if (closed) main.push(ticketButton('Reopen', 'outline sm', () => moveTicket(t.id, 'ready'), {'data-key':'ticket-reopen'}));
-    else if (kidsDone) { filled = true; main.push(ticketButton('Mark Done', 'primary sm', () => moveTicket(t.id, 'done'), {'data-key':'ticket-kids-done'})); }
+    else if (kidsDone) main.push(ticketButton('Mark Done', 'primary sm', () => moveTicket(t.id, 'done'), {'data-key':'ticket-kids-done'}));
     // ORCH-255: a start is on the page in every state while no helper runs. ORCH-475: it is the one Start button (pages/start.js):
     // Continue when an earlier session can be reopened, else Start helper; the caret opens the Start choice. Never filled (ORCH-415).
     // Its cost is a line under the title; next to Reopen or Mark Done it is the plain Start button.
@@ -2890,11 +2890,11 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
       if (ticketNoHelperTool()) { if (!ticketTwoWaysShown(t, fresh)) main.push(h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'ticket-setup-helper'}, 'Set up a helper')); }
       else {
         // ORCH-3735 (UX audit 10 Dec): the one filled button is the next step. With no helper on the ticket, no open
-        // question and a helper that can start, that is the start (its cost line stays right under the title), not
-        // Open in Live (which then is outlined)
+        // question and a helper that can start, that is the start (its cost line stays right under the title). No cost
+        // line under a start that cannot be pressed (ORCH-4802).
         const plain = main.length > 0, next = !plain && !questions(t).length && !window.DashHelpers.helperStartReason?.(state?.logins);
         const start = ticketStartPick(t, next);
-        if (start) { main.push(start); if (!plain) cost = ticketStartCost(t); if (next) filled = true; }
+        if (start) { main.push(start); if (next) cost = ticketStartCost(t); }
       }
     }
   }
@@ -2908,7 +2908,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
         h('div', {className:'t-meta strip-kicker', 'data-key':'ticket-state-line'}, head),
         h('h1', {className:'t-title title-clamp'}, inlineField(t, 'title')),
         h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
-        ticketBar(t, run, main, menu, filled), ticketDropPlace(t))),
+        ticketBar(t, run, main, menu), ticketDropPlace(t))),
     tabs);
 }
 // ORCH-4500 (owner, 18 Dec: C's line, F's place on New ticket): a ticket orch just put in a space by itself says so
@@ -3001,8 +3001,9 @@ function ticketStartPick(t, next = false) {
   return host;
 }
 // The bar under the title: equal buttons on one grid (4 across on a computer, 2 per row on a phone). Open in Live comes
-// first and is the one filled button unless the state's own action is (Answer, Mark Done).
-function ticketBar(t, run, main, menu, filled) {
+// first; it is the filled button only while a helper runs, else there is nothing live to open (ORCH-4802): the filled
+// button is then the state's own (the start, the answer on the question card, Close it on the result, Mark Done).
+function ticketBar(t, run, main, menu) {
   if (snapshot) return null;
   const live = ticketHelperLive(t, run);
   let first = null;
@@ -3011,10 +3012,7 @@ function ticketBar(t, run, main, menu, filled) {
     if (first) { first.className = 'btn primary sm'; first.prepend?.(iconEl('target')); }  // the one filled button while a helper runs
   } else if (typeof liveFocusButton === 'function' && liveFocusButton(t)) {
     // owner, ORCH-1466: never a second start; this only opens the ticket's pane in the live layer
-    // W-028 (owner chose A, 28 Nov): while it is your turn (a result waits for Looks good) the filled button is
-    // Looks good under the result, so Open in Live is outlined
-    const yourTurn = t.status === 'review' || ticketDoneAsked(t);
-    first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], (filled || yourTurn || ticketNoHelperTool() ? 'outline' : 'primary') + ' sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
+    first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], 'outline sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
   }
   const chat = typeof ticketChatButton === 'function' ? ticketChatButton(t) : null;
   const cells = [first, ...main, chat, menu].filter(Boolean);
@@ -3156,7 +3154,7 @@ function ticketWorkingStrip(t, run, m, quiet, menu, tabs) {
     h('div', {className:'strip-h'},
       h('div', {className:'grow ticket-strip-text'}, ticketBack(), kicker, h('h1', {className:'t-title'}, inlineField(t, 'title')),
         sentence ? h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, sentence) : null, railFacts(t),
-        ticketBar(t, run, [stop], menu, false), ticketDropPlace(t))),
+        ticketBar(t, run, [stop], menu), ticketDropPlace(t))),
     tabs);
 }
 // "For developers", last in Actions while a helper runs: the two terminal commands (Watch is read only, Take over types).

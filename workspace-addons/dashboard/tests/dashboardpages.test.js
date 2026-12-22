@@ -597,7 +597,7 @@ test('Watch live and Stop exist only while a helper is at work (not on a ticket 
   // ORCH-70: a running helper has its Focus button in the header (ORCH-816: never a link to an old Focus page). ORCH-2155
   // (draft A): Stop takes Continue's place in the bar; the helper bar (with its own pair) shows only when the header does not
   assert.equal((ticket.match(/ticketButton\((idle \? 'Stop idle helper' : )?'Stop'/g) || []).length, 1);
-  assert.match(ticket, /function ticketWorkingStrip[\s\S]*?ticketButton\(\[iconEl\('stop'\), idle \? 'Stop idle helper' : 'Stop'\], 'outline sm'[\s\S]*?ticketBar\(t, run, \[stop\], menu, false\)/);
+  assert.match(ticket, /function ticketWorkingStrip[\s\S]*?ticketButton\(\[iconEl\('stop'\), idle \? 'Stop idle helper' : 'Stop'\], 'outline sm'[\s\S]*?ticketBar\(t, run, \[stop\], menu\)/);
   assert.match(ticket, /function ticketBar[\s\S]*?if \(live\) \{\s*first = typeof liveFocusButton === 'function' \? liveFocusButton\(t, true\)/);
   assert.match(ticket, /working && !helperLive( && [^?\n]+)? \? agentBar\(t\)/);
   assert.doesNotMatch(ticket, /Watch live ↗/);
