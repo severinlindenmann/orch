@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import base64
 import io
+import json
+import re
 import shutil
 import subprocess
 import sys
@@ -65,8 +67,30 @@ def _sips(raw: bytes, suffix: str) -> bytes | None:
     with tempfile.TemporaryDirectory(prefix="orch-preview-") as d:
         src, out = Path(d) / f"in{suffix}", Path(d) / "out.png"
         src.write_bytes(raw)
+        if suffix != ".pdf" and not _sane(tool, src):
+            return None
         cmd = [tool, "-s", "format", "png", "--resampleHeightWidthMax", "2400", str(src), "--out", str(out)]
         return _ran(cmd, out)
+
+
+def _sane(tool: str, src: Path) -> bool:
+    """The picture's size, read before anything is unpacked."""
+    try:
+        r = subprocess.run(
+            [tool, "-g", "pixelWidth", "-g", "pixelHeight", str(src)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=20,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    sides = [int(n) for n in re.findall(rb"pixel(?:Width|Height): (\d+)", r.stdout)]
+    return len(sides) == 2 and 0 < sides[0] * sides[1] <= MAX_PIXELS
+
+
+def _is_heic(raw: bytes) -> bool:
+    return raw[4:8] == b"ftyp" and raw[8:12] in (b"heic", b"heix", b"heim", b"heis", b"mif1", b"msf1")
 
 
 def _pdftoppm(raw: bytes) -> bytes | None:
@@ -111,7 +135,7 @@ def _flat(im):
     return out
 
 
-def picture(raw: bytes, suffix: str, mode: str | None, frame: bytes) -> bytes | None:
+def picture(raw: bytes, mode: str | None, frame: bytes) -> bytes | None:
     """The finished 1200x630 JPEG: the picture inside the server's frame. None: it can't be read here."""
     try:
         from PIL import Image, ImageOps
@@ -123,13 +147,11 @@ def picture(raw: bytes, suffix: str, mode: str | None, frame: bytes) -> bytes | 
             return None
     x, y, w, h = WINDOW
     try:
-        try:
-            im = _open(raw)
-        except Exception:  # noqa: BLE001 - HEIC, or a format Pillow does not know: macOS may
-            raw = _sips(raw, suffix)
+        if _is_heic(raw):  # Pillow can't read it, macOS can; nothing else goes to another program
+            raw = _sips(raw, ".heic")
             if raw is None:
                 return None
-            im = _open(raw)
+        im = _open(raw)
         card = Image.new("RGB", SIZE, "#cfd6de")
         if mode == "page":  # the top of the page, on a grey desk
             page = _flat(im)
@@ -162,6 +184,8 @@ def _call(cfg: dict, method: str, path: str, body=None, limit: int | None = None
 
 def _keep(root: Path, ident: str, data: bytes) -> str:
     """The picture chats show, kept where a helper can put it on the ticket. Not in git, never a secret."""
+    if not re.fullmatch(r"f_[a-z0-9]+", ident) or data[:2] not in (b"\xff\xd8", b"\x89P"):
+        raise ValueError("not a file id and a picture")  # both came from the server
     folder = root / ".orch" / "run" / "previews"
     folder.mkdir(parents=True, exist_ok=True)
     ext = "jpg" if data[:2] == b"\xff\xd8" else "png"
@@ -189,13 +213,11 @@ def send(
         if kind in ("photo", "picture") or mode == "page":
             q = "?mosaic=1" if mode == "pixelate" else ""
             frame = _call(cfg, "GET", f"/v1/preview-frame{q}", limit=2 * 1024 * 1024)
-            made = picture(raw, path.suffix.lower(), mode, frame)
+            made = picture(raw, mode, frame)
             if made is None and mode:  # asked for by name: say it instead of showing something else
                 return {"on": False, "why": "This computer can't make that preview picture."}
             if made:
                 body["image"] = base64.b64encode(made).decode()
-        import json
-
         r = json.loads(_call(cfg, "PUT", f"/v1/files/{ident}/preview", body))
         out = {"on": True, "kind": kind, "title": str(r.get("title") or "")}
     except Refused as e:

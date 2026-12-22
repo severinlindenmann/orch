@@ -744,8 +744,14 @@ def share_file(
     shown: dict = {}
     content, mime = _file_content(root, path, shown)
     name = path.resolve().name if path.is_dir() else path.name
-    if preview is None and not said and replace:  # turned off for this link before: it stays off
-        preview = "off" if _ledger(root)["files"].get(replace, {}).get("preview") == "off" else None
+    if preview is None and replace:  # what was chosen for this link stays: off, the first page, a mosaic
+        preview = _ledger(root)["files"].get(replace, {}).get("preview")
+        if preview == "off" and said:  # a text was asked for: on again
+            preview = "on"
+        try:
+            linkpreview.check_mode(path, preview)
+        except Refused:  # the new file is of another kind
+            preview = "on"
     if replace:
         # same key, so the link keeps working; a fresh random IV for the new content
         blob, key = encrypt(content, name, mime, key=key, note=note)
@@ -771,7 +777,7 @@ def share_file(
         note=note,
         ticket=tid,
         **({} if replace else {"shared_at": _now_iso()}),
-        preview="off" if preview == "off" else "on",
+        preview=preview or "on",
     )
     res["link"] = f"{res['url']}#k={k}"
     res["name"] = name

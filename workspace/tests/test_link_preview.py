@@ -206,6 +206,9 @@ def test_a_dropped_connection_or_a_hostile_picture_still_gives_the_link(proj, se
     ps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\n"
     assert share(proj, "a.png", ps)["link"] and server.previews["f_new"] == {"kind": "picture"}
     monkeypatch.setattr(linkpreview, "MAX_PIXELS", 100)
+    monkeypatch.setattr(
+        linkpreview, "_sips", lambda *a: pytest.fail("a refused picture went to another program")
+    )
     share(proj, "b.png", photo((20, 20), "PNG"))
     assert server.previews["f_new"] == {"kind": "picture"}
     monkeypatch.setattr(net, "call", gone)
@@ -214,7 +217,7 @@ def test_a_dropped_connection_or_a_hostile_picture_still_gives_the_link(proj, se
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS reads HEIC and PDF by itself")
-def test_macos_reads_a_pdf_page_and_heic(proj, server, tmp_path):
+def test_macos_reads_a_pdf_page_and_heic(proj, server, tmp_path, monkeypatch):
     import subprocess
 
     out = io.BytesIO()
@@ -234,6 +237,9 @@ def test_macos_reads_a_pdf_page_and_heic(proj, server, tmp_path):
     share(proj, "x.heic", heic.read_bytes())
     body, im = sent(server)
     assert body["kind"] == "photo" and im.getpixel((600, 300))[2] > 90
+    monkeypatch.setattr(linkpreview, "MAX_PIXELS", 100)  # too big: read from its header, never unpacked
+    share(proj, "x.heic", heic.read_bytes())
+    assert server.previews["f_new"] == {"kind": "photo"}
 
 
 def test_the_command_says_what_chats_show(proj, run, server):
@@ -269,3 +275,19 @@ def test_the_publish_page_offers_to_remove_a_preview_and_passes_its_contract(pro
         for i in b["items"]
     ]
     assert sorted("link.unpreview" in o for o in ops) == [False, True]
+
+
+def test_a_mosaic_stays_a_mosaic_when_the_file_is_replaced(proj, server):
+    share(proj, "a.jpg", photo(), preview="pixelate")
+    server.calls.clear()
+    share(proj, "b.jpg", photo(), replace="f_new")
+    assert any(p == "/v1/preview-frame?mosaic=1" for _, p, _ in server.calls)
+    share(proj, "c.pdf", replace="f_new")  # another kind: only its kind
+    assert server.previews["f_new"] == {"kind": "pdf"}
+
+
+def test_a_server_cannot_choose_where_the_picture_is_kept(proj):
+    for ident, data in (("../../x", b"\xff\xd8"), ("f_/../x", b"\xff\xd8"), ("f_ok", b"#!/bin/sh")):
+        with pytest.raises(ValueError):
+            linkpreview._keep(proj, ident, data)
+    assert not (proj / ".orch" / "run" / "previews").exists()

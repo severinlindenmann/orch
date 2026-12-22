@@ -127,6 +127,13 @@ pub fn apply(c: &Connection, id: &str, p: &Patch, by: &str) -> rusqlite::Result<
             "UPDATE workspaces SET show_on_shared_pages=?2 WHERE id=?1",
             params![id, s as i64],
         )?;
+        if !s {
+            // the sender's pictures carry the name and icon: back to the cards drawn here, which follow the switch
+            c.execute(
+                "UPDATE previews SET image=NULL WHERE file IN (SELECT id FROM files WHERE workspace=?1)",
+                [id],
+            )?;
+        }
     }
     if let Some(p) = p.previews {
         c.execute(

@@ -93,6 +93,8 @@ apps read `/f/<id>` without the key, so everything here is **outside** the encry
   with their content. When the file ends or is deleted, its picture and preview are gone with it.
 - Turning `link_previews` off removes every preview of the workspace (on again brings none back); while it is off `PUT`
   answers `409`.
+- Turning `show_on_shared_pages` off drops the uploaded pictures (they carry the name and icon); their links show the
+  drawn card for the kind, without a name.
 - A preview picture counts towards the workspace's storage limit (`507 quota_exceeded`).
 - What a chat app already showed is out of the server's hands: it may keep its copy.
 

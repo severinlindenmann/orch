@@ -469,3 +469,22 @@ async fn preview_pictures_count_towards_the_storage_limit() {
     }
     assert_eq!(got, [200, 200, 200, 507]);
 }
+
+#[tokio::test]
+async fn hiding_the_name_also_drops_the_pictures_that_carry_it() {
+    let t = setup();
+    let ws = t.workspace("Finance", basic_rights()).await;
+    let id = share(&t, &ws).await;
+    put(
+        &t,
+        &ws,
+        &id,
+        json!({"kind": "photo", "image": b64(&jpeg())}),
+    )
+    .await;
+    me(&t, &ws, json!({"show_on_shared_pages": false})).await;
+    assert_eq!(get(&t, &format!("/f/{id}/preview.jpg")).await.status, 404);
+    let html = get(&t, &format!("/f/{id}")).await.text();
+    assert_eq!(tag(&html, "og:title"), "A photo");
+    assert!(tag(&html, "og:image").contains("/card.png") && !html.contains("Finance"));
+}

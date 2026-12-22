@@ -263,7 +263,7 @@ fn lines(x: f32, y: f32, scale: f32, stroke: &str, drawing: &str) -> String {
     )
 }
 
-/// The workspace chip on the top edge (or the plain "orch" one). Chip, sign and ribbon stay inside the middle
+/// The workspace chip on the top edge (or the plain "orch" one). Chip, mark and ribbon stay inside the middle
 /// 630 pixels: some chat apps cut a small square out of the picture.
 fn chip(who: Option<&Who>) -> String {
     let pill = |x: f32, w: f32| {
