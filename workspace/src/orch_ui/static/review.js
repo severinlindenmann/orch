@@ -9,6 +9,8 @@
            onChange (deck: called when the deck is built and after every move or answer; the dashboard's "All cards" list),
            compare (false: no Compare button, ticks or pair in the deck's lists; O-06, owner 28 Nov),
            startId (open at this card first, e.g. core:q:t_x:q2),
+           group ('quick'|'short'|'time'|'answered': what shows first) and onGroup(name, '' = Waiting) so a page keeps it
+           in its address (ORCH-4802),
            hold (ms an answer waits before it is saved, default 6000, a little longer than the Undo toast: Undo takes it back for real until then, ORCH-183),
            ticketHref (ticket id -> link; the Answered list links each card's ticket key and title),
            laterDays (item -> [{label, onPick(item)}] or null; ORCH-3005: a ticket's question card gets these days under
@@ -280,7 +282,9 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  /* in a group the deck holds only that group: Waiting still counts every waiting card */
  const waitCount=(n,withExtra)=>{if(round)n=waitingNow().length;n=n+(withExtra?extraNow():0);bWait.lastChild.textContent=n?String(n):'';syncGroups()};
  const pressed=()=>{bWait.setAttribute('aria-pressed',String(view==='deck'&&!round));bAns.setAttribute('aria-pressed',String(view==='answered'));
-  bGroups.forEach(b=>b.setAttribute('aria-pressed',String(view==='deck'&&!!round&&round.group===b.dataset.group)))};
+  bGroups.forEach(b=>b.setAttribute('aria-pressed',String(view==='deck'&&!!round&&round.group===b.dataset.group)));tellGroup()};
+ let firstGroup=GROUPS[o.group]?o.group:'',told=o.group==='answered'?'answered':firstGroup;/* the group asked for waits for the cards */
+ const tellGroup=()=>{if(firstGroup)return;const now=view==='answered'?'answered':round?round.group:'';if(now!==told){told=now;if(o.onGroup)o.onGroup(now)}};
  const syncGroups=()=>{const rest=waitingNow();if(round){const n=rest.length+extraNow();bWait.lastChild.textContent=n?String(n):''}bGroups.forEach(b=>{const n=rest.filter(i=>groupOf(i)===b.dataset.group).length;
    /* the group on screen keeps its button while its end view shows (its count is then empty) */
    b.hidden=!n&&!(round&&round.group===b.dataset.group);b.lastChild.textContent=n?String(n):''});pressed()};
@@ -331,7 +335,8 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   waitCount(items.length-Object.keys(deck.answers).length,true);if(o.onChange)o.onChange(deck);
   const ae=document.activeElement;if(view==='deck'&&(!ae||ae===document.body)){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
  const apply=(cards,force)=>{lastCards=cards;const all=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it))).map((it,i)=>[it,i]).sort((a,b)=>laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]);/* R2 A: the list's groups in order, the stack's own order inside */
-  lastItems=all;const items=round?all.filter(i=>groupOf(i)===round.group):all;syncGroups();
+  lastItems=all;if(firstGroup){const g=firstGroup;firstGroup='';if(all.some(i=>groupOf(i)===g))round={group:g,decided:[]}}/* a group with no card left opens Waiting */
+  const items=round?all.filter(i=>groupOf(i)===round.group):all;syncGroups();
   if(!items.length&&!(deck&&Object.keys(deck.answers).length)){deck=null;/* D4: the one empty page; its step is See answers (ORCH-2094). The heading already says "Nothing waits for you." */
    /* o.empty() may bring its own step (ORCH-3780: a workspace with no tickets has no answers yet: New ticket) */
    const e={title:"You're up to date",text:'New cards appear here when a helper needs you.',...(typeof o.empty==='function'?o.empty()||{}:{})},see=e.step||{label:'See answers',onClick:()=>setView('answered')};delete e.step;
@@ -374,7 +379,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
     if(typeof IntersectionObserver==='function'){const io=new IntersectionObserver(es=>{if(es.some(x=>x.isIntersecting)&&alive){io.disconnect();ansShown+=ANS_STEP;drawAnswered()}},{rootMargin:'400px 0px'});io.observe(more)}}}
   catch(e){ansEl.replaceChildren(isAuth(e)?UI.state({kind:'empty',title:'Sign in',text:'Run orch review in your terminal. It opens this page signed in.'}):UI.state({kind:'error',title:"Can't reach orch",text:'Is the review page still running in your terminal?',action:{label:'Try again',onClick:drawAnswered}}))}};
  bWait.onclick=()=>{if(round)toStart();else setView('deck')};bAns.onclick=()=>setView('answered');
- deckEl.replaceChildren(UI.state({kind:'loading'}));waitCount(0);setView('deck');
+ deckEl.replaceChildren(UI.state({kind:'loading'}));waitCount(0);setView(o.group==='answered'?'answered':'deck');
  const tick=()=>{if(typeof document!=='undefined'&&document.visibilityState==='hidden')return;load(dirty);if(view==='answered')drawAnswered()};
  load(false);if(pollMs>0)timer=setInterval(tick,pollMs);
  const onHide=()=>{if(document.visibilityState==='hidden')flushAll()};

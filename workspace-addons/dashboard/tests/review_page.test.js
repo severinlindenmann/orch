@@ -939,3 +939,19 @@ test('ORCH-3780: an empty Review on a workspace with no tickets offers New ticke
   const kitSrc = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8');
   assert.match(kitSrc, /see=e\.step\|\|\{label:'See answers'/, 'the kit takes the page\'s own empty step');
 });
+
+test('ORCH-4802: the card group on screen stands in the Review address and comes back from it', () => {
+  const calls = [], moved = [];
+  const c = ctx({}, {location:{hash:'#review?group=time'}, snapshot:false, array:v => Array.isArray(v) ? v : [], route:() => ({kind:'review'}),
+    history:{state:null, replaceState:(s, t, url) => moved.push(url)}, window:{DashHelpers:helpers, UI:{reviewPage:(host, api, o) => { calls.push(o); return {destroy() {}, tick() {}}; }}}});
+  c.route = () => ({kind:'review'});
+  const host = h('div'), main = {querySelectorAll:sel => sel === '[data-review-host]' ? [host] : [], querySelector:() => h('div')};
+  c.mountReview(main);
+  assert.equal(calls[0].group, 'time');
+  calls[0].onGroup('quick');
+  calls[0].onGroup('');
+  assert.deepEqual(moved, ['#review?group=quick', '#review']);
+  const kit = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8');
+  assert.match(kit, /if\(firstGroup\)\{const g=firstGroup;firstGroup='';if\(all\.some/, 'the group asked for is applied once the cards are read');
+  assert.match(read('app.js'), /ticket\|tab\|term\|group/, 'a group switch is no page change');
+});

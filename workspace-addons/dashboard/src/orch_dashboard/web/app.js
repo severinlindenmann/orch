@@ -534,13 +534,13 @@ function pageRoute() {
   // `orch review link` prints .../#/review: the same page
   if (hash === '#/review') { history.replaceState(null, '', '#review'); return {kind:'review', hash:'#review'}; }
   // ORCH-1804: #review?ticket=<id> is Review with that ticket beside the deck; opening or closing it is no page change,
-  // nor is a switch of its tab (tab=, term=; ORCH-2185)
+  // nor is a switch of its tab (tab=, term=; ORCH-2185) or of its card group (group=; ORCH-4802)
   if (hash === '#review') {
     // ORCH-4412: a link to a card of a ticket in a Space (from a message, the phone, a bookmark) opens it in that Space's Review
     const card = /(?:^|&)card=core%3A(?:q|review)%3A(t_[a-z0-9]{6,16})(?:%3A|&|$)/.exec(query < 0 ? '' : full.slice(query + 1));
     const sid = card && !snapshot && typeof needSpaceOf === 'function' ? needSpaceOf(card[1]) : '';
     if (sid) { history.replaceState(null, '', '#space/' + sid + '/review' + full.slice(query)); return pageRoute(); }
-    const rest = (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&');
+    const rest = (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term|group)=/.test(p)).join('&');
     return {kind:'review', hash:'#review' + (rest ? '?' + rest : '')};
   }
   // the Inbox (ORCH-4002, pages/inbox.js): drops wait here until a person puts them on a ticket
@@ -557,7 +557,7 @@ function pageRoute() {
   if (hash === '#rules' && !snapshot && typeof rulesPage === 'function') return {kind:'rules', hash:'#rules'};
   const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|links|review|chat))?$/.exec(hash);  // Chat: ORCH-4227, pages/spacechat.js
   if (spaceAt && !snapshot && typeof spacePage === 'function') {
-    const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&') : '';
+    const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term|group)=/.test(p)).join('&') : '';
     return {kind:'space', id:spaceAt[1], tab:spaceAt[2] || 'work', hash:'#space/' + spaceAt[1] + (spaceAt[2] === 'review' ? '/review' + (rest ? '?' + rest : '') : '')};
   }
   // All add-ons (ORCH-3903, pages/addons.js): every add-on, on ones with a live line, off ones with Turn on

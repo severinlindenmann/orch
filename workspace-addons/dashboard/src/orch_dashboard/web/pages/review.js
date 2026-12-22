@@ -1194,6 +1194,13 @@ function reviewSetWaiting(main, deck) {
   const sub = main.querySelector('[data-key="heading"] p.muted');
   if (sub && sub.textContent !== reviewSubtitle()) sub.textContent = reviewSubtitle();
 }
+// ORCH-4802: the card group on screen (or Answered) stands in the address, so Back and a reload come back to it
+function reviewKeepGroup(name) {
+  if (typeof route !== 'function' || !reviewOnPage()) return;
+  const rest = reviewQuery().filter(p => !p.startsWith('group='));
+  if (name) rest.push('group=' + name);
+  history.replaceState(history.state, '', (reviewScope ? '#space/' + reviewScope + '/review' : '#review') + (rest.length ? '?' + rest.join('&') : ''));
+}
 // Mount the kit page once per host (render() calls this after every reconcile; the mounted host is left alone).
 function mountReview(main) {
   if (reviewMain !== main) reviewOddSince = 0;  // a new visit starts its wait afresh
@@ -1230,7 +1237,7 @@ function mountReview(main) {
     const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed ' + (reviewExtraFirst() ? 'above.' : 'below.')}
       : !snapshot && reviewNoTickets() ? {step:{label:'New ticket', href:'#new'}} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
-    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); openComment(deck); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
+    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId, group:(reviewQuery().find(p => p.startsWith('group=')) || '').slice(6), onGroup:reviewKeepGroup, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); openComment(deck); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
     mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
   });
   mountReviewPanel(main);
