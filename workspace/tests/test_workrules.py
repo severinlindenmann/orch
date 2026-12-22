@@ -44,6 +44,9 @@ def test_a_helper_adds_a_line_and_every_helper_reads_it_first(proj, run):
     text = agents_text(proj)
     assert text.startswith("## Rules of this workspace\n")
     assert "win over orch's general rules" in text and "AGENTS.md wins over these" in text
+    assert "never change when to ask a person" in text
+    if sys.platform != "win32":
+        assert workrules.path(proj).stat().st_mode & 0o077 == 0  # names of people: only this account reads it
     assert f"### Services\n- Calendar: use the Microsoft connection ({day(0)})\n### Style\n" in text
     assert text.index("Mails: short") < text.index("## orch workspace")
 
@@ -174,7 +177,7 @@ def test_a_file_that_cannot_be_read_never_stops_a_start(proj, run, monkeypatch):
     assert workrules.text(proj) == "" and workrules.weekly(proj) == ""
     workrules.refresh(proj)
     with monkeypatch.context() as m:
-        m.setattr(harness, "combined", lambda root: 1 / 0)
+        m.setattr(workrules, "text", lambda root: 1 / 0)
         workrules.refresh(proj)  # whatever goes wrong
     assert "orch workspace" in agents_text(proj)
     code, _, err = run("rules", "add", "style", "Short", *H)

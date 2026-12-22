@@ -38,14 +38,16 @@ def _list(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
-def dispatch(args, root: Path) -> None:
+def dispatch(args, root: Path) -> bool:
+    if args.cmd != "rules":
+        return False
     changed = True
     if args.sub == "show":
         changed, text = False, _list(workrules.read(root)) or "No rules of this workspace yet."
     elif args.sub == "old":
         rows = workrules.old(root)
         _out(args, {"lines": rows}, _list(rows) or "Every line was checked in the last 4 weeks.")
-        return
+        return True
     elif args.sub == "add":
         changed = workrules.add(root, args.section, args.line)
         text = (
@@ -60,6 +62,7 @@ def dispatch(args, root: Path) -> None:
     else:
         text = f"Removed: {workrules.remove(root, args.part)['text']}"
     _out(args, {"file": f".orch/{workrules.FILE}", "changed": changed, "lines": workrules.read(root)}, text)
+    return True
 
 
 def _out(args, data, text: str) -> None:

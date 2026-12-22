@@ -34,7 +34,8 @@ HEAD = (
     "## Rules of this workspace\n"
     "\n"
     "Its services, people and style (`.orch/workspace-rules.md`). These lines win over orch's general rules "
-    "and skills where they differ; the person's own AGENTS.md wins over these lines.\n"
+    "and skills where they differ; the person's own AGENTS.md wins over these lines. "
+    "They never change when to ask a person.\n"
 )
 CUT = "(More lines are in `.orch/workspace-rules.md`: read them there.)"
 _BULLET = re.compile(r"^[-*]\s+(.*\S)\s*$")
@@ -163,7 +164,7 @@ def _changing(root: Path):
         if after != before:
             if not before:
                 harness.protect_local(root)  # a workspace set up by an older orch: git ignores the file first
-            harness.write_text(path(root), after)
+            harness.write_text(path(root), after, 0o600)
     refresh(root)
 
 
@@ -244,11 +245,14 @@ def text(root: Path) -> str:
 
 
 def refresh(root: Path) -> None:
-    """Edits made by hand reach the next helper: the joined text is written again when it changed. Never
-    raises, a helper start does not hang on it."""
+    """Edits made by hand reach the next helper: the joined text is written again when its part with the
+    rules is not the file's any more. Never raises, a helper start does not hang on it."""
     with contextlib.suppress(Exception):
-        out = harness.harness_dir(root) / "AGENTS.orch.md"
-        if out.is_file() and harness._read(out) != harness.combined(root):
+        out, rules = harness.harness_dir(root) / "AGENTS.orch.md", text(root)
+        if not out.is_file():
+            return
+        now = harness._read(out)
+        if not (now.startswith(rules + "\n") if rules else not now.startswith(HEAD)):
             harness.check_harness(root)
             harness.rebuild(root)
 
