@@ -5565,7 +5565,7 @@ def ask(
                 "facts": shown_facts,
             }
             new |= {"said": said_ref, "check": cids[0] if cids else None, "checks": cids}
-            if (old := standing_answer(ticket, new)) is not None:
+            if (old := standing_answer(root, ticket, new)) is not None:
                 same.append(old)
                 return NO_WRITE
         if plain and _agent_actor(by):  # the same question with other answers takes the place of the open one
@@ -5667,7 +5667,7 @@ def _plain_question(q: dict) -> bool:
     return q.get("kind") in (None, "plain") and not any(q.get(k) for k in ("action", "card", "ideas"))
 
 
-def standing_answer(ticket: dict, asked: dict) -> dict | None:
+def standing_answer(root: Path, ticket: dict, asked: dict) -> dict | None:
     """ORCH-4722: the question on this ticket that was the same as `asked` (text, options, steps, because,
     if_wait, facts, said) and was answered with one of its options less than ANSWER_STANDS ago, else None.
     Only the newest one in the same words counts, and only when the person saw all of it as it is asked now:
@@ -5681,6 +5681,9 @@ def standing_answer(ticket: dict, asked: dict) -> dict | None:
 
     if not asked.get("options") or asked.get("said") or addons.scheduled_by_addon(ticket):
         return None
+    ticket = history.shown_ticket(
+        root, ticket
+    )  # who answered, as proven: a synced or forged name is no person
     rows = [q for q in ticket.get("questions") or [] if _same_words(q.get("text"), asked["text"])]
     q = next((q for q in reversed(rows) if q.get("answer") is not None and not q.get("taken_back")), None)
     if q is None or not _plain_question(q) or q.get("said") or seen(q) != seen(asked):

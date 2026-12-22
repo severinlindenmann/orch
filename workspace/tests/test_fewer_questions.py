@@ -78,11 +78,22 @@ def test_an_old_answer_or_a_repeat_asks_anew(tk, run, monkeypatch):
     ask(run, tid, *same.values())
     answer(root, tid, "q1", "Yes")
     t = tickets.load(root, tid)
-    assert tickets.standing_answer(t, same)["id"] == "q1"
+    assert tickets.standing_answer(root, t, same)["id"] == "q1"
     # a ticket on a schedule: the yes of the last run is not the yes of this one
-    assert tickets.standing_answer({**t, "ext": {"some-addon": {"recurring": True}}}, same) is None
+    assert tickets.standing_answer(root, {**t, "ext": {"some-addon": {"recurring": True}}}, same) is None
     monkeypatch.setattr(tickets, "now", lambda: "2099-01-01T00:00:00Z")
-    assert tickets.standing_answer(t, same) is None
+    assert tickets.standing_answer(root, t, same) is None
+
+
+def test_an_answer_orch_cannot_prove_does_not_count(tk, run, monkeypatch):
+    root, tid = tk
+    same = {"text": "Publish the post?", "options": ["Yes", "No"]}
+    ask(run, tid, *same.values())
+    answer(root, tid, "q1", "Yes")
+    t = tickets.load(root, tid)
+    assert tickets.standing_answer(root, t, same)["id"] == "q1"
+    monkeypatch.setattr(tickets.history, "shown_ticket", lambda _root, x: tickets.history._all_demoted(x))
+    assert tickets.standing_answer(root, t, same) is None
 
 
 def test_a_yes_never_covers_what_the_person_did_not_see(tk, run):
@@ -91,17 +102,17 @@ def test_a_yes_never_covers_what_the_person_did_not_see(tk, run):
     ask(run, tid, same["text"], same["options"], "--fact", "One picture")
     answer(root, tid, "q1", "Yes")
     t = tickets.load(root, tid)
-    assert tickets.standing_answer(t, same)["id"] == "q1"
+    assert tickets.standing_answer(root, t, same)["id"] == "q1"
     for new in (
         {"facts": ["Two pictures"]},
         {"because": "It is late"},
         {"if_wait": "It waits"},
         {"said": "m_1"},
     ):
-        assert tickets.standing_answer(t, {**same, **new}) is None
+        assert tickets.standing_answer(root, t, {**same, **new}) is None
     ask(run, tid, same["text"], ("Yes", "Tomorrow"))
     answer(root, tid, "q2", "Tomorrow")  # the newest answer to these words had other options
-    assert tickets.standing_answer(tickets.load(root, tid), same) is None
+    assert tickets.standing_answer(root, tickets.load(root, tid), same) is None
 
 
 def test_another_step_or_a_helpers_own_answer_asks_the_person(tk, run):
