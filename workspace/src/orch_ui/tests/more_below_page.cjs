@@ -71,7 +71,7 @@ const placeRow = (page, at, dy) => page.evaluate(([at, dy]) => {
 const tooNear = page => page.evaluate(() => {
   const r = document.querySelector('.more-below.more-page').getBoundingClientRect(), out = [];
   const near = q => q.width && Math.min(q.right, r.right + 6) > Math.max(q.left, r.left - 6) && Math.min(q.bottom, r.bottom + 6) > Math.max(q.top, r.top - 6);
-  for (const b of document.querySelectorAll('#main :is(a,button,.segmented)')) if (near(b.getBoundingClientRect())) out.push(b.className);
+  for (const b of document.querySelectorAll('#main :is(a,button,.segmented,.cmp-pane)')) if (near(b.getBoundingClientRect())) out.push(b.className);
   const w = document.createTreeWalker(document.getElementById('main'), NodeFilter.SHOW_TEXT), range = document.createRange();
   while (w.nextNode()) if (w.currentNode.data.trim()) { range.selectNodeContents(w.currentNode); if ([...range.getClientRects()].some(near)) out.push(w.currentNode.data.trim()); }
   return out;

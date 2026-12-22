@@ -65,7 +65,7 @@ const mbItems=list=>$$(':is(a,button:not([aria-expanded])).nav-item',list).filte
 // the page cannot see into). It goes only where it covers no control, row, header, picture or words: from the foot up
 // through the lower half of the window, the first free place; with none it is left out.
 const MB_CONTROLS='a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[tabindex]:not([tabindex="-1"])';
-const MB_BUSY=MB_CONTROLS+',tr,th,thead,[role=row],[role=columnheader],[role=gridcell],li,h1,h2,h3,h4,h5,h6,img,svg,canvas,video,iframe,progress,meter,label,.nav-item,.segmented';
+const MB_BUSY=MB_CONTROLS+',tr,th,thead,[role=row],[role=columnheader],[role=gridcell],li,h1,h2,h3,h4,h5,h6,img,svg,canvas,video,iframe,progress,meter,label,.nav-item,.segmented,.cmp-pane';
 let mbSeen=null;  // one paint's answers of mbFixed per element (it reads styles up the tree for every point)
 const mbFixed=e=>{const path=[];let f=null;for(;e&&e!==document.body&&e!==document.documentElement;e=e.parentElement){if(mbSeen?.has(e)){f=mbSeen.get(e);break}path.push(e);const p=getComputedStyle(e).position;if(p==='fixed'||p==='sticky'){f=e;break}}for(const x of path)mbSeen?.set(x,f);return f};
 // the window's foot: above the bars fixed at its bottom edge (read under x, the pill's middle)
