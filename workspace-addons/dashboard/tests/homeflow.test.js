@@ -314,6 +314,12 @@ test('ORCH-4920: a standing line and a standing merge queue are rows of Blocked 
   assert.match(text(key(blocked, 'line-stands')), /^No helper has started for 1 h 40 min\.9 tickets wait in line · 2 of 6 places are freeStart the next one$/);
   await key(blocked, 'line-stands').children.flatMap(nodes).find(n => n.tag === 'button').onclick();
   assert.deepEqual(JSON.parse(JSON.stringify(c.acts)), [['run.start', {ticket:'t1'}]]);
+  // while it starts the button says so and takes no second click
+  c.locks.add('line-stands');
+  const waits = nodes(key(c.home(), 'line-stands')).find(n => n.tag === 'button');
+  assert.equal(text(waits), 'Starting…');
+  assert.equal(waits.disabled, true);
+  c.locks.delete('line-stands');
   const queue = key(blocked, 'need-' + row.id);
   assert.match(text(queue), /^The merge queue has merged nothing for 3 h 10 min\.57 pull requests wait/);
   assert.equal(nodes(queue).find(n => n.tag === 'a').attrs.href, '#addon/pull-requests');

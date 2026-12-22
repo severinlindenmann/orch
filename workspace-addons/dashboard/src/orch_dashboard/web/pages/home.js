@@ -523,15 +523,19 @@ function lineStandsRow() {
   const up = snapshot ? null : state.start_line?.stands, t = up && ticketOf(up.next);
   if (!up) return null;
   // a plain button: the shared Start choice greys out for a ticket that waits in line, and that is the very case here
-  const start = button('Start the next one', 'outline sm', async () => {
+  const busy = locks.has('line-stands');
+  const start = button(busy ? 'Starting…' : 'Start the next one', 'outline sm', async () => {
     if (changeUnavailable() || locks.has('line-stands')) return;
     locks.add('line-stands');
+    render();
     try {
       const result = await act('run.start', {ticket:t.id});
       window.orch.toast(result.ok ? 'Starting' : changeError(result), result.ok ? 'ok' : 'error');
     } finally { locks.delete('line-stands'); render(); }
   });
   start.dataset.key = 'line-stands-start';
+  start.disabled = busy;
+  if (busy) start.setAttribute('aria-busy', 'true');
   return blockedRow('line-stands', 'line', h('strong', {}, clean(up.title)), clean(up.text), t ? start : null);  // a ticket this page does not list: the row still says it
 }
 function lineBanner() {
