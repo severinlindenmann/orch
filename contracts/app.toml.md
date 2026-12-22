@@ -104,7 +104,7 @@ The server picks one of three modes with `ORCH_PUBLISH_SANDBOX`:
 | Mode | How an app runs |
 |---|---|
 | unset | A plain child process (development and tests only) |
-| `systemd` | One transient unit per app: own dynamic user, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `NoNewPrivileges`, `MemoryMax=256M`. Stacks static, python, node |
+| `systemd` | One transient unit per app: own dynamic user, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `NoNewPrivileges`, `MemoryMax=256M`. Stacks static, python, node. Apps share the server's network, so only one workspace can have apps (docs/publish.md, Sandbox) |
 | `container` | One container per app on the container engine (Kiri, Docker Engine API on `ORCH_PUBLISH_ENGINE_SOCKET`, default `/run/kiri/docker.sock`). All four stacks |
 
 Container mode, per app: its own network (one per app, so apps cannot reach each other), port published on `127.0.0.1` only, memory 128 MB, 0.5 CPU, 64
