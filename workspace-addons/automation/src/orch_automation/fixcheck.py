@@ -511,6 +511,8 @@ def propose(root: Path, tid: str, name: str, cause: str, fix: str | None, diff_p
     offer = False
     sha = None
     if diff_path:
+        from orch import macheld
+
         p = Path(diff_path)
         p = p if p.is_absolute() else (Path.cwd() / p)
         try:
@@ -519,6 +521,8 @@ def propose(root: Path, tid: str, name: str, cause: str, fix: str | None, diff_p
             raise FixError(f"The diff file {diff_path} cannot be read.") from None
         if len(raw) > MAX_DIFF:
             raise FixError("The diff is too big for one card (64 KB at most).")
+        if macheld.held(root, raw):  # mac.md §2.1: the card names what is in it and goes to the phone
+            raise FixError(macheld.KEPT_TEXT)
         stored = _stored(root, tid, name)
         stored.write_bytes(raw)
         files = diff_files(root, raw)
