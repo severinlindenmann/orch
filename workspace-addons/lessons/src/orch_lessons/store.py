@@ -40,7 +40,12 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class Refused(Exception):
-    """Plain words for the person; the CLI prints them and exits 2."""
+    """Plain words for the person; the CLI prints them and exits 2. `hint`: the command that works, for the
+    command line only (ORCH-4719)."""
+
+    def __init__(self, *args, hint: str = ""):
+        super().__init__(*args)
+        self.hint = hint
 
 
 def lessons_dir(root: Path) -> Path:
@@ -100,11 +105,12 @@ def clean_text(text: str) -> str:
     if not text:
         raise Refused('Say what the lesson is: orch lessons add "<one line>"')
     if "<" in text or ">" in text:  # the dashboard shows only plain text (addon-view.schema.json)
-        raise Refused(f"Leave out < and > in a lesson. Rephrase it and try again: {AGAIN}")
+        raise Refused("Leave out < and > in a lesson. Rephrase it and try again.", hint=AGAIN)
     if len(text) > MAX_TEXT:
         raise Refused(
             f"A lesson is at most {MAX_TEXT} characters (this one has {len(text)}). "
-            f"Shorten it and try again: {AGAIN}"
+            "Shorten it and try again.",
+            hint=AGAIN,
         )
     return text
 

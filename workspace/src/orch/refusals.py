@@ -113,9 +113,10 @@ def _strings(code: types.CodeType):
 
 
 def _module_strings(g: dict):
-    for v in list(g.values()):
+    for k, v in list(g.items()):
         if isinstance(v, str):
-            yield v
+            if k.isupper():  # a constant; any other text of a module may be a value it read (a path, a name)
+                yield v
         elif isinstance(v, types.FunctionType) and v.__globals__ is g:
             yield from _strings(v.__code__)
 
@@ -153,7 +154,8 @@ def template(e: BaseException) -> str:
     keep = bytearray(len(msg))
     for s, least in _pieces(e):
         for piece in re.split(r"\{[^{}]*\}|%[sd]", s):  # a text filled in later with .format or %
-            if len(piece) < least or not re.search(r"[A-Za-z]", piece):
+            # one bare word ("title") proves nothing: a person's text may hold it too
+            if len(piece) < least or not re.search(r"[A-Za-z]", piece) or " " not in piece:
                 continue
             at = msg.find(piece)
             while at >= 0:
@@ -186,8 +188,9 @@ def count(root: Path | None, command: str, e: BaseException | None) -> None:
             "text": template(e) if e is not None else None,
         }
         data = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
-        with statefile.locked(path.with_name(FILE + ".lock"), wait=0.5, stale_after=30):
-            with contextlib.suppress(FileNotFoundError):
+        with statefile.locked(path.with_name(FILE + ".lock"), wait=0.1, stale_after=30):
+            # not there yet, or Windows while a reader has it open: write on, it turns over the next time
+            with contextlib.suppress(OSError):
                 if path.stat().st_size > ROTATE_BYTES:
                     os.replace(path, path.with_name(FILE + ".1"))
             flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT

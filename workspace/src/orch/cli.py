@@ -3045,7 +3045,8 @@ def _main(argv: list[str] | None, watchdog) -> int:
     root, typed = None, argparse.Namespace()
 
     def refuse(e: Refused) -> int:
-        refusals.count(root, " ".join(x for x in (argv[0] if argv else "", _sub_word(argv)) if x), e)
+        words = (getattr(typed, "cmd", None) or (argv[0] if argv else ""), getattr(typed, "sub", None))
+        refusals.count(root, " ".join(str(w) for w in words if w), e)
         known = refusals.names(typed)
         said, hint = refusals.fill(str(e), known), refusals.fill(e.hint, known)
         # a confirmation that could not be asked (no terminal) is a question: no "Refused:" in front
@@ -3090,7 +3091,7 @@ def _main(argv: list[str] | None, watchdog) -> int:
             if argv[0] in addons.active(root) or argv[0] in addons.discover():
                 code = addons.dispatch(root, argv[0], argv[1:])
                 if code == 2:  # refused by the add-on's own program, which printed why
-                    refusals.count(root, " ".join(x for x in (argv[0], _sub_word(argv)) if x), None)
+                    refusals.count(root, argv[0], None)  # its next word may be the person's
                 return code
             if argv[0] in addons.SHIPPED_ADDONS:  # a shipped add-on that is off here: say how to turn it on
                 raise Refused(addons.not_on_message(root, argv[0]))

@@ -224,6 +224,26 @@ def test_no_private_text_is_kept(proj, run, tid, helper, home):
     assert "doesn't exist. Check the path and try again." in raw
 
 
+def test_a_value_a_module_holds_and_a_bare_word_are_not_the_programs_text(monkeypatch):
+    who = " ".join(["Zoe", "Quint", "summary"])
+    monkeypatch.setattr(tickets, "_seen_name", who, raising=False)
+    with pytest.raises(Refused) as e:
+        tickets._plain("x" * 9, who, 3)
+    assert refusals.template(e.value) == "… is at most … characters; this one has …. Shorten it."
+
+
+def test_a_file_that_cannot_turn_over_is_written_on(proj, run, tid, helper, home, monkeypatch):
+    monkeypatch.setattr(refusals, "ROTATE_BYTES", 10)
+
+    def busy(*a):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(refusals.os, "replace", busy)
+    for _ in range(2):
+        refusals.count(proj, "ticket summary", Refused("x"))
+    assert len(_rows()) == 2
+
+
 def test_off_means_off_and_a_broken_home_never_breaks_the_command(proj, run, tid, helper, home, monkeypatch):
     monkeypatch.setattr(refusals.diag, "enabled", lambda root: False)
     assert run("ticket", "summary", tid, LONG)[0] == 2 and _rows() == []
@@ -248,7 +268,7 @@ def test_an_addon_that_refuses_is_counted(proj, run, home, monkeypatch):
     monkeypatch.setattr(cli.addons, "active", lambda root: {"demo": {}})
     monkeypatch.setattr(cli.addons, "dispatch", lambda root, name, argv: 2)
     assert run("demo", "add", "Anna Keller")[0] == 2
-    assert [(r["cmd"], r["text"]) for r in _rows()] == [("demo add", None)]
+    assert [(r["cmd"], r["text"]) for r in _rows()] == [("demo", None)]
 
 
 def test_fill_touches_only_orch_commands():

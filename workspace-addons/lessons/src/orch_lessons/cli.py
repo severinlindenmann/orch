@@ -88,11 +88,11 @@ def _emit(args, data: dict, text: str) -> int:
     return 0
 
 
-def _fail(args, msg: str) -> int:
+def _fail(args, msg: str, hint: str = "") -> int:
     if args.json:
-        print(json.dumps({"error": msg}, ensure_ascii=False))
+        print(json.dumps({"error": msg, **({"hint": hint} if hint else {})}, ensure_ascii=False))
     else:
-        print(f"Refused: {msg}", file=sys.stderr)
+        print(f"Refused: {msg}" + (f"\nNext: {hint}" if hint else ""), file=sys.stderr)
     return 2
 
 
@@ -192,4 +192,4 @@ def main(argv=None) -> int:
     try:
         return run(args)
     except Refused as e:
-        return _fail(args, str(e))
+        return _fail(args, str(e), getattr(e, "hint", ""))
