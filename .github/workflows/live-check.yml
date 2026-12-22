@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       again: ${{ steps.check.outputs.again }}
+      blocked: ${{ steps.check.outputs.blocked }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,7 +27,9 @@ jobs:
       # Exit 3: this GitHub machine got no connection to the servers at all, which says nothing about relay or
       # publish: 13 to 22 Dec, 35 of 49 checks from GitHub's Amazon machines and 9 of 204 from its Microsoft ones
       # timed out, mostly while the next machine connected (ORCH-4689). So three fresh machines try at the same
-      # moment, and the run is red when none gets through (a real outage). Any other failure is red here.
+      # moment. When none gets through, the run is red if one of the four was not an Amazon machine; when all were
+      # Amazon it only warns (owner, 22 Dec: that traffic is lost before the server, no alarm for it). GitHub does
+      # not let a job choose, so each machine reads its maker. Any other failure is red here.
       - name: Check from outside
         id: check
         run: |
@@ -34,6 +37,7 @@ jobs:
           rc=${PIPESTATUS[0]}
           if [ "$rc" = 3 ]; then
             echo "again=true" >> "$GITHUB_OUTPUT"
+            case "$(cat /sys/class/dmi/id/sys_vendor)" in Amazon*) ;; *) echo "blocked=true" >> "$GITHUB_OUTPUT" ;; esac
             echo "::warning::No connection to the servers from this machine; trying on three others at once"
             exit 0
           fi
@@ -58,6 +62,9 @@ jobs:
       connected_1: ${{ steps.check.outputs.connected_1 }}
       connected_2: ${{ steps.check.outputs.connected_2 }}
       connected_3: ${{ steps.check.outputs.connected_3 }}
+      blocked_1: ${{ steps.check.outputs.blocked_1 }}
+      blocked_2: ${{ steps.check.outputs.blocked_2 }}
+      blocked_3: ${{ steps.check.outputs.blocked_3 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +79,7 @@ jobs:
           rc=${PIPESTATUS[0]}
           if [ "$rc" = 3 ]; then
             echo "::warning::No connection to the servers from this machine either"
+            case "$(cat /sys/class/dmi/id/sys_vendor)" in Amazon*) ;; *) echo "blocked_$MACHINE=true" >> "$GITHUB_OUTPUT" ;; esac
             exit 0
           fi
           echo "connected_$MACHINE=true" >> "$GITHUB_OUTPUT"
@@ -89,13 +97,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: At least one machine got through
+      - name: A machine got through, or only Amazon machines did not
         env:
+          AGAIN: ${{ needs.outside-again.result }}
           CONNECTED: ${{ needs.outside-again.outputs.connected_1 }}${{ needs.outside-again.outputs.connected_2 }}${{ needs.outside-again.outputs.connected_3 }}
+          BLOCKED: ${{ needs.outside.outputs.blocked }}${{ needs.outside-again.outputs.blocked_1 }}${{ needs.outside-again.outputs.blocked_2 }}${{ needs.outside-again.outputs.blocked_3 }}
         run: |
-          if [ -z "$CONNECTED" ]; then
-            echo "::error::None of the four GitHub machines got a connection to the servers"
-            exit 1
+          if [ -n "$CONNECTED" ]; then
+            echo "At least one machine got through; its own result counts"
+            exit 0
           fi
-          echo "At least one machine got through; its own result counts"
+          if [ "$AGAIN" = success ] && [ -z "$BLOCKED" ]; then
+            echo "::warning::Nothing checked: all four GitHub machines were Amazon ones, which often cannot reach the servers"
+            exit 0
+          fi
+          echo "::error::None of the four GitHub machines got a connection to the servers"
+          exit 1
         shell: bash {0}
