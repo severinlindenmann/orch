@@ -455,7 +455,8 @@ function problemLine(e) {
  *  Also (ORCH-4758, group 5717 red twice) the workspace settings (f-rules-page left Away mode on: Auto Review never said
  *  Off in p-review-propose), who the person is (c-person left Anna: e-chat-work's ticket of Anna was "mine", so nothing
  *  was asked) and open Spaces (New ticket on Automatic put b-answer's and new-ticket's ticket into a Space an earlier
- *  one left open, and the Tickets list hides tickets of a Space).
+ *  one left open, and the Tickets list hides tickets of a Space). And helpers still running: with three of them Save
+ *  ticket's own helper start is refused (422) in the next one.
  *  seedState reads them right after the server started; restoreSeed puts them back after each click-through of the
  *  first round and names what it put back, so a click-through never depends on which ones ran before it on its lane
  *  (each passes alone on a fresh server: that is the second try). */
@@ -485,20 +486,34 @@ function openSpaces(srv) {
   }).map(n => n.slice(0, -5));
 }
 
-/** Finish Spaces a click-through left open. Through orch's own locked write, but not `orch space finish`: that one
- *  refuses while a stand-in helper still runs on one of its tickets. */
-const FINISH_SPACES = `
+/** the tickets whose stand-in helper still runs (its record names a live process) */
+function liveHelpers(srv) {
+  const dir = path.join(srv.dir, 'Pilatus', '.orch', 'run', 'tickets');
+  const alive = pid => { try { return Number.isInteger(pid) && pid > 1 && process.kill(pid, 0); } catch (_) { return false; } };
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  return names.filter(n => /^t_[a-z0-9]+\.json$/.test(n)).filter(n => {
+    try { const r = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); return !!r.run && (alive(r.pid) || alive(r.agent_pid)); } catch (_) { return false; }
+  }).map(n => n.slice(0, -5));
+}
+
+/** Stop the helpers left running (a stop lets the next one in line start, so look again), then finish the Spaces. */
+const TIDY = `
 import sys
 from pathlib import Path
-from orch import spaces, tickets
-def end(s):
-    s["finished_at"] = tickets.now()
-    s.pop("line", None)
+from orch import runs, runs_live, spaces
+root = Path.cwd()
+for _ in range(8):
+    live = [p.stem for p in (runs.run_dir(root) / "tickets").glob("t_*.json") if runs.running(root, p.stem)]
+    if not live:
+        break
+    for tid in live:
+        runs_live.stop(root, tid)
 for sid in sys.argv[1:]:
-    spaces.update(Path.cwd(), sid, end, "human:clickthrough", "Finished the space")
+    spaces.finish(root, sid, "human:clickthrough")
 `;
-function finishSpaces(srv, ids) {
-  execFileSync('env', [...envArgs(runEnv(srv.dir)), ...UV_RUN, 'python', '-I', '-c', FINISH_SPACES, ...ids],
+function tidyUp(srv, spaces) {
+  execFileSync('env', [...envArgs(runEnv(srv.dir)), ...UV_RUN, 'python', '-I', '-c', TIDY, ...spaces],
     { cwd: path.join(srv.dir, 'Pilatus'), stdio: ['ignore', 'ignore', 'pipe'], timeout: 60000 });
 }
 
@@ -514,7 +529,7 @@ function chatDays(dir) {
   return out;
 }
 
-function restoreSeed(srv, seed, file, log = console.log, finish = finishSpaces) {
+function restoreSeed(srv, seed, file, log = console.log, tidy = tidyUp) {
   const put = [];
   const dotGit = path.join(srv.dir, 'Pilatus', '.git');
   if (!seed.git && fs.existsSync(dotGit)) {
@@ -550,9 +565,15 @@ function restoreSeed(srv, seed, file, log = console.log, finish = finishSpaces) 
     put.push(`put ${what} back`);
   }
   const left = openSpaces(srv).filter(id => !seed.spaces.includes(id));
-  if (left.length) {
-    finish(srv, left);
-    put.push(`finished ${left.length} Space${left.length > 1 ? 's' : ''} it left open`);
+  const helpers = liveHelpers(srv);
+  if (left.length || helpers.length) {
+    try {
+      tidy(srv, left);
+      if (helpers.length) put.push(`stopped ${helpers.length} helper${helpers.length > 1 ? 's' : ''} it left running`);
+      if (left.length) put.push(`finished ${left.length} Space${left.length > 1 ? 's' : ''} it left open`);
+    } catch (e) {  // said, never thrown: the next click-through still runs
+      log(`        after ${file}: helpers or Spaces it left could not be ended: ${String(e.stderr || e.message).trim().split('\n').pop()}`);
+    }
   }
   if (put.length) log(`        after ${file}: ${put.join(', ')}`);
   return put;
@@ -745,8 +766,10 @@ async function main() {
       lanes: nLanes,
       first: async (c, k) => {
         const r = await runOne(ctxs[k], servers[k], c, o);
-        restoreSeed(servers[k], seeds[k], c.file);
+        const put = restoreSeed(servers[k], seeds[k], c.file);
         ctxs[k] = await stayLoggedIn(ctxs[k], servers[k].base, () => signIn(browser, servers[k]), c.file);
+        // the server reads what was put back now, not in its next background build under the next click-through
+        if (put.length) await ctxs[k].request.get(`${servers[k].base}/api/state?fresh=1`).catch(() => {});
         return r;
       },
       between: async () => {

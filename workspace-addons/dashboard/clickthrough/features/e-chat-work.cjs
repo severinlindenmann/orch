@@ -39,7 +39,7 @@ module.exports = {
     must(await page.locator('.chat-page .msg-bubble .chat-mchip').count() === 1, 'the sent message shows no chip for the mention');
 
     await box.fill('#table');
-    await pick.locator('[role=option]', { hasText: 'Book a table for Friday' }).waitFor();
+    await pick.locator('[role=option][aria-selected=true]', { hasText: 'Book a table for Friday' }).waitFor();
     await box.press('Enter');
     const ask = page.locator('.chat-page [data-key="cw-ask-own"]');
     must((await ask.innerText()).includes('This is Anna\u2019s ticket. Work on it anyway?'), 'someone else\u2019s ticket was not asked about');
