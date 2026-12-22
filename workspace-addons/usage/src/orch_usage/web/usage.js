@@ -782,7 +782,7 @@
         h('span', {className: 'meta usage-when', text: window.UI?.clock ? window.UI.clock(e.at) : e.at.slice(11, 16)}),
         h('div', {className: 'start-row-t'},
           h('span', {}, e.key ? (embedded && e.ticket ? h('a', {href: '/#ticket/' + encodeURIComponent(e.ticket), target: '_top', text: e.key}) : h('strong', {text: e.key})) : null, e.key && e.title ? ' ' : null, e.title || (e.key ? '' : 'A helper')),
-          e.why ? h('span', {className: 'meta'}, h('span', {className: 'start-why', text: 'why'}), ' ' + e.why) : null),
+          e.why ? h('span', {className: 'meta'}, h('span', {className: 'start-row-why', text: 'why'}), ' ' + e.why) : null),
         h('div', {className: 'start-row-c'}, e.model ? h('span', {className: 'chip outline', text: MODEL_NAME(e.model)}) : null,
           h('span', {className: 'chip outline acc-chip', 'data-tone': tone.get(e.acc.id)}, key(e.acc), e.acc.label))))));
     }

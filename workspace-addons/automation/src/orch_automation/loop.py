@@ -23,6 +23,7 @@ from .runner import history, load_config, load_state, sdir, update_state
 
 SORT_PER_PASS = 3  # ORCH-3059: guesses per inbox pass (each one is a short model call)
 OPEN = ("open", "ready", "active", "waiting", "review")
+CLOSED = ("done", "dropped")  # core refuses an agent's write here: nothing to try, or it fails on every pass
 WAITS_AGAIN = timedelta(minutes=10)  # ORCH-4298: a wait core did not start is asked about again after this
 REPORT_STARTS = 2  # helpers started on new problem-report tickets per pass (the old watcher: 2)
 
@@ -409,6 +410,8 @@ class Scheduler:
             return
         self._held_looked = now
         for t in read_tickets(self.root):
+            if t.get("status") in CLOSED:
+                continue
             for q in t.get("questions") or []:
                 text = q.get("text")
                 if (
@@ -453,6 +456,8 @@ class Scheduler:
         is tried once. The question is closed first, so it is never started twice for one question."""
         started = []
         for t in read_tickets(self.root):
+            if t.get("status") in CLOSED:
+                continue
             for q in t.get("questions") or []:
                 if (
                     q.get("kind") not in KINDS
@@ -516,6 +521,8 @@ class Scheduler:
         """Answered automation:failure questions: 'Try again' = one run. The id is saved first, so never twice."""
         started = []
         for t in read_tickets(self.root):
+            if t.get("status") in CLOSED:
+                continue
             sched = (t.get("ext") or {}).get("automation") or {}
             acted = [a for a in sched.get("acted") or [] if isinstance(a, str)]
             for q in t.get("questions") or []:

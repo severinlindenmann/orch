@@ -3860,8 +3860,8 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .start-row{align-items:flex-start;padding-block:var(--s2)}
 .start-row .usage-when{min-width:3.25em}
 .start-row-t{display:grid;gap:2px;min-width:0;flex:1}
-.start-why{color:var(--text-faint)}
-.start-why::after{content:":"}
+.start-row-why{color:var(--text-faint)}
+.start-row-why::after{content:":"}
 .start-row-c{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s1);flex:none;max-width:50%}
 @media (max-width:720px){
  .stop-row{grid-template-columns:minmax(0,1fr);gap:var(--s2)}

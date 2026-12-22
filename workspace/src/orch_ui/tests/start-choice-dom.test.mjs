@@ -388,3 +388,10 @@ test('holdReason greys Start with the reason and a click starts nothing', async 
   const ok = mount({});
   assert.equal(ok.main().disabled, false);
 });
+
+// ORCH-4703: Usage's "why:" once styled .start-why itself, so every greyed Start read "until you sign in.:".
+test('widgets.css never restyles the reason under a greyed Start', async () => {
+  const {readFileSync} = await import('node:fs');
+  const css = readFileSync(new URL('../static/widgets.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /(^|[},\s])\.start-why(::?[a-z-]+)?\s*[,{]/m);
+});

@@ -165,6 +165,11 @@ def sync(root: Path, now: float | None = None) -> list[str]:
                         # for this mark, and the tickets after it still go (ORCH-3001, issue 3954).
                         done[tid] = n
                         continue
+                    if status == 422 and "no line that far" in str(e):
+                        # The relay got fewer lines of this chat than were read here, so the phones have none
+                        # past its last one to mark. Only this mark is given up; the next tickets still go.
+                        done[tid] = n
+                        continue
                     # 422 (an older relay, or phones that read only v1), 403: wait, then send the newest
                     st["quiet_until"] = at + BACK_OFF
                     relay.log_send_failure(root, "read mark to the phones", e)
