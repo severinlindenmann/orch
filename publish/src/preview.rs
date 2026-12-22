@@ -170,16 +170,22 @@ pub struct FrameQ {
     mosaic: Option<String>,
 }
 
-/// GET /v1/preview-frame: the see-through frame the sender's computer lays over its picture.
+/// The look a picture is made with: name, icon and colour, or none while the workspace hides them.
+fn look_of(w: &Workspace) -> String {
+    card::version(&card::overlay(Who::of(w).as_ref(), false))
+}
+
+/// GET /v1/preview-frame: the see-through frame the sender's computer lays over its picture, and its `look`.
 pub async fn frame(
     St(st): St<State>,
     h: HeaderMap,
     Query(q): Query<FrameQ>,
-) -> ApiResult<Response> {
+) -> ApiResult<Json<Value>> {
     let w = crate::api::auth(&st, &h)?;
     let svg = card::overlay(Who::of(&w).as_ref(), q.mosaic.as_deref() == Some("1"));
     let png = card::png(&st, svg).await?;
-    Ok(picture("image/png", png.to_vec(), "no-store"))
+    let png = base64::engine::general_purpose::STANDARD.encode(png.as_slice());
+    Ok(Json(json!({"look": look_of(&w), "png": png})))
 }
 
 #[derive(Deserialize)]
@@ -188,9 +194,10 @@ struct Body {
     kind: String,
     text: Option<String>,
     image: Option<String>,
+    look: Option<String>,
 }
 
-/// PUT /v1/files/<id>/preview {kind, text?, image?}: sets (or swaps) the preview of an own, live file.
+/// PUT /v1/files/<id>/preview {kind, text?, image?, look?}: sets (or swaps) the preview of an own, live file.
 pub async fn put(
     St(st): St<State>,
     h: HeaderMap,
@@ -246,7 +253,14 @@ pub async fn put(
     {
         let c = st.db.lock().unwrap();
         // under one lock with the write: deleted, or previews switched off meanwhile
-        let on = db::get_workspace(&c, &w.id)?.is_some_and(|w| w.link_previews);
+        let now = db::get_workspace(&c, &w.id)?;
+        // a picture made before the name was hidden or changed must not bring the old one back
+        if image.is_some() && now.as_ref().map(look_of) != b.look {
+            return Err(ApiError::conflict(
+                "The workspace's name or icon changed meanwhile. Make the preview again.",
+            ));
+        }
+        let on = now.is_some_and(|w| w.link_previews);
         if let Some(i) = &image {
             files::quota(&st, &c, &w.id, &id, db::stored(&c, &id)? + i.len() as i64)?;
         }

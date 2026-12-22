@@ -748,10 +748,11 @@ def share_file(
         preview = _ledger(root)["files"].get(replace, {}).get("preview")
         if preview == "off" and said:  # a text was asked for: on again
             preview = "on"
-        try:
-            linkpreview.check_mode(path, preview)
-        except Refused:  # the new file is of another kind
-            preview = "on"
+    keep = preview or "on"
+    try:
+        linkpreview.check_mode(path, preview)
+    except Refused:  # the new file is of another kind: only its kind now, the choice stays for the next one
+        preview = "on"
     if replace:
         # same key, so the link keeps working; a fresh random IV for the new content
         blob, key = encrypt(content, name, mime, key=key, note=note)
@@ -777,7 +778,7 @@ def share_file(
         note=note,
         ticket=tid,
         **({} if replace else {"shared_at": _now_iso()}),
-        preview=preview or "on",
+        preview=keep,
     )
     res["link"] = f"{res['url']}#k={k}"
     res["name"] = name

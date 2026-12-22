@@ -212,12 +212,13 @@ def send(
     try:
         if kind in ("photo", "picture") or mode == "page":
             q = "?mosaic=1" if mode == "pixelate" else ""
-            frame = _call(cfg, "GET", f"/v1/preview-frame{q}", limit=2 * 1024 * 1024)
-            made = picture(raw, mode, frame)
+            frame = json.loads(_call(cfg, "GET", f"/v1/preview-frame{q}", limit=2 * 1024 * 1024))
+            made = picture(raw, mode, base64.b64decode(frame["png"]))
             if made is None and mode:  # asked for by name: say it instead of showing something else
                 return {"on": False, "why": "This computer can't make that preview picture."}
             if made:
                 body["image"] = base64.b64encode(made).decode()
+                body["look"] = frame["look"]  # refused when the name was hidden meanwhile
         r = json.loads(_call(cfg, "PUT", f"/v1/files/{ident}/preview", body))
         out = {"on": True, "kind": kind, "title": str(r.get("title") or "")}
     except Refused as e:

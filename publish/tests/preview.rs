@@ -36,7 +36,15 @@ async fn share(t: &T, ws: &Ws) -> String {
     assert_eq!(r.status, 201, "{}", r.text());
     r.json()["id"].as_str().unwrap().to_string()
 }
-async fn put(t: &T, ws: &Ws, id: &str, body: Value) -> Resp {
+async fn frame(t: &T, ws: &Ws, q: &str) -> Value {
+    let uri = format!("/v1/preview-frame{q}");
+    t.api(ws, "GET", &uri, vec![]).await.json()
+}
+/// As a sender does: a picture goes with the look its frame had.
+async fn put(t: &T, ws: &Ws, id: &str, mut body: Value) -> Resp {
+    if body.get("image").is_some() && body.get("look").is_none() {
+        body["look"] = frame(t, ws, "").await["look"].clone();
+    }
     let uri = format!("/v1/files/{id}/preview");
     t.api(ws, "PUT", &uri, body.to_string().into_bytes()).await
 }
@@ -263,10 +271,8 @@ async fn only_the_own_workspace_with_the_files_right_sets_a_preview() {
     let uri = format!("/v1/files/{id}/preview");
     assert_eq!(t.api(&other, "DELETE", &uri, vec![]).await.status, 404);
     assert_eq!(get(&t, "/v1/preview-frame").await.status, 401);
-    let f = t
-        .api(&ws, "GET", "/v1/preview-frame?mosaic=1", vec![])
-        .await;
-    assert_eq!((f.status.as_u16(), &f.body[1..4]), (200, &b"PNG"[..]));
+    let f = frame(&t, &ws, "?mosaic=1").await;
+    assert!(f["png"].as_str().unwrap().starts_with("iVBOR")); // a PNG
     let no = t
         .workspace("C", json!({"files": false, "apps": true}))
         .await;
@@ -431,8 +437,11 @@ async fn write_cards() {
             .await;
         let c = get(&t, &format!("/f/{id}/card.png")).await;
         save(&format!("private-{i}"), &c.body);
-        let f = t.api(&ws, "GET", "/v1/preview-frame", vec![]).await;
-        save(&format!("frame-{i}"), &f.body);
+        let f = frame(&t, &ws, "").await;
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(f["png"].as_str().unwrap())
+            .unwrap();
+        save(&format!("frame-{i}"), &png);
     }
     for k in card::KINDS {
         put(&t, &ws, &id, json!({"kind": k.id})).await;
@@ -482,7 +491,13 @@ async fn hiding_the_name_also_drops_the_pictures_that_carry_it() {
         json!({"kind": "photo", "image": b64(&jpeg())}),
     )
     .await;
+    let old = frame(&t, &ws, "").await["look"].clone();
     me(&t, &ws, json!({"show_on_shared_pages": false})).await;
+    // a picture that was on its way with the name in it is refused, one without a look too
+    for look in [old, Value::Null] {
+        let late = json!({"kind": "photo", "image": b64(&jpeg()), "look": look});
+        assert_eq!(put(&t, &ws, &id, late).await.status, 409);
+    }
     assert_eq!(get(&t, &format!("/f/{id}/preview.jpg")).await.status, 404);
     let html = get(&t, &format!("/f/{id}")).await.text();
     assert_eq!(tag(&html, "og:title"), "A photo");

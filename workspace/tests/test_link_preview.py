@@ -54,7 +54,7 @@ class Server:
             e.status = 404
             raise e
         if path.startswith("/v1/preview-frame"):
-            return 200, frame()
+            return 200, json.dumps({"look": "l1", "png": base64.b64encode(frame()).decode()}).encode()
         if path.endswith("/preview"):
             self.previews[path.split("/")[3]] = body
             return 200, json.dumps({"title": f"A {body['kind']} from Finance"}).encode()
@@ -92,7 +92,7 @@ def test_a_photo_gets_a_preview_by_default_without_its_name_or_metadata(proj, se
     assert (body["kind"], im.size, im.format) == ("photo", (W, H), "JPEG")
     raw = base64.b64decode(body["image"])
     assert b"Exif" not in raw and b"SecretCam" not in raw and len(raw) <= linkpreview.MAX_IMAGE
-    assert set(body) == {"kind", "image"} and "passport" not in json.dumps(body)  # no name, no text
+    assert set(body) == {"kind", "image", "look"} and "passport" not in json.dumps(body)  # no name, no text
     assert r["preview"]["on"] is True and r["preview"]["title"] == "A photo from Finance"
     assert (proj / r["preview"]["file"]).read_bytes() == raw  # what the helper puts on the ticket
     # the original's metadata stays in the encrypted file
@@ -284,6 +284,9 @@ def test_a_mosaic_stays_a_mosaic_when_the_file_is_replaced(proj, server):
     assert any(p == "/v1/preview-frame?mosaic=1" for _, p, _ in server.calls)
     share(proj, "c.pdf", replace="f_new")  # another kind: only its kind
     assert server.previews["f_new"] == {"kind": "pdf"}
+    server.calls.clear()
+    share(proj, "d.jpg", photo(), replace="f_new")  # a picture again: still the mosaic
+    assert any(p == "/v1/preview-frame?mosaic=1" for _, p, _ in server.calls)
 
 
 def test_a_server_cannot_choose_where_the_picture_is_kept(proj):
