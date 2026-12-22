@@ -1995,7 +1995,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 try:
                     rows = runonce.listing(self.root)
                 except Exception as e:  # noqa: BLE001  never "None yet" for a list that was not read (ORCH-4856)
-                    print(f"dashboard: the allowed list could not be read ({type(e).__name__})", file=sys.stderr)
+                    print(
+                        f"dashboard: the allowed list could not be read ({type(e).__name__})", file=sys.stderr
+                    )
                     return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
             return self._send(
                 200, json.dumps({"allowed": rows}).encode(), "application/json", {"Cache-Control": "no-store"}

@@ -10,6 +10,7 @@ import urllib.request
 from importlib import resources
 
 import pytest
+
 from orch_monitor import server
 
 OFFLINE = "orch did not answer. Try again in a moment."
@@ -73,7 +74,9 @@ def test_the_error_card_has_try_again():
     assert OFFLINE in card and 'id="retry"' in card and "Try again</button>" in card
 
 
-@pytest.mark.parametrize("cause", [PermissionError(13, "Permission denied", "/Users/lea/x.json"), RuntimeError("/Users/lea/x is a link")])
+@pytest.mark.parametrize(
+    "cause", [PermissionError(13, "Permission denied", "/Users/lea/x.json"), RuntimeError("/Users/lea/x is a link")]
+)
 def test_the_server_never_sends_the_cause(ws, monkeypatch, capsys, cause):
     def broken(*a, **k):
         raise cause
