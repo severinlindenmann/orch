@@ -90,6 +90,26 @@ test('more failures than the limit are a real break: none is tried again', async
   assert.match(log.join('\n'), /3 click-throughs failed: more than 2/);
 });
 
+test('five failures get a second try, one that fails twice stays red; nine are a real break (ORCH-4837)', async () => {
+  const { verdict } = require('../clickthrough/run.cjs');
+  const todo = n => Array.from({ length: n }, (_, i) => ct(`w${i}.cjs`));
+  const run = async (n, broken) => {
+    const tried = [];
+    const { results, secondTry } = await runAll(todo(n), { first: async c => fail(c), log: () => {},
+      fresh: async c => { tried.push(c.file); return broken.includes(c.file) ? fail(c) : pass(c); } });
+    return { tried, secondTry, v: verdict(results, null) };
+  };
+  const chance = await run(5, []);
+  assert.equal(chance.tried.length, 5, 'all five are tried again');
+  assert.equal(chance.v.code, 0);
+  const real = await run(5, ['w2.cjs']);
+  assert.equal(real.secondTry.length, 4);
+  assert.equal(real.v.code, 1, 'the run is red');
+  assert.deepEqual(real.v.failed.map(r => r.c.file), ['w2.cjs']);
+  const broken = await run(9, []);
+  assert.deepEqual([broken.tried.length, broken.v.code], [0, 1]);
+});
+
 test('a known unsteady failure does not count toward the limit and is not tried again (ORCH-1629, ORCH-1652)', async () => {
   const fresh = [];
   const { results, secondTry } = await runAll(['a', 'b', 'u'].map(f => ct(f + '.cjs')), {
@@ -251,6 +271,32 @@ test('after a click-through the lane workspace gets its seeded git folder and se
     fs.rmSync(chat, { recursive: true, force: true });
     restoreSeed(srv, withChat, 'z.cjs', () => {});
     assert.equal(fs.readFileSync(path.join(chat, '2026-11-20.json'), 'utf8'), '{"messages": []}', 'a removed Chat folder comes back');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ORCH-4837: c-person left You: Anna for e-chat-work, and an open Space took in the new ticket of b-answer, b-steps or
+// new-ticket (New ticket's Space: Automatic), which the Tickets list then hid.
+test('after a click-through You is who it was and no Space is left open', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { seedState, restoreSeed } = require('../clickthrough/run.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-you-'));
+  try {
+    const names = path.join(dir, 'Pilatus', '.orch', 'run', 'dashboard', 'people.json'), you = path.join(dir, 'orch', 'people.json');
+    const spaces = path.join(dir, 'Pilatus', '.orch', 'spaces'), open = path.join(spaces, 's_abc123.json');
+    for (const d of [path.dirname(names), path.dirname(you), spaces]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(names, '{"people": ["Severin"]}');
+    const srv = { dir }, seed = seedState(srv);
+    assert.deepEqual(restoreSeed(srv, seed, 'quiet.cjs', () => {}), []);
+    fs.writeFileSync(names, '{"people": ["Severin", "Anna"]}');
+    fs.writeFileSync(you, '{"w": "Anna"}');
+    fs.writeFileSync(open, JSON.stringify({ id: 's_abc123', name: 'Walk', revision: 1, line: [] }));
+    assert.deepEqual(restoreSeed(srv, seed, 'c-person.cjs', () => {}), ['put back who You is', 'finished 1 open Space']);
+    assert.ok(!fs.existsSync(you), 'nobody is chosen again');
+    assert.equal(fs.readFileSync(names, 'utf8'), '{"people": ["Severin"]}');
+    const sp = JSON.parse(fs.readFileSync(open, 'utf8'));
+    assert.match(sp.finished_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    assert.deepEqual([sp.name, sp.revision, 'line' in sp], ['Walk', 2, false]);
+    assert.deepEqual(restoreSeed(srv, seed, 'quiet.cjs', () => {}), [], 'a finished Space is left alone');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

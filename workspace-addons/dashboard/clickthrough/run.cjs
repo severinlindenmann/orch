@@ -19,11 +19,11 @@
 // The runner records every action the page really sends and every page it shows. A click-through that claims a
 // feature in `covers` but never did it fails; with no --only, a feature of the catalogue (catalogue.cjs) that no
 // click-through did fails too, by name (with --part: the features its click-throughs claim, and in part 1 also the
-// ones nobody claims). The limit of 3 second tries below counts per part. Exit 0 = all passed.
+// ones nobody claims). The limit of 8 second tries below counts per part. Exit 0 = all passed.
 //
 // A click-through that fails is tried once more at the end, alone, on a fresh throw-away home, server and browser
 // context (ORCH-1132): a pass then counts, and the summary names it ("passed on second try: <file>") so a flaky one
-// stays visible. Failed twice = failed. More than 3 failures at once are not tried again (a real break); a known
+// stays visible. Failed twice = failed. More than 8 failures at once are not tried again (a real break); a known
 // unsteady one is not counted and not tried again. Second tries run on as many fresh servers at once as the first
 // round has lanes and get only the time the job has left. Each
 // click-through has a time limit of 3 minutes, so one hang cannot eat the job. A click-through on the short
@@ -452,6 +452,9 @@ function problemLine(e) {
  *  no copy could be made: red in about a second, only when both landed on the same lane) and the copy settings of
  *  this computer (orch home copies.json: when, how many, what runs in a new copy, the debug log switch).
  *  Also the workspace Chat's day files: a message one click-through wrote hides the empty Chat of the next one.
+ *  And who "You" is, and the open Spaces (ORCH-4837): c-person left You: Anna, so e-chat-work was not asked about
+ *  "Anna's ticket"; an open Space that shares words with a later click-through's new ticket takes that ticket in
+ *  (New ticket's Space: Automatic), and the Tickets list hides Space tickets.
  *  seedState reads them right after the server started; restoreSeed puts them back after each click-through of the
  *  first round and names what it put back, so a click-through never depends on which ones ran before it on its lane
  *  (each passes alone on a fresh server: that is the second try). */
@@ -459,8 +462,33 @@ function seedState(srv) {
   const read = f => { try { return fs.readFileSync(f); } catch (_) { return null; } };
   const copies = path.join(srv.dir, 'orch', 'copies.json');
   const chat = path.join(srv.dir, 'Pilatus', '.orch', 'chat');
+  // who "You" is: the choice (this computer) and the names (the workspace), orch/whoami.py
+  const people = [path.join(srv.dir, 'orch', 'people.json'), path.join(srv.dir, 'Pilatus', '.orch', 'run', 'dashboard', 'people.json')]
+    .map(file => ({ file, text: read(file) }));
   return { git: fs.existsSync(path.join(srv.dir, 'Pilatus', '.git')), copies, copiesText: read(copies), read,
-    chat, chatDays: chatDays(chat) };
+    chat, chatDays: chatDays(chat), people };
+}
+
+/** finish every open Space (the demo is seeded with none): its tickets stay, but it takes no new ticket in. Written
+ *  as `orch space finish` leaves the file, which itself refuses while a stand-in helper still runs. How many. */
+function finishSpaces(srv) {
+  const dir = path.join(srv.dir, 'Pilatus', '.orch', 'spaces');
+  let names = [], n = 0;
+  try { names = fs.readdirSync(dir); } catch (_) { return 0; }
+  for (const name of names) {
+    if (!/^s_[a-z0-9]+\.json$/.test(name)) continue;
+    const file = path.join(dir, name);
+    let sp = null;
+    try { sp = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { continue; }
+    if (sp.finished_at) continue;
+    sp.finished_at = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    sp.revision += 1;
+    delete sp.line;
+    fs.writeFileSync(file + '.ct', JSON.stringify(sp, null, 2) + '\n');
+    fs.renameSync(file + '.ct', file);
+    n++;
+  }
+  return n;
 }
 
 /** the workspace Chat's day files (`.orch/chat/<day>.json`, one level): name -> content */
@@ -503,6 +531,17 @@ function restoreSeed(srv, seed, file, log = console.log) {
     }
     if (changed) put.push('put the Chat back as it was');
   }
+  let you = false;
+  for (const p of seed.people || []) {
+    const text = seed.read(p.file);
+    if (text === null ? p.text === null : p.text !== null && text.equals(p.text)) continue;
+    if (p.text === null) fs.rmSync(p.file, { force: true });
+    else { fs.mkdirSync(path.dirname(p.file), { recursive: true }); fs.writeFileSync(p.file, p.text); }
+    you = true;
+  }
+  if (you) put.push('put back who You is');
+  const spaces = finishSpaces(srv);
+  if (spaces) put.push(`finished ${spaces} open Space${spaces > 1 ? 's' : ''}`);
   if (put.length) log(`        after ${file}: ${put.join(', ')}`);
   return put;
 }
@@ -511,8 +550,9 @@ function restoreSeed(srv, seed, file, log = console.log) {
  *  eating the whole job. */
 const STEP_LIMIT_MS = 180000;
 /** At most this many failed click-throughs are tried a second time: more failures at once are a real break, and a
- *  fresh server for each would only stretch a red job. */
-const MAX_RETRIES = 3;
+ *  fresh server for each would only stretch a red job. 8 since ORCH-4837: 4 or 5 failed by chance in groups that a
+ *  plain second run made green; the time left (RETRY_DEADLINE_MS, RUN_END_MS) still limits them. */
+const MAX_RETRIES = 8;
 /** Known unsteady click-throughs: each still runs and is printed, but a failure does not make the run red (nor do
  *  the features only it covers). The owner decided click-throughs must not hold up queue groups (20 Nov); this is
  *  the bridge until the named ticket fixes the click-through. Keep it short (a test allows at most 3) and remove an
