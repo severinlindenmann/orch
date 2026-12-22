@@ -2182,7 +2182,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|queue|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|queue|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -3244,6 +3244,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         state = None
         renew = _renew_answer(extra) if str(body.get("op")).startswith("logins.") else None
         reply = act_reply(body, extra)
+        signin = reply.get("signin_result")
+        if signin is not None and signin["state"] != "done":
+            state = dict(self.server.state_cache.get()[0])  # polled while the person signs in
         if renew is not None and renew["state"] not in RENEWED:
             state = dict(
                 self.server.state_cache.get()[0]
@@ -3304,6 +3307,8 @@ def act_reply(body: dict, extra) -> dict:
     renew = _renew_answer(extra) if str(body.get("op")).startswith("logins.") else None
     if renew is not None:  # the Renew window's answer (ORCH-46): a few plain facts, never a code or a key
         reply["renew_result"] = renew
+    if str(body.get("op")).startswith("mcp.signin."):  # the Sign in window of an MCP server (ORCH-4619)
+        reply["signin_result"] = _signin_answer(extra)
     # the card of an add-on from a link, or its result (ORCH-4320)
     if body.get("op") == "addon.link" and isinstance(extra, dict):
         reply["addon_link"] = extra
@@ -3512,6 +3517,23 @@ def _renew_answer(extra) -> dict | None:
         out["ends_at"] = extra["ends_at"][:20]
     went = extra.get("went_on")
     out["went_on"] = [str(x)[:40] for x in went[:20]] if isinstance(went, list) else []
+    return out
+
+
+_SIGNIN_STATES = ("none", "starting", "link", "checking", "confirm", "done", "failed", "stopped")
+
+
+def _signin_answer(extra) -> dict:
+    """`orch mcp signin <name> --page ... --json` reduced to what the Sign in window shows: never a code or a token."""
+    extra = extra if isinstance(extra, dict) else {}
+    st = extra.get("state")
+    out: dict = {"state": st if st in _SIGNIN_STATES else "failed"}
+    link = extra.get("link")
+    if isinstance(link, str) and link.startswith("https://") and len(link) <= 8192:
+        out["link"] = link
+    for k, most in (("name", 64), ("id", 16), ("account", 120), ("error", 300)):
+        if isinstance(extra.get(k), str):
+            out[k] = extra[k][:most]
     return out
 
 

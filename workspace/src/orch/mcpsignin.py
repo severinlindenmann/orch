@@ -310,10 +310,10 @@ def save_token(
     }
 
 
-def save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
+def save_oauth(root: Path, t: dict, tokens: dict, oauth: dict, account: str | None = None) -> None:
     """Keep the outcome of orch's sign-in flow (mcpoauth.finish) for target t."""
     with lock(root, t["name"]):
-        _save_oauth(root, t, tokens, oauth)
+        _save_oauth(root, t, tokens, oauth, account)
 
 
 def _lasts(expires_at) -> int | None:
@@ -321,7 +321,7 @@ def _lasts(expires_at) -> int | None:
     return max(0, int(expires_at - time.time())) if isinstance(expires_at, (int, float)) else None
 
 
-def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
+def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict, account: str | None) -> None:
     _save(
         root,
         {
@@ -337,6 +337,7 @@ def _save_oauth(root: Path, t: dict, tokens: dict, oauth: dict) -> None:
             "expires_at": tokens.get("expires_at"),
             "lasts": _lasts(tokens.get("expires_at")),
             "oauth": oauth,
+            "account": account,
         },
     )
 
@@ -357,6 +358,12 @@ def _all(root: Path) -> list[dict]:
             if doc:
                 out.append(doc)
     return out
+
+
+def account(root: Path, name: str) -> str | None:
+    """Whose account the kept sign-in is, as its service names it (None: it did not say)."""
+    who = (read(root, name) or {}).get("account")
+    return who if isinstance(who, str) and who else None
 
 
 def state(root: Path, name: str, source: str, server: dict | None) -> str | None:

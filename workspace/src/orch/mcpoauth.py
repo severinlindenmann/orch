@@ -256,12 +256,18 @@ def discover(server_url: str) -> dict:
             "The sign-in server does not offer the safe sign-in method (PKCE S256). orch did not sign in."
         )
     scope = probe.get("scope") or " ".join(s for s in scopes if isinstance(s, str) and " " not in s)
-    reg = meta.get("registration_endpoint")
+    # whose account it is: asked for only next to the server's own scopes (alone it would replace its default)
+    # and only when the sign-in server offers both
+    offered = meta.get("scopes_supported") if isinstance(meta.get("scopes_supported"), list) else []
+    if scope and {"openid", "email"} <= {s for s in offered if isinstance(s, str)}:
+        scope = " ".join(dict.fromkeys([*scope.split(), "openid", "email"]))
+    reg, who = meta.get("registration_endpoint"), meta.get("userinfo_endpoint")
     return {
         "issuer": issuer.rstrip("/"),
         "authorization_endpoint": _https(meta.get("authorization_endpoint")),
         "token_endpoint": _https(meta.get("token_endpoint")),
         "registration_endpoint": _https(reg) if reg else None,
+        "userinfo_endpoint": who if isinstance(who, str) and who.startswith("https://") else None,
         "scope": scope or None,
         "resource": resource,
         "iss_param": bool(meta.get("authorization_response_iss_parameter_supported")),
@@ -372,13 +378,20 @@ def _b64(raw: bytes) -> str:
 
 
 def start(
-    root: Path, name: str, *, port: int | None, client_key: str | None = None, bind: bool = False
+    root: Path,
+    name: str,
+    *,
+    port: int | None,
+    client_key: str | None = None,
+    bind: bool = False,
+    another: bool = False,
 ) -> dict:
     """Begin a sign-in: discovery, the client, PKCE and state, kept as the server's pending sign-in (10
     minutes, outside the folder). {url (to open in a browser), redirect, port, sock}. port: the loopback port
     the caller listens on; None: the kept client's port, else a free one. bind: orch listens itself; the
     listener is bound before the client is chosen (the kept client's port when free, else a new one) and
-    comes back as `sock`, so no other program can take the port in between."""
+    comes back as `sock`, so no other program can take the port in between. another: the provider asks which
+    account, also when the browser is signed in there already."""
     from orch import mcpsignin
 
     t = mcpsignin.target(root, name)
@@ -420,6 +433,8 @@ def start(
         }
         if meta.get("scope"):
             q["scope"] = meta["scope"]
+        if another:
+            q["prompt"] = "select_account"
         sep = "&" if urllib.parse.urlsplit(meta["authorization_endpoint"]).query else "?"
         url = meta["authorization_endpoint"] + sep + urllib.parse.urlencode(q)
         mcpsignin.pending_write(
@@ -448,8 +463,10 @@ def start(
         raise
 
 
-def finish(root: Path, name: str, address: str) -> dict:
-    """End a sign-in with the address the browser came back to: checks, the code exchange, the record."""
+def finish(root: Path, name: str, address: str, *, hold: bool = False) -> dict:
+    """End a sign-in with the address the browser came back to: checks, the code exchange, the record. hold:
+    nothing is kept yet; the caller gets {source, where, tokens, oauth, account} and keeps it after the person
+    confirmed the account (mcpweb.py)."""
     from orch import mcpsignin
 
     pend = mcpsignin.pending_read(root, name)
@@ -498,12 +515,56 @@ def finish(root: Path, name: str, address: str) -> dict:
         "client_secret": client.get("client_secret"),
         "auth_methods": meta.get("auth_methods") or [],
     }
-    mcpsignin.save_oauth(root, t, tokens, oauth)
+    account = tokens.pop("account", None) or _who(meta, tokens["access_token"])
+    if hold:
+        return {
+            "source": t["source"],
+            "where": t["where"],
+            "tokens": tokens,
+            "oauth": oauth,
+            "account": account,
+        }
+    mcpsignin.save_oauth(root, t, tokens, oauth, account=account)
     return {
         "name": t["name"],
         "expires_at": tokens.get("expires_at"),
         "refresh": bool(tokens.get("refresh_token")),
     }
+
+
+ACCOUNT_CLAIMS = ("email", "preferred_username", "name")
+
+
+def _account(claims) -> str | None:
+    """The account as a person knows it, from what the sign-in server says about it: one plain line."""
+    for k in ACCOUNT_CLAIMS:
+        v = claims.get(k) if isinstance(claims, dict) else None
+        if isinstance(v, str) and v.strip() and v.isprintable():
+            return v.strip()[:120]
+    return None
+
+
+def _id_account(token) -> str | None:
+    """The account an ID token names. It came straight from the token endpoint over https, so its signature is
+    not checked (OpenID Connect Core 3.1.3.7); it is only shown to the person, never used as proof."""
+    try:
+        part = token.split(".")[1]
+        return _account(json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))))
+    except (AttributeError, IndexError, ValueError):
+        return None
+
+
+def _who(meta: dict, access: str) -> str | None:
+    """Ask the sign-in server whose account this is (OpenID userinfo). Many do not say: None."""
+    url = meta.get("userinfo_endpoint")
+    if not url or _origin(url) != _origin(meta["issuer"]):  # the token goes to the sign-in server only
+        return None
+    with contextlib.suppress(Refused, ValueError):
+        status, _h, raw = fetch(
+            "GET", url, {"Authorization": f"Bearer {access}", "Accept": "application/json"}, None
+        )
+        return _account(_json(status, raw))
+    return None
 
 
 def refresh(rec: dict) -> dict:
@@ -550,6 +611,8 @@ def _token_call(endpoint: str, client: dict, methods: list, form: dict) -> dict:
     out = {"access_token": tok, "refresh_token": None, "expires_at": None}
     if isinstance(doc.get("refresh_token"), str) and doc["refresh_token"]:
         out["refresh_token"] = doc["refresh_token"]
+    if form.get("grant_type") == "authorization_code":
+        out["account"] = _id_account(doc.get("id_token"))
     exp = doc.get("expires_in")
     if isinstance(exp, (int, float)) and not isinstance(exp, bool) and 0 < exp < 10 * 365 * 86400:
         out["expires_at"] = int(time.time() + exp)
@@ -562,6 +625,10 @@ def _token_call(endpoint: str, client: dict, methods: list, form: dict) -> dict:
 DONE_PAGE = (
     b"<!doctype html><meta charset=utf-8><title>orch</title>"
     b"<p style='font:16px system-ui;margin:3em'>Signed in. You can close this window.</p>"
+)
+CONFIRM_PAGE = (
+    b"<!doctype html><meta charset=utf-8><title>orch</title>"
+    b"<p style='font:16px system-ui;margin:3em'>Almost done. Go back to orch and confirm the account.</p>"
 )
 
 
@@ -581,7 +648,7 @@ def listen(port: int = 0):
     return s, s.getsockname()[1]
 
 
-def wait_callback(sock, deadline: float, state: str, stop=None) -> str | None:
+def wait_callback(sock, deadline: float, state: str, stop=None, page: bytes = DONE_PAGE) -> str | None:
     """Wait for the one request to the callback path that carries this sign-in's state; answer it and return
     its address (as the browser showed it), or None at the deadline or when stop() says so. Any other request
     (another path, another state) gets 404 and is not counted. The socket is closed at the end."""
@@ -618,8 +685,8 @@ def wait_callback(sock, deadline: float, state: str, stop=None) -> str | None:
                     conn.sendall(
                         b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                         b"Cache-Control: no-store\r\n"
-                        + f"Content-Length: {len(DONE_PAGE)}\r\nConnection: close\r\n\r\n".encode()
-                        + DONE_PAGE
+                        + f"Content-Length: {len(page)}\r\nConnection: close\r\n\r\n".encode()
+                        + page
                     )
                 return f"http://127.0.0.1:{port}{line[1]}"
         return None

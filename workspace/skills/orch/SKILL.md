@@ -506,8 +506,8 @@ puts them on the card, every page at each width.
 
 Names use a-z, 0-9, dash and underscore; a name the admin already shares cannot be added here. A server a helper adds
 waits for a person's OK before helpers get it: ask the person with `orch ask`. Keys never go in the command. A server
-that needs a sign-in: the person signs in once with `orch mcp signin <name>` (helpers are refused; ask with `orch ask`),
-orch keeps it outside the folder, uses it for every helper and renews it while you work. When a tool answers "needs a new
+that needs a sign-in: the person presses Sign in on the Skills page, or runs `orch mcp signin <name>` (helpers are refused;
+ask with `orch ask`). orch keeps it outside the folder, uses it for every helper and renews it while you work. When a tool answers "needs a new
 sign-in", ask the person with `orch ask`, then call the tool again. You get each server at a local address of orch's own:
 never look for its sign-in or call the service around it.
 

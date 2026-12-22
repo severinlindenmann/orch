@@ -5,6 +5,7 @@ too; only the admin changes those."""
 
 from __future__ import annotations
 
+import argparse
 import getpass
 import json
 import shlex
@@ -81,6 +82,11 @@ def add_parsers(sub, common) -> None:
     how = i.add_mutually_exclusive_group()
     how.add_argument("--start", action="store_true", help="only print the sign-in address (another device)")
     how.add_argument("--finish", action="store_true", help="paste the address the browser landed on (stdin)")
+    how.add_argument(
+        "--page", choices=("start", "status", "paste", "keep", "cancel", "work"), help=argparse.SUPPRESS
+    )
+    i.add_argument("--id", help=argparse.SUPPRESS)  # --page: which attempt (the dashboard's Sign in window)
+    i.add_argument("--another", action="store_true", help=argparse.SUPPRESS)
     i.add_argument("--no-browser", action="store_true", help="print the address instead of opening a browser")
     o2 = s.add_parser("signout", parents=[common], help="forget the sign-in of a server")
     o2.add_argument("name")
@@ -369,6 +375,13 @@ def _signin_cmd(args, root: Path) -> None:
     from orch import mcpoauth, mcpsignin
 
     name = mcplist.check_name(args.name)
+    if args.page:  # the dashboard's Sign in window (mcpweb.py): its own person check, the page's grant
+        from orch import mcpweb
+
+        got = mcpweb.dispatch(root, name, args.page, args.id, _actor(args), args.another, sys.stdin.read)
+        if isinstance(got, dict):
+            _out(args, got, f"{name}: {got['state']}")
+        return
     mcpsignin.require_person(root, _actor(args))
     if args.token:
         if args.start or args.finish or args.client:

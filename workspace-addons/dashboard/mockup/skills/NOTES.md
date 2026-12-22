@@ -52,3 +52,8 @@
   here; each keeps its normal switch. A new row "Claude account skills" (In your Claude account, last in the list) is
   the one switch for the skills of the signed-in account, off by default. It shows only while personal skills are off
   in the workspace. Demo: the row off, some of this computer's skills turned on.
+
+- ORCH-4619 (owner picked draft A, 22 Dec): an https server of the workspace or the admin has a Sign in button in its row
+  (Sign in again when the last one ran out), and no command to type. It opens the dashboard's one Sign in window over
+  the page (sign-in.html: waiting, wrong address, the account, account not shown, done). A signed-in row says "Signed in
+  as <account>" when the service names it. Demo: Playwright browser (Sign in), CRM (Sign in again).
