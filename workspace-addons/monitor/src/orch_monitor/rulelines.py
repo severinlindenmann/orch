@@ -55,6 +55,8 @@ def to_record(root: Path, e: dict) -> dict | None:
             out["after"] = do
         return out
     if do in DID and not e.get("by") and not e.get("intent"):
+        if e.get("try") or e.get("skipped") or e.get("stopped") == 0 or e.get("cleaned") == 0:
+            return None  # a try run, a skipped go or one that took nothing: the rule did not do it
         what = f"Rule \u201c{title}\u201d {DID[do]}"
         names = e.get("names")
         if do == "stop" and isinstance(names, list) and names:

@@ -121,7 +121,7 @@ def _read(store, order, name):
     from .pageapi import MAX_IMAGE, _read_regular
 
     try:
-        data = _read_regular(store.path(f"stops/{order}/{name}"), MAX_IMAGE)
+        data = _read_regular(store.path(f"stops/{order}/{name}"), MAX_IMAGE, store.root)
     except (OSError, Refused):
         return None
     return data if len(data) <= MAX_IMAGE else None
