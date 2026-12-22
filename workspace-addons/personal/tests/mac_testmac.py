@@ -189,6 +189,37 @@ class TestMac:
             return "done", {"opened": True}, b"", None
         if act == "mac.tell":
             return "done", {"answer": (a.get("options") or [None])[0]}, b"", None
+        # wave 2 (ORCH-4580): a watched session; `self.owner_moved` stops it as the person's mouse would
+        if act == "mac.session":
+            self.session = {"sid": "ms_" + "A" * 26, "apps": a["apps"], "steps": []}
+            return (
+                "done",
+                {"sid": self.session["sid"], "ends_ms": 4_000_000_000_000, "apps": a["apps"]},
+                b"",
+                None,
+            )
+        if act in ("mac.control", "mac.screen_read", "mac.session_end"):
+            s = getattr(self, "session", None)
+            if not s or a.get("sid") != s["sid"]:
+                return "refused", {}, b"", "no_session"
+            if getattr(self, "owner_moved", False):
+                self.session = None
+                return "refused", {}, b"", "stopped_owner_input"
+            if act == "mac.session_end":
+                self.session = None
+                return "done", {"ended": True}, b"", None
+            screen = {
+                "app": "Numbers",
+                "window": "Offer",
+                "items": [{"el": "e1", "role": "AXButton", "title": "Save"}],
+            }
+            if act == "mac.screen_read":
+                return "done", screen, b"", None
+            s["steps"].extend(a["steps"])
+            out = {"done": len(a["steps"])}
+            if a.get("read_after"):
+                out["screen"] = screen
+            return "done", out, b"", None
         return "failed", {}, b"", "unknown"
 
     def result(

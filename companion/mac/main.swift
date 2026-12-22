@@ -14,6 +14,7 @@
 // ORCH_COMPANION_HOME overrides ~/Library/Application Support/orch Companion.
 
 import AppKit
+import AuthenticationServices
 import CoreAudio
 import Foundation
 
@@ -309,6 +310,7 @@ func selftest() -> Int32 {
     failed += rulesSelftest()
     failed += recordingsSelftest()
     failed += settingsSelftest()
+    failed += thisMacSelftest()
     failed += ownServiceSelftest()
     failed += iconSelftest()
     for (u, want) in [("https://t.example/", "https://t.example/v1/health"), ("https://t.example/api", "https://t.example/api/v1/health"),
@@ -1275,6 +1277,157 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     /// orch Companion works on its own without them (ORCH-3045).
     let wsItem = NSMenuItem(title: "Workspaces", action: nil, keyEquivalent: "")
     let wsMenu = NSMenu(title: "Workspaces")
+    // MARK: This Mac (ORCH-4451, draft B)
+
+    let thisMacItem = NSMenuItem(title: thisMacMenuSignedOut, action: #selector(menuThisMac), keyEquivalent: "")
+    let activityItem = NSMenuItem(title: "Activity…", action: #selector(menuActivity), keyEquivalent: "")
+    let pauseItem = NSMenuItem(title: "", action: #selector(menuThisMac), keyEquivalent: "")
+    var signInSession: ASWebAuthenticationSession?
+    @MainActor lazy var mac: MacLink = {
+        let l = MacLink(home: watcher.home.url, keys: EnclaveKeyStore(), tokens: KeychainTokenStore())
+        l.onChange = { [weak self] in DispatchQueue.main.async { self?.refreshMac() } }
+        l.showCard = { [weak self] a, done in DispatchQueue.main.async { self?.macCards.show(a, answer: done) } }
+        l.closeCard = { [weak self] id in DispatchQueue.main.async { self?.macCards.close(id) } }
+        // the pause after 5 No answers shows under Needs you in the menu (no notification: Companion asks for none)
+        l.notify = { [weak self] _ in DispatchQueue.main.async { self?.refreshMac() } }
+        // wave 2 (ORCH-4580): the steps of a watched session; one Activity line per batch
+        macControl.activity = { [weak l, weak self] a in
+            l?.files.log(a); l?.onChange()
+            DispatchQueue.main.async { if let sid = l?.session.running?.sid { self?.macSign.noteStep(sid: sid, line: a.what) } }
+        }
+        l.control = macControl
+        macControl.stillAllowed = { [weak l] s in l?.sessionStillAllowed(s) ?? "off" }
+        // the "Helper is using your Mac" sign (ORCH-4661, draft B): frame and corner panel; no session starts without it
+        l.showSession = { [weak self] s in self?.macSign.show(s) }
+        l.showStopped = { [weak self] s, _ in self?.macSign.showStopped(s) }
+        l.signReady = true
+        return l
+    }()
+    @MainActor lazy var macSign: MacSign = {
+        let g = MacSign()
+        g.running = { [weak self] in self.flatMap { m in m.mac.session.running.map { ($0, m.mac.session.outside) } } }
+        g.stoppedNow = { [weak self] in self?.mac.session.stopped }
+        g.lastStop = { [weak self] in self?.mac.session.lastStop }
+        g.frontApp = {
+            let a = NSWorkspace.shared.frontmostApplication
+            return (a?.localizedName ?? "", a?.bundleIdentifier ?? "")
+        }
+        g.onStop = { [weak self] in self?.mac.endSession(.stopButton) }
+        g.onResume = { [weak self] in self?.mac.resumeSession() ?? false }
+        g.onActivity = { [weak self] in self?.menuActivity() }
+        g.onChange = { [weak self] in self?.refreshHelperItems() }
+        return g
+    }()
+    let helperItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    let stopHelperItem = NSMenuItem(title: "Stop helper", action: #selector(menuStopHelper), keyEquivalent: "")
+    @MainActor @objc func menuStopHelper() { mac.endSession(.stopButton) }
+    /// The menu while a session runs or may be resumed: its state line and Stop helper on top.
+    @MainActor func refreshHelperItems() {
+        let line = macSign.menuLine()
+        helperItem.title = line ?? ""
+        helperItem.isHidden = line == nil
+        stopHelperItem.isHidden = mac.session.running == nil
+    }
+    let macControl = MacControl()
+    @MainActor lazy var macCards: MacCards = {
+        let c = MacCards()
+        c.onChangeRule = { [weak self] in self?.thisMac.show(.rules) }
+        return c
+    }()
+    @MainActor lazy var thisMac: ThisMacWindow = {
+        let w = ThisMacWindow()
+        w.state = { [weak self] in self.map { ThisMacState.from($0.mac) } ?? ThisMacState() }
+        var a = ThisMacActions()
+        a.signIn = { [weak self] addr, done in self?.macSignIn(addr, done: done) }
+        a.signOut = { [weak self] in Task { await self?.mac.signOut() } }
+        a.setOn = { [weak self] on in self?.mac.setOn(on) }
+        a.tick = { [weak self] ws, done in
+            guard let self else { return }
+            Task { let e = await self.mac.tick(ws); await MainActor.run { done(e) } }
+        }
+        a.untick = { [weak self] ws in guard let self else { return }; Task { await self.mac.untick(ws) } }
+        a.recheck = { [weak self] ws, done in
+            guard let self else { return }
+            Task { let e = await self.mac.recheck(ws); await MainActor.run { done(e) } }
+        }
+        a.enterCode = { [weak self] ws, typed, done in
+            guard let self else { return }
+            Task { let ok = await self.mac.enterCodeA(ws, typed); await MainActor.run { done(ok) } }
+        }
+        a.endRound = { [weak self] ws in self?.mac.endRound(ws) }
+        a.setRule = { [weak self] f, r in self?.mac.setRule(f, r) }
+        a.openAccessibility = {
+            // macOS's own question once, then its settings page (Companion never changes the setting itself)
+            if !macTrusted(prompt: true),
+               let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(u)
+            }
+        }
+        a.setHosts = { [weak self] h in self?.mac.setHosts(h) }
+        a.addFolder = { [weak self] u in self?.mac.addFolder(u) }
+        a.removeFolder = { [weak self] id in self?.mac.removeFolder(id) }
+        a.takeBack = { [weak self] id in self?.mac.takeBack(grant: id) }
+        w.actions = a
+        return w
+    }()
+
+    @MainActor @objc func menuThisMac() {
+        thisMac.show()
+        if mac.signedIn { Task { await mac.refreshPlaces() } }
+    }
+    @MainActor @objc func menuActivity() { thisMac.show(.activity) }
+
+    /// The relay's sign-in page in the Mac's own sign-in window; it comes back to orch-companion://signin/back.
+    @MainActor func macSignIn(_ address: String, done: @escaping (String?) -> Void) {
+        let name = Host.current().localizedName ?? "Mac"
+        Task {
+            let err = await mac.signIn(origin: address, name: name) { url in
+                try await withCheckedThrowingContinuation { (k: CheckedContinuation<URL, Error>) in
+                    DispatchQueue.main.async {
+                        let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "orch-companion") { back, error in
+                            if let back { k.resume(returning: back) } else { k.resume(throwing: error ?? URLError(.cancelled)) }
+                        }
+                        s.presentationContextProvider = self.thisMac
+                        s.prefersEphemeralWebBrowserSession = false
+                        self.signInSession = s
+                        if !s.start() { k.resume(throwing: URLError(.cancelled)) }
+                    }
+                }
+            }
+            if err == nil { await mac.refreshPlaces() }
+            await MainActor.run { self.signInSession = nil; done(err) }
+        }
+    }
+
+    /// The menu lines of This Mac: the way in, the status line, Activity… and a pause under Needs you.
+    @MainActor func startMac() {
+        refreshMac()
+        if mac.signedIn {
+            mac.startStream()
+            Task { await mac.refreshPlaces() }
+        }
+    }
+
+    @MainActor func refreshMac(window: Bool = true) {
+        let s = ThisMacState.from(mac)
+        if s.signedIn {
+            thisMacItem.attributedTitle = menuRow(thisMacMenu, macMenuDetail(s))
+        } else {
+            thisMacItem.attributedTitle = nil
+            thisMacItem.title = thisMacMenuSignedOut
+        }
+        activityItem.isHidden = !s.signedIn
+        if let p = s.places.first(where: { $0.paused != nil && $0.ticked }), let until = p.paused {
+            pauseItem.attributedTitle = menuRow("\(p.checked?.name ?? p.name) Is Paused Until \(macTimeWords(until, now: s.now))",
+                                                "15 min, after you said No 5 times")
+            pauseItem.isHidden = false
+        } else {
+            pauseItem.isHidden = true
+        }
+        needsHeader.isHidden = transcriptItem.isHidden && pickItem.isHidden && pauseItem.isHidden
+        if window { thisMac.refresh() }
+    }
+
     func refreshWorkspaces() {
         wsBuilder.install(into: wsMenu, before: wsAnchor, loginItemOn: companionStartsWithMac())
         wsItem.isHidden = findOrch() == nil
@@ -1381,7 +1534,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
                                                "\(PickPanel.when(u.started)) · stays on this Mac until you choose")
         }
         pickItem.isHidden = waiting == nil
-        needsHeader.isHidden = transcriptItem.isHidden && pickItem.isHidden
+        needsHeader.isHidden = transcriptItem.isHidden && pickItem.isHidden && pauseItem.isHidden
         // the menu bar: the icon alone; while recording the red dot and the running time (draft A)
         let live = watcher.isRecording && !watcher.isPaused
         item.button?.image = companionBarIcon(recording: live, paused: watcher.isPaused)
@@ -1411,6 +1564,14 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         menu.minimumWidth = 320
         status.isEnabled = false
         menu.addItem(status)
+        helperItem.isEnabled = false
+        helperItem.isHidden = true
+        stopHelperItem.target = self
+        stopHelperItem.isHidden = true
+        stopHelperItem.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.systemRed]))
+        menu.addItem(helperItem)
+        menu.addItem(stopHelperItem)
         menu.addItem(.separator())
         recordNowItem.attributedTitle = menuRow("Record Now", "In-person meeting · this Mac's microphone")
         recordNowItem.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
@@ -1426,6 +1587,10 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         pickItem.image = NSImage(systemSymbolName: "questionmark", accessibilityDescription: "Choose")
         menu.addItem(transcriptItem)
         menu.addItem(pickItem)
+        pauseItem.target = self
+        pauseItem.isHidden = true
+        pauseItem.image = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: "Paused")
+        menu.addItem(pauseItem)
         meetingsAnchor.isHidden = true  // no line between Needs you and Recent (draft A)
         menu.addItem(meetingsAnchor)  // "Recent", the newest recordings and "All Recordings…" go right below it
         menu.addItem(.separator())
@@ -1437,6 +1602,10 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         wsMenu.delegate = workspaces
         wsItem.submenu = wsMenu
         menu.addItem(wsItem)
+        thisMacItem.target = self
+        activityItem.target = self
+        menu.addItem(thisMacItem)
+        menu.addItem(activityItem)
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(menuSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -1471,6 +1640,15 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.refreshRemotes() }
         Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refreshRemotes() }
+        // This Mac: the stream when signed in, the workspaces list every 5 minutes (ORCH-4451)
+        MainActor.assumeIsolated { self.startMac() }
+        Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.mac.signedIn else { return }
+                Task { await self.mac.refreshPlaces() }
+            }
+        }
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.refreshMac(window: false) } }  // a pause ends
         updater.onStatus = { [weak self] _ in self?.settings.refresh() }
         updater.busy = { [weak self] in guard let w = self?.watcher else { return false }; return w.inCall || w.isRecording }
         updater.start()
@@ -1485,6 +1663,9 @@ final class MenuApp: NSObject, NSApplicationDelegate {
 
 let args = CommandLine.arguments
 if args.contains("--selftest") { exit(selftest()) }
+if let i = args.firstIndex(of: "--mac-selftest"), i + 1 < args.count { exit(macSelftest(vectors: args[i + 1])) }
+if let i = args.firstIndex(of: "--mac-sign-shots"), i + 1 < args.count { exit(MainActor.assumeIsolated { macSignShots(args[i + 1]) }) }
+if let i = args.firstIndex(of: "--mac-agent"), i + 1 < args.count { runMacAgent(home: args[i + 1]) }
 if let i = args.firstIndex(of: "--print-workspace-menu") { exit(printWorkspaceMenu(Array(args[(i + 1)...]))) }
 if let i = args.firstIndex(of: "--diagnose") {
     let secs = (i + 1 < args.count ? Int(args[i + 1]) : nil) ?? 30
@@ -1546,6 +1727,85 @@ if let i = args.firstIndex(of: "--render-ask"), i + 1 < args.count {
     }
     let ok = card.render(app: card.hit!.name, joined: args.contains("--joined"), title: title, to: args[i + 1])
     exit(ok ? 0 : 1)
+}
+// MARK: This Mac pictures with sample data (ORCH-4451 review): --render-thismac out.png --page <page> [--dark]
+func thisMacSample(_ page: String) -> ThisMacState {
+    let now = Date().timeIntervalSince1970
+    let day = 86400.0
+    var s = ThisMacState()
+    s.now = now
+    s.signedIn = page != "welcome"
+    s.personName = "Anna Keller"
+    s.origin = "https://relay.keller-partner.ch"
+    let pil = MacChecked(ws: "w1", key: "k", short: "7KQ2", name: "Pilatus", checked: now - 7 * day)
+    s.places = page == "empty" ? [] : [
+        .init(id: "w1", name: "Pilatus", online: true, ticked: true, checked: pil, paused: nil),
+        .init(id: "w2", name: "Kistler Instrumente AG – Qualitätssicherung Übersee", online: true, ticked: page.hasPrefix("code"), checked: nil, paused: nil),
+        .init(id: "w3", name: "workspace-internal", online: false, ticked: false, checked: nil, paused: nil),
+    ]
+    if page.hasPrefix("code") {
+        var r = MacRound(id: "kr_1", ws: "w2", name: "Kistler Instrumente AG – Qualitätssicherung Übersee", wsKey: [], nm: [], started: now)
+        r.state = page == "code-b" ? .showB : page == "code-wrong" ? .failed("no_match") : .typeA
+        r.codeB = "057264"
+        s.rounds["w2"] = r
+        if page == "code-b" { s.places[1].checked = MacChecked(ws: "w2", key: "k", short: "M4TX", name: s.places[1].name, checked: now) }
+    }
+    s.settings.hosts = ["github.com", "helvetia.com"]
+    s.settings.folders = [MacFolder(id: "f_a", path: NSHomeDirectory() + "/Clients/Helvetia"), MacFolder(id: "f_b", path: NSHomeDirectory() + "/Documents/Offers")]
+    func act(_ ago: Double, _ t: String, _ tt: String, _ a: String, _ what: String, _ o: String, _ d: String, _ reason: String = "") -> MacActivity {
+        MacActivity(at: now - ago, ws: "w1", wsName: "Pilatus", ticket: t, ticketTitle: tt, action: a, what: what, outcome: o, decided: d, reason: reason)
+    }
+    s.activity = [
+        act(3 * day, "t_745", "Q4 export", "mac.files_put", "Downloads › From orch › Export Q4.csv", "done", "once"),
+        act(3 * day - 900, "t_745", "Q4 export", "mac.whats_open", "", "refused", "person"),
+        act(3600, "t_790", "Price list 2027", "mac.tell", "", "done", "rule"),
+        act(2700, "t_790", "Price list 2027", "mac.files_get", "~/Documents/Offers › Preisliste 2027.xlsx", "expired", "rule"),
+        act(1800, "t_790", "Price list 2027", "mac.clipboard_set", "1 line, 12 characters", "refused", "person"),
+        act(600, "t_812", "Offer Helvetia", "mac.open_url", "github.com", "done", "always"),
+        act(300, "t_812", "Offer Helvetia", "mac.status", "", "done", "rule"),
+        act(180, "t_812", "Offer Helvetia", "mac.files_read", "~/Clients/Helvetia › Offer 2027.pdf", "done", "once"),
+        act(60, "t_812", "Offer Helvetia", "mac.screenshot", "the Safari window", "done", "once"),
+    ]
+    s.grants = [
+        MacGrant(id: "g1", ws: "w1", wsName: "Pilatus", wsKey: "7KQ2", ticket: "t_812", ticketTitle: "Offer Helvetia", action: "mac.open_url", target: "github.com", made: now - day),
+        MacGrant(id: "g2", ws: "w1", wsName: "Pilatus", wsKey: "7KQ2", ticket: "t_812", ticketTitle: "Offer Helvetia", action: "mac.files_read", target: "f_a/", made: now - 3 * day),
+    ]
+    if page == "off" { s.on = false }
+    return s
+}
+
+if let i = args.firstIndex(of: "--render-thismac"), i + 1 < args.count {
+    _ = NSApplication.shared
+    let page = args.firstIndex(of: "--page").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "workspaces"
+    let w = ThisMacWindow()
+    let st = thisMacSample(page)
+    w.state = { st }
+    let tab: ThisMacWindow.Tab = page == "rules" || page == "off" ? .rules : page == "activity" ? .activity : .workspaces
+    exit(w.render(args[i + 1], tab: tab, select: page.hasPrefix("code") ? "w2" : "w1", dark: args.contains("--dark")) ? 0 : 1)
+}
+// The ask card with sample data: --render-mac-card out.png --kind screenshot|preview|file|link|clipboard|put [--first-second]
+if let i = args.firstIndex(of: "--render-mac-card"), i + 1 < args.count {
+    _ = NSApplication.shared
+    let kind = args.firstIndex(of: "--kind").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "screenshot"
+    let action = ["screenshot": "mac.screenshot", "preview": "mac.screenshot", "file": "mac.files_read", "link": "mac.open_url",
+                  "clipboard": "mac.clipboard_set", "put": "mac.files_put"][kind] ?? "mac.screenshot"
+    let what = ["screenshot": "the Safari window", "preview": "the Safari window", "file": "~/Clients/Helvetia › Offer 2027.pdf",
+                "link": "github.com", "clipboard": "1 line, 53 characters", "put": "Downloads › From orch › Export Q4.csv"][kind] ?? ""
+    var preview: [UInt8]? = nil
+    if kind == "preview" {
+        let img = NSImage(size: NSSize(width: 640, height: 400), flipped: false) { r in
+            NSColor(white: 0.93, alpha: 1).setFill(); r.fill()
+            NSColor(white: 0.75, alpha: 1).setFill()
+            for (y, w) in [(330.0, 420.0), (290.0, 520.0), (260.0, 480.0), (230.0, 300.0)] { NSRect(x: 30, y: y, width: w, height: 14).fill() }
+            NSColor(white: 0.6, alpha: 1).setFill(); NSRect(x: 30, y: 150, width: 160, height: 34).fill()
+            return true
+        }
+        if let t = img.tiffRepresentation, let rep = NSBitmapImageRep(data: t), let png = rep.representation(using: .png, properties: [:]) { preview = [UInt8](png) }
+    }
+    let a = MacAsk(request: "mq_1", ws: "w1", wsName: "Pilatus", wsShort: "7KQ2", nameChanged: false, ticket: "t_812", ticketTitle: "Offer Helvetia",
+                   action: action, what: what, canAlways: action != "mac.clipboard_set", preview: preview,
+                   text: kind == "clipboard" ? "Offer 2027 for Helvetia: 214 rows, 3 without a price" : "")
+    exit(MacCards().render(a, armed: !args.contains("--first-second"), to: args[i + 1]) ? 0 : 1)
 }
 if let i = args.firstIndex(of: "--read-recording"), i + 1 < args.count {
     var keys: KeyStore = KeychainStore()

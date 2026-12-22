@@ -307,8 +307,9 @@ input[type=checkbox],input[type=radio]{width:16px;height:16px;accent-color:var(-
    ORCH-3742: a cut row says so. components.js marks a row that scrolls [data-more], and the edge that hides tabs
    [data-more-end] / [data-more-start]: the end gets a fade and a chevron pinned to the edge (a tap on the chevron scrolls on; the fade lets taps through),
    the start a fade. Both take no room, so the row never moves when they come and go. Any width: a row that scrolls
-   at every width (the ticket's tabs in Review's panel) gets them too. */
-@media (max-width:640px){.tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.tabs>*{flex:none}.tabs::-webkit-scrollbar{display:none}}
+   at every width (the ticket's tabs in Review's panel) gets them too. A short tab (Work) is at least 44 px wide on a phone
+   (ORCH-4520: tap target). */
+@media (max-width:640px){.tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.tabs>*{flex:none}.tabs a,.tabs button{min-width:44px;justify-content:center}.tabs::-webkit-scrollbar{display:none}}
 .tabs[data-more-start]{-webkit-mask-image:linear-gradient(90deg,transparent,var(--ink) 40px);mask-image:linear-gradient(90deg,transparent,var(--ink) 40px)}
 .tabs[data-more]::before,.tabs[data-more]::after{content:'';position:sticky;right:0;flex:none;align-self:stretch;opacity:0;pointer-events:none;transition:opacity var(--dur-base) var(--ease-move)}
 .tabs[data-more]::before{order:98;width:56px;margin-left:-56px;background:linear-gradient(90deg,transparent,var(--bg) 60%)}

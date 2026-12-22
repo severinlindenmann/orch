@@ -93,6 +93,9 @@ GIT_STOP_MINUTES = 30  # ... and stopped (its shell and everything under it) aft
 # ORCH-4139: the agent tool's own git file watcher (`git fsmonitor--daemon run`) under a helper is ended after
 # this long, working or idle; the agent tool starts a fresh one when it needs it.
 WATCHER_STOP_MINUTES = 10
+# ORCH-4651: any other git the agent tool started for itself (status, fetch) has hung after this long; it is
+# stopped under every helper, busy or idle, live or one-step.
+TOOL_GIT_STOP_MINUTES = 20
 
 
 def _state_path(root: Path) -> Path:
@@ -268,14 +271,23 @@ def _old_watchers(rec: dict, table: list) -> list[dict]:
     ]
 
 
+def _old_tool_git(rec: dict, table: list) -> list[dict]:
+    limit = TOOL_GIT_STOP_MINUTES * 60
+    return [g for g in runwatch.tool_git(rec.get("agent_pid"), table) if (g.get("seconds") or 0) >= limit]
+
+
 def _stop_watchers(row: dict) -> list[str]:
-    """End each old watcher's git program; its wrapper then ends by itself (`wait $watcher; kill $stopper`).
-    The pid is looked up again first: it must still be a watcher git under the same agent and wrapper,
-    at least as old as seen (never a number that went to another process meanwhile)."""
-    rec = row.get("rec") or {}
-    now = {w["pid"]: w for w in _old_watchers(rec, runwatch._ps_rows())}
+    """End each old watcher's git program; its wrapper then ends by itself (`wait $watcher; ...`)."""
+    return _stop_seen(row["watchers"], _old_watchers(row.get("rec") or {}, runwatch._ps_rows()))
+
+
+def _stop_seen(seen: list[dict], again: list[dict]) -> list[str]:
+    """End the git programs in `seen`; how long each ran. `again` is a fresh look at the same helper: the pid
+    must still be such a git under the same agent and wrapper, at least as old as seen (never a number that
+    went to another process meanwhile)."""
+    now = {w["pid"]: w for w in again}
     stopped = []
-    for w in row["watchers"]:
+    for w in seen:
         c = now.get(w["pid"])
         if not c or c["wrapper"] != w["wrapper"] or (c["seconds"] or 0) < (w["seconds"] or 0):
             continue
@@ -320,12 +332,19 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
     held = limitstop.active(root, now) is not None
     out = []
     for rec in runs_live.records(root):
-        if rec.get("mode") != "live" or runs.state(rec) != "alive" or rec.get("closing"):
-            continue
-        if only is not None and rec["ticket"] != only:
+        if runs.state(rec) != "alive" or (only is not None and rec["ticket"] != only):
             continue
         tid = rec["ticket"]
-        watchers = _old_watchers(rec, table)
+        live_now = rec.get("mode") == "live" and not rec.get("closing")
+        watchers = _old_watchers(rec, table) if live_now else []
+        ending = {w["pid"] for w in watchers}
+        hung_git = [g for g in _old_tool_git(rec, table) if g["pid"] not in ending]
+        if hung_git:  # ORCH-4651: under any helper, also a one-step run; never a reason for anything else
+            key = runs_live.ref(root, tid)
+            row = {"ticket": tid, "key": key, "run": rec["run"], "rec": rec, "tool_git": hung_git}
+            out.append({**row, "action": "stop_tool_git"})
+        if not live_now:
+            continue
         if watchers:  # ORCH-4139: under any helper, working or idle; never a reason for anything else
             key = runs_live.ref(root, tid)
             out.append(
@@ -480,28 +499,34 @@ def _wakes(root: Path) -> list[dict]:
     Nothing else is read: no helper looks before the thing changed (ORCH-815)."""
     out = []
     for t in tickets.list_all(root):
-        w = t.get("waiting_on") if t.get("status") == "waiting" else None
         if tickets.waits_for_kids(t) and tickets.children_wait(root, {**t, "status": "active"}) is None:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
             continue
-        if not isinstance(w, dict) or w.get("kind") not in ("ticket", "pr") or runs.read(root, t["id"]):
+        ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
+        if not ws or runs.read(root, t["id"]):
             continue
-        if w["kind"] == "pr":
-            url = str(w.get("ref") or "")
-            r = tickets.pr_ref(t, url)
-            st = (r or {}).get("status") or ""
-            if st in tickets.PR_FINAL:
-                out.append(
-                    {
-                        "ticket": t["id"], "key": _key(t), "action": "wake", "t": t,
-                        "other": f"pull request {url}", "other_status": st, "kind": "pr",
-                    }
-                )  # fmt: skip
-            continue
-        seen = startwhen.look(root, t, w)  # ORCH-4060: Review or Done as the wait asks, never Dropped
-        if seen is not None:
-            out.append({"ticket": t["id"], "key": _key(t), "t": t, "w": w, **seen})
+        # ORCH-4656: any one of several waits wakes it; one that fired wins over one that only asks
+        rows = [r for r in (_wake_row(root, t, w) for w in ws) if r is not None]
+        row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
+        if row is not None:
+            out.append(row)
     return out
+
+
+def _wake_row(root: Path, t: dict, w: dict) -> dict | None:
+    """The row of _wakes for one wait on a ticket or a pull request that fired, else None."""
+    if w["kind"] == "pr":
+        url = str(w.get("ref") or "")
+        r = tickets.pr_ref(t, url)
+        st = (r or {}).get("status") or ""
+        if st not in tickets.PR_FINAL:
+            return None
+        return {
+            "ticket": t["id"], "key": _key(t), "action": "wake", "t": t, "w": w,
+            "other": f"pull request {url}", "other_status": st, "kind": "pr",
+        }  # fmt: skip
+    seen = startwhen.look(root, t, w)  # ORCH-4060: Review or Done as the wait asks, never Dropped
+    return None if seen is None else {"ticket": t["id"], "key": _key(t), "t": t, "w": w, **seen}
 
 
 def _wake(root: Path, row: dict) -> str | None:
@@ -513,9 +538,7 @@ def _wake(root: Path, row: dict) -> str | None:
             if startwhen.ask(root, row["t"], row["w"], row["why"], row["other"], BY):
                 return ""
         return None
-    if row.get("kind") == "pr":
-        tickets.wait(root, tid, None, None, BY, clear=True)  # it is Working again: never woken twice
-    elif not tickets.clear_wait_if(root, tid, row["w"], BY):
+    if not tickets.wake_wait(root, tid, row["w"], BY):  # only the fired wait goes (ORCH-4656), once
         return None
     runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
     try:
@@ -779,6 +802,12 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
                 text_ = f"Ended the helper's git file watcher (running {', '.join(stopped)})."
                 done.append({**public, "done": True, "text": text_})
             continue
+        elif action == "stop_tool_git":
+            stopped = _stop_seen(row["tool_git"], _old_tool_git(row["rec"], runwatch._ps_rows()))
+            if stopped:  # no ticket line: the tool's own step, not the helper's work
+                text_ = f"Stopped a hung git step of the helper's own tool (running {', '.join(stopped)})."
+                done.append({**public, "done": True, "text": text_})
+            continue
         elif action == "forget":
             state.pop(tid, None)
         elif action == "kids":
@@ -962,6 +991,7 @@ WORDS = {
     "flag_git": "noted: a git step seems to hang",
     "stop_git": "a hung git step stopped",
     "stop_watcher": "its git file watcher ended (over 10 min)",
+    "stop_tool_git": "a hung git step of its own tool stopped (over 20 min)",
 }
 
 

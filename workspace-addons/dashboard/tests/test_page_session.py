@@ -603,6 +603,7 @@ ACT_ARGS = {
     "chat.on": {"chat": "m_abcdefghijkl", "kind": "ticket", "id": TID},  # ORCH-4588: work on a ticket
     "chat.model": {"chat": "m_abcdefghijkl", "model": "fast"},
     "chat.delete": {"chat": "m_abcdefghijkl"},
+    "chat.key.delete": {"id": "ck_0123456789abcdef"},  # ORCH-4590: Delete from the key store
     "chat.seen": {"chat": "m_abcdefghijkl"},
     "chat.rate": {"id": "m_abcdefghijkl", "value": "good"},
     "chat.again": {"id": "m_abcdefghijkl"},
@@ -642,6 +643,7 @@ ACT_ARGS = {
     "session.name": {"session": TID, "name": "Lunch money"},
     "session.new": {"kind": "empty"},
     "run.stop": {"ticket": TID},
+    "ticket.wait": {"ticket": TID, "clear": True},
     "run.interrupt": {"ticket": TID},
     "session.end": {"kind": "empty"},
     "session.bind": {"session": TID, "ticket": "t_bcdefg"},  # ORCH-3976

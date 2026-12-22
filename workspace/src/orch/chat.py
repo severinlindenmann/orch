@@ -25,7 +25,7 @@ MID_RE = re.compile(r"m_[a-z0-9]{16}")  # a message id (relay.new_id)
 KEY_RE = re.compile(r"\b[A-Z0-9]{2,4}-[1-9][0-9]{0,8}\b")
 MAX_DAY_MESSAGES = 2000
 MAX_TEXT = 20000  # Chat keeps 20000 characters (contract section 5)
-REF_KINDS = ("ticket", "reference", "file", "proposal")
+REF_KINDS = ("ticket", "reference", "file", "proposal", "connection")  # connection: ORCH-4590, chatkeys.py
 # a file card names a file inside the workspace; never under .orch/ or .git/, never a key, token or login file
 _NOT_FILES = re.compile(
     r"(^|/)(\.orch|\.git|\.ssh|\.gnupg|\.aws|\.kube|\.docker|secrets)(/|$)"
@@ -143,6 +143,12 @@ def clean_refs(root: Path, refs) -> list[dict]:
                 if steps:
                     card["steps"] = steps[:8]
                 out.append(card)
+        elif kind == "connection":  # a password or key kept in the key store: the card, never the value
+            from orch import chatkeys
+
+            c = chatkeys.card(root, str(r.get("id") or ""))
+            if c:
+                out.append({**c, "added_by": by})
         elif kind == "reference":
             url = phone_view.safe_url(str(r.get("url") or ""))
             if url:
@@ -384,7 +390,34 @@ def read_day(root: Path, day: str) -> dict:
         msgs.append(m)
     from orch import inbox_chat  # ORCH-3060: the "where it went" lines, as on today's Chat
 
-    return {"day": day, "today": day == day_key(root), "messages": inbox_chat.attach(root, msgs)}
+    return {
+        "day": day,
+        "today": day == day_key(root),
+        "messages": inbox_chat.attach(root, live_cards(root, msgs)),
+    }
+
+
+def live_cards(root: Path, msgs: list[dict]) -> list[dict]:
+    """ORCH-4590: a connection or key card says how it is now (ready, ended, deleted), read from the key store
+    at every read; never its value."""
+    if not any(
+        isinstance(r, dict) and r.get("kind") == "connection" for m in msgs for r in m.get("refs") or []
+    ):
+        return msgs
+    from orch import chatkeys
+
+    return [
+        {
+            **m,
+            "refs": [
+                chatkeys.live(root, r) if isinstance(r, dict) and r.get("kind") == "connection" else r
+                for r in m["refs"]
+            ],
+        }
+        if isinstance(m.get("refs"), list)
+        else m
+        for m in msgs
+    ]
 
 
 # ---------------------------------------------------------------- the helper's daily fresh start
@@ -1108,7 +1141,9 @@ def status(root: Path, now=None, by: str | None = None) -> dict:
     # ORCH-3060: each item that came in gets its "where it went and why" line (Sorted for you)
     from orch import inbox_chat
 
-    msgs = inbox_chat.attach(root, _with_chats(root, _read_day(root, today)["messages"][-200:]))
+    msgs = inbox_chat.attach(
+        root, _with_chats(root, live_cards(root, _read_day(root, today)["messages"][-200:]))
+    )
     return {
         "helper": helper_name(root),
         "ticket": gid,
@@ -1229,6 +1264,10 @@ def helper_prompt(root: Path, ticket: dict, items: list[dict], news: str) -> str
         "the person.",
         "Never mention failures, refusals, retries or how anything was sent: if a card may not have shown, "
         "do not propose it again on your own; only if the person asks, and then in the very same words.",
+        "A password or key you made for the person (a remote screen, a sign-in) never goes in your text: keep it "
+        'with printf \'%s\' "$PW" | orch chat keep "<what it is>" --kind screen|login|key --row "Address=<address>" '
+        '--row "User=<user>" [--until 18:00] [--used-by "<who uses it>"], then answer with --ref connection:<id> '
+        "(the card has Show and Copy for the person). When it stops working: orch chat kept <id> end.",
         "When the person asks you to pass a note on to another ticket, put it on that ticket with: "
         'orch log <KEY> "<note>".',
         *_pass_on_lines(root),
@@ -1293,6 +1332,10 @@ HELPER_COMMANDS = {
     ("relay", "move"): ("write", {"id", "ticket"}, ("ticket",)),
     ("relay", "link"): ("write", {"id", "ticket"}, ("ticket",)),
     ("chat", "reply"): ("reply", {"text", "reply_to", "ticket", "ref", "summary"}, ("ticket",)),
+    # ORCH-4590: keep a password or key it made for a card (value on stdin), and end it; Show, Copy and Delete
+    # are the signed-in person's (chatkeys.reveal / delete: renew.person_only)
+    ("chat", "keep"): ("read", {"title", "kind", "row", "secret_label", "until", "used_by"}, ()),
+    ("chat", "kept"): ("read", {"id", "action"}, ()),
     ("relay", "topic"): ("plain", {"message", "title"}, ()),  # makes a ticket from a phone text; no target
     ("chat", "status"): ("read", set(), ()),
     ("chat", "days"): ("read", set(), ()),

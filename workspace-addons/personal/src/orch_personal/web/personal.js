@@ -1166,7 +1166,8 @@
   const MAC_GROUPS = [
     ['Looks at your Mac', [['status', 'Only whether you are at the Mac or away.'], ['screenshot', 'A picture of the screen, one window or one app.'],
       ['whats_open', 'The open apps, their window titles and the front browser tab.']]],
-    ['Opens things on your Mac', [['open_url', 'Opens a web address in your browser.'], ['open_file', 'Opens a document from a ticket, or an app from your list.']]],
+    ['Opens things on your Mac', [['open_url', 'Opens a web address in your browser.'], ['open_file', 'Opens a document from a ticket, or an app from your list.'],
+      ['control', 'Only in a session you allow, at most 15 minutes.']]],
     ['Files', [['files_read', 'Lists, searches and reads files in the folders you picked on the Mac.'], ['files_get', 'Copies one file from those folders onto the ticket.'],
       ['files_put', 'Puts a file from a ticket into “From orch” in your Downloads.']]],
     ['Talks to you', [['tell', 'Shows a note or a question on the Mac. You answer there.'], ['clipboard', 'Puts text on your clipboard so you can paste it, or reads it.']]],
@@ -1206,6 +1207,8 @@
     if (!d.problem && !d.relay_switch) card.append(el('div', 'list-row', macDot('needs'), el('div', 'grow', el('strong', null, 'Your relay admin has not allowed it yet'),
       el('p', 'meta', 'Ask them to turn on “May use a person’s Mac” for ' + d.workspace + '. It is off for every workspace at first.'))));
     macs.forEach(m => card.append(macRow(m)));
+    if (d.check_wait_s && macs.some(m => !m.checked)) card.append(el('div', 'list-row', macDot('needs'), el('div', 'grow', el('strong', null, 'Too many key checks were started in the last hour'),
+      el('p', 'meta', 'Try again in ' + (Math.floor(d.check_wait_s / 60) + 1) + ' min.'))));
     if (notReady) card.append(el('div', 'pad row', button('Check again', 'btn primary', () => route()), el('span', 'meta', 'This page also updates by itself.')));
     else if (macs.some(m => m.checked || macChanged(m))) card.append(el('p', 'pad meta', 'The four characters after a name are the Mac you checked.'));
     return card;

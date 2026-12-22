@@ -622,7 +622,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts."
+    "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
+    "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings."
    ],
    "related": [
     "by-itself"
@@ -632,6 +633,10 @@ window.DOCS_SAMPLE = {
      [
       "orch status",
       "what runs, and where"
+     ],
+     [
+      "orch wait <ticket> --on ticket:<key> --event review",
+      "start it after another ticket is in Review (or Done)"
      ],
      [
       "orch pause",
@@ -3045,6 +3050,10 @@ window.DOCS_SAMPLE = {
      [
       "orch usage limit <account> <number>",
       "only when you ask"
+     ],
+     [
+      "orch usage pace on",
+      "use the subscription furthest behind its even weekly pace first"
      ],
      [
       "orch usage show copilot on",

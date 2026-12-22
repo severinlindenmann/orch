@@ -139,6 +139,42 @@ def session_watchers(agent_pid: int | None, table: list | None = None) -> list[d
     return out
 
 
+_TOOL_GIT = "protocol.ext.allow=never"  # the agent tool starts every git of its own with `-c` this
+
+
+def _is_tool_git(cmd: str) -> bool:
+    words = cmd.split()
+    return (
+        bool(words)
+        and _base(words[0]).lower().removesuffix(".exe") == "git"
+        and ("-c", _TOOL_GIT) in zip(words, words[1:], strict=False)
+    )
+
+
+def tool_git(agent_pid: int | None, table: list | None = None) -> list[dict]:
+    """ORCH-4651: the git programs the agent tool started for itself (status, fetch, file watcher), anywhere
+    below the agent (also under an agent it runs), oldest first: [{"pid", "wrapper", "seconds"}], wrapper
+    = the parent. Never the shell around one, nor a git the helper runs; a git below a listed one goes with
+    it."""
+    if not isinstance(agent_pid, int) or agent_pid <= 0:
+        return []
+    kids: dict[int, list[tuple[int, int, int | None, str]]] = {}
+    for row in _table() if table is None else table:
+        kids.setdefault(row[1], []).append(row)
+    out, todo, seen = [], [agent_pid], {agent_pid}
+    while todo:
+        for pid, ppid, secs, cmd in kids.get(todo.pop(), []):
+            if pid in seen:
+                continue
+            seen.add(pid)
+            if _is_tool_git(cmd):
+                out.append({"pid": pid, "wrapper": ppid, "seconds": secs})
+            else:
+                todo.append(pid)
+    out.sort(key=lambda d: -(d["seconds"] or 0))
+    return out
+
+
 # The network steps that should end in minutes (review ORCH-4101: never a rebase --exec, bisect run, gc or a
 # slow clone of something big, never `gh auth login` or a download)
 _GIT_NET = {"push", "fetch", "pull", "ls-remote"}
@@ -333,15 +369,18 @@ def waiting_on(root: Path, rec: dict | None, ticket: dict | None, table: list | 
     if open_q:
         out.append({"kind": "person", "what": "an answer from the person", "ref": open_q[0]})
     w = t.get("waiting_on") if t.get("status") == "waiting" else None
-    if isinstance(w, dict) and w.get("kind") in ("time", "ticket", "pr", "external"):
-        ref = str((w.get("until") if w["kind"] == "time" else None) or w.get("ref") or "")  # time: "until"
-        if w["kind"] == "time":
+    ws = tickets.active_waits(t) if isinstance(w, dict) and w.get("kind") != "question" else []
+    if not ws and isinstance(w, dict) and w.get("kind") in ("time", "ticket", "pr", "external"):
+        ws = [w]  # a start core holds (sign-in, an add-on): shown as before
+    for x in ws:  # ORCH-4656: every wait, any one wakes it
+        ref = str((x.get("until") if x["kind"] == "time" else None) or x.get("ref") or "")  # time: "until"
+        if x["kind"] == "time":
             from orch import net
 
             out.append({"kind": "time", "what": f"until {net.when(ref)}", "ref": ref})
-        elif w["kind"] == "ticket":
+        elif x["kind"] == "ticket":
             out.append({"kind": "ticket", "what": f"ticket {runs_live.ref(root, ref)}", "ref": ref})
-        elif w["kind"] == "pr":
+        elif x["kind"] == "pr":
             out.append({"kind": "pr", "what": f"pull request #{ref.rsplit('/', 1)[-1]}", "ref": ref})
         elif not open_q or ref not in open_q:
             out.append({"kind": "external", "what": ref or "something outside", "ref": ref})

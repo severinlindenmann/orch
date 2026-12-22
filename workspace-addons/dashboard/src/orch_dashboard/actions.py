@@ -873,6 +873,7 @@ SETTING_NUMBERS = {
     "workspace.live_idle_minutes": (1, 10080),
     "workflow.prepare_daily_limit": (0, 500),
     "workflow.dispatcher_helpers": (1, 10),
+    "workflow.budget_cap_percent": (50, 100),  # ORCH-4520: the Queue tab's Use of the weekly budget
     "github.merge_per_hour": (1, 200),
     "github.pr_per_hour": (1, 200),
     "github.comment_per_hour": (1, 200),
@@ -1316,6 +1317,64 @@ def _mid(v, what="message") -> str:
     return v
 
 
+# ORCH-4590: a connection or key card in Chat. Delete and its Undo are ops (the person's grant, PERSON_GRANT_OPS);
+# Show and Copy are the route /api/chat/key (chat_key below): the value is never in a click's kept answer.
+CHAT_KEY_ID = re.compile(r"ck_[0-9a-f]{16}")
+
+
+def _chat_key_id(v) -> str:
+    if not isinstance(v, str) or not CHAT_KEY_ID.fullmatch(v):
+        raise BadRequest("That is not a card.")
+    return v
+
+
+def _chat_key_delete(a):
+    _only(a, ("id", "undo"))
+    return ["chat", "kept", _chat_key_id(a.get("id")), "undo" if _flag(a.get("undo")) else "delete"], [], []
+
+
+def chat_key(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
+    """Show or Copy on a card (POST /api/chat/key): `orch chat kept <id> show|copy --json` with the person's
+    grant, the value read from its answer and handed only to this request (never logged, never kept as a click's
+    answer, never in the state). The server checks first that it is the owner's own session, not an add-on page."""
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    _only(args, ("id", "how"))
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    cid, how = _chat_key_id(args.get("id")), args.get("how")
+    if how not in ("show", "copy"):
+        raise BadRequest("Show or copy.")
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    env, fds = _person_env(root, orch_bin, "chat.key.show", session)
+    try:
+        r = _run_with_fds(
+            [*argv0(orch_bin), "chat", "kept", cid, how, "--by", actor(root), "--json"],
+            fds,
+            check=False,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return 504, "That took too long. Please try again.", None
+    except OSError:
+        raise Unavailable("The orch command could not be started.") from None
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = None
+    if r.returncode == 0 and isinstance(out, dict) and isinstance(out.get("value"), str):
+        return 200, "", {"value": out["value"]}
+    msg = out.get("error") if isinstance(out, dict) else None
+    if not msg:
+        msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
+    return 422, str(msg)[:300], None
+
+
 # ORCH-4585: what the person does to a chat in the list (rename, pin, delete with Undo, read), to an answer
 # (Good / Not good, Try again) and making a chat a ticket, a space or an epic (and Undo right after).
 def _chat_name(a):
@@ -1556,7 +1615,7 @@ def _run_start(a):
     """Start a helper on the ticket: continue its last conversation, or fresh; the Start choice (ORCH-362) can
     name the tool (`--agent`, a name from `orch agents`); orch refuses a tool it does not know.
     prepare: Save without starting (ORCH-738) only prepares the ticket; it goes alone, with no other flag."""
-    _only(a, ("ticket", "fresh", "take_over", "agent", "prepare"))
+    _only(a, ("ticket", "fresh", "take_over", "agent", "prepare", "priority"))
     if _flag(a.get("prepare")):
         if any(a.get(k) is not None for k in ("fresh", "take_over", "agent")):
             raise BadRequest("Prepare goes alone: no tool, fresh start or take-over with it.")
@@ -1569,7 +1628,30 @@ def _run_start(a):
         if not isinstance(agent, str) or not AGENT.fullmatch(agent):
             raise BadRequest("That is not a tool name.")
         flags += ["--agent", agent]
+    prio = a.get("priority")  # ORCH-4520: the Queue tab's Put first in line, when every helper place is taken
+    if prio is not None:
+        if prio not in ("high", "normal", "low"):
+            raise BadRequest("The priority is high, normal or low.")
+        flags.append(f"--priority={prio}")
     return ["run", "start", _tid(a.get("ticket"))], flags, []
+
+
+def _ticket_wait(a):
+    """ORCH-4520, the Queue tab: start this ticket after another one (`orch wait <id> --on ticket:<ref> --event
+    review|done`), or no longer wait (`--clear`: it is back in To do). The core refuses a loop, itself, a Dropped
+    ticket and an event that already happened."""
+    _only(a, ("ticket", "on", "event", "clear"))
+    tid = _tid(a.get("ticket"))
+    if _flag(a.get("clear")):
+        if a.get("on") is not None or a.get("event") is not None:
+            raise BadRequest("Clear goes alone.")
+        return ["wait", tid], ["--clear"], []
+    on, event = a.get("on"), a.get("event", "review")
+    if not (isinstance(on, str) and TICKET_REF.fullmatch(on)):
+        raise BadRequest("Pick the ticket it starts after.")
+    if event not in START_WHEN_EVENTS:
+        raise BadRequest("It starts when the other ticket is in Review or Done.")
+    return ["wait", tid], [f"--on=ticket:{on}", f"--event={event}"], []
 
 
 def _session_reopen(a):
@@ -2634,6 +2716,7 @@ OPS = {
     "chat.again": _chat_again,
     "chat.card": _chat_card,
     "chat.make": _chat_make,
+    "chat.key.delete": _chat_key_delete,  # ORCH-4590: Delete from the key store, and its Undo
     "chat.unmake": _chat_unmake,
     "chat.move": _chat_move,
     "inbox.put": _inbox_put,
@@ -2663,6 +2746,7 @@ OPS = {
     "session.reopen": _session_reopen,
     "session.new": _session_new,
     "run.stop": _run_stop,
+    "ticket.wait": _ticket_wait,
     "run.interrupt": _run_interrupt,
     "session.end": _session_end,
     "session.bind": _session_bind,
@@ -3587,6 +3671,8 @@ PERSON_GRANT_OPS = frozenset(
     {
         "logins.renew",
         "logins.status",
+        "chat.key.delete",  # ORCH-4590: Delete and Undo on a card in Chat (chatkeys.delete: renew.person_only)
+        "chat.key.show",  # Show and Copy (chat_key, through /api/chat/key)
         "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
         "run.local.stop",
         "card.once",  # ORCH-3274: Run once, and Allow without asking / Remove (the person's clicks only)

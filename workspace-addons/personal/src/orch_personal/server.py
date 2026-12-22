@@ -494,10 +494,9 @@ def _mac_page(root: Path, fresh: bool = True) -> dict:
     from . import mac as mac_mod
 
     part = store.settings(root)["parts"].get("mac") or {}
-    feats = part.get("features") or {}
     out = {
         "features": [
-            {"id": f, "label": mac_mod.ACTIONS[acts[0]][0], "on": feats.get(f, True) is not False}
+            {"id": f, "label": mac_mod.ACTIONS[acts[0]][0], "on": mac_mod.feature_on(part, f)}
             for f, acts in mac_mod.FEATURES.items()
         ],
     }
@@ -537,11 +536,13 @@ def mac_lately(root: Path, days: int = 7, limit: int = 20) -> list[dict]:
 
     since = mac_mod._now_ms() - days * 86_400_000
     st = mac_mod.load(root)
+    # one row per watched session, not one per click or screen read in it
+    quiet = ("mac.cancel", "mac.check", "mac.session_end", *mac_mod.SESSION_STEPS)
     rows = []
     recs = [r for r in st["requests"].values() if isinstance(r, dict)]
     for rec in sorted(recs, key=lambda r: -int(r.get("at_ms") or 0)):
         at = int(rec.get("at_ms") or 0)
-        if at < since or rec.get("action") in ("mac.cancel", "mac.check"):
+        if at < since or rec.get("action") in quiet:
             continue
         label = mac_mod.ACTIONS.get(rec.get("action"), (None,))[0]
         if not label:

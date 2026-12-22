@@ -7,8 +7,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'orch_personal', 'web', 'personal.js'), 'utf8');
-const FEATURES = ['status', 'screenshot', 'whats_open', 'open_url', 'open_file', 'files_read', 'files_get', 'files_put', 'clipboard', 'tell']
-  .map(id => ({id, label: id === 'screenshot' ? 'Screenshot' : id === 'files_put' ? 'Put a file' : id, on: id !== 'files_put'}));
+const FEATURES = ['status', 'screenshot', 'whats_open', 'open_url', 'open_file', 'files_read', 'files_get', 'files_put', 'clipboard', 'tell', 'control']
+  .map(id => ({id, label: id === 'screenshot' ? 'Screenshot' : id === 'files_put' ? 'Put a file' : id, on: id !== 'files_put' && id !== 'control'}));
 const MAC = {id: 'ph_aaaaaaaaaa', name: 'MacBook Pro von Anna', online: true, ticked: true, checked: false,
   fingerprint: '3F9A 7KQ2 M9XD PA4L N8WT CHRH 6RV2 JYAK', last_seen: '2026-12-20T09:58:00Z'};
 
@@ -52,7 +52,7 @@ test('off: one Turn on, the switches shown but greyed, nothing sent', async () =
   const primary = all(view, n => n.tag === 'button' && /primary/.test(n.className));
   assert.deepEqual(primary.map(b => b.text.trim()), ['Turn on This Mac']);
   const sw = all(view, n => /\bswitch\b/.test(n.className) && n.tag === 'input');
-  assert.equal(sw.length, 10);
+  assert.equal(sw.length, 11);
   assert.ok(sw.every(s => s.disabled));
   assert.match(view.text, /Apply once This Mac is on/);
   assert.deepEqual(posts, []);
@@ -121,4 +121,16 @@ test('a Mac that changed: a banner names it, its row says Needs a new check', as
   assert.match(banner.text, /MacBook Pro von Anna needs a new check/);
   assert.match(banner.text, /it was 3F9A and now shows 8D41/);
   assert.match(view.text, /1 of 1 stopped/);
+});
+
+test('mouse and keyboard is off until the person turns it on; too many checks says when to try again', async () => {
+  const {view, posts} = await page(base({macs: [MAC], check_wait_s: 125}));
+  assert.match(view.text, /Too many key checks were started in the last hour/);
+  assert.match(view.text, /Try again in 3 min/);
+  assert.match(view.text, /Only in a session you allow, at most 15 minutes/);
+  const sw = all(view, n => n.tag === 'input' && n.attrs['aria-label'] === 'Helpers may use control')[0];
+  assert.equal(sw.checked, false);
+  sw.checked = true;
+  await sw.on.change();
+  assert.deepEqual(posts.at(-1), {op: 'mac_feature', args: {feature: 'control', on: true}});
 });
