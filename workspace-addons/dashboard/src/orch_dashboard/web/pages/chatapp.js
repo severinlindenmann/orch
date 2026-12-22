@@ -58,12 +58,12 @@ function caLink(raw) {
 }
 
 // Words an app suggests for the box: text only, at most CA_SUGGEST_MAX, and nothing the person cannot see but a helper
-// would read (control, direction-changing, zero-width, tag and private characters).
+// would read (control, direction-changing, zero-width, tag, filler and private characters; a picture sign keeps its one U+FE0F).
 function caSuggest(params) {
   const c = params && params.content;
   const parts = Array.isArray(c) ? c : c ? [c] : [];
   const text = parts.filter(p => p && p.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n');
-  const clean = text.replace(/[^\P{C}\n\t]|[\u2028\u2029]/gu, '').trim();
+  const clean = text.replace(/[^\P{C}\n\t]|[\u2028\u2029\u2800]|[^\P{Default_Ignorable_Code_Point}\uFE0F]|(?<!\p{Extended_Pictographic})\uFE0F/gu, '').trim();
   return clean ? clean.slice(0, CA_SUGGEST_MAX) : null;
 }
 

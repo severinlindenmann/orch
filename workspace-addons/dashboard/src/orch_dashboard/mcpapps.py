@@ -13,6 +13,7 @@ inside the Chat page's locked frame:
 - no policy covers peer connections (WebRTC), which reach any address: `OPENING` runs before the app and takes them
   away, and removes every frame the app makes before it loads, since a new frame would have them again.
 
+The browser test (clickthrough f-chat-mcp-app-sandbox) tries every way out in Chromium; no other browser was tried.
 Known limits: an app can make the browser look up a host name or open a bare connection to it (preconnect), without a
 request; and a declared name is checked as text only, so one that points to an address of this network passes. The
 person sees the names before saying yes (ORCH-4673).
@@ -51,18 +52,29 @@ HEADERS = {
 # The first thing in every app page, before a line of the app: no peer connections, and no frame inside, wherever it
 # is put (a microtask after it was added, so before it loads; the policy's frame-src does not cover srcdoc and
 # javascript: frames). It uses only what it took before the app ran, so an app that changes the built-ins changes
-# nothing here. What could make a closed shadow tree nobody can look into goes too; `page` takes the markup form out.
+# nothing here (options without a prototype, for the same reason). A shadow tree is looked after from a step queued before the tree exists (an app that runs out of
+# stack in between cannot skip it) and is never clonable: a copy would be a tree nobody looks after. The calls that
+# read markup into such trees go too; `page` takes the attribute for them out of the app's own markup.
 OPENING = """<!doctype html><script>(() => {
   const run = Reflect.apply, one = Document.prototype.querySelector, oneIn = DocumentFragment.prototype.querySelector;
-  const away = Element.prototype.remove, attach = Element.prototype.attachShadow, Seen = MutationObserver;
-  const see = Seen.prototype.observe, inside = 'iframe,frame,object,embed,fencedframe';
-  const watch = (root, find) => run(see, new Seen(() => { let e; while ((e = run(find, root, [inside]))) run(away, e, []); }), [root, {childList: true, subtree: true}]);
+  const away = Element.prototype.remove, attach = Element.prototype.attachShadow, later = queueMicrotask;
+  const Seen = MutationObserver, see = Seen.prototype.observe, inside = 'iframe,frame,object,embed,fencedframe';
+  const watch = (root, find) => {
+    const clear = () => { let e; while ((e = run(find, root, [inside]))) run(away, e, []); };
+    run(see, new Seen(clear), [root, {__proto__: null, childList: true, subtree: true}]);
+    clear();
+  };
   watch(document, one);
-  Element.prototype.attachShadow = function (how) { const root = run(attach, this, [how]); watch(root, oneIn); return root; };
+  Element.prototype.attachShadow = function (how) {
+    let root = null;
+    const as = {__proto__: null, mode: how.mode, delegatesFocus: !!how.delegatesFocus, slotAssignment: how.slotAssignment || 'named', clonable: false, serializable: false};
+    run(later, window, [() => { if (root) watch(root, oneIn); }]);
+    return (root = run(attach, this, [as]));
+  };
   for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection']) delete window[k];
   for (const k of ['write', 'writeln']) delete Document.prototype[k];
-  for (const o of [Element.prototype, ShadowRoot.prototype]) delete o.setHTMLUnsafe;
-  delete Document.parseHTMLUnsafe;
+  for (const o of [Element.prototype, ShadowRoot.prototype, Document])
+    for (const k of Object.getOwnPropertyNames(o)) if (/HTML/.test(k) && !/^(inner|outer|get|insertAdjacent)HTML$/.test(k)) delete o[k];
 })();</script>"""
 _SHADOW = re.compile("shadowrootmode", re.IGNORECASE)
 

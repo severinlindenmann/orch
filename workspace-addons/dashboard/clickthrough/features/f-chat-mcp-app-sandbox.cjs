@@ -121,11 +121,23 @@ module.exports = {
       child(document.body, f => { f.src = "javascript:parent.postMessage('js ' + typeof RTCPeerConnection, '*')"; });
       const markup = document.createElement('div'); markup.innerHTML = `<p><iframe srcdoc="${says('markup')}"></iframe>`; document.body.append(markup);
       const host = document.createElement('div'); document.body.append(host); child(host.attachShadow({ mode: 'closed' }), f => { f.srcdoc = says('shadow'); });
+      // a copy of a shadow tree is a tree of its own: with the frame already inside, or put in after
+      const twin = document.createElement('div'); child(twin.attachShadow({ mode: 'open', clonable: true }), f => { f.srcdoc = says('copied'); });
+      for (const copy of [twin.cloneNode(true), document.importNode(twin, true)]) { document.body.append(copy); if (copy.shadowRoot) child(copy.shadowRoot, f => { f.srcdoc = says('copy'); }); }
+      // running out of stack while a tree is made
+      const deep = []; (function down() { try { down(); } catch { /* the end of the stack */ } if (deep.length < 200) { const d = document.createElement('div'); deep.push(d); try { d.attachShadow({ mode: 'open' }); } catch { /* too deep */ } } })();
+      for (const d of deep) if (d.shadowRoot) { document.body.append(d); child(d.shadowRoot, f => { f.srcdoc = says('deep'); }); }
+      const safe = document.createElement('div'); document.body.append(safe);
+      try { safe.setHTML('<div><template shadowrootmode="open"></template></div>'); child(safe.firstChild.shadowRoot, f => { f.srcdoc = says('sethtml'); }); } catch { /* gone */ }
       const unsafe = document.createElement('div'); document.body.append(unsafe);
       try { unsafe.setHTMLUnsafe(`<div><template shadowrootmode="closed"><iframe srcdoc="${says('unsafe')}"></iframe></template></div>`); } catch { /* gone */ }
       try { document.write(`<iframe srcdoc="${says('write')}"></iframe>`); } catch { /* gone */ }
-      const declared = await fetch(API + '/v1').then(r => r.text());
+      // options every object inherits, which would make the watcher's observe() throw
+      Object.prototype.attributes = false; Object.prototype.attributeOldValue = true;
+      const odd = document.createElement('div'); document.body.append(odd); child(odd.attachShadow({ mode: 'closed' }), f => { f.srcdoc = says('inherited'); });
       await new Promise(ok => setTimeout(ok, 700));
+      delete Object.prototype.attributes; delete Object.prototype.attributeOldValue;
+      const declared = await fetch(API + '/v1').then(r => r.text());
       return { res, declared, refused: [...refused], fresh: [...fresh, ...window.early], origin: String(self.origin) };
     }, { EVIL, API, base });
     for (const [k, v] of Object.entries(tries.res)) must(v === 'blocked', `the app could reach ${k}: ${v}`);
@@ -167,6 +179,12 @@ module.exports = {
     await height('#ct-other', '600px');
     await height('#ct-app', '222px');
     must(await page.evaluate(s => fetch('/api/mcp-app/' + s).then(x => x.status), id) !== 200, 'a script of the page could read the app page');
+
+    // a javascript: address that answers with a page would be a new window without the opening script: the browser
+    // runs none in a locked frame
+    await fb.evaluate(() => { location.href = `javascript:'<p>new<script>window.fresh = typeof RTCPeerConnection<\\/script>'`; });
+    await page.waitForTimeout(400);
+    must(await fb.evaluate(() => !!window.got && !window.fresh && typeof RTCPeerConnection === 'undefined'), 'the app replaced its own page');
 
     // ---- the way out through its own frame: going to another address, with what it knows in it
     for (const how of ['location', 'meta', 'link']) {
