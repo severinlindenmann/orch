@@ -49,7 +49,7 @@ def _prefix(root: Path, via: str) -> tuple[str, str]:
 
 
 def relay_base(root: Path) -> tuple[str, str]:
-    """(the relay's https address, this workspace's part of the path); Refused without a relay that has one."""
+    """(the relay's https address, this workspace's part of the path); Refused without such a relay."""
     from orch import net, signin_relay
 
     cfg = net.load_service(root, "relay")
@@ -87,8 +87,8 @@ def document(root: Path, path: str) -> dict | None:
 
 
 def answer_state(query: str) -> str | None:
-    """The `state` of a query that can be an answer: at most 8 KB, no name twice, a code or an error in it. The
-    relay reads it the same way (relay/src/mcpreturn.rs; both replay the contract's vectors)."""
+    """The `state` of a query that can be an answer: at most 8 KB, no name twice, a code or an error in it.
+    The relay reads it the same way (relay/src/mcpreturn.rs; both replay the contract's vectors)."""
     if len(query.encode("utf-8", "replace")) > QUERY_MAX:
         return None
     pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)

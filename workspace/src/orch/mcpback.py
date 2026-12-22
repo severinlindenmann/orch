@@ -1,11 +1,11 @@
-"""How the answer of an MCP sign-in comes back over https (ORCH-4621, contracts/mcp-return.md sections 4 and 6): to
-this workspace's own https name, or through the relay. Only the way back is here: mcpweb.py runs the sign-in, and
-mcpoauth.finish checks every answer the same, whichever way it came.
+"""How the answer of an MCP sign-in comes back over https (ORCH-4621, contracts/mcp-return.md sections 4
+and 6): to this workspace's own https name, or through the relay. Only the way back is here: mcpweb.py runs
+the sign-in, and mcpoauth.finish checks every answer the same, whichever way it came.
 
-own https name   the dashboard's public page hands the query to `arrive`, which leaves it once for the worker of
-                 the one attempt that waits for this `state`, in that attempt's private folder.
-relay            the workspace says first which answer it waits for (only the hash of the `state`), then fetches
-                 it. A relay that does not know this yet, or does not answer: the next way is taken.
+own https name   the dashboard's public page hands the query to `arrive`, which leaves it once for the
+                 worker of the one attempt that waits for this `state`, in that attempt's private folder.
+relay            the workspace says first which answer it waits for (only the hash of the `state`), then
+                 fetches it. A relay that does not know this yet, or does not answer: the next way is taken.
 The query holds a one-time code: never logged or shown, and gone as soon as the worker has read it.
 """
 
@@ -27,8 +27,8 @@ OVER = "The sign-in did not come back through the relay. Press Sign in again."
 
 
 def ways(root: Path, at: str | None) -> list[str | None]:
-    """The ways back to try, best first, for a page opened at the origin `at`; None = 127.0.0.1 on the workspace's
-    computer. The name the browser is on now surely works for it; the relay works from anywhere."""
+    """The ways back to try, best first, for a page opened at the origin `at`; None = 127.0.0.1 on the
+    workspace's computer. The name the browser is on now works for it; the relay works from anywhere."""
     host = urllib.parse.urlsplit(at or "").hostname
     if not host or host in ("127.0.0.1", "localhost", "::1"):
         return [None]
@@ -55,7 +55,14 @@ def _relay(root: Path, method: str, path: str, body: dict | None = None, timeout
     cfg = net.load_service(root, "relay")
     url = f"{cfg['url']}/v1/mcp/returns{path}"
     return net.call_json(
-        method, url, net.auth_headers(cfg), body, timeout=timeout, redirects=False, retry=False, limit=64 * 1024
+        method,
+        url,
+        net.auth_headers(cfg),
+        body,
+        timeout=timeout,
+        redirects=False,
+        retry=False,
+        limit=64 * 1024,
     )
 
 
@@ -75,9 +82,14 @@ def _from_relay(root: Path, state: str, deadline: float, stop) -> str | None:
     try:
         while time.time() < deadline and not stop():
             try:
-                _status, doc = _relay(root, "GET", f"{path}?wait={POLL}", timeout=POLL + 10)
+                _status, doc = _relay(root, "GET", f"{path}?wait={POLL}", timeout=POLL + 5)
             except Refused as e:
-                if getattr(e, "status", None) in (401, 403, 404, 410):  # ended or restarted: nothing will come
+                if getattr(e, "status", None) in (
+                    401,
+                    403,
+                    404,
+                    410,
+                ):  # ended or restarted: nothing will come
                     raise Refused(OVER) from None
                 time.sleep(1)  # no answer now: the sign-in itself still waits there
                 continue
@@ -93,8 +105,8 @@ def _from_relay(root: Path, state: str, deadline: float, stop) -> str | None:
 
 
 def arrive(root: Path, server: str, query: str) -> bool:
-    """The browser is at `<https name>/mcp/return/<server>?<query>`: leave the answer for the attempt that waits for
-    it. False: nothing waits for this one (unknown, late, repeated, another sign-in server's)."""
+    """The browser is at `<https name>/mcp/return/<server>?<query>`: leave the answer for the attempt that
+    waits for it. False: nothing waits for this one (unknown, late, repeated, another sign-in server's)."""
     from orch import keystore, mcpoauth, mcpsignin, mcpweb
 
     state, base = mcpreturn.answer_state(query), mcpreturn.workspace_base(root)
@@ -102,18 +114,29 @@ def arrive(root: Path, server: str, query: str) -> bool:
     if keys is None:
         return False
     want = base + mcpreturn.RETURN_PATH + server
+
+    def waits(d: Path) -> dict | None:
+        doc = mcpweb._load(d / "state.json")
+        if not doc or doc.get("state") != "link" or doc.get("way") != mcpreturn.WORKSPACE:
+            return None
+        pend = mcpsignin.pending_read(root, d.name) or {}
+        if not hmac.compare_digest(str(pend.get("state") or "").encode(), state.encode()):
+            return None
+        late = time.time() - float(pend.get("created") or 0) > mcpoauth.PENDING_SECONDS
+        if late or pend["client"]["redirect_uri"] != want or doc.get("answered") or not mcpweb._alive(d):
+            return None  # the last: its worker is gone, nobody would read it
+        return doc
+
     for p in sorted((keys / "mcp-web").glob("*/state.json")):
         d = p.parent
+        if waits(d) is None:  # anyone can ask: a stranger's request never takes the lock
+            continue
         with mcpweb._lock(d):
-            doc = mcpweb._load(p)
-            if not doc or doc.get("state") != "link" or doc.get("way") != mcpreturn.WORKSPACE:
-                continue
-            pend = mcpsignin.pending_read(root, d.name) or {}
-            if not hmac.compare_digest(str(pend.get("state") or "").encode(), state.encode()):
-                continue
-            late = time.time() - float(pend.get("created") or 0) > mcpoauth.PENDING_SECONDS
-            if late or pend["client"]["redirect_uri"] != want or (d / ANSWER).exists():
+            doc = waits(d)
+            if doc is None:
                 return False
+            # both under one lock: a second answer is late
+            mcpweb._write(p, {**doc, "answered": True})
             mcpweb._write(d / ANSWER, {"schema": mcpweb.SCHEMA, "id": doc["id"], "query": query})
             return True
     return False

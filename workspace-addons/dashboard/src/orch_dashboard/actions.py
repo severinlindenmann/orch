@@ -3802,7 +3802,11 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         from orch import renew
 
         try:
-            fd = renew.hand_over(env, renew.GRANT_ENV, renew.grant(root, reading=op == "logins.status" or op == "mcp.signin.status"))
+            fd = renew.hand_over(
+                env,
+                renew.GRANT_ENV,
+                renew.grant(root, reading=op == "logins.status" or op == "mcp.signin.status"),
+            )
         except Exception:  # noqa: BLE001  no guarded orch home here: nothing to renew from this page
             raise Unavailable(
                 "orch cannot do this in this workspace."

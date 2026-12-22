@@ -52,7 +52,14 @@ with, and with the `iss` of its sign-in server when present or announced. The wo
 
 Every workspace of a relay shows as "orch" on the provider's page. Someone with a workspace there could send a person a
 link to sign in to theirs; no check at the return address stops that. The person must start a sign-in in their own
-workspace, and the page says so.
+workspace, and the page says so. The same holds for another signed-in person of the same workspace. The page at the
+return address cannot ask for the dashboard's session: a browser that comes from the provider does not send that cookie,
+and on a phone it is often another browser.
+
+The sign-in is kept only after a person saw whose account it is and said yes, in the browser that started it.
+
+The workspace's own page answers as the relay's (section 6): `GET` only, `200` once for the sign-in that waits, else `410`;
+fixed pages with the same headers.
 
 ## 5. Google
 

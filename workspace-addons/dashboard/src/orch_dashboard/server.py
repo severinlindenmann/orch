@@ -145,9 +145,7 @@ def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, ra
 
 MCP_CLIENT = re.compile(r"/mcp/client/[0-9a-f]{32}")
 MCP_RETURN = re.compile(r"/mcp/return/([0-9a-f]{32})")
-MCP_RETURN_CSP = (
-    "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-)
+MCP_RETURN_CSP = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 
 def _mcp_page(title: str, *lines: str) -> bytes:
@@ -1025,7 +1023,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 - an older orch, no key folder: nothing waits here; never a trace with the query
             took = False
         code, page = (200, MCP_TAKEN) if took else (410, MCP_GONE)
-        self._send(code, page, "text/html; charset=utf-8", {"Referrer-Policy": "no-referrer"}, csp=MCP_RETURN_CSP)
+        self._send(
+            code, page, "text/html; charset=utf-8", {"Referrer-Policy": "no-referrer"}, csp=MCP_RETURN_CSP
+        )
 
     def _signin_only(self) -> bool:
         """ORCH-3438: a browser that is not signed in gets the sign-in page alone (signin.html), never the dashboard's

@@ -468,7 +468,9 @@ def start(
             f"{name} is a program, not an address: give it a key with orch mcp signin {name} --token"
         )
     meta = discover(t["server"]["url"])
-    if via and not meta.get("pkce"):  # the code passes other computers: it must be worthless without the verifier
+    if via and not meta.get(
+        "pkce"
+    ):  # the code passes other computers: it must be worthless without the verifier
         raise NoWay("This sign-in server does not say that it uses the safe sign-in method (PKCE S256).")
     kept = None if client_key or via else kept_client(root, meta["issuer"])
     sock = None

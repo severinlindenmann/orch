@@ -645,8 +645,16 @@ def test_the_mcp_way_back_needs_no_sign_in_and_shows_nothing_of_the_address(live
     at = "/mcp/return/" + "0a" * 16
     for where in (port, rport):
         c = http.client.HTTPConnection("127.0.0.1", where, timeout=20)
-        for query, want in (("code=SECRET&state=good", 200), ("code=SECRET&state=x", 410), ("SECRET=boom", 410)):
-            c.request("GET", f"{at}?{query}", headers={"Host": "ws-orch.example.org", "Sec-Fetch-Site": "cross-site"})
+        for query, want in (
+            ("code=SECRET&state=good", 200),
+            ("code=SECRET&state=x", 410),
+            ("SECRET=boom", 410),
+        ):
+            c.request(
+                "GET",
+                f"{at}?{query}",
+                headers={"Host": "ws-orch.example.org", "Sec-Fetch-Site": "cross-site"},
+            )
             r = c.getresponse()
             text = r.read().decode()
             assert r.status == want and took.pop() == ("0a" * 16, query)
@@ -656,7 +664,13 @@ def test_the_mcp_way_back_needs_no_sign_in_and_shows_nothing_of_the_address(live
             assert "default-src 'none'" in r.headers["Content-Security-Policy"]
             assert r.headers["Set-Cookie"] is None and r.headers["Location"] is None
         c.close()
-        for method, path in (("HEAD", at), ("POST", at), ("GET", at + "/"), ("GET", at[:-1]), ("GET", at.upper())):
+        for method, path in (
+            ("HEAD", at),
+            ("POST", at),
+            ("GET", at + "/"),
+            ("GET", at[:-1]),
+            ("GET", at.upper()),
+        ):
             assert req(where, method, path + "?code=c&state=good", {})[0] not in (200, 410), (method, path)
     assert took == []
 

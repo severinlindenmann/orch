@@ -381,7 +381,9 @@ def _signin_cmd(args, root: Path) -> None:
     if args.page:  # the dashboard's Sign in window (mcpweb.py): its own person check, the page's grant
         from orch import mcpweb
 
-        got = mcpweb.dispatch(root, name, args.page, args.id, _actor(args), args.another, sys.stdin.read, args.at)
+        got = mcpweb.dispatch(
+            root, name, args.page, args.id, _actor(args), args.another, sys.stdin.read, args.at
+        )
         if isinstance(got, dict):
             _out(args, got, f"{name}: {got['state']}")
         return

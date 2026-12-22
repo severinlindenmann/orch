@@ -1,4 +1,5 @@
-"""ORCH-4621: the answer of an MCP sign-in comes back over https, to the workspace's own name or through the relay."""
+"""ORCH-4621: the answer of an MCP sign-in comes back over https, to the own name or through the relay."""
+# ruff: noqa: F811 - fixtures of the other test files
 
 import json
 import threading
@@ -52,6 +53,11 @@ def relay(monkeypatch):
     return r
 
 
+@pytest.fixture(autouse=True)
+def browser(monkeypatch):
+    monkeypatch.setenv(mcpweb.SESSION_ENV, "a" * 32)
+
+
 def _start(root, at, name="docs"):
     mcpweb.start(root, name, at=at)
     end = time.time() + 5
@@ -85,7 +91,7 @@ def test_the_way_back_follows_where_the_page_is_open(proj):
         assert mcpback.ways(proj, here) == [None]
 
 
-def test_through_the_relay_until_the_person_confirms(page, web, relay):  # noqa: F811
+def test_through_the_relay_until_the_person_confirms(page, web, relay):
     web({("POST", AS + "/token"): (200, {}, dict(TOKEN))})
     _relay(page)
     st = _start(page, AWAY)
@@ -102,7 +108,7 @@ def test_through_the_relay_until_the_person_confirms(page, web, relay):  # noqa:
     assert mcpsignin.read(page, "docs")["access_token"] == TOKEN["access_token"]
 
 
-def test_a_relay_that_forgot_it_ends_the_sign_in(page, web, relay):  # noqa: F811
+def test_a_relay_that_forgot_it_ends_the_sign_in(page, web, relay):
     web()
     _relay(page)
     _start(page, AWAY)
@@ -110,7 +116,7 @@ def test_a_relay_that_forgot_it_ends_the_sign_in(page, web, relay):  # noqa: F81
     assert "Press Sign in again" in _until(page, "failed")["error"]
 
 
-def test_cancel_takes_it_off_the_relay(page, web, relay):  # noqa: F811
+def test_cancel_takes_it_off_the_relay(page, web, relay):
     web()
     _relay(page)
     st = _start(page, AWAY)
@@ -121,7 +127,7 @@ def test_cancel_takes_it_off_the_relay(page, web, relay):  # noqa: F811
     assert not relay.open
 
 
-def test_an_old_relay_or_a_server_without_pkce_word_falls_back_to_pasting(page, web, relay, monkeypatch):  # noqa: F811
+def test_an_old_relay_or_a_server_without_pkce_word_falls_back_to_pasting(page, web, relay, monkeypatch):
     f = web({("POST", AS + "/token"): (200, {}, dict(TOKEN))})
     _relay(page)
     _https_name(page)
@@ -141,7 +147,7 @@ def test_an_old_relay_or_a_server_without_pkce_word_falls_back_to_pasting(page, 
     assert mcpweb.paste(page, "docs", st["id"], _answer(st["link"]))["state"] == "confirm"
 
 
-def test_the_https_name_takes_one_answer_for_the_sign_in_that_waits(page, web):  # noqa: F811
+def test_the_https_name_takes_one_answer_for_the_sign_in_that_waits(page, web):
     web({("POST", AS + "/token"): (200, {}, dict(TOKEN))})
     _https_name(page)
     st = _start(page, NAME)
@@ -165,7 +171,39 @@ def test_the_https_name_takes_one_answer_for_the_sign_in_that_waits(page, web): 
     assert "c0de" not in json.dumps(st)
 
 
-def test_the_iss_of_another_sign_in_server_ends_it(page, web):  # noqa: F811
+def test_a_replay_before_the_exchange_and_a_dead_worker_leave_nothing(page, web, monkeypatch):
+    web({("POST", AS + "/token"): (200, {}, dict(TOKEN))})
+    _https_name(page)
+    began, go = threading.Event(), threading.Event()
+    real = mcpweb._take
+
+    def slow(*a):  # the worker has read the answer and did not begin the exchange yet
+        began.set()
+        assert go.wait(5)
+        real(*a)
+
+    monkeypatch.setattr(mcpweb, "_take", slow)
+    good = f"code=c0de&state={_q(_start(page, NAME)['link'])['state']}"
+    left = mcpweb._dir(page, "docs") / mcpback.ANSWER
+    assert mcpback.arrive(page, SERVER_ID, good) is True
+    assert began.wait(5) and mcpweb.status(page, "docs")["state"] == "link"
+    assert mcpback.arrive(page, SERVER_ID, good) is False and not left.exists()
+    go.set()
+    _until(page, "confirm")
+    good = f"code=c0de&state={_q(_start(page, NAME)['link'])['state']}"
+    monkeypatch.setattr(mcpweb, "_alive", lambda d: False)
+    assert mcpweb.status(page, "docs")["state"] == "failed"
+    assert mcpback.arrive(page, SERVER_ID, good) is False and not left.exists()
+
+
+def test_without_a_known_browser_the_answer_comes_back_here_only(page, web, monkeypatch):
+    web()
+    _https_name(page)
+    monkeypatch.delenv(mcpweb.SESSION_ENV)
+    assert _q(_start(page, NAME)["link"])["redirect_uri"].startswith("http://127.0.0.1:")
+
+
+def test_the_iss_of_another_sign_in_server_ends_it(page, web):
     web()
     _https_name(page)
     q = _q(_start(page, NAME)["link"])
@@ -173,7 +211,7 @@ def test_the_iss_of_another_sign_in_server_ends_it(page, web):  # noqa: F811
     assert "another sign-in server" in _until(page, "failed")["error"]
 
 
-def test_two_servers_of_one_sign_in_server_get_their_own_answer(page, web):  # noqa: F811
+def test_two_servers_of_one_sign_in_server_get_their_own_answer(page, web):
     f = web({("POST", AS + "/token"): (200, {}, dict(TOKEN))})
     _https_name(page)
     _ws(page, {"docs": {"url": "https://docs.example/mcp"}, "mail": {"url": "https://docs.example/mcp"}})
@@ -191,7 +229,7 @@ def test_two_servers_of_one_sign_in_server_get_their_own_answer(page, web):  # n
     mcpweb.cancel(page, "mail", mail["id"])
 
 
-def test_a_late_answer_and_one_after_cancel_are_refused(page, web):  # noqa: F811
+def test_a_late_answer_and_one_after_cancel_are_refused(page, web):
     web()
     _https_name(page)
     st = _start(page, NAME)
@@ -204,7 +242,7 @@ def test_a_late_answer_and_one_after_cancel_are_refused(page, web):  # noqa: F81
     assert mcpback.arrive(page, SERVER_ID, good) is False
 
 
-def test_only_the_browser_that_started_it_says_yes(page, web, monkeypatch):  # noqa: F811
+def test_only_the_browser_that_started_it_says_yes(page, web, monkeypatch):
     web({("POST", AS + "/token"): (200, {}, dict(TOKEN))})
     _https_name(page)
     monkeypatch.setenv(mcpweb.SESSION_ENV, "a" * 32)

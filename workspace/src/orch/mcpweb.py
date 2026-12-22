@@ -18,15 +18,16 @@ window can neither confirm nor cancel a newer sign-in.
 A person only (renew.person_only: the grant of the dashboard's signed-in page), and only in the guarded orch
 home:
 
-    <key folder>/mcp-web/<name>/state.json  {schema, id, state, link?, way?, session?, account?, error?, at, token?}
+    <key folder>/mcp-web/<name>/state.json  {schema, id, state, at, token?, link?, way?,
+                                            answered?, session?, account?, error?}
     <key folder>/mcp-web/<name>/held.json   the sign-in that waits for `keep`; gone after 10 minutes
     <key folder>/mcp-web/<name>/answer.json the answer that came to the https name, until the worker reads it
     <key folder>/mcp-web/<name>/beat        touched while the worker lives
 The pasted address and the code in it are never kept, shown or logged.
 
 The browser comes back to 127.0.0.1, or from another device to an https address (`way`, mcpback.py). The page
-that comes back there has no sign-in of its own, so `keep` is bound to the browser that pressed Sign in: `session`
-is a hash of its dashboard session (SESSION_ENV), and only the same one can say "use this account".
+that comes back there has no sign-in of its own, so `keep` is bound to the browser that pressed Sign in:
+`session` is a hash of its dashboard session (SESSION_ENV), and only the same one can say "use this account".
 """
 
 from __future__ import annotations
@@ -127,9 +128,7 @@ def _mine(d: Path, sid: str | None) -> dict:
 # ------------------------------------------------------------------------------------------ the person's side
 
 
-def start(
-    root: Path, name: str, by: str | None = None, another: bool = False, at: str | None = None
-) -> dict:
+def start(root: Path, name: str, by: str | None = None, another: bool = False, at: str | None = None) -> dict:
     """Begin a sign-in (an earlier one of this server ends). another: ask the provider which account. at: the
     origin the person's page is open at, which decides the way back (mcpback.ways)."""
     from orch import mcpback, mcpsignin, procs, renew
@@ -139,6 +138,9 @@ def start(
     if not t["server"].get("url"):
         raise Refused(f"{name} runs as a program and needs a key: orch mcp signin {name} --token")
     d = _dir(root, name)
+    session = os.environ.get(SESSION_ENV)
+    if not session:  # no browser to bind it to: only the way back on this computer
+        at = None
     sid, token = secrets.token_hex(8), secrets.token_urlsafe(24)
     with _lock(d):
         _drop(d, "held.json", mcpback.ANSWER)
@@ -149,8 +151,8 @@ def start(
             "at": time.time(),
             "token": renew._hash(token),
         }
-        if os.environ.get(SESSION_ENV):
-            doc["session"] = os.environ[SESSION_ENV]
+        if session:
+            doc["session"] = session
         _write(d / "state.json", doc)  # the worker of an earlier attempt sees another id and ends
         _beat(d)
     env = {**os.environ, "ORCH_ROOT": str(root)}
@@ -213,6 +215,8 @@ def _status(d: Path, name: str) -> dict:
         return {**out, "state": "failed", "error": "The sign-in did not start. Try again."}
     if state == "link" and old > mcpoauth.PENDING_SECONDS:
         return {**out, "state": "failed", "error": "The sign-in took longer than 10 minutes. Try again."}
+    if state == "link" and doc.get("way") and not _alive(d):  # nobody would take the answer
+        return {**out, "state": "failed", "error": "The sign-in did not finish. Try again."}
     if state == "link" and doc.get("way"):
         out["direct"] = True  # the browser comes back by itself from any device: nothing to paste
     # a worker that died after the link: the person can still paste the address, so the link state stays
@@ -248,7 +252,9 @@ def keep(root: Path, name: str, sid: str | None, by: str | None = None) -> dict:
     with _lock(d):
         want = _mine(d, sid).get("session")
         if want and not hmac.compare_digest(want.encode(), os.environ.get(SESSION_ENV, "").encode()):
-            raise Refused("This sign-in was started in another browser. Confirm it there, or start again here.")
+            raise Refused(
+                "This sign-in was started in another browser. Confirm it there, or start again here."
+            )
         held = _load(d / "held.json")
         if not held or held.get("id") != sid or _status_old(held):
             _drop(d, "held.json")
@@ -321,7 +327,7 @@ def _take(root: Path, d: Path, name: str, sid: str, address: str) -> None:
 
 
 def _open(root: Path, name: str, another: bool, at: str | None) -> tuple[dict, str | None]:
-    """(the begun sign-in, its way back): the first way this sign-in server takes; the last one is 127.0.0.1."""
+    """(the begun sign-in, its way back): the first way this sign-in server takes; the last is 127.0.0.1."""
     from orch import mcpback, mcpoauth, mcpreturn, mcpsignin
 
     for way in mcpback.ways(root, at):
@@ -387,6 +393,9 @@ def work(root: Path, name: str, another: bool = False, at: str | None = None) ->
         if sock is not None:
             with contextlib.suppress(OSError):
                 sock.close()
+        with _lock(d):  # one that came in the last moment and nobody reads
+            if (_load(d / mcpback.ANSWER) or {}).get("id") == sid:
+                _drop(d, mcpback.ANSWER)
     return 0
 
 
@@ -432,7 +441,14 @@ def forget(root: Path, name: str) -> None:
 
 
 def dispatch(
-    root: Path, name: str, op: str, sid: str | None, by: str | None, another: bool, read, at: str | None = None
+    root: Path,
+    name: str,
+    op: str,
+    sid: str | None,
+    by: str | None,
+    another: bool,
+    read,
+    at: str | None = None,
 ) -> dict | int:
     if op == "work":
         return work(root, name, another, at)
