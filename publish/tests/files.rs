@@ -890,3 +890,31 @@ async fn blob_answers_one_byte_range() {
     assert_eq!(b.status, 200);
     assert_eq!(b.body, blob);
 }
+
+/// ORCH-4802: a database step that fails after the write leaves no file behind, and changes no file.
+#[tokio::test]
+async fn a_failing_row_leaves_no_file_behind() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    let blobs = t.dir.path().join("files");
+    let count = || std::fs::read_dir(&blobs).unwrap().count();
+    let sql = |q: &str| t.st.db.lock().unwrap().execute_batch(q).unwrap();
+
+    sql("CREATE TRIGGER no_insert BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'no'); END");
+    let r = t.api(&ws, "POST", "/v1/files", vector_blob()).await;
+    assert_eq!(r.status, 500, "{}", r.text());
+    assert_eq!(count(), 0);
+    sql("DROP TRIGGER no_insert");
+
+    let id = t.api(&ws, "POST", "/v1/files", vector_blob()).await.json()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut other = vector_blob();
+    other.extend_from_slice(b"changed");
+    sql("CREATE TRIGGER no_update BEFORE UPDATE ON files BEGIN SELECT RAISE(ABORT, 'no'); END");
+    let r = t.api(&ws, "PUT", &format!("/v1/files/{id}"), other).await;
+    assert_eq!(r.status, 500, "{}", r.text());
+    assert_eq!(count(), 1);
+    assert_eq!(std::fs::read(blobs.join(&id)).unwrap(), vector_blob());
+}
