@@ -691,8 +691,8 @@ def _paste_hint() -> None:
 
 def _read_token(what: str = "token", ask: str = "Workspace token from your admin") -> str:
     """The relay token (or connect code) without the command line (ORCH-2748): asked for with hidden typing
-    at a terminal, else the first line on standard input (a script: `orch relay connect … < token.txt`). The hint never
-    suggests a command line that holds the token (shell history, an agent's command log)."""
+    at a terminal, else the first line on standard input (a script: `orch relay connect … < token.txt`).
+    The hint never suggests a command line that holds the token (shell history, an agent's command log)."""
     if term.is_terminal(sys.stdin):
         try:
             token = getpass.getpass(f"{ask} (typing stays hidden): ")
