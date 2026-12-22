@@ -644,7 +644,12 @@ def line_hold(root: Path, tid: str) -> str | None:
     None: `orch run status` and Home say it instead of "a place is free now"."""
     with contextlib.suppress(Exception):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        return auto_hold(root, tid, str(items[0].get("by") or "")) if items else None
+        if not items:
+            return None
+        from orch import toolhold
+
+        tool = toolhold.item_why(root, items[0])  # ORCH-4729
+        return tool or auto_hold(root, tid, str(items[0].get("by") or ""))
     return None
 
 
