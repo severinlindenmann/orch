@@ -1,0 +1,22 @@
+/* ORCH-4746 Insights inside Usage. The one draft sheet (DESIGN.md rule 3): master tokens only, every rule under .d4746. */
+.d4746 .dz-bar { display: flex; align-items: center; gap: var(--s1) var(--s2); flex-wrap: wrap; padding: var(--s2) var(--s3); margin-bottom: var(--s4); border: 1px dashed var(--border-strong); border-radius: var(--radius-card); font-size: var(--fs-meta); color: var(--text-muted); }
+.d4746 .dz-bar a { color: var(--text-muted); text-decoration: none; padding: var(--s1) var(--s2); border-radius: var(--s1); }
+.d4746 .dz-bar a:hover { color: var(--text); background: var(--surface-2); }
+.d4746 .dz-bar a[aria-current] { color: var(--text); background: var(--surface-3); }
+.d4746 [hidden] { display: none !important; }
+.d4746 #content > .tabs { margin-bottom: 0; }
+.d4746 .dz-week { display: grid; gap: var(--s1); margin-top: var(--s2); font-size: 13px; line-height: 18px; }
+.d4746 .dz-total td { font-weight: 600; border-top: 1px solid var(--border-strong); }
+.d4746 .dz-line { border-top: 1px solid var(--border); }
+.d4746 #p-work, .d4746 #p-accounts > .area-body { margin-top: 0; }
+.d4746 .set-sec > .stack + .stack { margin-top: var(--s5); }
+.d4746 .dz-cost { flex-wrap: wrap; }
+.d4746 .dz-cost strong { flex: 1 0 auto; }
+.d4746 .dz-stop { color: var(--warning); }
+.d4746 .dz-used-h { flex-wrap: wrap; gap: var(--s2) var(--s3); }
+.d4746 .dz-used-h .segmented { margin-left: auto; }
+.d4746 .dz-two { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: var(--s4); align-items: start; }
+.d4746 .dz-sel { width: auto; max-width: 100%; }
+.d4746 .dz-del { flex-wrap: wrap; gap: var(--s2); }
+@media (max-width: 1100px) { .d4746 .dz-two { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 720px) { .d4746 .dz-total td { border-top: 0; } .d4746 .dz-used-h .segmented { margin-left: 0; } .d4746 .settings-row { flex-wrap: wrap; gap: var(--s2); } }
