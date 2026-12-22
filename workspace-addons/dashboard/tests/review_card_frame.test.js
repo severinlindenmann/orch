@@ -31,3 +31,8 @@ test('ORCH-4802: the pinned answer bar holds the buttons only; the lines stand i
   assert.match(js, /const placeThen=\(\)=>\{if\(!cur\)return;[\s\S]*?\.swipe-left\.open[\s\S]*?cur\.insertBefore\(thenEl,ft\)/);
   assert.ok(!css.includes('.swipe-actions .swipe-bar-then'), 'a rule still styles the lines in the bar');
 });
+
+test('ORCH-4802: a keyboard-focused answer row carries the focus ring, also when it is the picked one', () => {
+  assert.match(rule('.opt-row:has(>.swipe-opt:focus-visible)'), /box-shadow:var\(--focus-ring\)/);
+  assert.match(rule('.opt-row:has(>.swipe-opt[aria-pressed=true]):has(>.swipe-opt:focus-visible)'), /var\(--focus-ring\),inset/);
+});

@@ -4471,6 +4471,9 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .swipe .swipe-opts.rows .swipe-opt,.swipe-card .swipe-opts.rows .swipe-opt{display:flex;flex-direction:row;align-items:center;gap:var(--s3);width:100%;padding:var(--s3);background:none;border:0;border-radius:var(--radius-card);box-shadow:none;cursor:pointer}
 .swipe-opts.rows .swipe-opt:hover{background:var(--surface-2)}
 .swipe-opts.rows .swipe-opt[aria-pressed=true]{box-shadow:none}
+/* ORCH-4802: the rows take the option's own shadow away, so the whole row carries the keyboard focus ring */
+.opt-row:has(>.swipe-opt:focus-visible){box-shadow:var(--focus-ring)}
+.opt-row:has(>.swipe-opt[aria-pressed=true]):has(>.swipe-opt:focus-visible){box-shadow:var(--focus-ring),inset 0 0 0 1px var(--brand)}
 .swipe-opts.rows .opt-letter{align-self:flex-start;width:24px;height:24px}
 .opt-body{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .swipe-opts.rows .opt-h{flex-direction:row;flex-wrap:wrap;width:auto;font-size:14px;line-height:20px}
