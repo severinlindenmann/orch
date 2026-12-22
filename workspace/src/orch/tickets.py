@@ -884,9 +884,9 @@ def apply_op(
     """person_click: a person's click on the dashboard or a phone, whatever tool started that server.
     keep_revision: a background note nobody edits on a page (where Prepare stands) keeps the revision, so
     a person's edit of what they saw is not refused as changed meanwhile (ORCH-741).
-    closed_ok(ticket) -> bool: a write the closed-ticket guard lets through on a done/dropped ticket (switching
-    an add-on's repeat off, #2051; taking one's own question back, ORCH-4727); checked under the lock on the
-    stored ticket.
+    closed_ok(ticket) -> bool: a write the closed-ticket guard lets through on a done/dropped ticket
+    (switching an add-on's repeat off, #2051; taking one's own question back, ORCH-4727); checked under the
+    lock on the stored ticket.
     Every attempt leaves one decision event in the debug log (diag.md): ticket.op_applied or
     ticket.op_refused (actor, op, status and revision before/after, the refusing guard; no ticket text)."""
     info: dict = {"person_click": person_click, "keep_revision": keep_revision, "closed_ok": closed_ok}
