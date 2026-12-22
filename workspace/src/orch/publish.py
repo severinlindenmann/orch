@@ -1491,7 +1491,7 @@ def env_change(
     return _api(root, "PATCH", f"/v1/apps/{_app_name(app)}/env", body)
 
 
-def env_values(names: list[str], from_file: str | None, stdin, ask) -> dict[str, str]:
+def env_values(names: list[str], from_file: str | None, stdin, ask, root: Path | None) -> dict[str, str]:
     """The values for `orch publish env set`: from a .env file (only the named ones when names are given),
     else one piped value for one name, else asked for each name without echo (`ask(prompt)`)."""
     for n in names:
@@ -1500,7 +1500,9 @@ def env_values(names: list[str], from_file: str | None, stdin, ask) -> dict[str,
         p = Path(from_file)
         if not p.is_file():
             raise Refused(f"{from_file} is not a file.")
-        vals = parse_dotenv(p.read_text(encoding="utf-8"))
+        raw = p.read_bytes()
+        macheld.refuse_if_held(root, raw, p.name)  # mac.md §2.1: checked before its values are taken out
+        vals = parse_dotenv(raw.decode("utf-8"))
         if names:
             missing = [n for n in names if n not in vals]
             if missing:
@@ -1589,12 +1591,15 @@ def pack(
                     continue
                 if SECRET_NAMES.match(f):  # key files stay out of an app, as of a folder (ORCH-4021, R5.2)
                     continue
+                raw = p.read_bytes()
+                # mac.md §2.1: a file from This Mac never leaves. Checked on the bytes as they are on disk,
+                # before an override changes the manifest (security review ORCH-4688)
+                macheld.refuse_if_held(root, raw, rel)
                 if rel == "app.toml" and (reach is not None or auth is not None):
-                    raw = _override(p.read_text(encoding="utf-8"), reach, auth).encode("utf-8")
+                    text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")  # as read_text does
+                    raw = _override(text, reach, auth).encode("utf-8")
                     info = tarfile.TarInfo(rel)
                 else:
-                    raw = p.read_bytes()
-                    macheld.refuse_if_held(root, raw, rel)  # mac.md §2.1: a file from This Mac never leaves
                     info = tar.gettarinfo(str(p), arcname=rel)
                 info.size = len(raw)
                 # R5.2: nothing about this computer's account travels in the archive (tar keeps the owner's

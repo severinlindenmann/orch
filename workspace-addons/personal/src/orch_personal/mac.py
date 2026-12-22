@@ -40,7 +40,11 @@ DAY_MS = 24 * 3600 * 1000
 LIFE_MS = 120_000  # a request waits 2 minutes for the Mac
 OPEN_MS = 10 * 60_000  # a request stays open for a signed answer this long after sending
 CARD_MS = 5 * 60_000  # an ask card on the Mac waits at most this long once taken
-ROUND_MS = 10 * 60_000  # code B is typed within 10 minutes
+ROUND_MS = 10 * 60_000  # a key check, from its first step to code B, takes at most 10 minutes
+CHECKS_PER_HOUR = 5  # key checks started for this workspace, whatever Mac the relay names (mac.md §1.2)
+HOUR_MS = 3600 * 1000
+RESULTS_MAX = 50  # answers in one list (relay-api.md)
+RESULTS_BYTES = 16 * 1024 * 1024  # 50 answers with an inline part each stay well under this
 PER_MINUTE, PER_DAY = 30, 300  # counted here too (relay-api.md limits)
 
 ACTIONS = {
@@ -91,7 +95,15 @@ def _state_path(root: Path) -> Path:
 
 
 def _empty() -> dict:
-    return {"v": 1, "macs": {}, "rounds": {}, "requests": {}, "sent": [], "seal_published_ms": 0}
+    return {
+        "v": 1,
+        "macs": {},
+        "rounds": {},
+        "requests": {},
+        "sent": [],
+        "check_starts": [],
+        "seal_published_ms": 0,
+    }
 
 
 def load(root: Path) -> dict:
@@ -137,13 +149,13 @@ def _relay():
     return relay
 
 
-def _call(root: Path, method: str, path: str, body=None, timeout: float = 60):
+def _call(root: Path, method: str, path: str, body=None, timeout: float = 60, limit: int | None = None):
     """A relay call; bodies are sealed or ids only, so they go without a second scan (the plaintext was scanned
     before it was sealed, R5.2)."""
     from orch.errors import Refused as CoreRefused
 
     try:
-        return _relay()._call(root, method, path, body, timeout)
+        return _relay()._call(root, method, path, body, timeout, limit)
     except CoreRefused as e:
         err = Refused(str(e))
         err.status = getattr(e, "status", None)
@@ -389,8 +401,20 @@ def _pick(st: dict, want: str | None) -> tuple[str, dict]:
 # ---------------------------------------------------------------- the key check (mac.md §1.2)
 
 
+def _checks_wait(st: dict, now: int) -> int | None:
+    """None, or the seconds until another key check may start here."""
+    st["check_starts"] = [t for t in st["check_starts"] if isinstance(t, int) and abs(now - t) < HOUR_MS]
+    if len(st["check_starts"]) < CHECKS_PER_HOUR:
+        return None
+    return max(1, (min(st["check_starts"]) + HOUR_MS - now) // 1000 + 1)
+
+
 def _on_check(root: Path, st: dict, item: dict) -> None:
-    """A Mac's `mac_check` step: commit -> answer with our nonce; reveal -> codes A and B for the person."""
+    """A Mac's `mac_check` step: commit -> answer with our nonce; reveal -> codes A and B for the person.
+
+    One guess per round holds only when rounds are few (security review ORCH-4690): a relay that could open
+    many would show the person the one whose code fits. So one round is open at a time in this workspace (not
+    per Mac: the relay says which Macs exist), a newer one ends it, and only a few start in an hour."""
     mid = item.get("from")
     m = st["macs"].get(mid)
     if not m or not m.get("sign_key"):
@@ -412,12 +436,21 @@ def _on_check(root: Path, st: dict, item: dict) -> None:
     if step == "commit":
         if rid in rounds:
             return  # one commit per round
+        now = _now_ms()
+        if _checks_wait(st, now):
+            return  # no nonce, and the round that is open stays as it is
+        st["check_starts"].append(
+            now
+        )  # counted before the send: a relay that says it failed may have the nonce
+        for old in rounds.values():
+            if old.get("state") in ("commit", "codes"):
+                old.update({"state": "failed", "why": "A newer key check was started."})
         nw = os.urandom(32)
         rounds[rid] = {
             "mac": mid,
             "commit": value.hex(),
             "nw": nw.hex(),
-            "at_ms": _now_ms(),
+            "at_ms": now,
             "state": "commit",
         }
         _send_locked(
@@ -432,7 +465,7 @@ def _on_check(root: Path, st: dict, item: dict) -> None:
         )
     elif step == "reveal":
         r = rounds.get(rid)
-        if not r or r["mac"] != mid or r["state"] != "commit":
+        if not r or r["mac"] != mid or r["state"] != "commit" or not _round_fresh(r):
             return
         ws_key = _ws_sign_key(root)
         if mc.check_commit(rid, pub, ws_key, value).hex() != r["commit"]:
@@ -446,16 +479,18 @@ def _on_check(root: Path, st: dict, item: dict) -> None:
                 "code_a": mc.check_code("A", t),
                 "code_b": hashlib.sha256(b"orch-mac-b" + mc.check_code("B", t).encode()).hexdigest(),
                 "sign_key": m["sign_key"],
-                "codes_ms": _now_ms(),
             }
         )
 
 
+def _round_fresh(r: dict) -> bool:
+    return 0 <= _now_ms() - r.get("at_ms", 0) < ROUND_MS
+
+
 def pending_code(st: dict) -> dict | None:
     """The round that waits for the person: code A to type on the Mac, then code B here."""
-    now = _now_ms()
     for rid, r in sorted(st["rounds"].items(), key=lambda kv: -kv[1].get("at_ms", 0)):
-        if r.get("state") == "codes" and now - r.get("codes_ms", 0) < ROUND_MS:
+        if r.get("state") == "codes" and _round_fresh(r):
             m = st["macs"].get(r["mac"]) or {}
             return {"round": rid, "mac": r["mac"], "name": m.get("name"), "code_a": r["code_a"]}
     return None
@@ -474,6 +509,11 @@ def check_code_b(root: Path, code: str) -> dict:
                 "No key check waits here. On the Mac, tick this workspace in orch Companion; then this workspace "
                 "shows code A: orch personal mac status"
             )
+            wait = _checks_wait(st, _now_ms())
+            if wait:
+                fail = (
+                    f"Too many key checks were started in the last hour. Try again in {wait // 60 + 1} min."
+                )
         else:
             r = st["rounds"][p["round"]]
             m = st["macs"][r["mac"]]
@@ -799,8 +839,9 @@ def collect(root: Path, wait: int = 0) -> dict:
             if rec.get("state") == "open" and rec.get("posted") is False:
                 with contextlib.suppress(Refused):
                     _post(root, st, rid)
-    got = _call(root, "GET", f"/v1/mac/results?wait={max(0, min(30, int(wait)))}", None, 45)[1] or {}
-    items = got.get("items") or []
+    path = f"/v1/mac/results?wait={max(0, min(30, int(wait)))}"
+    got = _call(root, "GET", path, None, 45, limit=RESULTS_BYTES)[1] or {}
+    items = [i for i in (got.get("items") or [])[:RESULTS_MAX] if isinstance(i, dict)]
     if items:
         with locked(root) as st:
             if any(i.get("kind") in ("res", "check") and i.get("from") not in st["macs"] for i in items):
@@ -925,6 +966,7 @@ def status(root: Path) -> dict:
     with locked(root) as st:
         macs = refresh_devices(root, st)
         code = pending_code(st)
+        wait = None if code else _checks_wait(st, _now_ms())
         sw = st.get("switch") or {}
     return {
         "on": True,
@@ -935,4 +977,5 @@ def status(root: Path) -> dict:
             for m in macs
         ],
         "code": code,
+        "check_wait_s": wait,
     }

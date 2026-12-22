@@ -184,6 +184,11 @@ def run(root: Path, args, emit) -> int:
             lines.append(f"Type this code on {st['code']['name'] or 'your Mac'}: {st['code']['code_a']}")
             nxt = "orch personal mac check <the code your Mac shows>"
         else:
+            if st.get("check_wait_s"):
+                lines.append(
+                    "Too many key checks were started in the last hour. "
+                    f"Try again in {st['check_wait_s'] // 60 + 1} min."
+                )
             nxt = "orch personal mac screenshot"
         return emit(args, st, "\n".join(lines), nxt)
     if sub == "check":
