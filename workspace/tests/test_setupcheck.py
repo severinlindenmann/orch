@@ -1,12 +1,13 @@
 """ORCH-4729: the setup check (`orch doctor workspace`): one row per part that is on, facts only."""
 
 import json
+import os
 import sys
 import time
 
 import pytest
 
-from orch import addons, health, net, relay, setupcheck, toolhold
+from orch import addons, health, net, procs, relay, setupcheck, toolhold
 from orch.errors import Refused
 
 
@@ -195,3 +196,21 @@ def test_a_very_long_list_of_sign_in_still_shows(proj, helper, monkeypatch):
     monkeypatch.setattr(health, "last", lambda root: {"items": rows})
     setupcheck.check(proj)
     assert "sign-in" in {r["id"] for r in setupcheck.last(proj)["rows"]}
+
+
+def test_the_background_look_starts_once_and_not_again_while_the_result_is_fresh(proj, monkeypatch):
+    """The Settings page asks on every load: one start per ASK_EVERY, none while the kept result is fresh."""
+    monkeypatch.delenv("ORCH_NO_HEALTH_CHECK", raising=False)
+    monkeypatch.delenv(procs.BG_DEPTH, raising=False)
+    started = []
+    monkeypatch.setattr(procs, "background_start", lambda root, argv, **kw: started.append(argv) or True)
+    assert [setupcheck.soon(proj) for _ in range(5)] == [True, False, False, False, False]
+    assert len(started) == 1 and started[0][-3:] == ["doctor", "workspace", "--json"]
+    mark = setupcheck._path(proj).with_name("setup-check-asked")
+    old = time.time() - setupcheck.ASK_EVERY - 5
+    os.utime(mark, (old, old))
+    assert setupcheck.soon(proj) is True  # still no result: asked again after ASK_EVERY
+    setupcheck._path(proj).write_text("{}", encoding="utf-8")
+    os.utime(mark, (old, old))
+    assert setupcheck.soon(proj) is False  # a fresh result: nothing to look at
+    assert len(started) == 2
