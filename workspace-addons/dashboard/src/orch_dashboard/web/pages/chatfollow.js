@@ -65,8 +65,8 @@ const chatFollowSig = () => chatFollowLook + '|' + chatFollowWas;
 function chatFollowBar(key, menu) {
   if (liveLayerPhone() || !chatFollowWas) return null;
   const pinned = liveLayerPins().includes(key), look = chatFollowLook ? liveLayerSession(chatFollowLook) : null;
-  return h('div', {className:'chat-follow', 'data-key':'chat-follow'},
-    h('span', {className:'meta chat-follow-say', role:'status'}, look ? 'You are looking at ' + (look.key || look.title) : pinned ? 'Pinned' : 'Follows this page'),
+  return h('div', {className:'chat-along', 'data-key':'chat-follow'},
+    h('span', {className:'meta chat-along-say', role:'status'}, look ? 'You are looking at ' + (look.key || look.title) : pinned ? 'Pinned' : 'Follows this page'),
     look ? h('button', {type:'button', className:'btn outline sm', 'data-chat-follow':'go', 'data-id':look.id, 'data-key':'chat-follow-go'}, 'Go to its chat') : null,
     h('button', {type:'button', className:'btn ghost sm', 'data-live':'menu', 'data-menu':'chats:' + key, 'aria-expanded':String(menu), 'aria-haspopup':'true', 'data-key':'chat-follow-list'}, 'Other chats'),
     h('button', {type:'button', className:'btn ghost sm', 'data-live':'pin', 'data-session':key, 'aria-pressed':String(pinned), 'data-key':'chat-follow-pin',
@@ -83,13 +83,33 @@ function chatFilterFacts(id) {
   const t = ticketOf(id), run = state?.runs?.[id], open = (t?.questions || []).some(q => q && q.answer == null && !q.taken_back);
   return {id, space:t && typeof spaceOf === 'function' ? !!spaceOf(t) : false, state:open ? 'you' : run?.running ? 'working' : ''};
 }
+// On the Chat page: under the search. Your free chats with the helper belong to no ticket: they show under All.
+if (typeof chatList === 'function') {
+  const listWithoutFilter = chatList;
+  chatList = function () {
+    const aside = listWithoutFilter(), search = aside.querySelector?.('.chat-search, [data-key="chat-search"]');
+    if (snapshot || !search || !tcRows().length) return aside;
+    search.after(chatFilterBar());
+    if (chatFilterAt !== 'all') {
+      let left = 0;
+      const own = aside.querySelector('[data-key="hc-list"]');  // the free chats with your helper (helperchats.js)
+      if (own) own.hidden = true;
+      for (const row of aside.querySelectorAll('.chat-list-row')) {
+        const id = row.dataset.id || '';
+        if (!chatFilterRow(chatFilterFacts(id), chatFilterAt)) row.hidden = true; else if (!row.hidden) left++;
+      }
+      if (!left) aside.append(h('p', {className:'meta', 'data-key':'chat-filter-none'}, 'No chats here.'));
+    }
+    return aside;
+  };
+}
 function chatFollowRows() {
   const ids = [...new Set([...liveLayerLive(), ...tcRows().filter(r => !tcFinished(r)).map(r => r.id)])];
   return ids.map(id => ({...chatFilterFacts(id), sess:liveLayerSession(id)})).filter(r => r.sess && r.sess.kind !== 'terminal');
 }
 function chatFollowList(key) {
   const rows = chatFollowRows().filter(r => r.id !== key && chatFilterRow(r, chatFilterAt));
-  return h('div', {className:'live-pop chat-follow-pop', role:'group', 'aria-label':'Other chats', 'data-key':'chat-follow-menu'}, chatFilterBar(),
+  return h('div', {className:'live-pop chat-along-pop', role:'group', 'aria-label':'Other chats', 'data-key':'chat-follow-menu'}, chatFilterBar(),
     rows.length ? rows.map(r => h('button', {type:'button', className:'live-opt', 'data-chat-follow':'pick', 'data-id':r.id, 'data-key':'chat-pick-' + r.id},
       h('span', {className:'live-opt-t'}, h('span', {}, r.sess.title), h('span', {className:'meta'}, [r.sess.key, r.state === 'you' ? 'Waiting for your answer' : r.state === 'working' ? 'Working' : ''].filter(Boolean).join(' · ')))))
       : h('p', {className:'meta'}, 'No chats here.'));
@@ -106,8 +126,19 @@ if (typeof document === 'object') document.addEventListener('click', e => {
   const f = e.target.closest?.('[data-chat-filter]');
   if (f) {
     chatFilterAt = f.dataset.chatFilter;
-    liveLayerPainted = ''; if (f.closest('#live-dock')) liveLayerPaint(); else render();
+    // the list is drawn again: live-layer.js would take the button that is gone for a click outside the menu
+    if (f.closest('#live-dock')) { e.stopImmediatePropagation(); liveLayerPainted = ''; liveLayerPaint(); } else render();
     document.querySelector('[data-key="chat-filter-' + chatFilterAt + '"]')?.focus({preventScroll:true});
+    return;
+  }
+  // the ticket page's Ticket chat: the panel beside the page where there is room for it, else the Chat page (the link)
+  const link = e.target.closest?.('[data-key="ticket-open-chat"], [data-key="conversation-chat"]');
+  if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && window.innerWidth >= CHAT_FOLLOW_WIDE && liveLayerPage()) {
+    const id = chatFollowPage();
+    if (!id || !(chatFollowTalk(id) || liveLayerModel().cur === id)) return;
+    e.preventDefault();
+    window.LiveLayer.open(id);
+    requestAnimationFrame(() => document.querySelector('#live-dock [data-live-msg-text="' + CSS.escape(id) + '"], #live-dock [data-live-msg-text]')?.focus());
     return;
   }
   const b = e.target.closest?.('#live-dock [data-chat-follow]');

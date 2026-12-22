@@ -15,6 +15,7 @@ const LIVE_LAYER_KEY = 'orch.live.layer';
 const LIVE_PLACES = ['bottom', 'right'];
 const LIVE_SIZE = {height:[200, 0.85], width:[320, 0.7]};  // smallest px, largest share of the window
 const LIVE_MAX = 4;  // sessions shown at once (ORCH-2200: free splits, e.g. 2 x 2)
+const LIVE_ALONG = 440;  // the chat that comes along opens this wide (ORCH-4701); the person drags it wider
 const LIVE_NARROW = 600;  // a pane narrower than this folds pin, place and Chat | Terminal into More (draft D; the full header needs about 600 px)
 const LIVE_TIGHT = 400;  // a pane narrower than this folds pin and place into More too (draft D shows them down to about 430 px, ORCH-1568)
 const LIVE_CROWDED = 1500;  // a single wide pane under this puts Pin, Add beside and Minimise in More, so its title shows whole (ORCH-1600)
@@ -244,7 +245,7 @@ function liveLayerStep1(s, act, phone = false) {
     case 'follow':  // the chat that comes along (ORCH-4701): the only pane shows the page's chat; a closed panel stays closed
       if (!act.key || n.panes.length > 1) return s;
       n.panes = [act.key]; n.tree = act.key; n.cur = act.key;
-      if (act.open) { n.last = 'right'; n.back = 'right'; n.mode = 'right'; }
+      if (act.open) { n.last = 'right'; n.back = 'right'; n.mode = 'right'; n.width = n.width || LIVE_ALONG; }
       else n.fresh = s.fresh;
       return n;
     case 'beside': {  // Add beside: one more pane next to the others (the third is the most: it then takes the last pane)
@@ -766,7 +767,7 @@ function livePane(key, where, s, o) {
         ...(o.phone ? [] : ['right', 'down'].map(dir => { const m = 'split:' + dir + ':' + key, on = s.menu === m || s.menu.startsWith(m + ':');
           return livePaneBtn('menu', (dir === 'right' ? 'Split right' : 'Split down') + (besideNone ? ': ' + besideNone : ''), 'split-' + dir, dir === 'right' ? 'Split right' : 'Split down',
             {'data-menu':m, 'aria-expanded':String(on), 'aria-haspopup':'true', 'data-key':'live-split-' + dir, 'data-fold':''}); })),
-        o.phone ? null : livePaneBtn('pin', (pinned ? 'Unpin ' : 'Pin ') + label, 'pinned', pinned ? 'Unpin' : 'Pin', {'data-session':key, 'aria-pressed':String(pinned), 'data-key':'live-pin', 'data-fold':''}),
+        o.phone || (n === 1 && where === 'right' && typeof chatFollowWas === 'string' && chatFollowWas) ? null : livePaneBtn('pin', (pinned ? 'Unpin ' : 'Pin ') + label, 'pinned', pinned ? 'Unpin' : 'Pin', {'data-session':key, 'aria-pressed':String(pinned), 'data-key':'live-pin', 'data-fold':''}),
         livePaneBtn('close', o.total > 1 ? 'Close this pane' : 'Close (the bar stays)', 'x', 'Close', {'data-session':key, 'data-key':'live-close'}),
         livePaneBtn('menu', 'More for ' + label, 'more', 'More', {'data-menu':moreMenu, 'aria-expanded':String(s.menu === moreMenu), 'data-key':'live-pane-more'}),
         s.menu === placeMenu ? livePlaceMenu(where, true) : null,
@@ -963,6 +964,13 @@ function liveOkFill(box, id, live) {
   if (!term) btns.push(h('button', {type:'button', className:'btn ghost sm', 'data-live-view':'term', 'data-session':id, 'data-key':'live-ok-term'}, 'Open terminal'));
   if (btns.length) box.append(h('div', {className:'live-ask-opts'}, ...btns));
 }
+// the page beside the panel is this ticket's own and shows its question card (not on a phone: the panel covers the page)
+function liveAskOnPage(id) {
+  if (typeof liveLayerPhone === 'function' && liveLayerPhone()) return false;
+  if (typeof chatFollowPage !== 'function' || route().kind !== 'ticket' || chatFollowPage() !== id) return false;
+  const card = document.querySelector('main .next-question');
+  return !!card && card.getClientRects().length > 0;
+}
 function liveAskFill(box, id) {
   // a session that waits on a question its ticket does not carry here (yet) still shows the card, with the way to answer
   // it on the ticket (ORCH-1328: a split pane or the phone sheet showed only the bold words, nothing to press)
@@ -985,6 +993,14 @@ function liveAskFill(box, id) {
   if (!items.length && okWaits) { liveOkFill(box, id, live); return; }  // ORCH-2197: the helper waits for an OK on its screen
   const max = !inPane || (typeof liveLayerPhone === 'function' && liveLayerPhone()) ? 1 : (window.LIVE_PIN_MAX || 3);  // the phone: one card high
   const open = !!window.livePinOpen?.(id), view = window.livePinShown ? window.livePinShown(items, open, max) : {shown:items.slice(0, 1), more:0};
+  // ORCH-4701: a question shows once per page: the open ticket page has its card, so the panel beside it only points there
+  if (items.length && !okWaits && !lone && box.closest?.('#live-dock') && liveAskOnPage(id)) {
+    if (box.dataset.sig === 'on-page') return;
+    box.dataset.sig = 'on-page'; box.textContent = ''; box.hidden = false;
+    box.setAttribute('aria-label', 'Question for you');
+    box.append(h('p', {className:'meta', 'data-key':'one-answer-on-card'}, 'A question waits. Answer it on the card.'));
+    return;
+  }
   const started = q => q.run && typeof window.liveJobsFor === 'function' && window.liveJobsFor(id).some(r => r.job.card === q.id && r.job.state === 'running');
   // ORCH-3454: the OK card also shows beside open asks (the helper is stopped until it is answered), so its own state
   // (the prompt read, busy, the view) is part of the stack's sig

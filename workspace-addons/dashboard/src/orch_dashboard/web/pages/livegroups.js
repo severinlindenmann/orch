@@ -188,7 +188,7 @@ function liveMsgComposer(sess, stopped = false) {
     if (field && field.value !== draft && document.activeElement !== field) field.value = draft;
     return was;
   }
-  const root = h('div', {id:'live-msg-' + liveMsgKey(sess, stopped).replace(/[^A-Za-z0-9_-]/g, '_'), 'data-key':'live-msg-box'});
+  const root = h('div', {id:'live-msg-' + liveMsgKey(sess, stopped).replace(/[^A-Za-z0-9_-]/g, '_'), className:'composer-pill', 'data-key':'live-msg-box'});
   const box = typeof FEEDBACK_BOX === 'object' ? FEEDBACK_BOX : {};
   const who = () => { const s = liveLayerSession(sess.id); return s?.key || s?.title || 'the helper'; };
   const g = liveGroupOf(liveGroups(), sess.id), main = g ? g.members.find(x => x && x.id === sess.id)?.main : false;

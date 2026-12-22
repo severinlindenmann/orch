@@ -37,7 +37,7 @@ module.exports = {
     await open('#home');
     await page.evaluate(() => { try { Object.keys(localStorage).filter(k => k.startsWith('orch.live.')).forEach(k => localStorage.removeItem(k)); } catch (e) { /* none */ } });
     await page.reload();
-    const panel = page.locator('#live-dock .live-panel'), say = page.locator('[data-key="chat-follow"] .chat-follow-say');
+    const panel = page.locator('#live-dock .live-panel'), say = page.locator('[data-key="chat-follow"] .chat-along-say');
     const go = async m => { await page.evaluate(h => { location.hash = h; }, '#ticket/' + m.id); await page.locator('main h1', { hasText: m.title }).first().waitFor({ timeout: 15000 }); };
     const shows = (m, why) => panel.locator(`.live-pane[data-session="${m.id}"]`, { hasText: m.text }).waitFor({ timeout: 15000 }).catch(() => { throw new Error(why); });
 
@@ -90,6 +90,33 @@ module.exports = {
     await go(a);
     await page.waitForTimeout(800);
     must(!(await panel.count()), 'the closed panel opened by itself');
+
+    // Ticket chat on the ticket page opens the panel again, with the cursor in its box; @ lists tickets and files
+    await page.locator('[data-key="ticket-open-chat"]').click();
+    await shows(a, 'Ticket chat did not open the panel');
+    const words = panel.locator('[data-live-msg-text]');
+    await words.click();
+    await words.pressSequentially('See @shop');
+    const pick = panel.locator('[role="option"]', { hasText: b.title });
+    await pick.waitFor({ timeout: 10000 });
+    await shot('at-list', panel);
+    await pick.click();
+    must(!/@shop$/.test(await words.inputValue()) && (await words.inputValue()).startsWith('See '), 'the pick did not go into the words: ' + await words.inputValue());
+    await words.fill('');
+
+    // the Chat page: the same filter over its list, the same words in the ticket's chat
+    await words.fill('One draft everywhere');
+    await open('#chat/' + a.id);
+    await page.locator('.chat-page [data-one-chat]', { hasText: a.text }).waitFor({ timeout: 15000 });
+    must(await page.locator('.chat-page [data-live-msg-text]').inputValue() === 'One draft everywhere', 'the words typed in the panel are not on the Chat page');
+    await page.locator('.chat-page [data-live-msg-text]').fill('');
+    await page.locator('.chat-list [data-chat-filter="spaces"]').click();
+    await page.locator('.chat-list').getByText('No chats here.').waitFor({ timeout: 10000 });
+    await page.locator('.chat-list [data-chat-filter="tickets"]').click();
+    await page.locator('.chat-list .chat-list-row', { hasText: a.title }).waitFor({ timeout: 10000 });
+    await shot('chat-page-filter', page.locator('.chat-page'));
+    await page.locator('.chat-list [data-chat-filter="all"]').click();
+    await go(a);
 
     // a phone: Chat in the top bar opens the page's chat over the whole screen
     await page.setViewportSize({ width: 390, height: 844 });

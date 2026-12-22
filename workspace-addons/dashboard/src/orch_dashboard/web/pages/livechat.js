@@ -1014,7 +1014,7 @@ function liveChatFill(box) {
   else if (lastSame && box.lastElementChild && rows.length) box.lastElementChild.replaceWith(liveChatRow(rows[rows.length - 1], id));
   else {
     box.textContent = '';
-    if (src) box.append(liveChatSrc(id));
+    if (src && !box.closest?.('[data-one-chat]')) box.append(liveChatSrc(id));  // a ticket's chat on a page is the ticket's (ORCH-4701)
     if (!rows.length) box.append(h('p', {className:'meta live-chat-empty'}, 'No messages yet. Steps the helper finishes and its questions show here.'));
     else for (const r of rows) box.append(liveChatRow(r, id));
   }

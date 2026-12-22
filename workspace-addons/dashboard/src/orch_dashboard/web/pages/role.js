@@ -235,7 +235,8 @@ function roleChatPanel(t, data, openQs) {
     out.length ? out : h('p', {className:'meta live-chat-empty'}, 'No runs or messages yet.'),
     openQs.map(q => ticketQuestion(t, q)));
   // the words typed are the ticket's one draft, as in every other place of its chat (onechat.js)
-  const input = h('input', {className:'input', type:'text', maxlength:'1500', value:liveMsgDraft.get(t.id) || '', oninput:e => oneDraft(t.id, e.target.value, e.target), 'data-live-msg-text':t.id, 'aria-label':'Tell it something for the next run', placeholder:'Tell it something for the next run', 'data-key':'role-say-' + t.id});
+  const input = h('input', {className:'input', type:'text', maxlength:'1500', value:liveMsgDraft.get(t.id) || '', 'data-live-msg-text':t.id, 'aria-label':'Tell it something for the next run', placeholder:'Tell it something for the next run', 'data-key':'role-say-' + t.id});
+  input.addEventListener('input', () => oneDraft(t.id, input.value, input));
   const form = h('form', {className:'role-say', 'data-key':'role-say'}, input, h('button', {type:'submit', className:'btn outline sm'}, 'Send to next run'));
   form.onsubmit = async e => {
     e.preventDefault();

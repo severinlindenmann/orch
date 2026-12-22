@@ -27,8 +27,8 @@ module.exports = {
     await open('#ticket/' + ids.table);
     await page.locator('[data-key="ticket-open-chat"]').click();
     await page.waitForFunction(() => /^#chat\/t_/.test(location.hash));
-    await page.locator('.chat-page textarea[data-thread]').fill('Please use the blue folder');
-    await act('chat.say', () => page.locator('.chat-page [data-key="send"]').click());
+    await page.locator('.chat-page [data-one-chat] [data-live-msg-text]').fill('Please use the blue folder');
+    await act('chat.say', () => page.locator('.chat-page [data-key="one-send"]').click());
     await reload();
     // The helper got the person's words: the stand-in writes what it was started with into its log.
     const standinLog = require('node:path').join(workspace, '..', 'fake-agent.log');

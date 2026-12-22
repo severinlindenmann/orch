@@ -120,3 +120,11 @@ test('a repeating ticket: the box says the words wait for the next run; a shared
   assert.equal(oneChatWords(true, true).send, undefined);
   assert.deepEqual([oneChatSpoken({history:[{chat_message:true}]}), oneChatSpoken({history:[{text:'made'}]}), oneChatSpoken(null)], [true, false, false]);
 });
+
+test('no page script hands h() an event handler: h() writes attributes, and the page policy blocks an inline handler', () => {
+  const fs = require('node:fs'), path = require('node:path'), dir = path.join(__dirname, '../src/orch_dashboard/web/pages');
+  const bad = [];
+  for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.js')))
+    fs.readFileSync(path.join(dir, f), 'utf8').split('\n').forEach((l, i) => { if (/\bh\('[a-z]+', \{[^}]*\bon(click|input|change|submit|keydown|toggle|focus|blur):/.test(l)) bad.push(f + ':' + (i + 1)); });
+  assert.deepEqual(bad, []);
+});
