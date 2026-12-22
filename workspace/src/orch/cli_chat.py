@@ -57,7 +57,7 @@ def add_parsers(sub, common) -> None:
         metavar="KIND:ID",
         help="a pick from the @ list (ticket, space, workspace, person, helper), repeat",
     )
-    x.add_argument("--on", metavar="KIND:ID", help="a new chat works on this ticket (its key works too) or space")
+    x.add_argument("--on", metavar="KIND:ID", help="a new chat works on this ticket (or its key) or space")
     x.add_argument(
         "--anyway", action="store_true", help="with --on: someone else's ticket, the person said yes"
     )
@@ -330,7 +330,7 @@ def dispatch(args, root: Path) -> bool:
                 r,
                 "Put back."
                 if args.action == "undo"
-                else "Deleted from the key store. Undo is on its card in the dashboard's Chat for one minute.",
+                else "Deleted from the key store. Undo is on its card in Chat for one minute.",
             )
     elif args.sub == "make-ticket":
         # the phone path calls chat.make_ticket in this process with the relay-authenticated sender instead
@@ -431,7 +431,7 @@ CHAT_LIST_SUBS = (
 
 
 def _kind_id(root: Path, value: str) -> dict:
-    """KIND:ID from the command line ({kind, id}); a bare ticket key or id is a ticket, a key becomes its id."""
+    """KIND:ID from the command line ({kind, id}); a bare key or id is a ticket; a key becomes its id."""
     kind, sep, ref = str(value or "").partition(":")
     if not sep:
         kind, ref = "ticket", kind

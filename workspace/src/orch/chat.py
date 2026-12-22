@@ -548,7 +548,8 @@ def say(
         hit = chatpick.resolve(root, str(on.get("kind") or ""), str(on.get("id") or ""), who)
         if not hit or on.get("kind") not in ("ticket", "space"):
             raise Refused("That ticket or space was not found.")
-        if hit.get("status") in tickets.CLOSED:  # as chatlist.work_on, whose refusal below comes too late to say
+        # as chatlist.work_on, whose own refusal comes after the message is kept: too late to say
+        if hit.get("status") in tickets.CLOSED:
             raise Refused(f"{hit['label']} is closed. Open it again first, or pick another ticket.")
         if hit.get("owner") and not on.get("anyway"):
             raise Refused(f"This is {hit['owner']}'s ticket. Work on it anyway?")
