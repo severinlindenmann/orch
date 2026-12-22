@@ -144,7 +144,7 @@ final class GroupViewTests: XCTestCase {
     }
 
     func testTaskLabels() {
-        let labels = ["waiting_start": "Waiting for Home to start", "waiting_approval": "Waiting for approval", "queued": "Queued",
+        let labels = ["waiting_start": "Waiting for Home to start", "waiting_approval": "Waiting for your OK", "queued": "Queued",
                       "working": "Working", "done": "Done", "failed": "Failed", "denied": "No"]
         for (status, label) in labels { XCTAssertEqual(GroupRoomRules.taskLabel(status, name: "Home"), label) }
     }

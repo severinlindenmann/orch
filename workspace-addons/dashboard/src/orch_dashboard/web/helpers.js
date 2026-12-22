@@ -196,7 +196,7 @@
     if (/^(Updated|Removed) .+ settings$/.test(text)) return text;
     if (/^Check c\d+ done/i.test(text) || /^(Checked|Done)\b.*\bc\d+/.test(text) || /^Task .* done/i.test(text)) return 'Finished a task';
     if (/^Added task|^Added check/i.test(text)) return 'Added a task';
-    if (/^Linked|^Link added/i.test(text)) return 'Added a reference';
+    if (/^Linked|^Link added/i.test(text)) return 'Added a link';
     // ORCH-2140: one word for this step, also on older history lines that said Check
     return plainNames(text).replace(/ moved it to Review$/, ' sent it to Review').replace(/ sent it to Check\b/, ' sent it to Review').replace(/the owner's Check$/, "the owner's review");
   }

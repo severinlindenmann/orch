@@ -107,7 +107,7 @@ def test_cli_week(week_ws, capsys):
     assert cli.main(["--dir", str(week_ws), "week"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("Last 7 days\n") and "Blocked now: 1" in out
-    assert "Next: look at a stuck ticket with `orch ticket show ORCH-aaa006`." in out
+    assert "Next: look at a blocked ticket with `orch ticket show ORCH-aaa006`." in out
 
 
 def test_route_reads_the_cli_answer(server, fake_orch):

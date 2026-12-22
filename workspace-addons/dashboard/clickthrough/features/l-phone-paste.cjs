@@ -1,5 +1,5 @@
-// The phone link from Settings, no terminal (ORCH-1693): with the relay on but not connected, Settings > Relay
-// says "Not set up" and asks for the line from the phone link's admin page; the person pastes it, presses Connect,
+// The relay from Settings, no terminal (ORCH-1693): with the relay on but not connected, Settings > Relay
+// says "Not set up" and asks for the line from the relay's admin page; the person pastes it, presses Connect,
 // reloads and sees Connected. Text without the connect line is refused with a plain next step (RP1).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,7 +15,7 @@ module.exports = {
     await until(s => (s.addons || []).some(a => a.dashboard?.panel === 'phone'), 'the relay turned on');
     await open('#settings/phone');
     const line = page.locator('[data-key="phone-relay-line"]');
-    await line.waitFor({ timeout: 20000 }).catch(async () => { throw new Error('no paste field for the phone link line:\n' + (await text()).slice(0, 600)); });
+    await line.waitFor({ timeout: 20000 }).catch(async () => { throw new Error('no paste field for the relay line:\n' + (await text()).slice(0, 600)); });
     must(!/terminal/i.test(await text()), 'Settings still sends the person to a terminal');
 
     await line.fill('not the line');

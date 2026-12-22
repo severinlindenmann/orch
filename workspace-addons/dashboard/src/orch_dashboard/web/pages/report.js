@@ -24,7 +24,7 @@ const REPORT_FILES = 10, REPORT_FILE_BYTES = 8 * 1024 * 1024, REPORT_FILES_BYTES
 function reportRelay() {
   const relay = array(state.settings?.addons).find(a => a.name === 'relay');  // the Settings rows carry the connection
   if (!relay?.active || !relay.detail?.connected) return '';
-  return clean(String(relay.detail.address || '').replace(/^https?:\/\//, '').split('/')[0]) || 'your phone link';
+  return clean(String(relay.detail.address || '').replace(/^https?:\/\//, '').split('/')[0]) || 'your Relay';
 }
 const reportBase64 = file => new Promise((resolve, reject) => {
   const reader = new FileReader();

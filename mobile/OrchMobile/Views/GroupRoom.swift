@@ -385,7 +385,7 @@ struct GroupApprovalView: View {
                 case .buttons(let question):
                     Text(question.message.body.text).themeFont(17, .semibold)
                     if let answer = model.answers[question.id] { Text(answer).themeFont(13).foregroundStyle(Theme.muted) }
-                    else if model.queuedAnswers[question.id] != nil { Text("Waiting for approval").themeFont(13).foregroundStyle(Theme.muted) }
+                    else if let queued = model.queuedAnswers[question.id] { Text(Self.queuedText(queued)).themeFont(13).foregroundStyle(Theme.muted) }
                     else if !group.closed {
                         // Only options with a known meaning get a button (an unknown one must not read "No" and send itself).
                         let options = question.message.body.options.enumerated().compactMap { index, option in

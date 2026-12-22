@@ -28,7 +28,7 @@ SOURCES = {
     "admin": "Shared by your admin",
     "builtin": "Built in",
     "marketplace": "From the marketplace",
-    "harness": "From your agent tool's settings",
+    "harness": "From your helper tool's settings",
 }
 LABELS = {
     "working": "Working well",

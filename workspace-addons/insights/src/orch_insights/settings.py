@@ -33,7 +33,7 @@ PERSON = (
     "Sign in to change this: run orch login in your own terminal, or click Open dashboard in the orch menu."
 )
 NARROW = "Takes effect at the next cleanup; nothing is deleted now."
-WHAT = "Everything agents do, in full detail. Key values never; secrets in text hidden."
+WHAT = "Everything helpers do, in full detail. Key values never; secrets in text hidden."
 WHERE = "In this workspace, kept out of git. If this folder syncs to a cloud drive, the records sync too."
 SHARE_NOTE = "Daily counts only, no text, no chats. This workspace's own names stay hidden."
 NAMES_NOTE = "Your own skill, connection and key names are sent too."
