@@ -361,6 +361,24 @@ def waiting(root: Path) -> list[dict]:
     return [r for r in read(root) if r.get("state") == WAITING]
 
 
+def _gave_up_file(root: Path) -> Path:
+    return folder(root) / "runner.gave-up"
+
+
+def set_gave_up(root: Path, on: bool) -> None:
+    """Remember that the last runner stopped on a fault that stays (ORCH-2372); a runner that starts forgets it."""
+    with contextlib.suppress(OSError):
+        if on:
+            _gave_up_file(root).touch()
+        else:
+            _gave_up_file(root).unlink(missing_ok=True)
+
+
+def needs_runner(root: Path) -> bool:
+    """Entries are in line (one left `running` by a dead runner too) and the last runner did not give up."""
+    return not _gave_up_file(root).exists() and any(r.get("state") not in FINISHED for r in read(root))
+
+
 # -- group branches that may still exist on GitHub ---------------------------------------------------------
 def _groups_file(root: Path) -> Path:
     return folder(root) / "groups.json"
