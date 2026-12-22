@@ -623,7 +623,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
-    "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings."
+    "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings.",
+    "Helpers take turns on a shared browser, mailbox or app deploy. A turn ends by itself, and you never wait for one."
    ],
    "related": [
     "by-itself"
@@ -645,6 +646,10 @@ window.DOCS_SAMPLE = {
      [
       "orch resume",
       "turn them back on"
+     ],
+     [
+      "orch lock list",
+      "which ticket uses a shared thing now"
      ]
     ],
     "live": [
