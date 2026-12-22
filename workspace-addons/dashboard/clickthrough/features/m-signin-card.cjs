@@ -56,7 +56,7 @@ module.exports = {
     await page.goto('about:blank');
     await page.goto(`${base}/#launch=abc`);
     await page.locator('#side-nav a').first().waitFor({ timeout: 20000 });
-    must(!(await page.locator('.door').count()), 'a broken sign-in link signs a signed-in browser out');
+    must(!(await page.locator('.door').count()), 'a signed-in browser loses its dashboard over a broken sign-in link');
     try {
       await ctx.clearCookies();
       signedOut(true); // every read is refused until a sign-in (ORCH-481): those 401s are no error
