@@ -20,8 +20,8 @@ _RX = [
         re.S,
     ),  # PEM and PGP (PRIVATE KEY BLOCK)
     re.compile(
-        r"\b(?:orn|orp|ora|ors|whk|opk|apv|odt)_[A-Za-z0-9_-]{16,}"
-    ),  # ors_: a signing key (signkey.py); odt_: dashboard login token (ORCH-1035)
+        r"\b(?:orn|orcc|orp|ora|ors|whk|opk|apv|odt)_[A-Za-z0-9_-]{16,}"
+    ),  # ors_: a signing key (signkey.py); odt_: dashboard login token (ORCH-1035); orcc_: a connect code
     # Stripe webhook secret, Twilio API key SID (ORCH-3724). A distinctive prefix also counts glued after `_`
     # (MY_ghp_..., ORCH-3724): `(?<![A-Za-z0-9])` instead of \b, which `_` defeats
     re.compile(
