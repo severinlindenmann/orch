@@ -124,9 +124,12 @@ enum FileFace {
 
 /// "0:24" for a video or a voice note; nil until the length is known.
 enum MediaClock {
+    /// 99:59:59, the longest length a clock text shows.
+    static let longest: Double = 359_999
     static func text(_ seconds: Double?) -> String? {
         guard let seconds, seconds.isFinite, seconds > 0 else { return nil }
-        let s = Int(seconds.rounded())
+        // a length is data from outside: one no clock can show stops at the longest (`Int(1e300)` would stop the app)
+        let s = Int(min(seconds, longest).rounded())
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
 }

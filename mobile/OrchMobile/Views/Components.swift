@@ -287,6 +287,6 @@ struct PresenceDot: View {
 
 /// Voice note, memo and recording timer text: two-digit minutes and seconds ("00:01", "01:30").
 func clockText(_ seconds: Double) -> String {
-    let n = seconds.isFinite ? max(0, Int(seconds)) : 0
+    let n = seconds.isFinite ? Int(min(max(seconds, 0), MediaClock.longest)) : 0   // cut before Int(): a huge number would stop the app
     return String(format: "%02d:%02d", n / 60, n % 60)
 }

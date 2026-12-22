@@ -151,6 +151,10 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
     /// Review stack swipe: sent as `verdict` with the plain `answer` summary. Such an item stays after the relay stored it
     /// (`sentMessageId`) until the workspace's review_result arrives (`reconcile`), so the phone can show Received / Changed / Refused.
     var verdict: PendingVerdict? = nil
+    /// The workspace's newest result for this question when the swipe was queued ("" = none yet): only a result after
+    /// that one closes this answer (`reconcile`). Both times are the workspace's, so a phone clock that runs ahead of
+    /// the computer's cannot keep the answer here for good. Nil: queued without the list (and by older versions).
+    var resultBefore: String? = nil
     /// The person discarded the question (ORCH-3336): sent as `discard: true`. nil on every other answer.
     var discard: Bool? = nil
     /// The question this answer is for, as the workspace signed it (ORCH-1204): the signed answer names its
@@ -294,6 +298,7 @@ final class Outbox {
             items = all.filter { $0.phone == phone }
             onDisk = Set(all.map(\.clientId))
             for foreign in all where foreign.phone != phone { removeFolder(foreign.clientId) }   // never send another phone's message
+            removeLostFolders(keeping: Set(items.map(\.clientId)))
             if items.count != all.count { save() }
         }
     }
@@ -308,6 +313,16 @@ final class Outbox {
     func folder(_ clientId: String) -> URL { directory.appendingPathComponent(clientId, isDirectory: true) }
     func fileURL(_ item: OutboxItem, _ f: PendingFile) -> URL { folder(item.clientId).appendingPathComponent(f.file) }
     private func removeFolder(_ clientId: String) { try? fm.removeItem(at: folder(clientId)) }
+    /// Item folders the list does not hold: the copied files of a message whose list write failed (phone full) and
+    /// that was never sent again before the app closed, or of a copy the app stopped in. Nothing else removed them
+    /// (up to 25 MB a file). Only called with a list that was read: an unreadable one says nothing about what is needed.
+    /// Only folders named like a `client_id` go; anything else in the directory is not the outbox's.
+    private func removeLostFolders(keeping ids: Set<String>) {
+        for name in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] where !ids.contains(name) {
+            guard name.count == 36, name == name.lowercased(), UUID(uuidString: name) != nil else { continue }
+            removeFolder(name)
+        }
+    }
     private static let log = Logger(subsystem: "io.severin.orch", category: "outbox")
     /// Set when the index could not be written (disk full...): the queue only lives in memory until the next good save.
     private(set) var lastSaveError: String?
@@ -522,8 +537,11 @@ final class Outbox {
     /// Queue a review card swipe. The same `client_id` is used on every retry; one answer per question is queued.
     /// `answer` is the plain summary line for old readers (contract). `files`: voice recordings, pictures and files added to the answer
     /// (copied; uploaded before the answer is sent). Throws `VerdictProblem`; nothing is queued then.
+    /// `known`: the messages the phone lists now. The newest result among them for this question is remembered, so
+    /// only a later one closes the answer (`reconcile`).
     @discardableResult
-    func enqueueAnswer(question: Question, answer: String, verdict: PendingVerdict, files: [DraftFile] = [], now: Date = Date()) throws -> OutboxItem {
+    func enqueueAnswer(question: Question, answer: String, verdict: PendingVerdict, files: [DraftFile] = [], known: [PhoneMessage]? = nil,
+                       now: Date = Date()) throws -> OutboxItem {
         if let existing = liveAnswer(to: question.id) { return existing }
         let clientId = UUID().uuidString.lowercased()
         let pending = try answerFiles(files, clientId: clientId)
@@ -532,14 +550,21 @@ final class Outbox {
                               createdAt: ISO8601DateFormatter().string(from: now), questionMessageId: question.id, answer: answer, verdict: verdict)
         Self.remember(question, in: &item)
         item.files = pending
+        item.resultBefore = known.map { Self.newestResult(for: question, in: $0) }
         items.append(item); save()
         return item
+    }
+
+    /// When the question's own workspace last sent a result for it ("" = never), by that workspace's clock.
+    nonisolated static func newestResult(for question: Question, in messages: [PhoneMessage]) -> String {
+        messages.filter { $0.message.body.isReviewResult && $0.message.replyTo == question.id && $0.message.from == question.message.from }
+            .map(\.message.createdAt).max() ?? ""
     }
 
     /// Change a swipe that has not left the Outbox yet (M4). After the relay stored it the answer is final: `.alreadySent`.
     /// The new answer's `files` replace the old ones (none for a plain right or left swipe).
     @discardableResult
-    func changeVerdict(question: Question, answer: String, verdict: PendingVerdict, files: [DraftFile] = []) throws -> OutboxItem {
+    func changeVerdict(question: Question, answer: String, verdict: PendingVerdict, files: [DraftFile] = [], known: [PhoneMessage]? = nil) throws -> OutboxItem {
         guard let i = items.firstIndex(where: { $0.kind == .answer && $0.questionMessageId == question.id && $0.verdict != nil }) else { throw VerdictProblem.invalid }
         guard items[i].canChangeVerdict else { throw VerdictProblem.alreadySent }
         let dummies = files.enumerated().map { n, f in PendingFile(file: "\(n)", kind: f.kind, name: f.name, mime: f.mime, size: 1, duration: f.duration) }
@@ -549,6 +574,7 @@ final class Outbox {
         for f in old { try? fm.removeItem(at: folder(items[i].clientId).appendingPathComponent(f.file)) }
         items[i].answer = answer; items[i].verdict = verdict; items[i].failure = nil; items[i].failureStatus = nil
         items[i].retryAfter = nil; items[i].throttleCount = nil
+        if let known { items[i].resultBefore = Self.newestResult(for: question, in: known) }   // it has not left yet: all of them are older
         save()
         return items[i]
     }
@@ -590,6 +616,8 @@ final class Outbox {
     }
     /// Sign-out: nothing may stay for the next person.
     func wipe() {
+        // the values of kept keys wait in memory (KeyCarry): they go with the items they were typed for
+        for id in items.map(\.clientId) + unsaved.values.map(\.clientId) { KeyCarry.shared.drop(id) }
         items = []; unsaved = [:]
         flushWrites()
         do { try fm.removeItem(at: directory) } catch { Self.log.error("outbox wipe failed: \(error.localizedDescription, privacy: .public)") }
@@ -603,6 +631,9 @@ final class Outbox {
         // A stored review answer is done once the workspace's result for its question is listed (the result text itself stays in the list).
         // Matched as (workspace, question) pairs: a result from another workspace never closes this answer.
         // Only a result newer than the answer counts: an older "changed" result must not close a fresh answer.
+        // "Newer" is told by the workspace's own clock where the answer knows it: a result after the newest one listed
+        // when the swipe was queued (`resultBefore`). The phone's clock is not compared with the computer's then: a
+        // phone a few seconds ahead kept every answer here for good, and a "changed" card never came back.
         var resulted: [String: String] = [:]   // "workspace|question" -> newest result time
         for m in messages where m.message.body.isReviewResult {
             guard let q = m.message.replyTo else { continue }
@@ -611,12 +642,20 @@ final class Outbox {
         }
         let done = items.filter {
             ($0.kind == .send && known.contains($0.clientId))
-                || ($0.kind == .answer && $0.verdict != nil && ($0.sentMessageId != nil || $0.mayBeStored == true) && (resulted["\($0.workspace)|\($0.questionMessageId ?? "")"] ?? "") >= $0.createdAt)
+                || ($0.kind == .answer && $0.verdict != nil && ($0.sentMessageId != nil || $0.mayBeStored == true)
+                    && Self.closes(resulted["\($0.workspace)|\($0.questionMessageId ?? "")"], $0))
         }
         guard !done.isEmpty else { return }
         for d in done { removeFolder(d.clientId) }
         items.removeAll { i in done.contains { $0.clientId == i.clientId } }
         save()
+    }
+
+    /// Does the newest listed result (its time; nil = none) come after this answer?
+    nonisolated static func closes(_ result: String?, _ item: OutboxItem) -> Bool {
+        guard let result else { return false }
+        if let before = item.resultBefore { return result > before }
+        return result >= item.createdAt   // queued without the list: the phone's clock is all there is
     }
 
     // MARK: Flush
