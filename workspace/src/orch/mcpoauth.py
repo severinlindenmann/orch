@@ -381,6 +381,7 @@ def start(
     comes back as `sock`, so no other program can take the port in between."""
     from orch import mcpsignin
 
+    mcpsignin.pending_sweep(root, PENDING_SECONDS)
     t = mcpsignin.target(root, name)
     if not t["server"].get("url"):
         raise Refused(

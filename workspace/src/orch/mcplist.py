@@ -259,6 +259,8 @@ def add(
 ) -> dict:
     """Add or change a workspace server. Refused for an admin name, a bad name or a bad shape. It waits for a
     person's OK (approve) before helpers get it."""
+    from orch import mcpsignin
+
     name = check_name(name)
     if name in admin_servers(root):
         raise Refused(f"The relay admin shares a server named {name}; choose another name.")
@@ -272,18 +274,26 @@ def add(
     doc = _ws_doc(root)
     if name not in doc["servers"] and len(doc["servers"]) >= MAX_SERVERS:
         raise Refused(f"The workspace list holds at most {MAX_SERVERS} servers.")
+    if name not in doc["servers"]:  # a new server starts signed out, also after an older orch's remove
+        mcpsignin.forget(root, name, source="workspace")
     doc["servers"][name] = server
     _ws_write(root, doc)
     return {"name": name, "version": version(server)}
 
 
 def remove(root: Path, name: str) -> bool:
+    """Take a workspace server off the list, with its OK and its sign-in. False when it was not there."""
+    from orch import mcpsignin
+
     name = (name or "").strip()
     doc = _ws_doc(root)
     if name not in doc["servers"]:
         if name in admin_servers(root):
             raise Refused(f"{name} is shared by the relay admin; only the admin removes it.")
         return False
+    if NAME_RE.match(name):  # a name written by hand that orch never uses has no sign-in
+        # first: when the key store is busy, the server is still listed and remove can run again
+        mcpsignin.forget(root, name, source="workspace")
     del doc["servers"][name]
     if isinstance(doc.get("allow"), dict):
         doc["allow"].pop(name, None)

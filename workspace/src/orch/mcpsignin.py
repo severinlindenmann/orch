@@ -124,8 +124,9 @@ def _save(root: Path, doc: dict) -> None:
     _write_file(_path(d, doc["name"]), doc)
 
 
-def forget(root: Path, name: str) -> bool:
-    """Remove the sign-in (and a pending one) of `name`. True when there was one."""
+def forget(root: Path, name: str, *, source: str | None = None) -> bool:
+    """Remove the sign-in (and a pending one) of `name`. True when there was one. source: only what belongs to
+    that source's server (or is unreadable), so the admin's sign-in stays when a workspace server goes."""
     d = _dir(root, create=False)
     if d is None:
         return False
@@ -133,6 +134,10 @@ def forget(root: Path, name: str) -> bool:
     with lock(root, name):  # never while a refresh writes: a signed-out server does not come back
         for suffix in (".json", ".pending.json"):
             p = _path(d, name, suffix)
+            if source is not None:
+                with contextlib.suppress(Refused):
+                    if (_read_file(p) or {}).get("source", source) != source:
+                        continue
             with contextlib.suppress(FileNotFoundError):
                 p.unlink()
                 gone = gone or suffix == ".json"
@@ -164,6 +169,19 @@ def pending_drop(root: Path, name: str) -> None:
     if d is not None:
         with contextlib.suppress(FileNotFoundError):
             _path(d, name, ".pending.json").unlink()
+
+
+def pending_sweep(root: Path, seconds: float) -> None:
+    """Drop every server's pending sign-in that is older than `seconds` (or unreadable)."""
+    d = _dir(root, create=False)
+    for p in d.glob("*.pending.json") if d is not None else ():
+        try:
+            created = float((_read_file(p) or {}).get("created") or 0)
+        except (Refused, TypeError, ValueError):
+            created = 0.0
+        if time.time() - created > seconds:
+            with contextlib.suppress(OSError):
+                p.unlink()
 
 
 # ------------------------------------------------------------------------------------- the target
