@@ -503,6 +503,7 @@
     let [text, cls] = STATE[a.state] || STATE.ready;
     if (a.state === 'full') text = a.full_until ? 'Full until ' + stamp(a.full_until) : 'Full';
     if (a.state === 'limit' && a.type === 'subscription' && !a.gateway) text = 'At its stop';  // ORCH-4397: the word Settings uses
+    if (a.active && a.full_until) text = 'In use · full until ' + stamp(a.full_until);
     if (a.gateway) {
       const g = a.gateway, c = g.check;
       if (!g.here) [text, cls] = g.admin ? ['Taken back', 'pill attn'] : ['Not set up here', 'pill attn'];
@@ -848,64 +849,56 @@
   }
 
   // ORCH-640: the one plain line at the top: the account in use, what is left, when it resets (the master's slim banner)
+  // ORCH-4912: a full account whose work moved on: here, never in a box
+  function fullWords(f) {
+    const when = f.until ? stamp(f.until) : '';
+    if (f.many) return f.names + ' are full' + (when ? ', ' + f.first + ' until ' + when : '') + (f.by_itself ? ' and come back by themselves' : '');
+    return f.names + ' is full' + (when ? ' until ' + when : '') + (f.by_itself ? ' and comes back by itself' : '');
+  }
   function statusLine(st) {
     const tone = st.tone === 'attn' ? 'attn' : st.tone === 'none' ? '' : 'info';
     const time = st.resets_at ? resetWords(st.resets_at, true) : '';
     const [name, ...rest] = st.account ? [st.account, st.text.slice(st.account.length)] : [null, st.text];
     // no live region: the page draws it again every 30 s and a reader would hear it each time
     return h('div', {className: ('banner slim ' + tone).trim(), 'data-status-line': ''},
-      h('p', {className: 'grow'}, name ? h('strong', {text: name}) : null, rest.join(''), time ? ' · ' + time : ''));
+      h('p', {className: 'grow'}, name ? h('strong', {text: name}) : null, rest.join(''), st.full ? ' · ' + fullWords(st.full) : time ? ' · ' + time : ''));
   }
 
-  function banners(m) {
-    const parts = [];
-    // ORCH-1837: one top warning: a 'Work for X waits' box already says why, so the general one only shows without it
-    if (m.all_at_limit && !(m.waiting || []).length) {
-      parts.push(h('div', {className: 'banner attn', role: 'alert'}, h('div', {className: 'grow'},
-        h('h3', {text: 'Every account is at or near its limit'}),
-        h('p', {text: 'Helpers wait when the last one reaches its limit. Raise a limit or turn an account on.'}))));
+  // ORCH-4912 (owner picked A): the one box above the accounts, picked by onebox.pick; the page only draws it
+  const BOX_DO = {
+    'sign-in': b => h('a', {className: 'btn outline sm', href: '/#sign-in', target: '_top', text: b.words}),
+    'add-key': b => boxButton(b, () => {
+      const add = document.querySelector('[data-key-new]');
+      if (!add) return;
+      add.click();
+      add.scrollIntoView({block: 'center'});
+    }),
+    'switch-on': b => boxButton(b, e => act('switching', 'on', e.currentTarget)),
+    // ORCH-2522: a limit of its own gets a button, never a typed command
+    raise: b => boxButton(b, e => act('limit', b.value.account + ':' + b.value.period + ':' + b.value.value, e.currentTarget)),
+    // the same Got it as Home and the phone (it shows again when the next kind runs out)
+    seen: b => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(b.value || '') ? boxButton(b, e => act('seen', 'runs-out:' + b.value, e.currentTarget)) : null,
+  };
+  const boxButton = (b, onclick) => h('button', {className: 'btn outline sm', type: 'button', 'data-box-do': b.do, text: b.words, onclick});
+  function oneBox(b) {
+    let title = b.title, text = b.text;
+    if (b.kind === 'flapping') {
+      title = 'Accounts switched ' + b.value.count + ' times back and forth';
+      text = 'Between ' + stamp(b.value.from) + ' and ' + window.UI.clock(b.value.to) + '. Another program may be switching accounts too. Turn switching off here or in the other program.';
     }
-    for (const w of m.waiting || []) {
-      parts.push(h('div', {className: 'banner attn', role: 'alert'}, h('div', {className: 'grow'},
-        h('h3', {text: 'Work for ' + w.kind + ' waits'}),
-        h('p', {text: w.why + ' Raise a limit or allow another account for ' + w.kind + ' with Change rules.'}))));
-    }
-    // past 80% of a limit, with the fix: the same line `orch usage list` prints; the stronger boxes above already say it
-    if (m.near && !m.all_at_limit && !(m.waiting || []).length) {
-      // ORCH-2522: a limit of its own gets a button, never a typed command; the CLI line keeps the command
-      const fix = m.near_fix;
-      const text = fix ? m.near.replace(/ Fix: .*$/, '') : m.near;
-      parts.push(h('div', {className: 'banner attn', role: 'status', 'data-near': ''}, h('p', {className: 'grow', text}),
-        fix ? h('button', {className: 'btn', type: 'button', 'data-near-fix': '', text: 'Raise it to ' + fix.value,
-          onclick: e => act('limit', fix.account + ':' + fix.period + ':' + fix.value, e.currentTarget)}) : null));
-    }
-    // ORCH-3065: a kind of work runs out within a few hours at today's pace: the same words as Home and the phone,
-    // and the same Got it (it shows again when the next kind runs out)
-    if (m.runs_out && !m.all_at_limit && !(m.waiting || []).length) {
-      const seen = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(m.runs_out.since || '');
-      parts.push(h('div', {className: 'banner attn', role: 'status', 'data-runs-out': ''}, h('div', {className: 'grow'},
-        h('h3', {text: m.runs_out.title}), h('p', {text: m.runs_out.text})),
-        seen ? h('button', {className: 'btn outline sm', type: 'button', onclick: e => act('seen', 'runs-out:' + m.runs_out.since, e.currentTarget)}, 'Got it') : null));
-    }
-    if (m.flapping) {
-      parts.push(h('div', {className: 'banner attn', role: 'alert'}, h('div', {className: 'grow'},
-        h('h3', {text: 'Accounts switched ' + m.flapping.count + ' times back and forth'}),
-        h('p', {text: 'Between ' + stamp(m.flapping.from) + ' and ' + window.UI.clock(m.flapping.to) + '. Another program may be switching accounts too. Turn switching off here or in the other program.'}))));
-    }
-    for (const w of m.warnings || []) if (w && !/switcher is not installed/.test(w)) parts.push(h('div', {className: 'banner info', role: 'status'}, h('p', {className: 'grow', text: w})));
-    return parts;
+    if (b.until) title += ' until ' + stamp(b.until);
+    const go = b.button && (embedded || b.button.do !== 'sign-in') && BOX_DO[b.button.do];
+    return h('div', {className: 'banner ' + (b.tone === 'error' ? 'error' : 'attn'), role: 'status', 'data-box': b.kind},
+      title ? h('div', {className: 'grow'}, h('h3', {text: title}), h('p', {text})) : h('p', {className: 'grow', text}),
+      go ? go(b.button) : null);
   }
 
   function overview(m) {
     const G = groupsOf(m), gone = m.removed || [], parts = [];
     if (m.status) parts.push(statusLine(m.status));
-    // ORCH-3732: the helper tool is not signed in: the dashboard's one sentence and its Sign in (opens the sign-in window)
-    const out = m.signed_out && typeof m.signed_out.text === 'string' ? m.signed_out : null;
-    if (out) parts.push(h('div', {className: 'banner error', role: 'status', 'data-key': 'usage-sign-in'}, h('p', {className: 'grow', text: out.text}),
-      embedded ? h('a', {className: 'btn outline sm', href: '/#sign-in', target: '_top', text: out.never ? 'Sign in' : 'Renew'}) : null));
-    parts.push(...banners(m));
+    if (m.box) parts.push(oneBox(m.box));
     // ORCH-3740: no account: the status line above says it (no second card that says there is nothing to do)
-    if (m.accounts.length && m.one_account && G.sub.length === 1) {
+    if (!m.box && m.accounts.length && m.one_account && G.sub.length === 1) {
       parts.push(h('section', {className: 'card page-empty state-empty'},
         h('h2', {text: 'One account found'}), h('p', {text: 'Usage shows its use and warns before it runs out. Switching needs a second account.'})));
     }
@@ -929,6 +922,7 @@
     // API credits: each its own account, never added together per provider (owner, ORCH-624)
     const canKey = !!(m.key_new && (m.key_new.providers || []).length);
     const key = canKey ? addButton('Add an API key', 'data-key-add', close => keyForm(null, close)) : null;
+    if (key) key.button.dataset.keyNew = '';  // the all-full box opens the same form
     const keyGone = gone.filter(r => r.type === 'api-key');
     if (G.api.length || keyGone.length) {
       right.push(group('API credits', G.api.length ? inOrder : '', G.api.map((a, i) => tile(a, G.api.length > 1 ? i + 1 : 0)),
@@ -1202,7 +1196,7 @@
     $('auto-row').hidden = elsewhere;
     $('owner-tag').hidden = !elsewhere;
     $('owner-tag').textContent = elsewhere ? own.words.tag : '';
-    if (elsewhere && !own.followed) {
+    if (elsewhere && !own.followed && !(m.box && !editing)) {  // ORCH-4912: one box at a time, the one that matters now first
       parts.push(h('div', {className: 'banner', role: 'status'}, h('div', {className: 'grow'},
         h('h3', {text: own.words.title}), h('p', {text: own.words.text}),
         h('div', {className: 'row space-top'},
@@ -1215,7 +1209,7 @@
       'Logins and keys are never shown here.'));
     if (!embedded) {
       // opened outside the dashboard: a read-only page, so nothing may look clickable (ORCH-93 finding 5)
-      parts.unshift(h('div', {className: 'banner info', role: 'status'}, h('p', {className: 'grow', text: 'Open Usage from the dashboard to change it.'})));
+      parts.unshift(h('p', {className: 'meta', text: 'Open Usage from the dashboard to change it.'}));
       // showing more history lines changes nothing, so it stays a button here too
       for (const el of parts) el.querySelectorAll?.('input,select,button:not([data-reveal])').forEach(c => { c.disabled = true; });
     }
