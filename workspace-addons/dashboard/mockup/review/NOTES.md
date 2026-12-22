@@ -281,3 +281,5 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 17 Dec (ORCH-2408, owner said yes): the decision-first card is the default here and in the product
   (`workflow.decision_first` on by default; `orch config set workflow.decision_first off` brings the old card back).
   `review.html` shows it without a parameter; `?decide=0` shows the old card.
+- 22 Dec (ORCH-4892, owner picked B): an option may be any length and its row shows it whole; the answer button and the
+  Picked line name it only up to 24 characters, else they say "Use this answer" / "Picked this answer". Demo card: o4.
