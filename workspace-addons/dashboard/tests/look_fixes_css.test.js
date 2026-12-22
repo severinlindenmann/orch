@@ -88,3 +88,10 @@ test('ORCH-3495: a list below its edge says how many and which (UI.moreBelow), a
   assert.match(app, /window\.UI\?\.moreBelow\?\.\(sideScroll\)/);
   assert.match(app, /window\.UI\?\.moreBelow\?\.\(null, \{page: true/);
 });
+
+// ORCH-4802: a squeezed settings pick (quiet hours at phone width) keeps room for its chosen value.
+test('a settings pick is wide enough to show its value', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(widgets, /\.settings \.ui-select:has\(>\.copies-max\) \.ui-select-trigger\{[^}]*min-width:88px/);
+  assert.ok(widgets.includes('.settings .card-row:has(>.row>.ui-select){flex-wrap:wrap}'), 'the pick drops under its words instead of past the card');
+});

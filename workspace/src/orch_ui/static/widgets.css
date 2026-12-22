@@ -4173,7 +4173,8 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .set-page-h{margin:0}
 .settings .stack-sm>.btn,.settings .card.pad>.btn{justify-self:start;align-self:flex-start}
 .settings .ui-select:has(>.copies-max){flex:none}
-.settings .ui-select:has(>.copies-max) .ui-select-trigger{white-space:nowrap}
+.settings .ui-select:has(>.copies-max) .ui-select-trigger{white-space:nowrap;min-width:88px}
+.settings .card-row:has(>.row>.ui-select){flex-wrap:wrap}.settings .card-row:has(>.row>.ui-select)>.grow{flex:1 1 220px}
 .set-home{gap:24px}
 .may-sum{padding:12px 16px;display:grid;gap:12px}
 .may-sum-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
