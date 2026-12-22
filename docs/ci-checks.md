@@ -394,11 +394,11 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   No secret, no answer or no online runner with the label `orch-edge`: GitHub's machines.
 - **Queue groups run on GitHub's machines; orch edge is their fall back** (ORCH-4821). Measured 19 to 22 Dec, the
   8 jobs this setting moves, minutes from the start of the run until all 8 are done, waiting included (first
-  attempts with all 8 green):
+  attempts with all 8 green, so fewer than the groups named):
 
   | Where | Runs | Median | Longest |
   |---|---|---|---|
-  | GitHub's machines (release test runs) | 30 | 10.0 | 13.4 |
+  | GitHub's machines (manual runs, nearly all release tests) | 30 | 10.0 | 13.4 |
   | orch edge, the 34 groups before | 32 | 16.2 | 29.6 |
   | orch edge, the last 10 groups (its disk overloaded) | 3 | 38.6 | 52.0 |
 
@@ -410,9 +410,9 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   30-minute limit per shard there) on develop pushes and same-repository
   `orch-queue/` PRs into develop. This does not turn on the extra builds above. The hosted lookup checks the
   runner list before scheduling; if none is online, one is busy or the list is unavailable the jobs use
-  `ubuntu-latest`. Runs picked within the same half minute can still share orch edge. GitHub cannot move a job
-  already assigned labels if the pool then disappears. The runner watch handles that by itself (ORCH-1932, `scripts/runner_watch.py`): when a run's jobs
-  wait for our own runners and none that could take them has been online for 10 minutes in a row, the `runner-watch`
+  `ubuntu-latest`. The lookup sees one moment: runs picked at the same time, or jobs that still wait for a runner,
+  can share orch edge. GitHub cannot move a job already assigned labels if the pool then disappears. The runner
+  watch handles that by itself (ORCH-1932, `scripts/runner_watch.py`): when a run's jobs wait for our own runners and none that could take them has been online for 10 minutes in a row, the `runner-watch`
   job starts `runner-fallback.yml` for that run (only then, never per finished ci run: ORCH-2730) and cancels the run;
   the fallback waits until the run has stopped and starts it again as a whole, so the route reads the runner list again
   and sends the jobs to GitHub's machines (at most twice per run; no other job depends on the watch). The watch
