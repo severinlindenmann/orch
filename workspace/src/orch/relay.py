@@ -62,6 +62,9 @@ scan_outgoing = secretscan.refuse_if_secret_in  # one shared check (secretscan.p
 
 
 def scan_blob(data: bytes, root: Path | None = None, name: str | None = None) -> None:
+    from orch import macheld  # a file from This Mac stays on the workspace (mac.md §2.1)
+
+    macheld.refuse_if_held(root, data)
     secretscan.refuse_if_secret(data, "file", root, name=name)  # name: program code is read as code
 
 
@@ -113,10 +116,12 @@ def _headers(root: Path, cfg: dict) -> dict:
     return {**hdrs, "X-Orch-Local-Port": str(port)} if port else hdrs
 
 
-def _call(root: Path, method: str, path: str, body, timeout: float):
+def _call(root: Path, method: str, path: str, body, timeout: float, limit: int | None = None):
+    """`limit`: the most bytes of an answer that are read (a bigger one is refused)."""
     cfg = _cfg(root)
+    more = {} if limit is None else {"limit": limit}
     try:
-        return net.call_json(method, cfg["url"] + path, _headers(root, cfg), body, timeout)
+        return net.call_json(method, cfg["url"] + path, _headers(root, cfg), body, timeout, **more)
     except Refused as e:
         if getattr(e, "status", 0) is None and not getattr(e, "blocked", False):  # no answer at all
             err = Refused("The relay can't be reached right now. Check your internet and try again.")

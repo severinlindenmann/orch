@@ -120,6 +120,22 @@ def test_a_picture_that_still_can_not_go_is_counted_and_said(proj, run, new_tick
     assert "a.gif was not sent to the phone" in log and t["id"] == tid
 
 
+def test_a_picture_from_this_mac_stays_and_is_said(proj, run, new_ticket, conn):  # noqa: F811
+    """Security review ORCH-4690: the helper is told why a card's Mac picture does not show on the phone."""
+    from orch import macheld
+
+    tid = new_ticket()
+    q = choice(proj, tid, {"a.png": png(8), "b.png": png(9)})
+    macheld.add(proj, png(8), "mac-screenshot.png")
+    (said,) = phone_view.card_phone_problems(proj, tid, q["card"], q["shown"])
+    assert said.startswith("a.png will not show on the phone: it came from your Mac")
+    phone_view.sync_cards(proj)
+    (m,) = card_questions(conn)
+    assert [f["name"] for f in m["body"]["card_files"]] == ["b.png"]
+    assert png(8) not in conn.blobs.values()
+    assert "a.png was not sent to the phone" in json.dumps(tickets.load(proj, tid).get("history", []))
+
+
 def test_no_phone_no_warning(proj, new_ticket):
     tid = new_ticket()
     q = choice(proj, tid, {"a.gif": gif(), "b.png": png(7)})
