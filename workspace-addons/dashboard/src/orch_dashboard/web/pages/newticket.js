@@ -606,6 +606,7 @@ function ticketForm(t, {host = null} = {}) {
   form.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented) { event.preventDefault(); if (!created) startAfter = false; form.requestSubmit(); } });
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    const hadFocus = !!document.activeElement && form.contains(document.activeElement);  // ORCH-4802
     await reading;
     if (closed) return;
     updateValidity();
@@ -730,6 +731,8 @@ function ticketForm(t, {host = null} = {}) {
       error.textContent = window.DashHelpers.scrubText(result.text);
       reload.hidden = !(t && result.status === 409);
       if (created) { inputs.text.disabled = true; submit.textContent = steps.length ? 'Send the rest' : 'Save details'; if (startBtn) { startBtn.hidden = true; startCell.hidden = true; } }
+      // ORCH-4802: the buttons were off while saving, so the keyboard fell back to the page; it returns to the text
+      if (hadFocus && (!document.activeElement || document.activeElement === document.body)) (inputs.text.disabled ? submit : inputs.text).focus();
       return;
     }
     window.orch.toast(t ? 'Ticket updated' : 'Ticket created', 'ok');
