@@ -255,6 +255,18 @@ def test_a_chat_already_in_line_starts_first_and_needs_no_place(proj, new_ticket
     assert runs_live.start_waiting(proj) == [chat] == started
 
 
+def test_a_paused_workspace_starts_no_chat_by_itself(proj, new_ticket, monkeypatch):
+    """ORCH-4785: passing the line is not passing the person's pause, neither at once nor from the line."""
+    monkeypatch.setattr(runs, "claim_routed", lambda *a, **kw: pytest.fail("a paused workspace started one"))
+    chat = _chat_ticket(proj, new_ticket)
+    runs_live._queue_for_slot(proj, chat, AUTO, "a message", start={"mode": "live"})
+    brake.pause(proj, "human:tester")
+    with pytest.raises(Refused, match="paused"):
+        runs.start(proj, chat, AUTO)
+    assert runs_live.start_waiting(proj) == []
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [chat]
+
+
 def test_an_add_on_that_says_wait_does_not_hold_the_chat(sleeper, new_ticket, monkeypatch):
     """ORCH-4785: Usage or Monitor answer "wait": the Chat starts anyway, another automatic start is held."""
     from orch import startask
