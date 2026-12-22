@@ -2821,7 +2821,7 @@ def _dispatch_outside(name: str, m: dict, argv: list[str]) -> int:
     env = {k: v for k, v in os.environ.items() if k != "ORCH_ROOT"}  # as root, -I ignores PYTHON* settings
     env.update({"ORCH_ADDON": name, "ORCH_BIN": orch_bin(), "PYTHONIOENCODING": "utf-8"})
     root_user = hasattr(os, "geteuid") and os.geteuid() == 0
-    cmd = [python_of(m), "-I" if root_user else "-P", "-m", m["run"], *argv]
+    cmd = [python_of(m), *(["-I"] if root_user else []), "-P", "-m", m["run"], *argv]
     return subprocess.run(cmd, cwd="/", env=addon_env(m, env)).returncode
 
 

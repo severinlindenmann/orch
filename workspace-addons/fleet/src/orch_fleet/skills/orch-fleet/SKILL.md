@@ -37,7 +37,7 @@ Every run again changes only what differs. `--no-agent` on fleet check skips the
 - A workspace's Linux user, folder and code cannot change once it exists: add a new workspace instead.
 - One server per file; one installation per server.
 - A workspace with a model key needs `releases.helper_tool` (version and sha256 per processor, from the tool's
-  release manifest): apply installs that helper tool once for all users (`/usr/local/bin/claude`) and turns its
+  release manifest): apply installs that helper tool once for all users and turns its
   self-update off. A new version in the file is one change; never install the tool by hand on a fleet server.
 - Never try it out on a production server: use a throwaway server.
 

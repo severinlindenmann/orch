@@ -78,6 +78,7 @@ def test_empty_fragments_give_exactly_base_and_package_has_all_parts():
         "login.json",
         "readonly.json",
         "reminder.json",
+        "server.json",  # ORCH-4567: read by the fleet add-on, not a fragment
         "switches.json",
         "updates.json",  # ORCH-589: read by toolupdates.py, not a fragment
     }

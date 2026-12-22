@@ -4,8 +4,9 @@ Without one no workspace on the server can take its model key (ORCH-4482: "No he
 Anthropic key"). The owner's rule (19 Dec, ORCH-4567): fleet installs it, the version is written in the fleet file,
 one install for all users. Like relay and publish, the download must match two checksums: the one in the fleet
 file and the one the tool's own release lists (its manifest). It goes to /opt/orch/fleet/helper-tool/<version>/
-(root's, readable by all) with /usr/local/bin/claude pointing at it, and its own self-update is turned off for
-every user (a pinned version that updates itself is no longer pinned).
+(root's, readable by all) with a link in /usr/local/bin pointing at it, and its own self-update is turned off for
+every user (a pinned version that updates itself is no longer pinned). Which tool, its download address and its
+settings file are orch's own data (orch/agents/server.json), like everything else that names a helper tool.
 """
 
 from __future__ import annotations
@@ -17,14 +18,19 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from orch import agentsdata
+
 from . import pinned
 from .fleetfile import Refused
 
-DOWNLOADS = "https://downloads.claude.ai/claude-code-releases"
+TOOL = json.loads((agentsdata.agents_dir() / "server.json").read_text(encoding="utf-8"))["tool"]
+PROGRAM = TOOL["program"]
+DOWNLOADS = TOOL["releases"]
 BASE = pinned.TOOL_BASE / "helper-tool"
-LINK = Path("/usr/local/bin/claude")
-MANAGED = Path("/etc/claude-code/managed-settings.json")  # settings every user's tool reads and cannot change
-PLATFORM = {"x86_64": "linux-x64", "aarch64": "linux-arm64"}
+LINK = Path(TOOL["link"])
+MANAGED = Path(TOOL["settings"])  # settings every user's tool reads and cannot change
+PLATFORM = TOOL["platforms"]
+NO_SELF_UPDATE = TOOL["no_self_update"]
 MAX_TOOL = 600 * 1024 * 1024  # one file of about 330 MB (2.1.352), with room to grow
 VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
@@ -52,8 +58,8 @@ def _download(sysm, version: str, platform: str, pin: str, dest: Path) -> None:
         if listed != pin:
             raise Refused(f"The checksum of the helper tool {version} in the fleet file differs from its release's "
                           "own list. Nothing was installed: check which one is right.")  # fmt: skip
-        got = Path(tmp) / "claude"
-        sysm.fetch(f"{DOWNLOADS}/{version}/{platform}/claude", got, MAX_TOOL)
+        got = Path(tmp) / PROGRAM
+        sysm.fetch(f"{DOWNLOADS}/{version}/{platform}/{PROGRAM}", got, MAX_TOOL)
         if pinned.sha256_file(got) != pin:
             raise Refused(f"The downloaded helper tool {version} does not match its checksum: the file was "
                           "changed. Nothing was installed.")  # fmt: skip
@@ -92,11 +98,11 @@ def _settings(managed: Path) -> dict:
 
 
 def _no_self_update(managed: Path, data: dict) -> bool:
-    """DISABLE_AUTOUPDATER=1 in the settings all users get; other settings in that file are kept. True when it
+    """The tool's self-update off in the settings all users get; other settings in that file are kept. True when it
     changed."""
-    if data.get("env", {}).get("DISABLE_AUTOUPDATER") == "1":
+    if NO_SELF_UPDATE.items() <= data.get("env", {}).items():
         return False
-    data.setdefault("env", {})["DISABLE_AUTOUPDATER"] = "1"
+    data.setdefault("env", {}).update(NO_SELF_UPDATE)
     if not managed.parent.is_dir():
         managed.parent.mkdir(parents=True)
         os.chmod(managed.parent, 0o755)  # also under a strict umask: a user who cannot read it keeps updating
@@ -122,7 +128,7 @@ def install(
     if platform is None:
         raise Refused(f"The helper tool has no build for this server's processor ({arch}).")
     pin = pinned._pin("helper_tool", release["sha256"], arch)
-    dest = base / version / "claude"
+    dest = base / version / PROGRAM
     # everything that can refuse comes before the download and before users get the new version
     if _not_ours(link, base):
         raise Refused(f"{link} is a program someone else installed. Remove it (fleet installs the pinned helper "
