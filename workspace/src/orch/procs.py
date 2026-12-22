@@ -291,12 +291,18 @@ def _load5_per_core() -> float | None:
 def helpers_busy(root: Path | None) -> float | None:
     """ORCH-2502: the 5-minute load per core while it is over `workspace.background_load`, else None. While
     it is, orch starts no helper by itself (runs_live.auto_hold): a helper is the heaviest thing orch
-    starts, and the 5-minute number still shows the helpers that started a moment ago. The same limit as
+    starts, and the 5-minute number still shows the helpers that started a moment ago. Over as soon as the
+    1-minute load is back under the limit (ORCH-4787). The same limit as
     the background work's, the same switch for the test runners; Windows reports no load."""
     if os.environ.get("ORCH_NO_LOAD_HOLD") == "1":
         return None
     load = _load5_per_core()
-    return load if load is not None and load > bg_limits(root)[1] else None
+    most = bg_limits(root)[1]
+    if load is None or load <= most:
+        return None
+    # ORCH-4787: the 5-minute number stays high for minutes after an overload; the last minute says it ended
+    last = _load_per_core()
+    return None if last is not None and last <= most else load
 
 
 def bg_busy(root: Path | None) -> bool:
