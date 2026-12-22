@@ -33,9 +33,9 @@ module.exports = {
     must(/While 1 helper works/.test(orch('config', 'set', 'workspace.auto_max', '--', '1')), 'a helper could not lower Helpers working at once');
     // (a change at the terminal reaches an open page with the next full refresh: config.toml is no ticket file)
     const auto = k('set-num-workspace.auto_max');
-    await act('setting.set', () => auto.selectOption('4'));
+    await act('setting.set', () => auto.selectOption('20'));
     await reload();
-    must((await auto.inputValue()) === '4', 'the person could not raise Helpers working at once');
+    must((await auto.inputValue()) === '20', 'the person could not raise Helpers working at once to 20');
     await act('setting.set', () => auto.selectOption('3'));
     await reload();
     must((await auto.inputValue()) === '3', 'Helpers working at once did not go back to 3');

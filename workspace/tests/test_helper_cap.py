@@ -102,7 +102,11 @@ def test_the_cap_is_a_setting_and_doctor_names_it_with_the_count(sleeper, new_ti
     assert code == 0 and "While 3 helpers work here, yours counted too" in out
     assert run("config", "get", "workspace.auto_max")[1].strip() == "3"
     assert run("config", "set", "workspace.auto_max", "0")[0] != 0  # never "no limit"
-    assert run("config", "set", "workspace.auto_max", "11")[0] != 0
+    assert run("config", "set", "workspace.auto_max", "21")[0] != 0
+    assert run("config", "set", "workspace.auto_max", "20", "--by", "agent:helper")[0] == 2  # only a person
+    assert run("config", "set", "workspace.auto_max", "20", "--by", "human:owner")[0] == 0
+    assert config.auto_max(proj) == 20
+    config.set_auto_max(proj, "3")
     tids = _due(proj, new_ticket, 5)
     started, waiting = _start_all(proj, tids)
     assert len(started) == 3 and len(waiting) == 2

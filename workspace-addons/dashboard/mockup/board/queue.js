@@ -16,7 +16,7 @@
   if (state === 'empty') { M.running = []; M.line = []; M.after = []; M.timed = []; M.skipped = []; M.s.auto = false; }
   const ui = { chain: null, wont: false };
 
-  const limit = () => (M.s.limit > 10 ? Infinity : M.s.limit);
+  const limit = () => (M.s.limit > 20 ? Infinity : M.s.limit);
   const aim = () => Math.min(limit(), M.s.target);
   const full = () => M.running.length >= limit();
   const plan = () => D.schedule(M, limit(), aim());
@@ -58,13 +58,13 @@
   }
 
   /* ---------- settings ---------- */
-  const SET = { target: [1, 10, 1], share: [50, 100, 5], limit: [2, 11, 1] };
+  const SET = { target: [1, 20, 1], share: [50, 100, 5], limit: [2, 21, 1] };
   const step = (id, label, words, less, more) => { const v = M.s[id], [lo, hi] = SET[id];
     return `<span class="num-step" role="group" aria-label="${label}"><button type="button" class="btn outline icon sm" data-step="${id}" data-d="-1" aria-label="${less}" aria-disabled="${v <= lo}">${ic('minus')}</button><output class="num-step-v">${words}</output><button type="button" class="btn outline icon sm" data-step="${id}" data-d="1" aria-label="${more}" aria-disabled="${v >= hi}">${ic('plus')}</button></span>`; };
   const sw = (id, label) => `<button type="button" class="switch" role="switch" aria-label="${label}" aria-checked="${!!M.s[id]}" data-set="${id}"></button>`;
   function settings() {
     const item = (l, c) => `<div class="queue-set-item"><span class="queue-set-l">${l}</span>${c}</div>`, prow = (l, c) => `<div class="queue-pop-row"><strong>${l}</strong>${c}</div>`;
-    return `<section class="card queue-set" aria-label="Settings"><div class="queue-set-row">${item('Start tickets by themselves', sw('auto', 'Start tickets by themselves'))}${item('Helpers at once', step('target', 'Helpers at once', M.s.target, 'Fewer helpers at once', 'More helpers at once'))}<span class="grow"></span><details class="menu menu-layer queue-more"${ui.more ? ' open' : ''} data-more><summary class="btn ghost sm">More settings</summary><div class="menu-pop menu-pop-wide queue-pop" role="dialog" aria-label="More settings">${prow('Never more than', step('limit', 'Never more than', M.s.limit > 10 ? 'No limit' : M.s.limit, 'Lower the helper limit', 'Raise the helper limit'))}${prow('Use of the weekly budget', step('share', 'Use of the weekly budget', `up to ${M.s.share} %`, 'Use less of the weekly budget', 'Use more of the weekly budget'))}${prow('Prepare new tickets right away', sw('prepare', 'Prepare new tickets right away'))}<div class="queue-pop-foot"><p class="meta muted">${D.budget.used} % of this week used · resets ${D.budget.reset}</p><div class="progress queue-budget" role="progressbar" aria-label="This week’s budget" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${D.budget.used}"><span style="width:${D.budget.used}%"></span></div><button type="button" class="btn ghost sm" data-info>How orch picks the next ticket</button></div></div></details></div></section>`;
+    return `<section class="card queue-set" aria-label="Settings"><div class="queue-set-row">${item('Start tickets by themselves', sw('auto', 'Start tickets by themselves'))}${item('Helpers at once', step('target', 'Helpers at once', M.s.target, 'Fewer helpers at once', 'More helpers at once'))}<span class="grow"></span><details class="menu menu-layer queue-more"${ui.more ? ' open' : ''} data-more><summary class="btn ghost sm">More settings</summary><div class="menu-pop menu-pop-wide queue-pop" role="dialog" aria-label="More settings">${prow('Never more than', step('limit', 'Never more than', M.s.limit > 20 ? 'No limit' : M.s.limit, 'Lower the helper limit', 'Raise the helper limit'))}${prow('Use of the weekly budget', step('share', 'Use of the weekly budget', `up to ${M.s.share} %`, 'Use less of the weekly budget', 'Use more of the weekly budget'))}${prow('Prepare new tickets right away', sw('prepare', 'Prepare new tickets right away'))}<div class="queue-pop-foot"><p class="meta muted">${D.budget.used} % of this week used · resets ${D.budget.reset}</p><div class="progress queue-budget" role="progressbar" aria-label="This week’s budget" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${D.budget.used}"><span style="width:${D.budget.used}%"></span></div><button type="button" class="btn ghost sm" data-info>How orch picks the next ticket</button></div></div></details></div></section>`;
   }
 
   /* ---------- the page ---------- */
@@ -123,7 +123,7 @@
     prepare: v => (v ? 'New tickets are prepared right away when you save them.' : 'New tickets stay as you wrote them until you press Start.'),
     target: v => `orch now starts no more helpers by itself while ${plural(v, 'helper works', 'helpers work')}.`,
     share: v => `orch now aims to use up to ${v} % of this week’s budget.`,
-    limit: v => (v > 10 ? 'No helper limit: as many helpers as needed may work at once.' : `Never more than ${plural(v, 'helper', 'helpers')} at once.`)
+    limit: v => (v > 20 ? 'No helper limit: as many helpers as needed may work at once.' : `Never more than ${plural(v, 'helper', 'helpers')} at once.`)
   };
   function openWait(k) {
     const a = M.after.find(y => y.key === k) || null, no = new Set([k].concat(below(k)));
