@@ -798,6 +798,21 @@ def test_adding_an_addon_gets_a_longer_timeout_and_a_plain_message_when_it_runs_
     assert actions._op_timeout("run.start", {}) == 180  # ORCH-2362: outlasts the copies lock wait (150 s)
 
 
+def test_the_plain_switch_never_turns_on_an_addon_made_here(act_orch, ws):
+    """ORCH-4743: its yes needs the card's hash, so the answer is one sentence, never the card; off still works."""
+    act_orch.write_text(
+        act_orch.read_text().replace(
+            'if a[:2] in (["addon", "list"]',
+            'if a[:2] == ["addon", "list"]:\n    print(json.dumps([{"name": "printer", "source": "own", "active": False}]))\n'
+            '    sys.exit(0)\nif a[:2] in (["addon", "list"]',
+        )
+    )
+    with pytest.raises(actions.BadRequest, match="made here. Open it in Settings > Add-ons"):
+        actions.run_op(ws, str(act_orch), "addon.set", {"name": "printer", "on": True})
+    assert not [c for c in calls(act_orch) if c[:2] == ["addon", "add"]]
+    assert actions.run_op(ws, str(act_orch), "addon.set", {"name": "printer", "on": False})[0] == 200
+
+
 def test_settings_ops_argv_and_checks(act_orch, ws):
     import threading
 
