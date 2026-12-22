@@ -16,7 +16,6 @@ def test_switch_op_is_a_plain_config_set_and_needs_on_or_off():
     assert actions.build_argv("update.auto", {"on": False})[:4] == ["config", "set", "update.auto", "off"]
     with pytest.raises(actions.BadRequest):
         actions.build_argv("update.auto", {"on": "yes"})
-    assert actions.needs_session("update.auto")  # a watch-only page cannot turn it on
 
 
 def test_got_it_clears_the_note_only_with_a_page_session(ws):

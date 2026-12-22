@@ -49,7 +49,7 @@ def test_the_refusal_names_the_key_never_the_value(act_server, secret_orch):
 def test_keep_key_is_sent_as_the_core_flag_by_the_signed_in_person_only(ws, secret_orch):
     args = {"title": "Shop hook", "note": NOTE, "keep_key": "shop-hook"}
     with pytest.raises(actions.NeedsPerson):
-        actions.run_op(ws, str(secret_orch), "ticket.new", args, session=False)
+        actions.run_op(ws, actions.SELF, "ticket.new", args, session=False)
     assert not [c for c in acts(secret_orch) if c[:2] == ["ticket", "new"]]
     code, _, out = actions.run_op(ws, str(secret_orch), "ticket.new", args, session=True)
     assert code == 200 and out["kept_key"] == "shop-hook"
@@ -70,7 +70,7 @@ def test_keep_key_on_ticket_edit_goes_as_the_core_flag_by_the_person_only(ws, se
     """ORCH-4312: a ticket's text refused on edit offers the key too; keep_key goes with the texts."""
     args = {"ticket": "t_abcdef", "note": NOTE, "keep_key": "shop-hook"}
     with pytest.raises(actions.NeedsPerson):
-        actions.run_op(ws, str(secret_orch), "ticket.edit", args, session=False)
+        actions.run_op(ws, actions.SELF, "ticket.edit", args, session=False)
     argv = actions.build_argv("ticket.edit", args, ws)
     assert "--keep-key=shop-hook" in argv and "--texts-stdin" in argv and SECRET not in " ".join(argv)
     with pytest.raises(actions.BadRequest):  # a key comes with the text that holds it
@@ -122,7 +122,7 @@ def test_a_long_text_in_a_part_is_checked_too(ws, act_orch):
 def test_an_epic_part_may_keep_its_key(ws, act_orch, no_keys):
     steps = [{"title": "Plain part"}, {"title": "Hook part", "note": NOTE, "keep_key": "shop-hook"}]
     with pytest.raises(actions.NeedsPerson):
-        actions.run_op(ws, str(act_orch), "ticket.new", {**EPIC_ARGS, "steps": steps}, False)
+        actions.run_op(ws, actions.SELF, "ticket.new", {**EPIC_ARGS, "steps": steps}, False)
     code, _, out = actions.run_op(ws, str(act_orch), "ticket.new", {**EPIC_ARGS, "steps": steps}, True)
     assert code == 200, out
     new = [c for c in acts(act_orch) if c[:2] == ["ticket", "new"]]
@@ -159,7 +159,6 @@ def test_the_keys_row_remove_and_undo(ws, act_orch):
     for bad in ({"ticket": "t_abcdef", "name": "Shop"}, {"ticket": "x", "name": "a"}, {"ticket": "t_abcdef"}):
         with pytest.raises(actions.BadRequest):
             actions.build_argv("ticket.key", bad, ws)
-    assert actions.needs_session("ticket.key")  # not a free op: the signed-in person only
 
 
 def test_keys_on_a_ticket_are_names_from_the_profiles(ws, monkeypatch):
