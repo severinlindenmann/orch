@@ -186,7 +186,9 @@ async function main(argv) {
     return 2;
   }
   const big = wholeFolder(folder, words);
-  const where = place({ big, asked: asked || busy() });
+  // busy counts only where a spare Mac can take the run: without one the run below would start this command again,
+  // still busy, without end (ORCH-2372)
+  const where = place({ big, asked: asked || (busy() && Boolean(extraPower())) });
   if (where === 'left') return left();
   if (where === 'here') return pytestHere(folder, words);
   return run(['node', 'scripts/spare_mac.cjs', 'pytest', folder, ...words], { big });

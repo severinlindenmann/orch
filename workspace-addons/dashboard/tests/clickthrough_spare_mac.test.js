@@ -165,6 +165,20 @@ test('with no spare Mac on, the light check and a whole folder are left to GitHu
   assert.equal(named.ran.length, 1);
 });
 
+test('a busy computer without a spare Mac runs named files here once, and never starts the command again', posix, t => {
+  const d = desk(t), dir = temp(t), count = path.join(dir, 'starts'), busy = path.join(dir, 'busy.js');
+  // every start of the command is counted; the fourth one stops (the fault was a start without end)
+  fs.writeFileSync(busy, `const fs = require('fs'); require('os').loadavg = () => [999, 999, 999];
+if (String(process.argv[1]).endsWith('spare_mac.cjs')) { fs.appendFileSync(${JSON.stringify(count)}, 'x'); if (fs.readFileSync(${JSON.stringify(count)}, 'utf8').length > 3) process.exit(99); }`);
+  for (const more of [{ EXTRA_POWER: 'off' }, { GITHUB_ACTIONS: 'true' }]) {
+    fs.rmSync(count, { force: true });
+    const r = d.call(d.on, ['pytest', 'workspace', 'tests/test_x.py'], { ...more, NODE_OPTIONS: `--require ${busy}` });
+    assert.equal(r.code, 0, r.text);
+    assert.equal(fs.readFileSync(count, 'utf8'), 'x', r.text);
+    assert.deepEqual(r.ran, [`${path.join(d.repo, 'workspace')} -m pytest -q -n 2 tests/test_x.py`]);
+  }
+});
+
 test('a whole folder goes to the spare Mac by itself', posix, t => {
   const d = desk(t), r = d.call(d.on, ['pytest', 'workspace', 'tests']);
   assert.equal(r.code, 0, r.text);
