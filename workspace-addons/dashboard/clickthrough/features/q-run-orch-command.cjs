@@ -35,9 +35,7 @@ module.exports = {
     orch('ask', tid, 'Build the phone app in CI only from now on?', '--run', CMD, '--changes', 'iOS builds run in CI, never here');
     const tmux = (term, ...args) => spawnSync('tmux', ['-L', term.tmux.socket, ...args], { encoding: 'utf8', env: { ...process.env, TMUX: '' } });
     try {
-      await open('#review');
-      const row = page.getByRole('button', { name: /Build the phone app in CI only from now on/ }).first();
-      if (await row.count()) await row.click();
+      await open('#review?card=' + encodeURIComponent('core:q:' + tid + ':q1'));  // other cards may wait before it
       const card = page.locator('.swipe-card:not([aria-hidden="true"]) .run-card').filter({ hasText: CMD }).first();
       await card.waitFor();
       must(!(await card.getByRole('button', { name: /Run it now|Run once/ }).count()), 'an orch command orch did not check runs by a click alone');
@@ -70,6 +68,7 @@ module.exports = {
       const files = JSON.parse(orchAsPerson('ticket', 'artifacts', tid, '--json'));
       const list = Array.isArray(files) ? files : (files.files || files.artifacts || []);
       must(list.some(f => /card-run-q\d+\.txt/.test(f.name || '')), 'what it printed is not kept on the ticket');
+      await open('#home');
       await open('#review');
       await page.locator('.run-card').filter({ hasText: CMD }).first().waitFor({ state: 'detached', timeout: 20000 });
     } finally {
