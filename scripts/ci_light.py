@@ -407,9 +407,9 @@ def plan(
             {
                 "name": "headless Chromium for the page tests",
                 "cwd": ".",
-                "cmd": f"npm install -g -s playwright@{PLAYWRIGHT} && playwright install"
-                # a spare Mac (scripts/spare_mac.cjs) has the system packages and lets nobody install any
-                ' $([ -n "$ORCH_SPARE_MAC_FROM" ] || echo --with-deps) chromium',
+                # on a spare Mac (scripts/spare_mac.cjs) run.cjs brings its own Playwright, and nobody installs packages
+                "cmd": f'[ -n "$ORCH_SPARE_MAC_FROM" ] || {{ npm install -g -s playwright@{PLAYWRIGHT}'
+                " && playwright install --with-deps chromium; }",
             }
         )
     if clicks:  # deleted ones are left out: run.cjs refuses a name it does not know
