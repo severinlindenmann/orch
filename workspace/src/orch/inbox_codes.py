@@ -7,8 +7,9 @@ from outside must not teach a ticket a code for the next one.
 - **Clear**: 6 to 20 capital letters and digits, really mixed (55H6TA). The only thing that puts an item from
   outside on a ticket by itself (owner, 22 Dec).
 - **Likely**: a word followed by a number or the other way round (SHA256, RE20261234: often a product or a
-  standard), a technical name (AES256GCM), a date (14JAN2027), a size, a longer name (IPHONE17PRO), every
-  code of an item that lists more than CLEAR_MAX, and a number of 7 to 14 digits (customer and parcel numbers look the same). Proposed only.
+  standard), a technical name (AES256GCM), a date (14JAN2027), a size, a longer name (IPHONE17PRO), every code
+  of an item that lists more than CLEAR_MAX, and a number of 7 to 14 digits (customer and parcel numbers look
+  the same). Proposed only.
 
 Only a match on exactly ONE ticket counts. Quoted older mail is not read.
 """
@@ -23,7 +24,8 @@ READ_MAX = 200_000  # characters read of one item
 CLEAR_MAX = 10  # more different codes in one item is a list, not one booking: none of them is clear
 _MIXED = re.compile(r"(?<![\w/.\-#+@])(?=[A-Z]*[0-9])(?=[0-9]*[A-Z])[A-Z0-9]{6,20}(?![\w/\-@])")
 # looks like a code, is mostly something else: a word and a number, a technical name, a date, a size, a time
-# stamp, and in 7 or more characters a word of 3 or more letters with a number (IPHONE17PRO; a booking code has 6)
+# stamp, and in 7 or more characters a word of 3 or more letters with a number (IPHONE17PRO; a booking code
+# has 6)
 _LIKELY = re.compile(
     r"[A-Z]+[0-9]+|[0-9]+[A-Z]+|(?:AES|ARM|HMAC|HTTP|ISO|MD5|RSA|SHA|TLS|USB|UTF|WIN|X86|X64)[A-Z0-9]*"
     r"|[0-9]{1,2}(?:JAN|FEB|MAR|APR|MAY|MAI|JUN|JUL|AUG|SEP|OCT|OKT|NOV|DEC|DEZ)[0-9]{1,4}"

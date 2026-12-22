@@ -40,7 +40,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from orch import adapters, config, inbox_codes, inbox_sorted, net, procs, tickets
+from orch import adapters, config, inbox_codes, inbox_drop, inbox_sorted, net, procs, tickets
 from orch.errors import Refused
 
 UNPLACED = ("new", "chat", "drop")  # no ticket of the sender's (ORCH-4001: drop = waits in the Inbox)
@@ -48,7 +48,7 @@ CAP_ITEMS = 200  # model guesses a day (inbox plan: 200 items or about 1 USD, wh
 CAP_USD = 1.0
 PER_SENDER = 50  # one sender never uses up the whole day
 # ORCH-4499: anyone can fake these senders, so by itself only a clear code puts their items on a ticket
-OPEN_OUTSIDE = ("mail", "webhook", "tool")
+OPEN_OUTSIDE = inbox_drop.CODE_ONLY
 KEY_OUTSIDE = 75  # a ticket key in their text: easy to guess, so a proposal
 LIST_MAX = 12  # tickets the model sees
 DAYS_BACK = 7  # older unplaced items are left alone
@@ -419,8 +419,8 @@ def _program(
     root: Path, item: dict, cands: list[dict], rows: list[dict], memo: dict
 ) -> tuple[tuple[dict | None, int, str] | None, bool]:
     """(the guess the program can make without a model or None, whether a clear code made it). In the person's
-    own items the key they named comes first, and a likely number is left to the model. From outside a clear code
-    comes first; a likely number and a key are only proposals, because anyone can fake the sender."""
+    own items the key they named comes first, and a likely number is left to the model. From outside a clear
+    code comes first; a likely number and a key are only proposals, because anyone can fake the sender."""
     outside = item.get("source") in OPEN_OUTSIDE
     known = program_knows(item, cands)
     if known is not None and not outside:
@@ -436,8 +436,6 @@ def _program(
 
 def _linked_first(root: Path, item: dict, rows: list[dict]) -> set[str]:
     """The tickets this webhook or tool is linked to: the model always sees them."""
-    from orch import inbox_drop
-
     return inbox_drop.linked(root, item["source"], str(item.get("from", "")), {e["id"]: e for e in rows})
 
 
@@ -460,7 +458,7 @@ def _sort(root: Path, res: dict, item: dict, t: dict | None, score: int, clear: 
         return
     if item.get("reason") == "drop" and item.get("secret"):  # a person puts a secret (ORCH-4172 L2)
         return
-    from orch import inbox_drop, inbox_place
+    from orch import inbox_place
 
     try:
         if item.get("reason") == "drop":  # ORCH-4001: the note and its files, never a helper start

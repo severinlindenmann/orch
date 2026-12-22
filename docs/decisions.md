@@ -380,3 +380,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   goes there by itself only when a clear code (6 or more capital letters and digits, really mixed) stands on exactly
   one open ticket: a note, never a start. A ticket key, a plain number and the model's guess stay proposals at any
   level, because a sender can be faked. This replaces "mail gets no guess" and "only linked tickets" of ORCH-4006.
+- 2026-12-22 (ORCH-4547, the owner on q1): **a person turns sorting on for any source at once.** The lock of about 30
+  decided proposals per source (ORCH-3997 challenge) is gone from Settings > Inbox and `orch inbox sort`; "You
+  accepted 41 of 44 proposals" stays as information. Off stays the default and only a person turns a source on. A
+  source from outside says once, when it is turned on, that a sender can be faked and a helper may read the note.
+  Mail and website forms have no sureness level: only a clear booking code goes by itself (pick A on ORCH-4499).
