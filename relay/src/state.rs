@@ -184,7 +184,7 @@ pub struct App {
     pub feed_streams: Mutex<HashMap<String, u32>>,
     /// Sign in with the relay (signin.rs): the outside providers' discovery cache.
     pub signin: crate::signin::Live,
-    /// MCP sign-ins waiting for the person's browser (mcpreturn.rs), only here in memory.
+    /// The MCP answers workspaces wait for (mcpreturn.rs), only here in memory.
     pub mcp_returns: crate::mcpreturn::Live,
     /// The signed relay card body, built at start and after new keys (relaycard.rs); `None` = not served.
     pub relay_card: Mutex<Option<String>>,
