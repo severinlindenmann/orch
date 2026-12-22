@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const WEB = path.join(__dirname, '../src/orch_dashboard/web');
 const read = name => fs.readFileSync(path.join(WEB, name), 'utf8');
 
@@ -50,4 +51,27 @@ test('add-on Details use plain words, not commands and processes', () => {
   const data = fs.readFileSync(path.join(WEB, '../data.py'), 'utf8');
   assert.ok(!data.includes('Adds the command') && !data.includes('Runs a background process'));
   assert.ok(data.includes('Keeps running in the background while it is on.'));
+});
+
+test('Safety rules: the rules for software projects sit in one closed line that names them (ORCH-4899)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
+  const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
+  const c = vm.createContext({h, array:x => Array.isArray(x) ? x : [], snapshot:false, settingsBusy:new Set(), settingsPending:new Map(), settingsSaving:() => null, settingsText:(tag, a, t) => h(tag, a, t)});
+  vm.runInContext(src, c);
+  const all = (n, f) => n && n.children ? [...(f(n) ? [n] : []), ...n.children.flatMap(k => all(k, f))] : [];
+  const words = n => typeof n === 'string' ? n : (n.children || []).map(words).join('');
+  const page = (machines, more = {}, keys = ['workspace.protected_machines', 'workspace.ios_builds']) => h('main', {}, c.settingsSafetyPage({permissions:'auto', setting_rules:[{key:'workspace.protected_machines', rule:'person', value:machines}, {key:'workspace.ios_builds', rule:'person', value:'ci'}].filter(r => keys.includes(r.key)), ...more}));
+  const fold = p => all(p, n => n.tag === 'details')[0];
+  const line = p => words(all(p, n => n.tag === 'summary')[0]);
+  const day1 = page([]);
+  assert.equal(all(day1, n => n.tag === 'details').length, 1);
+  assert.ok(!('open' in fold(day1).attrs), 'closed at first');
+  assert.equal(line(day1), 'For software projects2 rules: protected machines, iPhone app builds');
+  for (const key of ['workspace.protected_machines', 'workspace.ios_builds']) assert.equal(all(fold(day1), n => n.attrs?.['data-key'] === 'set-row-' + key).length, 1, key + ' is still there');
+  assert.equal(line(page(['shop.example.com'])), 'For software projects2 rules: 1 protected machine, iPhone app builds');
+  assert.equal(line(page(['a.example', 'b.example'])), 'For software projects2 rules: 2 protected machines, iPhone app builds');
+  assert.equal(line(page([], {}, ['workspace.ios_builds'])), 'For software projects1 rule: iPhone app builds');
+  assert.equal(fold(page([], {}, [])), undefined, 'an older core lists no rule: no empty line');
+  assert.match(words(day1), /Helpers already ask before anything that cannot be undone \(What helpers may do\)\./);
+  assert.doesNotMatch(words(page([], {permissions:'full'})), /already ask/, 'not said while helpers do risky things alone');
 });

@@ -91,7 +91,9 @@ module.exports = {
 
     // their own pages
     await open('#settings/copies');
-    must(await key('settings-copies-max').count(), 'Working copies has no page');
+    // a folder with no saved earlier versions gets one sentence and nothing to press (ORCH-4899), else the choices
+    if (await key('settings-copies-none').count()) must(!(await key('settings-copies').locator('button, select, input').count()), 'Working copies offers a control that does nothing here');
+    else must(await key('settings-copies-max').count(), 'Working copies has no page');
     await open('#settings/problems');
     must(await key('settings-diag').isVisible(), 'Report a problem has no page');
   },
