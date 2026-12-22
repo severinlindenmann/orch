@@ -28,7 +28,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import filemeta, inbox_drop, net, tickets
+from orch import filemeta, inbox_drop, macheld, net, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -165,7 +165,9 @@ def _thumb(root: Path, it: dict, st: dict) -> dict | None:
     with contextlib.suppress(OSError, Refused, ValueError):
         p = inbox_drop.file_path(root, it["id"], str(f.get("name")))
         size = p.stat().st_size
-        if size <= THUMB_MAX and f.get("mime") in inbox_drop.INLINE:
+        if macheld.file_held(root, p):  # mac.md §2.1: also no small picture made from it
+            pass
+        elif size <= THUMB_MAX and f.get("mime") in inbox_drop.INLINE:
             data = p.read_bytes()
         elif f.get("mime") == "image/jpeg":
             with open(p, "rb") as fh:

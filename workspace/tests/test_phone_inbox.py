@@ -205,6 +205,18 @@ def test_the_cameras_own_preview_is_the_thumb_of_a_big_jpeg(proj, conn):
     assert conn.blobs[pic["thumb"]["blob_id"]] == small
 
 
+def test_a_mac_picture_in_the_inbox_sends_no_small_preview(proj, conn):
+    """mac.md §2.1: the preview inside a JPEG is made from the file, so the file is checked first."""
+    from orch import macheld
+
+    small = b"\xff\xd8\xff\xe0tiny-preview\xff\xd9"
+    big = _jpeg_with_exif_thumb(small) + b"\x00" * (phone_inbox.THUMB_MAX + 10)
+    macheld.add(proj, big, "photo.jpg")
+    _drop(proj, files=(("IMG_1.jpg", big),))
+    pic = phone_inbox.build(proj, PHONE)["groups"][0]["items"][0]
+    assert not pic.get("thumb") and not conn.blobs
+
+
 def test_a_secret_item_shows_no_name_words_or_thumb(proj):
     key = "AKIA" + "Q" * 16
     _drop(proj, files=(("keys.txt", f"aws_access_key_id = {key}\n".encode()),))
