@@ -102,3 +102,39 @@ def test_real_core_person_clicks_plan_send_and_start(ws, real_orch, proposal):
     crew = flow.crew_add(ws, order, "booking-form")
     assert crew["created"] is True
     assert flow.crew_add(ws, order, "booking-form") == {**crew, "created": False}
+
+
+MAC_FILE = """
+import contextlib, io, sys
+from pathlib import Path
+from types import SimpleNamespace
+from orch import macheld
+from orch_factory import cli
+root, data = Path(sys.argv[1]), b'{"private": "words"}'
+f = root / "from-mac.json"
+f.write_bytes(data)
+for held in (True, False):
+    if held:
+        macheld.add(root, data)
+    else:
+        (root / ".orch/local/mac-held.json").unlink()
+    for cmd in ("idea", "draft", "propose", "autopilot", "change", "stop"):
+        for source in (str(f), "-"):
+            sys.stdin = SimpleNamespace(buffer=io.BytesIO(data))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main(["--dir", str(root), cmd, "Some order", "--file", source])
+            print(cmd, held, "came from your Mac" in err.getvalue(), code if held else "")
+"""
+
+
+def test_a_file_from_the_mac_is_no_order_text(ws):
+    """contracts/mac.md §2.1: an order's texts go to the phone and to another workspace (review ORCH-4707)."""
+    if not PYTHON.is_file():
+        pytest.skip("Install workspace dependencies to run the real-core test.")
+    src = REPO / "workspace-addons/factory/src"
+    rows = core_py(f"import sys; sys.path.insert(0, {str(src)!r})\n" + MAC_FILE, str(ws)).splitlines()
+    assert len(rows) == 24
+    for row in rows:
+        _cmd, held, refused, *code = row.split()
+        assert held == refused and (held == "False" or code == ["2"]), row
