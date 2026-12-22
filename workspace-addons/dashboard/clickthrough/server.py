@@ -389,7 +389,7 @@ PUBLISH, RELAY = standin_publish(), standin_relay()
 
 def standin_mcp() -> str:
     """An MCP server that wants a sign-in, with its own sign-in server (ORCH-4619): https on 127.0.0.1 with a
-    certificate made now, which only this run's orch trusts (SSL_CERT_FILE). The click-through plays the browser's
+    https key pair made now, which only this run's orch trusts (SSL_CERT_FILE). The click-through plays the browser's
     /authorize page. The code "anna" signs in anna@example.ch, any other code an account it does not name."""
     import base64
     import ssl

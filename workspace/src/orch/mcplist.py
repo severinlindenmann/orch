@@ -12,7 +12,7 @@ refresh`, and the key-store record inventory.py reads) and the workspace's own `
   mcpsignin.py), bound to the server's source, name and address.
 
 A helper tool never gets a server itself (ORCH-4618): it gets one local address per server on orch's own MCP
-door (mcpdoor.py), which holds the sign-ins, starts the programs, blocks tools and logs the calls. How each
+door (mcpdoor.py), which holds every sign-in, starts the programs, blocks tools and logs the calls. How each
 tool is told is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of one start and
 writes one per-run file (`.orch/run/mcp-<run>.json`, removed with the run's other files). The door opens after
 the start is planned, so both hold a placeholder until the run's wrapper fills them (`Door.fill`).
