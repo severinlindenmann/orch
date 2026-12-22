@@ -2281,6 +2281,18 @@ def _usage_stops(root: Path, orch_bin: str | None, rows) -> dict | None:
     return d if isinstance(d, dict) and isinstance(d.get("accounts"), list) else None
 
 
+def _setup_check(root: Path) -> dict | None:
+    """ORCH-4729: the last setup check (`orch doctor workspace`), for Settings > Your helper. A page load never
+    waits for it: an old one is looked at again in the background."""
+    try:
+        from orch import setupcheck
+
+        setupcheck.soon(root)
+        return setupcheck.last(root)
+    except Exception:  # noqa: BLE001 - an older orch: no card
+        return None
+
+
 def load_settings(root: Path, orch_bin: str | None) -> dict:
     """What the Settings page shows: agents and the full add-on installation catalog."""
     # the four `orch ... --json` reads side by side (one after the other they took seconds with helpers running)
@@ -2375,6 +2387,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
         "usage_stops": _usage_stops(root, orch_bin, rows),  # ORCH-4397: Your helper, Subscriptions
+        "setup_check": _setup_check(root),  # ORCH-4729: Your helper, Setup check
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",
         "ws_description": workspace_description(root) or "",
