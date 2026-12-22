@@ -1,0 +1,20 @@
+name: An idea
+description: Something orch should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: The situation you were in, not the solution yet. A real example helps the most.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: Could it be an add-on of your own? Then it needs nobody's yes. See CONTRIBUTING.md, "Write an add-on".

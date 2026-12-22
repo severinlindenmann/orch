@@ -1,0 +1,11 @@
+name: A question
+description: How something works, or whether orch fits your case
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: Say what you already tried or read, so the answer starts where you are.
+    validations:
+      required: true
