@@ -283,7 +283,7 @@ def _ticket_page(root):
     (d / "pic.png").write_bytes(b"\x89PNG")
 
 
-def test_signing_out_one_browser_ends_the_ticket_page_keys_it_was_given(live):
+def test_a_sign_out_of_one_browser_ends_the_ticket_page_keys_it_was_given(live):
     """ORCH-4976: the key belongs to the browser it was given to, not to the server's one shared session."""
     root, port = live
     _ticket_page(root)
@@ -300,7 +300,7 @@ def test_signing_out_one_browser_ends_the_ticket_page_keys_it_was_given(live):
     st, _, body = call(port, "GET", stays, bare)
     assert st == 200 and body == b"body{color:red}"
     assert call(port, "GET", _page_address(port, second), second)[0] == 200
-    # signing out everywhere ends the rest
+    # Sign out everywhere ends the rest
     assert call(port, "POST", "/session/end", second, {"all": True})[0] == 200
     assert call(port, "GET", stays, bare)[0] == 401
 

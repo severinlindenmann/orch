@@ -113,7 +113,7 @@ PAGE_SUBRESOURCE_DEST = ("style", "script", "image", "font", "audio", "video")
 # under a secret made at server start. A signed-in request for /view/<ticket>/<kind>/<file> is sent on to the address
 # with the key, so the page's own stylesheet, script and pictures (from its sandboxed, opaque origin: no cookie) load
 # by the key; the page itself still needs the sign-in. The key belongs to the browser it was given to (its session
-# record, ORCH-4976): signing that browser out, or removing its person, makes it worthless; other browsers keep theirs.
+# record, ORCH-4976): a sign-out of that browser, or removing its person, makes it worthless; other browsers keep theirs.
 # Browser headers anyone can forge are no proof (ORCH-481): without the key or the sign-in no ticket file is read.
 _VIEW_SECRET = secrets.token_bytes(32)
 _VIEW_SIDS: dict[str, str] = {}  # key -> the session record it was given to; the longest unused go first
