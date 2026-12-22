@@ -1,5 +1,5 @@
-"""ORCH-5037: six bugs of the sync step's write hold (syncgate) and the relay client found by reading, one test each (each failed
-on develop before its fix)."""
+"""ORCH-5037: six bugs of the sync step's write hold (syncgate) and the relay client found by reading, one
+test each (each failed on develop before its fix)."""
 
 import json
 import os
@@ -69,7 +69,7 @@ def test_the_hold_of_a_running_sync_add_on_is_live(tmp_path):
     try:
         assert p.stdout.readline().strip() == b"up"
         start = procs.pid_started(p.pid)
-        held = syncgate.gate_path(root)
+        held = syncgate.lock_path(root).with_suffix("")  # the hold's file: its lock's name without .lock
         held.parent.mkdir(parents=True)
         held.write_text(json.dumps({"pid": p.pid, "start_time": start, "step_id": "s1"}))
         step = syncgate.step_path(root, "s1")
