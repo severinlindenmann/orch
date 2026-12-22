@@ -9,7 +9,11 @@
 
 // The tabs of Settings, in order (draft C's left column): home is the Add-ons tab. The add-on with the phone panel
 // gets its own tab after People (settings.js adds it); Sign-in and Inbox are left out of a saved snapshot.
-const SH_TABS = ['home', 'rules', 'limits', 'safety', 'notify', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'];
+// ORCH-4802: in three groups with a small heading each (the rail; a phone's tab row has no room for them). Safety
+// rules is the last card of "What helpers may do", no tab of its own.
+const SH_GROUPS = [['', ['home']], ['Helpers', ['rules', 'limits', 'agent', 'copies']], ['Workspace and people', ['general', 'people', 'notify']],
+  ['Connections and help', ['inbox', 'signin', 'problems', 'about']]];
+const SH_TABS = SH_GROUPS.flatMap(g => g[1]);
 // The pages of Settings: [address, name, line]
 const SH_PAGES = {
   agent:['Your helper', 'Which program does the work and what it needs.'],
@@ -496,7 +500,8 @@ function settingsRulesPage(settings) {
   return [...rulesTable(settings), allowedCard(),
     pr ? namedSection('rules-more', 'More about finished work', reviewerCard(settings)) : null,
     typeof askWhenCard === 'function' ? askWhenCard(settings) : null,
-    typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null];
+    typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null,
+    typeof settingsSafetyPage === 'function' ? namedSection('safety', SH_PAGES.safety[0], ...settingsSafetyPage(settings)) : null];
 }
 
-if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, shPageLine, shHit, shTier, shAddons, ownMadeLine};
+if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, SH_GROUPS, shPageLine, shHit, shTier, shAddons, ownMadeLine};

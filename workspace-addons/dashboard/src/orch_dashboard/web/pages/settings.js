@@ -1,6 +1,6 @@
 'use strict';
 // Settings, add-on pages and add-on actions.
-let settingsTab = 'home', settingsAddon = null;
+let settingsTab = 'home', settingsAddon = null, settingsAtSafety = false;
 // D6 (26 Nov): where an add-on's settings were opened from ({hash, label}), so "Back to <add-on name>" returns there in one
 // hop. Opened from Settings › Add-ons (or a fresh load): Back goes to that list.
 let settingsBack = null;
@@ -1116,6 +1116,14 @@ function settingsPage() {
   if (settingsTab === 'phone' && !phoneAddon) settingsTab = 'home';
   // W-059: the add-on with the phone panel has one Settings page, its tab: its add-on address shows that tab too
   if (settingsTab === 'addons' && phoneAddon && settingsAddon === phoneAddon.name) settingsTab = 'phone';
+  // ORCH-4802: an old link to Safety rules opens What helpers may do, at that card
+  const toSafety = settingsTab === 'safety';
+  if (toSafety) settingsTab = 'rules';
+  if (!toSafety) settingsAtSafety = false;
+  else if (!settingsAtSafety && typeof document === 'object') setTimeout(() => {
+    const at = document.querySelector('[data-key="settings-section-safety"]');
+    if (at) { settingsAtSafety = true; at.scrollIntoView({block:'start'}); }
+  }, 0);
   const agents = array(settings.agents).map(agent => {
     const radio = h('input', {type:'radio', 'aria-label':agent.label, name:'settings-agent', value:agent.name, 'data-key':'settings-agent-' + agent.name, 'data-settings-agent':agent.name, disabled:settingsBusy.has('agent') || (!agent.found && agent.status !== 'your command')});
     radio.checked = !!agent.chosen;
@@ -1145,16 +1153,18 @@ function settingsPage() {
   const home = settingsTab === 'home', inDetail = settingsTab === 'addons' && !!detailAddon;
   const pageName = home ? 'Add-ons' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || '';
   // the tabs: the add-on list and an add-on's own page belong to the Add-ons tab
-  const tabs = (typeof SH_TABS === 'object' ? SH_TABS : ['home', 'rules', 'limits', 'safety', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'])
-    .filter(id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'))).flatMap(id => id === 'people' && phoneAddon ? [id, 'phone'] : [id]);
+  const groups = (typeof SH_GROUPS === 'object' ? SH_GROUPS : [['', ['home', 'rules', 'limits', 'agent', 'copies', 'general', 'people', 'notify', 'inbox', 'signin', 'problems', 'about']]])
+    .map(([name, ids]) => [name, (name === 'Connections and help' && phoneAddon ? ['phone', ...ids] : ids)
+      .filter(id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function')))]);
   const current = settingsTab === 'addons' ? 'home' : settingsTab;
   const tabLabel = id => id === 'home' ? 'Add-ons' : id === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[id];
   const tabHref = id => id === 'home' ? '#settings' : '#settings/' + (SETTINGS_TAB_ADDRESS[id] || id);
   // keyed by the open tab: a new row per tab, so the master tab row brings the open tab into view on a phone
-  const nav = h('nav', {className:'tabs settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs-' + current}, tabs.map(id =>
-    h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id))));
+  const nav = h('nav', {className:'tabs settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs-' + current}, groups.flatMap(([name, ids]) => [
+    name ? h('span', {className:'set-rail-group', 'data-key':'settings-group-' + name}, name) : null,
+    ...ids.map(id => h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id)))]));
   return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab},
-    heading('Settings', typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
+    heading('Settings', home && typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
     h('div', {className:'settings-layout set-layout'}, nav, h('div', {className:'settings-content'},
     pageName && !inDetail ? h('h2', {className:'set-page-h', 'data-key':'settings-page-name'}, pageName) : null,
     home && typeof settingsHomePage === 'function' ? panel('home', settingsHomePage(settings)) : null,
@@ -1167,9 +1177,8 @@ function settingsPage() {
         settingsText('strong', {title:String(settings.folder || ''), 'data-key':'settings-folder-name'}, folderName(settings.folder) || state.workspace)),
         snapshot || !settings.folder ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-copy':String(settings.folder), 'data-key':'settings-copy-path'}, 'Copy path'))))]),
     panel('rules', settingsTab === 'rules' && typeof settingsRulesPage === 'function' ? settingsRulesPage(settings) : []),
-    // ORCH-4150: Limits and Safety rules (pages/settings-limits.js); Helpers at once moved from Your helper to Limits
+    // ORCH-4150: Limits (pages/settings-limits.js); Helpers at once moved from Your helper to Limits
     panel('limits', settingsTab === 'limits' && typeof settingsLimitsPage === 'function' ? settingsLimitsPage(settings) : []),
-    panel('safety', settingsTab === 'safety' && typeof settingsSafetyPage === 'function' ? settingsSafetyPage(settings) : []),
     panel('notify', settingsTab === 'notify' && typeof settingsNotifyPage === 'function' ? settingsNotifyPage(settings) : []),
     panel('copies', copiesCard(settings)),
     panel('problems', [diagCard(settings, false), typeof reportTicketsCard === 'function' ? reportTicketsCard(settings) : null]),

@@ -4182,6 +4182,7 @@ a.addon-tile:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 .settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:2px;border-bottom:0;overflow:visible}
 .settings .set-rail a{display:flex;align-items:center;min-height:40px;padding:8px 12px;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
 .settings .set-rail a:hover{color:var(--text);background:var(--surface-2)}
+.settings .set-rail-group{padding:var(--s3) 12px var(--s1);color:var(--text-muted);font-size:var(--fs-12);font-weight:600}
 .settings .set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
 .set-page-h{margin:0}
 .settings .stack-sm>.btn,.settings .card.pad>.btn{justify-self:start;align-self:flex-start}
@@ -4211,6 +4212,7 @@ a.addon-tile:focus-visible{outline:none;box-shadow:var(--focus-ring)}
   .settings .card-row.ad-row>.grow{flex:1 1 100%}
   .settings .card-row.ad-row>.btn{margin-right:auto}
   .settings .card-row.ad-row>.switch{margin-left:0}
+  .settings .set-rail-group{display:none}
   .settings .settings-nav.set-rail{position:static;flex-direction:row;gap:16px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}
   .settings .set-rail a{flex:none;min-height:44px;padding:8px 4px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:0}
   .settings .set-rail a:hover{background:none}
