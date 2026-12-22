@@ -203,11 +203,16 @@
     const set = (v) => { const p = (D.places || []).find((x) => x.id === id); if (p) p.hidden = v; V.hideN++; V.placeMenu = null; render(); return p; };
     const p = set(hidden);
     if (!p) return;
+    const press = {}, latest = () => placeHide.last[id] === press;
+    placeHide.last = { ...placeHide.last, [id]: press };
     const next = $('[data-places-hidden] > summary'); if (next) next.focus(); // the pressed button is gone
     try {
-      await api('POST', '/app/places/hidden', { workspace: id, hidden });
-      toast(p.name + (hidden ? ' is hidden. You find it under Hidden.' : ' is shown again.'));
-    } catch (x) { if (x instanceof Cut) return cut(); set(!hidden); toast('The change was not saved. Try again.', true); }
+      // one after the other, so the relay ends with the last press; only the last press speaks or goes back
+      const sent = (placeHide.sent || Promise.resolve()).catch(() => {}).then(() => api('POST', '/app/places/hidden', { workspace: id, hidden }));
+      placeHide.sent = sent;
+      await sent;
+      if (latest()) toast(p.name + (hidden ? ' is hidden. You find it under Hidden.' : ' is shown again.'));
+    } catch (x) { if (x instanceof Cut) return cut(); if (!latest()) return; set(!hidden); toast('The change was not saved. Try again.', true); }
   }
   // What is open stays open when the list is drawn again; a click elsewhere or Escape closes the menu.
   document.addEventListener('toggle', (e) => {
