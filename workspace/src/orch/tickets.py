@@ -3704,8 +3704,11 @@ def kind_by_person(ticket: dict) -> bool:
 
 def _set_wrong_by_helper(ticket: dict) -> bool:
     """ORCH-4726: "draft" that a helper set itself and nothing was built on yet: no draft, choice or plan card
-    went to the person. The helper may take it back; a draft the person was shown stays theirs."""
-    return str((ticket.get("kind") or {}).get("by") or "").startswith("agent:") and draft_without_card(ticket)
+    ever went to the person (one taken back counts too). A draft the person was shown stays theirs."""
+    return str((ticket.get("kind") or {}).get("by") or "").startswith("agent:") and not any(
+        isinstance(q.get("card"), dict) and q["card"].get("kind") in PICK_CARD_KINDS
+        for q in ticket.get("questions") or []
+    )
 
 
 def _kind_yes(ticket: dict, q: dict, ans: str) -> str | None:

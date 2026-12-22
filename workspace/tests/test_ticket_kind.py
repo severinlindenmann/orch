@@ -202,6 +202,16 @@ def test_a_helper_takes_its_own_wrong_draft_back(proj, run, new_ticket):  # ORCH
     assert run("ticket", "kind", tid, "other", "--by", "agent:claude")[0] == 2
 
 
+def test_a_draft_card_taken_back_still_keeps_the_kind(proj, run, new_ticket):  # ORCH-4726
+    tid = new_ticket("new look")
+    assert run("ticket", "kind", tid, "draft", "--by", "agent:claude")[0] == 0
+    _show_draft(proj, tid)
+    tickets.apply_op(
+        proj, tid, lambda t: t["questions"][0].update(taken_back={"at": tickets.now(), "why": "x"}), by="orch"
+    )
+    assert run("ticket", "kind", tid, "bug", "--by", "agent:claude")[0] == 2
+
+
 def _ask_kind(proj, tid, text="Change the kind to Small bug?"):
     q = tickets.ask(proj, tid, text, ["yes", "no"], "yes", "agent:claude")
     return (q[1] if isinstance(q, tuple) else q)["id"]

@@ -23,7 +23,8 @@ from pathlib import Path
 
 from orch.errors import Refused
 
-MAX_FILES = 500  # files looked at in one call
+MAX_FILES = 500  # files brought in one call; the next call goes on with the rest
+MAX_BYTES = 200 * 1024 * 1024  # the same for their size together
 MAX_UP = 12  # folders looked at from the current one upwards
 
 
@@ -89,9 +90,9 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _new_files(base: Path, tid: str, ours: bool, state: dict) -> list[tuple[str, list[int], bytes]]:
-    """[(name, stamp, bytes)] of the files that are new or changed since they were gathered last."""
-    from orch import safefile, tickets
+def _new_files(base: Path, tid: str, ours: bool, state: dict) -> list[tuple[str, list[int]]]:
+    """[(name, stamp)] of the files that are new or changed since they were gathered last. Nothing is read."""
+    from orch import tickets
 
     d = base / ".orch" / "tickets" / tid / "artifacts"
     names = []
@@ -108,20 +109,16 @@ def _new_files(base: Path, tid: str, ours: bool, state: dict) -> list[tuple[str,
     if not names:
         return []
     skip = set() if ours else _tracked(base, tid)
-    if skip is None:
-        return []
-    out = []
-    for name, stamp in names[:MAX_FILES]:
-        if name in skip:
-            continue
-        data = None
-        with contextlib.suppress(safefile.TooLarge):
-            data = safefile._read_parts(  # noqa: SLF001 - the one hardened reader
-                base, [".orch", "tickets", tid, "artifacts"], name.split("/"), tickets.MAX_PROOF_BYTES
-            )
-        if data:
-            out.append((name, stamp, data))
-    return out
+    return [] if skip is None else [x for x in names if x[0] not in skip]
+
+
+def _read(base: Path, tid: str, name: str) -> bytes | None:
+    from orch import safefile, tickets
+
+    head = [".orch", "tickets", tid, "artifacts"]
+    with contextlib.suppress(safefile.TooLarge):
+        return safefile._read_parts(base, head, name.split("/"), tickets.MAX_PROOF_BYTES)  # noqa: SLF001
+    return None
 
 
 def _put(root: Path, tid: str, name: str, data: bytes, last: dict) -> str:
@@ -172,19 +169,29 @@ def gather(root: Path, tid: str) -> list[str]:
             if not fresh:
                 continue
             with tickets._locked(root, tid):  # noqa: SLF001
-                state = _state(root, tid)
-                for name, stamp, data in fresh:
-                    last, sha = state.get(name) or {}, _sha(data)
-                    if last.get("sha") != sha:  # the same words again: also when a person deleted the file
+                state, size, count = _state(root, tid), 0, 0
+                try:
+                    for name, stamp in fresh:  # one file in memory at a time
+                        if count >= MAX_FILES or size >= MAX_BYTES:
+                            break
+                        data = _read(base, tid, name)
+                        if not data:
+                            continue
+                        count, size = count + 1, size + len(data)
+                        last, sha = state.get(name) or {}, _sha(data)
+                        if (
+                            last.get("sha") == sha
+                        ):  # the same words again: also when a person deleted the file
+                            state[name] = {**last, "stamp": stamp}
+                            continue
                         with contextlib.suppress(OSError, Refused):
                             kept = _put(root, tid, name, data, last)
                             state[name] = {"sha": sha, "stamp": stamp, "name": kept}
                             got.append(kept)
-                    else:
-                        state[name] = {**last, "stamp": stamp}
-                p = _state_path(root, tid)
-                p.parent.mkdir(parents=True, exist_ok=True)
-                runs._atomic(p, json.dumps(state, ensure_ascii=False) + "\n")  # noqa: SLF001
+                finally:
+                    p = _state_path(root, tid)
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    runs._atomic(p, json.dumps(state, ensure_ascii=False) + "\n")  # noqa: SLF001
     except Exception:  # noqa: BLE001 - the step that called this goes on; the files are still in the copy
         pass
     return got

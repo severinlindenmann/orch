@@ -125,6 +125,16 @@ def test_a_worktree_the_helper_made_counts_but_not_what_git_tracks_there(proj, t
     assert copyfiles.gather(proj, tid) == ["new.md"]
 
 
+@pytest.mark.parametrize("limit", ["MAX_FILES", "MAX_BYTES"])
+def test_many_files_come_in_several_calls(proj, tid, copy, monkeypatch, limit):
+    monkeypatch.setattr(copyfiles, limit, 1)
+    _write(copy, tid, "a.md", "a")
+    _write(copy, tid, "b.md", "b")
+    assert copyfiles.gather(proj, tid) == ["a.md"]
+    assert copyfiles.gather(proj, tid) == ["b.md"]
+    assert copyfiles.gather(proj, tid) == []
+
+
 def test_a_problem_never_stops_the_step(proj, tid, copy, monkeypatch):
     _write(copy, tid, "a.md", "x")
 
