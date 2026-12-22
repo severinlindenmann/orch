@@ -251,6 +251,8 @@ class Upstream:
 
     def app_answer(self, lane, msg: dict):
         """What to do with the answer to this tool call: keep it with its app for the chat. None: no app."""
+        from orch import mcplist
+
         params = msg["params"]
         tool = self.tools.get(params["name"])
         uri = mcpapps.page_of(tool)
@@ -275,7 +277,7 @@ class Upstream:
                 app=app,
                 args=params.get("arguments"),
                 result=result,
-                call=meta.get("claudecode/toolUseId"),
+                call=mcplist.call_id(meta),
             )
 
         return keep
