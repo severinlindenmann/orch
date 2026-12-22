@@ -21,9 +21,7 @@ SOURCES = ("harness", "admin", "workspace", "builtin", "marketplace", "new")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 TIME = re.compile(r"\d{4}-\d\d-\d\dT[0-9:.]+Z")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-SHOWN_STATES = tuple(
-    s for s in CHECKUP_STATES if s != "rejected"
-)  # a dismissed proposal is gone from the page
+SHOWN_STATES = tuple(s for s in CHECKUP_STATES if s != "rejected")  # a dismissed proposal is gone from the page
 
 
 def _text(value, limit):

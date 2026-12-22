@@ -1,7 +1,7 @@
 # The record: `orch.activity/1`
 
 orch records once what agents do: every step, the skill, built-in tool, connection (MCP) and key it used, every helper and
-job, and how it ended. Focus shows it live, the ticket page keeps it, Insights counts it. Every view reads it the same way:
+job, and how it ended. Focus shows it live, the ticket page keeps it, Usage counts it. Every view reads it the same way:
 through `orch record … --json` (add-ons never read the files).
 
 Schema: `activity.schema.json` (one event, plus `$defs/detail_file`). Examples: `examples/activity/`, `examples/activity-detail/`.
@@ -38,12 +38,12 @@ The core names no agent tool here: tool-specific mapping lives in the collectors
   outbox-usage/<YYYY-MM-DD>.json      daily counts waiting for the relay (usage-counts.md)
 ```
 
-Inside the workspace (not the orch home): if the workspace folder syncs to a cloud drive, the records sync too; Insights
+Inside the workspace (not the orch home): if the workspace folder syncs to a cloud drive, the records sync too; Settings
 settings says so. Folders are 0700, files 0600 (POSIX). The record never follows a symlink (`.orch/record` or any part of it
 being a symlink → the writer refuses).
 
 **Recording since.** `meta.json` `since` is set when the first event is written. Nothing is migrated from the old Focus step
-log; Insights shows "Recording since Mon 16 Nov 2026".
+log; Settings shows "Recording since Mon 16 Nov 2026".
 
 ## Ids
 

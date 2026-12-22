@@ -32,7 +32,7 @@ const ctx = {document, window: {}, location: {href: 'http://x/', search: '', ori
   fetch: async () => ({ok: true, json: async () => model})};
 ctx.window.parent = ctx.window;
 vm.createContext(ctx);
-vm.runInContext(require('node:fs').readFileSync(process.argv[2], 'utf8'), ctx);
+for (const f of ['health.js', 'skills.js']) vm.runInContext(require('node:fs').readFileSync(process.argv[2].replace('skills.js', f), 'utf8'), ctx);
 setTimeout(() => {
   const nodes = ids.loaded.all();
   const rows = nodes.filter(n => n.tag === 'tr' && n.attrs.tabindex === '0');

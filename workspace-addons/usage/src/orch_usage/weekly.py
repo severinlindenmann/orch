@@ -55,7 +55,11 @@ def _counted(ticket):
 
 
 def _name(ticket):
-    return {"id": ticket["id"], "key": str(ticket.get("key") or ticket["id"]), "title": str(ticket.get("title") or "")[:200]}
+    return {
+        "id": ticket["id"],
+        "key": str(ticket.get("key") or ticket["id"]),
+        "title": str(ticket.get("title") or "")[:200],
+    }
 
 
 def _blocked(root, open_):
@@ -176,7 +180,12 @@ def _compare(now, then):
 def _rows(items, keep):
     # a ticket row has its key; a Blocked row of a stopped login or add-on has only its words (ORCH-3401)
     return [
-        {"id": str(r.get("id") or ""), "key": str(r.get("key") or ""), "title": str(r.get("title") or ""), **keep(r)}
+        {
+            "id": str(r.get("id") or ""),
+            "key": str(r.get("key") or ""),
+            "title": str(r.get("title") or ""),
+            **keep(r),
+        }
         for r in items
         if isinstance(r, dict) and (r.get("key") or r.get("title"))
     ]

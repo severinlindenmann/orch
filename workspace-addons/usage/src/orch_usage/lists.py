@@ -21,7 +21,9 @@ def build(answer) -> dict:
     out: dict = {}
     for kind, tab in TABS.items():
         rows = [
-            _row(kind, ready["inventory"].get(key, {}), ready["rows"][key]) for key in ready["entries"] if key[0] == kind
+            _row(kind, ready["inventory"].get(key, {}), ready["rows"][key])
+            for key in ready["entries"]
+            if key[0] == kind
         ]
         out[tab] = sorted(rows, key=order)
     lost = lost_view(counts)

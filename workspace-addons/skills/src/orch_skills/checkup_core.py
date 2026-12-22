@@ -359,11 +359,7 @@ def validate_draft(draft) -> None:
         if "event" in e and not _ok(_EVENT, e["event"]):
             _bad("evidence")
     t = draft["target"]
-    if (
-        not isinstance(t, dict)
-        or set(t) != {"kind", "name"}
-        or t["kind"] not in ("skill", "connection", "key")
-    ):
+    if not isinstance(t, dict) or set(t) != {"kind", "name"} or t["kind"] not in ("skill", "connection", "key"):
         _bad("target")
     if not _ok(_NAME, t["name"]):
         _bad("target name")
@@ -470,9 +466,7 @@ def propose(root: Path, draft) -> dict:
     tid, run = caller_ticket(root)
     validate_draft(draft)
     t = draft["target"]
-    if draft["kind"] in ("skill.fix", "skill.new") and not any(
-        _ticket(root, e["ticket"]) for e in draft["evidence"]
-    ):
+    if draft["kind"] in ("skill.fix", "skill.new") and not any(_ticket(root, e["ticket"]) for e in draft["evidence"]):
         _bad("a skill proposal needs at least one real ticket as evidence")
     file_hashes: dict[str, str | None] = {}
     source, version = "workspace", None
@@ -568,9 +562,7 @@ def _cases(root: Path, doc: dict, before: dict, after: dict) -> dict:
         words = set(_WORD.findall(f"{t.get('title', '')} {t.get('done_when', '') or ''}".lower()))
         was = _score(words, f"{doc['target']['name']} {old_fm.get('description', '')}")
         now = _score(words, f"{doc['target']['name']} {new_fm.get('description', '')}")
-        if not touched and before.get("SKILL.md") == after.get(
-            "SKILL.md"
-        ):  # by content, not by path spelling
+        if not touched and before.get("SKILL.md") == after.get("SKILL.md"):  # by content, not by path spelling
             res, say = "same", "SKILL.md was not changed, so the skill fits this ticket as before."
         elif problems:
             res, say = "worse", problems[0]
@@ -744,9 +736,7 @@ def accept(root: Path, pid: str) -> dict:
             if made_folder:  # a failed new skill leaves no empty folder that would block its name
                 with contextlib.suppress(OSError):
                     folder.rmdir()
-            raise CheckupError(
-                "The change could not be written. Nothing was changed.", "not_available"
-            ) from None
+            raise CheckupError("The change could not be written. Nothing was changed.", "not_available") from None
         after = skill_version(skill_files(folder)) if _plain_dir(folder) else None
         at = _now()
         doc.update(status="accepted", before=before, decided={"op": "accept", "at": at},
@@ -779,9 +769,7 @@ def rollback(root: Path, pid: str) -> dict:
             try:
                 data = _target_path(kept, rel).read_bytes()
             except OSError:
-                raise CheckupError(
-                    "The kept files are missing. Nothing was rolled back.", "changed"
-                ) from None
+                raise CheckupError("The kept files are missing. Nothing was rolled back.", "changed") from None
             if sha(data) != h:
                 raise CheckupError("The kept files were changed. Nothing was rolled back.", "changed")
             old[rel] = data
@@ -865,9 +853,7 @@ def listing(root: Path, light: bool = False) -> dict:
 KEEP_TICKETS = 5  # the newest check-up tickets kept in checkups.json (a proposal must come from one of them)
 LOOK_TICKETS = 2  # the newest ones asked whether a check-up runs, beside the weekly and the last one
 STATUS_TIMEOUT = 10
-STARTING_FOR = (
-    60  # seconds a Start claim holds (past the page's 55 s for a Start); a click inside it is "busy"
-)
+STARTING_FOR = 60  # seconds a Start claim holds (past the page's 55 s for a Start); a click inside it is "busy"
 
 
 def _watched(st: dict) -> list[str]:
@@ -959,9 +945,7 @@ def finder(root: Path, days: int = 30) -> dict:
 
 def finder_text(f: dict) -> str:
     lines = [f"- {x['text']}" for x in f["candidates"][:30]] or ["- nothing stands out in the counts"]
-    return f"Last 30 days: {f['runs']} runs on {f['tickets']} tickets. What the counts show:\n" + "\n".join(
-        lines
-    )
+    return f"Last 30 days: {f['runs']} runs on {f['tickets']} tickets. What the counts show:\n" + "\n".join(lines)
 
 
 NOTE = (

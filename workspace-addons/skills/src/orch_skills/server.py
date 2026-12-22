@@ -232,7 +232,9 @@ def make_server(root: Path, port: int = DEFAULT_PORT, gather=None, nonce: str | 
     data = PageData(root.resolve(), gather)
     health = PageData(root.resolve(), checkup.page)
     nonce = os.environ.get(NONCE_ENV, "") if nonce is None else nonce
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, data=data, health=health, nonce=nonce, vouch=vouch))
+    return ThreadingHTTPServer(
+        ("127.0.0.1", port), partial(Handler, data=data, health=health, nonce=nonce, vouch=vouch)
+    )
 
 
 def serve_in_background(root: Path, port: int | None = None) -> ThreadingHTTPServer | None:

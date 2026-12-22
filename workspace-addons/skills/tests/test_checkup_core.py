@@ -153,9 +153,7 @@ def test_vector_commands_match_the_read_only_list():
 
 
 def test_validate_draft_matches_the_draft_schema():
-    v = Draft202012Validator(
-        {"$ref": "#/$defs/draft", "$defs": SCHEMA["$defs"]}, format_checker=FormatChecker()
-    )
+    v = Draft202012Validator({"$ref": "#/$defs/draft", "$defs": SCHEMA["$defs"]}, format_checker=FormatChecker())
     good = VEC["from_draft"][0]["draft"]
     for ex in (
         good, {**good, "title": "x" * 121}, {**good, "likely": "no"}, {**good, "evidence": [{"ticket": "bad"}]},
@@ -278,9 +276,7 @@ def test_test_says_same_when_skill_md_was_not_touched(ws, inrun):
     other = {"files": [{"path": "notes/a.md", "after": "a\n"}]}
     res = cc.run_test(ws, proposed(ws, change=other))
     assert [c["result"] for c in res["tests"]["detail"]] == ["same"] and res["tests"]["state"] == "passed"
-    (
-        ws / ".agents/skills/invoice-export/SKILL.md"
-    ).unlink()  # a skill with no SKILL.md is not made worse by a note
+    (ws / ".agents/skills/invoice-export/SKILL.md").unlink()  # a skill with no SKILL.md is not made worse by a note
     res = cc.run_test(ws, proposed(ws, change=other))
     assert [c["result"] for c in res["tests"]["detail"]] == ["same"] and res["tests"]["state"] == "passed"
 
@@ -339,10 +335,7 @@ def test_accept_refuses_a_proposal_changed_after_the_test(ws, inrun):
     p.write_text(json.dumps(doc))
     with pytest.raises(cc.CheckupError) as e:
         cc.accept(ws, pid)
-    assert (
-        e.value.code == "changed"
-        and b"evil" not in (ws / ".agents/skills/invoice-export/SKILL.md").read_bytes()
-    )
+    assert e.value.code == "changed" and b"evil" not in (ws / ".agents/skills/invoice-export/SKILL.md").read_bytes()
 
 
 def test_accept_refusal_codes(ws, inrun):
@@ -429,7 +422,7 @@ def test_the_whole_flow_with_real_locks(ws, inrun):
 # ------------------------------------------------------------------------------------------ list / show / start / weekly
 
 
-def test_list_show_and_cli(ws, inrun, capsys):
+def test_list_show_and_cli(ws, inrun, capsys, monkeypatch):
     pid = mk_tested(ws)
     assert cli.main(["--dir", str(ws), "checkup", "list", "--json"]) == 0
     res = json.loads(capsys.readouterr().out)
@@ -441,6 +434,9 @@ def test_list_show_and_cli(ws, inrun, capsys):
     shown = json.loads(capsys.readouterr().out)
     assert shown["diff"][0]["path"] == "SKILL.md" and "as you like" in shown["diff"][0]["before_text"]
     assert len(shown["hash"]) == 64
+    monkeypatch.setattr(cli, "_a_helper_runs_this", lambda: False)  # a person in their own terminal decides
+    for name in ("ORCH_RUN", "ORCH_AGENT"):
+        monkeypatch.delenv(name, raising=False)
     assert cli.main(["--dir", str(ws), "checkup", "accept", "pr_nonexist01", "--json"]) == 2
     assert json.loads(capsys.readouterr().out)["code"] == "not_found"
     assert cli.main(["--dir", str(ws), "checkup", "accept", pid, "--json"]) == 0

@@ -148,7 +148,7 @@ def test_install_script_puts_addons_back():
 # Every add-on that once shipped in workspace-addons/ and was removed. Removing another one from the
 # repository: add its name here (test_every_removed_addon_is_listed fails until then); the tests below then
 # prove an install that still lists it updates and can remove it.
-REMOVED_ADDONS = ("dashboard-tester", "scheduler", "sheets")
+REMOVED_ADDONS = ("dashboard-tester", "insights", "scheduler", "sheets")
 # Of those, the ones a release still ships: they keep a placeholder package in workspace-addons/<name>.
 PLACEHOLDERS = ("dashboard-tester",)
 

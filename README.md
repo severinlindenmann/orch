@@ -300,9 +300,8 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
 | 🔀 | **pull-requests** | Pull requests with their checks on each ticket; merge when green and the merge queue |
 | 📁 | **files** | Browse and search every file in the workspace |
 | 🧠 | **lessons** | Helpers remember what they learned here |
-| 📊 | **insights** | What your helpers used in the last 30 days |
-| 💳 | **usage** | The accounts your helpers spend on, their limits and order |
-| 🛠️ | **skills** | Everything your helpers get here, and what is turned off |
+| 💳 | **usage** | The accounts your helpers spend on, their limits and order, and what the helpers did |
+| 🛠️ | **skills** | Everything your helpers get here, what is turned off, and a health check |
 | ⚙️ | **services** | Keep background jobs running (a web preview, a watcher) |
 | 🌐 | **browse** | Helpers read public web pages in a private browser |
 | 🗒️ | **personal** | Your notes, meetings, calendar and mail, shared with helpers only by your rules (preview) |

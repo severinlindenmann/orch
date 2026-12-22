@@ -100,12 +100,6 @@ tier = "orch"
 why = "Background jobs for people who run their own programs"
 
 [[addon]]
-name = "insights"
-path = "workspace-addons/insights"
-tier = "orch"
-why = "Read-only counts; nice to have"
-
-[[addon]]
 name = "files"
 path = "workspace-addons/files"
 tier = "orch"

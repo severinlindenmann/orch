@@ -7,11 +7,11 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+
 from orch import hider
 from orch.collect_execjson import detail_name
-from orch.record import RecordWriter, read_detail, read_run
-
 from orch.collect_streamjson import StreamJsonMapper, collect, map_stream
+from orch.record import RecordWriter, read_detail, read_run
 
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "workspace/tests/fixtures/w2b/claude"
@@ -535,7 +535,9 @@ def test_reading_a_skill_file_is_a_skill_use():
     """ORCH-3487: orch's blocks say "Read .agents/skills/<name>/SKILL.md"; that read is a use of the skill."""
     from orch.collect_streamjson import describe_tool
 
-    used = lambda name, inp: describe_tool(name, inp)[0]
+    def used(name, inp):
+        return describe_tool(name, inp)[0]
+
     assert used("Read", {"file_path": "/w/.agents/skills/orch/SKILL.md"})["name"] == "orch"
     assert used("Read", {"file_path": "/w/.agents/skills/orch/SKILL.md"})["source"] == "workspace"
     assert used("Read", {"file_path": "/h/.claude/skills/notes/SKILL.md"})["source"] == "harness"

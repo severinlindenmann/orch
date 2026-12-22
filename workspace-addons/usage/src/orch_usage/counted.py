@@ -6,7 +6,6 @@ from datetime import datetime, timedelta
 from importlib import resources
 
 from jsonschema import Draft202012Validator, FormatChecker
-
 from orch.needslook import needs_look
 
 SCHEMA = json.loads(resources.files("orch_usage").joinpath("counts-answer.schema.json").read_text())
@@ -321,5 +320,3 @@ def _real_day(day):
 
 def _day_name(day):
     return f"{int(day[8:10])} {_MONTHS[int(day[5:7]) - 1]}"
-
-

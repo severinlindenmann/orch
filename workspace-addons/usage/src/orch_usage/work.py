@@ -14,8 +14,6 @@ import threading
 import time
 from pathlib import Path
 
-from . import lists, team, weekly
-
 TOKENS = ("tokens", "--days", "30", "--json")
 WEEK = ("usage", "week", "--json")
 COUNTS = ("record", "counts", "--days", "30", "--json")
@@ -88,6 +86,8 @@ class Work:
         self._kept = {argv: Kept(root, argv, read) for argv in (TOKENS, WEEK, COUNTS)}
 
     def card(self, name: str) -> dict:
+        from . import lists, team, weekly  # with the first look at Work: the switching loop starts without them
+
         argv = {"people": TOKENS, "week": WEEK, "used": COUNTS}[name]
         answer = self._kept[argv].get()
         if answer is BUSY:

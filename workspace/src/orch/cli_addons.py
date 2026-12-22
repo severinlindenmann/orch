@@ -41,7 +41,9 @@ def add_parsers(sub, common) -> None:
     x = a.add_parser("uninstall", parents=[common], help="uninstall an add-on")
     x.add_argument("name")
     x = a.add_parser(
-        "dismiss", parents=[common], help="put away the Home row about an add-on that is part of another one now"
+        "dismiss",
+        parents=[common],
+        help="put away the Home row about an add-on that is part of another one now",
     )
     x.add_argument("name")
     x = a.add_parser("list", parents=[common], help="the add-ons and whether each is on here")

@@ -1129,7 +1129,8 @@ def _fake_agent(tmp_path, root):
 
 
 def test_a_helpers_steps_are_recorded_with_no_addon_at_all(proj, monkeypatch):
-    """ORCH-4795: orch reads Claude's output itself, so the counts go on when the page that shows them is off."""
+    """ORCH-4795: orch reads Claude's output itself, so the counts go on when the page that shows them is
+    off."""
     from orch import adapters, addons, config
 
     argv, seen = _fake_agent(proj, proj)

@@ -2201,7 +2201,9 @@ def _setting_rules(root) -> list[dict]:
         return []
 
 
-_DETAIL_FRESH = 300.0  # seconds the size of the kept details is not measured again (it walks the whole record)
+_DETAIL_FRESH = (
+    300.0  # seconds the size of the kept details is not measured again (it walks the whole record)
+)
 _detail_mb: dict[str, tuple[float, int | None]] = {}
 
 

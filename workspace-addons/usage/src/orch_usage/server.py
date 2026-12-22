@@ -122,7 +122,9 @@ class Handler(BaseHTTPRequestHandler):
         sent = [self.headers.get(h) or "" for h in VOUCH_HEADERS]
         if not any(sent):
             return False
-        return any(s and k and hmac.compare_digest(s.encode(), k.encode()) for s, k in zip(sent, self.vouch()))
+        return any(
+            s and k and hmac.compare_digest(s.encode(), k.encode()) for s, k in zip(sent, self.vouch())
+        )
 
     def _fence(self, api: bool, signed_in: bool = False) -> str | None:
         try:
@@ -206,7 +208,9 @@ def make_server(
     data = PageData(root.resolve(), gather)
     work = Work(root.resolve(), read) if read else Work(root.resolve())
     nonce = os.environ.get(NONCE_ENV, "") if nonce is None else nonce
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, data=data, work=work, nonce=nonce, vouch=vouch))
+    return ThreadingHTTPServer(
+        ("127.0.0.1", port), partial(Handler, data=data, work=work, nonce=nonce, vouch=vouch)
+    )
 
 
 def serve_in_background(root: Path, port: int | None = None) -> ThreadingHTTPServer | None:

@@ -225,18 +225,3 @@ def test_a_request_checks_only_its_own_session(tws, monkeypatch):
     assert dashlogin.session(tws, s["cookie"], s["page"])
     assert dashlogin.alive(tws, s["sid"])
     assert not {o["sid"] for o in others} & set(checked)
-
-
-def test_sign_out_everywhere_ends_sessions_even_when_the_insights_note_fails(tws, monkeypatch):
-    """ORCH-3724: end_all wrote the Insights end note first; a failed write left every browser signed in."""
-    from orch import pagesession
-
-    s = legacy_token_session(tws)
-
-    def boom(root):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(pagesession, "end_insights_session", boom)
-    with pytest.raises(OSError):
-        dashlogin.end_all(tws)
-    assert dashlogin.session(tws, s["cookie"], s["page"]) is None

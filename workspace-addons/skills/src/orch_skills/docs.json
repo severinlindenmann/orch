@@ -72,11 +72,7 @@
      ],
      [
       "orch skills off <id>",
-      "turn one off in this workspace (a person only)"
-     ],
-     [
-      "orch skills on <id>",
-      "turn it on again (a person only)"
+      "turn one off here; orch skills on turns it on again (a person only)"
      ],
      [
       "orch skills new <name>",

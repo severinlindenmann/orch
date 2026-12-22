@@ -56,14 +56,8 @@
  "workspace/src/orch/collect_streamjson.py": {
   "Agent": 1
  },
- "workspace-addons/insights/src/orch_insights/lists.py": {
+ "workspace-addons/usage/src/orch_usage/counted.py": {
   "agent": 1
- },
- "workspace-addons/insights/src/orch_insights/overview.py": {
-  "agent": 1
- },
- "workspace-addons/insights/src/orch_insights/settings.py": {
-  "agents": 1
  },
  "workspace-addons/lessons/src/orch_lessons/store.py": {
   "agent": 2

@@ -11,7 +11,11 @@ import pytest
 from orch_usage import server, work
 
 PERSON, READER = "person-word-" + "p" * 20, "reader-word-" + "r" * 20
-WEEK = {"schema": "orch.insights.week/1", "done": [{"id": "t_1", "key": "ORCH-1", "title": "A"}], "done_before": 1}
+WEEK = {
+    "schema": "orch.insights.week/1",
+    "done": [{"id": "t_1", "key": "ORCH-1", "title": "A"}],
+    "done_before": 1,
+}
 
 
 @pytest.fixture
@@ -23,7 +27,9 @@ def served(ws):
         return WEEK if argv == work.WEEK else None
 
     model = {"accounts": [], "switcher": False, "warnings": []}
-    srv = server.make_server(ws, 0, gather=lambda root: model, nonce="", read=read, vouch=lambda: (PERSON, READER))
+    srv = server.make_server(
+        ws, 0, gather=lambda root: model, nonce="", read=read, vouch=lambda: (PERSON, READER)
+    )
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv.server_address[1], asked
     srv.shutdown()

@@ -21,16 +21,16 @@ function changeError(result) {
 // ORCH-4795: an add-on that became part of another one which is not on here: turn that one on, or never be asked again
 function movedRow(row, key) {
   const to = row.turn_on, busy = locks.has(key);
-  const run = async (op, args, said) => {
+  const later = button('Not now', 'quiet sm', async () => {
     if (changeUnavailable() || locks.has(key)) return;
     locks.add(key); render();
     try {
-      const result = await act(op, args);
-      window.orch.toast(result.ok ? said : changeError(result), result.ok ? 'ok' : 'error');
+      const result = await act('addon.dismiss', {name:to.old});
+      window.orch.toast(result.ok ? 'You can turn it on later in Settings › Add-ons.' : changeError(result), result.ok ? 'ok' : 'error');
     } finally { locks.delete(key); render(); }
-  };
-  const later = button('Not now', 'quiet sm', () => run('addon.dismiss', {name:to.old}, 'You can turn it on later in Settings › Add-ons.'));
-  const on = button(busy ? 'Working…' : 'Turn on ' + to.label, 'outline sm', () => run('addon.set', {name:to.name, on:true}, to.label + ' is on.'));
+  });
+  // the one window that adds an add-on: what it does, one Yes, then its steps (it may have to be installed first)
+  const on = button('Turn on ' + to.label, 'outline sm', () => { if (!changeUnavailable()) addonCatalog(null, to.name, true); });
   later.dataset.key = key + '-later'; on.dataset.key = key + '-on';
   later.disabled = on.disabled = busy;
   return h('div', {className:'card-row home-need need-acts', 'data-key':key, 'data-need-row':row.id},

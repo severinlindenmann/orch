@@ -375,3 +375,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
+- 2026-12-22 (ORCH-4795, owner pick A on ORCH-4746): **Insights is the Work tab of Usage.** Usage has two tabs: Accounts
+  (opens first) and Work, read only when it is opened. The health check is on Skills; recording, sharing and deleting a
+  ticket's details are in Settings, This workspace, and belong to orch itself (the `insights.*` settings keep their names
+  and values). Insights ends as an add-on. A workspace that had only Insights gets one row on Home; orch never turns
+  Usage on by itself.

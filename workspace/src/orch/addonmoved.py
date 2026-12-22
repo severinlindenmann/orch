@@ -1,11 +1,13 @@
 """An add-on that is part of another one now (ORCH-4795: Insights went into Usage and Skills).
 
-The manifest of the add-on that took a part over says so (`[replaces.<old name>]`, contracts/addon-manifest.md):
+The manifest of the add-on that took a part over says so (`[replaces.<old name>]`,
+contracts/addon-manifest.md):
 `commands` = the old commands it answers for one release, `title` and `text` = the words of the one Home row a
 workspace gets that had the old add-on on and not this one. Only the add-ons orch ships are read (the bundled
 manifests), so an add-on from elsewhere can never take another one's place. Nothing is turned on by itself.
 
-The row lives in `.orch/addons/<old name>/moved.json` (kept out of git, like everything there) until the person
+The row lives in `.orch/addons/<old name>/moved.json` (kept out of git, like everything there) until the
+person
 turns the new add-on on or says Not now; then it never comes back.
 """
 
@@ -57,13 +59,16 @@ def _write(root: Path, old: str, data: dict) -> None:
 
 
 def retired(root: Path, old: str, on: set[str]) -> list[str]:
-    """`orch update` took `old` off this workspace; `on` = what was on here. Leaves the Home row where the add-on
+    """`orch update` took `old` off this workspace; `on` = what was on here. Leaves the Home row where the
+    add-on
     that shows its numbers is off, and stops a repeat only that add-on's commands could serve. Lines for the
     person; [] when nothing took its place."""
     new = successors(old)
     if not new:
         return []
-    lines = [f"{_title(old) or f'The {old} add-on is part of other add-ons now.'} Your files stay as they are."]
+    lines = [
+        f"{_title(old) or f'The {old} add-on is part of other add-ons now.'} Your files stay as they are."
+    ]
     for name, spec in new.items():
         if name in on or old not in on:
             continue
@@ -157,14 +162,17 @@ def command(old: str, argv: list[str]) -> str | None:
 
 
 def dispatch(root: Path, old: str, argv: list[str]) -> int:
-    """`orch <old> …` for one release: the same command of the add-on that has it now, which is named on stderr
+    """`orch <old> …` for one release: the same command of the add-on that has it now, which is named on
+    stderr
     (stdout stays the command's own answer)."""
     import sys
 
     name = command(old, argv)
     if name is None:
         to = " and ".join(addons.display_title(n) for n in successors(old)) or "other add-ons"
-        raise Refused(f"{addons.display_title(old)} is part of {to} now. See what is on here: orch addon list")
+        raise Refused(
+            f"{addons.display_title(old)} is part of {to} now. See what is on here: orch addon list"
+        )
     if name not in addons.active(root):
         raise Refused(
             f"`orch {old} {argv[0]}` is `orch {name} {argv[0]}` now. {addons.not_on_message(root, name)}"

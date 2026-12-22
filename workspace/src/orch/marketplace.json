@@ -27,10 +27,6 @@
   "tier": "built-in",
   "why": "Watching and answering helpers is the main loop of orch"
  },
- "insights": {
-  "tier": "orch",
-  "why": "Read-only counts; nice to have"
- },
  "lessons": {
   "tier": "built-in",
   "why": "Part of how helpers work in a workspace"

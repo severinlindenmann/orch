@@ -51,7 +51,9 @@ def test_the_three_choices_and_no_private_words(answer):
     assert drive["uses"] is None and drive["state"] == "Can't tell yet" and drive["last_seen"] is None
 
 
-@pytest.mark.parametrize("case", json.loads((CONTRACTS / "vectors/counts-v1.json").read_text())["denominators"])
+@pytest.mark.parametrize(
+    "case", json.loads((CONTRACTS / "vectors/counts-v1.json").read_text())["denominators"]
+)
 def test_contract_vectors(case, nothing):
     answer = copy.deepcopy(nothing)
     answer["runs"] = len(case["runs"])
@@ -116,7 +118,13 @@ def test_first_day_and_unmeasured_connections(answer, nothing):
 
 @pytest.mark.parametrize(
     "change",
-    [{"schema": "orch.counts/2"}, {"runs": -1}, {"items": [None]}, {"inventory": []}, {"since": "yesterdayZ"}],
+    [
+        {"schema": "orch.counts/2"},
+        {"runs": -1},
+        {"items": [None]},
+        {"inventory": []},
+        {"since": "yesterdayZ"},
+    ],
 )
 def test_an_unreadable_answer_is_an_error_never_zeros(answer, change):
     assert lists.build({**answer, **change}) == {"error": counted.ERROR}

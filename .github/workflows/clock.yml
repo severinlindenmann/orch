@@ -100,7 +100,7 @@ jobs:
             [ -d "$d/tests" ] && [ -x "$d/.venv/bin/python" ] || continue
             echo "::group::$d"
             # the same number of workers as the add-on's own job in addons.yml (test order stays as there)
-            case "$d" in */dashboard/|*/automation/|*/sync/|*/focus/|*/insights/) n=auto ;; *) n=2 ;; esac
+            case "$d" in */dashboard/|*/automation/|*/sync/|*/focus/) n=auto ;; *) n=2 ;; esac
             # --timeout-method=thread: a test stuck where a signal cannot reach it still ends, with every stack shown
             (cd "$d" && PATH="$PWD/.venv/bin:$PATH" ../../scripts/at-clock.sh "${{ matrix.at }}" .venv/bin/python -m pytest -q -n $n -p no:cacheprovider -rfE --timeout 120 --timeout-method=thread $skip) || failed="$failed $d"
             echo "::endgroup::"

@@ -21,7 +21,7 @@ def _texts():
     pages = [
         *REPO.glob("workspace-addons/dashboard/src/orch_dashboard/web/*.js"),
         *REPO.glob("workspace-addons/dashboard/src/orch_dashboard/web/pages/*.js"),
-        *REPO.glob("workspace-addons/insights/src/orch_insights/web/*.js"),
+        *REPO.glob("workspace-addons/usage/src/orch_usage/web/*.js"),
         *REPO.glob("workspace/src/orch_ui/static/*.js"),
         *REPO.glob("workspace-addons/dashboard/mockup/login/*.html"),
     ]

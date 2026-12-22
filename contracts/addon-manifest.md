@@ -236,7 +236,7 @@ Add-ons without `background` are ignored by all three. The core never starts any
 
 `record`, `job`, `secret`, `conn` (and the `run screen` / `run type` subcommands, under the reserved `run`) are core commands;
 no add-on may take these names (schema; `screen` and `type` are reserved too so they never look like core verbs). Add-ons
-(Focus, Insights, the dashboard) read records, jobs, sessions and counts **only** through them, never from `.orch/record/`,
+(Focus, Usage, the dashboard) read records, jobs, sessions and counts **only** through them, never from `.orch/record/`,
 `.orch/run/` or the key folder:
 
 | Command | Answer | Contract |

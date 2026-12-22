@@ -122,7 +122,8 @@ def tier_of(name: str) -> dict:
 # Add-ons orch shipped once and took away (Sheets: owner, 14 Dec, ORCH-4130). A workspace that still lists
 # one loses it on update (_retire_removed): its skill and its block in the instruction files go and it leaves
 # the workspace's add-on list. The person's own files (the sheets/ folder) and the add-on's folder under
-# .orch/addons stay as they are. One whose parts went into other add-ons (Insights, ORCH-4795) is named in their
+# .orch/addons stay as they are. One whose parts went into other add-ons (Insights, ORCH-4795) is named in
+# their
 # manifests (`[replaces.<name>]`, addonmoved.py).
 REMOVED_ADDONS = ("sheets", "insights")
 
@@ -1693,8 +1694,9 @@ def _check_rule_area(m: dict) -> None:
 
 
 def _check_replaces(m: dict) -> None:
-    """[replaces.<old name>] (ORCH-4795): this add-on took over a part of one that left orch. commands = the old
-    commands it answers for one release; title and text = the Home row of a workspace that had only the old one."""
+    """[replaces.<old name>] (ORCH-4795): this add-on took over a part of one that left orch. commands = the
+    old commands it answers for one release; title and text = the Home row of a workspace that had only the old
+    one."""
     r = m.get("replaces")
     if r is None:
         return

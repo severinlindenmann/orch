@@ -54,14 +54,15 @@ def test_no_function_reimports_a_module_level_orch_name():
 
 def test_print_launch_url_names_this_computer_as_other_computers_reach_it(tmp_path, monkeypatch, capsys):
     """Remote listening on (ORCH-106): the printed sign-in link uses the [dashboard] listen name and port,
-    read from the settings file (never a link the add-on hands back); other pages keep their local link."""
+    read from the settings file (never a link the add-on hands back); an add-on page has no sign-in of its
+    own."""
     (tmp_path / ".orch").mkdir()
     (tmp_path / ".orch" / "config.toml").write_text(
         '[dashboard]\nlisten = "0.0.0.0"\nlisten_port = 8791\nlisten_name = "Dev.Example"\n'
     )
     rows = [
         {"addon": "dashboard", "url": "http://127.0.0.1:8421"},
-        {"addon": "insights", "url": "http://127.0.0.1:8422"},
+        {"addon": "usage", "url": "http://127.0.0.1:8422"},
     ]
     monkeypatch.setattr(services, "start", lambda root: rows)
     monkeypatch.setattr(worktrees, "schedule_sweep", lambda root: None)
@@ -71,7 +72,7 @@ def test_print_launch_url_names_this_computer_as_other_computers_reach_it(tmp_pa
     cli_status._services_cmd(args, tmp_path)
     out = capsys.readouterr().out
     assert "launch dashboard: http://dev.example:8791/#launch=tok123" in out
-    assert "launch insights: http://127.0.0.1:8422/#launch=tok123" in out
+    assert "launch usage" not in out
 
 
 def test_behind_a_gateway_every_link_names_the_gateway(tmp_path):

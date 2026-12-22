@@ -58,7 +58,7 @@ jobs:
     # The add-on suites that take under a minute each, one runner for all (ORCH-1118, #2492): as nine jobs they took
     # nine runners plus setup and a merge queue group waited up to 10 min for free runners. One step set per add-on
     # (scripts/ci_light.py reads them); each runs even after an earlier one failed, so every red suite shows.
-    # The Insights suite includes the check that the bundled counts schema equals the contract (#590).
+    # The Usage suite includes the check that the bundled counts schema equals the contract (#590).
     runs-on: ${{ fromJSON(inputs.checks) }}
     timeout-minutes: 12
     steps:
@@ -94,18 +94,6 @@ jobs:
       - name: "focus: tests"
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/focus
-        run: uv run pytest -q -n auto
-      - name: "insights: install"
-        if: ${{ !cancelled() }}
-        working-directory: workspace-addons/insights
-        run: uv sync
-      - name: "insights: ruff"
-        if: ${{ !cancelled() }}
-        working-directory: workspace-addons/insights
-        run: uv run ruff check . && uv run ruff format --check .
-      - name: "insights: tests"
-        if: ${{ !cancelled() }}
-        working-directory: workspace-addons/insights
         run: uv run pytest -q -n auto
       - name: "lessons: install"
         if: ${{ !cancelled() }}
@@ -190,7 +178,7 @@ jobs:
       - name: "skills: page script"
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/skills
-        run: node --check src/orch_skills/web/skills.js
+        run: node --check src/orch_skills/web/skills.js && node --check src/orch_skills/web/health.js
       - name: "skills: tests"
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/skills
@@ -398,7 +386,7 @@ jobs:
     # clickthroughs off): it runs the Focus click-through, and a break there must show red on develop and open its fix
     # ticket, not only split every queue group that touches Focus (ORCH-1457: step 12 was red in groups for a night
     # while develop looked green). No condition: it runs whenever this workflow is called.
-    # Loads every Insights and dashboard screen in headless Chromium and fails on a console error, an uncaught exception,
+    # Loads the Work part of Usage and the dashboard screens in headless Chromium and fails on a console error, an uncaught exception,
     # a failed request or a missing window global: a page that throws at load must never reach develop.
     runs-on: ${{ fromJSON(inputs.mac_jobs_runs_on) }}
     # Three parts, each a job of its own (ORCH-1654): all in one job the Focus click-through alone took 8 of the 10
