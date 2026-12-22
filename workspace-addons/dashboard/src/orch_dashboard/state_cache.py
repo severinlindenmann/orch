@@ -52,6 +52,10 @@ IDLE_SHARE = 0.05
 # changed, that request waits for one build begun after it, at most this long, instead of showing the old copy
 # (Windows walk R75: a ticket made after `orch init --recommended` started the dashboard was missing for seconds).
 REST_WAIT = 15.0
+# ORCH-4802: that wait was 10 to 18 s on a big, busy computer. When at most this many ticket files changed since the
+# last full build, those tickets are read into the copy instead (as a click's answer, patch_ticket), so the first
+# page still holds them, and the whole build follows on the page's event stream.
+REST_PATCH = 3
 # The first open right after a start (ORCH-3652): the warm build takes seconds on a big workspace (2.7 s at 6,000
 # tickets) and the first page waited for all of it. Each full build is kept in SAVED (the first one at once, then
 # at most every SAVE_EVERY seconds, one writer at a time); the next start answers its first requests with that copy
@@ -130,6 +134,16 @@ def write_saved(root: Path, state: dict) -> None:
         raise
 
 
+def _listed_ticket(root: Path, tid: str) -> bool:
+    """A ticket the lists show: not Chat, the Manager or a session without a ticket. False when it can't say."""
+    try:
+        from orch import tickets as core
+
+        return not core.is_hidden(json.loads((root / ".orch" / "tickets" / f"{tid}.json").read_bytes()))
+    except Exception:  # noqa: BLE001 - no orch or a file that cannot be read: the full build says
+        return False
+
+
 class StateCache:
     def __init__(self, root: Path, orch_bin: str | None, revisions=None):
         self.root, self.orch_bin, self.revisions = root, orch_bin, revisions
@@ -166,6 +180,8 @@ class StateCache:
         # the last run's copy (ORCH-3652), served only until the first build of this run is stored (see warm())
         self.saved: dict | None = None
         self.looks: dict = {}  # fingerprint -> the ticket files of that look, for the last few builds
+        self.built_files: dict = {}  # the ticket files the last full build saw (a quick copy leaves them)
+        self.rest_patching = threading.Lock()  # one request at a time brings the copy up to date after a rest
         self.looking = False  # warm() looks for the copy (set by expect_saved() before requests)
         self.saved_read = threading.Event()  # set once warm() has looked for the copy
         self.saving = False  # one writer of SAVED at a time
@@ -248,6 +264,7 @@ class StateCache:
             self.state, self.at, self.sig = state, time.monotonic(), sig
             if began is not None:
                 self.built_began = began
+                self.built_files = self.looks.get(sig) or {}
                 self.saved = None  # a build of this run: the last run's copy is never served again
             gen = self.gen
             self.stored.notify_all()
@@ -382,6 +399,44 @@ class StateCache:
             if self.rest_since == since:
                 self.rest_since = None
 
+    def _patch_rested(self, since: float, files: dict) -> bool:
+        """After a rest: read the few tickets that changed since the last full build into the copy and start that
+        build, instead of waiting for it. False when that cannot say everything (no look at the files, a ticket
+        file gone, too many, a ticket that cannot be read or is never listed): the request waits as before."""
+        with self.rest_patching:
+            with self.lock:
+                if self.rest_since != since:  # the page's other request did it meanwhile
+                    return True
+                old = self.built_files
+            if not old or not files or any(k[0] == "ticket" and k not in files for k in old):
+                return False
+            changed = [k[1][:-5] for k, v in files.items() if k[0] == "ticket" and old.get(k) != v]
+            if not 0 < len(changed) <= REST_PATCH:
+                return False
+            # twice: the woken watcher may store its own quick copy of one of them meanwhile
+            for _ in range(2):
+                with self.lock:
+                    state, gen = self.state, self.gen
+                listed = {t["id"] for t in state["tickets"]}
+                try:
+                    for tid in changed:
+                        if tid not in listed and not _listed_ticket(self.root, tid):
+                            return False
+                        state = patch_ticket(self.root, self.orch_bin, state, tid)
+                        if state is None:
+                            return False
+                except Exception:  # noqa: BLE001 - the full build says what is wrong
+                    return False
+                self._store(state, None, gen=gen)
+                with self.lock:
+                    if self.state is state:
+                        self.rest_since = None
+                        break
+            else:
+                return False
+        self.kick(urgent=True)
+        return True
+
     def get(self, request: bool = True) -> tuple[dict, float]:
         """The copy for a page. request=False: the start's warm build, which does not count as somebody asking."""
         self._asked()
@@ -412,7 +467,8 @@ class StateCache:
                 if same and self.rest_since == since:
                     self.rest_since = None
             if not same:
-                self._wait_build(since)
+                if not self._patch_rested(since, tickets):
+                    self._wait_build(since)
             elif look is not None and look != self.sig:
                 self.kick(urgent=True)
         with self.lock:
