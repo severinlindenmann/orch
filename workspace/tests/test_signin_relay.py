@@ -880,3 +880,14 @@ def test_hide_without_a_handover_is_refused(tws):
     with pytest.raises(Refused, match="Sign in again"):
         signin_relay.hide_place(tws, {"sid": s["sid"]}, "ws_rigi", True)
     assert not fake(tws).sent
+
+
+def test_a_first_list_that_crosses_a_hide_is_not_kept(tws):
+    fake(tws).items = [{**i, "hidden": False} for i in fake(tws).items]
+    s = _places_session(tws)
+    me = {"sid": s["sid"]}
+    fake(tws).on_places = lambda: signin_relay.hide_place(tws, me, "ws_rigi", True)
+    signin_relay.places(tws, me)
+    fake(tws).on_places = None
+    fake(tws).items = [{**i, "hidden": i["id"] == "ws_rigi"} for i in fake(tws).items]
+    assert _hidden(signin_relay.places(tws, me))["ws_rigi"] is True  # asked again at once

@@ -113,7 +113,8 @@
     const before = relChange;
     try {
       const res = await fetch('/api/places', {cache: 'no-store'});
-      if (res.ok && before === relChange) {  // a Hide or Show ran meanwhile: this list may be from before it
+      if (before !== relChange) relAt = 0;  // ask again at the next open
+      else if (res.ok) {  // a Hide or Show ran meanwhile: this list may be from before it
         rel = takeRel(await res.json()); relAt = rel && Array.isArray(rel.relay) ? now() : 0; if (menu) draw(); }  // no list yet: ask again at the next open
     } catch (_) { /* no list: the menu stays as it is */ } finally { relBusy = false; }
   }
@@ -193,7 +194,9 @@
     if (!mark(r, hidden)) { refused(); return; }
     draw();
     if (menu) (menu.querySelector('[data-testid=ws-hidden]') || menu.querySelector('[role=menuitem]'))?.focus();
+    const mine = r.hide.relay ? (hideLast[r.hide.relay] = (hideLast[r.hide.relay] || 0) + 1) : 0;
     const why = r.hide.relay ? await sendHidden(r.hide.relay, hidden) : null;
+    if (r.hide.relay && hideLast[r.hide.relay] !== mine) return;  // Hide or Show was pressed again: that one decides
     if (why) {
       mark(r, !hidden);
       draw();
@@ -205,7 +208,14 @@
       if (box2) box2.querySelector('.btn.ghost')?.remove();  // Undo only; the toast hides by itself
     }
   }
-  async function sendHidden(id, hidden) {
+  const hideLast = {};  // relay id -> the newest press
+  let hideSent = Promise.resolve();  // one after the other, so the relay ends with the last press
+  function sendHidden(id, hidden) {
+    const next = hideSent.then(() => postHidden(id, hidden));
+    hideSent = next;
+    return next;
+  }
+  async function postHidden(id, hidden) {
     try {
       const res = await fetch('/api/places/hidden', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id, hidden})});
       return res.ok ? null : ((await res.text()).slice(0, 200) || 'The change was not saved. Try again.');

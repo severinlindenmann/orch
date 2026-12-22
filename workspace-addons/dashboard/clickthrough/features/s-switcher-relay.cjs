@@ -93,9 +93,19 @@ module.exports = {
     await menu.getByRole('button', { name: 'Show Management' }).click();
     must(await group.count() === 0 && await mgmt.count() === 0, 'Show did not bring the workspace back');
     must(JSON.stringify(sent) === JSON.stringify([{ id: 'ws_mgmt', hidden: true }, { id: 'ws_mgmt', hidden: false }]), 'the relay was not told: ' + JSON.stringify(sent));
+    // Hide and at once Show: the last press wins, also when the first one is slow and then fails
+    failOk('POST /api/places/hidden');
+    await page.route('**/api/places/hidden', async route => {
+      await new Promise(done => setTimeout(done, 400));
+      return route.fulfill({ status: 502, contentType: 'text/plain', body: 'late' });
+    }, { times: 1 });
+    await menu.getByRole('button', { name: 'More for Lab' }).click();
+    await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
+    await menu.getByRole('button', { name: 'Show Lab' }).click();  // Hidden is still open from before
+    await page.waitForTimeout(900);
+    must(await group.count() === 0 && !(await page.getByText('late', { exact: true }).count()), 'an older press spoke over the newer one');
     // the relay says no: the row comes back and a line says why
     refuse = true;
-    failOk('POST /api/places/hidden');
     await menu.getByRole('button', { name: 'More for Management' }).click();
     await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
     await page.getByText('The relay did not take the change. Try again.').waitFor();

@@ -834,8 +834,8 @@ def _ask_places(root: Path, sid: str, handover: str, hit) -> list | None:
         _failed(sid)
         return stale
     with _PLACES_LOCK:
-        if _PLACES_CHANGE.get(sid, 0) != change and sid in _PLACES:
-            return _PLACES[sid][1]  # a Hide or Show ran meanwhile: this answer may be from before it
+        if _PLACES_CHANGE.get(sid, 0) != change:  # a Hide or Show ran meanwhile: this answer may be from
+            return _PLACES[sid][1] if sid in _PLACES else rows  # before it, so it is never kept
         _PLACES_FAILED.pop(sid, None)
         _PLACES.pop(sid, None)
         _PLACES[sid] = (time.monotonic(), rows)
