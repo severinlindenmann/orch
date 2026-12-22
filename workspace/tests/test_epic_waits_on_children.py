@@ -349,3 +349,17 @@ def test_the_reviewer_never_closes_over_open_kids(proj, in_review, run):
         tickets.accept_for_owner(proj, eid, "small")
     rows = reviewer.run(proj, facts_of=lambda u: None)["actions"]
     assert eid not in [r["ticket"] for r in rows]
+
+
+def test_the_open_kids_come_from_the_index_not_from_every_ticket_file(proj, in_review, monkeypatch):
+    """ORCH-4889: each card over open sub-tickets read every ticket file again; at 10,000 tickets one build of
+    the dashboard's state took 44 s instead of 8, and the merge queue's speed check stopped the queue."""
+    eid, kids = in_review
+
+    def every_file(*a, **kw):
+        raise AssertionError("the open sub-tickets were read from every ticket file")
+
+    monkeypatch.setattr(tickets, "list_all", every_file)
+    assert [k["id"] for k in tickets.open_children(proj, eid)] == [kids[1]]
+    assert tickets.open_children(proj, eid)[0]["title"] == "Second server"
+    assert tickets.open_children(proj, kids[1]) == []
