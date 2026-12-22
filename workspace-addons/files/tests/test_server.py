@@ -7,6 +7,9 @@ import pytest
 
 from orch_files import preview, server, state
 
+# An answer takes milliseconds; a starved CI machine once took over 5 s for one (ORCH-4765). Only a hang gets here.
+WAIT = 60
+
 
 @pytest.fixture
 def srv(built):
@@ -25,7 +28,7 @@ def get(s, path, headers=None):
         headers={"Host": f"127.0.0.1:{port}", **(headers or {})},
     )
     try:
-        with urllib.request.urlopen(req, timeout=5) as r:
+        with urllib.request.urlopen(req, timeout=WAIT) as r:
             return r.status, dict(r.headers), r.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers), e.read()
@@ -42,7 +45,7 @@ def post(s, body, headers=None):
     }
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/act", data=data, headers=h, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=5) as r:
+        with urllib.request.urlopen(req, timeout=WAIT) as r:
             return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode()
@@ -202,7 +205,7 @@ def test_other_methods_refused(srv):
     port = srv.server_address[1]
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/status", method="DELETE")
     with pytest.raises(urllib.error.HTTPError) as e:
-        urllib.request.urlopen(req, timeout=5)
+        urllib.request.urlopen(req, timeout=WAIT)
     assert e.value.code in (403, 405)
 
 
