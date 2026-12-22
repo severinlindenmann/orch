@@ -4237,7 +4237,14 @@ def set_plan(root: Path, tid: str, goal: str, not_included: str | None, by: str)
 
 
 def set_summary(root: Path, tid: str, text: str, by: str) -> dict:
-    """No history line: it would double the history on every run."""
+    """No history line: it would double the history on every run. An empty text is refused (ORCH-4802): an
+    empty shell variable would replace the handover with nothing and no history keeps the old one. A page
+    clears a summary through `edit`."""
+    if not str(text or "").strip():
+        raise Refused(
+            "The summary is empty, so the one on the ticket stays. Write what was done and what is left: "
+            f'orch ticket summary {tid} "<what was done and what is left>"'
+        )
     clean_field("summary", text)
     no_secret(root, {"summary": text}, "summary")
 

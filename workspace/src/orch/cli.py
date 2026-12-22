@@ -1951,8 +1951,8 @@ def run(args: argparse.Namespace) -> None:
         _out(args, {"id": tid, "markdown": md}, md.rstrip("\n"))
     elif cmd == "ticket" and sub == "status":
         if (
-            args.summary is not None
-        ):  # ORCH-3553: summary and finish in one command; a long one changes nothing
+            args.summary is not None and args.summary.strip()
+        ):  # ORCH-3553 (a long one changes nothing); ORCH-4802: an empty one is left out
             tickets.set_summary(root, args.id, args.summary, by())
         who, person = _status_who(root, args, args.id, json.dumps({"status": args.status}), by())
         looked = _looked_at_this(root, args, args.id, args.status, person)
