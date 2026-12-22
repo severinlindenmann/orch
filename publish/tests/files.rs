@@ -512,6 +512,10 @@ async fn extend_sets_new_expiry_and_checks_days() {
     }
     let l = t.api(&ws, "GET", "/v1/files", vec![]).await.json();
     assert_eq!(l["items"][0]["expires_at"], r.json()["expires_at"]);
+    // again and again, also without the permanent right (docs/publish.md, ORCH-4843)
+    let r3 = t.api(&ws, "PATCH", &uri, br#"{"days":90}"#.to_vec()).await;
+    assert_eq!(r3.status, 200, "{}", r3.text());
+    assert!(r3.json()["expires_at"].as_str().unwrap() > r.json()["expires_at"].as_str().unwrap());
 }
 
 #[tokio::test]

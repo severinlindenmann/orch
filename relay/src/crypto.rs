@@ -51,6 +51,21 @@ pub fn open(key: &Key, aad: &str, blob: &[u8]) -> Option<Vec<u8>> {
     .ok()
 }
 
+/// Opens `blob` in its own memory (no second copy of a big file); the same answer as [`open`].
+pub fn open_in_place(key: &Key, aad: &str, mut blob: Vec<u8>) -> Option<Vec<u8>> {
+    use aes_gcm::aead::AeadInPlace;
+    if blob.len() < 12 + 16 {
+        return None;
+    }
+    let mut nonce = [0u8; 12];
+    nonce.copy_from_slice(&blob[..12]);
+    blob.drain(..12);
+    Aes256Gcm::new(key.into())
+        .decrypt_in_place(Nonce::from_slice(&nonce), aad.as_bytes(), &mut blob)
+        .ok()?;
+    Some(blob)
+}
+
 /// The master key file holds 32 raw bytes (or 64 hex characters).
 pub fn load_master_key(path: &Path) -> Result<Key, String> {
     let raw = std::fs::read(path).map_err(|e| format!("master key {}: {e}", path.display()))?;
@@ -67,4 +82,27 @@ pub fn load_master_key(path: &Path) -> Result<Key, String> {
         "master key {} must be 32 random bytes",
         path.display()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_in_place_answers_like_open() {
+        let key = [7u8; 32];
+        for plain in [&b""[..], b"hello", &[9u8; 5000]] {
+            let sealed = seal(&key, "b_1", plain);
+            assert_eq!(open(&key, "b_1", &sealed).as_deref(), Some(plain));
+            assert_eq!(
+                open_in_place(&key, "b_1", sealed.clone()).as_deref(),
+                Some(plain)
+            );
+            assert!(open_in_place(&key, "b_2", sealed.clone()).is_none());
+            let mut bad = sealed;
+            *bad.last_mut().unwrap() ^= 1;
+            assert!(open_in_place(&key, "b_1", bad).is_none());
+        }
+        assert!(open_in_place(&key, "b_1", vec![0; 27]).is_none());
+    }
 }

@@ -228,6 +228,8 @@ pub const WEBHOOK_INBOX_BYTES_PER_DAY: u64 = 250 * 1024 * 1024;
 pub const INBOX_STORE_MAX: u64 = 2 * 1024 * 1024 * 1024;
 /// Inbox addresses per workspace.
 pub const INBOX_ADDRESSES_MAX: i64 = 20;
+/// Plain webhooks one workspace can have that still take calls (ORCH-4843).
+pub const WEBHOOKS_MAX: i64 = 200;
 /// Above this many entries, the webhook rate maps drop entries of past windows/days.
 const WEBHOOK_RATE_PRUNE_AT: usize = 1024;
 

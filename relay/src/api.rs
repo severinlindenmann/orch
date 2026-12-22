@@ -546,6 +546,39 @@ pub(crate) async fn not_found_page(uri: axum::http::Uri) -> Response {
     page(StatusCode::NOT_FOUND)
 }
 
+/// What the relay already holds under the id of a message a workspace sends.
+pub(crate) enum IdUse {
+    Free,
+    /// The same message of this workspace again.
+    Same,
+    /// Another sender's message.
+    Other,
+}
+
+impl IdUse {
+    /// ORCH-4843: said only after the message passed its own checks, so a workspace cannot probe which message ids
+    /// exist by sending to nobody (phones: ORCH-3731).
+    pub(crate) fn refuse_other(&self) -> Res<()> {
+        match self {
+            IdUse::Other => Err(conflict(ID_USED)),
+            _ => Ok(()),
+        }
+    }
+}
+
+const ID_USED: &str = "This message id was already used for another message.";
+
+/// `old` = digest and sender of the stored message with this id. This workspace's own id with other content is a
+/// `409` at once: it says nothing the workspace does not know.
+fn id_taken(old: Option<(String, String)>, digest: &str, me: &str) -> Res<IdUse> {
+    match old {
+        None => Ok(IdUse::Free),
+        Some((d, f)) if f == me && d == digest => Ok(IdUse::Same),
+        Some((_, f)) if f == me => Err(conflict(ID_USED)),
+        Some(_) => Ok(IdUse::Other),
+    }
+}
+
 async fn post_message(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -578,15 +611,12 @@ async fn post_message(
         if matches!(gate, crate::signgate::Gate::Duplicate) {
             return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
         }
-        if let Some((d, f)) = old {
-            if d == digest && f == me {
-                return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
-            }
-            return Err(conflict(
-                "This message id was already used for another message.",
-            ));
+        let taken = id_taken(old, &digest, &me)?;
+        if matches!(taken, IdUse::Same) {
+            return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
         }
         let mut stored = rules::authorize(&c, &app.key, &me, msg)?;
+        taken.refuse_other()?;
         if let crate::signgate::Gate::Signed {
             envelope,
             digest: sd,
@@ -663,18 +693,14 @@ async fn post_message_v2(
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some((d, f)) = old {
-            if d == digest && f == me {
-                return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
-            }
-            return Err(conflict(
-                "This message id was already used for another message.",
-            ));
+        let taken = id_taken(old, &digest, &me)?;
+        if matches!(taken, IdUse::Same) {
+            return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
         }
         // message-standard.md §12: to `person` or a group chat, stored once and fanned out (feed.rs)
         let to = msg["to"].as_str().unwrap_or("");
         if to == "person" || crate::fanout::is_chat(to) {
-            let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk)?;
+            let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk, &taken)?;
             store::note_phone_path(&c, &me, false); // ORCH-3183: on the one feed
             if m.get("kept") == Some(&Value::Bool(true)) {
                 drop(c);
@@ -689,6 +715,7 @@ async fn post_message_v2(
         } else {
             match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
                 crate::msgv2::Out::V2(mut m) => {
+                    taken.refuse_other()?;
                     chk.attach(&mut m);
                     // ORCH-3729: the row and its index lines go in together, or a retry is answered as a
                     // duplicate of a row that reaches nobody
@@ -709,6 +736,7 @@ async fn post_message_v2(
                     rules::validate_schema(&v1).map_err(invalid)?;
                     rules::check_update_title(&v1).map_err(invalid)?;
                     let stored = rules::authorize(&c, &app.key, &me, v1)?;
+                    taken.refuse_other()?;
                     chk.store(&c, &app.key, &stored, &digest)?; // a translation goes on without the envelope
                     let push = pushed(&stored);
                     (stored, push)
@@ -1043,8 +1071,8 @@ async fn get_blob(
     let raw = tokio::fs::read(app.blob_path(&id))
         .await
         .map_err(|_| not_found("No such file."))?;
-    let plain =
-        crypto::open(&app.key, &id, &raw).ok_or_else(|| internal("blob does not decrypt"))?;
+    let plain = crypto::open_in_place(&app.key, &id, raw)
+        .ok_or_else(|| internal("blob does not decrypt"))?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream"),

@@ -472,12 +472,12 @@ async fn the_owner_overrides_with_a_higher_rev_and_nothing_moves_back() {
     .await;
     assert_eq!(s, 409, "{v}");
     assert_eq!(v["settled"]["value"], "expired");
-    // only the item's owner writes its state
+    // only the item's owner writes its state; for a workspace that never had the item it does not exist (ORCH-4843)
     let b = t.add_ws("Other").await;
     let mut st = owner_state(&b, &q, "answered", 9);
     st["chat"] = "c_otherchat0000001".into();
     let (s, v) = post(&t, &b, &st).await;
-    assert_eq!(s, 403, "{v}");
+    assert_eq!(s, 404, "{v}");
 }
 
 #[tokio::test]
