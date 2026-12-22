@@ -353,6 +353,15 @@ def stop(root: Path) -> bool:
 # --- the process itself ---
 
 
+def _hung_up(conn: Connection) -> bool:
+    """Whether the caller left. It says nothing while it waits, so something to read is its end; on Windows
+    the look itself fails with an error once the other side is closed (ORCH-4805)."""
+    try:
+        return conn.poll(0)
+    except OSError:
+        return True
+
+
 def _files_mark() -> str:
     """Changes when an update replaces orch's files."""
     h = hashlib.sha256()
@@ -484,7 +493,7 @@ class Resident:
                 timeout=max(0.1, min(float(request.get("timeout") or 10.0), MAX_TIMEOUT)),
                 environ={**env, "ORCH_ROOT": str(self.root)},
                 wait=request.get("wait") is True,
-                gone=lambda: conn.poll(0),  # it says nothing while it waits: something to read is its end
+                gone=lambda: _hung_up(conn),
                 busy=lambda: never.append(True),
             )
             code, out = got if got is not None else (None, "")

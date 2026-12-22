@@ -173,6 +173,23 @@ def test_a_caller_that_hangs_up_ends_its_request(ws, monkeypatch):
     assert seen == [True, "gone"] and r.busy == 0
 
 
+def test_a_look_that_fails_on_a_closed_pipe_means_the_caller_left():
+    """Windows: the look at a pipe whose other side is closed raises instead of saying there is something."""
+
+    class Closed:
+        def poll(self, timeout):
+            raise BrokenPipeError(109, "The pipe has been ended")
+
+    assert resident._hung_up(Closed()) is True
+    from multiprocessing import Pipe
+
+    here, there = Pipe()
+    assert resident._hung_up(there) is False
+    here.close()
+    assert resident._hung_up(there) is True
+    there.close()
+
+
 def test_a_poll_that_was_taken_is_never_run_twice_and_a_read_is_asked_again(ws, monkeypatch):
     link = resident._link(ws)
     for state, poll, read in (
