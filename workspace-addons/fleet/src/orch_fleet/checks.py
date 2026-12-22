@@ -105,7 +105,8 @@ def isolation(ff: FleetFile, sysm, private_ip: str | None) -> list[dict]:
                   "python", "-m", "http.server", str(TARGET_PORT))  # fmt: skip
     try:
         if run.returncode != 0:
-            return [_line("isolation", False, "could not start the probe's target app")]
+            said = (run.stderr or run.stdout or "").strip().splitlines()[-1:] or ["no reason given"]
+            return [_line("isolation", False, f"could not start the probe's target app: {said[0][:200]}")]
         fmt = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
         target_ip = _engine(sysm, "inspect", "-f", fmt, TARGET).stdout.strip()
         gw = {k: _engine(sysm, "network", "inspect", "-f", "{{(index .IPAM.Config 0).Gateway}}", n).stdout.strip()

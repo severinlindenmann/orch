@@ -190,6 +190,7 @@ def save_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
 
 
 KIRI_SOCKET = "/run/kiri/docker.sock"
+APPARMOR_ON = "/sys/module/apparmor/parameters/enabled"
 KIRI_ROUTER_PORTS = (8490, 8491)  # Kiri's own web routers (http, https), on loopback; 80 and 443 are Caddy's
 
 
@@ -197,6 +198,7 @@ def kiri(ff: FleetFile, sysm, steps: Steps, cache: Path, paths: Paths | None = N
     paths = paths or Paths()
     rel = ff.data["releases"]["kiri"]
     have = sysm.run(["dpkg-query", "-W", "-f=${Version}", "kiri"], check=False).stdout.strip()
+    armor = apparmor(sysm, paths)
     if have != rel["version"]:
         deb, _ = pinned.kiri_package(rel, sysm, cache)
         sysm.run(["apt-get", "install", "-y", "--no-install-recommends", str(deb)])
@@ -204,10 +206,22 @@ def kiri(ff: FleetFile, sysm, steps: Steps, cache: Path, paths: Paths | None = N
     started = kiri_engine(sysm, paths)
     moved = kiri_routers(sysm)
     extra = "; its web routers moved off ports 80 and 443 (Caddy's)" if moved else ""
+    extra += "; AppArmor's tools installed" if armor else ""
     if have == rel["version"]:
-        return steps("kiri", "changed" if started or moved else "ok",
+        return steps("kiri", "changed" if started or moved or armor else "ok",
                      f"Kiri {have}" + ("; engine turned on" if started else "") + extra)  # fmt: skip
     return steps("kiri", "changed", f"Kiri {have or 'none'} -> {rel['version']}, engine on" + extra)
+
+
+def apparmor(sysm, paths: Paths) -> bool:
+    """AppArmor's tools where the kernel has it on: without apparmor_parser Kiri starts no container that needs its
+    default profile (found on a small Ubuntu 24.04 image: the isolation check's app did not start). True when they
+    were installed now; a Kiri that already runs starts again to load its profile."""
+    if (sysm.read(paths(APPARMOR_ON)) or "").strip() != "Y" or sysm.which("apparmor_parser"):
+        return False
+    sysm.run(["apt-get", "install", "-y", "--no-install-recommends", "apparmor"])
+    sysm.run(["systemctl", "try-restart", "kiri.service"], check=False)
+    return True
 
 
 def kiri_routers(sysm) -> bool:

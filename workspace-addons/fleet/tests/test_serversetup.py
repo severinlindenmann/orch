@@ -32,6 +32,7 @@ class FakeServer:
         self.kiri_on = False  # the package leaves Kiri's engine off
         self.routers = (80, 443)  # Kiri's web routers start on Caddy's ports
         self.caddy_installed = False
+        self.apparmor_parser = False
         (root / "etc").mkdir(parents=True, exist_ok=True)
         (root / "etc/os-release").write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
         (root / "run/systemd/system").mkdir(parents=True)
@@ -49,7 +50,9 @@ class FakeServer:
         self.clock += s
 
     def which(self, name):
-        return name == "caddy" and self.caddy_installed
+        return (name == "caddy" and self.caddy_installed) or (
+            name == "apparmor_parser" and self.apparmor_parser
+        )
 
     def http_status(self, url, host=None):
         return 200 if host is None else 308
@@ -63,6 +66,8 @@ class FakeServer:
             out = self.kiri
         elif argv[:3] == ["apt-get", "install", "-y"] and argv[-1] == "caddy":
             self.caddy_installed = True
+        elif argv[:2] == ["apt-get", "install"] and argv[-1] == "apparmor":
+            self.apparmor_parser = True
         elif argv[:2] == ["apt-get", "install"]:
             self.kiri = "0.3.0"
         elif argv[0] == "sh" and argv[1].endswith("install.sh"):
@@ -280,6 +285,24 @@ def test_kiri_engine_is_turned_on_after_install_and_when_off_again(tmp_path, ser
     (server.root / serversetup.KIRI_SOCKET.lstrip("/")).unlink()
     by = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
     assert by["kiri"]["outcome"] == "changed" and "engine turned on" in by["kiri"]["line"]
+
+
+def test_apparmor_tools_come_with_kiri_where_the_kernel_has_apparmor_on(tmp_path, server, state_dir):
+    """Found on the end-to-end walk: a small Ubuntu 24.04 image has AppArmor on but no apparmor_parser, and Kiri then
+    starts no container."""
+    ff, st = _ff(tmp_path), store.FileStore(tmp_path / "store")
+    apt = ["apt-get", "install", "-y", "--no-install-recommends", "apparmor"]
+    _setup(ff, server, st, state_dir)
+    assert apt not in server.ran  # the kernel has it off: nothing to add
+    on = server.root / serversetup.APPARMOR_ON.lstrip("/")
+    on.parent.mkdir(parents=True)
+    on.write_text("Y\n")
+    by = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
+    assert by["kiri"]["outcome"] == "changed" and "AppArmor's tools installed" in by["kiri"]["line"]
+    assert server.ran.index(["systemctl", "try-restart", "kiri.service"]) > server.ran.index(apt)
+    server.ran.clear()
+    by = {x["step"]: x for x in _setup(ff, server, st, state_dir)}
+    assert by["kiri"]["outcome"] == "ok" and apt not in server.ran
 
 
 def test_kiri_engine_that_never_starts_is_refused(tmp_path, server):

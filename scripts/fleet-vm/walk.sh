@@ -214,7 +214,8 @@ bootcmd:
     exit 1
     X
     chmod 755 /usr/local/sbin/walk-wt0
-    printf '[Service]\\nType=oneshot\\nExecStart=/usr/local/sbin/walk-wt0\\n[Install]\\nWantedBy=multi-user.target\\n' > /etc/systemd/system/walk-wt0.service
+    # Type=simple: cloud-init's last stage installs wg and waits for multi-user.target, so this must not hold it up
+    printf '[Service]\\nType=simple\\nExecStart=/usr/local/sbin/walk-wt0\\n[Install]\\nWantedBy=multi-user.target\\n' > /etc/systemd/system/walk-wt0.service
     systemctl daemon-reload || true  # this early in boot: never wait on a start (it would deadlock cloud-init)
     systemctl enable walk-trust-caddy.path && systemctl --no-block start walk-trust-caddy.path
     systemctl enable walk-wt0.service && systemctl --no-block start walk-wt0.service
