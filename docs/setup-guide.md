@@ -5,8 +5,9 @@ From nothing to a finished ticket with evidence, on your own computer. No server
 **You need:** a Mac, Linux or Windows computer, [Claude Code](https://code.claude.com/docs) installed and signed in, and a
 folder you work in. Another agent (Codex, Copilot, any command) works the same way: [agents.md](agents.md).
 
-The pictures come from one real run with Claude Code in a test workspace, a small bakery with one file, `notes.md`. That is
-why they say "Test version" at the top; yours will not. "…" in a terminal picture marks lines left out.
+The pictures come from real test workspaces: a small bakery with one file, `notes.md`, and Claude Code doing the work. That is
+why they say "Test version" at the top; yours will not. "…" in a terminal picture marks lines left out. For the phone
+picture in step 7 the same question was asked again, by a script, through a test relay.
 
 ## 1. Install orch
 
@@ -95,3 +96,31 @@ is a second ticket, a notice for the shop window. Claude Code was closed when th
 Good? Click **Close it**, on Home or on Review. Not yet? Choose **Keep working** on Review, and a helper goes on with the ticket.
 
 **That is all of orch you need.** The rest is optional.
+
+## 7. Optional: your first question on the phone
+
+Your computer takes no connections from outside. A small server of your own, the relay, sits in between, so this step takes
+longer than five minutes and needs a Linux server with a web address.
+
+1. **Set up the relay:** [install it on your server](../relay/deploy/INSTALL.md).
+2. **Connect your folder:** on the relay's admin page click **Add workspace** and give the text it shows to Claude.
+3. **Let yourself in:** still on the admin page, turn on **Web app** for the workspace, then click **Add person**. Open the
+   setup link it gives you and choose a password.
+4. **On the phone,** open `https://<your relay>/app` in the browser and sign in.
+
+From then on every question goes to the phone as well. Same question, same options, same suggested answer; answer it in
+either place.
+
+<p>
+<img src="images/setup/7-phone.png" width="300" alt="The relay page on a phone: the ticket Write the January newsletter asks which subject line to use, with three options">
+</p>
+
+There is also an iPhone app. It is not in the App Store yet; you build it with Xcode: [mobile.md](mobile.md).
+
+## Next
+
+- **Every Monday, by itself:** ask Claude for a repeating ticket, or see [automation](addons.md#automation).
+- **More add-ons:** `orch addon list`. Your own: [write your own add-on](write-an-addon.md).
+- **Something is wrong:** `orch doctor` says what and how to fix it.
+- **Stop or leave:** `orch stop` stops the background parts. `orch uninstall` takes orch out of the folder and keeps your
+  tickets.
