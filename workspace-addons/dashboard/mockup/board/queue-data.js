@@ -30,7 +30,8 @@ window.QMOCK = {
     'ORCH-4455': 'Pick a name for the new plan page',
     'ORCH-4420': 'Move the documentation pictures to the new look',
     'ORCH-4462': 'Import old tickets from a sheet',
-    'ORCH-4390': 'Ideas for the summer release'
+    'ORCH-4390': 'Ideas for the summer release',
+    'ORCH-4391': 'Vote on the summer ideas'
   },
   /* signal: working | command (its own command runs, e.g. tests) | quiet (idle, no estimate). left = minutes, an estimate. */
   running: [
@@ -56,7 +57,8 @@ window.QMOCK = {
     { key: 'ORCH-4472', on: 'ORCH-4471', when: 'done' },
     { key: 'ORCH-4399', on: 'ORCH-4398', when: 'review' },
     { key: 'ORCH-4400', on: 'ORCH-4398', when: 'review' },
-    { key: 'ORCH-4496', on: 'ORCH-4495', when: 'review' }
+    { key: 'ORCH-4496', on: 'ORCH-4495', when: 'review' },
+    { key: 'ORCH-4391', on: 'ORCH-4390', when: 'done' }
   ],
   timed: [
     { key: 'ORCH-4508', at: 'Today 14:00', atMin: 14 * 60 },

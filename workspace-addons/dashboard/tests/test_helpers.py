@@ -451,6 +451,9 @@ def test_cron_in_plain_words():
         ("15 18 * * 5", "Every Friday at 18:15"),
         ("*/2 * * * *", "Every 2 minutes"),
         ("5 * * * *", "Every hour at :05"),
+        ("0 */1 * * *", "Every hour at :00"),
+        ("15 */6 * * *", "Every 6 hours at :15"),
+        ("0 */5 * * *", "0 */5 * * *"),  # not every 5 hours: it starts again at midnight
         ("0 8 1 * *", "Every month on day 1 at 08:00"),
         ("0 8 * 1 *", "0 8 * 1 *"),
         ("nonsense", "nonsense"),
