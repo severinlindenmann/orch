@@ -28,7 +28,8 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
   last pass) and `recovered` (`{at, since}`: the pass that cleared failing and the start of the healthy run; cleared
   when it fails again or is stopped), `owner` (`{pid, port, own}`: whether that process listens on its port, true,
   false or null when the computer cannot tell; list and the page reuse it while the last pass is recent and the pid
-  and port still match). Fields are merged on every write
+  and port still match). `code` = the installed orch code at the last start or look, `again` = tries left to start it
+  after an update and `renew` = it still runs the old code (ORCH-4727). Fields are merged on every write
   (new file + rename). Never log text: names and counts only.
 
 ## Platform entries (never sudo, never `User=`, never a system-wide folder; home = `Path.home()`)

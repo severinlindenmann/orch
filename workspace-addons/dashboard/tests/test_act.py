@@ -55,6 +55,7 @@ def acts(act_orch):
         )
         and c[:2] != ["private", "--json"]
         and c[:2] != ["look", "shared-pages"]
+        and c[:2] != ["look", "link-previews"]
         and not (c[1:2] == ["profile"] and c[-1] == "--json")
     ]
 
@@ -1425,6 +1426,10 @@ def test_link_commands_and_validation():
         *common,
     ]
     assert actions.build_argv("link.stop", {"id": "f_abc123"}) == ["publish", "delete", "f_abc123", *common]
+    argv = actions.build_argv("link.unpreview", {"id": "f_abc123"})
+    assert argv[:3] == ["publish", "preview", "f_abc123"] and "--off" in argv
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("link.unpreview", {"id": "../x"})
     for op, args in [("link.stop", {"id": "app"}), ("link.stop", {"id": "f_a", "extra": 1})] + [
         ("link.extend", {"id": "f_a", "days": n}) for n in (0, 91, True, "7")
     ]:

@@ -115,6 +115,9 @@ class FakeDriver:
     def entry_path(self, spec):
         return Path.home() / "fake-services" / f"{spec.workspace_id}.{spec.sid}"
 
+    def installed(self, spec):
+        return self.entry_path(spec).exists()
+
     def install(self, spec):
         self.calls.append(("install", spec.sid))
         p = self.entry_path(spec)
