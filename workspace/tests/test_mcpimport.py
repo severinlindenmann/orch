@@ -404,3 +404,17 @@ def test_moving_a_server_in_again_keeps_its_blocked_tools(proj, person):
     assert cli.main(["mcp", "import", "drive"]) == 0
     assert _listed(proj)["drive"]["blocked_tools"] == ["create_file"]
     assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file"]
+
+
+def test_a_list_changed_since_the_ok_is_asked_again(proj, person, capsys):
+    """A helper takes the blocked tools out of the file: moving the server in again does not OK that."""
+    entry = {"url": "https://d.example/mcp"}
+    _claude({"drive": entry})
+    mcplist.add(proj, "drive", **entry, block=["create_file"])
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    mcplist.put(proj, "drive", entry)
+    capsys.readouterr()
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    text = capsys.readouterr().out
+    assert "not as it was at the last OK. Blocked tools: none" in text and "orch mcp ok drive --seen" in text
+    assert "drive" not in mcplist.handed(proj)

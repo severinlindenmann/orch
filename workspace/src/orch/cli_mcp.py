@@ -322,8 +322,10 @@ def _moved(g: dict) -> str:
     name = g["name"]
     out = [f"Moved {name} from {g['label']}: {_where(g['server'])}"]
     if g["needs_ok"]:
+        why = "It is not as it was at the last OK" if g["changed"] else "It comes from a file in this folder"
+        no = ", ".join(g["server"].get("blocked_tools") or []) or "none"
         out.append(
-            "It comes from a file in this folder. Is it what you want to run? "
+            f"{why}. Blocked tools: {no}. Is it what you want to run? "
             f"orch mcp ok {name} --seen {g['needs_ok']}"
         )
     if g["key"] == "waits":
