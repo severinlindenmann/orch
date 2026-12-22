@@ -661,11 +661,13 @@ def send(root: Path, who, action: str, args: dict, *, file: bytes = b"", mac: st
 # ---------------------------------------------------------------- answers
 
 
-def _fetch_blob(root: Path, blob_id: str) -> bytes:
+def _fetch_blob(root: Path, blob_id: str, size: int) -> bytes:
     from orch import net
 
     cfg = _relay()._cfg(root)
-    _, raw = net.call("GET", f"{cfg['url']}/v1/mac/blobs/{blob_id}", net.auth_headers(cfg), timeout=300)
+    _, raw = net.call(
+        "GET", f"{cfg['url']}/v1/mac/blobs/{blob_id}", net.auth_headers(cfg), timeout=300, limit=size
+    )
     return raw
 
 
@@ -673,7 +675,11 @@ def _sealed_bytes(root: Path, sealed: dict) -> bytes:
     if set(sealed) == {"inline"}:
         return _b64d(sealed["inline"])
     if set(sealed) == {"blob_id", "size", "sha256"}:
-        raw = _fetch_blob(root, sealed["blob_id"])
+        size = sealed["size"]
+        overhead = len(mc.MAGIC) + mc.ENC_LEN + mc.TAG_LEN
+        if type(size) is not int or not overhead <= size <= mc.FILE_MAX + overhead:
+            raise mc.Bad("bad_field", "sealed.size")
+        raw = _fetch_blob(root, sealed["blob_id"], size)
         if len(raw) != sealed["size"] or hashlib.sha256(raw).hexdigest() != sealed["sha256"]:
             raise mc.Bad("signed_mismatch")
         return raw
