@@ -193,7 +193,7 @@ the ticket it names is proposed only when a person already put that sender's dro
 **Files you make**
 
     orch ticket artifacts-dir <id>        # prints the folder (.orch/tickets/<id>/artifacts/) and creates it
-    orch ticket artifacts <id> [--json]   # what is there: name, size, time, path (also proof and files from the phone)
+    orch ticket artifacts <id> [--json]   # what is there: name, size, time, path (without --json also the proof files and files people sent)
 
 Write reports, exports, drafts, pictures and other output files for a ticket into that folder, unless the person
 explicitly asks for a file in the project. Give each a plain name (`connection-check.md`, not `out2.tmp`): the
