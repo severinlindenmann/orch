@@ -7,12 +7,17 @@ import Foundation
 //   signin <origin> <listen address> <name>   → {"signin_url"}; then: callback <url> → {"signed_in"} or {"error"}
 //   places | tick <ws> | untick <ws> | code <ws> <digits> | rule <feature> off|ask|allowed | answer <mq> once|always|no
 //   state | activity | grants | signout | quit
-// Cards come as {"card": {...}} lines while they are open.
+//   wave 2 (ORCH-4580), a test Mac: no event is listened to or posted, the clipboard is not touched:
+//   front <bundle id> | owner key|click|scroll|move <dx> <dy> | lock | offer <ws> <minutes> <bundle id> | resume | posted
+// Cards come as {"card": {...}} lines while they are open; {"session": sid} when one starts, {"stopped": reason}.
 
 @MainActor
 final class MacAgent {
     let link: MacLink
     var pendingCallback: CheckedContinuation<URL, Error>?
+    var front = "com.apple.iWork.Numbers"
+    var locked = false
+    let control = MacTestControl()
 
     init(home: URL, keys: URL) {
         link = MacLink(home: home, keys: FileMacKeyStore(dir: keys), tokens: FileTokenStore(file: keys.appendingPathComponent("mac-token")))
@@ -21,6 +26,14 @@ final class MacAgent {
                                 "ticket_title": a.ticketTitle, "action": a.action, "what": a.what, "can_always": a.canAlways]])
         }
         link.notify = { [weak self] t in self?.out(["notice": t]) }
+        link.sys = MacSystem(screenClosed: { [weak self] in self?.locked ?? true }, trusted: { true },
+                             frontBundle: { [weak self] in self?.front ?? "" }, beginWatch: { _ in true }, endWatch: { _ in },
+                             keepClipboard: { _ in }, putBackClipboard: { _ in }, opensWeb: { $0.hasPrefix("org.test.browser") })
+        link.control = control
+        link.signReady = true  // the agent prints the sign as {"session": sid} lines
+        control.front = { [weak self] in self?.front ?? "" }
+        link.showSession = { [weak self] s in self?.out(s.map { ["session": $0.sid] } ?? ["session_over": true]) }
+        link.showStopped = { [weak self] _, why in self?.out(["stopped": why.rawValue]) }
     }
 
     func out(_ o: [String: Any]) {
@@ -93,6 +106,31 @@ final class MacAgent {
         case "signout":
             await link.signOut()
             out(["state": state()])
+        case "front" where p.count == 2:
+            front = p[1]
+            _ = link.session.front(bundle: front, now: macMono())
+            out(["ok": true])
+        case "owner" where p.count >= 2:
+            let input: MacOwnerInput
+            switch p[1] {
+            case "key": input = .key
+            case "click": input = .click
+            case "scroll": input = .scroll
+            default: input = .move(dx: Double(p.count > 2 ? p[2] : "0") ?? 0, dy: Double(p.count > 3 ? p[3] : "0") ?? 0)
+            }
+            let stop = link.session.owner(input, now: macMono())
+            out(["owner": p[1], "stop": stop?.rawValue ?? ""])
+        case "lock":
+            locked = true
+            _ = link.session.tick(now: macMono(), locked: true, tapAlive: true, trusted: true, secureInput: false)
+            out(["ok": true])
+        case "offer" where p.count == 4:
+            link.offerSession(ws: p[1], minutes: Int(p[2]) ?? 5, apps: [p[3]], sites: [])
+            out(["ok": true])
+        case "resume":
+            out(["resumed": link.resumeSession()])
+        case "posted":
+            out(["posted": control.posted])
         case "quit":
             exit(0)
         default:
@@ -124,4 +162,58 @@ func runMacAgent(home: String) -> Never {
         exit(0)
     }
     dispatchMain()
+}
+
+
+/// The test Mac's hands: the same parsing, session, calm and limit checks as `MacControl`, but steps are written down
+/// instead of posted, and the screen is a fixed window (its text goes through the same redaction).
+final class MacTestControl: MacControlHandler {
+    var posted: [String] = []
+    var front: () -> String = { "" }
+
+    func run(_ r: MacRequest, _ s: MacSession, core: MacSessionCore) async -> MacActionResult {
+        await MainActor.run { runOnMain(r, s, core: core) }
+    }
+
+    @MainActor private func runOnMain(_ r: MacRequest, _ s: MacSession, core: MacSessionCore) -> MacActionResult {
+        guard s.apps.contains(front().lowercased()), !macIsNeverListed(front()) else { core.setOutside(true); return .failed("app_not_allowed") }
+        if r.action == "mac.screen_read" {
+            guard core.take(steps: 0, reads: 1) else { return .failed("session_limit") }
+            return done(screen())
+        }
+        guard let steps = macParseSteps(r.args) else { return .failed("bad_args") }
+        guard core.take(steps: steps.count, reads: 0) else { return .failed("session_limit") }
+        var n = 0
+        for st in steps {
+            // before every posted event, as on the real Mac: this session still runs and the owner is calm
+            guard core.running?.sid == s.sid else { return finish(n, steps.count, "stopped") }
+            guard core.calm(now: macMono()) else { return finish(n, steps.count, "owner_busy") }
+            switch st {
+            case let .click(t, b, c): posted.append("click \(t) \(b) \(c)")
+            case let .type(text): posted.append("type " + text)
+            case let .press(k): posted.append("press " + k.name)
+            case let .scroll(t, dx, dy): posted.append("scroll \(t) \(dx) \(dy)")
+            case let .drag(f, t): posted.append("drag \(f) \(t)")
+            case let .wait(ms): posted.append("wait \(ms)")
+            }
+            n += 1
+        }
+        return finish(n, steps.count, nil)
+    }
+
+    private func screen() -> [String: Any] {
+        ["app": front(), "window": macRedact("Offer Helvetia"),
+         "items": [["el": "e1", "role": "AXTextField", "title": "Price", "value": macRedact("1250")],
+                   ["el": "e2", "role": "AXTextField", "title": "Note", "value": macRedact("token ghp_abcdefghijklmnopqrstuvwxyz0123456789")]]]
+    }
+
+    private func finish(_ n: Int, _ of: Int, _ why: String?) -> MacActionResult {
+        if let why { return MacActionResult(status: "failed", json: Array("{\"done\":\(n),\"of\":\(of),\"error\":\(MacCrypto.jstr(why))}".utf8), reason: why) }
+        return done(["done": n, "of": of])
+    }
+
+    private func done(_ o: [String: Any]) -> MacActionResult {
+        let d = (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data("{}".utf8)
+        return MacActionResult(status: "done", json: Array(d))
+    }
 }

@@ -17,7 +17,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from orch import net, secretscan, term
+from orch import macheld, net, secretscan, term
 from orch.errors import Refused
 
 MAGIC = b"OPF1"
@@ -620,6 +620,7 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
         raise Refused("The folder is bigger than 100 MB.")
     # ORCH-4021 (owner, R5.2): what is inside the files is not scanned; the names were, above
     datas = [p.read_bytes() for _, p in files]
+    macheld.refuse_any(root, [(r, d) for (r, _), d in zip(files, datas, strict=True)])  # mac.md §2.1
     index = {
         "v": 1,
         "entry": "index.html" if "index.html" in pages else pages[0],
@@ -676,6 +677,7 @@ def _file_content(root: Path, path: Path, shown: dict) -> tuple[bytes, str]:
     else:
         content = path.read_bytes()
         scan_names(root, [], path.name)  # the name only: contents are not scanned (ORCH-4021, R5.2)
+        macheld.refuse_if_held(root, content, path.name)  # mac.md §2.1: a file from This Mac never leaves
         if why := _left_out_why(
             root, path
         ):  # ORCH-4024: what a folder share leaves out is never shared alone
@@ -1489,7 +1491,7 @@ def env_change(
     return _api(root, "PATCH", f"/v1/apps/{_app_name(app)}/env", body)
 
 
-def env_values(names: list[str], from_file: str | None, stdin, ask) -> dict[str, str]:
+def env_values(names: list[str], from_file: str | None, stdin, ask, root: Path | None) -> dict[str, str]:
     """The values for `orch publish env set`: from a .env file (only the named ones when names are given),
     else one piped value for one name, else asked for each name without echo (`ask(prompt)`)."""
     for n in names:
@@ -1498,7 +1500,9 @@ def env_values(names: list[str], from_file: str | None, stdin, ask) -> dict[str,
         p = Path(from_file)
         if not p.is_file():
             raise Refused(f"{from_file} is not a file.")
-        vals = parse_dotenv(p.read_text(encoding="utf-8"))
+        raw = p.read_bytes()
+        macheld.refuse_if_held(root, raw, p.name)  # mac.md §2.1: checked before its values are taken out
+        vals = parse_dotenv(raw.decode("utf-8"))
         if names:
             missing = [n for n in names if n not in vals]
             if missing:
@@ -1512,7 +1516,10 @@ def env_values(names: list[str], from_file: str | None, stdin, ask) -> dict[str,
     if not term.is_terminal(stdin):
         if len(names) != 1:
             raise Refused("A piped value is for one variable: set them one by one, or use --from .env.")
-        v = stdin.read()
+        pipe = getattr(stdin, "buffer", None)  # the bytes as piped: the hold is by exact bytes (mac.md §2.1)
+        raw = pipe.read() if pipe is not None else stdin.read().encode("utf-8")
+        macheld.refuse_if_held(root, raw, names[0])
+        v = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")  # as a text read does
         return {names[0]: v[:-1] if v.endswith("\n") else v}
     return {n: ask(f"Value for {n} (not shown): ") for n in names}
 
@@ -1587,11 +1594,15 @@ def pack(
                     continue
                 if SECRET_NAMES.match(f):  # key files stay out of an app, as of a folder (ORCH-4021, R5.2)
                     continue
+                raw = p.read_bytes()
+                # mac.md §2.1: a file from This Mac never leaves. Checked on the bytes as they are on disk,
+                # before an override changes the manifest (security review ORCH-4688)
+                macheld.refuse_if_held(root, raw, rel)
                 if rel == "app.toml" and (reach is not None or auth is not None):
-                    raw = _override(p.read_text(encoding="utf-8"), reach, auth).encode("utf-8")
+                    text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")  # as read_text does
+                    raw = _override(text, reach, auth).encode("utf-8")
                     info = tarfile.TarInfo(rel)
                 else:
-                    raw = p.read_bytes()
                     info = tar.gettarinfo(str(p), arcname=rel)
                 info.size = len(raw)
                 # R5.2: nothing about this computer's account travels in the archive (tar keeps the owner's

@@ -882,7 +882,7 @@ def _run_env(args, root: Path, out) -> None:
         r = publish.env_change(root, args.app, unset=args.names)
         out(args, r, _env_text(r, f"Removed {', '.join(args.names)}."))
         return
-    vals = publish.env_values(args.names, args.from_file, sys.stdin, getpass.getpass)
+    vals = publish.env_values(args.names, args.from_file, sys.stdin, getpass.getpass, root)
     r = publish.env_change(root, args.app, set_=vals)
     out(args, r, _env_text(r, f"Set {', '.join(vals)}."))
 
