@@ -425,8 +425,6 @@ def _same(a: str, b: str) -> bool:
 def _said(root: Path, tid: str, line: str) -> bool:
     """ORCH-3558: the dispatcher's last line on the ticket already says this, so a ticket refused on every
     pass gets the line once (on 13 Dec one ticket got the same line every five minutes)."""
-    from orch import history
-
     for h in reversed(history.lines(root, tickets.load(root, tid))):
         if h.get("by") == BY:
             return _same(str(h.get("text") or ""), line)
