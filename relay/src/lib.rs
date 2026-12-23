@@ -16,6 +16,7 @@ pub mod look;
 pub mod mac;
 pub mod macsig;
 pub mod mcpclient;
+pub mod mcpreturn;
 pub mod msgsig;
 pub mod msgv2;
 pub mod msgv2_api;
