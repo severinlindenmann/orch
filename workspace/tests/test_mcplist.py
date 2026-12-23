@@ -348,6 +348,12 @@ def test_codex_table_survives_odd_characters_and_too_many_own_servers(proj, monk
     assert note is None and _table(argv)["odd"]["args"] == ["a b", 'q"uote', "ü"]
     many = "".join(f'[mcp_servers.own{i}]\ncommand = "x"\n' for i in range(3000))
     _codex_own(proj, monkeypatch, many)
+    # ORCH-5176: it never starts with its own servers when they must stay out
+    with pytest.raises(mcplist.Refused, match="too many MCP servers of its own"):
+        mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    mcplist.set_tool_mcp(proj, "on")  # they may stay: only a note
+    many_ours = {f"s{i}": {"command": "x" * 290, "args": ["y" * 1900]} for i in range(20)}
+    _admin(proj, many_ours)
     argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
     assert argv == CODEX and "too long" in note
 
