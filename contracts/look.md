@@ -67,6 +67,10 @@ color}}` and the file page shows the badge and name above the file; `false` → 
 The person switches it in the dashboard (Settings → Add-ons → Publish: "Show workspace name and icon on shared pages");
 the core records it per machine (orch home `shared-pages.json`) and sends `PATCH /v1/me {show_on_shared_pages}` to publish. Only a person may change it: the core refuses `agent:*`
   callers (vectors `shared_pages_set`); publish cannot tell them apart, so the core is where this is enforced.
+
+`link_previews` (publish workspace record, default `true`, ORCH-4629): whether chats show a preview of the workspace's file
+links (publish-api.md "Chat preview cards"). Same rules as `show_on_shared_pages`: "Show a preview in chats" on the same
+Settings page, `orch look link-previews on|off`, kept per machine in the orch home `link-previews.json`, only a person.
 App pages (`/a/<name>`) are the workspace's own and are not changed.
 
 ## Workspace profile card (dashboard)

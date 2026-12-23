@@ -1246,6 +1246,10 @@
       "add a server once; a program goes after two dashes"
      ],
      [
+      "orch mcp add <name> --url <address> --block <tool>",
+      "leave single tools out, for example to keep a drive read-only"
+     ],
+     [
       "orch mcp ok <name> --seen <version>",
       "a person's OK for a new or changed server"
      ],
