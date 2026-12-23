@@ -33,6 +33,9 @@ class RunningDriver(FakeDriver):
             except OSError:  # like the real service: the port was taken, the server ends at once
                 self.entries[spec.sid]["running"] = False
                 return
+            # else a finished link check holds the port for a minute after the stop
+            if sys.platform == "linux":
+                srv.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             self.servers[spec.sid] = srv
 
