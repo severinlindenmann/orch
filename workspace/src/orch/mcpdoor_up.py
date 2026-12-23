@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from orch import mcpdoor
+from orch import mcpapps, mcpdoor
 from orch.errors import Refused
 
 CONNECT = 15  # seconds to reach a server
@@ -37,6 +37,11 @@ WAIT_LOOK = 1  # seconds between two looks whether the person signed in
 FORCE_EVERY = 60  # seconds between two renewals of a sign-in that has not run out but was refused
 END_WAIT = 2.0
 BACKLOG = 200
+MAX_LISTS = 50  # parts of one server's tool list orch reads by itself
+MAX_PAGES = 20  # app pages of one server kept in memory for a run
+TOOLS_CHANGED = "notifications/tools/list_changed"
+NO_METHOD = -32601  # JSON-RPC: the server does not know this request
+MCP_META = "io.modelcontextprotocol/"  # what the newer protocol says in every request
 
 
 def make(door, name: str, source: str, server: dict):
@@ -44,6 +49,22 @@ def make(door, name: str, source: str, server: dict):
         return Piped(door, name, source, server, Program)
     kind = server.get("type") or ("sse" if server["url"].rstrip("/").endswith("/sse") else "http")
     return Piped(door, name, source, server, OldSse) if kind == "sse" else Remote(door, name, source, server)
+
+
+class ServerError(Refused):
+    """The server's own error answer to a request of orch's."""
+
+    def __init__(self, text: str, error=None):
+        super().__init__(text)
+        self.code = error.get("code") if isinstance(error, dict) else None
+
+
+class NoSession(Refused):
+    """The helper's session is over: it gets this status, and its tool starts a new session by itself."""
+
+    def __init__(self, text: str, status: int):
+        super().__init__(text)
+        self.status = status
 
 
 class Upstream:
@@ -61,6 +82,11 @@ class Upstream:
         self._waiting = 0  # calls that wait now
         self._gave_up = False  # nobody signed in in time: later calls of this run do not wait again
         self._used: frozenset[str] = frozenset()  # every sign-in of this run, also the renewed ones
+        self.tools: dict[str, dict] = {}  # name -> its tools/list entry, as the server last gave it
+        self._whole = False  # `tools` is the server's whole list
+        self._changes = 0  # how often the server said its list changed
+        self._listing = threading.Lock()
+        self._pages: dict[str, tuple[str, dict]] = {}  # ui:// address -> (html, its _meta.ui)
 
     # the sign-in
 
@@ -252,6 +278,147 @@ class Upstream:
             "button: do not ask for it. Go on without this server, or call the tool again later."
         )
 
+    # the tools, and the small apps that come with them (ORCH-4670)
+
+    def for_the_helper(self, msg):
+        """A server's message as the helper gets it: a tool list without the blocked tools and without those
+        only an app may call. orch remembers the list as it came."""
+        if isinstance(msg, list):
+            return [self.for_the_helper(m) for m in msg]
+        if not isinstance(msg, dict):
+            return msg
+        if msg.get("method") == TOOLS_CHANGED:
+            self._forget_tools()
+        res = msg.get("result")
+        if not isinstance(res, dict) or not isinstance(res.get("tools"), list):
+            return msg
+        self._learn(res["tools"])
+        tools = [
+            t
+            for t in res["tools"]
+            if isinstance(t, dict) and t.get("name") not in self.blocked and mcpapps.visible_to(t, "model")
+        ]
+        return {**msg, "result": {**res, "tools": tools}}
+
+    def _forget_tools(self) -> None:
+        with self._lock:
+            self.tools, self._whole = {}, False
+            self._changes += 1
+
+    def _learn(self, tools: list) -> None:
+        named = {t["name"]: t for t in tools if isinstance(t, dict) and isinstance(t.get("name"), str)}
+        with self._lock:
+            self.tools = {**self.tools, **named}
+
+    def list_tools(self, lane) -> bool:
+        """Read the server's whole tool list, once until the server says it changed. False: it has none."""
+        with self._listing:
+            if self._whole:
+                return True
+            until, params, before = time.monotonic() + mcpdoor.OWN_WAIT, {}, self._changes
+            for _ in range(MAX_LISTS):
+                try:
+                    res = self.own(lane, "tools/list", params, until)
+                except ServerError as e:
+                    if e.code == NO_METHOD and not params:  # it has no list, so no tool only for an app
+                        return False
+                    raise  # not known: the call is not made
+                self._learn(res["tools"] if isinstance(res.get("tools"), list) else [])
+                if not isinstance(res.get("nextCursor"), str):
+                    break
+                params = {"cursor": res["nextCursor"]}
+            else:
+                raise Refused(f"{self.name} has too many tools.")
+            with self._lock:
+                self._whole = self._changes == before
+            return True
+
+    def for_helpers(self, lane, tool: str) -> bool:
+        """May the helper call this tool? One orch has not seen in a list yet is looked up first; when that
+        fails it raises, and the call is not made."""
+        for _ in range(3):
+            with self._lock:
+                entry, whole = self.tools.get(tool), self._whole
+            if entry is not None:
+                return mcpapps.visible_to(entry, "model")
+            if whole or not self.list_tools(lane):
+                return True  # the server lists no such tool: it says so itself
+        raise Refused(f"{self.name} keeps changing its tools. Try again.")
+
+    def app_answer(self, lane, msg: dict):
+        """What to do with the answer to this tool call: keep it with its app for the chat. None: no app."""
+        from orch import mcplist
+
+        params = msg["params"]
+        tool = self.tools.get(params["name"])
+        uri = mcpapps.page_of(tool)
+        if uri is None or not mcpdoor.is_request(msg) or not mcpapps.TOOL.fullmatch(tool["name"]):
+            return None
+        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+
+        def keep(result: dict) -> None:
+            app = ""
+            with contextlib.suppress(Exception):  # no page: the chat says so
+                html, ui = self._page(lane, uri)
+                with contextlib.suppress(Refused):
+                    self.list_tools(lane)  # all the tools the app may call, not only those seen so far
+                mine = [t for t in self.tools.values() if t["name"] not in self.blocked]
+                app = mcpapps.keep(self.door.root, self.name, html, ui, mine, at=self.target)
+            mcpapps.answer(
+                self.door.root,
+                self.door.tid,
+                self.door.run,
+                self.name,
+                tool,
+                app=app,
+                args=params.get("arguments"),
+                result=result,
+                call=mcplist.call_id(meta),
+            )
+
+        return keep
+
+    def _page(self, lane, uri: str) -> tuple[str, dict]:
+        """One app page of this server, read once per run."""
+        got = self._pages.get(uri)
+        if got is None:
+            until = time.monotonic() + mcpdoor.OWN_WAIT
+            got = mcpapps.page_in(self.own(lane, "resources/read", {"uri": uri}, until), uri)
+            with self._lock:
+                if len(self._pages) < MAX_PAGES:
+                    self._pages[uri] = got
+        return got
+
+    # requests of orch's own, in the helper's session (a "lane": what names it) or in one of its own
+
+    def lane(self, headers: dict, msg: dict) -> tuple[dict, dict]:
+        """(headers, _meta) that put a request of orch's own into the session of the helper's `msg`."""
+        own = ("mcp-session-id", "mcp-protocol-version", "mcp-method", "mcp-name")
+        meta = msg["params"].get("_meta")
+        return (
+            {k.lower(): v for k, v in headers.items() if k.lower() in own},
+            {k: v for k, v in meta.items() if k.startswith(MCP_META)} if isinstance(meta, dict) else {},
+        )
+
+    def own(self, lane, method: str, params: dict, until: float) -> dict:
+        """The result of one request of orch's own, answered before `until` (time.monotonic)."""
+        headers, meta = lane
+        msg = {"jsonrpc": "2.0", "id": f"orch-{secrets.token_hex(8)}", "method": method}
+        msg["params"] = {**params, "_meta": meta} if meta else params
+        got = self._own(headers, mcpdoor.with_apps(msg), until)
+        if isinstance(got.get("result"), dict):
+            return got["result"]
+        raise ServerError(f"{self.name} answered with an error.", got.get("error"))
+
+    def _hello(self) -> dict:
+        from orch import __version__
+
+        who = {"name": "orch", "version": __version__}
+        return {"protocolVersion": mcpdoor.PROTOCOL, "capabilities": {}, "clientInfo": who}
+
+    def late(self) -> Refused:
+        return Refused(f"{self.name} did not answer in time.")
+
     # nothing to end by default
 
     def take_sessions(self) -> list:
@@ -377,6 +544,91 @@ class Remote(Upstream):
         with contextlib.closing(self.call("DELETE", self.server["url"], self._up_headers(h))) as r:
             h.plain(r.status)
 
+    # orch's own requests
+
+    def _own(self, headers: dict, msg: dict, until: float) -> dict:
+        got, _ = self._ask(headers, msg, until)
+        return got
+
+    def _ask(self, headers: dict, msg: dict, until: float) -> tuple[dict, dict]:
+        """(the answer, its headers) of one request; ({}, headers) for a message that gets no answer."""
+        both = "application/json, text/event-stream"
+        send = {**headers, "Accept": both, "Content-Type": "application/json"}
+        if "mcp-method" in send:  # the newer protocol, as in _up_headers
+            send["mcp-method"] = _header(msg["method"])
+            about = msg["params"].get("name") or msg["params"].get("uri")
+            send.pop("mcp-name", None)
+            if isinstance(about, str):
+                send["mcp-name"] = _header(about)
+        out: queue.Queue = queue.Queue()
+        opened: list = []
+        gave_up = threading.Event()
+
+        def work() -> None:
+            try:
+                r = self.call("POST", self.server["url"], send, mcpdoor.dump(msg))
+                opened.append(r)
+                with contextlib.closing(r):
+                    if not gave_up.is_set():
+                        out.put((self._read_own(r, msg), dict(r.headers.items())))
+            except Exception as e:  # noqa: BLE001 - handed to the one who asked
+                out.put(e)
+
+        threading.Thread(target=work, daemon=True).start()
+        try:
+            got = out.get(timeout=max(0.0, until - time.monotonic()))
+        except queue.Empty:
+            gave_up.set()
+            for r in opened:
+                _hang_up(r)
+            raise self.late() from None
+        if isinstance(got, Refused):
+            raise got
+        if isinstance(got, Exception):
+            raise Refused(f"{self.name} sent an answer orch cannot read.") from got
+        return got
+
+    def _read_own(self, r, msg: dict) -> dict:
+        if not mcpdoor.is_request(msg):
+            return {}
+        if r.status in (400, 404):
+            raise NoSession(f"{self.name} answered {r.status}.", r.status)
+        if r.status != 200:
+            raise Refused(f"{self.name} answered {r.status}.")
+        kind = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if kind == "text/event-stream":
+            texts = (data for _fields, data in events(r) if data and data.strip())
+        else:
+            texts = iter([r.read(mcpdoor.MAX_BODY)])
+        for text in texts:
+            got = self.clean(mcpdoor.parse(text))
+            if mcpdoor.is_answer(got) and got["id"] == msg["id"]:
+                return got
+            if isinstance(got, dict) and got.get("method") == TOOLS_CHANGED:
+                self._forget_tools()
+        raise Refused(f"{self.name} sent no answer.")
+
+    def begin(self, until: float):
+        """A session of orch's own."""
+        msg = {"jsonrpc": "2.0", "id": "orch-hello", "method": "initialize", "params": self._hello()}
+        got, said = self._ask({}, mcpdoor.with_apps(msg), until)
+        if not isinstance(got.get("result"), dict):
+            raise ServerError(f"{self.name} answered with an error.")
+        low = {k.lower(): v for k, v in said.items()}
+        headers = {"mcp-protocol-version": str(got["result"].get("protocolVersion") or mcpdoor.PROTOCOL)}
+        if low.get("mcp-session-id"):
+            headers["mcp-session-id"] = low["mcp-session-id"]
+        self._ask(headers, {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}, until)
+        return headers, {}
+
+    def leave(self, lane) -> None:
+        if "mcp-session-id" in lane[0]:
+            threading.Thread(target=self._leave, args=(lane[0],), daemon=True).start()
+
+    def _leave(self, headers: dict) -> None:
+        with contextlib.suppress(Exception):  # the server ends it by itself some time
+            self.call("DELETE", self.server["url"], headers).close()
+
     def _answer(self, h, r, msg: dict | None, call) -> None:
         ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         extra = self._down_headers(r)
@@ -390,7 +642,7 @@ class Remote(Upstream):
             raise Refused(f"{self.name} sent an answer that is too big.")
         if ctype == "application/json" and raw:
             try:
-                got = mcpdoor.without_blocked(self.clean(mcpdoor.parse(raw)), self.blocked)
+                got = self.for_the_helper(self.clean(mcpdoor.parse(raw)))
             except mcpdoor.BadMessage:
                 raise Refused(f"{self.name} sent an answer orch cannot read.") from None
             if call is not None and isinstance(got, dict):
@@ -444,7 +696,7 @@ class Remote(Upstream):
                 out = None if data is None else b""
                 if data is not None and data.strip():
                     try:
-                        got = mcpdoor.without_blocked(self.clean(mcpdoor.parse(data)), self.blocked)
+                        got = self.for_the_helper(self.clean(mcpdoor.parse(data)))
                         out = mcpdoor.dump(got)
                     except mcpdoor.BadMessage:
                         continue  # not a message: never passed on unread
@@ -473,11 +725,12 @@ class Session:
         self.why = ""
         self._lock = threading.RLock()
         self.waiting: dict[str, tuple[queue.Queue, object]] = {}  # id_key -> (stream, progress token)
+        self.own: dict[str, queue.Queue] = {}  # requests of orch's own: only their answer goes there
         self.listener: queue.Queue | None = None  # the helper's open GET stream
         self.backlog: collections.deque = collections.deque(maxlen=BACKLOG)
 
     def busy(self) -> bool:
-        return bool(self.waiting) or self.listener is not None
+        return bool(self.waiting) or bool(self.own) or self.listener is not None
 
     def _drain(self, q: queue.Queue) -> None:
         while self.backlog:
@@ -530,9 +783,16 @@ class Session:
             if not isinstance(m, dict):
                 continue
             try:
-                m = mcpdoor.without_blocked(self.up.clean(m), self.up.blocked)
+                m = self.up.clean(m)
             except mcpdoor.BadMessage:
                 continue
+            if mcpdoor.is_answer(m):
+                with self._lock:
+                    mine = self.own.pop(mcpdoor.id_key(m), None)
+                if mine is not None:
+                    mine.put(m)
+                    continue
+            m = self.up.for_the_helper(m)
             with self._lock:
                 if mcpdoor.is_answer(m):
                     # answered: what comes after it is for the open stream, not for a request that is closing
@@ -554,10 +814,29 @@ class Session:
             if not self.alive:
                 return
             self.alive, self.why = False, why
-            for q, _t in self.waiting.values():
+            for q in [q for q, _t in self.waiting.values()] + list(self.own.values()):
                 q.put(None)
             if self.listener is not None:
                 self.listener.put(None)
+
+    def ask(self, msg: dict, until: float) -> dict:
+        """The answer to one request of orch's own."""
+        key, q = mcpdoor.id_key(msg), queue.Queue()
+        with self._lock:
+            if not self.alive:
+                raise Refused(self.gone())
+            self.own[key] = q
+        try:
+            self.send(msg)
+            got = q.get(timeout=max(0.0, until - time.monotonic()))
+        except queue.Empty:
+            raise self.up.late() from None
+        finally:
+            with self._lock:
+                self.own.pop(key, None)
+        if got is None:
+            raise Refused(self.gone())
+        return got
 
     def gone(self) -> str:
         return f"{self.up.name} ended{': ' + self.why if self.why else ''}. Try again."
@@ -675,6 +954,25 @@ class Piped(Upstream):
                 self.sessions.pop(s.id, None)
             end_all([s])
             h.plain(200)
+
+    # orch's own requests
+
+    def _own(self, headers: dict, msg: dict, until: float) -> dict:
+        with self._lock:
+            s = self.sessions.get(headers.get("mcp-session-id") or "")
+        if s is None or not s.alive:
+            raise NoSession("No such session.", 404 if "mcp-session-id" in headers else 400)
+        return s.ask(msg, until)
+
+    def begin(self, until: float):
+        s = self._new()
+        lane = ({"mcp-session-id": s.id}, {})
+        self.own(lane, "initialize", self._hello(), until)
+        s.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        return lane
+
+    def leave(self, lane) -> None:
+        pass  # its program ends with take_sessions
 
 
 # ---- a program on this computer

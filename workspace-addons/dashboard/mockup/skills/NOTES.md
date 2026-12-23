@@ -60,3 +60,8 @@
   When a sign-in runs out while a helper uses it, its call waits 5 minutes: one Sign in again button on the ticket, in
   Chat (above the message box), on Home (Blocked now) and as a phone message; after that the notice says the helper
   went on without it.
+
+- ORCH-5057: Edit a skill starts with What it does and Steps, Cancel and Save right under them; the header's other
+  fields follow under "More about this skill" (`.sheet-section`, no toggle). Connected services and Logins offer Ask
+  the helper beside the command (the mockup's `data-chat` sends it to the Chat mockup). An empty Connected services tab
+  says it once, in its empty state.

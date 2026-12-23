@@ -1,0 +1,58 @@
+'use strict';
+// ORCH-4980: the page greys what only the owner may do, from the server's own list (pages/owneronly.js).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const web = path.join(__dirname, '../src/orch_dashboard/web');
+const file = path.join(web, 'pages/owneronly.js');
+const {ownerMay, OWNER_CONTROLS} = require(file);
+const MAY = {ops:['ticket.edit', 'session.new'], acts:[['services', 'list']], why:'Only the owner can do this.'};
+
+test('the owner may do everything; another person only what the server lists', () => {
+  assert.equal(ownerMay(null, 'config.agent.add'), true);
+  assert.equal(ownerMay(MAY, 'ticket.edit'), true);
+  assert.equal(ownerMay(MAY, 'config.agent.add'), false);
+  assert.equal(ownerMay(MAY, 'session.new', {kind:'empty'}), true);
+  assert.equal(ownerMay(MAY, 'session.new', {kind:'terminal'}), false);
+  assert.equal(ownerMay(MAY, 'addon.act', {addon:'services', verb:'list'}), true);
+  assert.equal(ownerMay(MAY, 'addon.act', {addon:'services', verb:'start'}), false);
+});
+
+function page(hits) {
+  const ctx = {seen:0, requestAnimationFrame:f => f(), shownAddon:() => 'services',
+    MutationObserver:class { constructor(f) { ctx.changed = f; } observe() { ctx.seen++; } disconnect() { ctx.seen--; } },
+    document:{body:{}, querySelectorAll:sel => hits[sel] || []}};
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(file, 'utf8'), ctx);
+  return ctx;
+}
+
+test('for the owner nothing is watched and nothing is greyed', () => {
+  const start = {disabled:false}, c = page({[OWNER_CONTROLS[0][0]]:[start]});
+  c.ownerOnlySet(undefined);
+  assert.equal(c.seen, 0);
+  assert.equal(start.disabled, false);
+});
+
+test('for another person the owner controls are greyed with why, again after a redraw; Settings stays readable', () => {
+  const start = {disabled:false}, list = {disabled:false, dataset:{verb:'list'}}, stop = {disabled:false, dataset:{verb:'stop'}};
+  const save = {disabled:false, matches:() => false}, find = {disabled:false, matches:() => true};
+  const c = page({[OWNER_CONTROLS[0][0]]:[start], '[data-addon-act], [data-addon-prompt]':[list, stop],
+    '.settings-content':[{querySelectorAll:() => [save, find]}]});
+  c.ownerOnlySet(MAY);
+  assert.equal(c.seen, 1);
+  assert.deepEqual([start, list, stop, save, find].map(x => x.disabled), [true, false, true, true, false]);
+  assert.equal(start.title, MAY.why);
+  start.disabled = false;  // a redraw took it away
+  c.changed();
+  assert.equal(start.disabled, true);
+});
+
+test('login.js hands the list over, before the dashboard draws who is signed in', () => {
+  const src = fs.readFileSync(path.join(web, 'login.js'), 'utf8'), html = fs.readFileSync(path.join(web, 'index.html'), 'utf8');
+  assert.ok(src.indexOf('ownerOnlySet?.(me.may)') > 0 && src.indexOf('ownerOnlySet?.(me.may)') < src.indexOf('if (me.own_name)'));
+  assert.ok(html.indexOf('pages/owneronly.js') > 0 && html.indexOf('pages/owneronly.js') < html.indexOf('src="login.js"'));
+});

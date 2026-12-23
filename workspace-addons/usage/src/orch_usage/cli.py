@@ -162,27 +162,6 @@ def parse_period(text: str | None) -> str | None:
     return p
 
 
-def parse_time(text: str, now: datetime | None = None) -> str:
-    """YYYY-MM-DD (to the end of that day, this computer's time), YYYY-MM-DDTHH:MM (this computer's time), or
-    a full time with Z or an offset. Must be in the future. Returns UTC 'YYYY-MM-DDTHH:MM:SSZ'."""
-    now = now or datetime.now(UTC)
-    t = (text or "").strip()
-    try:
-        if re.fullmatch(r"\d{4}-\d\d-\d\d", t):
-            d = datetime.strptime(t, "%Y-%m-%d") + timedelta(days=1)
-            when = d.astimezone()  # naive -> this computer's zone
-        else:
-            when = datetime.fromisoformat(t)
-            if when.tzinfo is None:
-                when = when.astimezone()
-    except ValueError:
-        raise Refused(f"'{text}' is not a date. Write it like 2026-11-20 or 2026-11-20T18:00.") from None
-    when = when.astimezone(UTC).replace(microsecond=0)
-    if when <= now:
-        raise Refused(f"{text} has already passed. Pick a time in the future.")
-    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 # ---------------------------------------------------------------- share words (ORCH-657)
 
 _KIND_IN = {
@@ -491,16 +470,24 @@ def gather(root: Path, recent: bool = False) -> dict:
             row["resets_at"] = store.utc_text(store.month_window(lim, at)[1])
         row["accounts"] = [a["label"] for a in store.money_accounts(d["accounts"], t["provider"])]
         together.append(row)
+    starts = routing.next_start(
+        root, found, at
+    )  # ORCH-4911: one account per helper: where the next one starts
+    warn = near.taking_work(out, starts)
     mem = switching._read(switching.memory_path(root))  # what the loop's last look found (ORCH-620)
-    warnings += [w for w in mem.get("alerts") or [] if isinstance(w, str)]
+    kept = [w for w in mem.get("alerts") or [] if isinstance(w, str)]
+    if found is None:  # ORCH-4917: without the numbers nobody knows that every account is at its limit
+        kept = [w for w in kept if w != switching.ALL_AT_LIMIT_ALERT]
+    warnings += kept
     return {
         "accounts": out,
         "together": together,
         "switcher": cswap.command() is not None,
         "warnings": warnings,
         # one line when an account is past 80% of a limit, with the fix; the Usage page shows the same words
-        "near": near.warning(out, root),
-        "near_fix": near.button(out, root),
+        "near": near.warning(warn, root),
+        "near_fix": near.button(warn, root),
+        "starts": starts,
         "prepare": prepare_use(root),
     }
 
@@ -518,7 +505,7 @@ def _rule_text(rule: dict, tz=None) -> str:
     for lim in rule["limits"]:
         p = PERIOD_WORDS[lim["period"]]
         if lim["period"] == "until":
-            p = f"until {lim['until'][:10]}"
+            p = f"until {store.last_day(lim['until'], tz)}"
         parts.append(
             f"{store.fmt_value(lim['value'], lim['unit'])} per {p}"
             if lim["period"] != "until"
@@ -552,7 +539,7 @@ def _use_text(row: dict) -> str:
 
 
 def _propose_cmd(args, root: Path) -> int:
-    """A rule said in Chat or on the phone becomes one card (sentence.py); the helper never applies it."""
+    """A rule the person said is applied at once, with one line and Undo (sentence.py, ORCH-4904)."""
     from . import sentence
 
     if args.dry_run:
@@ -560,10 +547,10 @@ def _propose_cmd(args, root: Path) -> int:
         lines = [f"Now: {x}" for x in view["now"]] + [f"After: {x}" for x in view["after"]]
         return _emit(args, view, "\n".join(lines))
     ticket = args.ticket or os.environ.get("ORCH_TICKET") or None  # Chat or none: the Usage rules ticket
-    out = sentence.propose(root, args.said, args.change, _actor(args.by), ticket, args.message)
+    out = sentence.propose(root, args.said, args.change, _actor(args.by), ticket)
     lines = [f"Now: {x}" for x in out["now"]] + [f"After: {x}" for x in out["after"]]
     text = (
-        "\n".join(lines) + f"\nThe card is on the ticket ({out['question']}): the person applies or drops it."
+        "\n".join(lines) + "\nApplied. The person can undo it on Review under Answered. Say so in one line."
     )
     return _emit(args, out, text)
 
@@ -709,6 +696,8 @@ def run(args) -> int:
         if data["near"]:
             lines.append(f"Warning: {data['near']}")
         lines += [f"Warning: {w}" for w in data["warnings"]]
+        todo = switching.failed_help(data["warnings"])
+        lines += [todo] if todo else []
         lines.append(
             "Next: orch usage limit <account> <number>  (or for / period / order / on / off / end / left)"
         )
@@ -873,7 +862,7 @@ def run(args) -> int:
             store.set_model_stop(a, rows, who, args.model.strip().lower(), value, end)
         elif cmd == "limit":
             value, unit = parse_value(args.value)
-            until = parse_time(args.until) if args.until else None
+            until = when.parse_end(args.until, at, tz) if args.until else None
             store.set_limit(a, rows, who, value, unit, parse_period(args.period), until, end)
             if args.resets:
                 store.set_resets(a, rows, who, parse_resets_day(args.resets))
@@ -882,7 +871,7 @@ def run(args) -> int:
                     if lim["period"] == "until" and "since" not in lim:
                         lim["since"] = store.now()
         elif cmd == "period":
-            until = parse_time(args.until) if args.until else None
+            until = when.parse_end(args.until, at, tz) if args.until else None
             store.set_period(a, rows, who, parse_period(args.new), parse_period(args.of), until, end)
             for lim in a["rule"]["limits"]:
                 if lim["period"] == "until" and "since" not in lim:
@@ -1353,7 +1342,8 @@ def _loop_cmd(args, root: Path) -> int:
         return _emit(args, {"stopped": False, "note": note}, note)
     if cmd == "status":
         pid = service.running_pid(root)
-        last = switching._read(switching.memory_path(root)).get("last") or {}
+        memory = switching._read(switching.memory_path(root))
+        last = switching.last_look(memory)
         on = switching.switching_on(root)
         data = {
             "running": bool(pid),
@@ -1370,9 +1360,10 @@ def _loop_cmd(args, root: Path) -> int:
             line += " " + NO_SWITCHER
         else:
             line += " Switching is " + ("on." if on else "off: Usage only shows what it would switch.")
-        line += "".join(
-            f"\nWarning: {w}" for w in (switching._read(switching.memory_path(root)).get("alerts") or [])
-        )
+        alerts = [w for w in memory.get("alerts") or [] if isinstance(w, str)]
+        line += "".join(f"\nWarning: {w}" for w in alerts)
+        todo = switching.failed_help(alerts)
+        line += f"\n{todo}" if todo else ""
         owner_line = _owner_line(root)
         if owner_line:
             line += "\n" + owner_line
@@ -1449,6 +1440,8 @@ def _look_text(r: dict) -> str:
         return f"{r.get('owner')} switches the accounts on this computer; this workspace follows."
     if r.get("did") == "nothing":  # installed, but it did not answer: say so, Usage looks again by itself
         return (r.get("note") or "The account switcher did not answer.") + " Usage looks again in a minute."
+    # the account a failed switch went to: after the last one failed there is no target left to name
+    missed = switching._names(r["failed"]) if r.get("failed") else r.get("target")
     text = {
         "stay": f"Staying on {r.get('active')}.",
         "switched": f"Switched from {r.get('active')} to {r.get('target')}.",
@@ -1457,8 +1450,8 @@ def _look_text(r: dict) -> str:
             f"Staying on {r.get('active')}: each helper starts on an account with room by itself, "
             "so the computer's login is not switched."
         ),
-        "switch failed": f"Could not switch to {r.get('target')}. It is tried again in 10 minutes.",
-        "waiting to try again": f"Waiting to try {r.get('target')} again.",
+        "switch failed": f"Could not switch to {missed}. It is tried again in 10 minutes.",
+        "waiting to try again": f"Waiting to try {missed} again.",
         "held": (
             f"Staying on {r.get('active')}: another program keeps switching back to it. "
             "Which rule should win? See orch usage needs."
@@ -1540,7 +1533,7 @@ def main(argv=None) -> int:
     s.add_argument("warning", choices=switching.WARNINGS, help="which warning")
     s.add_argument("--since", help="the time of the warning that was seen")
     s.add_argument("--by", help=BY)
-    s = p("propose", "Turn a rule the person said into one card: the rule now and after, Apply or Drop")
+    s = p("propose", "Apply a rule the person said, with one line and Undo on Review")
     s.add_argument("--said", required=True, help="the person's own words")
     s.add_argument(
         "--change",
@@ -1550,10 +1543,10 @@ def main(argv=None) -> int:
     )
     s.add_argument(
         "--ticket",
-        help="the ticket the card goes on (default: this run's; from Chat: the Usage rules ticket)",
+        help="the ticket the line goes on (default: this run's; from Chat: the Usage rules ticket)",
     )
-    s.add_argument("--message", help="the chat message with the person's words, quoted on the card")
-    s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; no card")
+    s.add_argument("--message", help=argparse.SUPPRESS)  # quoted on the card before ORCH-4904; not used
+    s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; change nothing")
     s.add_argument("--by", help=BY)
     p("stops", "Where each subscription stops taking new helpers: per window and per model, with its use now")
     s = p("history", "Every rule change and switch, newest first")

@@ -7,7 +7,10 @@ nothing else; orch does the rest behind it (servers in mcpdoor_up.py):
 - a program server is started by orch, its key goes to that program alone;
 - `blocked_tools` are taken out of every tool list and refused when called, the same for every helper tool;
 - each tool call is one line in `.orch/run/mcp-calls/<run>.jsonl`: never its contents, only a keyed hash of
-  the arguments (the key is not kept, so a short argument cannot be guessed from the log).
+  the arguments (the key is not kept, so a short argument cannot be guessed from the log);
+- small apps (MCP Apps, ORCH-4670): servers are told orch shows them, a tool made only for an app is neither
+  listed nor called for the helper, and a tool answer that has an app is kept with its ui:// page for the chat
+  (mcpapps.py), after the helper has its answer. `app_call` is an app's own way to its server.
 
 The start command is planned in another process, before the port exists: mcplist.hand_over writes `place(run)`
 and `key_place(run)`, `Door.fill` puts the real ones in. One path per server, not one merged one: every tool
@@ -40,6 +43,11 @@ KEEPALIVE = 15  # seconds without a message: a comment line, so neither side tak
 KEEP_LOGS_DAYS = 30
 RPC_KEYS = ("jsonrpc", "id", "method", "params", "result", "error")
 PASS_UP = ("accept", "last-event-id")  # and every mcp-* header
+PROTOCOL = "2025-06-18"  # what orch speaks when it is the one that calls (app_call)
+OWN_WAIT = 20  # seconds for one request of orch's own to a server during a run
+APP_WAIT = 60  # seconds for an app's call
+KEEP_WAIT = 2.0  # seconds the end of a turn waits for app pages still being read
+MAX_KEEPING = 8  # app answers being kept at once; more are left out
 PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
 
 _open: list[Door] = []
@@ -121,14 +129,26 @@ def failed(msg: dict, text: str) -> dict:
     return {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32000, "message": text}}
 
 
-def without_blocked(msg, blocked: frozenset[str]):
-    """A server's message with the blocked tools taken out of a tool list."""
-    if isinstance(msg, list):
-        return [without_blocked(m, blocked) for m in msg]
-    res = msg.get("result") if isinstance(msg, dict) else None
-    if blocked and isinstance(res, dict) and isinstance(res.get("tools"), list):
-        tools = [t for t in res["tools"] if isinstance(t, dict) and t.get("name") not in blocked]
-        return {**msg, "result": {**res, "tools": tools}}
+def shows_apps(capabilities) -> dict:
+    """A client's capabilities, with "orch shows small apps" in them."""
+    from orch import mcpapps
+
+    caps = capabilities if isinstance(capabilities, dict) else {}
+    more = caps.get("extensions") if isinstance(caps.get("extensions"), dict) else {}
+    return {**caps, "extensions": {**more, mcpapps.EXTENSION: {"mimeTypes": [mcpapps.MIME]}}}
+
+
+def with_apps(msg: dict) -> dict:
+    """The helper's message, telling the server that orch shows apps: once at `initialize`, or in every
+    request (the newer protocol)."""
+    p = msg.get("params")
+    if msg.get("method") == "initialize":
+        p = p if isinstance(p, dict) else {}
+        return {**msg, "params": {**p, "capabilities": shows_apps(p.get("capabilities"))}}
+    meta = p.get("_meta") if isinstance(p, dict) else None
+    key = "io.modelcontextprotocol/clientCapabilities"
+    if isinstance(meta, dict) and isinstance(meta.get(key), dict):
+        return {**msg, "params": {**p, "_meta": {**meta, key: shows_apps(meta[key])}}}
     return msg
 
 
@@ -151,6 +171,7 @@ class Call:
         self.door, self.began, self.done = door, time.monotonic(), False
         name = p["name"] if mcplist.TOOL_RE.match(p["name"]) else "(odd name)"  # never free text in the log
         self.row = {"server": server, "tool": name, "args": door.hash(p.get("arguments"))}
+        self.then = None  # what to do with the server's answer once it is on its way to the helper
 
     def end(self, result: str) -> None:
         """ok, error (the server said so), refused (orch did not pass it on), no-answer."""
@@ -165,6 +186,9 @@ class Call:
         res = msg.get("result")
         bad = "error" in msg or (isinstance(res, dict) and res.get("isError") is True)
         self.end("error" if bad else "ok")
+        then, self.then = self.then, None
+        if then is not None and isinstance(res, dict):
+            self.door.later(lambda: then(res))
 
 
 def read_calls(
@@ -209,7 +233,7 @@ class _Server(ThreadingHTTPServer):
 
 
 class Door:
-    def __init__(self, root: Path, run: str, tid: str, cwd: Path, env: dict):
+    def __init__(self, root: Path, run: str, tid: str, cwd: Path, env: dict, only: str | None = None):
         from orch import mcpdoor_up, mcplist
 
         self.root, self.run, self.tid, self.cwd, self.env = Path(root), run, tid, Path(cwd), dict(env)
@@ -221,8 +245,9 @@ class Door:
         self.upstreams = {
             e["name"]: mcpdoor_up.make(self, e["name"], e["source"], e["server"])
             for e in mcplist.entries(self.root)
-            if e["state"] == "on"
+            if e["state"] == "on" and only in (None, e["name"])
         }
+        self._keeping: set[threading.Thread] = set()
         self.http: _Server | None = None
 
     def open(self) -> None:
@@ -294,10 +319,38 @@ class Door:
                     if p.stat().st_mtime < old:
                         p.unlink()
 
+    def later(self, job) -> None:
+        """Do `job` beside the helper's own calls; what goes wrong in it never reaches the helper."""
+
+        def work() -> None:
+            try:
+                with contextlib.suppress(Exception):
+                    job()
+            finally:
+                with self._lock:
+                    self._keeping.discard(t)
+
+        t = threading.Thread(target=work, name="mcp-app", daemon=True)
+        with self._lock:
+            if self.closed or len(self._keeping) >= MAX_KEEPING:
+                return
+            with contextlib.suppress(RuntimeError):  # no thread to be had: this answer is not kept
+                t.start()
+                self._keeping.add(t)
+
+    def _kept(self) -> None:
+        """Give app pages still being read a moment before their servers end."""
+        until = time.monotonic() + KEEP_WAIT
+        with self._lock:
+            threads = list(self._keeping)
+        for t in threads:
+            t.join(max(0.0, until - time.monotonic()))
+
     # its end
 
     def turn_over(self) -> None:
         """The helper's process ended (a one-step run may start another): its programs end with it."""
+        self._kept()
         for up in self.upstreams.values():
             with contextlib.suppress(Exception):
                 up.close()
@@ -305,6 +358,7 @@ class Door:
     def close(self) -> None:
         if self.closed:
             return
+        self._kept()
         self.closed = True
         with contextlib.suppress(ValueError):
             _open.remove(self)
@@ -357,6 +411,31 @@ def open_for(root: Path, run: str, tid: str, cwd: Path, env: dict) -> Door | NoD
             with contextlib.suppress(Exception):
                 door.close()
         return NoDoor()
+
+
+def app_call(root: Path, server: str, method: str, params: dict, at: dict | None) -> dict:
+    """One call of an app to its server (mcpapps.call checked and logged it): a connection of its own, since
+    the helper's run may be long over. `at`: the source and address the app came from; only that server is
+    called. The MCP result; raises when there is none."""
+    from orch import mcpdoor_up, runs
+
+    door = Door(root, "app", "", Path(root), runs._agent_environ(Path(root)), only=server)
+    up = door.upstreams.get(server)
+    if up is None or up.target != at:
+        raise Refused(f"{server} is not connected here.")
+    if method == "tools/call" and params.get("name") in up.blocked:
+        raise Refused(f"This tool of {server} is blocked in this workspace.")
+    until = time.monotonic() + APP_WAIT
+    lane = None
+    try:
+        lane = up.begin(until)
+        return up.own(lane, method, params, until)
+    finally:
+        door.closed = True
+        if lane is not None:
+            with contextlib.suppress(Exception):
+                up.leave(lane)
+        mcpdoor_up.end_all(up.take_sessions())
 
 
 def close_all() -> None:
@@ -468,9 +547,14 @@ class _Handler(BaseHTTPRequestHandler):
         return super().parse_request()
 
     def do_POST(self) -> None:
+        from orch import mcpdoor_up
+
         up = self._upstream()
         if up is None:
             return
+        if len(self.headers.get_all("Mcp-Session-Id") or []) > 1:  # one here, another there
+            self.close_connection = True
+            return self.plain(400)
         size = self.headers.get("Content-Length") or ""
         if not re.fullmatch(r"[0-9]{1,12}", size) or int(size) > MAX_BODY:
             self.close_connection = True
@@ -489,7 +573,18 @@ class _Handler(BaseHTTPRequestHandler):
                 text = f"The tool {tool} of {up.name} is blocked for helpers in this workspace."
                 return self.message(failed(msg, text)) if is_request(msg) else self.plain(202)
         try:
-            up.post(self, msg, call)
+            if call is not None:
+                lane = up.lane(self.pass_headers(), msg)
+                if not up.for_helpers(lane, tool):
+                    call.end("refused")
+                    text = f"The tool {tool} of {up.name} is only for its own app, not for helpers."
+                    return self.message(failed(msg, text)) if is_request(msg) else self.plain(202)
+                call.then = up.app_answer(lane, msg)
+            up.post(self, with_apps(msg), call)
+        except mcpdoor_up.NoSession as e:
+            if call is not None:
+                call.end("error")
+            self.plain(e.status, str(e).encode())
         except (Refused, BadMessage) as e:  # in plain words, never with a sign-in in it
             if call is not None:
                 call.end("error")

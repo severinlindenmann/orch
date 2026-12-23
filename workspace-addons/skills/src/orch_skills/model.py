@@ -553,11 +553,13 @@ def instructions(root: Path, account_home: Path | None = None) -> list[dict]:
 
 
 def _first_line(text: str) -> str:
-    for line in text.splitlines():
-        line = line.strip().lstrip("#").strip()
-        if line and not line.startswith(("@", "<!--")):
-            return line[:160]
-    return next((x.strip() for x in text.splitlines() if x.strip()), "")[:160]
+    """The first line a person can read, never a marker (<!-- ... -->) or an @ line (ORCH-5052)."""
+    lines = [x.strip() for x in re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL).splitlines()]
+    for line in lines:
+        words = line.lstrip("#").strip()
+        if words and not words.startswith("@"):
+            return words[:160]
+    return "Points your helpers to other instruction files." if any(x.startswith("@") for x in lines) else ""
 
 
 # ---- connected services and logins --------------------------------------------------------------------------
