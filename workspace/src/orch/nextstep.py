@@ -251,6 +251,8 @@ def _list(data, args) -> str:
         broken = getattr(args, "_broken_tickets", None)
         if broken:
             return f"{tickets.BROKEN_FIX}: .orch/tickets/{broken[0]}"
+        if getattr(args, "status", None) and not data:  # an empty lane, not an empty workspace
+            return "see the open tickets: orch ticket list"
         return 'create one: orch ticket new "<title>"'
     first = rows[0] if "checklist" in rows[0] else _load(args, rows[0]["id"])
     return work_on(first, rows[0]["id"], getattr(args, "orch_root", None))
@@ -264,7 +266,8 @@ def _list_picked(data, args, words: str) -> str:
         if not open_:
             return f"orch ticket show {_name(rows[0], rows[0]['id'])}"
         t = open_[0]
-        return work_on(t if "checklist" in t else _load(args, t["id"]), t["id"])
+        root = getattr(args, "orch_root", None)  # as the plain list: Done where helpers may finish
+        return work_on(t if "checklist" in t else _load(args, t["id"]), t["id"], root)
     if words and not (getattr(args, "all", False) or getattr(args, "status", None)):
         return f'look in finished tickets too: orch ticket list --search "{words}" --all'
     return "see every ticket: orch ticket list"
@@ -340,6 +343,13 @@ def _logins_renew(data, args) -> str:
     if st in ("starting", "link", "checking"):
         return "the person goes on in the Renew window on the dashboard"
     return "orch logins"
+
+
+def _start(data, args) -> str:
+    """`orch start` and `orch restart`: the link is named only when a page started and printed it."""
+    if data is None or data.get("link"):  # None: the help page, which names the usual case
+        return "keep working; the dashboard link is above. orch ticket list"
+    return "orch ticket list"
 
 
 def _status_cmd(data, args) -> str:
@@ -605,10 +615,10 @@ HINTS = {
     "inbox sort": "orch inbox list",  # ORCH-4002: Settings > Inbox
     "init": _init,
     "update": _update,
-    "start": "keep working; the dashboard link is above. orch ticket list",
+    "start": _start,
     "stop": "orch ticket list",
     "login": "keep working in the page; how others sign in: orch login --status",
-    "restart": "keep working; the dashboard link is above. orch ticket list",
+    "restart": _start,
     "shot": "look at the pictures, then attach them: orch check done <id> <step> --file <picture>",
     "status": _status_cmd,
     "addon add": _addon_add,
@@ -949,7 +959,8 @@ def hint(path: str, data, args) -> str | None:
     """The one next-step line for a command path, or None (exempt, unknown, or nothing sensible to say)."""
     if path in EXEMPT:
         return None
-    e = entry(path)
+    # a command whose bare form is its list (`orch checks`, `orch tools`, `orch space`) ends like the list
+    e = entry(path) or HINTS.get(f"{path} list")
     if e is None:
         return None
     try:

@@ -332,7 +332,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         for q in new:
             who = people.line_who(names_, q.get("answered_by") or "")
             out.append(f"  {q['id']}: {q.get('text') or ''} - {q['answer']} ({who})")
-        out.append(f"Next step: {nextstep.work_on(t, t['id'])}\n")
+        out.append(f"Next step: {nextstep.work_on(t, t['id'], root)}\n")
     out.append(head)
     if t.get("summary"):
         out.append(t["summary"])
@@ -1936,7 +1936,16 @@ def run(args: argparse.Namespace) -> None:
             _line(t)
             + (" - parent missing" if not args.ext and t.get("parent") and t["parent"] not in ids else "")
             for t in ts
-        ) or ("No orch workspace here yet." if _needs_setup(root) else "No open tickets.")
+        ) or (
+            "No orch workspace here yet."
+            if _needs_setup(root)
+            # an empty pick is not "no open tickets": the open ones are just not in it
+            else f"No tickets in {tickets.STATUS_WORDS[args.status]}."
+            if args.status
+            else "No tickets yet."
+            if args.all and not args.ext
+            else "No open tickets."
+        )
         if hidden and not args.json:
             txt += f"\n({hidden} finished - show them with: orch ticket list --all)"
         for name in getattr(args, "_broken_tickets", ()):  # ORCH-2019: never left out silently

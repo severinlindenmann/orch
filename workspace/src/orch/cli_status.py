@@ -212,6 +212,7 @@ def _services_cmd(args, root: Path) -> None:
             print("\n".join(f"launch {a}: {u}" for a, u in launch))
         row = next((r for r in rows if services.local_url(r.get("url"))), None)
         url = services.local_url(row.get("url")) if row else None
+        args._next_data = {"link": bool(url)}  # the next step names a link only when one was printed
         opens = not args.no_open and not args.print_launch_url and not args.json
         if url and opens and term.is_terminal(sys.stdout):
             # a person opens the page: the launch token (URL fragment) lets it start a proof session (H1)
