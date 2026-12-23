@@ -13,8 +13,11 @@ Each keeper pass (no AI call while nothing is new):
            (recommended; they start at once) or release without them. Only a person's answer counts.
   verdict  the review helper (or a person) records `orch review security <N> ok|problems "<one line>"`. It is
            kept in its own file (security-verdicts.json), so the keeper never writes over it.
-  card     a "problems" verdict puts one card on the role ticket: keep waiting for the fix (recommended) or
-           release anyway. Only a person's answer counts.
+  card     a "problems" verdict on a change that is in the next release puts one card on the role ticket:
+           keep waiting for the fix (recommended) or release anyway. Only a person's answer counts.
+           On a pull request that is not merged yet no release waits (the merge queue keeps it out,
+           queue_hold), so there is no card: the finding goes once to the pull request's own ticket
+           (ORCH-5045).
   fix      `orch review security <N> fixed-by <M>` links the pull request that fixes the finding (ORCH-789).
            #N then counts as fixed once #M is merged in the same release with a security OK for its merged
            commit. Only a person or #N's review helper links it; #M still needs its own OK.
@@ -639,6 +642,28 @@ def _card(w, sec: dict, role: str, n: int, e: dict, v: dict) -> list[str]:
     return [f"#{n}: security review found problems; card on the role ticket"]
 
 
+def _tell_ticket(w, n: int, e: dict, v: dict, by_pr) -> list[str]:
+    """ORCH-5045: a "problems" verdict on a pull request that is not merged yet. No release waits for it (the
+    merge queue keeps it out until a fix has an OK), so the person gets no card: the finding goes once per
+    commit to the pull request's own ticket, where the fix is made. No helper is started for it."""
+    if e.get("told_sha") == e.get("sha"):
+        return []
+    t = by_pr().get(n)
+    if not t:  # tried again at the next pass: the ticket may get its link later
+        return [f"#{n}: security review found problems; no ticket is linked to it, so the finding stays on "
+                f"{e.get('key') or 'its review ticket'}"]  # fmt: skip
+    key = str(t.get("key") or t.get("id"))
+    found = " ".join(str(v.get("line") or "").split())[:400]
+    w.note(
+        key,
+        f"Security review of pull request #{n} found a problem: {found or 'see the report'}. The merge queue "
+        f"keeps it out until a new commit has a security OK. Report: {e.get('key') or 'its review ticket'}, "
+        "security-review.md.",
+    )
+    e["told_sha"] = e["sha"]
+    return [f"#{n}: security review found problems; written on its ticket {key}, no release waits"]
+
+
 def _limit_answered(w, sec: dict, role: str, window: str) -> list[str]:
     """The person's answer to the limit card: start the waiting reviews now, or release without them."""
     from orch import releasekeeper
@@ -950,6 +975,15 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
     rows = [(p, True) for p in merged]
     rows += [(p, False) for p in w.open_prs() if not p.get("isDraft")]
     open_numbers = {int(p["number"]) for p, m in rows if not m}
+    linked: dict = {}
+
+    def by_pr() -> dict[int, dict]:  # read once a pass, and only when a finding needs its ticket
+        if "t" not in linked:
+            from orch.releasekeeper import ticket_for_prs
+
+            linked["t"] = ticket_for_prs(w.tickets(), w.cfg.repo or "")
+        return linked["t"]
+
     for pr, is_merged in rows:
         n = int(pr["number"])
         hits = pr["hits"] if is_merged else open_hits(pr, pats)
@@ -1031,9 +1065,12 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
         )
         if fix:
             got = "fixed"  # counts like an OK, quietly
-        if got == "problems":
+        if got == "problems" and (is_merged or e.get("card_sha") == e.get("sha")):
+            # a card asked before ORCH-5045 for an open pull request still takes its answer
             lines += _card(w, sec, role, n, e, verdicts.get(str(n)) or {})
             got = _effective(e, verdicts.get(str(n)))
+        elif got == "problems":
+            lines += _tell_ticket(w, n, e, verdicts.get(str(n)) or {}, by_pr)
         if not is_merged:
             continue
         if e.get("sha") != head:
