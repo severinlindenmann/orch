@@ -58,6 +58,9 @@ a copy has a branch name of its own, so it escapes the one-run-per-branch group 
 request run of the same commit. Start the full run on the pull request's own branch
 (`gh workflow run ci.yml --ref <branch>`); it waits for the light run there and needs no copy.
 
+**The light set by hand (ORCH-4863).** `node scripts/spare_mac.cjs light --base origin/develop` runs the same steps on
+one of the owner's spare Macs; with none on it runs nothing (exit 75) and GitHub's light job is the check.
+
 **Quick set on a ready pull request (ORCH-1118 q6, owner 24 Nov).** Next to light and banned-words a pull request into
 develop runs only what R3.4 asks for: the e2e smoke (the fake-agent F1/F2 scenarios) when it touches `workspace/`,
 `workspace-addons/`, `e2e/` or `install.sh`, and the Windows + macOS CLI smoke when it touches `workspace/`,
