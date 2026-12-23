@@ -260,6 +260,9 @@ PROXY_BODY = 16384
 # Shipped add-ons whose own page the owner opens with any of their ways in (password, remote), not only the sign-in
 # link (ORCH-3948): Personal holds the owner's own notes, mail and calendar.
 OWNER_VOUCH = ("personal",)
+# Shipped add-ons whose own POST anyone who may act here can do, however they signed in (ORCH-4975): Files keeps a
+# star and the "show ignored files" switch, nothing of one person's own. do_POST has checked _can_act before.
+ACT_VOUCH = ("files",)
 
 
 def _proxy_location(where: str | None, name: str, port: int) -> str | None:
@@ -1378,7 +1381,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         up = {"Host": f"127.0.0.1:{port}", "X-Forwarded-Prefix": f"/addon/{name}"}
         # the person signed in here: vouch for them to the add-on's own page server (_vouch_person: the sign-in
         # link, or for Personal the owner's own password or remote sign-in, ORCH-3948)
-        if self._vouch_person(name):
+        if self._vouch_person(name) or (method == "POST" and name in ACT_VOUCH and self._shipped(name)):
             from orch.pagesession import VOUCH_HEADER, vouch_key
 
             key = vouch_key(self.root, create=True)
