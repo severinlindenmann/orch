@@ -2931,12 +2931,27 @@ def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
     return done
 
 
+ENV_FILE_SECONDS = (
+    600  # the wrapper reads and removes its environment file first thing; past this nobody will
+)
+
+
+def drop_unread_env_files(root: Path) -> None:
+    """Remove the environment file of a live start whose session never came up (ORCH-5173): it holds the
+    starter's whole environment, keys included, and only the wrapper or the release removed it."""
+    for f in runs.run_dir(root).glob("env-*.json"):
+        with contextlib.suppress(OSError):
+            if time.time() - f.lstat().st_mtime > ENV_FILE_SECONDS:
+                f.unlink()
+
+
 def cleanup(root: Path) -> list[str]:
     """Close live sessions that have waited (idle, or for a person) for more than the limit, and remove tmux
     sessions whose claim is gone (no daemon: this runs on every `orch run` call). The limit is [workspace]
     live_idle_minutes, an hour by default (the tool's prompt cache is gone by then), and FINISHED_IDLE_SECONDS
     once the ticket is in Review, Done or Dropped (ORCH-4721). The session id stays on the ticket: Continue
     resumes it, unless the ticket was finished or it was idle for a day (runs._session_over)."""
+    drop_unread_env_files(root)
     limit = idle_seconds(root)
     closed = []
     for rec in records(root):

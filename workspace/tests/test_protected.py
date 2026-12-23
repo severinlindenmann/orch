@@ -209,3 +209,14 @@ def test_a_verdict_that_raises_allows_the_command(proj, monkeypatch, capsys):
     bash = {"tool_name": "Bash", "tool_input": {"command": "ssh hostinger pytest"}, "cwd": str(proj)}
     assert protected.hook_answer(bash) is None
     assert run_hook(monkeypatch, capsys, bash, proj, t["id"]) == ""
+
+
+def test_the_saved_words_claim_no_more_than_the_guard_does(proj, run):
+    """ORCH-5173: only a tool with the before-tool hook is stopped, and only from a mistake."""
+    code, out, err = run(
+        "config", "set", "workspace.protected_machines", "prod-db.example", "--by", "human:sam"
+    )
+    assert code == 0, err
+    assert (
+        "A Claude helper cannot connect to them by mistake" in out and "other helpers are not stopped" in out
+    )

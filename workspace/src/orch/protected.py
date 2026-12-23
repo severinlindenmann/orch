@@ -9,6 +9,9 @@ or deploy step (its text starts with "Release" or "Deploy") may connect.
 The same hook also keeps simulator and Xcode starts off this computer when the workspace says phone
 builds run in CI only (orch.iosbuilds, ORCH-2601).
 
+Only a tool with a before-tool hook has it (Claude today: agents/reminder.json), and the step's text is
+the helper's own to write (R5.3).
+
 Light security: a guard against a helper's mistake, not against a person or a malicious helper. The command
 is read as text; a name inside a script file is not seen. Aliases of ~/.ssh/config are followed both ways
 (an alias and its HostName count as the same machine).

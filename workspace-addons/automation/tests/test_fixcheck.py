@@ -402,6 +402,53 @@ def test_a_helper_edit_of_a_file_changed_already_is_seen(ws):
     assert any("files of this workspace" in f for f in q["facts"])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the planted programs are sh one-liners")
+def test_git_in_the_workspace_runs_no_program_from_its_config(ws, tmp_path):
+    """ORCH-5173: .git/config is a file a helper can write; what it names must not run in the automation."""
+    import subprocess
+
+    def git(*a):
+        subprocess.run(
+            ["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=ws, check=True, capture_output=True
+        )
+
+    git("init", "-q")
+    (ws / "notes.txt").write_text("one\n")
+    (ws / ".gitattributes").write_text("*.txt filter=f diff=d\n")
+    git("add", "notes.txt", ".gitattributes")
+    git("commit", "-qm", "x")
+    ran = tmp_path / "ran"
+    git("config", "core.fsmonitor", f"echo monitor >> '{ran}'; false")
+    git("config", "filter.f.clean", f"echo filter >> '{ran}'; cat")
+    git("config", "diff.d.textconv", f"echo textconv >> '{ran}'; cat")
+    git("config", "diff.external", f"echo external >> '{ran}'")
+    git("status")  # the plant works: plain git runs it
+    assert ran.exists()
+    ran.unlink()
+    (ws / "notes.txt").write_text("two\n")
+    one = fixcheck._git_state(ws)
+    (ws / "notes.txt").write_text("three\n")
+    assert one and fixcheck._git_state(ws) not in (None, one)  # and an edit is still seen
+    (ws / "notes.txt").write_text("one\n")
+    diff = (
+        b"diff --git a/notes.txt b/notes.txt\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-one\n+fixed\n"
+    )
+    done = fixcheck._git(ws, "apply", "-p1", data=diff)
+    assert done.returncode == 0, done.stderr
+    assert (ws / "notes.txt").read_text() == "fixed\n"
+    assert not ran.exists(), ran.read_text()
+
+
+def test_a_shallow_clone_still_shows_a_helpers_edit(ws):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True, capture_output=True)
+    (ws / ".git" / "shallow").write_text("")
+    one = fixcheck._git_state(ws)
+    (ws / "new.txt").write_text("x\n")
+    assert one and fixcheck._git_state(ws) not in (None, one)
+
+
 def test_a_diff_from_the_mac_makes_no_card(ws):
     """mac.md §2.1: the card names what is in the diff and goes to the phone."""
     from orch import macheld

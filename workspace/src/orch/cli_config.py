@@ -1041,7 +1041,8 @@ def _config_rest(args, root: Path) -> None:
         v = config.set_protected_machines(root, args.value)
         text = (
             f"Saved: protected machines are {', '.join(v)}. "
-            "Helpers cannot connect to them outside a release or deploy step."
+            "A Claude helper cannot connect to them by mistake outside a release or deploy step; "
+            "other helpers are not stopped."
             if v
             else "Saved: no protected machines."
         )
