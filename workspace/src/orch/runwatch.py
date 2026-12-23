@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -475,7 +476,7 @@ HELPER_WORDS = {
     "working": "Working",
     "starting": "Starting",
     "you": "Needs you",
-    "waiting": "On hold",  # never a bare "Waiting": the owner's word for a waiting ticket is Needs you
+    "waiting": "Waiting",  # owner, ORCH-4858: for something that is not you (that is Needs you)
     "idle": "Idle",
     "stuck": "Blocked",  # owner, ORCH-2626: one word, Blocked
     "limit": "Stopped: usage limit",  # ORCH-643: noted by the watcher (limitstop); it continues by itself
@@ -523,12 +524,12 @@ def helper_state(sig: str, waits: list[dict], idle_seconds: int | None) -> dict 
         else:
             key = "waiting"
             # plain words for what it does (ORCH-407), never the program's name
-            # ORCH-2347: "On hold" beside "Running a command" read as two states; the line says what it is
-            # on hold for
+            # ORCH-2347: "Waiting" beside "Running a command" reads as two states; the line says what it
+            # waits for
             cmds = [f"{_hold_for(_doing(w))} · {span(w.get('seconds'))}" for w in waits if _is_cmd(w)]
             other = [w["what"] for w in waits if not _is_cmd(w) and w.get("what") and not _time_passed(w)]
             # a time wait already says "until 07:50": "Waiting until 07:50", never "Waiting for until 07:50";
-            # a time that has passed is no reason to be on hold (ORCH-1465 follow-up)
+            # a time that has passed is no reason to wait (ORCH-1465 follow-up)
             if other:
                 lead = "Waiting " if all(x.startswith("until ") for x in other) else "Waiting for "
                 cmds.append(lead + ", ".join(other))
@@ -589,7 +590,7 @@ def _doing(w: dict) -> str:
 
 
 def _hold_for(did: str) -> str:
-    """What a helper on hold waits for, from what its own command does: 'Running tests' -> 'Waiting for its
+    """What a waiting helper waits for, from what its own command does: 'Running tests' -> 'Waiting for its
     own command: running tests'. Words that already say Waiting stay as they are."""
     if did.startswith("Waiting"):
         return did
@@ -923,17 +924,20 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
             out[tid] = {"lines": log_tail(root, rec, n), "log": True}
     if not todo or not runs_live.tmux_bin():
         return out
+    # the mark carries a word made for this call: a screen that shows the mark's own text (a helper reading
+    # orch's code, or the output of this call) cuts nothing and is never taken for another session's screen
+    mark = f"{_TAIL_MARK}{secrets.token_hex(8)} "
     for _ in range(len(todo)):  # tmux stops a chain at the first session that is gone: drop it, read the rest
         args: list[str] = []
         for tid in todo:
-            args += ["display-message", "-p", _TAIL_MARK + tid, ";"]
+            args += ["display-message", "-p", mark + tid, ";"]
             args += ["capture-pane", "-e", "-p", "-J", "-S", f"-{n + 50}", "-t", runs_live.target(tid), ";"]
         try:
             r = runs_live.tmux(root, *args[:-1], timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             return out
         got: list[str] = []
-        for part in r.stdout.split(_TAIL_MARK)[1:]:
+        for part in r.stdout.split(mark)[1:]:
             tid, _, body = part.partition("\n")
             if tid in todo:
                 got.append(tid)
