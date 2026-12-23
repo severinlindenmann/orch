@@ -47,7 +47,7 @@
     };
     for (const it of D.messages) {
       const m = it && it.message;
-      if (m && !m.ticket && (m.from === ws || (DEV && m.from === DEV.id && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
+      if (m && !m.ticket && (m.from === ws || (isDev(m.from) && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
     }
     for (const m of v2Of(ws, null)) {
       if (m.kind !== 'message' || ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // a card's label
@@ -142,13 +142,13 @@
     if (t) {
       const wn = (wsById(t.ws) || {}).name;
       for (const u of D.thread) out.push({ k: u.kind === 'ack' || u.kind === 'working' ? 'sys' : 'helper', at: u.at, text: u.text, id: u.id, result: u.kind === 'result', speak: R.canSpeak({ text: u.text, speak: u.speak }, speakSetting()), who: wn });
-      for (const it of D.messages) { const m = it.message; if (m.from === DEV.id && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
+      for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
     } else {
       for (const it of D.messages) {
         const m = it.message;
         if (m.ticket) continue;
         if (m.body && m.body.group) continue; // a group's text stands in its own room
-        if (m.from === DEV.id && m.to === ws) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id });
+        if (isDev(m.from) && m.to === ws) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id });
         else if (m.from === ws) out.push({ k: 'helper', at: m.created_at, text: (m.body && m.body.text) || '', id: m.id, speak: R.canSpeak(m.body, speakSetting()), who: (wsById(ws) || {}).name });
       }
     }
