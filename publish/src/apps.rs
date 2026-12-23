@@ -256,6 +256,30 @@ impl Drop for NameLock {
     }
 }
 
+/// ORCH-4841: in the systemd sandbox apps share the server's own network, so an app can open every other app's
+/// port without its link. That mode therefore runs the apps of one workspace only. `true` = `workspace` may not
+/// get the apps right, because another workspace has it, still has apps, or has a deploy running (its build
+/// steps go on after the right was turned off).
+pub fn apps_taken(st: &State, c: &rusqlite::Connection, workspace: &str) -> ApiResult<bool> {
+    Ok(crate::runner::sandboxed()
+        && (db::app_workspaces(c)?.iter().any(|id| id != workspace)
+            || st.deploys.lock().unwrap().iter().any(|id| id != workspace)))
+}
+
+/// The same rule where app code starts, for a server that already has several such workspaces (from an older
+/// version or another sandbox mode): only the first of `app_workspaces` runs apps.
+fn one_workspace(c: &rusqlite::Connection, workspace: &str) -> ApiResult<()> {
+    if crate::runner::sandboxed()
+        && db::app_workspaces(c)?
+            .first()
+            .is_some_and(|id| id != workspace)
+    {
+        return Err(ApiError::forbidden(ONE_WORKSPACE));
+    }
+    Ok(())
+}
+const ONE_WORKSPACE: &str = "This server runs apps for one workspace only, and another workspace has them. Ask the person who runs the server.";
+
 /// The workspace's app count (ORCH-4008): a new app name past `workspace_max_apps` is refused. Checked
 /// before the bundle is read and again in the deploy under the app lock.
 pub fn app_quota(st: &State, w: &Workspace, name: &str) -> ApiResult<()> {
@@ -490,6 +514,7 @@ async fn deploy_now(
         if existing.as_ref().is_some_and(|e| e.workspace != w.id) {
             return Err(ApiError::conflict("This app name is already taken."));
         }
+        one_workspace(&st.db.lock().unwrap(), &w.id)?;
         if existing.is_none() {
             app_quota(st, w, name)?;
             // a new app never inherits the variables of an older app with the same name (fail closed)
@@ -689,6 +714,8 @@ async fn deploy_inner(
         // the workspace was deleted meanwhile (ORCH-3794): no app row for a workspace that is gone
         return Err(ApiError::unauthorized());
     }
+    // again: the apps right may have gone to another workspace while this deploy ran
+    one_workspace(&st.db.lock().unwrap(), &w.id)?;
     let same = match (existing, current.as_ref()) {
         (None, None) => true,
         (Some(e), Some(c)) => c.workspace == w.id && c.code_dir == e.code_dir,
@@ -976,6 +1003,13 @@ async fn start_existing(st: &State, a: &AppRow) -> &'static str {
     let mut row = a.clone();
     row.status = "running".into();
     if a.stack != "static" {
+        let allowed = one_workspace(&st.db.lock().unwrap(), &a.workspace);
+        if let Err(e) = allowed {
+            tracing::warn!(app = %a.name, workspace = %a.workspace, "app not started: the systemd sandbox runs apps for one workspace only");
+            let _ = std::fs::write(st.cfg.log_path(&a.name), format!("{}\n", e.message));
+            let _ = db::put_app(&st.db.lock().unwrap(), &row, &util::now());
+            return "failed";
+        }
         let dir = PathBuf::from(&a.code_dir);
         let ok = match (parse_manifest(&dir), choose_port(st)) {
             (Ok(m), Ok(port)) => {
@@ -1082,6 +1116,10 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
         return Err(ApiError::forbidden(
             "That workspace may not have apps. Give it the apps right first.",
         ));
+    }
+    // a moved app is not restarted: refuse here what a start would refuse
+    if a.stack != "static" {
+        one_workspace(&st.db.lock().unwrap(), &dest.id)?;
     }
     // the same rule as a deploy: an app open to everyone on the internet needs the public right
     if a.reach != "private" && a.public && !dest.rights.public {
@@ -1419,7 +1457,7 @@ async fn handle(st: State, name: String, rest: String, mut req: Request) -> Resp
         }
         r
     } else {
-        handle_inner(st, name, rest, req).await
+        handle_inner(st, name, req).await
     };
     let h = resp.headers_mut();
     if public && (origin_null || preflight) {
@@ -1478,7 +1516,7 @@ fn split_cap(rest: &str) -> Option<(&str, &str)> {
     Some(r.split_once('/').unwrap_or((r, "")))
 }
 
-async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Response {
+async fn handle_inner(st: State, name: String, req: Request) -> Response {
     let app = match visible(
         db::get_app(&st.db.lock().unwrap(), &name).ok().flatten(),
         &req,
@@ -1495,10 +1533,18 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
         }
     };
     let query = req.uri().query().unwrap_or("").to_string();
+    // ORCH-4802: the path after /a/<name>/ as the browser sent it, not the router's decoded one: the app and a
+    // redirect get `%20`, `%3F`, `%23`, `%2F` and `%C3%A9` unchanged, as on an app's own host
+    let mut rest = req
+        .uri()
+        .path()
+        .splitn(4, '/')
+        .nth(3)
+        .unwrap_or("")
+        .to_string();
     // private apps: peel off a `~<cap>/` prefix; the backend and file lookup see the inner path
     let mut cap_ok = false;
     let mut had_cap = false;
-    let mut rest = rest;
     if capped(&app) {
         if let Some((cap, inner)) = split_cap(&rest) {
             cap_ok = app_cap(&st, &app).is_some_and(|k| util::ct_eq(cap, &k));
@@ -1649,7 +1695,10 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
         return paused_page();
     }
     if app.stack == "static" {
-        return serve_static(&st, &app, &rest, range_of(&req)).await;
+        let Some(path) = percent_decode(&rest) else {
+            return text(404, "Not found.");
+        };
+        return serve_static(&st, &app, &path, range_of(&req)).await;
     }
     proxy(&st, &app, &rest, &query, req, false).await
 }

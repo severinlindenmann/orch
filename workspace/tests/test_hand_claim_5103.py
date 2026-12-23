@@ -10,7 +10,7 @@ import pytest
 from orch import cli_run, runs, tickets
 
 AGENT = ("--by", "agent:claude")
-SKILL = Path(__file__).resolve().parents[1] / "skills" / "orch" / "SKILL.md"
+START = Path(__file__).resolve().parents[1] / "skills" / "orch" / "topics" / "start.md"
 
 
 @pytest.fixture
@@ -113,7 +113,7 @@ def test_run_done_ends_the_claim_and_the_ticket_is_free(proj, run, claimed):
 
 def test_the_skill_and_the_help_name_the_command_that_ends_a_claim():
     assert "claim" in cli_run.HELP["done"]
-    assert "end it yourself: `orch run done <id>`" in SKILL.read_text(encoding="utf-8")
+    assert "end it yourself: `orch run done <id>`" in START.read_text(encoding="utf-8")
 
 
 def test_review_done_and_reopen_leave_nobody_at_work(proj, run, claimed):

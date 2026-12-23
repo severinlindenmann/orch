@@ -1,7 +1,9 @@
+import contextlib
 import json
 import os
 import time
 
+import pytest
 from conftest import write
 
 from orch_files import extract, index, walk
@@ -399,3 +401,44 @@ def test_a_ticket_file_that_cannot_be_read_now_is_read_again(ws, monkeypatch):
     p.write_text(whole)
     os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
     assert "t_abc123" in index._tickets(ws)  # the failure was not kept
+
+
+def test_ticket_folders_read_side_by_side_give_the_same_list(ws, monkeypatch):
+    """ORCH-4755: with many tickets their folders are read by several readers; the files and their order stay."""
+    for n in range(12):
+        write(ws, f".orch/tickets/t_many{n:02d}/artifacts/deep/part-{n}.md", f"part {n}")
+        write(ws, f".orch/tickets/t_many{n:02d}/evidence/shot-{n}.png", b"x")
+    monkeypatch.setattr(walk, "WALK_MANY", 10_000)
+    one = list(walk._ticket_files(str(ws)))
+    monkeypatch.setattr(walk, "WALK_MANY", 1)
+    assert list(walk._ticket_files(str(ws))) == one and len(one) >= 24
+
+
+def test_a_refresh_that_waited_for_a_newer_pass_does_not_walk_again(built, monkeypatch):
+    """ORCH-4755: many searches at once end in one walk: a pass that began after a refresh was asked for did it."""
+    walks = []
+    real = walk.walk
+    monkeypatch.setattr(walk, "walk", lambda *a, **k: (walks.append(1), real(*a, **k))[1])
+
+    @contextlib.contextmanager
+    def waited(root, wait):  # while this one waits for the lock, another process begins and ends a pass
+        con = index.connect(root, write=True)
+        con.execute("INSERT OR REPLACE INTO meta VALUES('texts_from', ?)", (str(time.time() + 1),))
+        con.commit()
+        con.close()
+        yield True
+
+    monkeypatch.setattr(index, "_one_pass", waited)
+    pr = index.refresh(built)
+    assert walks == [] and pr.total > 0
+
+
+def test_a_refresh_says_when_another_one_never_ends(built, monkeypatch):
+    from orch.procs import file_lock
+
+    monkeypatch.setattr(index, "REFRESH_WAIT", 0.05)
+    with file_lock(index.cache_dir(built) / "refresh.lock") as got:
+        assert got
+        with pytest.raises(index.Busy, match="another search"):
+            index.refresh(built)
+    assert index.refresh(built).total > 0
