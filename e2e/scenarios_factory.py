@@ -250,7 +250,8 @@ def a18(e):
         # without a summary core keeps the ticket open: ship says so, and the same command finishes it (ORCH-5115)
         f.refused("ship", order, why="summary")
         check("finish" in f.f("next", order), "next does not say the shipped order's ticket is still open")
-        f.w.o("ticket", "summary", order, "The booking page is live.")
+        f.w.o("ticket", "summary", order, "The booking page is live.", by="agent:e2e")
+        f.w.o("ticket", "status", c1["ticket"], "done", by="human:test")  # an order waits for its open sub-tickets
         check(f.f("ship", order)["step"] == "done", "ship did not finish")
         status = f.ticket(order)["status"]
         check(status in ("done", "review"), f"a shipped order's ticket is still {status}")
