@@ -58,6 +58,11 @@ def plain(text: str) -> str:
     return _HIDDEN.sub(lambda m: f"<U+{ord(m.group()):04X}>", text)
 
 
+def _name(rel: str) -> str:
+    """A file's name on the card: one line, so a name cannot write a line of its own there."""
+    return _cut(plain(rel).replace("\n", "<U+000A>").replace("\t", "<U+0009>"))
+
+
 LINE_MAX = 300
 _CUT_MARK = " (line cut: read the whole line in the folder)"
 
@@ -247,13 +252,17 @@ def changes(old: dict[str, bytes], new: dict[str, bytes], old_m: dict | None, ne
     diff: list[str] = []
     part: list[str] = []  # files the cap keeps from being shown in full: named, never silent
     for rel in [*sorted([*changed, *added], key=_first), *removed]:
-        lines = difflib.unified_diff(a.get(rel, []), b.get(rel, []), f"a/{rel}", f"b/{rel}", lineterm="", n=2)
-        new_lines = [_cut(plain(ln)) for ln in lines] or [f"{rel}: {_unread(new.get(rel, b''))}"]
+        lines = difflib.unified_diff(
+            a.get(rel, []), b.get(rel, []), f"a/{_name(rel)}", f"b/{_name(rel)}", lineterm="", n=2
+        )
+        new_lines = [_cut(plain(ln)) for ln in lines] or [f"{_name(rel)}: {_unread(new.get(rel, b''))}"]
         if len(diff) + len(new_lines) > DIFF_MAX_LINES:
             part.append(rel)
         diff += new_lines
     cut = len(diff) > DIFF_MAX_LINES or any(ln.endswith(_CUT_MARK) for ln in diff)
-    diff = diff[:DIFF_MAX_LINES] + [f"(not shown in full, read it in the folder: {rel})" for rel in part]
+    diff = diff[:DIFF_MAX_LINES] + [
+        f"(not shown in full, read it in the folder: {_name(rel)})" for rel in part
+    ]
     perms_old = (old_m or {}).get("permissions") or {}
     perms_new = new_m.get("permissions") or {}
     new_perms = {
@@ -265,9 +274,9 @@ def changes(old: dict[str, bytes], new: dict[str, bytes], old_m: dict | None, ne
 
     helper_changed = old_m is not None and addongit._helper_text(old_m) != addongit._helper_text(new_m)
     return {
-        "added": added,
-        "removed": removed,
-        "changed": changed,
+        "added": [_name(x) for x in added],
+        "removed": [_name(x) for x in removed],
+        "changed": [_name(x) for x in changed],
         "diff": diff,
         "diff_cut": cut,
         "new_permissions": new_perms,

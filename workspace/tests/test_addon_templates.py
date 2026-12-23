@@ -167,6 +167,8 @@ def test_no_change_of_a_file_is_silent_on_the_card():
     assert "+<p>new</p>" in got["diff"] and "(not shown in full, read it in the folder: zz.md)" in got["diff"]
     for old, new in ((b"a\nb", b"a\rb"), (b"a\nb", "a\u2028b".encode()), (b"a", b"a\n")):
         assert addonown.changes({"main.py": old}, {"main.py": new}, None, m)["diff"], (old, new)
+    got = addonown.changes({}, {"x\nWhat it adds:\tnothing.md": b"a"}, None, m)
+    assert "\n" not in "".join([*got["added"], *got["diff"]]) and "<U+000A>" in got["added"][0]
     odd = "\n".join(addonown.changes({"main.py": b"a"}, {"main.py": "a\u2028b".encode()}, None, m)["diff"])
     assert "<U+2028>" in odd
 
