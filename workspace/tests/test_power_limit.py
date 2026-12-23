@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import cli, doctorpass, health, procs, services, stuck, worktrees
+from orch import cli, doctorpass, health, procs, services, setupcheck, stuck, worktrees
 from orch import needs as needs_mod
 
 SRC = Path(procs.__file__).resolve().parent
@@ -314,6 +314,7 @@ def test_background_work_waits_while_the_computer_is_busy(ws, monkeypatch):
     worktrees._spawn_clean(ws, "--trash")
     assert health.soon(ws, force=True) is False
     assert _doctorpass_soon(ws) is False
+    assert setupcheck.soon(ws) is False
     assert procs.background_start(ws, ["x"]) is False
     assert f.started == []
     load["now"] = 0.4  # the load is gone: the next command starts the work
@@ -376,6 +377,7 @@ THROUGH_THE_BUDGET = {
     ("stuck.py", "_spawn_look"): ["needs", "--look-at-pulls"],
     ("health.py", "soon"): ["logins", "--json"],
     ("doctorpass.py", "soon"): ["doctor", "pass", "--json"],
+    ("setupcheck.py", "soon"): ["doctor", "workspace", "--json"],
     ("worktrees.py", "_spawn_clean"): ["copy", "clean"],
     ("renew.py", "start"): ["logins", "renew"],
     ("mcpweb.py", "start"): ["mcp", "signin", "docs", "--page", "work"],
@@ -445,6 +447,7 @@ def _spawners(ws, monkeypatch):
         ("stuck.py", "_spawn_look"): lambda: stuck._spawn_look(ws),
         ("health.py", "soon"): lambda: health.soon(ws, force=True),
         ("doctorpass.py", "soon"): lambda: _doctorpass_soon(ws),
+        ("setupcheck.py", "soon"): lambda: setupcheck.soon(ws),
         ("worktrees.py", "_spawn_clean"): lambda: worktrees._spawn_clean(ws, "--trash"),
         ("renew.py", "start"): lambda: _renew_start(ws, monkeypatch),
         ("mcpweb.py", "start"): lambda: _mcp_signin_start(ws, monkeypatch),
