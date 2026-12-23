@@ -1222,18 +1222,24 @@ mod add_column_tests {
             crate::signin::register_fold(&c).unwrap();
             init(&c).unwrap();
             // as an older version left it; back to a rollback journal so the read-only open needs no side files
-            c.execute_batch("ALTER TABLE phones DROP COLUMN orch_version; PRAGMA journal_mode=DELETE;")
-                .unwrap();
+            c.execute_batch(
+                "ALTER TABLE phones DROP COLUMN orch_version; PRAGMA journal_mode=DELETE;",
+            )
+            .unwrap();
         }
         let ro = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let e = add_column(&ro, "phones", "orch_version TEXT").unwrap_err();
         assert!(
-            e.to_string().contains("adding the column phones.orch_version"),
+            e.to_string()
+                .contains("adding the column phones.orch_version"),
             "{e}"
         );
         crate::signin::register_fold(&ro).unwrap();
         let said = start_error(init(&ro).unwrap_err());
-        assert!(said.starts_with("The database could not be prepared for this version ("), "{said}");
+        assert!(
+            said.starts_with("The database could not be prepared for this version ("),
+            "{said}"
+        );
         assert!(said.ends_with("then start again."), "{said}");
         assert_eq!(said.matches(". ").count(), 0, "one sentence: {said}");
     }

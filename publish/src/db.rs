@@ -1064,11 +1064,18 @@ mod add_column_tests {
             c.execute_batch("ALTER TABLE apps DROP COLUMN reach; PRAGMA journal_mode=DELETE;")
                 .unwrap();
         }
-        let ro = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let ro =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let e = add_column(&ro, "apps", "reach TEXT NOT NULL DEFAULT 'public'").unwrap_err();
-        assert!(e.to_string().contains("adding the column apps.reach"), "{e}");
+        assert!(
+            e.to_string().contains("adding the column apps.reach"),
+            "{e}"
+        );
         let said = start_error(e);
-        assert!(said.starts_with("The database could not be prepared for this version ("), "{said}");
+        assert!(
+            said.starts_with("The database could not be prepared for this version ("),
+            "{said}"
+        );
         assert!(said.ends_with("then start again."), "{said}");
         assert_eq!(said.matches(". ").count(), 0, "one sentence: {said}");
     }
