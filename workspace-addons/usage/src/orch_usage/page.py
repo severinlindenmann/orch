@@ -288,15 +288,18 @@ def others_view(rows: list[dict], root: Path) -> dict:
 
 
 def _full_until(row: dict) -> str | None:
-    """When the 5-hour window of an account that has used all of it opens again (None when it is not full)."""
-    u = row.get("use", {}).get("5h") or {}
-    if isinstance(u.get("pct"), (int, float)) and u["pct"] >= 100:
-        return u.get("resets_at") or ""
-    return None
+    """When an account that has used all of its 5 hours or its week starts again (None when it is not full): the
+    last reset of the full ones, since both must be open."""
+    full = [
+        u.get("resets_at") or ""
+        for u in (row.get("use", {}).get(w) or {} for w in ("5h", "week"))
+        if isinstance(u.get("pct"), (int, float)) and u["pct"] >= 100
+    ]
+    return max(full) if full else None
 
 
 def _state(row: dict) -> str:
-    """The pill: in use now, full (the 5-hour window is used up), ready, off, or not found by the switcher.
+    """The pill: in use now, full (its 5 hours or week are used up), ready, off, or not found by the switcher.
 
     build() turns a ready account that is over its own limit into "limit" (Today skips it for that)."""
     if not row["on"]:
@@ -467,6 +470,13 @@ def build(data: dict, root: Path) -> dict:
                 "missing": bool(row.get("missing")),  # gone from the switcher, also while it is off
                 "bars": _bars(row),
                 "model_bars": _model_bars(row),
+                "model_stops": dict(
+                    rule.get("model_stops") or {}
+                ),  # also of a model the switcher does not report
+                # where a window without a stop of its own stops anyway (ORCH-4848); Change rules shows it in the field
+                "default_stops": {p: v for p, v in switching.DEFAULT_EARLY.items() if v < 100.0}
+                if row["type"] == "subscription"
+                else {},
                 "limits": [dict(lim) for lim in rule["limits"]],
                 "periods": list(store.allowed_periods(row)),
                 "unit": store.default_unit(row),
@@ -504,7 +514,7 @@ def build(data: dict, root: Path) -> dict:
         # ORCH-1468: one state per account across the page: a ready account Today skips for its limit says so here too
         # ORCH-1837: also the account in use (Today skipped ALTYCA for its limit while Subscriptions said In use now)
         if acc["state"] in ("ready", "in-use") and spread.skipped(acc):
-            acc["state"] = "limit"
+            acc["state"] = "limit" if acc["full_until"] is None else "full"
     fc = _forecast(root, data)  # ORCH-3065: how long each kind of work lasts at today's pace
     subs = [a for a in accounts if a["type"] == "subscription"]
     owner = computer.view(root, computer.shared_dir(root))
@@ -561,7 +571,8 @@ def build(data: dict, root: Path) -> dict:
         # the loop's "runs out soon" warning, as on Home and the phone (also hidden by Got it there)
         "runs_out": _runs_out(root, fc),
         "history": history_rows(root),
-        "share": share.view(root, data["accounts"]),
+        # hidden until helper starts use it (owner, ORCH-4914): the saved choice stays, `orch usage share` shows it
+        "share": share.view(root, data["accounts"]) if share.APPLIED else None,
         # ORCH-4398: a ChatGPT plan and GitHub Copilot shown only (never a start's account), and the ones that can be turned on
         "others": others_view(data.get("others") or [], root),
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
@@ -582,7 +593,7 @@ def build(data: dict, root: Path) -> dict:
 
 
 def stops(data: dict, root: Path) -> dict:
-    """ORCH-4397: what Settings > Your helper shows under Subscriptions: every account in its order; a subscription
+    """`orch usage stops` (ORCH-4397): every account in its order; a subscription
     with one row per window (5 hours, week) and per model week the switcher reports, each with how far it is, when
     it starts again and its stop (None: no stop of its own; `default_stop` is where new helpers then go elsewhere,
     None: nowhere, ORCH-4848); an API credit or helper tool as one line. Labels, numbers and

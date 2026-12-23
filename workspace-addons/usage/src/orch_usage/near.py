@@ -144,7 +144,7 @@ def _all_full(
     if up:
         row, w = up
         amount = f"{_arg(row['label'])} 100% --period {w.name}"
-        fix = f"raise the limit you set for {row['label']} with orch usage limit {amount}"
+        fix = f"raise the stop you set for {row['label']} with orch usage limit {amount}"
     elif off:
         fix = f"turn another account on with orch usage on {_arg(off['label'])}"
     elif not moves and back and back[1] and not back[1].get("active"):
@@ -205,19 +205,22 @@ def look(
 
 def _sentence(w: _Win, row: dict, more: int, root: Path) -> str:
     """One way of counting (ORCH-2522): what was used of the limit the person sees, so an own limit of 90% that has
-    100% used reads "100% of its own 90% 5-hour limit", the same as the account card (never 111%)."""
+    100% used reads "used 90% of its 5 hours and stops at 90%", the same as the account card (never 111%)."""
     word = LIMIT_WORDS.get(w.name)
     if w.name == "until" and w.own and w.own.get("until"):
         what = f"its limit until {store.last_day(w.own['until'], when.zone(root))}"
     else:
         what = f"its {word} limit" if word else "its limit"
-    if w.own and not (w.pct and w.cap >= 100):  # an own limit: say how much of it, in the card's words
+    if (
+        w.own and w.pct and w.cap < 100
+    ):  # its own stop, in the card's words (docs/wording.md: a percent is a stop)
         used = w.share * w.cap / 100.0
-        cap_text = f"{w.cap:g}%" if w.pct else f"${w.cap:g}"
-        used_text = f"{used:.0f}%" if w.pct else f"${used:.2f}"
-        text = f"{row['label']} used {used_text} of {what.replace('its ', 'its own ', 1)} of {cap_text}"
+        text = f"{row['label']} used {used:.0f}% of its {store.PERIOD_WORDS.get(w.name, w.name)} and stops at {w.cap:g}%"
+    elif w.own and not w.pct:
+        used = w.share * w.cap / 100.0
+        text = f"{row['label']} used ${used:.2f} of {what} of ${w.cap:g}"
     else:
-        text = f"{row['label']} is at {min(w.share, 999):.0f}% of {what}"
+        text = f"{row['label']} used {min(w.share, 999):.0f}% of its {store.PERIOD_WORDS.get(w.name, w.name)}"
     return text + (f" ({more} more past {NEAR_PCT:.0f}%)." if more else ".")
 
 
@@ -226,7 +229,7 @@ def line(got: Near | None) -> str | None:
 
 
 def needs_text(accounts: list[dict], root: Path, at: datetime) -> str:
-    """The text under "every account is at or near its limit" in `orch usage needs`, on Home and on the phone: when
+    """The text under "every account is full or near its stop" in `orch usage needs`, on Home and on the phone: when
     work goes on and what can be done, without a command. Home shows it without the title, so it says all by itself."""
     on = [a for a in accounts if a.get("on") and not a.get("removed") and not a.get("missing")]
     takers = [a for a in on if _takes_work(a) and (a.get("active") or not a.get("held_out"))]
@@ -236,10 +239,10 @@ def needs_text(accounts: list[dict], root: Path, at: datetime) -> str:
         who = f"{fulls[0]['label']} is full" if len(fulls) == 1 else onebox.many_full(len(fulls))
         text = f"{who}. Helpers wait and go on by themselves when {back[1]['label']} starts again ({_words(back[0], root)})."
     else:
-        text = "Usage has no account to switch to, so helpers may stop until a limit resets."
+        text = "Usage has no account to switch to, so helpers may stop until one starts again."
     up, off = _raise(fulls, at), _off_with_room(accounts, "subscription", at)
     if up:
-        return f"{text} To go on sooner, raise the limit you set for {up[0]['label']} in Usage."
+        return f"{text} To go on sooner, raise the stop you set for {up[0]['label']} in Usage."
     if off:
         return f"{text} To go on sooner, turn on {off['label']} in Usage."
     return f"{text} To go on sooner, add an API key in Usage."

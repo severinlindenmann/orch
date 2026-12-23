@@ -36,12 +36,12 @@ def test_one_full_and_another_takes_the_work_is_no_warning(ws):
 
 def test_the_last_account_with_room_is_still_worth_a_warning(ws):
     got = near.look([acc("anna", 100), acc("ben", 88, active=True)], ws, moves=True, at=AT)
-    assert got.text == "ben is at 88% of its 5-hour limit."
+    assert got.text == "ben used 88% of its 5 hours."
 
 
 def test_with_switching_off_the_fix_is_to_turn_it_on(ws):
     got = near.look([acc("anna", 100, active=True), acc("ben")], ws, at=AT)
-    assert got.text == "anna is at 100% of its 5-hour limit." and got.button is None
+    assert got.text == "anna used 100% of its 5 hours." and got.button is None
     assert got.fix == "turn switching on with orch usage switching on (ben has room)"
     # work runs on ben: the full account next to it holds nothing up
     assert near.look([acc("anna", 100), acc("ben", active=True)], ws, at=AT) is None
@@ -49,7 +49,7 @@ def test_with_switching_off_the_fix_is_to_turn_it_on(ws):
 
 def test_an_account_held_out_in_the_switcher_is_no_way_out(ws):
     got = near.look([acc("anna", 100, active=True), acc("ben", held_out=True)], ws, moves=True, at=AT)
-    assert got.text == "anna is at 100% of its 5-hour limit." and got.fix.startswith("wait until it resets")
+    assert got.text == "anna used 100% of its 5 hours." and got.fix.startswith("wait until it resets")
 
 
 def test_an_own_stop_that_moved_the_work_is_no_warning_and_no_way_to_undo_it(ws):
@@ -83,7 +83,7 @@ def test_every_account_full_names_the_fix_that_is_possible(ws):
     own = full3()
     own[1] = acc("ben", 60, stop=50, back=LATER)
     assert near.look(own, ws, moves=True, at=AT).fix == (
-        "raise the limit you set for ben with orch usage limit ben 100% --period 5h"
+        "raise the stop you set for ben with orch usage limit ben 100% --period 5h"
     )
     other_first = [acc("anna", 100, active=True, back=LATER), acc("ben", 100)]
     got = near.look(other_first, ws, at=AT)  # switching off, and ben is back before anna
@@ -106,7 +106,7 @@ def test_a_credit_for_other_work_keeps_its_own_warning(ws):
     rule = {"limits": [{"value": 50, "unit": "$", "period": "month", "until": None}], "for": []}
     key = {"id": "k", "label": "Key", "type": "api-key", "on": True, "use": use, "rule": rule}
     got = near.look([acc("anna", active=True), acc("ben"), key], ws, moves=True, at=AT)
-    assert got.text == "Key used $45.00 of its own monthly limit of $50." and got.button is None
+    assert got.text == "Key used $45.00 of its monthly limit of $50." and got.button is None
 
 
 @pytest.fixture
@@ -141,4 +141,4 @@ def test_the_list_follows_switching_and_says_all_full_once(cli, switcher, ws, ba
     (row,) = [
         r for r in switching.needs_rows(ws, now + timedelta(seconds=30)) if r["kind"] == "usage:all-at-limit"
     ]
-    assert row["text"].endswith("raise the limit you set for second in Usage.")
+    assert row["text"].endswith("raise the stop you set for second in Usage.")

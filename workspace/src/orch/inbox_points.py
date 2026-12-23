@@ -389,7 +389,7 @@ def _card(root: Path, call: dict, res: dict, cut: bool) -> bool:
     text = card_text(call, res, cut, summaries)
     mid = "m_" + hashlib.sha256(f"call-card:{call['id']}".encode()).hexdigest()[:16]
     with contextlib.suppress(Refused, OSError, ValueError):
-        chat.record(root, mid, addons.workspace_id(root) or "workspace", "orch", text)
+        chat.record(root, mid, addons.workspace_id(root) or "workspace", "orch", text, outside=True)
         return True
     return False
 

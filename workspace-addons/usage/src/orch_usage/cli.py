@@ -97,9 +97,11 @@ def parse_value(text: str) -> tuple[float | None, str | None]:
     try:
         v = float(t)
     except ValueError:
-        raise Refused(f"'{text}' is not a number. Write a limit like 90%, $100 or none.") from None
+        raise Refused(
+            f"'{text}' is not a number. Write a stop like 90%, a limit like $100, or none."
+        ) from None
     if not (v > 0 and math.isfinite(v)):
-        raise Refused("A limit is a number above 0. To take a limit away, write none.")
+        raise Refused("Write a number above 0. To take a stop or limit away, write none.")
     return (int(v) if v.is_integer() else round(v, 4)), unit
 
 
@@ -507,24 +509,27 @@ def _local(at: str, root: Path | None = None) -> str:
     return store.local_text(at, when.zone(root) if root is not None else None)
 
 
-def _rule_text(rule: dict, tz=None) -> str:
-    parts = []
-    for lim in rule["limits"]:
-        p = PERIOD_WORDS[lim["period"]]
-        if lim["period"] == "until":
-            p = f"until {store.last_day(lim['until'], tz)}"
-        parts.append(
-            f"{store.fmt_value(lim['value'], lim['unit'])} per {p}"
-            if lim["period"] != "until"
-            else f"{store.fmt_value(lim['value'], lim['unit'])} {p}"
-        )
-    text = ", ".join(parts) or "no limit"
+def _rule_text(rule: dict, tz=None, subscription: bool = False) -> str:
+    text = store.limits_words(rule, subscription, tz)
     text += f", for {store.kinds_text(rule.get('for') or [])}"
     if rule.get("model"):
         text += f", {store.MODEL_WORDS[rule['model']]}"
     if rule.get("ends"):
         text += f" (ends {when.words(rule['ends'], tz)})"
     return text
+
+
+def _used_words(used) -> str:
+    return "not read yet" if used is None else f"{used:g}% used"
+
+
+def _stop_words(r: dict) -> str:
+    """One row of `orch usage stops` in the page's words: 'stops at 40%', 'stops at 90% (default)' or 'no stop'."""
+    if r.get("stop") is not None:
+        return f"stops at {store.fmt_value(r['stop'], '%')}"
+    if r.get("default_stop") is not None:
+        return f"stops at {store.fmt_value(r['default_stop'], '%')} (default)"
+    return "no stop"
 
 
 def _use_text(row: dict) -> str:
@@ -574,7 +579,7 @@ def others_text(o: dict) -> str:
     ]
     when_ = f", as of {_local(o['fetched_at'])}" if o.get("fetched_at") else ""
     note = f" {o['note']}" if o.get("note") else ""
-    return f"{head}: {', '.join(bits) or 'no limits read'}{when_}.{note}"
+    return f"{head}: {', '.join(bits) or 'no use read'}{when_}.{note}"
 
 
 def _show_cmd(args, root: Path) -> int:
@@ -670,7 +675,9 @@ def run(args) -> int:
             if r.get("credit_ends"):
                 ended = store.to_time(r["credit_ends"]) <= datetime.now(UTC)
                 state += f", {'ended' if ended else 'ends'} {_local(r['credit_ends'], root)}"
-            lines.append(f"{r['order']}. {r['label']} ({state}): {_rule_text(r['rule'], when.zone(root))}")
+            lines.append(
+                f"{r['order']}. {r['label']} ({state}): {_rule_text(r['rule'], when.zone(root), r['type'] == 'subscription')}"
+            )
             credit = left.text(r["credit"], when.zone(root)) if r.get("credit") else ""
             use = (
                 _use_text(r) if r["rule"]["limits"] or not credit else ""
@@ -723,8 +730,7 @@ def run(args) -> int:
             print(
                 f"{a['label']}: "
                 + ", ".join(
-                    f"{r['label']} {r['used'] if r['used'] is not None else '-'}% stop {r['stop'] if r['stop'] is not None else 'none'}"
-                    for r in a.get("rows", [])
+                    f"{r['label']} {_used_words(r['used'])}, {_stop_words(r)}" for r in a.get("rows", [])
                 )
                 if a.get("rows")
                 else f"{a['label']}: {a['type']}"
@@ -946,7 +952,7 @@ def run(args) -> int:
     return _emit(
         args,
         {"account": result, "changed": changed, "next": nxt},
-        f"{result['label']}: {_rule_text(result['rule'], tz)}, {'on' if result['on'] else 'off'}{ends}, "
+        f"{result['label']}: {_rule_text(result['rule'], tz, result['type'] == 'subscription')}, {'on' if result['on'] else 'off'}{ends}, "
         f"place {result['order']}.\n{nxt}",
     )
 
@@ -1387,7 +1393,7 @@ def _loop_cmd(args, root: Path) -> int:
     if on and not cswap.command():
         nxt = NO_SWITCHER
     elif on:
-        nxt = "Usage now switches by itself before an account reaches a limit."
+        nxt = "Usage now switches by itself when an account reaches its stop."
     else:
         nxt = "Usage only shows and warns; it does not switch."
     nxt += " This setting counts for every workspace on this computer."
@@ -1450,7 +1456,7 @@ def _look_text(r: dict) -> str:
     # the account a failed switch went to: after the last one failed there is no target left to name
     missed = switching._names(r["failed"]) if r.get("failed") else r.get("target")
     text = {
-        "stay": f"Staying on {r.get('active')}.",
+        "stay": f"Staying on {r['active']}." if r.get("active") else "No account is in use.",
         "switched": f"Switched from {r.get('active')} to {r.get('target')}.",
         "would switch": f"Would switch from {r.get('active')} to {r.get('target')} (switching is off).",
         "per start": (
@@ -1465,7 +1471,7 @@ def _look_text(r: dict) -> str:
         ),
     }.get(r["did"], r["did"])
     if r.get("all_at_limit"):
-        text += " Warning: every account is at or near its limit."
+        text += " Warning: every account is full or near its stop."
     return text
 
 
@@ -1528,8 +1534,8 @@ def main(argv=None) -> int:
     BY = "who makes the change, for the history (default: you)"
     END = "make the rule temporary: it ends then (YYYY-MM-DD or YYYY-MM-DDTHH:MM) and the old rule returns"
 
-    p("list", "The accounts, how far each is used, and its limits")
-    p("needs", "What needs a person now: a warning, an account at its limit, a kind of work with no room")
+    p("list", "The accounts, how far each is used, and where each one stops")
+    p("needs", "What needs a person now: a warning, an account at its stop, a kind of work with no room")
     p("before-start", "The core's question before a helper starts (JSON on stdin): tool, model or wait")
     s = p("ask", "A credit skill or a helper's subagent asks before it spends: go or wait")
     s.add_argument("kind", help="the kind of work: lead, code, reviews, builds, scripts or helpers")
@@ -1558,10 +1564,14 @@ def main(argv=None) -> int:
     p("stops", "Where each subscription stops taking new helpers: per window and per model, with its use now")
     s = p("history", "Every rule change and switch, newest first")
     s.add_argument("--account", help="only this account (name or number)")
-    s = p("limit", "Set how far an account may go: a %% or dollars")
+    s = p("limit", "Set where an account stops: a %% of a subscription, or a limit in dollars")
     s.add_argument("account", help=ACC)
-    s.add_argument("value", help="the limit: 90 or 90%% (subscription), $100 (credit), or none to remove it")
-    s.add_argument("--period", help="which limit it is: 5h, week, month or until (needed when there are two)")
+    s.add_argument(
+        "value", help="where it stops: 90 or 90%% (subscription), $100 (credit), or none to remove it"
+    )
+    s.add_argument(
+        "--period", help="what it counts over: 5h, week, month or until (needed when there are two)"
+    )
     s.add_argument("--until", help="for an until limit: the last day it counts (YYYY-MM-DD)")
     s.add_argument("--resets", help="the day a monthly credit starts again, e.g. 2026-11-17")
     s.add_argument(
@@ -1569,10 +1579,10 @@ def main(argv=None) -> int:
     )
     s.add_argument("--end", help=END)
     s.add_argument("--by", help=BY)
-    s = p("period", "Change the time a limit counts over")
+    s = p("period", "Change the time a stop or limit counts over")
     s.add_argument("account", help=ACC)
     s.add_argument("new", help="the new period: 5h, week, month or until")
-    s.add_argument("--of", help="which limit to change: 5h, week, month or until (needed when there are two)")
+    s.add_argument("--of", help="which one to change: 5h, week, month or until (needed when there are two)")
     s.add_argument("--until", help="for until: the last day it counts (YYYY-MM-DD)")
     s.add_argument("--end", help=END)
     s.add_argument("--by", help=BY)

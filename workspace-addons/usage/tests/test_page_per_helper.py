@@ -75,7 +75,7 @@ def test_the_last_account_with_room_is_still_worth_a_warning(full_login, ws):
     full_login.answer(switcher_data(first=(100.0, 44.0), second=(42.0, 95.0), third=(100.0, 20.0), back=BACK))
     m = _page(ws)
     assert m["status"]["account"] == "second" and m["status"]["tone"] == "attn"
-    assert m["near"].startswith("second is at 95% of its weekly limit")
+    assert m["near"].startswith("second used 95% of its week")
 
 
 def test_every_account_full_says_when_there_is_room_again(full_login, ws):
@@ -151,7 +151,7 @@ def test_the_login_switching_way_keeps_its_line_and_switch(cli, full_login, ws):
     assert m["near"] is None  # switching moves the work to second (ORCH-4918)
     jrun(cli, "switching", "off", "--by", "human:owner")
     m = _page(ws)
-    assert m["near"].startswith("first is at 100% of its 5-hour limit. Fix: turn switching on")
+    assert m["near"].startswith("first used 100% of its 5 hours. Fix: turn switching on")
     assert m["box"]["kind"] == "switch-off"
 
 
