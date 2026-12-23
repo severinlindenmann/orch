@@ -43,17 +43,26 @@ def _day_of(root: Path, at: str) -> str:
         return str(at)[:10]
 
 
+BIN = ("deleted", "expired")
+
+
 def _how(e: dict) -> str:
-    """How the item got where it is now: rules (the program on arrival), guess (sorted by a guess), hand (put
-    there by a person or a helper), suggested (a guess it was not moved for), waits (no ticket, no guess)."""
+    """How the item got where it is now: rules (on a ticket by the program on arrival), guess (on a ticket by a
+    guess), hand (put on a ticket by a person or a helper), suggested (a guess it was not moved for), bin
+    (deleted, or nobody touched it), refused (not let in), waits (no ticket, no guess). Only an item that is on
+    a ticket counts as rules, guess or hand: one a person deleted or kept in Chat is on none."""
     g = e.get("guess") or {}
-    if e.get("decision") == "place":
+    t = e.get("ticket") or {}
+    on = bool(t.get("key") or t.get("id"))
+    if e.get("reason") in BIN:
+        return "bin"
+    if e.get("reason") == "refused":
+        return "refused"
+    if on and e.get("decision") == "place":
         return "guess" if e.get("reason") == "guess" else "hand"
     if g.get("ticket"):
         return "suggested"
-    if e.get("ticket") or e.get("reason") == "refused":
-        return "rules"
-    return "waits"
+    return "rules" if on else "waits"
 
 
 def _item_line(e: dict) -> str:
@@ -115,11 +124,11 @@ def advice(root: Path, by_source: dict) -> str:
 
 
 def card(root: Path, day: str, rows: list[dict] | None = None) -> dict:
-    """The card for one Chat day: {day, came, counts (rules, guess, hand, suggested, waits), items
+    """The card for one Chat day: {day, came, counts (rules, guess, hand, suggested, waits, bin, refused), items
     (newest first, at most SHOWN), more, guesses (every day), by_source, sort {mode, on}, next}."""
     rows = inbox_sorted.items(root) if rows is None else rows
     mine = [e for e in rows if _day_of(root, e["came_at"]) == day]
-    counts = {k: 0 for k in ("rules", "guess", "hand", "suggested", "waits")}
+    counts = {k: 0 for k in ("rules", "guess", "hand", "suggested", "waits", "bin", "refused")}
     for e in mine:
         counts[_how(e)] += 1
     by_source = counts_by_source(rows)
@@ -167,6 +176,10 @@ def text(c: dict) -> str:
         parts.append(f"{n['suggested']} suggested only")
     if n["waits"]:
         parts.append(f"{n['waits']} wait{'s' if n['waits'] == 1 else ''} in Chat")
+    if n.get("bin"):
+        parts.append(f"{n['bin']} in the bin")
+    if n.get("refused"):
+        parts.append(f"{n['refused']} not let in")
     head = f"What came in on {when}: {c['came']} item{'s' if c['came'] != 1 else ''}"
     head += "".join(f", {p}" for p in parts if p) + "."
     lines = [head, *(i["line"] for i in c["items"])]
