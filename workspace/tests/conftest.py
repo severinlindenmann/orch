@@ -292,6 +292,16 @@ def _unsigned_let_in_for_older_tests(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _tickets_without_init(request, monkeypatch):
+    """`orch ticket new` refuses a folder where `orch init` never ran (ORCH-4888). Most tests make tickets in
+    a bare folder, without the skill and agent files init writes: for them the check is off; the tests of the
+    refusal (marked real_setup_check) keep it on. Child processes always have it on."""
+    if request.node.get_closest_marker("real_setup_check"):
+        return
+    monkeypatch.setattr(cli, "_needs_setup", lambda root: False)
+
+
+@pytest.fixture(autouse=True)
 def _no_bundled_catalogue(request, monkeypatch):
     """The bundled manifests of the shipped add-ons (shipped_addons.json) would list six not-installed
     add-ons in every `addon list` of a test without a source folder. Off by default; the catalogue tests
