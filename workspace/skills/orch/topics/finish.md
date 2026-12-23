@@ -23,6 +23,9 @@
     orch ticket status <id> done                         # only when every step has evidence and the summary is written (refused without one)
     orch ticket status <id> done --summary "<what was done and what is left>"   # or write the summary and finish in one command
 
+Limits of `orch ticket summary`:
+- At most 200 characters, one or two plain sentences; details go in a step note or a file.
+
 When the ticket reaches Review, orch sends its summary and files to the person by itself: add no task for that and don't write that it was sent. Answering a person's message is still your job.
 
 To tell the person something on the ticket (it shows in the ticket's history): `orch chat reply --ticket <id> "<one or two sentences>"`. Longer than 200 characters needs `--summary "<what the person must know or do, at most 200 characters>"` (orch refuses it without one): the chat shows your line first and opens the whole text under Details.

@@ -15,6 +15,7 @@
 
 Limits of `orch ask`:
 - The question is one short sentence of at most 40 words; the rest goes in --fact, --because or a card.
+- A question has answers to pick: two or more --option, and --recommend one of them.
 - A card (--draft, --link, --plan or --choose) needs --then; it takes --option only with --choose, and --choose needs at least two --option "ID=Title[:file]".
 - --before and --after go together (with --choose: --before alone).
 

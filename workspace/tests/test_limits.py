@@ -67,9 +67,13 @@ def _found(**src):
 
 def _refusals(proj, run, tid, monkeypatch) -> dict[str, list[str]]:
     """Each limit probed at its edge: the limit itself passes, one more is refused. Returns the refusals."""
+    tickets.clean_field("summary", "x" * 200)
+    summary = _refusal(tickets.clean_field, "summary", "x" * 201)
     q = cardkinds.QUESTION_WORDS_MAX
     cardkinds.refuse_bad_question(" ".join(["word"] * q) + "?", ["a", "b"], False)
     out = {"ask": [_refusal(cardkinds.refuse_bad_question, " ".join(["word"] * (q + 1)), ["a", "b"], False)]}
+
+    out["ticket summary"] = [summary]
 
     found = []
     for key, limit in (
@@ -123,7 +127,7 @@ def _refusals(proj, run, tid, monkeypatch) -> dict[str, list[str]]:
     ):
         code, _, err = run("ask", tid, "Which one?", *flags)
         assert code == 2, flags
-        cards.append(err)
+        cards.append(err.split("\nNext: ")[0])  # the rule; the line after it is the typed command again
     out["ask"] += cards
     return out
 
