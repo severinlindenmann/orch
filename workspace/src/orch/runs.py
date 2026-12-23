@@ -2620,6 +2620,7 @@ def start(
     adapters.load(name, root)  # refuses a name nobody knows
     notes = [gone] if gone else []  # ORCH-3412: the earlier outside session has ended
     model_hint = hint_by = None
+    asked_credit = credit  # what the caller named; Usage's own pick is asked for again by a later try
     # only a real new start is asked about: a helper already at work gets the message, nothing is re-routed;
     # an API key start (keystart) or a prepare run is not re-routed either
     asks = not _prepare and not _helper_at_work(root, tid, take_over)
@@ -2721,6 +2722,21 @@ def start(
             a, live_ok, credit=credit is not None and not key_live, asked=asked, by=by, prepare=_prepare
         )
     )
+
+    if asks and not brake.is_person(by):
+        from orch import limitstop
+
+        # ORCH-179, ORCH-4784: it would only stop again on the used-up limit of what it is about to run on
+        why = limitstop.held_words(root, limitstop.source(name, credit, subscription))
+        if why:
+            runs_live._queue_for_slot(
+                root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
+                start=runs_live.again(mode, agent, fresh, allow, asked_credit),
+            )  # fmt: skip
+            raise Busy(
+                f"{runs_live.ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
+                {"pending": True, "held": why},
+            )
 
     def start_opts(how: str) -> dict:
         """The start's own choices (runs_live.again plus model and priority), names and words only."""
@@ -2912,12 +2928,20 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, an
         tickets.set_prepare(root, tid, "not_prepared", "orch", why=prepare.LIMIT_WHY)
         return {"ticket": tid, "prepare": True, "skipped": prepare.LIMIT_WHY}
     counted: float | None = None
+    from orch import dispatcher, limitstop
+
     try:
         brake.check_start(root, tid, runs_live.AUTOMATION_BY, count=False)  # like an automatic start (R8.6)
         hit = runs_live._full(root)
         # paced like a start nobody pressed, and held like one on a busy computer or at orch's own limit
         held = (
-            None if hit else runs_live._held(root) or runs_live.auto_hold(root, tid, runs_live.AUTOMATION_BY)
+            None
+            if hit
+            else runs_live._held(root)
+            # Prepare asks no add-on: it runs on the tool's own login (ORCH-4784)
+            or limitstop.held_words(root, limitstop.source(agent) if agent else limitstop.usual(root))
+            or dispatcher.budget_hold(root, own_login=True)
+            or runs_live.auto_hold(root, tid, runs_live.AUTOMATION_BY)
         )
         if hit or held:
             runs_live._queue_for_slot(

@@ -43,6 +43,7 @@ Both entries of a name are listed; the loser has `shadowed: true`. Usage shows b
 
 - **This workspace** (`.orch/mcp.json`, may be committed): `servers.<name>` = `{command: [argv], profile?, label?}` or
   `{url: "https://…", profile?, label?}`. No `env`, no headers: a key comes only through `profile`.
+  A program may carry `signin: "computer"` (ORCH-4622): it opens its own browser to sign in; shown, never handed over.
   `blocked_tools?` (ORCH-4595): exact names of tools helpers do not get. An admin entry may carry it too. A helper tool
   that cannot block single tools is not handed that server.
 - **Starting.** Every connection orch passes to an agent (workspace and admin) starts as
