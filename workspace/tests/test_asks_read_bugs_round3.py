@@ -104,16 +104,17 @@ def test_a_comment_over_the_words_limit_is_still_refused(tk):
 # 16 ---------------------------------------------------------------- a web address in an option title
 
 
-def test_an_option_title_that_ends_in_a_web_address_is_a_title(tk, run):
+@pytest.mark.parametrize("url", ["https://example.com/README.md", "https://example.com:8080/a.md"])
+def test_an_option_title_that_ends_in_a_web_address_is_a_title(tk, run, url):
     root, tid = tk
     code, out, err = run(
         "ask", tid, "Which page?", "--choose", "Which page?", "--then", "I link it.",
-        "--option", "A=Link https://example.com/README.md", "--option", "B=No link",
+        "--option", f"A=Link {url}", "--option", "B=No link",
         "--by", "agent:x",
     )  # fmt: skip
     assert code == 0, out + err  # was refused: "//example.com/README.md" read as a file
     opts = tickets.load(root, tid)["questions"][0]["card"]["preview"]["options"]
-    assert opts[0]["title"] == "Link https://example.com/README.md" and "preview" not in opts[0]
+    assert opts[0]["title"] == f"Link {url}" and "preview" not in opts[0]
 
 
 # 21 ---------------------------------------------------------------- empty and repeated options
