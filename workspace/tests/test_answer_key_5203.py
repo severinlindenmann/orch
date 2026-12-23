@@ -100,6 +100,8 @@ def test_a_second_key_gets_its_own_name(ws, run, asked):
         "see https://pub.example.org/a/crm/?token=apv_" + "Q7w8" * 6,  # a publish link passes as written
         f"both {KEY} and {OTHER}",  # two different keys: not one key
         "use sk-learn-pipeline-for-the-model",  # plain words with a key's start
+        "id " + "AKIA" + "Q7W8E9R0T1Y2U3I4",  # an AWS key id: its secret is a separate value
+        "sid " + "SK" + "0a1b2c3d" * 4,  # a Twilio key SID, the same
         "Yes, go on",
     ],
 )

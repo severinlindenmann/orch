@@ -175,9 +175,11 @@ ANSWER_NAMES = {
     "api-key": "api-key",
     "github-token": "github-token",
     "gitlab-or-slack-token": "token",
-    "aws-key": "aws-key",
     "api-token": "api-token",
 }
+# A name that is no key by itself: an AWS key id (its kind is left out above) and a Twilio key SID come with
+# a separate secret, so keeping the id alone would hide the wrong half.
+_ONLY_AN_ID = re.compile(r"SK[0-9a-f]{32}")
 
 
 def in_answer(root: Path, text: str) -> tuple[str, str, str] | None:
@@ -194,7 +196,9 @@ def in_answer(root: Path, text: str) -> tuple[str, str, str] | None:
     if len(found) != 1:
         return None
     value, kind = next(iter(found.items()))
-    if len(value) < MIN_LEN or len(value) > 4096 or not secretscan._random_piece(value):
+    if len(value) < MIN_LEN or len(value) > 4096 or _ONLY_AN_ID.fullmatch(value):
+        return None
+    if not secretscan._random_piece(value):
         return None  # plain words with a key's start (sk-learn-...) are no key
     name = _free_name(root, ANSWER_NAMES[kind])
     return name, value, text.replace(value, f"[key {name}]")
