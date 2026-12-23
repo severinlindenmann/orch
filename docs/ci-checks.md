@@ -26,7 +26,8 @@ steps are marked `continue-on-error`, so its check stays green and only a warnin
 
 A pull request into develop on its own runs one **light** job (`scripts/ci_light.py`, about 5 minutes): words and
 style, ruff, the workspace tests that import the modules it changed (or a quarter of the suite as a sample when it
-changes what all tests share, a module no test imports, or more than a quarter of the suite), the rule tests that
+changes what all tests share, a module no test imports, or more than a quarter of the suite; the test files it changed
+run by name next to that sample, unless they alone are more than a quarter: ORCH-4834), the rule tests that
 read the whole tree (`RULE_TESTS` plus every file named `test_no_*`, `test_*_lint`, `test_*_seams`, `test_*_scan_doors`,
 `test_*names*` or `test_spawn_argv`, and the node ids in `RULE_NODES`; about 25 s; they made most red queue groups on
 18-19 Nov), the suites of the add-ons it changed, the click-throughs it changed. A new rule test runs on every pull request by its file name alone.
@@ -66,9 +67,11 @@ Simulator stays nightly and by hand (`w2w-phone.yml`). With `group_check = local
 (`W2W` in `scripts/ci_light.py`). The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
 process or path code), the page smoke, the add-on suites and click-throughs, clock, relay, publish and transcription.
 
-Before a group is pushed the merge queue runs `python scripts/ci_light.py --rules` (the whole-tree checks above that
-take seconds) on the group's merged tree on this computer (setting `[pull_requests] precheck = "uv run --project
-workspace python scripts/ci_light.py --rules"`, about 35 s). Red: the base alone first (red there too = a broken
+The merge queue can run `python scripts/ci_light.py --rules` (the whole-tree checks above that take seconds) on a
+group's merged tree on this computer before it pushes the group. It is **off** in the orch workspace (22 Dec: its
+`.orch/config.toml` has no `precheck` line): the light job runs the same checks on every pull request that touches
+`workspace/` or `workspace-addons/`. Setting `[pull_requests] precheck = "uv run --project workspace python
+scripts/ci_light.py --rules"` (about 35 s a group) turns it on. Red then: the base alone first (red there too = a broken
 setting, nobody blamed), then each member on its own; a member red alone leaves the queue at once with the failing
 lines, instead of after a 16 minute group run. The full set runs **once per merge queue group** (`orch-queue/…`) on top of develop, whatever
 files the group touches. A push to develop whose files equal a green queue group (`scripts/ci_proven.py`: a merge
