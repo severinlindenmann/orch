@@ -20,6 +20,7 @@ publish and relay are built into orch (no separate package) but are also off unt
 | browse | Helpers read public web pages in a private browser |
 | personal | Your notes, meetings, calendar and mail, shared with helpers only by your rules (Preview) |
 | sync | Keeps a copy of tickets and files on this or another computer. Never secrets |
+| fleet | Sets up a Linux server and its workspaces from one fleet file (Preview: shows the plan only) |
 | publish (built in) | Share a file or a small app by private link ([publish.md](publish.md)) |
 | relay (built in) | Messages and tasks between workspaces and phones ([relay.md](relay.md)) |
 
