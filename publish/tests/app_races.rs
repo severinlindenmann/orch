@@ -41,9 +41,12 @@ async fn put(t: &T, ws: &Ws, main: &str) -> Resp {
 fn spawn_put(t: &T, ws: &Ws, main: String) -> tokio::task::JoinHandle<Resp> {
     let toml = py_toml("demo", "public = true\nstore = \"json\"");
     let b = bundle(&[("app.toml", &toml), ("main.py", &main)]);
-    let (router, auth) = (t.public.clone(), format!("Bearer {}", ws.1));
+    let (router, id, auth) = (t.public.clone(), ws.0.clone(), format!("Bearer {}", ws.1));
     tokio::spawn(async move {
-        let h = [("authorization", auth.as_str())];
+        let h = [
+            ("x-orch-workspace", id.as_str()),
+            ("authorization", auth.as_str()),
+        ];
         call(&router, "PUT", "/v1/apps/demo?days=7", &h, b).await
     })
 }
@@ -146,7 +149,10 @@ async fn a_deploy_keeps_the_log_of_the_running_app() {
     let r = put(&t, &ws, broken).await;
     assert_eq!(r.status, 422, "{}", r.text());
     let out = r.json()["output"].as_str().unwrap().to_string();
-    assert!(out.contains("exit code 3") && out.contains("broken"), "{out}");
+    assert!(
+        out.contains("exit code 3") && out.contains("broken"),
+        "{out}"
+    );
     assert!(!out.contains("wrote nothing"), "{out}");
     assert!(!out.contains("line of one"), "{out}");
     assert!(log(&t).contains("line of one"), "{}", log(&t));
@@ -224,18 +230,25 @@ async fn stop_and_delete_end_a_wake_under_way() {
 async fn a_stop_while_the_server_starts_its_apps_counts() {
     let t = setup();
     let ws = t.workspace("A", all_rights()).await;
+    // the newest app is started first, so the slow one is deployed last
+    assert_eq!(put(&t, &ws, &src("one", "0")).await.status, 200);
     let first = py_toml("a-slow", "public = true\nstore = \"json\"");
     let main = src("slow", "2");
     let b = bundle(&[("app.toml", &first), ("main.py", &main)]);
     let r = t.api(&ws, "PUT", "/v1/apps/a-slow", b).await;
     assert_eq!(r.status, 200, "{}", r.text());
-    assert_eq!(put(&t, &ws, &src("one", "0")).await.status, 200);
     // the server goes down and comes back: no app runs, both rows say "running"
     t.st.runner.stop("a-slow").await;
     t.st.runner.stop("demo").await;
     let st = t.st.clone();
     let up = tokio::spawn(async move { apps::resume_all(&st).await });
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    while !t.st.runner.is_alive("a-slow") {
+        assert!(
+            !t.st.runner.is_alive("demo"),
+            "the slow app must come first"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let r = t.api(&ws, "POST", "/v1/apps/demo/stop", vec![]).await;
     assert_eq!(r.json()["status"], "stopped");
     up.await.unwrap();

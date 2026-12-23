@@ -667,19 +667,19 @@ async fn deploy_inner(
         match start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await {
             Ok(env) => started_env = Some(env),
             Err(f) => {
-            let why = if f.ended && m.stack == "docker" {
-                "The app stopped by itself before it answered its health check: check that the image runs your server."
-            } else if f.ended {
-                "The app stopped by itself before it answered its health check."
-            } else if container_mode() {
-                "The app did not answer its health check. Does the app listen on $HOST (not 127.0.0.1)?"
-            } else {
-                "The app did not answer its health check."
-            };
-            return Err(
-                ApiError::new(422, "health_failed", kept(why, existing.is_some()))
-                    .with_output(f.log),
-            );
+                let why = if f.ended && m.stack == "docker" {
+                    "The app stopped by itself before it answered its health check: check that the image runs your server."
+                } else if f.ended {
+                    "The app stopped by itself before it answered its health check."
+                } else if container_mode() {
+                    "The app did not answer its health check. Does the app listen on $HOST (not 127.0.0.1)?"
+                } else {
+                    "The app did not answer its health check."
+                };
+                return Err(
+                    ApiError::new(422, "health_failed", kept(why, existing.is_some()))
+                        .with_output(f.log),
+                );
             }
         }
     }
