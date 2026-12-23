@@ -612,7 +612,7 @@ def rows(root):
                 tone="warn",
             )
         )
-    if copy["on"] and not copy["code_seen"]:
+    if copy["on"] and not copy["code_seen"] and not copy["no_key"]:
         out.append(
             row(
                 "copy",
