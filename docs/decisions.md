@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4980, owner pick on q1): **a person who signs in to the dashboard under their own name works on
+  tickets; the owner runs the computer.** Everything that runs a command or changes helpers, add-ons, relay, publish,
+  updates and settings is owner only. One rule with one list of what everyone may do, not rights per action (R4.1).
 - 2026-12-22 (ORCH-4721, owner picked the full version): **a helper session ends.** Ten quiet minutes after its
   ticket reaches Review, Done or Dropped, or after a day idle; the next start is fresh from the ticket (this replaces
   ORCH-3974, "a closed ticket's session stays until its cache runs out"). After two crashes in a row orch starts the
@@ -10,13 +13,22 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
   tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
   and Chat are never ended by this, and a person's own session is never refused.
+- 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
+  person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
+  release shows.
 - 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
   cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
   Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.
+- 2026-12-22 (ORCH-4940, owner): After a new sign-in the relay web app shows the person's earlier chats and tickets: a
+  browser reads what the person's earlier browsers and phone could read, for the workspaces the person still has a
+  right on. Phones keep their rule (what came after they paired). Owner picked A over an empty chat with a line (q1).
 - 2026-12-22 (ORCH-4620): **an MCP sign-in from another device comes back to an https address**, the workspace's own or
   the relay's, one per sign-in server and on the relay also per workspace, so no consent is shared between
   workspaces. Google: the Desktop client stays for the way back on the same computer; the https address needs a "Web
   application" client of the person's own, one per workspace. Contract `contracts/mcp-return.md`.
+- 2026-12-23 (ORCH-4667, owner pick on q1): **a helper cannot run Apple Shortcuts on This Mac.** macOS cannot stop a
+  running Shortcut, and without Full Disk Access Companion cannot see what one does. Not asked for again unless macOS
+  offers both. Contract `contracts/mac.md`.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
@@ -34,6 +46,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   rule that a workspace in another network is never listed. Places from a link are kept only after a tap; local
   addresses stay in their browser. Owner picked option A and draft A and approved "Saved places", "Add place",
   "Share my places".
+- 2026-12-22 (ORCH-4525, owner): **a person hides workspaces from their own lists**, kept on the relay per person ("Hide
+  per person", ORCH-4249 q4), so the dashboard switcher, Your workspaces and the phone show the same list. Words
+  approved with the look (ORCH-4810 q1): Hide, Hidden (N), Show. Only the list changes: rights, chats, notifications and
+  the count of what needs the person stay, and a hidden workspace still opens.
 - 2026-11-21 (ORCH-1121, owner): The orch monorepo is licensed under the Apache License 2.0 (was PolyForm
   Noncommercial 1.0.0). The copyright line lives in `NOTICE`.
 - 2026-11-19 (ORCH-853): A moved workspace folder keeps its saved keys only through `orch workspace move-here`, run by
@@ -382,6 +398,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-17 (ORCH-2408, owner yes on q1): **the focused review is the default.** `workflow.decision_first` is on
   by default: Review cards, the orch review page and the phone lead with "You decide", "If you wait" and "What
   matters" (slices A-F, ORCH-2182..2187). `orch config set workflow.decision_first off` brings the old card back.
+- 2026-12-22 (ORCH-4896, owner yes on q1): **words on Review cards.** A finished ticket is a Result and an ideas question
+  is Ideas (no longer Document); a finished ticket asks "Is <ticket> done?" and says tested only when a check ran; Put it
+  live is the one name for that click; "Kept exactly as you saw it." only where a file or picture was shown; Undo leaves
+  when its time is over.
 - 2026-12-17 (ORCH-3998, owner 11 Dec on ORCH-3997): **file metadata is kept everywhere.** No part of orch removes
   a file's metadata (place, time, camera, Exif, XMP, PNG text chunks, colour profile) on purpose. The phone sends a
   picked photo as the file it is (a larger or odd kind becomes a JPEG with its metadata copied over), a video keeps
@@ -406,12 +426,24 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
   Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
   computer that wrote it stays as written, and sync does not pause for it.
+- 2026-12-22 (ORCH-4904, owner pick B on q1, `security`): **orch does not ask its own repeat questions.** A security
+  review with a problem makes no card: the release waits (as before) and one line under Answered names the pull request
+  and the finding, with Release anyway; only a person's click on it lets the release go. A Usage rule the person said is
+  applied at once by `orch usage propose`, with one line and Undo (2 days, while nobody changed the rule since). This
+  replaces "a rule said becomes a card the person applies" (ORCH-3037). Accepted: a helper names the person's words
+  itself; every change is in the Usage history with those words.
 - 2026-12-22 (ORCH-3386, relay partners step 4): **a link between two workspaces is live only while both admins have
   it on, per direction, and passes plain texts only.** Workspaces keep their real ids across relays, so a message
   travels byte for byte and no message format changes (this replaces the stand-in ids and the `fed` field
   of the 9 Dec plan). Each relay decides with its own row; the partner's workspace key is pinned on the link and
   vouched for by the partner's relay only. What our ticket is about (title, ticket line) never goes to a partner. A
   text that ends undelivered is told to its sender. Contract `contracts/relay-partners.md` section 10.
+- 2026-12-22 (ORCH-4711, owner picked the full version on q1): **a workspace that asks gets the result by itself.** A
+  ticket made from another workspace's plain message, Inbox file or Chat request sends its summary and files back at
+  Review, answering that message; before, only a handed-over task did. Files go out with no extra question (the owner
+  accepted that). Only a ticket made FROM the message, never one it was put on later, and only to a workspace of our
+  own relay: another company is answered by hand (ORCH-3386). The sender sees Delivered, In their Inbox, On their
+  ticket, Answered on its own ticket.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard

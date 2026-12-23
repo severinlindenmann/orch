@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const PAGES = path.join(__dirname, '../src/orch_dashboard/web/pages');
-function context(chat = {}, hash = '') {
+function context(chat = {}, hash = '', more = []) {
   const h = (tag, attrs, ...children) => ({tag, attrs:attrs || {}, style:{}, children:children.flat(Infinity).filter(c => c != null && c !== ''),
     append(...nodes){this.children.push(...nodes);}, prepend(...nodes){this.children.unshift(...nodes);},
     addEventListener(){}, get textContent(){return this.children.map(c => typeof c === 'object' ? c.textContent : c).join('');}});
@@ -16,9 +16,9 @@ function context(chat = {}, hash = '') {
     MutationObserver:class {observe(){}}, document:{documentElement:{}}, CSS:{supports:() => false},
     iconEl:name => h('i', {'data-icon':name}), window:{addEventListener(){}}, location:{hash, origin:'', pathname:'/'}, render(){}, setTimeout:() => 0,
     queueMicrotask:() => {}, navigator:{onLine:true}});
-  for (const f of ['chat.js', 'helperchats.js']) vm.runInContext(fs.readFileSync(path.join(PAGES, f), 'utf8'), c);
+  for (const f of ['chat.js', 'helperchats.js', ...more]) vm.runInContext(fs.readFileSync(path.join(PAGES, f), 'utf8'), c);
   // the page's let and const names live in the script scope, not on the context: read them through getters
-  const names = ['chatUi', 'hcUi', 'hcQueue', 'chatAnswerTools', 'chatSayArgs', 'chatThreadEnd', 'chatAboveBox', 'chatHelperChats', 'hcRow'];
+  const names = ['chatUi', 'hcUi', 'hcQueue', 'chatAnswerTools', 'chatSayArgs', 'chatThreadEnd', 'chatAboveBox', 'chatHelperChats', 'hcRow', 'chatSend', 'hcFlush', 'hcClick', ...(more.length ? ['cwUi'] : [])];
   const live = vm.runInContext('({' + names.map(n => `get ${n}(){return ${n}}`).join(',') + '})', c);
   const out = Object.create(c);
   for (const n of names) Object.defineProperty(out, n, {get:() => live[n]});
@@ -167,6 +167,72 @@ test('without the list of chats (an older core) the page is as before', () => {
   assert.equal(c.chatHelperChats(), false);
   assert.equal(c.chatAnswerTools({id:'m_a', by:'helper', text:'x'}, {}), null);
   assert.deepEqual(c.chatSayArgs({text:'x', new:true}), {text:'x', new:true});
+});
+
+// ORCH-4839: a message that waited goes out exactly as one sent at once
+const ANNA = {kind:'person', id:'pr_anna000001', label:'Anna', can_tell:true, does:'Anna gets told'};
+function working(answers = []) {
+  const c = context({chats:[CHATS[1]]}, '#chat/m_news000000000000a', ['chatwork.js']);
+  const sent = [];
+  c.window.orchAct = async (op, args) => { sent.push(JSON.parse(JSON.stringify(args))); return answers.shift() || {ok:true, status:200}; };
+  c.chatUi.open = 'chat';
+  const write = async (text, picks = []) => { c.cwUi.mentions = [...picks]; c.chatUi.drafts.chat = text; await c.chatSend(); };
+  return {c, sent, write};
+}
+
+test('a message written while the helper works keeps its @ picks, as one sent at once', async () => {
+  const {c, sent, write} = working();
+  await write('Tell @Anna it is done', [ANNA]);
+  c.state.chat.running = true;
+  await write('Tell @Anna it is done', [ANNA, {kind:'ticket', id:'t_abcdef', label:'ORCH-612'}]);
+  c.cwUi.mentions = [];  // the box is empty again
+  assert.equal(sent.length, 1, 'it waits');
+  await c.hcFlush();
+  assert.equal(sent.length, 1, 'still waits while the helper works');
+  c.state.chat.running = false;
+  await c.hcFlush();
+  assert.deepEqual(sent[0].mentions, [{kind:'person', id:'pr_anna000001'}]);
+  assert.deepEqual(sent[1].mentions, sent[0].mentions);
+  assert.equal(sent[1].text, sent[0].text); assert.equal(sent[1].chat, sent[0].chat);
+  assert.equal(c.hcQueue.length, 0);
+});
+
+for (const status of [400, 403, 422]) test('a waiting message refused with ' + status + ' stays with its reason and the next one goes', async () => {
+  const {c, sent, write} = working([{ok:false, status, text:'That is not something to mention.'}]);
+  c.state.chat.running = true;
+  await write('First'); await write('Second');
+  c.state.chat.running = false;
+  await c.hcFlush(); await c.hcFlush(); await c.hcFlush();
+  assert.deepEqual(sent.map(a => a.text), ['First', 'Second'], 'the refused one is not sent again');
+  assert.equal(c.hcQueue.map(q => q.text).join(), 'First', 'its words are not lost');
+  const box = c.chatAboveBox();
+  assert.match(box.textContent, /Not sent: That is not something to mention\. Edit it and send it again\./);
+  assert.deepEqual(nodes(box, n => n.attrs?.['data-hc']).map(n => n.attrs['data-hc']), ['wait-edit', 'wait-remove']);
+});
+
+test('no answer (offline, a restart) keeps the message first in line', async () => {
+  const {c, sent, write} = working([{ok:false, status:0, text:''}]);
+  c.state.chat.running = true;
+  await write('First'); await write('Second');
+  c.state.chat.running = false;
+  await c.hcFlush(); await c.hcFlush();
+  assert.deepEqual(sent.map(a => a.text), ['First', 'First']);
+  assert.equal(sent[0].id, sent[1].id);
+});
+
+test('Edit on a waiting message puts its @ picks back too', async () => {
+  const {c, write} = working();
+  c.state.chat.running = true;
+  await write('Tell @Anna', [ANNA]);
+  c.cwUi.mentions = [];
+  const field = {value:'', dispatchEvent(){}, focus(){}};
+  c.hcUi.box = {composer:{field}};
+  c.document.querySelectorAll = () => []; Object.getPrototypeOf(c).Event = class {};
+  const b = {dataset:{hc:'wait-edit', id:c.hcQueue[0].id}, closest:() => b, getAttribute:() => null};
+  await c.hcClick({target:b, preventDefault(){}, stopPropagation(){}});
+  assert.equal(field.value, 'Tell @Anna');
+  assert.equal(c.cwUi.mentions.map(m => m.id).join(), 'pr_anna000001');
+  assert.equal(c.hcQueue.length, 0);
 });
 
 // ORCH-4845: a chat that did not start today is read once from /api/chat/one; its connection card works like today's

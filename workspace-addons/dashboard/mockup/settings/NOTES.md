@@ -378,9 +378,9 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 
 ## A check file that waits for the person (#1549)
 
-- `settings-helper.html` › What helpers need: "Databricks dev" says `Not approved yet` (warning tone) with one
-  `Approve` button; the window (`dialog-approve`) shows what the check runs with Copy, one line on what happens next,
-  `[Cancel] [Approve]`. Same window from the Home banner (`home.html?login=approve`).
+- `settings-helper.html` › What helpers need: "Databricks dev" says `Not allowed yet` (warning tone) with one
+  `Allow` button; the window (`dialog-approve`) shows what the check runs with Copy, one line on what happens next,
+  `[Cancel] [Allow]`. Same window from the Home banner (`home.html?login=approve`).
 
 ## Plain terminal switch in People, description once (ORCH-1684, 25 Nov)
 
@@ -473,6 +473,13 @@ the page is new work, not a move, and was not built here.
 - Words settled for Login 2-4 (owner plan, ORCH-3027): a person's right is "works here" or "manages people"
   (invite: "Work here" / "Work here and manage people"); an invite link works once for 24 hours; the first-person
   setup link and a recovery link work once for 10 minutes.
+
+## A part that did not load (ORCH-4856)
+
+- Allowed without asking, Signed-in devices and Password sign-in: one row in the part's own card (`.card-row`,
+  role alert): one plain sentence ("The list of allowed commands could not be loaded.") and **Try again**. Never
+  "None yet" for a list that was not read. The page asks again by itself at most once a minute.
+- When neither Sign-in read answered, only Signed-in devices says it; its Try again asks for both.
 
 ## Inbox (ORCH-4002)
 

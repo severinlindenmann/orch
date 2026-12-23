@@ -2339,7 +2339,8 @@ function ticketStripModel(t, run, fresh) {
   // ORCH-2140 W3: the question itself shows once, in its card below; the header only says since when it waits
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
-  if (s.word === 'Waiting') return m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.');
+  // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
+  if (s.word === 'Waiting' && !s.helper) return m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.');
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
@@ -4151,6 +4152,31 @@ async function sendAndStart(ticket, text) {
   return {ok:true, delivered, queued, started:!!started?.ok};
 }
 addEventListener('message', e => { const req = embedSendRequest(e); if (req) sendEmbedMessage(req); });
+
+// Start helper on a Factory order whose helper stopped before the first draft (ORCH-5051): the shown shipped add-on page
+// names a ticket of ITS OWN and the dashboard runs `run.start`, the same start as Start helper on the ticket page.
+function embedRunRequest(e) {
+  const data = e && e.data;
+  if (!data || typeof data !== 'object' || data.type !== 'orch.run') return null;
+  const shown = shippedFrame(e);
+  if (!shown || typeof data.id !== 'string' || !EMBED_IDEA_ID.test(data.id)) return null;
+  if (typeof data.ticket !== 'string' || !EMBED_TICKET.test(data.ticket)) return null;
+  const t = ticketOf(data.ticket);
+  if (!t || t.id !== data.ticket || !t.ext || typeof t.ext !== 'object' || !t.ext[shown.addon]) return null;  // only its own tickets
+  return {...shown, id:data.id, ticket:data.ticket, clicked:personClicked()};
+}
+let embedRunBusy = false;  // one start at a time
+async function startEmbedHelper(req) {
+  const reply = msg => { try { req.frame.contentWindow?.postMessage({...msg, id:req.id}, '*'); } catch (_) { /* The page was left. */ } };
+  if (!req.clicked) return reply({type:'orch.run.failed', error:NO_CLICK});
+  if (embedRunBusy) return reply({type:'orch.run.failed', error:'Another helper is starting. Try again in a moment.'});
+  embedRunBusy = true;
+  try {
+    const r = await act('run.start', {ticket:req.ticket}, {quiet:true});  // the add-on page says what went wrong
+    reply(r.ok || r.queued ? {type:'orch.run.done', ticket:req.ticket, queued:!!r.queued} : {type:'orch.run.failed', error:String(r.text || '').slice(0, 300)});
+  } finally { embedRunBusy = false; }
+}
+addEventListener('message', e => { const req = embedRunRequest(e); if (req) startEmbedHelper(req); });
 
 // The Services add-on owns the process state. Read its CLI list; never infer running from a saved port.
 const ticketServiceRead = {at:0, pending:false, rows:[], error:false};

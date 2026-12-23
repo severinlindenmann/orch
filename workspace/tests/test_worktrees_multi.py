@@ -418,6 +418,39 @@ def test_the_tool_may_write_the_copy_folder_without_asking(ws):
     assert runs.store_access(list(argv), "claude", ws, ws, other) == argv
 
 
+def test_a_live_start_trusts_the_ticket_copy_folder_it_hands_to_the_tool(ws, monkeypatch, tmp_path):
+    """Claude Code asks "Adding a new directory" about an --add-dir folder it does not trust (ORCH-5188)."""
+    from orch import adapters, runs_live
+
+    cfg = tmp_path / "claude-cfg"
+    cfg.mkdir()
+    (cfg / ".claude.json").write_text("{}")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    monkeypatch.setattr(
+        runs_live, "tmux", lambda root, *a, **k: subprocess.CompletedProcess(a, 0, stdout="4242\n", stderr="")
+    )
+    monkeypatch.setattr(runs_live, "session_exists", lambda *a, **k: False)
+    t = ws.tids[0]
+    runs_live.start_live(ws, t, "human:t", "claude", fresh=False, take_over=False, busy_text="x")
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    trusted = json.loads((cfg / ".claude.json").read_text())["projects"]
+    assert trusted[str(group.resolve())]["hasTrustDialogAccepted"] is True
+    # only this ticket's own folder in this workspace's copies: never another folder that was named
+    other = group.parent / ws.tids[1]
+    other.mkdir()
+    assert adapters.trust_folder("claude", group.parent, copy_of=ws) == "skipped"
+    assert adapters.trust_folder("claude", cfg, copy_of=ws) == "skipped"
+    elsewhere = tmp_path / "elsewhere" / t
+    elsewhere.mkdir(parents=True)
+    assert adapters.trust_folder("claude", elsewhere, copy_of=ws) == "skipped"
+    other.rmdir()
+    # the entry goes with the folder
+    tickets.set_status(ws, t, "dropped", "human:test")
+    worktrees.sweep(ws)
+    assert not os.path.lexists(group)
+    assert str(group) not in json.loads((cfg / ".claude.json").read_text())["projects"]
+
+
 def test_the_start_text_names_the_projects_and_the_copy_command(ws):
     t = ws.tids[0]
     assert runs.copies_plan(ws, t) == []
