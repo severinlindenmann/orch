@@ -406,6 +406,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
   Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
   computer that wrote it stays as written, and sync does not pause for it.
+- 2026-12-22 (ORCH-4904, owner pick B on q1, `security`): **orch does not ask its own repeat questions.** A security
+  review with a problem makes no card: the release waits (as before) and one line under Answered names the pull request
+  and the finding, with Release anyway; only a person's click on it lets the release go. A Usage rule the person said is
+  applied at once by `orch usage propose`, with one line and Undo (2 days, while nobody changed the rule since). This
+  replaces "a rule said becomes a card the person applies" (ORCH-3037). Accepted: a helper names the person's words
+  itself; every change is in the Usage history with those words.
 - 2026-12-22 (ORCH-3386, relay partners step 4): **a link between two workspaces is live only while both admins have
   it on, per direction, and passes plain texts only.** Workspaces keep their real ids across relays, so a message
   travels byte for byte and no message format changes (this replaces the stand-in ids and the `fed` field

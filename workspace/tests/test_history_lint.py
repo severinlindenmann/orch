@@ -70,6 +70,7 @@ ALLOW = {
 # (file, function) -> why it may read a step/ref/plan `by` or another person field (answered_by, wont_by,
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
+    ("workspace/src/orch/tickets.py", "itself_open"): "only asks if the answer is still orch's own (agent:)",
     (
         "workspace/src/orch/chatpick.py",
         "_phones_of",
@@ -195,6 +196,11 @@ PERSON_OK = {
 # (file, function) -> readers that take the shown ticket at their entry (history.shown_ticket / shown_json /
 # shown_item, checked below) and read person fields of THAT: the reason says which.
 SHOWN = {
+    ("workspace/src/orch/reviewer.py", "_itself_rows"): "shown = history.shown_ticket(root, t) first",
+    (
+        "workspace-addons/usage/src/orch_usage/sentence.py",
+        "_undo_pass",
+    ): "q from history.shown_ticket(root, raw); `raw` only for the proof (history.answer_proven)",
     (
         "workspace/src/orch/webhookcheck.py",
         "settle",
