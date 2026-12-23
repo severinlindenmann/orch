@@ -411,7 +411,7 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   or `tickets.mark_outside()` (before the words go on a ticket). A Chat line of orch with such words (a call's card)
   has `outside: true`; a ticket made from a chat that holds one, or another workspace's words, is marked too.
   The first line of a chat that goes on from another (Start a fresh chat, or the next message after a ticket was made) has `continues: <chat id>`; the older chat counts as well.
-- **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named", "by": …}` plus the item's own
+- **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named|together", "by": …}` plus the item's own
   fields (source, from, summary, files), so the newest line still says where the item is now; the arrival stays in
   `earlier`. Reasons: `guess` "guessed from the content", `put` "put here by hand", `named` "names the ticket". A
   person's put also counts a guess right or wrong, as a move does.
