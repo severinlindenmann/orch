@@ -13,6 +13,8 @@ publish and relay are built into orch (no separate package) but are also off unt
 | pull-requests | Open pull requests with their checks on each ticket; merge when green and the merge queue |
 | files | Browse and search every file in the workspace |
 | lessons | Helpers remember what they learned here |
+| context | Mails, notes and pasted text kept here, linked to tickets; you decide where each one goes (Preview) |
+| monitor | Watches this computer's processor, memory and disks and the programs helpers start ([monitor.md](monitor.md)) |
 | insights | See what your helpers used in the last 30 days |
 | usage | The accounts your helpers spend on, their limits and order |
 | skills | Everything your helpers get here, and what is turned off |
@@ -23,7 +25,7 @@ publish and relay are built into orch (no separate package) but are also off unt
 | publish (built in) | Share a file or a small app by private link ([publish.md](publish.md)) |
 | relay (built in) | Messages and tasks between workspaces and phones ([relay.md](relay.md)) |
 
-`orch init --recommended` turns on the dashboard, Focus and automation. `orch addon list` shows what each add-on does. The built-in clients appear there only after you turn them on.
+`orch init --recommended` turns on five: dashboard, focus, automation, lessons and monitor. `orch addon list` shows what each add-on does. The built-in clients appear there only after you turn them on.
 
 ## Turn on and off
 
@@ -114,6 +116,31 @@ $ orch lessons rm <id>
 
 A secret in the text is refused. When the lessons are over 3 KB, helpers see only the newest; the helper merges or
 removes old ones itself. Files: `.orch/addons/lessons/` (gitignored).
+
+## Context (preview)
+
+Mails, notes, pasted text and files the workspace keeps, each linked to no ticket, one or several. A helper can keep a
+text and propose the ticket it belongs to; only you decide: **New ticket**, **Add to ticket** or **Keep as context**.
+
+```sh
+$ orch addon add context --yes
+$ orch context add "Call with the customer" --text "They want the export as a CSV file" --kind note
+$ orch context list
+$ orch context find "export"
+```
+
+A secret in the text is refused. Files: `.orch/addons/context/` (gitignored).
+
+## Monitor
+
+Watches the computer orch runs on: processor, memory, disks and the programs helpers start. Rules say what counts as too
+much and what happens then; a small program checks, never an AI. Full guide: [monitor.md](monitor.md).
+
+```sh
+$ orch addon add monitor --yes
+$ orch monitor status
+$ orch monitor rules
+```
 
 ## Files (preview)
 
