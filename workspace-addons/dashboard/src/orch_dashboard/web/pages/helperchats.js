@@ -389,8 +389,9 @@ chatSend = async function () {
     chatUi.drafts.chat = ''; hcDrafts[hcDraftKey()] = ''; hcSaveDrafts(); render();
     return {ok:true, text:''};
   }
+  const key = hcDraftKey();  // the chat it is sent in: the person may open another one while it goes out
   const r = await hcSendWithoutChats();
-  if (r?.ok !== false) { hcDrafts[hcDraftKey()] = ''; hcSaveDrafts(); hcAfterNew(); }
+  if (r?.ok !== false) { hcDrafts[key] = ''; hcSaveDrafts(); hcAfterNew(); }
   return r;
 };
 // A new chat gets its place in the list from its first message: open it there.

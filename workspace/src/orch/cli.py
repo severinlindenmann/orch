@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from orch import is_record_hook
-from orch.errors import Refused
+from orch.errors import Refused, disk_full
 from orch.lazy import lazy
 
 # ORCH-2929: each module loads on first use, so a command pays only for what it runs (python -X importtime)
@@ -3194,6 +3194,8 @@ def _main(argv: list[str] | None, watchdog) -> int:
     except BrokenPipeError:  # the reader left (`| head`): not a crash, main ends quietly
         raise
     except Exception as e:  # an unexpected crash: freeze what is there before the traceback ends the program
+        if full := disk_full(e):  # any write of any command: a sentence, not a crash (ORCH-5107)
+            return refuse(full)
         diag_incident.on_crash(diag._state.get("root"), e, argv)
         raise
     return getattr(args, "_exit", 0)  # 1: a waited-for check is not green (orch ref wait)
