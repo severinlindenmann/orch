@@ -1334,6 +1334,19 @@ def test_a_parked_order_is_asked_again_and_the_persons_start_starts_it(ws, run, 
     assert run("next", parked)["step"] == "start-crew"
 
 
+def test_an_order_says_when_it_is_ready_only_while_it_waits_for_start_or_runs(ws, run, srv, proposal):
+    order = run("idea", "Later")["order"]
+    q = run("propose", order, "--file", "-", data=proposal)["question"]
+    planned = json.loads(proposal)["time"]["eta_to"]
+    assert _home_row(srv, order)["eta"] == planned
+    core(ws, "answer", order, q, "Not now", "--by", "human:anna")
+    assert _home_row(srv, order)["phase"] == "parked" and _home_row(srv, order)["eta"] is None
+    q = run("act", "start", order, "--by", "human:anna")["question"]
+    core(ws, "answer", order, q, "Start", "--by", "human:anna")
+    row = _home_row(srv, order)
+    assert row["phase"] == "started" and row["eta"] == planned
+
+
 def test_only_a_person_starts_a_parked_order_and_only_a_parked_one(ws, run, proposal):
     parked = run("idea", "Parked")["order"]
     q = run("propose", parked, "--file", "-", data=proposal)["question"]
@@ -1642,13 +1655,14 @@ def test_looks_are_refused_off_taste_items_twice_named_or_too_long(ws, run, item
     assert words in run("stop", order, "--file", "-", data=json.dumps(data).encode(), code=2)["error"]
 
 
-def test_look_cards_on_a_tiny_dom():
+@pytest.mark.parametrize("name", ["look-cards-dom.test.mjs", "order-page-dom.test.mjs"])
+def test_the_page_on_a_tiny_dom(name):
     import shutil
     from pathlib import Path
 
     if not shutil.which("node"):
         pytest.skip("node is not installed")
-    test = Path(__file__).with_name("look-cards-dom.test.mjs")
+    test = Path(__file__).with_name(name)
     out = subprocess.run(["node", "--test", str(test)], check=False, capture_output=True, encoding="utf-8")
     assert out.returncode == 0, out.stdout + out.stderr
 

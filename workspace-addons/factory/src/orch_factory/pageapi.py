@@ -372,7 +372,8 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         "stage": stage,
         "line": line,
         "budget": {"used": used, "cap": cap, "warn": cap > 0 and used * 5 >= cap * 4},
-        "eta": _eta(d, proposal),
+        # when it is ready is only true for a run that waits for its Start or runs (ORCH-5112)
+        "eta": _eta(d, proposal) if phase in ("proposed", "started") else None,
         "due": (proposal or {}).get("due"),
         "open": open_,
         "owner_min": ((proposal or {}).get("time") or {}).get("owner_min"),
