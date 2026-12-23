@@ -2049,6 +2049,17 @@ async function warmAddonView(id) {
   if (snapshot || addonViews[id] || addonBusy.has(id) || !warmable(id)) return;
   await loadAddon(id);
 }
+// ORCH-5049: Turn on is answered, but the page still waits some seconds for a restart that often never comes: the page
+// on screen reads its view once meanwhile. A restart that cuts it off is no error; addonCatchUp asks after the wait.
+async function addonPeek(id) {
+  if (snapshot || shownAddon() !== id) return;
+  try {
+    const res = await fetch('/api/addon/' + encodeURIComponent(id), {cache:'no-store'}), got = res.ok ? await res.json() : null;
+    if (!got?.view || got.state === 'error' || !addonChanging()) return;
+    addonViews[id] = got;
+    if (shownAddon() === id) paintAddon(id);
+  } catch (_) { /* restarting: asked again after it */ }
+}
 function startAddon(id) {
   clearInterval(addonTimer);
   activeAddon = id;

@@ -20,7 +20,7 @@ function context(services = []) {
     locks:new Set(), state:{settings:{addons:[]}, services}, addons:() => [{name:'services', dashboard:{label:'Services'}}], URL, main:el('main'),
     fetch:async url => { fetched.push(url); return {ok:true, json:async () => ({state:'ok', view:{blocks:[]}})}; },
   });
-  vm.runInContext(fs.readFileSync(path.join(PAGES, 'settings.js'), 'utf8') + '\nthis.body = addonBody; this.skipped = addonSkipped;', c);
+  vm.runInContext(fs.readFileSync(path.join(PAGES, 'settings.js'), 'utf8') + '\nthis.body = addonBody; this.skipped = addonSkipped; this.views = addonViews;', c);
   return {c, fetched};
 }
 const find = (n, key) => !n || typeof n === 'string' ? null : n.props?.['data-key'] === key ? n : (n.kids || []).map(k => find(k, key)).find(Boolean) || null;
@@ -35,6 +35,29 @@ test('the page asks for its view right after the answer of Turn on, once, withou
   });
   assert.deepEqual(fetched, ['/api/addon/services']);
   assert.equal(c.skipped.size, 0);
+});
+
+test('while the page still waits for a possible restart it already reads its view; a failure there shows nothing', async () => {
+  for (const [answer, shown] of [[{state:'ok', view:{blocks:[]}}, true], [{state:'error', message:'no'}, false], [null, false]]) {
+    const {c, fetched} = context();
+    let during;
+    c.fetch = async url => { fetched.push(url); if (!answer) throw new Error('cut off'); return {ok:true, json:async () => answer}; };
+    const run = c.settingsSend('addon.set', {name:'services', on:true}, 'addon-services', async () => {
+      c.startAddon('services');
+      await c.addonPeek('services');
+      during = !!c.views.services;
+      return {ok:true};
+    });
+    await run;
+    assert.equal(during, shown);
+    assert.deepEqual(fetched, ['/api/addon/services', '/api/addon/services'], 'and once more after the wait');
+  }
+});
+
+test('the page that asks during the wait is the one just turned on, right after the answer', () => {
+  const app = fs.readFileSync(path.join(PAGES, '../app.js'), 'utf8');
+  const set = app.slice(app.indexOf('async function addonSet('), app.indexOf('async function addonUninstall('));
+  assert.ok(set.indexOf('addonPeek(name)') > 0 && set.indexOf('addonPeek(name)') < set.indexOf('afterRestart('));
 });
 
 test('while another add-on is still changing the page waits for that one too', async () => {
