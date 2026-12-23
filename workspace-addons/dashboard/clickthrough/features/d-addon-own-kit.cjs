@@ -68,6 +68,12 @@ module.exports = {
       await shot('own-page');
       const sent = [];
       page.on('request', r => { if (r.method() === 'POST' && /addon\.act/.test(r.postData() || '')) sent.push(JSON.parse(r.postData()).args); });
+      // without a click or a key before it, a page's own request is dropped: it cannot throw questions at anyone
+      // (every call from the test counts as a click for 5 seconds: the page asks by itself, and nothing touches it until then)
+      await inside().evaluate(() => { setTimeout(() => { document.body.dataset.clicked = String(navigator.userActivation.isActive); orch.act('restart', 'printer'); }, 6000); });
+      await new Promise(r => setTimeout(r, 6700));
+      must(await inside().evaluate(() => document.body.dataset.clicked) === 'false', 'the test itself counted as a click');
+      must(await ask.count() === 0, 'an own page asked a question without a click');
       await frame.getByRole('button', { name: 'Restart' }).first().click();
       await ask.getByText('Restart Office printer?').waitFor({ timeout: 5000 });
       await ask.getByRole('button', { name: 'Keep it' }).click();
@@ -103,7 +109,7 @@ module.exports = {
       must(Object.values(got).every(v => v === 'closed'), 'an own page got out: ' + JSON.stringify(got));
       must(page.url() === at, 'an own page moved the dashboard');
       await inside().evaluate(() => { location.href = 'https://evil.example/moved'; }).catch(() => {});
-      await page.waitForTimeout(700);
+      await page.getByText('The own page did not open.').waitFor({ timeout: 8000 });   // it moved itself: closed for good
       must(out.length === 0, 'an own page reached outside: ' + out.join(' '));
 
       // ---- a page that draws nothing: the normal blocks, said plainly, with a way to try again

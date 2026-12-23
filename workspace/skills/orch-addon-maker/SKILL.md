@@ -63,11 +63,11 @@ How they stand, on the view itself: `"layout"`: `one` (default), `two` (equal co
 - A button: the verb must be in `ACTS`, the target is the item's own `id`. Anything that changes something gets a `confirm`. The answer's `"next"` is the one sentence the person reads.
 - A colour always comes with a word (`state`, `text`). What is wrong comes first; in a short list the failed ones first.
 - A chart has one number per label in each of its 1 to 3 series. A level's `value` stays within 0 and `max`.
-- Home card and ticket panel: every block but `own` and `split`, five rows of each, no buttons.
+- Home card and ticket panel: `stat`, `list`, `chart`, `chips`, `table`, `headline`, `meter` and `board`, without buttons; tables, levels and boards show five rows.
 
 The templates show sample data: replace `read()` and set `SAMPLE = False`.
 
-Read the computer with the standard library (`subprocess` with a timeout, `json`, `urllib`); when the tool or device is not there, say so in the view (a plain note), never crash. Not reachable any more? Keep the last numbers, set `"old": true` and say from when they are.
+Read the computer with the standard library (`subprocess` with a timeout, `json`, `urllib`); when the tool or device is not there, say so in the view (a plain note), never crash. An item's levels show with look `bars` or `dials`; with `rows` or `tiles` put the one that matters into `text` or `note`. Not reachable any more? Keep the last numbers, set `"old": true` and say from when they are.
 
 In `orch-addon.toml`: one-sentence `description`; `[about]` `can` (what helpers can do with it) and `until` (what they cannot while it is off), shown in Settings; its page `label` (as the template has it), one `[[home_card]]` (`args = ["card", "--json"]`), and `[permissions]`: every program it runs (`programs`), address it talks to (`network`), folder outside the workspace it reads (`reads`), key it asks for (`secrets`, the name only). The person reads this list before the yes.
 

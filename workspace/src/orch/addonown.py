@@ -15,6 +15,7 @@ writes it and turns nothing on.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -47,7 +48,7 @@ NOT_LIGHT_TRUE = {
 }
 TRY_TIMEOUT = 30
 DIFF_MAX_LINES = 120
-TEXT_EXT = {".py", ".toml", ".md", ".txt", ".json"}
+TEXT_EXT = {".py", ".toml", ".md", ".txt", ".json", ".html"}
 # control characters (a terminal escape could redraw the card) and bidi overrides (text that reads in another
 # order than it runs) never reach the card: each shows as a visible mark
 _HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
@@ -71,8 +72,8 @@ def _cut(line: str) -> str:
 
 
 def _first(rel: str) -> tuple[int, str]:
-    """main.py and the manifest first in a change: the code that runs is never cut off by the diff's cap."""
-    return (0 if rel in (RUN_FILE, addons.MANIFEST) else 1, rel)
+    """main.py, the manifest and own pages first in a change: the diff's cap never cuts code that runs."""
+    return (0 if rel in (RUN_FILE, addons.MANIFEST) else 1 if PAGE_FILE.fullmatch(rel) else 2, rel)
 
 
 def top(root: Path) -> Path:
@@ -217,6 +218,12 @@ def _adds(m: dict, files: dict[str, bytes] | None = None) -> list[str]:
     return out
 
 
+def _unread(data: bytes) -> str:
+    """A file the card cannot show. The mark is of its content: a change of the same size is seen too."""
+    mark = hashlib.sha256(data).hexdigest()[:12]
+    return f"(not shown here, read it in the folder: {len(data)} bytes, content {mark})"
+
+
 def _text_files(files: dict[str, bytes]) -> dict[str, list[str]]:
     out = {}
     for rel, data in files.items():
@@ -224,9 +231,9 @@ def _text_files(files: dict[str, bytes]) -> dict[str, list[str]]:
             try:
                 out[rel] = data.decode("utf-8").splitlines()
             except UnicodeDecodeError:
-                out[rel] = ["(not text)"]
+                out[rel] = [_unread(data)]
         else:
-            out[rel] = [f"(a file of {len(data)} bytes)"]
+            out[rel] = [_unread(data)]
     return out
 
 
@@ -238,7 +245,7 @@ def changes(old: dict[str, bytes], new: dict[str, bytes], old_m: dict | None, ne
     changed = sorted((k for k in set(old) & set(new) if old[k] != new[k]), key=_first)
     a, b = _text_files(old), _text_files(new)
     diff: list[str] = []
-    for rel in [*changed, *added, *removed]:
+    for rel in [*changed, *sorted(added, key=_first), *removed]:
         lines = difflib.unified_diff(a.get(rel, []), b.get(rel, []), f"a/{rel}", f"b/{rel}", lineterm="", n=2)
         diff += [_cut(plain(ln)) for ln in lines]
     cut = len(diff) > DIFF_MAX_LINES or any(ln.endswith(_CUT_MARK) for ln in diff)
@@ -556,7 +563,9 @@ def changed_message(root: Path, name: str) -> str | None:
 PAGE_FILE = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}\.html")  # beside main.py, as in the view's contract
 PAGE_MAX = 256 * 1024
 _OUTSIDE = re.compile(
-    r"""<(?:script|link|img|iframe|video|audio|source)\b[^>]*?\b(?:src|href)\s*=\s*["']?(?!data:|["'#$+])([^"'\s>]+)""",
+    r"""<(?:script|link|img|image|iframe|embed|object|video|audio|source)\b[^>]*?"""
+    r"""\b(?:src|href|data)\s*=\s*["']?(?!data:|["'#$+])([^"'\s>]+)"""
+    r"""|(?:@import\s+|url\(\s*)["']?((?:https?:)?//[^"'\s)]+)""",
     re.I,
 )
 
@@ -588,7 +597,7 @@ def _page_problem(files: dict[str, bytes], file: str) -> str | None:
         return f"{file} never calls orch.show(...): it would get no data and not open"
     hit = _OUTSIDE.search(text)
     if hit:
-        return f"{file} loads {plain(hit.group(1))[:80]}: put everything into the one file"
+        return f"{file} loads {plain(hit.group(1) or hit.group(2))[:80]}: put everything into the one file"
     return None
 
 
@@ -671,8 +680,6 @@ def _meters_problem(items: object, most: int) -> str | None:
         v, top_ = m.get("value"), m.get("max", 100)
         if not (_number(v) and _number(top_) and top_ > 0):
             return f"{m['label']}: value and max are numbers, max above 0"
-        if not 0 <= v <= top_:
-            return f"{m['label']}: {v} is outside 0 to {top_}"
     return None
 
 
@@ -682,7 +689,11 @@ def _number(v: object) -> bool:
 
 def _button_problem(b: object, target: str) -> str | None:
     a = b.get("action") if isinstance(b, dict) else None
-    if not (isinstance(b, dict) and isinstance(b.get("label"), str)) or not (a or b.get("link")):
+    if (
+        not (isinstance(b, dict) and isinstance(b.get("label"), str))
+        or not (a or b.get("link"))
+        or not isinstance(a, (dict, type(None)))
+    ):
         return "a button needs a label and an action"
     args = a.get("args") if isinstance(a, dict) else None
     if a and not (
@@ -722,7 +733,9 @@ def _kit_problem(b: dict) -> str | None:
             return f"{i['title']}: {problem}"
         if i.get("actions") and not _TARGET.fullmatch(str(i.get("id"))):
             return f"{i['title']} has buttons, so it needs an id (lowercase letters, digits, dashes)"
-        for a in i.get("actions") or []:
+        if not isinstance(i.get("actions", []), list):
+            return f"{i['title']}: actions is a list of buttons"
+        for a in i.get("actions", []):
             problem = _button_problem(a, i["id"])
             if problem:
                 return f"{i['title']}: {problem}"
@@ -746,8 +759,8 @@ def _look_problem(v: dict, files: dict[str, bytes] | None) -> str | None:
     if "data" in v:
         try:
             size = len(json.dumps(v["data"], allow_nan=False).encode())
-        except ValueError:
-            return "data holds a number that is not finite"
+        except (ValueError, RecursionError):
+            return "data holds a number that is not finite, or is nested too deep"
         if not isinstance(v["data"], dict) or size > MAX_DATA:
             return f"data is an object of at most {MAX_DATA // 1024} KB"
     for f in own if files is not None else []:
@@ -877,6 +890,9 @@ def scaffold(
             f"`.agents/skills/{skill_line}/SKILL.md` for how the tool itself works.\n"
             if skill_line
             else "",
+            act=""
+            if template == "plain"
+            else f"    orch {name} act check --json -- <id>   # a button of its page; ids are in status\n",
         ),
         "skill/AGENTS-block.md": _BLOCK.format(name=name, title=t),
     }
@@ -919,7 +935,8 @@ order = 80
 programs = []
 network = []
 
-# A card on Home, drawn from the blocks `orch {name} card --json` prints (every block but own and split).
+# A card on Home, drawn from the blocks `orch {name} card --json` prints (stat, list, chart, chips, table,
+# headline, meter, board).
 [[home_card]]
 title = "{title}"
 args = ["card", "--json"]
@@ -941,8 +958,7 @@ Made in this workspace (`.orch/own-addons/{name}/`).
 ## Recipes
 
     orch {name} status --json      # the state now
-    orch {name} act check --json -- <id>   # one button of its page; the ids are in status
-
+{act}
 ## Rules
 - Reading is always fine. Ask the person with orch ask before a command that changes something.
 """

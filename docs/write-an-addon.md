@@ -69,7 +69,7 @@ skill `orch-addon-maker`.
 **Your own design.** Want it to look like nothing else, a floor plan or a poster? Start with `--template own-page`: you
 get a `page.html` you design yourself, for the whole page or as one piece between the ready blocks. It is shown in a
 closed frame: it cannot reach the internet or the rest of orch, and orch asks you before one of its buttons does
-something. When it does not open, the ready blocks are shown instead.
+something, except buttons marked as harmless (check again). When it does not open, the ready blocks are shown instead.
 
 ## 4. Check it and try it
 

@@ -9,6 +9,8 @@ The files are written as they are, with @NAME@, @TITLE@ and @SKILL@ filled in. E
 
 from __future__ import annotations
 
+import html
+
 DEFAULT = "status-board"
 
 _HEAD = '''"""orch @NAME@: an add-on made in this workspace (the light kind). Standard library only.
@@ -366,7 +368,7 @@ def files(template: str, name: str, title: str, skill: str) -> dict[str, str]:
         out = {"main.py": _HEAD + "\n" + _VIEWS[template].strip("\n") + "\n" + _TAIL}
     out["main.py"] = out["main.py"].replace("\n\n\n\n", "\n\n\n")
     if template == "own-page":
-        out["page.html"] = _PAGE
+        out["page.html"] = _PAGE.replace("@TITLE@", html.escape(title))
     for k, v in (("@NAME@", name), ("@TITLE@", title), ("@SKILL@", skill)):
         out = {rel: text.replace(k, v) for rel, text in out.items()}
     return out

@@ -830,7 +830,7 @@ const OrchBlocks = (() => {
       const s = el('section', 'blk'), head = blkHead(b), box = el('div', 'vb-own');
       if (head) s.append(head);
       box.dataset.ownFile = String(b.file); box.dataset.key = 'own-' + b.file;
-      box.setAttribute('aria-label', String(b.title || 'Own piece'));
+      box.setAttribute('role', 'group'); box.setAttribute('aria-label', String(b.title || 'Own piece'));
       s.append(box);
       return s;
     },

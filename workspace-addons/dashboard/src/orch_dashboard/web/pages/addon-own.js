@@ -4,9 +4,10 @@
 // orch's colours. It can say four things back, anything else is dropped:
 //   ready · shown {n} (it drew what it got) or error · height {px} · act {verb, target}
 // An `act` counts only when the current view offers exactly that button (OrchBlocks.viewButtons), and orch asks the
-// person before each one, except those the view marks as harmless. What is wrong is written above an own page by orch,
+// person before each one, except those the view marks as harmless. It also counts only shortly after the person clicked
+// or pressed a key, and not right after a question closed: a page cannot throw questions at anyone. What is wrong is written above an own page by orch,
 // from the normal blocks. No `shown` within 5 seconds: the normal blocks are drawn instead.
-const OWN_WAIT = 5000, OWN_MIN = 48, OWN_MAX = 4000, OWN_PER_SEC = 30, OWN_SAFE_GAP = 3000;
+const OWN_WAIT = 5000, OWN_MIN = 48, OWN_MAX = 4000, OWN_PER_SEC = 30, OWN_SAFE_GAP = 3000, OWN_ASK_GAP = 800;
 const ownLive = new Map();     // host element -> its running frame
 const ownFailed = new Set();   // `<add-on>/<file>` that did not open; tried again on "Open it again"
 const ownKey = (id, file) => id + '/' + file;
@@ -20,6 +21,11 @@ function ownCheck(m) {
   if (m.orch === 'height' && Number.isFinite(m.px)) return {kind:'height', px:Math.min(OWN_MAX, Math.max(OWN_MIN, Math.ceil(m.px)))};
   if (m.orch === 'act' && typeof m.verb === 'string' && typeof m.target === 'string') return {kind:'act', verb:m.verb.slice(0, 64), target:m.target.slice(0, 64)};
   return null;
+}
+// The button of the view a frame asks for: with two of the same, the one that asks first wins over a harmless one.
+function ownButton(all, m) {
+  const same = all.filter(x => x.verb === m.verb && x.target === m.target);
+  return same.find(x => !x.safe) || same[0] || null;
 }
 // The question before a press from a frame: the view's own, else orch's.
 function ownQuestion(b) {
@@ -65,11 +71,11 @@ function ownMount(host, id, file) {
   frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.title = label + ': page designed in your workspace';
   frame.className = 'vb-frame';
-  let ready = false, n = 0, sent = '', timer = 0, second = 0, count = 0, safeAt = 0;
+  let ready = false, n = 0, sent = '', timer = 0, second = 0, count = 0, safeAt = 0, openAt = 0, loads = 0;
   const end = () => { clearTimeout(timer); window.removeEventListener('message', onMessage); ownLive.delete(host); mounts.delete(host); };
   const fail = () => { end(); ownFailed.add(ownKey(id, file)); host.replaceChildren(); if (shownAddon() === id) paintAddon(id); };
   // the wait counts only while the page is looked at: a hidden tab slows every frame down
-  const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (document.visibilityState === 'hidden') wait(); else fail(); }, OWN_WAIT); };
+  const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (!host.isConnected) end(); else if (document.visibilityState === 'hidden') wait(); else fail(); }, OWN_WAIT); };
   const update = again => {
     if (!ready || !frame.contentWindow) return;
     const view = addonViews[id]?.view, css = getComputedStyle(document.documentElement);
@@ -95,10 +101,13 @@ function ownMount(host, id, file) {
     else ownAct(m, now);
   }
   function ownAct(m, now) {
-    if (shownAddon() !== id || document.querySelector('dialog[open]')) return;   // one question at a time
-    const b = OrchBlocks.viewButtons(addonViews[id]?.view?.blocks).find(x => x.verb === m.verb && x.target === m.target);
+    if (shownAddon() !== id || document.visibilityState === 'hidden') return;
+    if (document.querySelector('dialog[open]')) { openAt = now; return; }   // one question at a time
+    if (navigator.userActivation?.isActive === false) return;
+    const b = ownButton(OrchBlocks.viewButtons(addonViews[id]?.view?.blocks), m);
     if (!b) return;
     const ask = ownQuestion(b);
+    if (ask && now - openAt < OWN_ASK_GAP) return;
     if (!ask) { if (now - safeAt < OWN_SAFE_GAP) return; safeAt = now; }
     const control = h('button', {type:'button'});
     Object.assign(control.dataset, {verb:b.verb, target:b.target, label:b.label, say:'1'});
@@ -106,8 +115,14 @@ function ownMount(host, id, file) {
       control.dataset.confirm = ask.title;
       if (ask.lines) { control.dataset.confirmLines = array(ask.lines).join('\n'); control.dataset.keep = ask.keep || 'Keep it'; }
     }
-    addonAct(control);
+    // the view may have changed while the question was open: only what the person read is done
+    const read = JSON.stringify(b), still = () => JSON.stringify(ownButton(OrchBlocks.viewButtons(addonViews[id]?.view?.blocks), m)) === read;
+    addonAct(control, still);
+    const d = document.querySelector('dialog[open]');
+    if (d) d.addEventListener('close', () => { openAt = Date.now(); }, {once:true});
   }
+  // the one load is ours; a second one means the page moved itself somewhere else: it gets nothing more
+  frame.addEventListener('load', () => { if (++loads > 1) fail(); });
   window.addEventListener('message', onMessage);
   frame.src = '/api/own-page/' + encodeURIComponent(id) + '/' + encodeURIComponent(file);
   host.append(frame);
@@ -116,4 +131,4 @@ function ownMount(host, id, file) {
   mounts.set(host, {destroy:end});   // a redraw leaves this place alone (app.js sync)
   wait();
 }
-if (typeof module !== 'undefined') module.exports = {ownCheck, ownQuestion};
+if (typeof module !== 'undefined') module.exports = {ownCheck, ownQuestion, ownButton};

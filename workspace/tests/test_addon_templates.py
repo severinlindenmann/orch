@@ -94,7 +94,7 @@ def test_the_core_knows_every_block_and_the_guide_names_those_an_own_add_on_uses
     [
         ([{"type": "bord", "items": []}], {}, "there is no block bord"),
         ([{"type": "headline", "title": "x", "column": 3}], {}, "column is 1 or 2"),
-        ([{"type": "meter", "items": [{"label": "Ink", "value": 140}]}], {}, "outside 0 to 100"),
+        ([{"type": "meter", "items": [{"label": "Ink", "value": 1, "max": 0}]}], {}, "max above 0"),
         ([{"type": "headline", "title": "x"}], {"layout": "circle"}, "there is no layout circle"),
         ([{"type": "headline", "title": "x"}], {"accent": "pink"}, "there is no accent pink"),
         ([{"type": "stat", "label": "x", "value": "y" * 61}], {}, "over 60 characters"),
@@ -144,3 +144,26 @@ def test_an_own_page_is_served_only_as_the_person_said_yes(ws, run):  # noqa: F8
     os.remove(folder / "page.html")
     assert addonown.page_html(ws, "printer", "page.html") is None
     assert "printer" not in addons.active(ws) or addonown.changed_message(ws, "printer")
+
+
+def test_a_changed_own_page_is_shown_before_the_yes():
+    """The person sees the changed lines of a page, also when its size stays the same, before other files."""
+    page = lambda word: f"<p>{word}</p>\n<script>orch.show(() => {{}})</script>\n".encode()  # noqa: E731
+    m = {"name": "x", "permissions": {}}  # no manifest from before: only the files count here
+    old = {"page.html": page("good"), "aaa.md": b"a\n" * 200, "pic.bin": b"\x00\x01"}
+    new = {"page.html": page("evil"), "aaa.md": b"b\n" * 200, "pic.bin": b"\x00\x02"}
+    got = addonown.changes(old, new, None, m)
+    assert "-<p>good</p>" in got["diff"] and "+<p>evil</p>" in got["diff"] and got["diff_cut"]
+    small = addonown.changes({"pic.bin": b"\x00\x01"}, {"pic.bin": b"\x00\x02"}, None, m)
+    assert any("read it in the folder" in ln for ln in small["diff"])
+
+
+@pytest.mark.parametrize("actions", [5, "x", {"a": 1}, [{"label": "Go", "action": "restart"}], [7]])
+def test_a_wrong_button_is_said_in_words_and_never_crashes(actions):
+    b = {"type": "board", "items": [{"id": "a", "title": "A", "state": {"label": "Ok"}, "actions": actions}]}
+    assert isinstance(addonown._kit_problem(b), str)
+
+
+def test_a_title_with_markup_does_not_reach_the_page_as_markup():
+    page = addontemplates.files("own-page", "x", "A --> <b>", "none")["page.html"]
+    assert "<b>" not in page and "A --&gt; &lt;b&gt;" in page

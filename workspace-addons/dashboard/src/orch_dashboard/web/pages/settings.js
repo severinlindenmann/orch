@@ -2146,7 +2146,7 @@ function startAddon(id) {
 // the add-on of the open tab, so a view can never address another add-on.
 // One add-on action runs at a time: a click during another one waits its turn, its button busy meanwhile (ORCH-1806).
 const addonTurn = () => new Promise(done => { const look = () => locks.has('addon-act') ? setTimeout(look, 150) : done(); look(); });
-async function addonAct(control) {
+async function addonAct(control, still) {
   const id = shownAddon();
   if (!id || control.disabled) return;
   if (locks.has('addon-act')) {
@@ -2157,6 +2157,7 @@ async function addonAct(control) {
   }
   if (control.dataset.review) return addonReview(id, control);
   const send = async () => {
+    if (still && !still()) { window.orch.toast('This changed while the question was open. Nothing was done.', 'error'); return; }
     locks.add('addon-act'); control.disabled = true;
     const result = await act('addon.act', {addon:id, verb:control.dataset.verb, target:control.dataset.target});
     locks.delete('addon-act'); if (control.isConnected) control.disabled = false;

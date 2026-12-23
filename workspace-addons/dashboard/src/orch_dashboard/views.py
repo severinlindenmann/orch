@@ -1026,7 +1026,7 @@ def _own_parts(v: dict) -> dict:
     if "data" in v:
         try:
             size = len(json.dumps(v["data"], allow_nan=False).encode())
-        except ValueError:
+        except (ValueError, RecursionError):
             return {}
         if not isinstance(v["data"], dict) or size > MAX_DATA:
             return {}

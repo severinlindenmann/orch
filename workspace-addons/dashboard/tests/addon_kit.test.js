@@ -63,3 +63,11 @@ test('an own page can say four things, everything else is dropped; a press is as
   assert.equal(ownQuestion({label: 'Check again', title: 'A', safe: true}), null);
   assert.equal(ownQuestion({label: 'Restart', title: 'A'}).title, 'Restart: A?');
 });
+
+test('of two buttons with the same verb and target the one that asks first wins', () => {
+  const {ownButton} = require(web('pages/addon-own.js')), m = {verb:'restart', target:'a'};
+  const safe = {verb:'restart', target:'a', safe:true}, asks = {verb:'restart', target:'a'};
+  assert.equal(ownButton([safe, asks], m), asks);
+  assert.equal(ownButton([safe], m), safe);
+  assert.equal(ownButton([asks], {verb:'erase', target:'a'}), null);
+});
