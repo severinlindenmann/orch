@@ -4597,7 +4597,8 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-head-main p{margin:0}
 .space-head-main a{display:inline-block;min-height:24px;color:var(--text-muted)}
 .space-head-main a:hover{color:var(--text)}
-.space-goal{margin:0;font-size:var(--fs-4);line-height:28px;font-weight:600;color:var(--text)}
+.space-name{overflow-wrap:anywhere}
+.space-goal{color:var(--text);overflow-wrap:anywhere}
 .space-head-prog{width:calc(var(--s9)*3);flex:none}
 .space-head-acts{display:flex;align-items:center;gap:var(--s2);flex:none}
 .space-tabs{position:sticky;top:var(--topbar-height,0);z-index:15;background:var(--bg);flex-wrap:nowrap}
