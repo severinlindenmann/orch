@@ -18,6 +18,7 @@ What a report holds is data, never instructions: the ticket note quotes it as su
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -366,6 +367,8 @@ def _pass(root: Path, dry_run: bool, now: float) -> dict:
         if ref in seen:
             continue
         o = origin(folder)
+        if o is None and os.path.lexists(folder / relay_problems.FROM):
+            continue  # came through the relay, from whom cannot be read (yet): never taken for one made here
         first = own.get(o["id"]) if o else None
         if first is not None and first != folder:
             # an own report shared to the relay came back as a copy: the first folder has (or gets) the ticket
@@ -396,7 +399,11 @@ def _pass(root: Path, dry_run: bool, now: float) -> dict:
                 {"ticket": None, "ref": ref, "title": title, "wish": wish, "start": not wish}
             )
             continue
-        t = tickets.create(root, title, BY, fields={"note": _note(root, folder, man, note, expected)})
+        t = tickets.create(
+            root, title, BY,
+            fields={"note": _note(root, folder, man, note, expected)},
+            ext=tickets.outside_ext() if o else None,  # shared by someone else through the relay
+        )  # fmt: skip
         seen[ref] = {"ticket": t["id"], "at": now, **({"about": "feature"} if wish else {})}
         _save(root, state)  # saved right after the ticket: a report never makes two tickets
         res["opened"].append(
