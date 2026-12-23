@@ -86,6 +86,10 @@ def test_only_a_person_lifts_a_release_hold(proj, capsys, monkeypatch):
         code, _, err = _run(capsys, "release-hold", "off", *by)
         assert code != 0 and "Only a person lifts a release hold" in err and "release-hold off" in err
     assert rk.Cfg(proj).hold_path.read_text().strip() == "owner: do not release"
+    monkeypatch.delenv("ORCH_AGENT")  # a run whose tool orch does not know is still a helper
+    monkeypatch.setattr("orch.adapters.detect_env", lambda env: None)
+    code, _, err = _run(capsys, "release-hold", "off", "--by", "human:t")
+    assert code != 0 and "Only a person lifts a release hold" in err
 
 
 def test_a_helpers_release_walk_is_recorded_as_the_helper(proj, capsys, monkeypatch):

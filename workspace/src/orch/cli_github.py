@@ -185,9 +185,9 @@ def _ci_waiting(args, root: Path | None) -> None:
 
 
 def _person(args) -> str | None:
-    """The person running this (human:<name> and no agent tool in the environment), else None."""
+    """The person running this (human:<name>, no agent tool or orch run in the environment), else None."""
     who = tickets.current_actor(getattr(args, "by", None))
-    return None if tickets.agent_tool() or not who.startswith("human:") else who
+    return None if tickets._helper_tool() or not who.startswith("human:") else who
 
 
 def _exception(args, root: Path, rk) -> None:
