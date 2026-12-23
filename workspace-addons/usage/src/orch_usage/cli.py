@@ -491,6 +491,10 @@ def gather(root: Path, recent: bool = False) -> dict:
             row["resets_at"] = store.utc_text(store.month_window(lim, at)[1])
         row["accounts"] = [a["label"] for a in store.money_accounts(d["accounts"], t["provider"])]
         together.append(row)
+    starts = routing.next_start(
+        root, found, at
+    )  # ORCH-4911: one account per helper: where the next one starts
+    warn = near.taking_work(out, starts)
     mem = switching._read(switching.memory_path(root))  # what the loop's last look found (ORCH-620)
     warnings += [w for w in mem.get("alerts") or [] if isinstance(w, str)]
     return {
@@ -499,8 +503,9 @@ def gather(root: Path, recent: bool = False) -> dict:
         "switcher": cswap.command() is not None,
         "warnings": warnings,
         # one line when an account is past 80% of a limit, with the fix; the Usage page shows the same words
-        "near": near.warning(out, root),
-        "near_fix": near.button(out, root),
+        "near": near.warning(warn, root),
+        "near_fix": near.button(warn, root),
+        "starts": starts,
         "prepare": prepare_use(root),
     }
 

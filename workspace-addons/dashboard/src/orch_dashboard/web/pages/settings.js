@@ -1610,9 +1610,10 @@ function pageStopped(r) {
   const svc = array(state?.services).filter(s => s && s.addon === r.id);
   if (snapshot || !svc.length || svc.some(s => s.running === true)) return null;
   const a = addons().find(a => a.name === r.id), label = addonLabel(a);
+  const fresh = svc.every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran here: nothing stopped
   // D5 (26 Nov): the page keeps its name; one notice under it says what happened, what still works, one green button.
   return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(r.id)}),
-    pageNotice({what:label + ' has stopped.', still:'Its work waits. Your tickets and everything else still work.', dataKey:'page-stopped',
+    pageNotice({what:label + (fresh ? ' is not started yet.' : ' has stopped.'), still:fresh ? 'Your tickets and everything else work without it.' : 'Its work waits. Your tickets and everything else still work.', dataKey:'page-stopped',
       action:h('button', {type:'button', className:'btn primary sm', 'data-action':'start', 'data-key':'page-start'}, 'Start ' + label)}));
 }
 // D5 (26 Nov): the one notice, from the master (UI.pageNotice): what happened, what still works, one button.
