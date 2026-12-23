@@ -38,7 +38,7 @@ def test_download_stops_at_declared_size(monkeypatch, tmp_path, error):
 
     monkeypatch.setattr(net, "_open", open_response)
     with pytest.raises(Refused):
-        mac._sealed_bytes(tmp_path, {"blob_id": "b_test", "size": 100, "sha256": "0" * 64})
+        mac._sealed_bytes(tmp_path, {"blob_id": "b_0123456789abcdef", "size": 100, "sha256": "0" * 64})
     assert response.read_sizes == [101]
     assert response.closed
 
@@ -50,13 +50,13 @@ def test_invalid_declared_size_never_downloaded(monkeypatch, tmp_path, size):
 
     monkeypatch.setattr(mac, "_fetch_blob", no_fetch)
     with pytest.raises(mc.Bad, match="sealed.size"):
-        mac._sealed_bytes(tmp_path, {"blob_id": "b_test", "size": size, "sha256": "0" * 64})
+        mac._sealed_bytes(tmp_path, {"blob_id": "b_0123456789abcdef", "size": size, "sha256": "0" * 64})
 
 
 def test_bounded_download_still_checks_size_and_digest(monkeypatch, tmp_path):
     raw = b"x" * 100
     monkeypatch.setattr(mac, "_fetch_blob", lambda root, bid, size: raw)
-    reference = {"blob_id": "b_test", "size": 100, "sha256": hashlib.sha256(raw).hexdigest()}
+    reference = {"blob_id": "b_0123456789abcdef", "size": 100, "sha256": hashlib.sha256(raw).hexdigest()}
     assert mac._sealed_bytes(tmp_path, reference) == raw
     for change in ({"size": 101}, {"sha256": "0" * 64}):
         with pytest.raises(mc.Bad, match="mismatch"):
