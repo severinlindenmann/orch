@@ -548,3 +548,35 @@ def test_places_are_the_cloud_drives_and_disks_orch_can_write_to(tmp_path, monke
     assert safecopy.place_name(cloud / "Copies/orch") == "iCloud Drive, Copies/orch"
     assert safecopy.place_name(disks / "Backup") == "Disk “Backup”"
     assert safecopy.place_name("/somewhere") == "/somewhere"
+
+
+def test_a_helper_in_a_terminal_of_its_own_gets_no_code_either(work, monkeypatch, capsys):
+    from orch import tickets
+
+    root, _, cloud = work
+    safecopy.turn_on(root, cloud)
+    code = safecopy.recovery_code(root, seen=False)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True, raising=False)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    assert cli.main(["--dir", str(root), "copy", "code"]) == 2
+    said = capsys.readouterr()
+    assert code not in said.out + said.err and "person only" in said.err
+    assert safecopy.status(root)["code_seen"] is False
+
+
+def test_reading_the_card_never_looks_at_the_disks(work, woken, monkeypatch, capsys):
+    root, _, cloud = work
+    safecopy.turn_on(root, cloud)
+    monkeypatch.setattr(safecopy, "places", lambda: pytest.fail("looked at the disks"))
+    assert click(root, capsys, "status")[1]["copy"]["place"] == str(cloud)
+
+
+def test_a_copy_asked_for_survives_a_stop_half_way(work):
+    root, _, cloud = work
+    safecopy.turn_on(root, cloud, CARD_NOW)
+    safecopy.run(root, CARD_NOW)
+    safecopy.ask_now(root)
+    (root / ".orch/tickets/t_new.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(safecopy.Stopped):
+        safecopy.run(root, CARD_NOW + 60, stop=lambda: True)
+    assert safecopy.due(root, CARD_NOW + 120)

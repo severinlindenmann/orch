@@ -364,7 +364,8 @@ def copy_card(root):
         if c["last_ok"]
         else "never"
     )
-    c["place"] = safecopy.place_name(c["folder"]) if c["on"] else None
+    # its name was kept when it was chosen: looking at every disk on each status read could hang on a dead one
+    c["place"] = ((safecopy.settings(root) or {}).get("place") or c["folder"]) if c["on"] else None
     return c
 
 

@@ -148,6 +148,12 @@ def _copy(root, args):
         result = safecopy.run(root)
         return result, copy_line(result)
     if args.what == "code":
+        from orch import tickets
+
+        if tickets.agent_tool():
+            raise repo.Refused(
+                "The recovery code is for the person only. Ask them to open Settings, Backup and press Show code."
+            )
         if not sys.stdout.isatty():  # never into a log, a chat or a file
             raise repo.Refused(
                 "The recovery code is only shown in a terminal. Run it there yourself: orch sync copy code"

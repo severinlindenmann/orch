@@ -290,7 +290,11 @@ def turn_on(root, folder, now=None):
         raise repo.Refused(f"orch can't write in {chosen} ({e.strerror}). Pick another folder.") from None
     old = settings(root)
     if not old or old["folder"] != str(chosen):
-        _save(root, SETTINGS, {"folder": str(chosen), "since": _iso(now or time.time())})
+        _save(
+            root,
+            SETTINGS,
+            {"folder": str(chosen), "since": _iso(now or time.time()), "place": place_name(chosen)},
+        )
         _save(root, STATE, {})  # a new place: the first copy there is due now
     return status(root)
 
@@ -561,11 +565,13 @@ def run(root, now=None, stop=lambda: False):
     repo.local_dir(root)
     busy = "The encrypted copy is already being made."
     with statefile.locked(repo.safe(root, LOCK), wait=0.5, busy=busy, error=repo.Refused):
-        before = _read(root, STATE)
+        before, was_asked = _read(root, STATE), asked(root)
         repo.safe(root, ASKED).unlink(missing_ok=True)
         try:
             result = _copy(root, now, stop)
         except Stopped:
+            if was_asked:
+                repo.safe(root, ASKED).touch()  # the next start makes it
             raise
         except Exception as e:
             why = {"last_error": _why(e), "problem": getattr(e, "plain", None)}

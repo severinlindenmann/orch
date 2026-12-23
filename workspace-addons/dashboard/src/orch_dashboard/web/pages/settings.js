@@ -701,8 +701,10 @@ async function syncLoad() {
   if (!syncPageOpen()) return;  // the page was left: it loads again when Settings or the Sync page opens
   if (syncTurnedOff()) return;  // Sync was turned off: no status read (it would be refused); it loads again once it is on
   syncUi.loading = true;
+  const clicks = copyUi.clicks;
   try {
     const result = await syncRead();
+    if (clicks !== copyUi.clicks && result.answer && syncUi.card?.copy) result.answer.copy = syncUi.card.copy;
     syncUi.failed = !(result.answer && typeof result.answer.shown === 'string');
     if (!syncUi.failed) {
       syncUi.card = result.answer;
@@ -908,7 +910,8 @@ function syncCard(settings) {
 // The encrypted copy (ORCH-5201; mockup settings/addon-detail-backup.html?copy=...): a card above "Where to keep a copy",
 // drawn from the `copy` part of the add-on's status. choose = the open folder choice; the recovery code is fetched for
 // one open dialog only and never enters page state (POST /api/copy-code, the owner's own session).
-const copyUi = {choose:null, places:null, example:'', busy:false, error:''};
+// clicks = how many clicks were sent: a status read that began before the last one is old and is dropped
+const copyUi = {choose:null, places:null, example:'', busy:false, error:'', clicks:0};
 const COPY_STATUS = {copied:['ok', 'Copied'], copying:['live', 'Copying…'], problem:['you', 'Not copied, see below'], never:['', 'Not copied yet']};
 const copyPlaceName = p => p.kind === 'disk' ? 'Disk “' + p.name + '”' : p.name;
 const copyPlaceSays = p => p.kind === 'disk' ? 'Only copied while the disk is connected.' : p.name === 'iCloud Drive' ? 'Also reaches your other Apple devices.' : 'Also reaches your other computers.';
@@ -928,9 +931,9 @@ async function copyChoose() {
 }
 async function copySend(verb, target) {
   if (copyUi.busy) return null;
-  copyUi.busy = true; copyUi.error = ''; render();
+  copyUi.busy = true; copyUi.error = ''; copyUi.clicks++; render();
   const result = await syncAct(verb, target);
-  copyUi.busy = false;
+  copyUi.busy = false; copyUi.clicks++;
   if (result.ok && result.answer?.copy && syncUi.card) syncUi.card.copy = result.answer.copy;
   return result;
 }
@@ -1021,7 +1024,7 @@ function copyOnBody(copy) {
       h('div', {className:'row'}, copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
     copy.code_seen ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
     copy.last_ok ? row('copy-last', 'Last good copy', last + left, copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now')))
-      : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.', copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
+      : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
     row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
     copy.code_seen ? row('copy-code', 'Recovery code', 'You said you wrote it down.', show()) : null,
     row('copy-not', 'Not in the copy', 'Settings, passwords and keys. On a new computer you set these up again.'),

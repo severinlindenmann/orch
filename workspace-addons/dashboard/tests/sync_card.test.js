@@ -673,3 +673,16 @@ test('encrypted copy: the last good copy, a missing folder with Try again, and B
   ui.card.copy = undefined;
   assert.equal(card(), undefined, 'an older add-on brings no card');
 });
+
+test('encrypted copy: a status read that began before a click never undoes it; not running says so', async () => {
+  let release;
+  const {c, ui} = context({settings:ON, answers:{'copy-off':{copy:OFF_COPY}}});
+  ui.card = {...BASE, copy:ON_COPY};
+  c.fetch = () => new Promise(done => { release = () => done({ok:true, json:async () => ({...BASE, copy:ON_COPY})}); });
+  const reading = c.syncLoad();
+  await click(byKey(c.syncCard(ON), 'copy-turn-off'));
+  release(); await reading;
+  assert.equal(ui.card.copy.on, false);
+  ui.card = {...BASE, running:false, copy:{...ON_COPY, shown:'never', last_ok:null}};
+  assert.match(text(byKey(c.syncCard(ON), 'copy-last')), /Not made yet\. Backup is not running\. Turn Backup off and on\./);
+});
