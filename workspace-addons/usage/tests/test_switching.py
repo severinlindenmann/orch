@@ -235,7 +235,7 @@ def test_every_account_at_its_limit_reaches_the_person_once_as_one_row(cli, swit
     (row,) = [r for r in switching.needs_rows(ws, at(150)) if r["id"] == first[0]]
     assert row["source"] == "usage" and row["ticket"] is None and row["tone"] == "bad"
     # the title is not said again in the text, and the hint has no brackets inside brackets
-    assert not row["text"].lower().startswith("every account is at or near")
+    assert not row["text"].lower().startswith("every account is")
     assert "(" not in row["cli"]
     assert (
         row["actions"][0]["verb"] == "seen" and row["actions"][0]["target"] == f"all-at-limit:{row['since']}"
@@ -381,7 +381,7 @@ def test_a_failed_switch_and_a_full_house_show_in_list_and_status(cli, switcher,
     assert any("Could not switch to TEAMCO" in w for w in out["warnings"])
 
 
-LIMIT_WORDS = ("every account is at", "Every account is at")
+LIMIT_WORDS = ("very account is full", "very account is at", "accounts are full")
 
 
 def _says_full(text) -> bool:
@@ -396,7 +396,7 @@ def test_a_failed_switch_never_says_that_every_account_is_full(cli, switcher, ws
     switcher.failing()
     r = switching.look(ws, at(0))
     assert r["did"] == "switch failed" and r["failed"] == ["TEAMCO", "second"]
-    r = switching.look(ws, at(30))  # both are left out now: still not "every account is at its limit"
+    r = switching.look(ws, at(30))  # both are left out now: still not "every account is full"
     assert r["did"] == "waiting to try again" and r["all_at_limit"] is False
     assert usage_cli._look_text(r) == "Waiting to try TEAMCO and second again."
     memory = switching._read(switching.memory_path(ws))
@@ -411,7 +411,7 @@ def test_a_failed_switch_never_says_that_every_account_is_full(cli, switcher, ws
     rows = usage_rows(ws)
     assert [h["what"] for h in rows] == ["could not switch to TEAMCO", "could not switch to second"]
     assert rows[0]["why"] == (
-        "first: 5 hours 100% of 95%. Check that the account switcher works and that TEAMCO is still signed in."
+        "first: 5 hours 100%, stops at 95%. Check that the account switcher works and that TEAMCO is still signed in."
     )
     assert not _says_full(rows) and not _says_full(switching.needs_rows(ws, at(30)))
 
