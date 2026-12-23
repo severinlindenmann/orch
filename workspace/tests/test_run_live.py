@@ -570,10 +570,10 @@ def test_ticket_lock_is_not_broken_from_a_live_holder_even_when_old(proj, new_ti
     lock.write_text(procs.own_token())
     old = lock.stat().st_mtime - 120
     os.utime(lock, (old, old))
-    assert tickets._break_stale(lock) is False and lock.exists()
+    assert tickets.break_stale(lock) is False and lock.exists()
     lock.write_text("999999 -")  # named, and gone
     os.utime(lock, (old, old))
-    assert tickets._break_stale(lock) is True
+    assert tickets.break_stale(lock) is True
 
 
 @needs_tmux

@@ -241,7 +241,7 @@ def _uv_fails(uv: str) -> str | None:
     return None if r.returncode == 0 else f"exit {r.returncode}"
 
 
-LOCK_OLD_S = 60  # a ticket write holds its lock for milliseconds; tickets._locked waits 5 s at most
+LOCK_OLD_S = 60  # a ticket write holds its lock for milliseconds; tickets.locked waits 5 s at most
 
 
 def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:

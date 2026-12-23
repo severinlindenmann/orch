@@ -486,7 +486,7 @@ def note_rev(root: Path, key: str, rev) -> None:
     (§12.3)."""
     if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
         return
-    with tickets._locked(root, "relay-revs"):
+    with tickets.locked(root, "relay-revs"):
         d = _revs(root)
         if rev > int(d.get(key) or 0):
             _keep_rev(d, key, rev)
@@ -495,7 +495,7 @@ def note_rev(root: Path, key: str, rev) -> None:
 
 def next_rev(root: Path, key: str, at_least: int = 1) -> int:
     """The next rev for `key`: above every rev seen or sent for it, and at least `at_least`."""
-    with tickets._locked(root, "relay-revs"):
+    with tickets.locked(root, "relay-revs"):
         d = _revs(root)
         rev = max(int(d.get(key) or 0) + 1, at_least)
         _keep_rev(d, key, rev)
@@ -570,7 +570,7 @@ def _numbered(root: Path, m: dict) -> dict:
     ):
         return m
     lines = _ticket_lines(root, m)
-    with tickets._locked(root, "relay-chat-seq"):
+    with tickets.locked(root, "relay-chat-seq"):
         d = net.read_json(_seq_path(root), {})
         d = d if isinstance(d, dict) else {}
         last = d.get(chat)
@@ -584,7 +584,7 @@ def _numbered(root: Path, m: dict) -> dict:
 def _claim_rev(root: Path, key: str, rev, mid: str) -> int:
     """`rev` when it is above every rev known for `key` (or this message holds it already), else the next."""
     rev = rev if isinstance(rev, int) and not isinstance(rev, bool) and rev > 0 else 0
-    with tickets._locked(root, "relay-revs"):
+    with tickets.locked(root, "relay-revs"):
         d = _revs(root)
         known = int(d.get(key) or 0)
         if rev > known or (rev == known and d.get("id:" + key) == mid):
@@ -662,7 +662,7 @@ def note_relay_state(root: Path, m: dict) -> str:
     note_rev(root, f"item:{of}", rev)
     value = str(st.get("value") or "")
     where = st.get("where") if st.get("where") in WHERE else None
-    with tickets._locked(root, "relay-item-state"):
+    with tickets.locked(root, "relay-item-state"):
         d = _items(root)
         cur = d.get(of) if isinstance(d.get(of), dict) else {}
         if int(cur.get("rev") or 0) >= rev:
@@ -683,7 +683,7 @@ def note_relay_state(root: Path, m: dict) -> str:
 
 
 def _owner_settled(root: Path, of: str, value: str, where: str | None, rev: int) -> None:
-    with tickets._locked(root, "relay-item-state"):
+    with tickets.locked(root, "relay-item-state"):
         d = _items(root)
         d.pop(of, None)
         d[of] = {"value": value, "where": where, "rev": rev, "from_relay": False}

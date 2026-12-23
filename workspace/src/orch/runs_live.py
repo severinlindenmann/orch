@@ -2550,7 +2550,7 @@ def _resume_asker(root: Path, tid: str, q: dict) -> str | None:
     """The agent to start again after this answer, or None when the answer starts nothing."""
     ticket = history.shown_ticket(root, tickets.load(root, tid))  # every person field as proven here
     asker = _asker(root, ticket, q["id"]) if q.get("kind") in (None, "plain") else None
-    if not asker or ticket.get("status") in ("done", "dropped") or tickets._open_questions(ticket):
+    if not asker or ticket.get("status") in ("done", "dropped") or tickets.open_questions(ticket):
         return None  # tickets.answer left it Ready (not Working): nobody works on it
     return asker
 

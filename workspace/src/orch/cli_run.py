@@ -773,7 +773,7 @@ def dispatch(args, root: Path) -> bool:
             raise Refused("Say which ticket: orch run input <ticket>")
         tickets.load(root, tid)
         run_env = os.environ.get("ORCH_RUN")
-        # ORCH-3917: the same rule as the Review check (tickets._finish_status): a caller labelled agent: (an
+        # ORCH-3917: the same rule as the Review check (tickets.finish_status): a caller labelled agent: (an
         # unrecognised helper, --by agent:..., a caller with no terminal) is a helper, so its read counts;
         # otherwise it only looked and the move to Review stayed refused for good
         agent = bool(run_env or tickets.agent_tool() or by.startswith("agent:"))

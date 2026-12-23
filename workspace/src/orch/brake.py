@@ -94,7 +94,7 @@ def refuse_helper_resume(root: Path, by: str) -> None:
     rec = paused(root)
     if rec is None or not str(rec.get("by") or "").startswith("human:"):
         return
-    if tickets._helper_tool() or (by.startswith("agent:") and by != "agent:unknown"):
+    if tickets.helper_tool() or (by.startswith("agent:") and by != "agent:unknown"):
         raise Refused(
             "A person paused automation in this workspace, so only a person turns it back on. "
             "Ask them to run orch resume, or to click Turn on in the dashboard."
@@ -143,7 +143,7 @@ def resumed_words(rec: dict) -> str:
 
 
 def is_person(by: str) -> bool:
-    return tickets._is_person(by)  # the one person check: human:<name> and no agent tool in the environment
+    return tickets.is_person(by)  # the one person check: human:<name> and no agent tool in the environment
 
 
 def _load(now: float, root: Path) -> tuple[dict, dict]:
@@ -176,7 +176,7 @@ def count_start(root: Path, tid: str, by: str) -> None:
 def _counting(root: Path):
     """One reader-writer of starts.json at a time: two automatic starts at once each read the same count and
     one was lost, so the cap could be passed (ORCH-3725)."""
-    return tickets._locked(root, "brake-starts")
+    return tickets.locked(root, "brake-starts")
 
 
 def check_start(root: Path, tid: str, by: str, count: bool = True) -> None:

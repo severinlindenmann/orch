@@ -352,7 +352,7 @@ def test_a_working_ticket_with_no_agent_is_settled_by_the_next_status_check(proj
     tickets.set_status(proj, tid, "active", "human:t")  # e.g. a phone text moved it, no agent came
     t = tickets.load(proj, tid)
     t["updated_at"] = runs._iso(time.time() - 5 * 60)
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     run("run", "status", tid, "--json")  # the dashboard asks this every few seconds
     assert _status(proj, tid) == "ready"
 

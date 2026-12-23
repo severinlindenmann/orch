@@ -309,7 +309,7 @@ def _from_own_copy(root: Path, tid: str | None, src: str) -> str | None:
     given = Path(os.path.abspath(os.path.expanduser(src.strip())))
     if not os.path.isabs(src.strip()) and Path.cwd().resolve() == Path(root).resolve():
         return None  # a relative path at the workspace root: a workspace file, read as before
-    own = tickets._own_copy(root, tid)
+    own = tickets.own_copy(root, tid)
     if own is None:
         return None
     rel = None

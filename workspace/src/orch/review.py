@@ -1533,22 +1533,20 @@ def check_parts(ticket: dict, limit: int | None = 12) -> list[dict]:
     items = [c for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do")]
     out: list[dict] = []
     for part in tickets.done_when_parts(done_when)[:limit]:
-        if tickets._is_guard(part):
+        if tickets.is_guard(part):
             continue
         by = [
             c
             for c in items
-            if (isinstance(c.get("covers"), str) and tickets._covered(part, tickets._norm_words(c["covers"])))
+            if (isinstance(c.get("covers"), str) and tickets.covered(part, tickets.norm_words(c["covers"])))
             or any(
-                isinstance(q, str) and tickets._covered(part, tickets._norm_words(q))
+                isinstance(q, str) and tickets.covered(part, tickets.norm_words(q))
                 for q in c.get("proves") or []
             )
-        ] or [
-            c for c in items if isinstance(c.get("text"), str) and tickets._loosely_named(part, [c["text"]])
-        ]
+        ] or [c for c in items if isinstance(c.get("text"), str) and tickets.loosely_named(part, [c["text"]])]
         done = [c for c in by if c.get("done") and c.get("evidence")]
         failed = any(
-            tickets._ev_failed([e for e in c.get("evidence") or [] if isinstance(e, dict)]) for c in by
+            tickets.ev_failed([e for e in c.get("evidence") or [] if isinstance(e, dict)]) for c in by
         )
         state = "fail" if failed else "ok" if done and len(done) == len(by) else "missing"
         got = " · ".join(x for x in (_step_evidence(c) for c in done) if x)
@@ -1584,7 +1582,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     ]
     summary_text = str(ticket.get("summary") or "").strip()
     problem = _review_problem(ticket, root)
-    kids = tickets._kids_count(root, ticket["id"]) if root is not None else {"open": 0}
+    kids = tickets.kids_count(root, ticket["id"]) if root is not None else {"open": 0}
     # over open sub-tickets the Reviewer's "Close it if it looks right" is not what to do (ORCH-4615)
     ask, left_why = ("", "") if problem or kids["open"] else _review_ask(ticket, root)
     ready = "" if problem or ask or kids["open"] else _review_ready(ticket, root)
@@ -1832,7 +1830,7 @@ def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
     skill says. The answer is saved first; a step that cannot be marked (already done, a busy file) is said in
     the history, never silently dropped."""
     cid, picked = q.get("check"), d.get("picked")
-    if not (cid and d.get("action") == "use" and isinstance(picked, str) and tickets._wont_do_yes(q, picked)):
+    if not (cid and d.get("action") == "use" and isinstance(picked, str) and tickets.wont_do_yes(q, picked)):
         return
     step = next((c for c in tickets.load(root, tid).get("checklist") or [] if c.get("id") == cid), None)
     if step is not None and step.get("wont_do"):  # tickets.answer marked it: no second mark, no false alarm
@@ -2144,7 +2142,7 @@ def _decide_check(
         raise Refused(not_in_review(root, ticket))
     # counted before the card is compared, and again under the lock (accept_review): a sub-ticket made at any
     # moment in between refuses the close instead of slipping past what the person was shown (ORCH-4615)
-    kids = tickets._kids_count(root, tid)
+    kids = tickets.kids_count(root, tid)
     if digest is not None and digest != check_digest(ticket, root):
         raise Refused("This result changed after it was shown. Look at it again, then answer.")
     card = check_card(ticket, root)

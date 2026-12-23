@@ -687,10 +687,10 @@ def prune_inbox(root: Path) -> int:
 
 def _break_stale(lock: Path) -> bool:
     """A lock left behind (its holder is gone, or it is older than LOCK_STALE) is taken over the way the
-    core's ticket lock is (tickets._break_stale, ORCH-2369): under a marker, judged again there, removed in
+    core's ticket lock is (tickets.break_stale, ORCH-2369): under a marker, judged again there, removed in
     place. Before (ORCH-2411) it was renamed away and put back, and in that gap another writer could make a
     lock of its own, so two held it."""
-    return tickets._break_stale(lock, after=LOCK_STALE)
+    return tickets.break_stale(lock, after=LOCK_STALE)
 
 
 _WINDOWS = os.name == "nt"
@@ -722,7 +722,7 @@ def locked(root: Path, wait: float = 10.0, name: str = "relay.lock"):
                 raise LockBusy("The relay inbox is busy right now. Try again in a moment.") from None
             time.sleep(0.02)
         except FileExistsError:
-            if tickets._left_behind(lock, LOCK_STALE, looked) and _break_stale(lock):
+            if tickets.left_behind(lock, LOCK_STALE, looked) and _break_stale(lock):
                 continue
             if time.monotonic() > end:
                 raise LockBusy("The relay inbox is busy right now. Try again in a moment.") from None
@@ -1300,7 +1300,7 @@ def _record_posted(root: Path, mid: str) -> None:
         p = _posted_path(root)
         if p is None:
             return
-        with tickets._locked(root, "relay-posted"):
+        with tickets.locked(root, "relay-posted"):
             ids = [x for x in posted_ids(root) if x != mid]
             net.write_json(p, (ids + [mid])[-5000:], True)
 
@@ -1411,7 +1411,7 @@ def _record_not_sent(root: Path, mid: str, reason: str) -> None:
         p = _not_sent_path(root)
         if _outbox(root).is_symlink() or p.is_symlink():
             return
-        with tickets._locked(root, "relay-not-sent"):
+        with tickets.locked(root, "relay-not-sent"):
             data = {k: v for k, v in not_sent(root).items() if k != mid}
             data[mid] = clean_untrusted(reason, 200)
             net.write_json(p, dict(list(data.items())[-500:]), True)
@@ -1824,8 +1824,8 @@ def send_text(
             proposal := next((r for r in chat.clean_refs(root, refs or []) if r["kind"] == "proposal"), None)
         ):
             # the proposal is kept locally first: never with an app token (ORCH-3539)
-            cut = tickets._VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)
-            sent = tickets._VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, out)
+            cut = tickets.VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)
+            sent = tickets.VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, out)
             return _send_proposal(root, to, cut, proposal, {**body, "text": sent}, reply_to, refs)
     if _DRY_RUN.get():
         view = False  # the phone page of a ticket is built (and uploaded) only for a real send
@@ -1956,7 +1956,7 @@ def cut_links(root: Path, msg: dict) -> dict:
     raw = json.dumps(msg)
     if not any(x in raw for x in ("#k", "%23", "apv_")):
         return msg
-    return tickets.drop_link_keys(copy.deepcopy(msg), tickets._own_link_secrets(root))
+    return tickets.drop_link_keys(copy.deepcopy(msg), tickets.own_link_secrets(root))
 
 
 def _key_copies(root: Path, ticket: str, body: dict, tv: dict) -> None:
@@ -2065,7 +2065,7 @@ def _record_general(root: Path, msg: dict, text: str, body: dict, reply_to, refs
         lambda t: tickets.add_history(t, tickets.current_actor(), text, chat=True, mid=_line_mid(msg)),
         by=tickets.current_actor(),
     )
-    text = tickets._VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)  # ORCH-3539: never a token in a log
+    text = tickets.VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)  # ORCH-3539: never a token in a log
     chat.record(root, msg["id"], body["by"], body["via"], text, msg["created_at"], reply_to, refs=refs)
 
 
@@ -7225,7 +7225,7 @@ def _attach_request_file(root: Path, tid: str, name: str, data: bytes | None) ->
     final = adapters.outside_name(final)  # the name it is saved under, never the one that was sent
     try:
         if listed:
-            tickets._check_attach(final, data)
+            tickets.check_attach(final, data)
         plain = False
     except Refused:
         if not (text and _other_text(data)):

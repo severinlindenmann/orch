@@ -200,11 +200,11 @@ def _answer(root: Path, argv: list[str]):
     ):  # an add-on's own tickets (Factory's page and watcher): at 10,000 tickets about 800, several MB
         # through the read worker's pipe and parsed twice took about a second (ORCH-2288)
         return _plain(root, ticket_rows(root, all_=a[2:-2] == ["--all"], ext=a[-1]))
-    if a[:2] == ["ticket", "show"] and len(a) == 3 and tickets._ID_RE.fullmatch(a[2]):
+    if a[:2] == ["ticket", "show"] and len(a) == 3 and tickets.ID_RE.fullmatch(a[2]):
         from orch.cli import visible
 
         return _plain(root, visible(root, tickets.load(root, a[2])))
-    if a[:2] == ["run", "status"] and len(a) > 2 and all(tickets._ID_RE.fullmatch(x) for x in a[2:]):
+    if a[:2] == ["run", "status"] and len(a) > 2 and all(tickets.ID_RE.fullmatch(x) for x in a[2:]):
         ids = a[2:]
         if len(ids) == 1:  # the one-ticket answer is the ticket's own row
             from orch.cli_run import status_of
@@ -216,7 +216,7 @@ def _answer(root: Path, argv: list[str]):
         and len(a) > 5
         and a[-2] == "--lines"
         and a[-1].isdigit()
-        and all(tickets._ID_RE.fullmatch(x) for x in a[2:-2])
+        and all(tickets.ID_RE.fullmatch(x) for x in a[2:-2])
     ):  # several sessions' last lines (one tmux call); one ticket keeps the command's own answer
         from orch import runwatch
 

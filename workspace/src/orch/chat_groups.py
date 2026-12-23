@@ -2482,7 +2482,7 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
         "group": gid,
         "question_digest": tickets.question_digest(q),  # the question as it was sent
     }
-    if tickets._helper_tool():
+    if tickets.helper_tool():
         # ORCH-5171: a helper handed the person's question on, the person did not choose this workspace for
         # it: the member's answer is kept as a note and the question stays open for the person
         asked[mid]["for_person"] = True

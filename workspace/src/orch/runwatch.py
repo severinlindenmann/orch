@@ -915,7 +915,7 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
     todo = []
     out: dict[str, dict] = {}
     for tid in dict.fromkeys(tids):
-        if not tickets._ID_RE.fullmatch(tid or ""):
+        if not tickets.ID_RE.fullmatch(tid or ""):
             continue
         rec = runs.read(root, tid)
         if not rec or runs.state(rec) != "alive":

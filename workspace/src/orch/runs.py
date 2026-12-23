@@ -216,7 +216,7 @@ def locked(root: Path, tid: str, wait: float = 10.0):
             except OSError:
                 time.sleep(0.01)
                 continue
-            if stale and not _lock_text(lock) and tickets._break_stale(lock):
+            if stale and not _lock_text(lock) and tickets.break_stale(lock):
                 continue  # nobody is named in it (its writer died before writing): the age rule
             if time.monotonic() > end:
                 raise LockBusy(f"Ticket {tid} is busy (retried for 10 s). Try again.") from None

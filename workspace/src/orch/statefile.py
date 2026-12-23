@@ -158,9 +158,9 @@ def _stale(lock: Path, stale_after: float | None, looked: dict[str, float]) -> b
     """True when this call removed a lock whose holder is gone (or, with stale_after, too old)."""
     from orch import tickets
 
-    if not tickets._left_behind(lock, float("inf") if stale_after is None else stale_after, looked):
+    if not tickets.left_behind(lock, float("inf") if stale_after is None else stale_after, looked):
         with contextlib.suppress(OSError):  # a lock with no name yet (its maker died between open and write)
-            if lock.stat().st_size == 0 and time.time() - lock.stat().st_mtime > tickets._NAMELESS_STALE:
-                return tickets._break_stale(lock, after=stale_after)
+            if lock.stat().st_size == 0 and time.time() - lock.stat().st_mtime > tickets.NAMELESS_STALE:
+                return tickets.break_stale(lock, after=stale_after)
         return False
-    return tickets._break_stale(lock, after=stale_after)
+    return tickets.break_stale(lock, after=stale_after)

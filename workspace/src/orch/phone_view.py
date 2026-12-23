@@ -1227,10 +1227,10 @@ STATE_LOCK_STALE = 10  # no more than the wait: a lock left by a holder that die
 
 def _break_stale_lock(lock: Path) -> bool:
     """Take away a lock left by a holder that died (gone, or older than STATE_LOCK_STALE; it is only ever
-    held for one file write), the way the core's ticket lock is taken over (tickets._break_stale, ORCH-2369):
+    held for one file write), the way the core's ticket lock is taken over (tickets.break_stale, ORCH-2369):
     under a marker, judged again there, removed in place. Before (ORCH-2411) it was renamed away and put
     back, and in that gap another writer could make a lock of its own."""
-    return tickets._break_stale(lock, after=STATE_LOCK_STALE)
+    return tickets.break_stale(lock, after=STATE_LOCK_STALE)
 
 
 @contextlib.contextmanager
@@ -1257,7 +1257,7 @@ def _state_locked(root: Path, wait: float = 10.0):
             FileExistsError,
             PermissionError,
         ):  # Windows: a lock being deleted refuses with PermissionError
-            if tickets._left_behind(lock, STATE_LOCK_STALE, looked) and _break_stale_lock(lock):
+            if tickets.left_behind(lock, STATE_LOCK_STALE, looked) and _break_stale_lock(lock):
                 continue
             if time.monotonic() > end:
                 raise Refused("The phone view state is busy. Try again in a moment.") from None
@@ -1267,7 +1267,7 @@ def _state_locked(root: Path, wait: float = 10.0):
     finally:
         # only our own lock goes, never one a later holder made (a holder removes the lock it made itself)
         with contextlib.suppress(OSError):
-            if tickets._names(lock, token):
+            if tickets.holds_lock(lock, token):
                 procs.unlink(lock)
 
 

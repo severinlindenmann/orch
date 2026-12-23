@@ -2138,9 +2138,7 @@ def run(args: argparse.Namespace) -> None:
         _out(
             args,
             rows,
-            "\n".join(
-                f"{r['name']}  {tickets._size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows
-            )
+            "\n".join(f"{r['name']}  {tickets.size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows)
             or "No files yet. Put them in: orch ticket artifacts-dir " + args.id,
         )
     elif cmd == "ticket" and sub == "title":
@@ -2255,7 +2253,7 @@ def run(args: argparse.Namespace) -> None:
                 originals=True,
                 any_type=True,  # ORCH-3941: a helper's result or the person's own file, any type
             )
-            _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
+            _out(args, r, f"Attached {r['name']} ({tickets.size_text(r['size'])}): {r['path']}")
     elif cmd == "ticket" and sub == "artifacts-dir":
         d = tickets.artifacts_dir(root, args.id)
         # the short form only where it resolves: a helper in its ticket copy (or a sub-folder) gets the full
@@ -2521,7 +2519,7 @@ def run(args: argparse.Namespace) -> None:
                 # a helper's plain question brings answers to pick (ORCH-2177); an add-on's or orch's own
                 # question (--kind, --action) words itself, and a person's own question gets the hint
                 needs_answers=cardkinds.ASK_NEEDS_ANSWERS
-                if not args.kind and not args.action and tickets._agent_actor(by())
+                if not args.kind and not args.action and tickets.agent_actor(by())
                 else None,
                 from_ticket=_asking_ticket(root),
             )
