@@ -9,6 +9,7 @@ import http.client
 import io
 import json
 import os
+import selectors
 import socket
 import ssl
 import sys
@@ -91,7 +92,7 @@ class _EarlyAnswer:
             return
         try:
             super().send(data)
-        except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ssl.SSLEOFError):
             if not self.sock or not self._sent:
                 raise
             self._cut = True
@@ -101,7 +102,14 @@ class _EarlyAnswer:
 
 
 class _EarlyHTTP(_EarlyAnswer, http.client.HTTPConnection):
-    pass
+    def send(self, data):
+        # Windows drops an answer nobody read yet when the server hangs up: look for it before each piece.
+        # Not over TLS, where bytes also arrive without an answer.
+        if self._sent and not self._cut:
+            with selectors.DefaultSelector() as s:
+                s.register(self.sock, selectors.EVENT_READ)
+                self._cut = bool(s.select(0))
+        super().send(data)
 
 
 class _EarlyHTTPS(_EarlyAnswer, http.client.HTTPSConnection):
