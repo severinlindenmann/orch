@@ -19,7 +19,7 @@ This page is the daily part. **Read the page before you do what it is for** (`.a
 | show something to decide on: draft, options, before/after, plan, link, merge | `ask` and `cards` |
 | wait for a time, a ticket or a pull request; stand down; use a browser, mailbox or app deploy other helpers also use (take turns) | `wait` |
 | split big work, make sub-tickets, triage | `plan` |
-| write to the person, keep a password you made, note a plan change, use references, update your copy | `finish` |
+| write to the person, give them commands to run, keep a password you made, note a plan change, use references, update your copy | `finish` |
 | change the model, work on a draft ticket | `model` |
 | start, message or look after other helpers; the dispatcher | `helpers` |
 | act for the Reviewer, or need to know what it, Away or drafts decide | `reviewer` |

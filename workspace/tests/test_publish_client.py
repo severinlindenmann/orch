@@ -11,7 +11,7 @@ import pytest
 from conftest import turn_on
 from fakes import WS
 
-from orch import publish
+from orch import harness, publish
 from orch.errors import Refused
 
 VEC_DIR = Path(__file__).resolve().parents[2] / "contracts/vectors"
@@ -59,6 +59,7 @@ def test_connect_saves_token_and_installs_skill(proj, run, pub):
         "apps",
         "permanent",
         "public",
+        "raw",
     }  # the skill lists what may be shared
     assert (proj / ".agents/skills/orch-publish/SKILL.md").is_file()
     assert "orch-publish" in (proj / ".orch/harness/AGENTS.orch.md").read_text()
@@ -583,11 +584,23 @@ def test_app_restart_stop_delete(proj, run, pub):
 
 
 def test_file_too_big_is_refused_locally(proj, run, pub, monkeypatch):
+    pub.me = {k: v for k, v in pub.me.items() if k != "max_file_mb"}  # a server that names no limit
     connect(run, pub)
     monkeypatch.setattr(publish, "MAX_FILE", 5)
     (proj / "a.txt").write_text("123456")
-    assert "100 MB" in run("publish", "file", "a.txt")[2]
+    assert "is bigger than" in run("publish", "file", "a.txt")[2]
     assert not pub.files
+
+
+def test_the_file_limit_follows_the_server(proj, run, pub):
+    """ORCH-5077: a limit raised or lowered on the server counts for the next share, with no new orch."""
+    connect(run, pub)
+    (proj / "big.bin").write_bytes(b"x" * (3 * 1024 * 1024))
+    pub.me = {**pub.me, "max_file_mb": 2}
+    run("publish", "whoami")
+    assert "bigger than 2 MB" in run("publish", "file", "big.bin")[2] and not pub.files
+    pub.me = {**pub.me, "max_file_mb": 500}
+    assert run("publish", "file", "big.bin")[0] == 0 and len(pub.files) == 1
 
 
 def test_pack_skips_dot_entries_and_refuses_workspace_root(tmp_path):
@@ -1476,3 +1489,91 @@ def test_app_domain_refuses_bad_names_and_says_when_the_server_has_it_off(proj, 
     pub.domains_off = True
     code, out, err = run("publish", "domain", "weekly-report", "travel.example.com")
     assert code == 2 and "own domains turned off" in out + err
+
+
+def raw_on(pub):
+    pub.me["rights"]["raw"] = True
+
+
+def test_a_plain_link_needs_the_persons_yes_and_says_what_it_means(proj, run, pub):
+    """ORCH-5069."""
+    connect(run, pub)
+    raw_on(pub)
+    (proj / "Fotobuch Zürich.pdf").write_bytes(b"%PDF-1.7 pages")
+    code, out, err = run("publish", "file", "Fotobuch Zürich.pdf", "--raw", "--hours", "48")
+    assert code == 2 and not pub.files
+    assert "Not encrypted: anyone with the link can download it" in out + err
+    assert "the publish server can read it" in out + err and "Ask the person" in out + err
+    code, out, _ = run("publish", "file", "Fotobuch Zürich.pdf", "--raw", "--hours", "48", "--yes")
+    assert code == 0 and "Not encrypted" in out
+    fid = next(iter(pub.files))
+    link = f"{pub.url}/d/{fid}/Fotobuch%20Z%C3%BCrich.pdf"
+    assert link in out.splitlines(), "the whole link stands on its own line"
+    assert publish.plain_url(pub.url, fid, "Fotobuch Zürich.pdf") == link
+    assert pub.files[fid] == b"%PDF-1.7 pages", "sent as it is"
+    assert pub.raw[fid] == {"name": "Fotobuch Zürich.pdf", "hours": "48"}
+    assert not (proj / ".orch/secrets/files/keys.json").exists(), "there is no key"
+    assert "plain link, not encrypted" in run("publish", "list")[1]
+    # the Publish page: said openly, and no Extend (its end is fixed)
+    v = json.loads(run("publish", "view", "--json")[1])
+    (row,) = [i for b in v["blocks"] if b["type"] == "list" for i in b["items"]]
+    assert row["subtitle"].startswith("Plain link")
+    assert {"label": "Who can open it", "value": "Anyone with the link, not encrypted"} in row["detail"]
+    assert "Extend" not in [a["label"] for a in row["actions"]]
+    assert run("publish", "delete", fid)[0] == 0 and not pub.files
+
+
+def test_a_plain_link_is_refused_before_the_upload(proj, run, pub, monkeypatch):
+    connect(run, pub)
+    (proj / "a.pdf").write_bytes(b"%PDF")
+    (proj / "site").mkdir()
+    (proj / ".env").write_text("X=1")
+    (proj / "empty.pdf").write_bytes(b"")
+
+    def refused(words, *args):
+        code, out, err = run("publish", "file", *args)
+        assert code == 2 and words in out + err, out + err
+        assert not [c for c in pub.calls if c[0] == "POST"]
+
+    refused("Plain links are off for this workspace", "a.pdf", "--raw", "--yes")
+    raw_on(pub)
+    refused("between 1 and 168", "a.pdf", "--raw", "--yes", "--hours", "169")
+    refused("between 1 and 168", "a.pdf", "--raw", "--yes", "--hours", "0")
+    refused("one file, not a folder", "site", "--raw", "--yes")
+    refused("never shares those", ".env", "--raw", "--yes")
+    refused("empty", "empty.pdf", "--raw", "--yes")
+    for flag in (["--permanent"], ["--days", "3"], ["--note", "x"], ["--replace", "f_a"], ["--no-preview"]):
+        refused("does not go with --raw", "a.pdf", "--raw", "--yes", *flag)
+    refused("only go with --raw", "a.pdf", "--hours", "3")
+    refused("only go with --raw", "a.pdf", "--yes")
+    pub.me["raw_max_mb"] = 0
+    refused("bigger than 0 MB", "a.pdf", "--raw", "--yes")
+    del pub.me["raw_max_mb"]  # an older server
+    refused("can't make plain links yet", "a.pdf", "--raw", "--yes")
+
+
+def test_the_skill_speaks_of_plain_links_only_when_they_are_on(proj, run, pub):
+    skill = proj / ".agents/skills/orch-publish/SKILL.md"
+    connect(run, pub)
+    assert "--raw" not in skill.read_text(encoding="utf-8")
+    raw_on(pub)
+    assert run("publish", "whoami")[0] == 0
+    text = skill.read_text(encoding="utf-8")
+    assert "--raw" in text and "orch ask" in text and "NOT encrypted" in text
+
+
+def test_a_changed_right_reaches_the_skill_copies_of_windows(proj, run, pub, monkeypatch):
+    """Where links are not allowed (Windows) the agents' skill folders are copies: they follow a new right."""
+    monkeypatch.setattr(harness, "_link_dir", lambda link, target: harness._copy_dir(target, link))
+    folder = proj / ".agents/skills/orch-publish"
+    if harness.is_link(folder):  # macOS and Linux: the same copy Windows gets
+        folder.unlink()
+        harness._copy_dir(harness.harness_dir(proj) / "skills" / "orch-publish", folder)
+    assert (folder / harness.COPY_MARK).is_file()
+    connect(run, pub)
+    raw_on(pub)
+    assert run("publish", "whoami")[0] == 0
+    assert "--raw" in (folder / "SKILL.md").read_text(encoding="utf-8")
+    pub.me["rights"]["raw"] = False
+    assert run("publish", "whoami")[0] == 0
+    assert "--raw" not in (folder / "SKILL.md").read_text(encoding="utf-8")

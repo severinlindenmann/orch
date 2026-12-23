@@ -87,6 +87,7 @@ LEAN_OPS = (
     "session.pin",
     "session.name",
     "mcp-app.call",
+    "link.upload",  # a piece of a file changes nothing on the page
 )
 # A message to a ticket's helper (ORCH-3531): the answer is the op's own result (saved, delivered, starting) on the
 # cached state at once; the ticket and its run follow in an urgent background build (these pages echo the words
@@ -132,7 +133,7 @@ MID_BODY = (
 )  # an add-on click: a Save carries its text (at most 160 KB as UTF-8, escaped twice as JSON)
 # app.env.set: an 8 KB value may double when escaped as JSON; mcp-app.call: an app's arguments, 64 KB
 MID_OPS = ("addon.act", "app.env.set", "mcp-app.call")
-BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share", "inbox.drop")
+BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.upload", "inbox.drop")
 _BIG_READS = threading.BoundedSemaphore(1)
 # ORCH-3705: a big body waits at most BIG_WAIT s for the slot and must arrive within BIG_GRACE s plus 16 KB/s
 BIG_WAIT, BIG_GRACE, BIG_MIN_RATE = 30.0, 30.0, 16 * 1024
@@ -152,7 +153,36 @@ def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, ra
 
 
 MCP_CLIENT = re.compile(r"/mcp/client/[0-9a-f]{32}")
+MCP_RETURN = re.compile(r"/mcp/return/([0-9a-f]{32})")
+MCP_RETURN_CSP = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+
+def _mcp_page(title: str, *lines: str) -> bytes:
+    """The small door card with one of the two answers of the way back; the other way back says the
+    same (contracts/mcp-return.md)."""
+    body = "".join(f'<p class="door-text">{line}</p>' for line in lines)
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · orch</title>'
+        '<link rel="stylesheet" href="/kit/tokens.css"><link rel="stylesheet" href="/kit/components.css">'
+        '<link rel="stylesheet" href="/kit/widgets.css"></head><body>'
+        '<div class="door" role="main"><div class="door-inner"><img class="door-mark" src="/logo.svg" alt="">'
+        f'<h1 class="door-title">{title}</h1><div class="door-card">{body}</div></div></div></body></html>'
+    ).encode()
+
+
+MCP_TAKEN = _mcp_page(
+    "Go back to orch",
+    "orch goes on with the sign-in. You can close this page.",
+    "You did not start this sign-in in orch yourself? Then take away orch’s access in the settings of that service.",
+)
+MCP_GONE = _mcp_page(
+    "This sign-in is not waiting any more",
+    "It was used already or took longer than 10 minutes.",
+    "Go back to orch and press Sign in again.",
+)
 PING_PATH = "/api/ping"
+TERM_OPEN_SLOW_MS = 2000  # a terminal's first screen later than this is `info` in the debug log (ORCH-5299)
 
 
 def ping_timing(t_in: float, t_out: float) -> str:
@@ -259,6 +289,9 @@ PROXY_BODY = 16384
 # Shipped add-ons whose own page the owner opens with any of their ways in (password, remote), not only the sign-in
 # link (ORCH-3948): Personal holds the owner's own notes, mail and calendar.
 OWNER_VOUCH = ("personal",)
+# Shipped add-ons whose own POST anyone who may act here can do, however they signed in (ORCH-4975): Files keeps a
+# star and the "show ignored files" switch, nothing of one person's own. do_POST has checked _can_act before.
+ACT_VOUCH = ("files",)
 
 
 def _proxy_location(where: str | None, name: str, port: int) -> str | None:
@@ -961,6 +994,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return True
         if MCP_CLIENT.fullmatch(path):  # ORCH-4620: a sign-in server reads it; no data in it
             return True
+        if MCP_RETURN.fullmatch(path):  # ORCH-4621: the browser comes from the provider, without our cookie
+            return getattr(self, "command", "") == "GET"
         if local and path == "/api/session-state":
             return (
                 True  # the sign-in chip's own state (signed in, view only, helper): no data, so it can say so
@@ -992,6 +1027,20 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         extra = {"Cache-Control": "public, max-age=300"}
         return self._send(200, json.dumps(doc).encode(), "application/json", extra)
 
+    def _mcp_return(self, path: str, query: str) -> None:
+        """The browser comes back from an MCP server's sign-in to this workspace's https name (contracts/mcp-return.md):
+        its answer goes to the sign-in that waits for it. Two fixed pages, nothing of the address in them."""
+        try:
+            from orch import mcpback
+
+            took = mcpback.arrive(self.root, MCP_RETURN.fullmatch(path).group(1), query)
+        except Exception:  # noqa: BLE001 - an older orch, no key folder: nothing waits here; never a trace with the query
+            took = False
+        code, page = (200, MCP_TAKEN) if took else (410, MCP_GONE)
+        self._send(
+            code, page, "text/html; charset=utf-8", {"Referrer-Policy": "no-referrer"}, csp=MCP_RETURN_CSP
+        )
+
     def _signin_only(self) -> bool:
         """ORCH-3438: a browser that is not signed in gets the sign-in page alone (signin.html), never the dashboard's
         markup, menu or buttons with the sign-in laid over them a moment later. A server where nobody signs in (a
@@ -1002,6 +1051,22 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         """What ties a ticket page's key to the current sign-in: a new or ended sign-in changes it."""
         session = getattr(self, "session", None)
         return str(getattr(session, "cookie", "") or "") if session is not None else ""
+
+    def _browser_tag(self) -> str:
+        """A hash of the sign-in cookies this browser sent (ORCH-4621): an MCP sign-in is confirmed in the browser that
+        started it. Empty without one."""
+        names = []
+        if getattr(self, "session", None) is not None:
+            names.append(self.session.cookie_name(self._page_port()))
+        with contextlib.suppress(Exception):  # a stand-alone dashboard without orch next to it
+            from orch import dashlogin
+
+            names.append(dashlogin.cookie_name(self.root))
+        with contextlib.suppress(ImportError):  # only the core reads the cookie
+            from orch.pagesession import browser_tag
+
+            return browser_tag(self.headers, names)
+        return ""
 
     def _view_key_ok(self, kv) -> bool:
         return ticketfiles.view_key_ok(kv.group(1), kv.group(2), self._signin_tag())
@@ -1150,6 +1215,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         self.__dict__.pop("_tok_cache", None)
         actions.REQUEST_PERSON.set(None)
         actions.REQUEST_OWNER.set(False)
+        actions.REQUEST_SESSION.set("")
         header = self.headers.get(framepass.FRAME_HEADER)
         file = None
         if header is None and query and framepass.FRAME_PARAM in parse_qs(query, keep_blank_values=True):
@@ -1377,7 +1443,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         up = {"Host": f"127.0.0.1:{port}", "X-Forwarded-Prefix": f"/addon/{name}"}
         # the person signed in here: vouch for them to the add-on's own page server (_vouch_person: the sign-in
         # link, or for Personal the owner's own password or remote sign-in, ORCH-3948)
-        if self._vouch_person(name):
+        if self._vouch_person(name) or (method == "POST" and name in ACT_VOUCH and self._shipped(name)):
             from orch.pagesession import VOUCH_HEADER, vouch_key
 
             key = vouch_key(self.root, create=True)
@@ -1541,6 +1607,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return relaylogin.back_get(self, query)
         if MCP_CLIENT.fullmatch(path):  # how an MCP sign-in server knows orch (contracts/mcp-return.md)
             return self._mcp_client(path)
+        if MCP_RETURN.fullmatch(path):  # the way back of an MCP sign-in
+            return self._mcp_return(path, query)
         px = PROXY.fullmatch(path)
         if (
             px
@@ -2089,8 +2157,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
                     rows = runonce.listing(self.root)
-                except Exception:  # noqa: BLE001  an unreadable list shows none
-                    rows = []
+                except Exception as e:  # noqa: BLE001  never "None yet" for a list that was not read (ORCH-4856)
+                    print(
+                        f"dashboard: the allowed list could not be read ({type(e).__name__})", file=sys.stderr
+                    )
+                    return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
             return self._send(
                 200, json.dumps({"allowed": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
             )
@@ -2277,7 +2348,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|queue|owneronly|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|queue|owneronly|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2570,13 +2641,40 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         tid = (parse_qs(query).get("ticket") or [""])[0]
         # this stream's id: the one page that types is named by it (ORCH-883)
         page = secrets.token_urlsafe(12)
+        t0 = time.monotonic()
         w = termbridge.join(self.root, self.orch_bin, tid, page)
+        found = time.monotonic()
+        told = []
+
+        def opened(state: str) -> None:
+            """ORCH-5299: one line per open in the debug log (contracts/diag.md, `term.open`): how long finding
+            the session took and when the first screen (or the reason there is none) went out, so a report of
+            a terminal that stays empty shows where the time went. Never the screen's content."""
+            if told or not diag:
+                return
+            told.append(state)
+            ms = int((time.monotonic() - t0) * 1000)
+            diag.log(
+                "term.open",
+                "debug" if state == "screen" and ms < TERM_OPEN_SLOW_MS else "info",
+                root=self.root,
+                ticket=tid if termbridge.termsession.TID.fullmatch(tid) else None,
+                state=state,
+                find_ms=int((found - t0) * 1000),
+                ms=ms,
+            )
+
         if w == "busy":
+            opened("busy")
             return self._send(503, b"Too many open terminals.", "text/plain")
 
         def write(b: bytes) -> None:
             self.wfile.write(b)
             self.wfile.flush()
+            if not told and b.startswith(b"event: screen\n"):
+                opened("screen")
+            elif not told and b.startswith(b"event: end\n"):
+                opened(w if isinstance(w, str) else "ended")
 
         def gone() -> bool:  # the page closed, or its sign-in ended (Sign out everywhere, a link used twice)
             return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
@@ -2603,6 +2701,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
+            opened("gone")  # the page left (or its sign-in ended) before a screen went out
             if not isinstance(w, str):
                 termbridge.leave(w, page)
 
@@ -2815,19 +2914,16 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             code, text = termbridge.resize(body["ticket"], body["cols"], body["rows"], body.get("page"), may)
         self._send(code, text.encode(), "application/json" if code == 200 else "text/plain; charset=utf-8")
 
-    def _chat_key(self):
-        """POST /api/chat/key (ORCH-4590): Show or Copy on a connection or key card in Chat. The owner's own
+    def _owner_value(self, ask, refused):
+        """A secret value for the owner's eyes: POST /api/chat/key (ORCH-4590, Show or Copy on a connection or key
+        card in Chat) and POST /api/copy-code (ORCH-5201, the encrypted copy's recovery code). The owner's own
         session only (the sign-in link's or the owner's own sign-in, never an add-on page's pass or another
         person's token login); the answer is never stored or cached and nothing logs the value."""
         why = self._fence()
         if why:
             return self._send(403, why.encode(), "text/plain; charset=utf-8")
         if not self._owner_session():
-            return self._send(
-                403,
-                b"Only the workspace owner sees a kept password, signed in here.",
-                "text/plain; charset=utf-8",
-            )
+            return self._send(403, refused.encode(), "text/plain; charset=utf-8")
         try:
             n = int(self.headers.get("Content-Length") or "")
             if not 0 < n <= 1024:
@@ -2836,7 +2932,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except (ValueError, OSError):
             return self._send(400, b"That request could not be read.", "text/plain; charset=utf-8")
         try:
-            code, text, out = actions.chat_key(self.root, self.orch_bin, args, session=True)
+            code, text, out = ask(self.root, self.orch_bin, args, session=True)
         except actions.BadRequest as e:
             return self._send(400, str(e).encode(), "text/plain; charset=utf-8")
         except actions.NeedsPerson as e:
@@ -3097,7 +3193,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/voice/words":
             return self._voice_words()
         if path == "/api/chat/key":
-            return self._chat_key()
+            return self._owner_value(
+                actions.chat_key, "Only the workspace owner sees a kept password, signed in here."
+            )
+        if path == "/api/copy-code":
+            return self._owner_value(
+                actions.copy_code, "Only the workspace owner sees the recovery code, signed in here."
+            )
         if path in ("/api/diag", "/api/diag/report", "/api/diag/open", "/api/diag/share"):
             return self._diag_post(path)
         px = PROXY.fullmatch(path)
@@ -3162,10 +3264,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         )
         from . import update as _update
 
-        if self._frame is None and not self._signed_in():  # even the free ops need the sign-in (R4.1a)
+        if self._frame is None and not self._signed_in():
             from orch.pagesession import SIGNIN_MSG
 
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
+        actions.REQUEST_SESSION.set(self._browser_tag())
         session = self._can_act()  # a retired token's last session: as the profile it picked (REQUEST_PERSON)
         launch = self._launch_session()
         if str(body.get("op") or "").startswith(actions.PEOPLE_OPS) and (
@@ -3190,13 +3293,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             why = actions.owner_only_why(body.get("op"))  # ORCH-4980
             return self._send(403, why.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
-        if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
-            if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
-                return self._token_person(body)
-            if not session:
-                from orch.pagesession import SIGNIN_MSG
+        # a password, outside-account or (retired) token sign-in acts as its own person, never the computer's "You: ..."
+        if tok is not None and body.get("op") in ("person.set", "person.add"):
+            return self._token_person(body)
+        if not session:
+            # every op needs the page key (ORCH-4978): the cookie alone, or a pass that may not act, names no person,
+            # and the command would run as the computer's own person
+            from orch.pagesession import SIGNIN_MSG
 
-                return self._send(403, SIGNIN_MSG.encode(), "text/plain; charset=utf-8")
+            person = self._frame is None and tokenlogin.current(self, need_page=False)
+            said = SIGNIN_MSG if person else self._refused_text(SIGNIN_MSG)
+            return self._send(403, said.encode(), "text/plain; charset=utf-8")
         with _update.click():  # no automatic update starts during a person's click (or right after it)
             return self._act_run(body, op_name, session)
 
@@ -3359,6 +3466,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         state = None
         renew = _renew_answer(extra) if str(body.get("op")).startswith("logins.") else None
         reply = act_reply(body, extra)
+        signin = reply.get("signin_result")
+        if signin is not None and signin["state"] != "done":
+            state = dict(self.server.state_cache.get()[0])  # polled while the person signs in
         if renew is not None and renew["state"] not in RENEWED:
             state = dict(
                 self.server.state_cache.get()[0]
@@ -3419,6 +3529,8 @@ def act_reply(body: dict, extra) -> dict:
     renew = _renew_answer(extra) if str(body.get("op")).startswith("logins.") else None
     if renew is not None:  # the Renew window's answer (ORCH-46): a few plain facts, never a code or a key
         reply["renew_result"] = renew
+    if str(body.get("op")).startswith("mcp.signin."):  # the Sign in window of an MCP server (ORCH-4619)
+        reply["signin_result"] = _signin_answer(extra)
     # the card of an add-on from a link, or its result (ORCH-4320)
     if body.get("op") == "addon.link" and isinstance(extra, dict):
         reply["addon_link"] = extra
@@ -3636,6 +3748,25 @@ def _renew_answer(extra) -> dict | None:
     return out
 
 
+_SIGNIN_STATES = ("none", "starting", "link", "checking", "confirm", "done", "failed", "stopped")
+
+
+def _signin_answer(extra) -> dict:
+    """`orch mcp signin <name> --page ... --json` reduced to what the Sign in window shows: never a code or a token."""
+    extra = extra if isinstance(extra, dict) else {}
+    st = extra.get("state")
+    out: dict = {"state": st if st in _SIGNIN_STATES else "failed"}
+    link = extra.get("link")
+    if isinstance(link, str) and link.startswith("https://") and len(link) <= 8192:
+        out["link"] = link
+    for k, most in (("name", 64), ("id", 16), ("account", 120), ("error", 300)):
+        if isinstance(extra.get(k), str):
+            out[k] = extra[k][:most]
+    if extra.get("direct") is True:  # the browser comes back by itself from any device
+        out["direct"] = True
+    return out
+
+
 class _Server(BurstAccept, ThreadingHTTPServer):
     def server_close(self):
         for other in getattr(self, "remote_servers", ()):
@@ -3759,13 +3890,16 @@ def make_server(
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
-    srv.remote_servers, srv.remote_error = [], None
+    srv.remote_servers, srv.remote_error, srv.remote_failed = [], None, []
     for where in [remote] if isinstance(remote, tuple) else remote or []:
         try:
             other = _RemoteServer(where, handler)
         except OSError as e:
             why = f"could not listen on {where[0]} port {where[1]} ({e.strerror or e})"
             srv.remote_error = f"{srv.remote_error}; {why}" if srv.remote_error else why
+            srv.remote_failed.append(
+                (where[0], where[1], e)
+            )  # said by start, remote status, doctor (ORCH-4446)
         else:
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes

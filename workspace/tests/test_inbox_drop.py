@@ -9,11 +9,12 @@ new ticket from items; Delete moves to a 7-day bin (Undo: restore); outside item
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from orch import config, inbox_drop, inbox_place, inbox_sorted, inbox_suggest, runs, tickets
+from orch import config, inbox_drop, inbox_place, inbox_sorted, inbox_suggest, phone_inbox, runs, tickets
 from orch.errors import Refused
 
 # a JPEG with an Exif block holding a place: kept byte for byte (owner 11 Dec, ORCH-3998)
@@ -246,6 +247,22 @@ def test_new_ticket_from_items_is_a_persons_and_holds_one_note(proj, starts):
         proj, [inbox_drop.drop(proj, [("a.jpg", JPEG + b"2")], by=ME)["batch"]], by=ME, title="Mine"
     )
     assert tickets.load(proj, n2["ticket"])["title"] == "Mine"
+
+
+def test_a_refused_file_leaves_no_empty_ticket(proj):  # ORCH-4726 (WHA-5)
+    r = inbox_drop.drop(proj, [("setup.exe", b"MZ program")], by=ME)
+    before = {t["id"] for t in tickets.list_all(proj)}
+    with pytest.raises(Refused, match="No ticket was made.*setup.exe"):
+        inbox_drop.new(proj, [r["batch"]], by=ME)
+    assert {t["id"] for t in tickets.list_all(proj)} == before
+    assert inbox_drop.listing(proj)["counts"]["waiting"] == 1  # still there to put elsewhere or delete
+
+
+def test_one_good_file_is_enough_for_a_new_ticket(proj, starts):
+    bad = inbox_drop.drop(proj, [("setup.exe", b"MZ program")], by=ME)
+    page = inbox_drop.drop(proj, [("offer.html", b"<h1>Offer</h1>")], by=ME)
+    n = inbox_drop.new(proj, [bad["batch"], page["batch"]], by=ME)
+    assert n["files"] == ["offer.html"] and "setup.exe" in n["failed"][0]
 
 
 # ------------------------------------------------------------------ bin and clean-up
@@ -493,3 +510,18 @@ def test_a_program_stays_in_the_inbox_and_the_whole_reason_is_shown(proj):
     with pytest.raises(Refused, match=r"zip the file\.\)$"):
         inbox_drop.put(proj, [r["items"][0]["id"]], tid, how="person", by=ME)
     assert _row(proj, r["items"][0]["id"])["ticket"] is None
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the zone of a running test is set with tzset")
+def test_today_is_the_day_on_this_computer_not_the_utc_day(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    try:
+        # 23:30 UTC on the 22nd is 00:30 on the 23rd in Zurich
+        assert tickets.local_day("2026-12-22T23:30:00Z") == "2026-12-23"
+        monkeypatch.setattr(tickets, "now", lambda: "2026-12-22T23:30:00Z")
+        assert inbox_suggest._today() == "2026-12-23"
+        assert phone_inbox._today("2026-12-22T23:10:00Z") and not phone_inbox._today("2026-12-22T22:00:00Z")
+    finally:
+        monkeypatch.undo()
+        time.tzset()

@@ -28,7 +28,7 @@ def proposal(**over):
 
 
 LISTING = {
-    "last": {"ticket": "t_chk123", "at": "2026-11-15T08:12:00Z", "runs": 412, "tickets": 38, "found": 3},
+    "last": {"ticket": "t_chk123", "at": "2026-11-15T08:12:00Z", "runs": 412, "tickets": 38, "answered": True, "found": 3},
     "running": False, "weekly": "off",
     "proposals": [proposal(), proposal(id="pr_zzzz9999", status="proposed", likely=True)],
 }  # fmt: skip
@@ -204,6 +204,7 @@ def test_list_read_is_whitelisted(start_server, core):
         "at": "2026-11-15T08:12:00Z",
         "runs": 412,
         "tickets": 38,
+        "answered": True,
         "found": 3,
     }
     assert data["weekly"] == "off" and data["running"] is False and data["available"] is True
