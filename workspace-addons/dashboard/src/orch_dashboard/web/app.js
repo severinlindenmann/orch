@@ -438,6 +438,11 @@ const firstTicket = () => h('div', {className:'card-row'}, h('p', {className:'gr
 // Reconcile matching DOM nodes so polling cannot replace a focused control or a draft.
 const locks = new Set();
 const mounts = new Map();
+// A card that leaves the page: its answer still in the Undo window is sent first (pages/ticket.js keeps the send).
+function dropMount(host, mounted) {
+  window.DashHelpers.leaveMount(mounted, typeof sends === 'undefined' ? null : sends.get(mounted));
+  mounts.delete(host);
+}
 const nodeKey = node => node?.nodeType === 1 ? node.dataset?.key || node.id || (node.dataset?.action ? [node.dataset.action, node.dataset.need, node.dataset.ticket, node.dataset.group].join(':') : '') || (node.tagName === 'A' ? node.getAttribute('href') : '') : '';
 function sync(target, source) {
   if (target.nodeType === 3) { if (target.data !== source.data) target.data = source.data; return; }
@@ -803,7 +808,7 @@ function render(arrived = new Set()) {
   reconcile(document.getElementById('side-settings'), fragment(!snapshot && state.settings ? h('a', {className:'nav-item nav-icon-only', href:'#settings', 'aria-label':'Settings', title:'Settings', 'aria-current':here === '#settings' ? 'page' : null}, navIcon('settings')) : null,
     snapshot ? null : h('a', {className:'nav-item nav-icon-only', href:'#docs', 'aria-label':'Documentation', title:'Documentation', 'aria-current':here === '#docs' ? 'page' : null}, navIcon('book'))));
   if (changed) {
-    for (const [host, mounted] of mounts) { if (main.contains(host)) { mounted.destroy(); mounts.delete(host); } }
+    for (const [host, mounted] of mounts) { if (main.contains(host)) { dropMount(host, mounted); } }
     main.replaceChildren();
   }
   // ORCH-576: where the board tiles are now, so they glide to their new place after this render
@@ -818,7 +823,7 @@ function render(arrived = new Set()) {
     throw err;
   }
   if (tileRects) boardGlide(main, tileRects);
-  for (const [host, mounted] of mounts) if (!host.isConnected) { mounted.destroy(); mounts.delete(host); }
+  for (const [host, mounted] of mounts) if (!host.isConnected) { dropMount(host, mounted); }
   if (typeof armLoadMore === 'function') armLoadMore(main);  // lists draw more rows as their end scrolls into view (ORCH-523)
   if (typeof liveDockSync === 'function') liveDockSync();  // the layer of the live page, outside main
   if (typeof liveOpenFromAddress === 'function') liveOpenFromAddress(r);  // a ticket's address opens its session (ORCH-465)
@@ -1223,7 +1228,7 @@ function dialog(title, cls = 'dialog', lock = '') {
   d.addEventListener('close', () => {
     const resolving = d.dataset.resolving === 'true';
     if (lock && !resolving) locks.delete(lock);
-    for (const [host, mounted] of mounts) if (d.contains(host)) { mounted.destroy(); mounts.delete(host); }
+    for (const [host, mounted] of mounts) if (d.contains(host)) { dropMount(host, mounted); }
     d.remove();
     if (!resolving) render();
     // The trigger is already focused (kit/overlay.js, ORCH-2060); only a trigger the render above replaced is found again

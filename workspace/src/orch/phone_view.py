@@ -1433,8 +1433,9 @@ def blob_ids_in(doc) -> set[str]:
     return out
 
 
-def _upload(root: Path, data: bytes, state: dict) -> dict | None:
-    """Upload a proof file once (cached by relay, workspace, content): {blob_id, size} or None."""
+def _upload(root: Path, data: bytes, state: dict, strict: bool = False) -> dict | None:
+    """Upload a proof file once (cached by relay, workspace, content): {blob_id, size} or None. `strict`:
+    the relay's refusal is raised as it came, so the caller can tell "away or busy" from "refused"."""
     from orch import relay
 
     sha = blob_scope(root) + hashlib.sha256(data).hexdigest()
@@ -1444,6 +1445,8 @@ def _upload(root: Path, data: bytes, state: dict) -> dict | None:
     try:
         blob = relay._api(root, "POST", "/v1/blobs", data, 300)[1]
     except Refused:
+        if strict:
+            raise
         return None
     if not isinstance(blob, dict) or blob.get("sha256") != sha[-64:] or blob.get("size") != len(data):
         return None
@@ -3138,7 +3141,7 @@ def _card_files(root: Path, tid: str, card: dict, shown: dict, state: dict) -> t
             _note_skipped(root, tid, data, name, verdict, state)
         if verdict != "ok":
             refs[src] = "too_large" if verdict == "too_large" else "held_back"
-        elif (blob := _upload(root, data, state)) is None:
+        elif (blob := _upload(root, data, state, strict=True)) is None:
             raise Refused("A card file could not be uploaded.")
         else:
             refs[src] = len(files)
