@@ -1,11 +1,11 @@
 """ORCH-5037: six bugs of the sync step's write hold (syncgate) and the relay client found by reading, one
-test each (each failed on develop before its fix)."""
+test each (each failed on develop before its fix). The fourth, two refreshes at once, was fixed on develop
+first (ORCH-4459); its tests are in test_relay_client.py."""
 
 import json
 import os
 import subprocess
 import sys
-import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -151,48 +151,6 @@ def test_a_found_secret_is_still_dropped_from_the_outbox(proj, run, rel):
     (ob / f"{mid}.json").write_text(json.dumps({**msg, "body": {"text": f"key {token[:40]}"}}))
     res = relay.resend_outbox(proj)
     assert [f["id"] for f in res["failed"]] == [mid] and not (ob / f"{mid}.json").exists()
-
-
-# 4. two refreshes at once ------------------------------------------------------------------------
-
-
-def test_two_refreshes_at_once_do_not_remove_each_others_files(proj, run, rel, monkeypatch):
-    """Every command that pulls the inbox acts on the same refresh-hint. Both staged in .orch/tmp-refresh:
-    the second removed what the first had staged, and the first then failed (or installed the other's)."""
-    connect(run, rel)
-    real = relay._commit
-    errors: list[BaseException] = []
-    second_done = threading.Event()
-    threads = []
-
-    def second():
-        try:
-            relay.refresh(proj)
-        except BaseException as e:  # noqa: BLE001 - the test shows it
-            errors.append(e)
-        finally:
-            second_done.set()
-
-    def commit(root, stage, *a):
-        if not threads:  # the first refresh has staged its files: now a second one starts
-            threads.append(threading.Thread(target=second))
-            threads[0].start()
-            second_done.wait(1.0)  # before the fix it ran through here; now it waits for this one
-        return real(root, stage, *a)
-
-    monkeypatch.setattr(relay, "_commit", commit)
-    line = relay.refresh(proj)
-    threads[0].join(30)
-    assert "Updated workspaces.json" in line and not errors, errors
-    assert second_done.is_set() and not (proj / ".orch" / "tmp-refresh").exists()
-    assert not (proj / ".orch" / "run" / "refresh.lock").exists()
-
-
-def test_a_refresh_that_cannot_get_its_turn_says_so(proj, run, rel, monkeypatch):
-    connect(run, rel)
-    monkeypatch.setattr(relay, "REFRESH_WAIT", 0.1)
-    with relay.locked(proj, name="run/refresh.lock"), pytest.raises(Refused, match="Another refresh"):
-        relay.refresh(proj)
 
 
 # 5. a message the relay refused is "Not sent", never a missing answer ----------------------------
