@@ -383,6 +383,9 @@ def test_member_leave(proj, run, rel, grp):
 
 def test_rate_limit_per_member(proj, run, rel, grp, monkeypatch):
     monkeypatch.setattr(cg, "_now_epoch", lambda: 5000.0)  # a slow machine must not age the minute
+    # a small limit: 21 looks at the inbox took 190 s on a slow Windows runner, over its time (ORCH-4837)
+    assert cg.RATE["msgs_per_min"] == 20
+    monkeypatch.setitem(cg.RATE, "msgs_per_min", 4)
     host, gid, d = grp
     for i in range(cg.RATE["msgs_per_min"]):
         inbox(run, rel, group_msg(HOME, gid, host, MEMBERS, {"text": f"m{i}"}, id=mid(f"rate{i}")))
