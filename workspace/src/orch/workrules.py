@@ -70,7 +70,7 @@ def _split_day(text: str) -> tuple[str, str | None]:
     m = _DAY.search(text)
     if m:
         with contextlib.suppress(ValueError):
-            if date.fromisoformat(m.group(1)) <= date.today() + timedelta(days=1):
+            if date.fromisoformat(m.group(1)) <= _today() + timedelta(days=1):
                 return text[: m.start()], m.group(1)
     return text, None
 
@@ -102,13 +102,17 @@ def read(root: Path) -> list[dict]:
     return [_shown(r) for r in _parse(_load(root))]
 
 
+def _today() -> date:
+    return datetime.now().date()
+
+
 def old(root: Path, today: date | None = None) -> list[dict]:
     """The lines nobody checked for OLD_DAYS days. A line without a day (written by hand) counts from the day
     the file last changed."""
     rows = read(root)
     if not rows:
         return []
-    last = (today or date.today()) - timedelta(days=OLD_DAYS)
+    last = (today or _today()) - timedelta(days=OLD_DAYS)
     saved = _saved(root)
     return [r for r in rows if (date.fromisoformat(r["checked"]) if r["checked"] else saved) <= last]
 
@@ -126,7 +130,7 @@ def _clean(line: str) -> str:
 
 
 def _bullet(words: str, day: date | None = None) -> str:
-    return f"- {words} ({(day or date.today()).isoformat()})"
+    return f"- {words} ({(day or _today()).isoformat()})"
 
 
 def _saved(root: Path) -> date:
@@ -280,7 +284,7 @@ def _first_this_week(root: Path, today: date) -> bool:
 
 def weekly(root: Path, today: date | None = None) -> str:
     """The old facts for the helper that runs `orch work-check` first this week, else ""."""
-    today = today or date.today()
+    today = today or _today()
     try:
         rows = old(root, today)
         if not rows or not _first_this_week(root, today):

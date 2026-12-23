@@ -6,16 +6,28 @@ import json
 import os
 import subprocess
 import sys
-import time
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
+from testclock import DAY, Clock, at
 
 from orch import harness, skills, workcheck, workrules
 from orch.errors import Refused
 
-TODAY = date.today()
+TODAY = DAY
 H = ("--by", "agent:claude")
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    """The rules file on the shared test clock: midnight during a run changes nothing."""
+    return Clock(at(12)).patch(monkeypatch, workrules)
+
+
+def stamp(p, age: int = 0) -> None:
+    """The file was last changed `age` days ago, on the test clock."""
+    t = at(12, day=TODAY - timedelta(days=age)).timestamp()
+    os.utime(p, (t, t))
 
 
 def day(n: int) -> str:
@@ -26,9 +38,7 @@ def put(proj, text: str, age: int = 0) -> None:
     p = workrules.path(proj)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text, encoding="utf-8")
-    if age:
-        t = time.time() - age * 86400
-        os.utime(p, (t, t))
+    stamp(p, age)
 
 
 def agents_text(proj) -> str:
@@ -74,6 +84,7 @@ def test_windows_line_ends_and_an_empty_heading(proj):
     workrules.path(proj).write_bytes(
         b"\xef\xbb\xbf## Services\r\n\r\n## Style\r\n\r\n- Gr\xc3\xbcezi (2026-02-31)\r\n"
     )
+    stamp(workrules.path(proj))
     workrules.add(proj, "services", "Bank: read only")
     rows = workrules.read(proj)
     assert [(r["section"], r["text"], r["checked"]) for r in rows] == [

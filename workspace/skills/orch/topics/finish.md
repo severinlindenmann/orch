@@ -12,6 +12,13 @@
     orch ext set <id> <addon> '<json object>'       # data an add-on keeps on the ticket
     orch ext unset <id> <addon>[.<key>]               # remove that data again
 
+**The rules of this workspace** (its services, people and style)
+
+    orch rules show                              # every line, with the day it was last checked
+    orch rules old                               # the ones nobody checked for 4 weeks
+    orch rules keep "<its words>"                # still true
+    orch rules change "<words>" "<new line>"     # it changed; gone: orch rules remove "<words>"
+
 **Asked to update your copy** (you work in a separate copy and the project changed in the same places)
 
     orch copy update <id>        # run it inside your copy, resolve any conflicts there, then commit
