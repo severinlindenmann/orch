@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from orch import addons, cli, home, pagelaunch, runs, service_guard, services, worktrees
+from orch import addons, cli, home, pagelaunch, procs, runs, service_guard, services, worktrees
 
 COMMANDS = [
     ["start", "--no-open"],
@@ -59,6 +59,7 @@ def effects(monkeypatch):
     monkeypatch.setattr(addons, "remove", effect("remove", None))
     monkeypatch.setattr(addons, "active", lambda root: ["dashboard"])
     monkeypatch.setattr(addons, "discover", lambda: {"dashboard": {"run": "orch_dashboard"}})
+    procs.own_token()  # its one `ps` call per process happens now, not counted below as the dashboard's
     monkeypatch.setattr(addons.subprocess, "run", effect("dashboard", SimpleNamespace(returncode=0)))
     from orch import runs_live
 
