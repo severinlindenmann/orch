@@ -299,7 +299,7 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 22 Dec (ORCH-4892, owner picked B): an option may be any length and its row shows it whole; the answer button and the
   Picked line name it only up to 24 characters, else they say "Use this answer" / "Picked this answer". Demo card: o4.
 
-- 23 Dec (ORCH-5059, prepared, waits for the owner's answer on that ticket): Review in one look. The list and the
+- 23 Dec (ORCH-5059, owner picked A): Review in one look. The line under each number names what waits (`UI.review.waitsLine`). The list and the
   deck go by what really waits: Work waits, Look at the result, Can wait (`orch/attention.py` `waits_of`, facts only:
   the asking ticket has an open step, another ticket waits on it, or orch holds a release). The sentence under Review
   reads "N answers get work moving again. The other M can wait.", and a wide page shows three numbers over the cards

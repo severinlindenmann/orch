@@ -815,6 +815,12 @@ function reviewNarrow() {
   const d = document.body.dataset || {};
   return d.liveNarrow != null || d.liveStack != null || (typeof matchMedia === 'function' && matchMedia('(max-width:720px)').matches);
 }
+// ORCH-5059: the three numbers stand down while the Live panel takes the bottom of the window (--live-pad, over a quarter
+// of its height): they would push the card's answers under it. The sentence stays.
+function reviewTilesRoom() {
+  if (typeof document !== 'object' || !document.body?.style?.getPropertyValue) return true;
+  return !((parseFloat(document.body.style.getPropertyValue('--live-pad')) || 0) > window.innerHeight / 4);
+}
 // Waiting or Answered (the kit's two views): what the page draws around them follows the view on screen
 let reviewView = 'deck';
 function reviewViewNow() {
@@ -1259,6 +1265,7 @@ function reviewTicketFollow(deck) {
 }
 const reviewPhone = () => !snapshot && typeof matchMedia === 'function' && matchMedia('(max-width:720px)').matches;
 let reviewDrawnPhone = false;
+let reviewDrawnRoom = true;
 let reviewDrawnNarrow = null;  // how the page was last drawn (the layout watcher below draws again only on a change)
 // ORCH-4412, draft D: the main Review's "In Spaces" block, one row per Space that waits ("World Trip 2027 · 3 waiting ›"),
 // under the Needs you list (wide) or right under the card's answers (narrow); a row opens that Space's Review.
@@ -1275,6 +1282,7 @@ function reviewPage(scope = '') {
   const phone = reviewDrawnPhone = reviewPhone();
   if (reviewScope !== scope) { reviewScope = scope; reviewOddSince = 0; }
   const open = snapshot ? '' : reviewTicketId(), narrow = reviewDrawnNarrow = reviewNarrow(), answered = (reviewView = reviewViewNow()) === 'answered';
+  const room = reviewDrawnRoom = reviewTilesRoom();  // always noted: the layout watcher compares with it
   // the page's own list: an aside beside the card (wide), or a card after it in the same scroll (narrow). The kit's
   // deck.drawList with its Compare button is not used any more (O-06).
   const queue = () => h('div', {className:'review-queue', 'data-review-queue':''});
@@ -1300,7 +1308,7 @@ function reviewPage(scope = '') {
     // the sheet the row above the card opens (the kit's UI.reviewBar). The heading stays for screen readers.
     scope ? null : phone ? h('h1', {className:'sr-only', 'data-key':'heading-phone'}, 'Review') : heading('Review', reviewSubtitle(), {actions:reviewAutoMenu()}),
     scope ? null : reviewPausedLine(),
-    scope || narrow || answered ? null : reviewWaitsTiles(),
+    scope || narrow || answered || !room ? null : reviewWaitsTiles(),
     // The card comes before the list in the page in every layout, so Tab reaches the decision first (W-036). Wide: the
     // master still stands the list on the left; an open ticket takes the list's place (ORCH-1804). Narrow: one column.
     h('div', {className:'review-layout' + (open ? ' with-ticket' : ''), 'data-key':'review-layout', 'data-narrow':narrow ? 'yes' : null},
@@ -1457,13 +1465,13 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 // again only when the layout really differs from the one on screen, so a paint can never start the next paint.
 function reviewLayoutChanged() {
   if (typeof route !== 'function' || typeof render !== 'function' || !reviewOnPage() || reviewDrawnNarrow == null) return false;
-  if (reviewNarrow() === reviewDrawnNarrow && reviewPhone() === reviewDrawnPhone) return false;
+  if (reviewNarrow() === reviewDrawnNarrow && reviewPhone() === reviewDrawnPhone && reviewTilesRoom() === reviewDrawnRoom) return false;
   render();
   return true;
 }
 if (typeof window !== 'undefined' && typeof document !== 'undefined' && document.body) {
   if (typeof matchMedia === 'function') matchMedia('(max-width:720px)').addEventListener?.('change', reviewLayoutChanged);
-  if (typeof MutationObserver === 'function') new MutationObserver(reviewLayoutChanged).observe(document.body, {attributes:true, attributeFilter:['data-live-narrow', 'data-live-stack']});
+  if (typeof MutationObserver === 'function') new MutationObserver(reviewLayoutChanged).observe(document.body, {attributes:true, attributeFilter:['data-live-narrow', 'data-live-stack', 'style']});
 }
 // Answer on a helper that asks on its screen: its session opens in the live layer over the Review page
 if (typeof document !== 'undefined' && document.addEventListener) {

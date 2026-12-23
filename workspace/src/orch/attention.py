@@ -140,9 +140,13 @@ def waits_of(item: dict, ticket: dict | None = None, waited_by: list[str] | None
 
 
 def _open_pr(ticket: dict) -> str:
-    """"#5925" for the ticket's first linked pull request that is not merged or closed, else ""."""
+    """ "#5925" for the ticket's first linked pull request that is not merged or closed, else ""."""
     for r in ticket.get("refs") or []:
-        if isinstance(r, dict) and r.get("kind") == "github-pr" and r.get("status") not in ("merged", "closed"):
+        if (
+            isinstance(r, dict)
+            and r.get("kind") == "github-pr"
+            and r.get("status") not in ("merged", "closed")
+        ):
             m = re.search(r"/pull/([0-9]+)", str(r.get("url") or ""))
             if m:
                 return f"#{m.group(1)}"
