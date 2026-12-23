@@ -106,7 +106,8 @@ def add_parsers(sub, common) -> None:
             x.add_argument(
                 "--wakes",
                 action="store_true",
-                help="only start tickets whose wait on another ticket or a pull request is over",
+                help="only start tickets whose wait on another ticket or a pull request is over, and the "
+                "ones in line while a place is free",
             )
             continue
         x.add_argument(
@@ -208,6 +209,11 @@ def add_parsers(sub, common) -> None:
                 action="store_true",
                 help="only prepare the ticket (title, description, done-when, estimate, steps), no work: it "
                 "stays in Backlog, marked Prepared, and a later start continues that conversation",
+            )
+            x.add_argument(
+                "--wait-signin",
+                action="store_true",
+                help="when the helper is signed out, start nothing: the ticket waits for the sign-in",
             )
             x.add_argument(
                 "--credit-keyname",
@@ -437,7 +443,7 @@ def _line_place(root: Path, tid: str, line: list[str]) -> dict:
     starts it by itself: {at, of, why, watched}."""
     why = None
     with contextlib.suppress(Exception):
-        why = runs_live._held(root)
+        why = runs_live._held(root) or runs_live._line_limit(root, tid)
         if not why and (hit := runs_live._full(root)):
             why = f"{hit} helpers are working at once, the most you allowed"
         if not why:
@@ -851,6 +857,8 @@ def dispatch(args, root: Path) -> bool:
         )
     elif sub == "claim":
         name = args.agent or adapters.detect_env(os.environ) or _chosen_or_generic(root)
+        if not args.pid:  # a job with a process of its own is its own session
+            runs.one_ticket(root, tid)
         try:
             rec = runs.claim(
                 root,
@@ -916,6 +924,16 @@ def dispatch(args, root: Path) -> bool:
                 f"Preparing the ticket ({r['agent']}); it stays in Backlog. Run {r['run']}. Log: {r['log']}",
             )
             return True
+        if args.wait_signin:  # ORCH-4755: a start that can only fail never begins, as an answer's (ORCH-3774)
+            from orch import health
+
+            signed_out = health.signed_out(root, agent)
+            if signed_out and tickets.wait_for_signin(root, tid, signed_out["line"], "orch"):
+                # the saved check may be old: a sign-in since then goes on at once
+                health.soon(root, force=True)
+                r = {"ticket": tid, "started": False, "signin": True, "line": signed_out["line"]}
+                _out(args, r, f"Not started now. {signed_out['line']}; it starts after the sign-in.")
+                return True
         if args.reopen:
             if args.fresh:
                 raise Refused("Pick one: --fresh starts without a conversation, --session continues one.")

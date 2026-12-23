@@ -720,12 +720,12 @@ def test_status_of_several_tickets_is_one_call_with_the_same_answers(proj, new_t
 
 
 def test_epic_prompt_lists_its_open_tickets_in_order(proj):
-    # ORCH-14: one run on the epic goes through the tickets inside it, in the order they were made
+    # ORCH-14, ORCH-4721: the epic's run sets the tickets inside it going, in the order they were made
     epic = tickets.create(proj, "Dashboard fixes", "human:me", epic=True)
     one = tickets.create(proj, "Fix the header", "human:me", epic["id"])
     two = tickets.create(proj, "Larger buttons", "human:me", epic["id"])
     prompt = runs.fresh_prompt(epic, [], proj)
-    assert "This ticket is an epic" in prompt and "one task per ticket" in prompt
+    assert "This ticket is an epic" in prompt and "its own helper session" in prompt
     assert prompt.index(f"[{one['id']}]: Fix the header") < prompt.index(f"[{two['id']}]: Larger buttons")
     plain = tickets.create(proj, "Small fix", "human:me")
     assert "epic" not in runs.fresh_prompt(plain, [], proj)
@@ -945,7 +945,7 @@ def test_a_dropped_ticket_leaves_the_line_and_an_older_place_is_never_shown(proj
     tickets.set_status(proj, a, "dropped", "agent:helper")  # whoever closes it
     assert runs_live.waiting_line(proj) == []
     tickets.set_status(proj, b, "done", "human:tester")
-    _in_line(proj, b)  # a place written by an older orch for a ticket that is Done
+    runs.pending_add(proj, b, "human:tester", "event", "start", "slots")  # a place an older orch wrote
     assert runs_live.waiting_line(proj) == []
     assert runs_live.start_waiting(proj) == []
     assert not [i for i in runs.undelivered(proj, b) if i.get("via") == "slots"]
