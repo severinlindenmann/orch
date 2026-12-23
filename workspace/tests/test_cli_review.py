@@ -1010,6 +1010,22 @@ def test_the_review_list_names_what_the_number_counts_without_a_card(tk, run):
     assert [(i["ticket"], i.get("start")) for i in items] == [(tid, True)]
 
 
+def test_the_review_list_counts_once(tk, run, monkeypatch):
+    """The Spaces line and "Also waiting for you" each worked out the whole count: orch review list took 2 s
+    with 200 cards."""
+    from orch import counts
+
+    _, tid = tk
+    _draft(run, tid)
+    calls = []
+    now = counts.now
+    monkeypatch.setattr(counts, "now", lambda root: calls.append(1) or now(root))
+    assert run("review", "list")[1].startswith("1 thing waits on you.")
+    assert len(calls) == 1
+    run("review", "list", "--json")
+    assert len(calls) == 1  # the dashboard's read never counts
+
+
 def test_a_carded_ticket_is_not_also_waiting(tk, run):
     root, tid = tk
     _draft(run, tid)
