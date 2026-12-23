@@ -162,6 +162,32 @@ def is_new(root: Path) -> bool:
     return not (root / ".orch").exists()
 
 
+def _first_mark(root: Path) -> Path:
+    return root / ".orch" / "run" / "init-first"
+
+
+def first_run(root: Path, new: bool) -> bool:
+    """True while the first `orch init` here has not reached its starter task: on the first run itself, and on
+    the run after one that was stopped at a question before it (Ctrl-C, a wrong pick). That run said "Run
+    orch init again to finish", and the second run no longer found a new folder (ORCH-5152). The mark is a
+    runtime file; first_run_over takes it away."""
+    mark = _first_mark(root)
+    if new:
+        try:
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text("", encoding="utf-8")
+        except OSError:
+            pass  # no mark: a stopped first run then adds no starter task later, as before
+    return new or mark.is_file()
+
+
+def first_run_over(root: Path) -> None:
+    try:
+        _first_mark(root).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def starter(root: Path, by: str) -> dict:
     """The starter task on a new workspace: the helper fills in the workspace profile. Returns the ticket."""
     from orch import tickets
