@@ -1029,6 +1029,7 @@ test('ORCH-5059: the same words under two headings are two rows, so each heading
 
 test('ORCH-5197 (pick A): the joint card of a ticket is one row, its other cards stand together as one row, and every number counts questions', () => {
   const c = ctx({}), queue = h('div');
+  c.window.UI = {...c.window.UI, review:{weigh:it => (it.joint || it.rows || [it]).length}};
   const it = (id, ticketId, title, extra = {}) => ({id, title, ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits:WAIT('work', 'holds a release')}, ...extra});
   const items = [it('joint:a', 't1', 'Release 4 pull requests?', {joint:[1, 2, 3, 4].map(n => ({id:'q' + n}))}), it('x', 't1', 'Which colour?'), it('y', 't1', 'Which size?'), it('z', 't2', 'Which day?')];
   c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
@@ -1036,4 +1037,15 @@ test('ORCH-5197 (pick A): the joint card of a ticket is one row, its other cards
   assert.deepEqual(rows, ['Release 4 pull requests?holds a release', '2 · Ticket t1Open', 'Which day?holds a release']);
   assert.equal(c.reviewListModel(listDeck(0, {items, index:0})).total, 7);
   assert.ok(nodes(queue).some(n => text(n) === 'Work waits7 cards'));
+});
+
+test('ORCH-4902: every finished result\'s row names its ticket, and the list of results counts its tickets', () => {
+  const c = ctx({});
+  assert.equal(c.reviewRowTitle({kind:'check', title:'Fixed, tests pass.', ticketTitle:'Search keeps its words'}), 'Search keeps its words');
+  assert.equal(c.reviewRowTitle({kind:'choice', title:'Which restaurant?', ticketTitle:'Plan the lunch'}), 'Which restaurant?');
+  const list = {id:'core:results', kind:'results', title:'3 results are ready to close', listTitle:'3 results ready to close', ticket:'3 tickets', rows:[{}, {}, {}]};
+  assert.equal(c.reviewRowTitle(list), '3 results ready to close');
+  c.window.UI = {...c.window.UI, review:{weigh:it => it.rows ? it.rows.length : 1}};
+  const m = c.reviewListModel({items:[list, {id:'a', kind:'choice', title:'Which?'}], answers:{}, index:0});
+  assert.equal(m.total, 4, 'the same number as the menu badge'); assert.equal(m.rows.length, 2);
 });

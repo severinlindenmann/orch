@@ -671,11 +671,18 @@ let reviewDeck = null;               // the deck on screen (the list is drawn fr
 const STUCK_CAUSE = {'helper:unmerged':'Pull request not merged', 'helper:idle':'Helper stopped working', 'helper:failing':'Checks keep failing',
   'helper:permission':'Helper waits for your OK', 'reviewer:unsure':'Waits for your check'};
 // ORCH-3597: a result card the Reviewer left or marked ready leads with its words, the same on every such card; its
-// row names the ticket instead (the key stays beside it), so two ready tickets are two rows, never one folded group
+// row names the ticket instead (the key stays beside it), so two ready tickets are two rows, never one folded group.
+// ORCH-4902: every finished result's row does ("Fixed, tests pass." six times told nothing apart); the one card that
+// closes several results says how many
 function reviewRowTitle(it) {
   const t = clean(it?.ticketTitle || '');
-  return it?.reviewerAsk && t && t !== it.title ? t : clean(it?.title || '');
+  if (it?.kind === 'results') return clean(it.listTitle || it.title);
+  return (it?.reviewerAsk || it?.kind === 'check') && t ? t : clean(it?.title || '');
 }
+// how many waiting things a card of the deck stands for (the list of results: its tickets, a
+// joint card: its questions), so the list's "N waiting"
+// and the heading stay the menu badge's number
+const reviewWeigh = it => window.UI?.review?.weigh ? window.UI.review.weigh(it) : 1;
 // what a card waits for, when other cards can wait for the same: a kind of stopped work, else the card's own words
 function reviewCauseOf(it) {
   const cause = it?.raw?.cause;
@@ -686,7 +693,6 @@ function reviewCauseOf(it) {
 }
 // {total, rows, all, from, more, back}: the waiting cards in the deck's order, five rows at a time; two or more cards
 // with one cause are one group row. The five shown are the ones that hold the card on screen when it changes.
-const reviewWeight = it => Array.isArray(it?.joint) ? it.joint.length : 1;  // a joint card counts as its questions, as the badge does
 function reviewListModel(deck, follow = false) {
   const items = array(deck?.items), answers = deck?.answers || {}, cur = deck?.index;
   const waiting = items.map((it, i) => ({it, i, now:i === cur, cause:it?.joint ? null : reviewCauseOf(it), waits:reviewWaitsOf(it?.raw)})).filter(x => x.it && !answers[x.it.id]);
@@ -720,8 +726,8 @@ function reviewListModel(deck, follow = false) {
   if (rows.length <= REVIEW_PAGE) reviewListAll = false;
   const from = reviewListAll ? 0 : reviewListFrom, page = reviewListAll ? rows : rows.slice(from, from + REVIEW_PAGE);
   // the headings: only when the core said what waits, and how many cards each group holds in the whole list
-  const heads = reviewWaitsKnown(waiting.map(x => x.it.raw)) ? reviewWaitsCount(rows.flatMap(r => r.group ? r.rows.map(() => ({waits:r.waits})) : Array.from({length:reviewWeight(r.it)}, () => ({waits:r.waits})))) : null;
-  return {heads, total:waiting.reduce((n, x) => n + reviewWeight(x.it), 0), rows:page, all:rows.length, from, more:!reviewListAll && from + REVIEW_PAGE < rows.length, back:reviewListAll ? rows.length > REVIEW_PAGE : from > 0};
+  const heads = reviewWaitsKnown(waiting.map(x => x.it.raw)) ? reviewWaitsCount(rows.flatMap(r => (r.group ? r.rows : [r]).flatMap(x => Array(reviewWeigh(x.it)).fill({waits:r.waits})))) : null;
+  return {heads, total:waiting.reduce((n, x) => n + reviewWeigh(x.it), 0), rows:page, all:rows.length, from, more:!reviewListAll && from + REVIEW_PAGE < rows.length, back:reviewListAll ? rows.length > REVIEW_PAGE : from > 0};
 }
 function reviewListJump(id) {
   const i = array(reviewDeck?.items).findIndex(it => it.id === id);
@@ -1333,7 +1339,7 @@ function reviewQueueLine() {
   return n ? h('p', {className:'meta grow', 'data-key':'review-queue-line'}, n + (n === 1 ? ' waits' : ' wait') + ' to be merged, nothing to do') : null;
 }
 function reviewSetWaiting(main, deck) {
-  reviewWaiting = deck ? array(deck.items).filter(it => !deck.answers?.[it.id]).reduce((n, it) => n + reviewWeight(it), 0) : null;
+  reviewWaiting = deck ? array(deck.items).reduce((n, it) => n + (deck.answers?.[it.id] ? 0 : reviewWeigh(it)), 0) : null;
   const sub = main.querySelector('[data-key="heading"] p.muted');
   if (sub && sub.textContent !== reviewSubtitle()) sub.textContent = reviewSubtitle();
 }

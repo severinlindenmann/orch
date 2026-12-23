@@ -16,6 +16,7 @@ class N {
   replaceChildren(...c) { this.children = []; this.own = ''; this.append(...c); }
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
+  get content() { return new N('#fragment'); }  // a <template>'s
   focus() {}
   showModal() { this.open = true; }
   fire(t, e = {}) { (this.listeners[t] || []).forEach(f => f({preventDefault() {}, ...e})); }
@@ -945,5 +946,87 @@ test('ORCH-5197: with one question opened alone, answering the others keeps thei
   d.answers[j.id] = {verdict: 'ok', item: j}; d.o.onDecide(j, 'ok', {picked: 'Wait'});
   page.tick(); await flush();
   assert.equal(decks.at(-1), d, 'the same deck'); assert.equal(sent.length, 0); assert.equal(d.o.canUndo(j), true);
+  page.destroy();
+});
+
+// ORCH-4902 (owner picked A, 22 Dec): finished results in one list, closed with one click
+const done = (n, extra = {}) => card('core:review:t_' + n, {ticket: 't_' + n, ticket_key: 'PIL-' + n, ticket_title: 'Ticket ' + n, closes_in_list: {got: n + ' passed', tested: true}, attention: {group: 'time'},
+  card: {kind: 'check', title: 'Ticket ' + n, suggest: 'ok', ok_label: 'Close it', left: {tone: 'ok', title: 'All steps are done'}, then: 'The ticket is done.'}, ...extra});
+const last = decks => decks[decks.length - 1], ids = d => d.items.map(i => i.id);
+const tick = ms => new Promise(r => setTimeout(r, ms));
+test('ORCH-4902: two or more results fold into one card; one alone, and one not marked, stay their own', async () => {
+  const {UI} = load(), api = fakeApi([[]]), map = l => l.map(c => UI.review.mapCard(c, api, NOW));
+  const own = done('9', {closes_in_list: undefined});
+  assert.deepEqual(UI.review.foldResults(map([done('1'), own]), new Set()).map(i => i.id), ['core:review:t_1', 'core:review:t_9']);
+  const [list, rest] = UI.review.foldResults(map([done('1'), own, done('2'), done('3')]), new Set());
+  assert.deepEqual([list.title, list.okLabel, list.rows.map(r => r.ticket).join(), rest.id], ['3 results are ready to close', 'Close all 3', 'PIL-1,PIL-2,PIL-3', 'core:review:t_9']);
+  assert.match(list.why, /done and tested/);
+  const [soft] = UI.review.foldResults(map([done('1'), done('2', {closes_in_list: {got: 'x', tested: false}})]), new Set());
+  assert.doesNotMatch(soft.why, /tested/, 'tested is said only when a check ran on every one');
+});
+test('ORCH-4902: the phone\'s row counts tickets like the menu badge, not cards', () => {
+  const words = (place, group = '', extra = 0) => { const {UI} = load(), slot = new N('div');
+    UI.reviewBar(slot, {nav: new N('nav'), deck: () => ({place}), view: () => 'deck', group: () => group, extra: () => extra}); return slot.byClass('meta')[0].textContent; };
+  assert.equal(words({at: 1, n: 3, from: 2, all: 5}), '2 of 5 need you');
+  assert.equal(words({at: 2, n: 3, from: 5, all: 5}, '', 1), '5 of 6 need you');
+  assert.equal(words({at: 0, n: 1, from: 1, all: 3}), '3 need you', 'the list alone');
+  assert.equal(words({at: 0, n: 1, from: 1, all: 3}, 'Quick look'), '3 in Quick look');
+  assert.equal(words({at: 0, n: 1, from: 1, all: 1}, 'Quick look'), '1 of 1 in Quick look');
+  assert.equal(words({at: 1, n: 13}), '2 of 13 need you', 'a deck that says no tickets counts its cards');
+  assert.equal(words({at: 0, n: 1, from: 1, all: 1}), '1 needs you');
+});
+test('ORCH-4902: Close all sends one answer per ticket after the Undo time, each with its own digest; Undo sends none', async () => {
+  const sent = [], held = [], back = [];
+  const api = {...fakeApi([[done('1'), done('2'), done('3')]], async b => { sent.push(b); return {ok: true}; }), hold: i => held.push(i.id), release: i => back.push(i.id)};
+  const {decks, page} = await mount(api, {hold: 30}), d = last(decks), it = d.items[0];
+  d.o.onDecide(it, 'ok', null); assert.equal(sent.length, 0); assert.equal(held.length, 3);
+  d.o.onUndo(it); await tick(50);
+  assert.equal(sent.length, 0); assert.equal(back.length, 3);
+  d.o.onDecide(it, 'ok', null); await tick(60);
+  assert.deepEqual(sent.map(b => [b.id, b.digest, b.verdict]), ['1', '2', '3'].map(n => ['core:review:t_' + n, 'd-core:review:t_' + n, 'ok']));
+  page.destroy();
+});
+test('ORCH-4902: a ticket that is refused waits again, the others stay closed', async () => {
+  const api = fakeApi([[done('1'), done('2'), done('3')]], async b => b.id.endsWith('2') ? {ok: false, error: {code: 'changed', message: 'changed'}} : {ok: true});
+  const {decks, toasts, page} = await mount(api, {hold: 5});
+  last(decks).o.onDecide(last(decks).items[0], 'ok', null); await tick(40);
+  assert.deepEqual(toasts.map(t => t.m), ['PIL-2 is not closed and waits again. It changed after you saw it.']);
+  assert.deepEqual(ids(last(decks)), ['core:review:t_2']);
+  page.destroy();
+});
+test('ORCH-4902: Look takes one out as its own card, One by one all of them; a link to one result opens that one', async () => {
+  const stack = [done('1'), done('2'), done('3')], {decks, page} = await mount(fakeApi([stack]), {});
+  const d = last(decks); d.o.onLook(d.items[0], d.items[0].rows[1]);
+  assert.deepEqual(ids(last(decks)), ['core:results', 'core:review:t_2']); assert.equal(last(decks).o.start, 1);
+  last(decks).o.onLook(last(decks).items[0], null);
+  assert.deepEqual(ids(last(decks)), ['core:review:t_1', 'core:review:t_2', 'core:review:t_3']);
+  page.destroy();
+  const linked = await mount(fakeApi([stack]), {startId: 'core:review:t_3'});
+  assert.deepEqual(ids(last(linked.decks)), ['core:results', 'core:review:t_3']); assert.equal(last(linked.decks).o.start, 1);
+  linked.page.destroy();
+});
+test('ORCH-4902: leaving the page sends every answer of the list at once, not three and then nothing', async () => {
+  const sent = [], five = ['1', '2', '3', '4', '5'].map(n => done(n));
+  const {decks, page} = await mount(fakeApi([five], b => { sent.push(b.id); return new Promise(() => {}); }), {hold: 60000});
+  last(decks).o.onDecide(last(decks).items[0], 'ok', null); assert.equal(sent.length, 0);
+  page.destroy();
+  await tick(5); assert.equal(sent.length, 5);
+});
+test('ORCH-4902: a result that got a picture while Undo was open is not closed; it waits as its own card', async () => {
+  const sent = [], after = [done('1'), done('2', {closes_in_list: undefined}), done('3')];
+  const {decks, toasts, page} = await mount(fakeApi([[done('1'), done('2'), done('3')], after], async b => { sent.push(b.id); return {ok: true}; }), {hold: 40});
+  last(decks).o.onDecide(last(decks).items[0], 'ok', null); await page.reload(); await tick(80);
+  assert.deepEqual(sent, ['core:review:t_1', 'core:review:t_3']);
+  assert.match(toasts[0].m, /^PIL-2 is not closed and waits again/);
+  assert.ok(ids(last(decks)).includes('core:review:t_2'));
+  page.destroy();
+});
+test('ORCH-5197, ORCH-4902: the list of results stands with the results, after work that waits, and beside a joint card every number adds up', async () => {
+  const w = group => ({waits: {group, name: UIW[group], holds: ''}}), UIW = {work: 'Work waits', result: 'Look at the result', can_wait: 'Can wait'};
+  const stack = [done('1', w('result')), {...plainQ(), ...w('can_wait')}, done('2', w('result')), ...four().map(c => ({...c, ...w('work')}))];
+  const {host, decks, page} = await mount(fakeApi([stack])), items = decks[0].items;
+  assert.deepEqual([...items].map(i => i.joint ? 'joint' : i.rows ? 'results' : 'one'), ['joint', 'results', 'one']);
+  assert.equal(items[1].waits, 'result'); assert.equal(items[1].raw.waits.group, 'result', 'the page\'s own list reads it there');
+  assert.equal(host.all(n => n.dataset.show === 'deck')[0].lastChild.textContent, '7');
   page.destroy();
 });

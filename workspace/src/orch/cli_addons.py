@@ -88,7 +88,7 @@ def _add_many(args, root: Path, names: list[str]) -> None:
         raise Refused("Add an add-on from a folder on its own.")
     with addons.batch_install(root, names):
         for n in names:
-            addons.add(root, n, args.yes)
+            addons.add(root, n, args.yes, asked=names)
 
 
 def _card_lines(c: dict) -> str:

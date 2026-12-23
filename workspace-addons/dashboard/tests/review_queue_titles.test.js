@@ -13,7 +13,7 @@ test('a list row shows the whole title on hover and wraps to two lines instead o
   // ORCH-3597: the hover is the whole title; a card that leads with the Reviewer's words adds the ticket's name to it
   assert.match(review, /review-queue-row[^\n]*title:tip/);
   assert.match(review, /tip = name === clean\(x\.it\.title\) \? name : name \+ ': ' \+ clean\(x\.it\.title\)/);
-  assert.match(kit, /r\.dataset\.item=it\.id;r\.title=askRow\(it\)\?it\.ticketTitle\+': '\+it\.title:it\.title;/);
+  assert.match(kit, /r\.dataset\.item=it\.id;r\.title=rowTitle\(it\)===it\.title\?it\.title:rowTitle\(it\)\+': '\+it\.title;/);
   const rule = css.split('\n').find(l => l.startsWith('.review-queue-row>.review-queue-title{'));
   assert.ok(rule);
   assert.match(rule, /-webkit-line-clamp:2/);
