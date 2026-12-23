@@ -171,3 +171,77 @@ async fn no_refresh_note_is_stored_for_an_unlinked_workspace() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(count(&t, hints, &a.id), 0);
 }
+
+const TOKEN: &str = "ab12000000000000000000000000000000000000000000000000000000000000";
+
+async fn register_push(t: &T, p: &(String, String), token: &str) {
+    let (s, v) = t
+        .phone(
+            p,
+            "POST",
+            "/v1/phone/push",
+            Some(json!({"apns_token": token, "sandbox": true})),
+        )
+        .await;
+    assert_eq!(s, 204, "{v}");
+}
+
+/// 5: a member's own line in a group chat goes to the host first, which gives it its place and sends it on; until
+/// then no phone shows it (fanout::reach). So it is not pushed either: a push for it opened a chat without the line.
+#[tokio::test]
+async fn a_members_chat_line_that_no_phone_shows_is_not_pushed() {
+    let t = start().await;
+    let (a, b) = pair_of(&t).await;
+    let (chat, s, v) = put_chat(&t, &a, &[&a, &b]).await;
+    assert_eq!(s, 200, "{v}");
+    let (pa, pb) = (t.pair_phone(&[&a]).await, t.pair_phone(&[&b]).await);
+    register_push(&t, &pa, TOKEN).await;
+    register_push(&t, &pb, &TOKEN.replace("ab12", "cd34")).await;
+    let m = v2(&b, &chat, &chat, json!({}));
+    let (s, v) = post(&t, &b, &m).await;
+    assert_eq!(s, 201, "{v}");
+    // the line is in no device's feed yet
+    assert_eq!(
+        count(
+            &t,
+            "SELECT COUNT(*) FROM fan_rows f JOIN messages m ON m.seq=f.seq WHERE m.id=?1 AND f.dev=1",
+            m["id"].as_str().unwrap()
+        ),
+        0
+    );
+    assert_eq!(
+        t.push.sent.lock().unwrap().len(),
+        0,
+        "pushed a line no phone shows"
+    );
+    // the host's line reaches the devices and is pushed as before
+    let m = v2(&a, &chat, &chat, json!({"seq": 1}));
+    let (s, v) = post(&t, &a, &m).await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(t.push.sent.lock().unwrap().len(), 1);
+}
+
+/// 6: a push address belongs to one install of the app. The same address registered by a second phone entry (the
+/// app was paired again with a new code while the old entry is still there) moves to that entry: one message is
+/// one notification, not two.
+#[tokio::test]
+async fn a_push_address_registered_again_belongs_to_the_newer_entry_only() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let (old, new) = (t.pair_phone(&[&a]).await, t.pair_phone(&[&a]).await);
+    register_push(&t, &old, TOKEN).await;
+    register_push(&t, &new, TOKEN).await;
+    let (s, v) = t
+        .send(&a, "phones", "text", json!({"text": "Done: the report"}))
+        .await;
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(
+        t.push.sent.lock().unwrap().len(),
+        1,
+        "one device was notified twice for one message"
+    );
+    assert_eq!(
+        count(&t, "SELECT COUNT(*) FROM phones WHERE apns_token=?1", TOKEN),
+        1
+    );
+}

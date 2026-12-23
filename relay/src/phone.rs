@@ -179,6 +179,12 @@ async fn register_push(State(app): State<AppState>, h: HeaderMap, body: Bytes) -
     }
     let c = app.db.lock().unwrap();
     let (pid, ..) = auth::phone(&c, &h)?;
+    // an address belongs to one install of the app: an older entry that still holds it (the app was paired again
+    // with a new code) gives it up, or one message is two notifications on the same phone
+    c.execute(
+        "UPDATE phones SET apns_token=NULL WHERE apns_token=?2 AND id<>?1",
+        params![pid, t],
+    )?;
     c.execute(
         "UPDATE phones SET apns_token=?2, sandbox=?3 WHERE id=?1",
         params![pid, t, v["sandbox"].as_bool().unwrap_or(false)],

@@ -681,8 +681,10 @@ async fn post_message_v2(
                 app.notify.notify_waiters();
                 return Ok((StatusCode::OK, Json(m)));
             }
-            // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1)
-            match crate::msgv2::push_form(&m) {
+            // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1).
+            // Only a line the sender's devices show: a member's own line in a group chat goes to the host first
+            // (fanout::reach) and is in no feed until the host sends it on.
+            match crate::msgv2::push_form(&m).filter(|_| crate::feed::on_devices_of(&c, &id, &me)) {
                 Some(q) => (q, true),
                 None => (m, false),
             }
@@ -710,6 +712,10 @@ async fn post_message_v2(
                     rules::check_update_title(&v1).map_err(invalid)?;
                     let stored = rules::authorize(&c, &app.key, &me, v1)?;
                     chk.store(&c, &app.key, &stored, &digest)?; // a translation goes on without the envelope
+                    if to_device(&stored) {
+                        // ORCH-3183: to `phones` or one phone, as its v1 translation: the old path too
+                        store::note_phone_path(&c, &me, true);
+                    }
                     let push = pushed(&stored);
                     (stored, push)
                 }

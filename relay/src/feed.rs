@@ -129,7 +129,8 @@ pub fn chat(c: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
         let members: Vec<String> = serde_json::from_str::<Vec<String>>(&m)
             .unwrap_or_default()
             .into_iter()
-            .filter(|w| *w == h || (talks(c, &h, w) && talks(c, w, &h)))
+            // ORCH-2798: an unlinked member is out too (nothing is stored for it), until it is linked again
+            .filter(|w| *w == h || store::talk_both_ways(c, &h, w))
             .collect();
         json!({"host": h, "members": members})
     }))
@@ -151,8 +152,14 @@ fn speaker(m: &Value) -> &str {
     }
 }
 
-fn talks(c: &Connection, a: &str, b: &str) -> bool {
-    store::rule_flags(c, a, b).is_some_and(|f| f[0])
+/// Does a device of workspace `ws` show stored message `id` (its index line there has the device flag)?
+pub fn on_devices_of(c: &Connection, id: &str, ws: &str) -> bool {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM fan_rows f JOIN messages m ON m.seq=f.seq WHERE m.id=?1 AND f.ws=?2 AND f.dev=1)",
+        params![id, ws],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// `PUT /v1/chats/<chat>`: the host tells the relay who is in its group chat (§12.1, D6). The same call again
@@ -191,7 +198,8 @@ async fn put_chat(
         ));
     }
     for w in members.iter().filter(|w| **w != me) {
-        if store::ws_name(&c, w).is_none() || !talks(&c, &me, w) || !talks(&c, w, &me) {
+        // talk both ways, and not unlinked (ORCH-2798): the same rule that keeps a member in the chat (`chat`)
+        if store::ws_name(&c, w).is_none() || !store::talk_both_ways(&c, &me, w) {
             return Err(not_allowed(
                 "Every member must be connected with you (talk both ways).",
             ));
@@ -513,6 +521,13 @@ pub fn accept_ws(
                 return Err(not_found(
                     "No such chat. Its host registers it first (PUT /v1/chats/<chat>).",
                 ))
+            }
+            // ORCH-2798: a member's line goes to the host's inbox; nothing is stored for an unlinked host
+            Some(ch) if s(&ch, "host") != me && crate::idle::unlinked(c, s(&ch, "host")) => {
+                return Err(not_allowed(crate::idle::unlinked_refusal(
+                    c,
+                    s(&ch, "host"),
+                )))
             }
             Some(ch) if !member(&ch, me) => {
                 return Err(not_allowed("You are not a member of this chat."))
