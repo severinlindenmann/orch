@@ -1719,6 +1719,12 @@ def run(args: argparse.Namespace) -> None:
                 if note:
                     more.append(note)
                     text.append(note)
+            if new:  # ORCH-4729: what is not ready yet, in one line each
+                from orch import setupcheck
+
+                for ln in setupcheck.init_lines(root, helper_said=bool(args._signin_first)):
+                    more.append(ln)
+                    text.append(ln)
             text.append(init_mod.DETAILS)
         except (EOFError, KeyboardInterrupt):  # Ctrl-D / Ctrl-C at a question: no traceback
             raise init_mod.stopped(
