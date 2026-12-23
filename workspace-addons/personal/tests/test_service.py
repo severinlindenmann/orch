@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,6 +32,20 @@ def _rec(root: Path, **kw) -> Path:
     data = {"pid": os.getpid(), "port": 8433, "nonce": NONCE, "started": "Mon Nov 23 10:00:00 2026", **kw}
     f.write_text(json.dumps(data), encoding="utf-8")
     return f
+
+
+def _gone(pid):
+    """stop() only sends the signal: wait until the server has ended, else the leftover-program guard finds it."""
+    for _ in range(100):
+        if hasattr(os, "WNOHANG"):  # a child of this test process lingers as a zombie that still "is alive"
+            try:
+                os.waitpid(pid, os.WNOHANG)
+            except OSError:
+                pass
+        if not service.alive(pid):
+            return True
+        time.sleep(0.1)
+    return False
 
 
 # --- runfiles -------------------------------------------------------------------------------------------------
@@ -511,6 +526,7 @@ def test_a_server_that_hangs_keeps_its_record_and_can_still_be_stopped(tmp_path,
                 os.kill(cur["pid"], signal.SIGCONT)
     finally:
         service.stop(root)
+    assert _gone(cur["pid"])
 
 
 def test_two_starts_at_once_make_one_server(tmp_path, monkeypatch):
@@ -526,3 +542,4 @@ def test_two_starts_at_once_make_one_server(tmp_path, monkeypatch):
         assert a == b
     finally:
         assert service.stop(root) == "stopped"
+    assert _gone(a["pid"])

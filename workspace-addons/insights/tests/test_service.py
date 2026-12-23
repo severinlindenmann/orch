@@ -51,7 +51,8 @@ def _rundir(root):
 
 
 def _gone(pid):
-    for _ in range(50):
+    """stop() only sends the signal: wait until the server has ended, else the leftover-program guard finds it."""
+    for _ in range(100):
         if hasattr(os, "WNOHANG"):  # a child of this test process lingers as a zombie that still "is alive"
             try:
                 os.waitpid(pid, os.WNOHANG)
@@ -210,6 +211,7 @@ def test_a_server_that_hangs_keeps_its_record_and_can_still_be_stopped(tmp_path,
                 os.kill(cur["pid"], signal.SIGCONT)
     finally:
         service.stop(root)
+    assert _gone(cur["pid"])
 
 
 def test_two_starts_at_once_make_one_server(tmp_path, monkeypatch):
@@ -225,3 +227,4 @@ def test_two_starts_at_once_make_one_server(tmp_path, monkeypatch):
         assert a == b
     finally:
         assert service.stop(root) == "stopped"
+    assert _gone(a["pid"])
