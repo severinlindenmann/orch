@@ -317,6 +317,11 @@ test('several helpers: a short list, each once, no "good at" line; a non-default
   assert.equal(walk(none.d).some(n => n.name === 'helper' || n.className === 'new-ticket-helper-fixed'), false);
   assert.match(text(walk(none.d).find(n => n.className.includes('new-ticket-what'))), /No helper is set up yet, so nothing starts/);
   assert.equal(walk(none.d).find(n => n.textContent === 'Set up a helper').href, '#settings/helper');
+  // ORCH-5110: the list is empty because config.toml cannot be read: the file and the fix, not "no helper"
+  const bad = setupWith({agents:[], file_problem:{file:'.orch/config.toml', line:1, text:'The settings file .orch/config.toml cannot be read: line 1 is not valid.', fix:'Correct line 1.'}});
+  const said = text(walk(bad.d).find(n => n.className.includes('new-ticket-what')));
+  assert.equal(said, 'The settings file .orch/config.toml cannot be read: line 1 is not valid. Correct line 1. Until then a ticket cannot be saved.');
+  assert.ok(!walk(bad.d).some(n => n.textContent === 'Set up a helper'));
 });
 test('due date uses the shared date picker; the chosen day is sent with the ticket', async () => {
   const seen = [], s = setupWith(ONE_HELPER, {UI:{date:(value, toggle) => seen.push([value, toggle])}});

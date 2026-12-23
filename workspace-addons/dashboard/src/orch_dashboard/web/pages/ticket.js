@@ -2361,7 +2361,7 @@ function ticketStripModel(t, run, fresh) {
   // ORCH-2149 (4): a just-saved ticket says 'Not started' (Home's word for it, docs/wording.md), not the lane's
   // name 'Backlog', which read as jargon; the line under the title then does not say it a second time
   // ORCH-2388: with no helper tool there is no Start to press; the line says what is true
-  const begins = noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
+  const begins = settingsFileProblem() ? 'No helper can start: orch cannot read its settings file.' : noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
   // ORCH-3735 (UX audit 10 Dec, finding 4): a ticket with a task done or in progress was started, whatever its lane
   // says: the line never says Not started next to "2 of 3 tasks done"
   const begun = array(t.checklist).some(c => c && !c.wont_do && (c.done || c.state === 'doing'));
@@ -2887,7 +2887,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
     // the way out instead: Set up a helper
     // ORCH-3735: a closed ticket (Done, Won't do) offers Reopen only; a start there would only reopen it with a cost
     if ((!run?.running || ticketPreparing(t)) && run?.state !== 'maybe-stale' && t.status !== 'review' && !closed) {
-      if (ticketNoHelperTool()) { if (!ticketTwoWaysShown(t, fresh)) main.push(h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'ticket-setup-helper'}, 'Set up a helper')); }
+      if (ticketNoHelperTool()) { if (!settingsFileProblem() && !ticketTwoWaysShown(t, fresh)) main.push(h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'ticket-setup-helper'}, 'Set up a helper')); }
       else {
         // ORCH-3735 (UX audit 10 Dec): the one filled button is the next step. With no helper on the ticket, no open
         // question and a helper that can start, that is the start (its cost line stays right under the title), not
@@ -2964,6 +2964,15 @@ const ticketBack = () => !snapshot && window.UI?.pageBack ? window.UI.pageBack({
 // The Two ways card shows on a ticket nobody started that has no open question (the question card comes first).
 const ticketTwoWaysShown = (t, fresh) => !snapshot && !!fresh && !questions(t).length && ticketNoHelperTool();
 const ticketNoHelperTool = () => Array.isArray(state?.settings?.agents) && !!window.StartChoiceState?.tools && !window.StartChoiceState.tools(state.settings.agents).tools.length;
+// ORCH-5110: .orch/config.toml cannot be read. The list of helpers is then empty too, but "No helper is set up yet" would be
+// false: the page names the file and the fix. It goes by itself when the file is right again (the watcher reads it).
+const settingsFileProblem = () => (!snapshot && state?.settings?.file_problem) || null;
+function settingsFileCard() {
+  const bad = settingsFileProblem();
+  return bad ? h('section', {className:'card next-step', 'data-key':'settings-file-problem'},
+    h('h2', {}, 'orch cannot read its settings file'), h('p', {}, clean(bad.text)),
+    h('p', {className:'muted'}, clean(bad.fix) + ' Until then no helper can start.')) : null;
+}
 // ORCH-2140 W2 (owner accepted B): a saved ticket no helper can start yet is no dead end. Two ways: set a helper up
 // here once, or paste one line into the AI tool the person already uses.
 function ticketTwoWays(t) {
@@ -3348,7 +3357,8 @@ function detail(t) {
   const overview = [
     ticketBringBackRow(t),
     ticketPreviewServices(t),
-    fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
+    t.status === 'done' ? null : settingsFileCard(),
+    fresh && !openQuestions.length && ticketNoHelperTool() && !settingsFileProblem() ? ticketTwoWays(t) : null,
     t.status !== 'done' && openQuestions.length ? (planQ ? ticketPlan(t, planQ, children) : ticketQuestion(t, openQuestions[0], true)) : null,
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
     ticketStartWhenCard(t),

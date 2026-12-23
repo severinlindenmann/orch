@@ -509,9 +509,13 @@ function ticketForm(t, {host = null} = {}) {
       if (sw) saveLine.textContent = sw.now ? who + ' begins at once. This uses paid helper time.' : 'Costs nothing now. When it starts it uses paid helper time.';
     };
     if (!startBtn) {
-      saveLine.textContent = 'Goes to Tickets. No helper is set up yet, so nothing starts. ';
-      const setup = el('a', 'new-ticket-link', 'Set up a helper'); setup.href = '#settings/helper';
-      saveLine.append(setup);
+      const bad = typeof state !== 'undefined' && state?.settings?.file_problem;
+      if (bad) saveLine.textContent = clean(bad.text) + ' ' + clean(bad.fix) + ' Until then a ticket cannot be saved.';  // ORCH-5110
+      else {
+        saveLine.textContent = 'Goes to Tickets. No helper is set up yet, so nothing starts. ';
+        const setup = el('a', 'new-ticket-link', 'Set up a helper'); setup.href = '#settings/helper';
+        saveLine.append(setup);
+      }
     }
     submit.addEventListener('click', () => { if (!created) startAfter = false; });  // a retry keeps the first choice
     submit.className = 'btn primary new-ticket-save-btn';

@@ -181,6 +181,9 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 - Save ticket is the filled button and the default for Enter with Cmd or Ctrl. With a helper: "Save ticket puts it in Tickets. Your helper may prepare it with a short plan; no work starts." (prepare on save off: "… as you wrote it. Nothing starts.") and "Start now has your helper begin the work at once. This uses its time and may cost money." Start now is outlined, never the default.
 - Preview pill "No helper" (`?helper=none`): no Start now, no Helper row, and "Save ticket puts it in Tickets. No helper is set up yet, so nothing is prepared or started now. Set up a helper".
 
+- `?helper=badsettings` (ORCH-5110): `.orch/config.toml` cannot be read. The line under Save names the file, the line and
+  the fix, and says a ticket cannot be saved until then.
+
 ### new.html: option A (ORCH-2162, owner 25 Nov)
 - Two columns from 1000 px: left the request, its files in a row (each chip with its kind), Add files and Split into
   parts, the parts as short "Part 1, Part 2" rows, then Save ticket and Start now side by side with one line each and

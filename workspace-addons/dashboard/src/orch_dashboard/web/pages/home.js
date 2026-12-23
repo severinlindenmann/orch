@@ -646,6 +646,8 @@ function helperStep() {
     return {title, text:never ? H.SIGN_IN_WHY : H.helperStartReason(state.logins), item:out,
       action:look => typeof signInAction === 'function' ? signInAction(out, 'login-stopped-' + out.name, look) : null};
   }
+  const bad = state.settings?.file_problem;  // ORCH-5110: the list of helpers is empty then, but one may be set up
+  if (bad) return {title:'orch cannot read its settings file', text:clean(bad.text) + ' ' + clean(bad.fix)};
   const agents = state.settings?.agents;
   if (Array.isArray(agents) && !agents.some(a => a && a.found !== false && a.status !== 'not found')) {
     return {title:'Set up a helper', text:'No helper is set up yet.', action:look => h('a', {className:'btn ' + look + ' sm', href:'#settings/helper', 'data-key':'start-here-helper'}, 'Set up a helper')};
