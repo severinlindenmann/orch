@@ -1476,11 +1476,18 @@ def _review_ready(ticket: dict, root: Path | None) -> str:
 
 
 def _check_why(
-    problem: str, rows: list, open_parts: list, uncovered: bool, failed: bool, ask: str = ""
+    problem: str,
+    rows: list,
+    open_parts: list,
+    uncovered: bool,
+    failed: bool,
+    ask: str = "",
+    tested: bool = False,
 ) -> str:
     """The line under a finished-work card's title (R6 A, owner 25 Nov): a problem first; else what the
     person asked for is done and tested (every part has its evidence and no check failed), or everything else
-    is when a part is still open; the old plain line only when orch cannot say either."""
+    is when a part is still open; the old plain line only when orch cannot say either. "Tested" only when a
+    check really ran (owner, ORCH-4896); else how many steps are done, each with its evidence."""
     if problem:
         return f"Check this: {problem}"
     if ask:  # the title says what to do; this line says why it is the person's
@@ -1488,9 +1495,19 @@ def _check_why(
     proven = all(said for st, _, said in rows if st == "Done")
     if rows and proven and not uncovered and not failed:
         if not open_parts:
-            return "Everything you asked for is done and tested."
+            n = sum(1 for st, _, _ in rows if st == "Done")
+            if not n:  # every step is Won't do: nothing was done, so nothing is said
+                return ""
+            if tested:
+                return "Everything you asked for is done and tested."
+            return (
+                "The one step is done, with evidence."
+                if n == 1
+                else f"All {n} steps are done, each with evidence."
+            )
         if len(open_parts) < sum(1 for st, _, _ in rows if st != "Won't do"):
-            return "Everything else you asked for is done and tested."
+            how = " and tested." if tested else ", with evidence."
+            return "Everything else you asked for is done" + how
     return ""  # ORCH-4241: no generic line ("ready for your check" on every card said nothing); the parts do
 
 
@@ -1607,6 +1624,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
             " or Close it if that part does not matter."
         )
     chips = _checks_chips(ticket)
+    tested = any(c["tone"] == "ok" for c in chips)
     proof = proofcheck.chip(ticket.get("proof_check"))  # ORCH-4329: the evidence check's points
     # a missing piece of evidence the program is sure of: the card never says "done and tested"
     failed = any(c.get("tone") == "bad" for c in chips) or bool(proof and proof["tone"] == "bad")
@@ -1624,7 +1642,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         "no_then": CHECK_KEEP,
     }
     why = _check_why(
-        problem, rows, open_parts, bool(uncovered), failed or bool(kids["open"]), left_why or ask
+        problem, rows, open_parts, bool(uncovered), failed or bool(kids["open"]), left_why or ask, tested
     )
     if why:
         card["why"] = why
@@ -2154,6 +2172,8 @@ def change(
     tickets.refuse_if_taken_back(old)
     if old.get("answer") is None:
         raise Refused(f"{qid} is not answered yet. Answer it first.")
+    if isinstance(old.get("itself"), dict):  # ORCH-4904: its one way back is the button on its line
+        raise Refused(f"Change it on Review under Answered, or run: orch review undo {tid} {qid}")
     if (old.get("card") or {}).get("kind") == "check":
         raise Refused("A Test results card is final. Reopen the ticket to look at it again.")
     if digest is not None and tickets.question_digest(old) != digest:
@@ -2341,6 +2361,7 @@ def stack(root: Path) -> list[dict]:
                             card,
                             question_kind=q.get("kind") if isinstance(q.get("kind"), str) else None,
                             merge=isinstance(q.get("action"), dict) and "merge" in q["action"],
+                            ideas=isinstance(q.get("ideas"), list),
                         ),
                         **({"links": q["links"]} if isinstance(q.get("links"), list) else {}),
                         **({"group": q["group"]} if isinstance(q.get("group"), str) else {}),

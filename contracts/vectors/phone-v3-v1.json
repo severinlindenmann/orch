@@ -1235,6 +1235,26 @@
    }
   },
   {
+   "name": "hide",
+   "ok": true,
+   "request": {"hidden": true}
+  },
+  {
+   "name": "show-and-unmute",
+   "ok": true,
+   "request": {"hidden": false, "muted_until": null}
+  },
+  {
+   "name": "hidden-word",
+   "ok": false,
+   "request": {"hidden": "yes"}
+  },
+  {
+   "name": "hidden-null",
+   "ok": false,
+   "request": {"hidden": null}
+  },
+  {
    "name": "missing",
    "ok": false,
    "request": {}

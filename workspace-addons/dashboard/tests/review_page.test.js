@@ -438,6 +438,29 @@ test('What the Reviewer did: each decision says who and what, and Undo takes it 
   const keys = nodes(c.reviewAcceptedCard()).map(n => n.attrs?.['data-key']).filter(k => /^review-accepted-t_/.test(k || '') && !/-(send|undo)$/.test(k));
   assert.equal(new Set(keys).size, keys.length, 'one key per row');
 });
+test('Done by itself: one line per thing orch did, with its one way back (ORCH-4904)', async () => {
+  const rows = [
+    {ticket:'t_aaaa11', key:'O-120', title:'Release keeper', itself:true, question:'q7', at:'2026-12-22T10:00:00Z', undo:'itself', undo_label:'Release anyway',
+      why:'Releases wait: the security review of pull request #5670 found a problem. They go out when it is fixed.', facts:['High: no sign-in']},
+    {ticket:'t_bbbb22', key:'O-9', title:'Usage rules', itself:true, question:'q2', at:'2026-12-22T09:00:00Z', undo:'itself', undo_label:'Undo', why:'Usage rule changed as you said: "x".', facts:[]},
+    {ticket:'t_aaaa11', key:'O-120', title:'Release keeper', itself:true, question:'q6', at:'2026-12-22T08:00:00Z', undo:null, over:'it no longer holds the release', why:'Releases wait: b', facts:[]},
+  ];
+  const c = ctx({review:{cards:[], accepted:rows}});
+  assert.equal(c.reviewAcceptedCard(), null, 'not under What the Reviewer did');
+  const card = c.reviewItselfCard();
+  const t = text(card);
+  assert.match(t, /^Done by itself/);
+  assert.match(t, /pull request #5670 found a problem/);
+  assert.match(t, /High: no sign-in/);
+  assert.match(t, /Settled: it no longer holds the release/);
+  assert.match(text(c.reviewReviewerLine()), /^orch did 3 things by itself\.Look/);
+  const buttons = nodes(card).filter(n => n.tag === 'button');
+  assert.deepEqual(buttons.map(text), ['Release anyway', 'Undo']);
+  await buttons[0].onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(c.acts)), [['review.undo', {ticket:'t_aaaa11', question:'q7'}]]);
+  assert.match(text(c.reviewItselfCard()), /You chose: Release anyway/);
+  assert.deepEqual(nodes(c.reviewItselfCard()).filter(n => n.tag === 'button').map(text), ['Undo']);
+});
 test('ORCH-420 follow-up: files of an answer go in the ticket\'s feedback folder, so the Check card does not change under the answer', async () => {
   const calls = [];
   const c = ctx({review:{cards:[CARD]}}, {FEEDBACK_BOX:{accept:['png'], voice:true, maxBytes:1}, ticketTalkText:t => t,
@@ -603,6 +626,19 @@ test('What the Reviewer did: an earlier verdict of a ticket says so and has no b
   const card = ctx({review:{cards:[], accepted:rows}}).reviewAcceptedCard();
   assert.match(text(card), /Earlier verdict: a newer one counts/);
   assert.equal(nodes(card).filter(n => n.tag === 'button' && text(n) === 'Keep working').length, 0);
+});
+test('the line under the list comes when its data arrives after the cards (ORCH-4904)', () => {
+  const state = {review:{cards:[CARD], accepted:[]}}, c = ctx({}, {state, mounts:new Map()}), queue = h('div');
+  queue.childNodes = queue.children;
+  const main = {querySelector:() => null, querySelectorAll:sel => sel === '[data-review-queue]' ? [queue] : []};
+  const line = () => /by itself\. ?Look/.test(text(queue));
+  c.reviewDrawSide(queue, listDeck(3)); queue.childNodes = queue.children;
+  assert.equal(line(), false);
+  state.review.accepted = [{ticket:'t_aaaa11', title:'Release keeper', itself:true, question:'q7', at:'2026-12-22T10:00:00Z', undo:'itself', undo_label:'Release anyway', why:'Releases wait: a'}];
+  c.mountReview(main);
+  assert.equal(line(), true, 'the same cards wait: the paint draws the new line');
+  const drawn = queue.children; queue.childNodes = drawn; c.mountReview(main);
+  assert.equal(queue.children, drawn, 'nothing changed: not drawn again');
 });
 test('ORCH-1804: "Open ticket" shows the card\'s ticket beside the deck (#review?ticket=), the ticket page itself, in place of All cards', () => {
   const at = hash => ({location:{hash}, snapshot:false, array:v => Array.isArray(v) ? v : [], history:{state:null, replaceState(){}},
