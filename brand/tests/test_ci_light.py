@@ -507,3 +507,16 @@ def test_steps_use_uv_s_own_python_not_the_shared_tool_folder_one():
     """#1566: the setup-python interpreter lives in a group-writable folder; orch secret exec refuses it."""
     env = light.step_env({"PATH": "/opt/hostedtoolcache/Python/3.12/x64/bin:/usr/bin"})
     assert env["UV_PYTHON_PREFERENCE"] == "only-managed" and env["PATH"].startswith("/opt/hostedtoolcache")
+
+
+def test_the_relay_job_runs_the_admin_page_dom_checks():
+    # ORCH-5337: relay/tests/portal-polish.cjs ran in no workflow, so it stopped at a stale expectation for weeks
+    relay = (ROOT / ".github" / "workflows" / "relay.yml").read_text(encoding="utf-8")
+    assert 'NODE_PATH="$RUNNER_TEMP/jsdom/node_modules" node tests/portal-polish.cjs' in relay
+    assert '--prefix "$RUNNER_TEMP/jsdom" jsdom@31.0.1' in relay  # a fixed version, outside the working tree
+    assert relay.index("uses: actions/setup-node@v4") < relay.index("node tests/portal-polish.cjs")
+    # a change of the demo data the checks run on starts the relay job too (that is how the expectation went stale)
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    line = next(ln for ln in ci.splitlines() if ln.strip().startswith("relay: ["))
+    assert "'workspace-addons/dashboard/mockup/relay/portal-demo.js'" in line
+    assert "workspace-addons/dashboard/mockup/relay/portal-demo.js" in (ROOT / "relay/tests/portal-polish.cjs").read_text(encoding="utf-8")
