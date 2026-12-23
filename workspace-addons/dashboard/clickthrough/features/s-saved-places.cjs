@@ -14,6 +14,38 @@ module.exports = {
     must(await menu.getByText('Saved places').isVisible(), 'the menu does not show Saved places');
     must(await menu.getByText('Nothing saved yet').isVisible(), 'a fresh browser does not say nothing is saved yet');
 
+    // By keyboard (ORCH-5118): Enter puts the focus on the first entry, it stays there when the list arrives a moment
+    // later and draws the menu again, the arrows move in the menu, Escape gives the focus back
+    await page.keyboard.press('Escape');
+    let answered = 0;
+    await page.route('**/api/places', async route => {
+      await new Promise(r => setTimeout(r, 400));
+      await route.fulfill({ json: { relay: null } });
+      answered++;
+    });
+    const at = () => menu.evaluate(m => [...m.querySelectorAll('[role=menuitem], button')].indexOf(document.activeElement));
+    await box.focus();
+    await page.keyboard.press('Enter');
+    await menu.waitFor();
+    must(await at() === 0, 'Enter does not put the focus on the first entry');
+    await menu.evaluate(m => { m.firstElementChild.dataset.old = '1'; });
+    await page.waitForFunction(() => !document.querySelector('[data-testid=ws-menu] [data-old]'));
+    must(answered > 0 && await at() === 0, 'the focus left the first entry when the list arrived');
+    await page.keyboard.press('ArrowDown');
+    must(await at() === 1, 'Arrow down does not move to the next entry');
+    await page.keyboard.press('ArrowUp');
+    must(await at() === 0, 'Arrow up does not move back');
+    await page.keyboard.press('Escape');
+    must(await box.evaluate(b => b === document.activeElement), 'Escape does not give the focus back');
+    // moved on before the list arrives: the focus stays on the entry it is on
+    await page.keyboard.press('Enter');
+    await menu.waitFor();
+    await menu.evaluate(m => { m.firstElementChild.dataset.old = '1'; });
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => !document.querySelector('[data-testid=ws-menu] [data-old]'));
+    must(await at() === 1, 'the focus jumped when the list arrived');
+    await page.unroute('**/api/places');
+
     // Add place: a bad address is refused in plain words, a good one is saved
     await menu.getByTestId('ws-add').click();
     await menu.getByLabel('Address').fill('javascript:alert(1)');

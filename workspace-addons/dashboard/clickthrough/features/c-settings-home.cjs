@@ -52,6 +52,26 @@ module.exports = {
     await key('settings-row-open-lessons').click();
     must(!(await key('settings-why-lessons').count()), 'a second click did not close the row');
 
+    // phone width, by keyboard (ORCH-5118): the row of tabs scrolls sideways and cuts what is outside it, so the whole
+    // focus ring of every link lies inside the row
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 360, height: 740 });
+    const links = page.locator('.set-rail a');
+    await links.first().focus();
+    for (let i = 0, count = await links.count(); i < count; i++) {
+      if (i) await page.keyboard.press('Tab');
+      const cut = await links.nth(i).evaluate(a => {
+        if (a !== document.activeElement || !a.matches(':focus-visible')) return 'has no focus mark';
+        const cs = getComputedStyle(a), out = parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset);
+        if (cs.outlineStyle === 'none' || !parseFloat(cs.outlineWidth)) return 'has no ring';
+        const r = a.getBoundingClientRect(), n = a.parentElement.getBoundingClientRect();
+        return r.top - out < n.top - .5 || r.bottom + out > n.bottom + .5 || r.left - out < n.left - .5 || r.right + out > n.right + .5 ? 'has a cut ring' : '';
+      });
+      must(!cut, 'at 360 px tab ' + (i + 1) + ' of Settings ' + cut);
+      if (i === 1) await shot('tabs-focus-360');
+    }
+    await page.setViewportSize(size);
+
     // a tab opens its page and marks itself; the Add-ons tab leads back to the home
     await key('settings-tab-rules').click();
     await settle();
