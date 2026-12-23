@@ -514,7 +514,7 @@ For a program that cannot open a private link, such as a print shop's that fetch
   and does nothing without `--yes`; an agent asks the person first, for each file or for a batch with every file named.
 - Off for every workspace until the admin turns on "Plain download links" for it on the admin page. Turning it off stops
   its links at once (on again within their time, they work again).
-- One file up to 200 MB (encrypted files stay at 100 MB), 1 to 168 hours, never longer: it cannot be extended, replaced
+- One file up to 200 MB (encrypted files have their own limit, `PUBLISH_MAX_FILE_MB`), 1 to 168 hours, never longer: it cannot be extended, replaced
   or made permanent. `orch publish delete <id>` stops it. A download that already runs is finished.
 - Always a download, never shown as a page. A download that broke off can go on (`Range`, `curl -C -`).
 - It counts against the workspace's files and MB like every other file, from the moment the upload starts.
