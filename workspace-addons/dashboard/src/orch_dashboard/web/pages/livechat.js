@@ -100,7 +100,7 @@ function liveChatParts(text) {
       i = end;
       continue;
     }
-    const code = /^`([^`]+)`$/.exec(line), bang = /^!\S/.test(line);
+    const code = /^`([^`]+)`$/.exec(line), bang = /^!(?!\[)\S/.test(line);  // "![words](picture)" is a picture, never a command
     const cmd = code ? code[1].trim() : bang ? line : '';
     if (cmd && liveCmdOk(cmd)) { flush(); out.push({t:'cmd', text:cmd}); } else buf.push(ln);
   }

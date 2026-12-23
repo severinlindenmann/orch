@@ -13,7 +13,7 @@ The shape (the wall builds on it; keep it in step with the PR text):
     Session = {
       "id": "t_7k3f9q", "key": "ORCH-12", "title": "...",
       "status": "needs-you" | "working" | "in-line" | "idle" | "closed",
-      "word": "Needs you" | "Working" | "Starting" | "On hold" | "Blocked" | "Stopped: usage limit" | "In line" | "Idle" | "No session" | "Not started",
+      "word": "Needs you" | "Working" | "Starting" | "Waiting" | "Blocked" | "Stopped: usage limit" | "In line" | "Idle" | "No session" | "Not started",
       "started": bool,                                             # a helper session was ever on it (ORCH-3406)
       "detail": "Your answer" | "Running pytest" | "" ...,          # the core's one-line detail
       "step": "<the step it works on now>" | "",                    # orch check start; the live line when no detail
@@ -133,8 +133,9 @@ def tails(root: Path, orch_bin: str | None, ids: list[str], n: int) -> dict[str,
     return out
 
 
-def _question(ticket: dict) -> str | None:
-    for q in ticket.get("questions") or []:
+def _question(ticket: dict, newest: bool = False) -> str | None:
+    qs = ticket.get("questions") or []
+    for q in reversed(qs) if newest else qs:
         if isinstance(q, dict) and q.get("answer") is None and isinstance(q.get("text"), str):
             return " ".join(q["text"].split())[:300] or None
     return None
@@ -360,7 +361,8 @@ def no_ticket(x: dict, run: dict | None, tool_of) -> dict | None:
     kind = x.get("kind") if x.get("kind") in ("empty", "chat", "terminal", "manager") else None
     if not kind:
         return None
-    t = {"id": x["id"], "key": "", "title": x.get("title") or "Session"}
+    asks = x.get("questions") if isinstance(x.get("questions"), list) else []
+    t = {"id": x["id"], "key": "", "title": x.get("title") or "Session", "questions": asks}
     if kind == "terminal":
         s = session(t, None, False, None)
         s.update(status="idle", word="Open")
@@ -375,6 +377,8 @@ def no_ticket(x: dict, run: dict | None, tool_of) -> dict | None:
         # Blocked in the working colour: Blocked is for a ticket's helper that stopped (idle 20 min, or no update).
         if s["word"] == "Blocked" and (run or {}).get("state") != "maybe-stale":
             s.update(status="idle", word="Idle")
+        if s["question"]:  # ORCH-4704: the newest one, the one on top in its pane
+            s["question"] = _question(t, newest=True)
     s["kind"] = kind
     if isinstance(x.get("number"), int):
         s["number"] = x["number"]  # one of several empty helpers or plain terminals (ORCH-3976)
