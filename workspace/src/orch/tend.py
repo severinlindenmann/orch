@@ -98,6 +98,8 @@ WATCHER_STOP_MINUTES = 10
 # ORCH-4651: any other git the agent tool started for itself (status, fetch) has hung after this long; it is
 # stopped under every helper, busy or idle, live or one-step.
 TOOL_GIT_STOP_MINUTES = 20
+# ORCH-4787: others wait in line for a free place: a finished ticket's session quiet this long makes room
+ROOM_SECONDS = 2 * 60
 
 
 def _state_path(root: Path) -> Path:
@@ -298,8 +300,8 @@ def _stop_seen(seen: list[dict], again: list[dict]) -> list[str]:
     return stopped
 
 
-def limit_of(root: Path, rec: dict) -> dict | None:
-    """The usage-limit stop a live session shows (the last answer in its saved conversation), or None."""
+def transcript_of(root: Path, rec: dict) -> Path | None:
+    """The saved conversation of a live session, or None when it is not known."""
     sid = rec.get("session")
     if not rec.get("agent"):
         return None
@@ -313,17 +315,23 @@ def limit_of(root: Path, rec: dict) -> dict | None:
         if not isinstance(sid, str):
             return None
     try:
-        path = adapters.transcript_path(
+        return adapters.transcript_path(
             rec["agent"], sid, root, folder=runs.workdir_for(root, rec, rec["ticket"])
         )
-    except Exception:  # noqa: BLE001 - an unknown tool or copy: no limit seen
+    except Exception:  # noqa: BLE001 - an unknown tool or copy
         return None
-    return limitstop.from_transcript(path)
 
 
-def plan(root: Path, now: float | None = None, only: str | None = None) -> list[dict]:
+def limit_of(root: Path, rec: dict) -> dict | None:
+    """The usage-limit stop a live session shows (the last answer in its saved conversation), or None."""
+    path = transcript_of(root, rec)
+    return None if path is None else limitstop.from_transcript(path)
+
+
+def plan(root: Path, now: float | None = None, only: str | None = None, room: bool = False) -> list[dict]:
     """What a pass would do now, one row per live session that needs an action (read-only). only: look at
-    that one ticket's session and nothing else (no resumes, no wakes: the live wrapper's own look)."""
+    that one ticket's session and nothing else (no resumes, no wakes: the live wrapper's own look). room:
+    others wait in line, so a finished ticket's session ends after ROOM_SECONDS (make_room)."""
     now = time.time() if now is None else now
     state = _read_state(root)
     table = runwatch._table()
@@ -417,6 +425,9 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
         if quiet is None:
             continue
         row = {"ticket": tid, "key": _key(t), "run": rec["run"], "idle_seconds": quiet, "rec": rec, "t": t}
+        if room and t.get("status") in FINISHED and quiet >= ROOM_SECONDS:
+            out.append({**row, "action": "end", "why": "finished"})
+            continue
         if addons.scheduled_by_addon(t):
             # ORCH-4349: a role's run is over when it goes quiet; never reminded or started fresh, its
             # schedule starts the next run. Its warm session ends like a finished ticket's.
@@ -571,11 +582,37 @@ def _wake(root: Path, row: dict) -> str | None:
     return f"Started the helper again: {row['other']}, {what} ({how})."
 
 
+FINISHED_LINE = "Ended the helper's session: the ticket is finished and it was quiet for {}."
+
+
+def make_room(root: Path, now: float) -> list[dict]:
+    """ORCH-4787: others wait in line for a free place: end each finished ticket's session that is quiet at
+    its prompt for ROOM_SECONDS, by the rules of plan() (never one with a running command, input on its way
+    or a person typing to it). Nothing while no start could go anyway (load, disk, the usage limit)."""
+    if runs_live._held(root) is not None or procs.helpers_busy(root) is not None:
+        return []
+    out = []
+    for rec in runs_live.records(root):
+        tid = rec["ticket"]
+        if rec.get("mode") != "live" or runs_live._status(root, tid) not in FINISHED:
+            continue
+        for row in plan(root, now, only=tid, room=True):
+            if row["action"] != "end" or row["why"] != "finished" or not _end(root, row):
+                continue
+            line = FINISHED_LINE.format(runwatch.span(row.get("idle_seconds")))
+            with contextlib.suppress(Exception):
+                tickets.log(root, tid, line, BY)
+            out.append({"ticket": tid, "key": row["key"], "action": "end", "done": True, "text": line})
+    return out
+
+
 def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     """ORCH-4298: only the wakes of a pass (a ticket that waits on another ticket or on a pull request), for
     the background pass that runs in every workspace (once a minute): before, only a full `orch run tend`
     (a repeat set up by hand) started them, so in most workspaces a start-after wait never fired. The same
-    rules as the full pass: nothing while paused or while the usage limit holds, a ticket starts once."""
+    rules as the full pass: nothing while paused or while the usage limit holds, a ticket starts once.
+    ORCH-4787: it also moves the line for a free helper place, so a free place is filled within a minute;
+    "queue" says who still waits in it."""
     now = time.time() if now is None else now
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
@@ -605,7 +642,12 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                     done.append(
                         {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
                     )
-    return {"paused": False, "actions": done, "queue": []}
+            if runs_live.waiting_line(root):
+                done += make_room(root, now)
+                for tid in runs_live.start_waiting(root, quick=True):
+                    key = runs_live.ref(root, tid)
+                    done.append({"ticket": tid, "key": key, "action": "start", "done": True})
+    return {"paused": False, "actions": done, "queue": queue(root)}
 
 
 def wake_text(row: dict, root: Path | None = None) -> str:
@@ -795,7 +837,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             line = _resume(root, row)
         elif action == "end" and _end(root, row):
             if row["why"] == "finished":
-                line = f"Ended the helper's session: the ticket is finished and it was quiet for {quiet}."
+                line = FINISHED_LINE.format(quiet)
             elif row["why"] == "scheduled":
                 line = (
                     f"Ended the helper's session: its run is over and it was quiet for {quiet}; the next run "

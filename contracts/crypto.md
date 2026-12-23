@@ -63,6 +63,10 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
 - The browser page fetches `/f/<id>/blob`, decrypts with WebCrypto (`importKey("raw")` + `decrypt({name: "AES-GCM", iv, additionalData, tagLength: 128})`), then offers the download.
 - Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). One-shot GCM in memory is fine at this size.
 - Test vectors: `vectors/publish-blob-v1.json` (one good blob, one good blob with a `note`, plus `wrong key` and `truncated` cases that must fail). Python, Rust (tests only) and the browser JS must all pass them.
+- The **chat preview** of a file is **not** encrypted (ORCH-4629): chat apps read it without the key. It holds the kind of
+  file, the workspace name (while shown on shared pages), for a picture a small cropped copy without metadata, and a text
+  line only when the sender wrote one. Never the file name, the note, the size or the key. On by default; the person turns
+  it off per workspace, `--no-preview` per file. publish-api.md "Chat preview cards".
 - Apps are **not** encrypted.
 - Folder bundle (`orch publish file <folder>`, a small site of html + css + js + json): the OPF1 header has
   `"type": "application/vnd.orch.bundle"` and `"name": "<folder name>"`; the file bytes are a bundle:
