@@ -364,11 +364,13 @@ BUILTIN = [
         "b-load-busy",
         "Processor overloaded: new helpers wait",
         {"computer": "this"},
+        # ORCH-4787: clear at 0.8, not 0.5: ten helpers at normal work keep the load near 0.6, so the hold stayed
+        # on long after the overload; the 5 minutes over 1.0 before it fires again keep it from flapping
         {
             "metric": "load_per_core",
             "over": 1.0,
             "for": "5m",
-            "clear": 0.5,
+            "clear": 0.8,
             "and": {"metric": "cpu_pct", "over": 70, "clear": 50},
         },
         {"do": "hold_starts"},

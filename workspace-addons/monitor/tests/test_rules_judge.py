@@ -217,7 +217,7 @@ def test_two_numbers_must_both_hold_the_whole_time():
 def test_either_number_back_under_its_clear_level_ends_it():
     busy = [(2.0, 95)] * 6
     assert _run2([*busy, (2.0, 60), (2.0, 50)])[-2:] == ["still", "clear"]
-    assert _run2([*busy, (0.8, 95), (0.5, 95)])[-2:] == ["still", "clear"]
+    assert _run2([*busy, (0.9, 95), (0.8, 95)])[-2:] == ["still", "clear"]
 
 
 def test_a_missing_second_number_neither_starts_nor_breaks_nor_keeps():

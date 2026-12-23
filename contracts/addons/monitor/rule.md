@@ -29,7 +29,7 @@ actions (refused in plain words otherwise):
 | `{"service": <name>}` | `down` | tell, suggest |
 
 `when.and` (optional) names a second number of the same target with its own threshold and clear level, e.g.
-`{"metric": "load_per_core", "over": 1.0, "for": "5m", "clear": 0.5, "and": {"metric": "cpu_pct", "over": 70, "clear": 50}}`:
+`{"metric": "load_per_core", "over": 1.0, "for": "5m", "clear": 0.8, "and": {"metric": "cpu_pct", "over": 70, "clear": 50}}`:
 the rule counts only while both are past their thresholds, and clears as soon as either is back on its safe side.
 
 `computer` is `this` (default), `others` or the name of a computer added with `orch monitor computer add`; on other
