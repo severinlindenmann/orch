@@ -2089,8 +2089,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
                     rows = runonce.listing(self.root)
-                except Exception:  # noqa: BLE001  an unreadable list shows none
-                    rows = []
+                except Exception as e:  # noqa: BLE001  never "None yet" for a list that was not read (ORCH-4856)
+                    print(
+                        f"dashboard: the allowed list could not be read ({type(e).__name__})", file=sys.stderr
+                    )
+                    return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
             return self._send(
                 200, json.dumps({"allowed": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
             )
