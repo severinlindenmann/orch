@@ -345,7 +345,18 @@ def test_one_click_order_waits_for_you_as_soon_as_the_helpers_turn_ends(ws, srv)
 def test_an_order_whose_helper_ended_without_a_draft_offers_start_helper(ws, srv):
     """ORCH-5051: the helper stopped before the first draft and the page said only "Waiting for your helper" for ever."""
     r = subprocess.run(
-        [sys.executable, "-m", "orch_factory", "act", "idea", "--by", "human:alex", "--json", "--", "Hours page"],
+        [
+            sys.executable,
+            "-m",
+            "orch_factory",
+            "act",
+            "idea",
+            "--by",
+            "human:alex",
+            "--json",
+            "--",
+            "Hours page",
+        ],
         cwd=ws,
         capture_output=True,
         check=False,

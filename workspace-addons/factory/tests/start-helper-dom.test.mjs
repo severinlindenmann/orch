@@ -26,7 +26,7 @@ function kit({embedded = true, answer} = {}) {
   win.postMessage = m => { posted.push(m); hear.forEach(f => f({source: win, origin: 'http://x', data: {id: m.id, ...answer}})); };
   const doc = {documentElement: {dataset: {prefix: '/a/factory'}}, getElementById: () => new Node_('div'), createElement: t => new Node_(t), createTextNode: t => t};
   const head = js.slice(js.indexOf("'use strict';") + 13, js.indexOf('  function stopPage('));
-  const make = new Function('window', 'document', 'location', 'setTimeout', 'clearTimeout', 'render', head + '\nreturn {draftState};');
+  const make = new Function('window', 'document', 'location', 'setTimeout', 'clearTimeout', 'render', head + '\nreturn {draftState: o => group(\'stack\', ...draftState(o))};');
   const drawn = [];
   const {draftState} = make(win, doc, {origin: 'http://x', hash: ''}, (f, ms) => { if (ms === 8000) later.push(f); return 0; }, () => {}, quiet => drawn.push(quiet));
   return {draftState, posted, later, drawn};
@@ -69,5 +69,5 @@ test('a working or waiting helper has no button, and outside the dashboard the t
 });
 
 test('the home card, the order page and the draft page all use it', () => {
-  assert.equal(js.match(/\[draftState\(o\)\]|draftState\(order\)/g).length, 3);
+  assert.equal(js.match(/draftState\(o, orderLink\(o\)\)|draftState\(order\)/g).length, 3);
 });

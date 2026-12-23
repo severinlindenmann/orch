@@ -35,11 +35,11 @@ module.exports = {
     const go = frame.getByRole('button', { name: /^Start helper/ });
     await go.waitFor({ timeout: 60000 });
     must((await frame.locator('body').innerText()).includes(words), 'the Factory home card does not say that no helper works');
-    await shot('home-stopped');
+    await shot('home-stopped', go);
     await frame.getByRole('link', { name: /^Open order/ }).first().click();
     await frame.getByRole('heading', { name: 'Draft', exact: true }).waitFor({ timeout: 60000 });
     must((await frame.locator('body').innerText()).includes(words), 'the order page does not say that no helper works');
-    await shot('order-stopped');
+    await shot('order-stopped', go);
     await act('run.start', () => go.click());
     must(running(), 'Start helper did not start a helper on the order');
     await frame.getByText('Your helper is working on the draft.').waitFor({ timeout: 40000 });
