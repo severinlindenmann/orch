@@ -15,7 +15,7 @@ module.exports = {
     // a built-in helper tool (its stand-in program) that never signed in here
     const agents = JSON.parse(orch('logins', '--json')).items.filter(i => i.helper && i.renew);
     must(agents.length, 'no stand-in helper tool with a sign-in');
-    const pick = agents.find(i => i.worked === false) || agents[0];  // another walk may have signed one in before
+    const pick = agents.find(i => i.worked === false) || agents[0];  // another walk may have done a sign-in before
     const word = pick.worked === false ? 'Sign in' : 'Renew';
     const tool = pick.helper, mark = path.join(home, `standin-logged-in-${tool}`);
     const signedIn = fs.existsSync(mark) ? fs.readFileSync(mark) : null;
