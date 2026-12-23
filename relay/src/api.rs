@@ -41,6 +41,10 @@ pub fn router(app: AppState) -> Router {
         )
         .route("/", get(crate::places::login))
         .route(crate::relaycard::CARD_PATH, get(crate::relaycard::serve))
+        .route(
+            "/mcp/client/:workspace/:server",
+            get(crate::mcpclient::serve),
+        )
         .merge(crate::partners::router(app.clone()))
         .merge(app_routes())
         .route("/app/frame", get(app_frame))

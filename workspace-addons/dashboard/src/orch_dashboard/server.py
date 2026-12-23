@@ -151,6 +151,7 @@ def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, ra
     return ", ".join(parts)
 
 
+MCP_CLIENT = re.compile(r"/mcp/client/[0-9a-f]{32}")
 PING_PATH = "/api/ping"
 
 
@@ -958,6 +959,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return True
         if path == relaylogin.BACK:  # ORCH-3033: the way back from the outside sign-in page (its own checks)
             return True
+        if MCP_CLIENT.fullmatch(path):  # ORCH-4620: a sign-in server reads it; no data in it
+            return True
         if local and path == "/api/session-state":
             return (
                 True  # the sign-in chip's own state (signed in, view only, helper): no data, so it can say so
@@ -975,6 +978,19 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return path == "/" or (
             not path.startswith(_PRIVATE_PREFIXES) and path.lower().endswith((*STATIC_EXT, ".html"))
         )
+
+    def _mcp_client(self, path: str) -> None:
+        """This workspace's client description, only while it has an https name of its own."""
+        try:
+            from orch import mcpreturn
+        except ImportError:  # an older orch
+            doc = None
+        else:
+            doc = mcpreturn.document(self.root, path)
+        if doc is None:
+            return self._send(404, b"not found", "text/plain")
+        extra = {"Cache-Control": "public, max-age=300"}
+        return self._send(200, json.dumps(doc).encode(), "application/json", extra)
 
     def _signin_only(self) -> bool:
         """ORCH-3438: a browser that is not signed in gets the sign-in page alone (signin.html), never the dashboard's
@@ -1461,6 +1477,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return pwlogin.door_get(self)
         if path == relaylogin.BACK:  # back from the outside sign-in page (ORCH-3033)
             return relaylogin.back_get(self, query)
+        if MCP_CLIENT.fullmatch(path):  # how an MCP sign-in server knows orch (contracts/mcp-return.md)
+            return self._mcp_client(path)
         px = PROXY.fullmatch(path)
         if (
             px
