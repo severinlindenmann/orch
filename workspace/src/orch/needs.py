@@ -25,10 +25,10 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import addons, diag, history, procs, services, ticketindex, tickets
+from orch import addons, diag, history, procs, readworker, services, ticketindex, tickets
 from orch.errors import Refused
 
 PULL_TIMEOUT = 2  # the longest an add-on is waited for: first answer, background refresh
@@ -88,6 +88,16 @@ def _bring_back_row(tid: str, title: str, back: dict, now: str) -> dict:
     }
 
 
+def _in_work(root: Path, tid: str) -> bool:
+    """The ticket is there and not Done or dropped: it was opened again, so its work is not brought back now
+    (only a Done ticket's is). The note that the work waits stays, for the next Done. A ticket that is gone
+    or cannot be read is not "in work": its row stays."""
+    try:
+        return tickets.load(root, tid).get("status") not in OPEN
+    except (Refused, OSError):
+        return False
+
+
 def _may_need(r: dict, live: set[str]) -> bool:
     """True when the ticket of index row r could give a row below: a bring-back that waits, or an open ticket
     with an open question, a wait with an end time, a step that keeps failing (stuck.py), a ticket in Review
@@ -103,6 +113,7 @@ def _may_need(r: dict, live: set[str]) -> bool:
         or r.get("failing")  # a step that keeps failing (stuck.py)
         or isinstance(w.get("until"), str)
         or isinstance(w.get("hold"), str)  # a start hold an add-on set (ORCH-4047)
+        or w.get("kind") in ("ticket", "pr")  # it may be over with nothing to start the ticket (ORCH-4802)
         or r.get("status") == "review"
         or r["id"] in live
     )
@@ -152,6 +163,61 @@ def _hold_row(t: dict, title: str) -> list[dict]:
             "cli": f"orch run start {key}",
         }
     ]
+
+
+STRANDED_AFTER = 300  # seconds: what starts waiting tickets by itself looks about once a minute
+
+
+def _stranded_row(root: Path, t: dict, title: str, now: str) -> list[dict]:
+    """ORCH-4802: a ticket that waits on another ticket or a pull request, that wait is over for
+    STRANDED_AFTER and nothing started it (nothing here starts waiting tickets, or it is not running): it
+    stayed Waiting for ever and no list named it. Nothing while paused or while the usage limit holds, when
+    no start is meant to happen."""
+    waits = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
+    if not waits:
+        return []
+    from orch import brake, limitstop, runs, startwhen, tend
+
+    if brake.paused(root) is not None or limitstop.active(root) is not None:
+        return []
+    if runs.snapshot(root, t["id"]).held:
+        return []  # a helper is starting or running
+    if any(i.get("via") == "slots" and not i.get("delivered_at") for i in runs._pending_read(root, t["id"])):
+        return []  # one is in line for a free slot
+    at = datetime.fromisoformat(now.replace("Z", "+00:00"))
+    cutoff = (at - timedelta(seconds=STRANDED_AFTER)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for w in waits:
+        hit = tend._wake_row(root, t, w)
+        if hit is None:
+            continue
+        if w["kind"] == "pr":  # its state is kept on this ticket, so the ticket changed when it was learned
+            since = t.get("updated_at")
+            what = f"It waited for a pull request, which is {hit['other_status']} now"
+        elif hit["action"] == "wake":
+            since = (hit.get("o") or {}).get("updated_at") or w.get("at")
+            word = startwhen.WORDS.get(hit["other_status"], "finished")
+            what = f"It waited for {hit['other']}, which is {word} now"
+        else:  # dropped, or not found: a watcher would ask the person
+            since = w.get("at")
+            word = "was dropped" if hit["why"] == "dropped" else "is not found"
+            what = f"It waits for {hit['other']}, which {word}"
+        since = since if isinstance(since, str) else now
+        if since > cutoff:
+            continue  # just over; another wait may be over for longer (any one wakes the ticket)
+        return [
+            {
+                "id": f"core:wait:{t['id']}",
+                "source": "core",
+                "kind": "overdue-wait",
+                "ticket": t["id"],
+                "title": title,
+                "text": _clip(f"{what}, and no helper started. Continue starts it.", 500),
+                "tone": "warn",
+                "since": since,
+                "cli": f"orch run start {t.get('key') or t['id']}",
+            }
+        ]
+    return []
 
 
 def core_rows(root: Path, now: str | None = None) -> list[dict]:
@@ -224,10 +290,12 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
             rows.append(row)
         elif isinstance(w.get("hold"), str):
             rows += _hold_row(t, title)
+        else:
+            rows += _stranded_row(root, t, title, now)
     from orch import worktrees
 
     for item in worktrees._pending(root)["kept"]:
-        if item.get("bring_back") and item["ticket"] not in seen:
+        if item.get("bring_back") and item["ticket"] not in seen and not _in_work(root, item["ticket"]):
             rows.append(_bring_back_row(item["ticket"], item["ticket"], item, now))
     from orch import stuck
 
@@ -564,8 +632,9 @@ def _refresh_mark(root: Path, name: str) -> Path:
 
 
 def _spawn_refresh(root: Path, name: str) -> bool:
-    """Start one detached `orch needs --refresh-addon <name>` that saves a fresh answer, at most one per
-    add-on at a time (the mark is made atomically; one older than PULL_TIMEOUT + 3 s was left behind and is
+    """Start one detached `orch needs --refresh-addon <name>` that saves a fresh answer (inside a warm worker,
+    which lives on: a thread instead of a new orch process, ORCH-4725), at most one per add-on at a time (the
+    mark is made atomically; one older than PULL_TIMEOUT + 3 s was left behind and is
     taken over). Never raises, never waits."""
     try:
         if os.environ.get("ORCH_NO_NEEDS_REFRESH"):
@@ -583,6 +652,11 @@ def _spawn_refresh(root: Path, name: str) -> bool:
             os.close(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))  # one caller wins
         except FileExistsError:
             return False
+        if readworker.IN_WORKER:  # it asks the add-on in a slot of the asked add-ons, as the process did
+            threading.Thread(
+                target=refresh, args=(root, name), daemon=True, name=f"needs-refresh-{name}"
+            ).start()
+            return True
         started = procs.background_start(
             root,
             procs.orch_python_argv("needs", "--refresh-addon", name),

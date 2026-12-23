@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -287,10 +288,31 @@ def is_check_wait(cmd: str) -> bool:
     return False
 
 
+_LOOP = re.compile(r"\b(?:until|while|for)\b")
+_GITHUB_LOOK = re.compile(r"\bgh\s+(?:pr|run)\s|\borch\s+(?:ref|github|pull-requests)\s")
+
+
+def is_github_wait(shell: str, inner: str) -> bool:
+    """ORCH-4787: the step only waits for GitHub: `gh run watch`, `gh pr checks --watch`, or a loop that
+    looks at a pull request, a run or the merge queue and sleeps in between. `inner` is the program the shell
+    runs right now: anything but the look or the sleep (tests, a build after the loop) is work."""
+    words = inner.split()
+    prog = _base(words[0]).lower().removesuffix(".exe") if words else ""
+    if prog == "gh" and (
+        words[1:3] == ["run", "watch"] or (words[1:3] == ["pr", "checks"] and "--watch" in words)
+    ):
+        return True
+    if prog not in ("sleep", "gh"):
+        return False
+    script = shell.rpartition("eval ")[2]  # the helper's own line, without what its tool puts before it
+    return bool(_LOOP.search(script) and "sleep" in script and _GITHUB_LOOK.search(script))
+
+
 def only_waits_for_checks(agent_pid: int | None, table: list | None = None) -> bool:
-    """The agent runs commands, and every one of them is a wait on checks (is_check_wait)."""
+    """The agent runs commands, and every one of them only waits for checks, GitHub or the merge queue
+    (is_check_wait, is_github_wait)."""
     cmds = tool_commands(agent_pid, table)
-    return bool(cmds) and all(c["check_wait"] for c in cmds)
+    return bool(cmds) and all(c["check_wait"] or c.get("github_wait") for c in cmds)
 
 
 def runs_check_wait(agent_pid: int | None, table: list | None = None) -> bool:
@@ -327,6 +349,7 @@ def tool_commands(agent_pid: int | None, table: list | None = None) -> list[dict
                 "seconds": secs,
                 "pid": pid,
                 "check_wait": bool(inner) and is_check_wait(inner[3]),
+                "github_wait": bool(inner) and is_github_wait(cmd, inner[3]),
                 "hang_prone": bool(inner) and hang_prone(inner[3]),
                 "step_seconds": inner[2] if inner else secs,  # the program's own age (`tests && git push`)
             }
@@ -453,7 +476,7 @@ HELPER_WORDS = {
     "working": "Working",
     "starting": "Starting",
     "you": "Needs you",
-    "waiting": "On hold",  # never a bare "Waiting": the owner's word for a waiting ticket is Needs you
+    "waiting": "Waiting",  # owner, ORCH-4858: for something that is not you (that is Needs you)
     "idle": "Idle",
     "stuck": "Blocked",  # owner, ORCH-2626: one word, Blocked
     "limit": "Stopped: usage limit",  # ORCH-643: noted by the watcher (limitstop); it continues by itself
@@ -501,12 +524,12 @@ def helper_state(sig: str, waits: list[dict], idle_seconds: int | None) -> dict 
         else:
             key = "waiting"
             # plain words for what it does (ORCH-407), never the program's name
-            # ORCH-2347: "On hold" beside "Running a command" read as two states; the line says what it is
-            # on hold for
+            # ORCH-2347: "Waiting" beside "Running a command" reads as two states; the line says what it
+            # waits for
             cmds = [f"{_hold_for(_doing(w))} · {span(w.get('seconds'))}" for w in waits if _is_cmd(w)]
             other = [w["what"] for w in waits if not _is_cmd(w) and w.get("what") and not _time_passed(w)]
             # a time wait already says "until 07:50": "Waiting until 07:50", never "Waiting for until 07:50";
-            # a time that has passed is no reason to be on hold (ORCH-1465 follow-up)
+            # a time that has passed is no reason to wait (ORCH-1465 follow-up)
             if other:
                 lead = "Waiting " if all(x.startswith("until ") for x in other) else "Waiting for "
                 cmds.append(lead + ", ".join(other))
@@ -538,7 +561,7 @@ def limit_state(root: Path, tid: str, rec: dict | None = None, now: float | None
         except (TypeError, ValueError):
             pass
     now = time.time() if now is None else now
-    at = limitstop.until(data)  # the reset plus the short wait: when the watcher starts it again
+    at = limitstop.until(data, tid)  # the reset plus the short wait: when the watcher starts it again
     detail = f"Continues at {limitstop.clock(at)}" if at is not None and at > now else "Continues shortly"
     return {"state": "limit", "word": HELPER_WORDS["limit"], "detail": detail}
 
@@ -567,7 +590,7 @@ def _doing(w: dict) -> str:
 
 
 def _hold_for(did: str) -> str:
-    """What a helper on hold waits for, from what its own command does: 'Running tests' -> 'Waiting for its
+    """What a waiting helper waits for, from what its own command does: 'Running tests' -> 'Waiting for its
     own command: running tests'. Words that already say Waiting stay as they are."""
     if did.startswith("Waiting"):
         return did
@@ -643,7 +666,9 @@ def line(info: dict) -> str:
         idle = f" (quiet for {span(info['idle_seconds'])})" if info.get("idle_seconds") is not None else ""
         return "Waiting on: " + ", ".join(waits) + idle + "."
     if waits and sig == "working":
-        return "Running: " + ", ".join(w["what"] for w in info["waiting_on"] if w["kind"] == "command") + "."
+        commands = [w["what"] for w in info["waiting_on"] if w["kind"] == "command"]
+        # at work with no command of its own: say what the ticket waits on, never "Running: ." (ORCH-5106)
+        return ("Running: " + ", ".join(commands) if commands else "Waiting on: " + ", ".join(waits)) + "."
     return ""
 
 
@@ -901,17 +926,20 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
             out[tid] = {"lines": log_tail(root, rec, n), "log": True}
     if not todo or not runs_live.tmux_bin():
         return out
+    # the mark carries a word made for this call: a screen that shows the mark's own text (a helper reading
+    # orch's code, or the output of this call) cuts nothing and is never taken for another session's screen
+    mark = f"{_TAIL_MARK}{secrets.token_hex(8)} "
     for _ in range(len(todo)):  # tmux stops a chain at the first session that is gone: drop it, read the rest
         args: list[str] = []
         for tid in todo:
-            args += ["display-message", "-p", _TAIL_MARK + tid, ";"]
+            args += ["display-message", "-p", mark + tid, ";"]
             args += ["capture-pane", "-e", "-p", "-J", "-S", f"-{n + 50}", "-t", runs_live.target(tid), ";"]
         try:
             r = runs_live.tmux(root, *args[:-1], timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             return out
         got: list[str] = []
-        for part in r.stdout.split(_TAIL_MARK)[1:]:
+        for part in r.stdout.split(mark)[1:]:
             tid, _, body = part.partition("\n")
             if tid in todo:
                 got.append(tid)

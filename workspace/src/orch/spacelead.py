@@ -293,8 +293,8 @@ def prompt(root: Path, ticket: dict, news: str = "") -> str:
     out = [
         " ".join(about),
         f"This hidden ticket ({tid}) is only your conversation: never add tasks to it, never finish it or "
-        "move its status. Read .agents/skills/orch/SKILL.md first (its Spaces part). The person talks to you "
-        "here. Answer short and in plain words, in the person's language.",
+        "move its status. Read .agents/skills/orch/SKILL.md and its page topics/spaces.md first. "
+        "The person talks to you here. Answer short and in plain words, in the person's language.",
         f"See the space: orch space show {sid}. Keep its plan current: to-dos with orch space todo / done, "
         "tickets with orch space add / move (stages now, next, later, idea). Work you do on one of its "
         "tickets is tracked on THAT ticket with the normal orch check commands; small things stay to-dos.",
