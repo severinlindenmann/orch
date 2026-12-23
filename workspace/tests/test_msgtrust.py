@@ -647,12 +647,15 @@ def test_an_allow_given_at_a_terminal_is_signed_as_the_persons(ws, run, rel, per
     assert sent["type"] == "allow" and s["origin"] == "person"
 
 
-def test_an_allow_without_a_terminal_is_signed_as_a_helpers(ws, run, rel):
-    pub, _ = signkey.ensure(ws)
+def test_an_allow_without_a_terminal_is_refused(ws, run, rel, monkeypatch):
+    # ORCH-5162: it used to be stored here and sent marked as a helper's; now nothing is given at all
+    from orch import tickets
+
     mid = _delegate_waiting(ws, run, rel)
-    assert run("relay", "allow", mid, "--once", "--by", "human:tester")[0] == 0  # --by alone proves nothing
-    _, s = msgsig.verify(rel.sent[-1]["envelope"], "msg", [(WS, pub)])
-    assert s["origin"] == "helper"
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    code, _, err = run("relay", "allow", mid, "--once", "--by", "human:tester")  # --by alone proves nothing
+    assert code == 2 and "Only a person" in err
+    assert [m for m in rel.sent if m["type"] == "allow"] == []
 
 
 def _allow_card(ws) -> str:
