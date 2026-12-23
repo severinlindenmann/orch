@@ -91,6 +91,42 @@ def allowed(root, ticket):
         return False
 
 
+def wait_here(root, tid, wait):
+    """May this time wait start a helper by itself on this computer (ORCH-5175)? Core's rule (history.wait_here):
+    with sync on, only a wait that was set on this computer; one that came through sync starts nothing. Without the
+    core, any trace of sync says no. Never raises (an error is a no)."""
+    try:
+        core = _core()
+        if core is None:
+            return not sync_on(root)
+        return core.wait_here(root, {"id": tid}, wait)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def answer_here(root, tid, question):
+    """May this answer start a run on this computer (ORCH-5175)? Core's rule (history.answer_proven), on the ticket
+    as it is stored: with sync on, only an answer given on this computer; a peer's synced answer decides nothing here.
+    Never raises (an error is a no)."""
+    try:
+        core = _core()
+        if core is None:
+            return not sync_on(root)
+        if not core.sync_enabled(root):
+            return True
+        from orch import tickets
+
+        raw = tickets.load(root, tid)
+        stored = next(
+            (q for q in raw.get("questions") or [] if isinstance(q, dict) and q.get("id") == question.get("id")), None
+        )
+        if stored is None or stored.get("answer") != question.get("answer"):
+            return False
+        return core.answer_proven(root, raw, stored)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def allow_key(ticket):
     """A short key for exactly this ticket's current automation block: what a person confirms with
     `orch automation allow <ticket> --key <key>`. Any change to the block gives a new key."""

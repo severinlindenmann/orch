@@ -15,7 +15,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import fixcheck, orchcli, roles, scripts, service, startwaits
+from . import fixcheck, orchcli, roles, scripts, service, startwaits, syncapproval
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .orchcli import tickets as read_tickets
 from .plain import daily_or_slower, workspace_tz, zone
@@ -533,6 +533,8 @@ class Scheduler:
             for q in t.get("questions") or []:
                 if q.get("kind") not in KINDS or q.get("answer") is None or q.get("id") in acted:
                     continue
+                if not syncapproval.answer_here(self.root, t["id"], q):
+                    continue  # ORCH-5175: an answer that came through sync starts nothing on this computer
                 acted = (acted + [q["id"]])[-50:]
                 if not orchcli.set_ext(self.root, t, acted=acted):
                     break  # the ticket changed: look again next pass
@@ -914,6 +916,12 @@ class Scheduler:
             and (parse(mine.get("wake_at")) or now) + timedelta(minutes=WAKE_RETRY_MINUTES) <= now
             and orchcli.run_running(self.root, tid) is not True
         )
+        if until and until <= now and (fresh or again) and not syncapproval.wait_here(self.root, tid, w):
+            # ORCH-5175: a wait that came through sync starts nothing here; said once, a person goes on
+            if fresh:
+                orchcli.log(self.root, tid, orchcli.synced_wait_text(t))
+                update_state(self.root, tid, last_wake=w.get("until"), wake_at=fmt(now), wake_tries=WAKE_RETRIES)
+            return
         if until and until <= now and (fresh or again):
             res = self.start_due(tid, "wait time reached", now)
             update_state(
