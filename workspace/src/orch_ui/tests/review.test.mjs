@@ -320,6 +320,20 @@ test('answerRecord: words per action, text via textContent, relation lines', () 
   assert.match(UI.answerRecord(entry({action: 'approve', replaces: 'q3'}), {now: NOW}).textContent, /Replaces your earlier answer\./);
 });
 
+test('own words on a question are an answer, never "Sent back for changes" (ORCH-5102)', () => {
+  const {UI} = load(), words = 'Neither. ' + 'x'.repeat(1491);
+  const d = {action: 'send_back', summary: words, changes: [words], words: {text: words}};
+  for (const card of [{}, null, {kind: 'choice', title: 'Which size?'}]) {
+    const rec = UI.answerRecord(entry(d, {card}), {now: NOW});
+    assert.equal(rec.byClass('decision-verdict')[0].textContent, 'Answered in your words');
+    assert.equal(rec.byClass('decision-words')[0].children[0].textContent, words);
+    const now = UI.appliesNow([entry(d, {card})], {});
+    assert.match(now.textContent, /Answered in your words/); assert.equal(now.textContent.split(words).length, 2, 'the words once');
+  }
+  assert.equal(UI.review.verdictWord(entry(d, {card: {kind: 'draft'}})), 'Sent back for changes');
+  assert.equal(UI.review.verdictWord(entry(d, {card: {}, ideas: ['A', 'B']})), 'Sent back for changes');
+});
+
 test('appliesNow: the newest answer nobody replaced, with its changes', () => {
   const {UI} = load();
   assert.equal(UI.appliesNow([]), null);

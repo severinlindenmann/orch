@@ -140,11 +140,13 @@ const mapCard=(c,api,now)=>{const k0=c.card||{},head=resultTitle(k0),k=head?Obje
   attention:attentionOf(c),due:typeof c.due==='string'&&toDate(c.due)?c.due:'',text:typeof c.text==='string'?c.text:'',ifWait:typeof c.if_wait==='string'?c.if_wait.slice(0,200):'',said:mapSaid(c.said,now),facts:(Array.isArray(c.facts)?c.facts:[]).filter(f=>typeof f==='string'&&f.trim()).slice(0,4).map(f=>f.slice(0,200)),ideas:(Array.isArray(c.ideas)?c.ideas:[]).filter(f=>typeof f==='string'&&f.trim()).slice(0,12).map(f=>f.slice(0,200)),links:(Array.isArray(c.links)?c.links:[]).map(l=>l&&{label:String(l.label||'').slice(0,60),url:safeOpen(l.url)}).filter(l=>l&&l.label&&l.url).slice(0,5),group:typeof c.group==='string'?c.group:'',files:mapFiles(k.files,c,api),answers:(Array.isArray(c.answers)?c.answers:[]).filter(x=>x&&typeof x.label==='string'&&typeof x.picked==='string'&&x.label&&x.picked).slice(0,4).map(x=>({label:x.label.slice(0,40),picked:x.picked})),suggest:k.kind!=='choice'&&(c.recommended==='ok'||c.recommended==='no')?c.recommended:undefined,oneTap:c.one_tap===true&&k.kind==='choice',phoneMissing:Number.isInteger(c.phone_missing)&&c.phone_missing>0?Math.min(c.phone_missing,99):0}};
 
 /* ---------- Answers: words, pill, record ---------- */
+/* own words on a question (options, or a plain one without a card) are the answer, not a send-back; the same rule as review.own_words (ORCH-5102) */
+const ownWords=e=>{const k=e.card||{};return (e.decision||{}).action==='send_back'&&(k.kind?k.kind==='choice':!Array.isArray(e.ideas))};
 const verdictWord=e=>{const d=e.decision||{},k=e.card||{},n=(d.changes||[]).length;
  switch(d.action){
   case 'use':return 'Use '+d.picked;
   case 'use_with_changes':return 'Use '+d.picked+' with '+n+(n===1?' change':' changes');
-  case 'send_back':return k.kind==='choice'?'Answered in your words':k.kind==='check'?(k.no_label||'Keep working'):'Sent back for changes';
+  case 'send_back':return ownWords(e)?'Answered in your words':k.kind==='check'?(k.no_label||'Keep working'):'Sent back for changes';
   case 'none_of_these':return 'None of these';
   case 'dont':return k.kind==='check'?(k.no_label||'Keep working'):"Don't do";
   case 'approve':return d.allows||k.ok_label||'Looks good';
@@ -242,7 +244,7 @@ UI.answerRecord=(e,o)=>{o=o||{};const d=e.decision||{},k=e.card||{},c=el('articl
 UI.appliesNow=(entries,o)=>{o=o||{};const live=(entries||[]).filter(e=>e.decision&&!e.decision.replaced_by);if(!live.length)return null;
  const e=live.slice().sort((a,b)=>(toDate(b.at)||0)-(toDate(a.at)||0))[0],d=e.decision,k=e.card||{},s=el('section','decision now');
  s.setAttribute('aria-label','What applies now');s.append(el('p','eyebrow','What applies now'));
- const h=el('h2','',d.summary||verdictWord(e));h.style.cssText='margin:0;font-size:20px;line-height:28px';s.append(h);
+ const h=el('h2','',ownWords(e)?verdictWord(e):d.summary||verdictWord(e));h.style.cssText='margin:0;font-size:20px;line-height:28px';s.append(h);
  if((d.changes||[]).length){const ol=el('ol');ol.style.cssText='margin:0;padding-left:20px;display:grid;gap:4px';d.changes.forEach(x=>ol.append(el('li','',x)));s.append(ol)}
  const next=d.next||(verdictClass(e)==='ok'?k.then:'');if(next){const p=el('p','decision-by');p.style.margin='0';p.append(el('strong','','Next: '),next);s.append(p)}
  return s};

@@ -158,3 +158,15 @@ def test_result_card_with_an_open_step_and_an_uncovered_part_names_both():
     assert left["title"].startswith("1 step is left, ") and "no step" in left["title"]
     assert left["fill"].startswith("Ship it\n")
     assert card["then"].startswith("Closes with 1 step not done. The missing part is dropped.")
+
+
+def test_a_first_sentence_does_not_end_at_an_abbreviation():
+    """ORCH-5102: a Review card title stopped at "order no."."""
+    from orch import review
+
+    text = "120 cards ordered at Printer B (165 CHF), order no. 4711; delivery by 8 Jan. Next: the envelopes."
+    assert review._short(text, 200) == text.removesuffix(" Next: the envelopes.")
+    assert review._short("Rechnung Nr. 12 ist da. Bitte zahlen.", 200) == "Rechnung Nr. 12 ist da."
+    assert review._short("Use a big font, e.g. Inter. Then ship.", 200) == "Use a big font, e.g. Inter."
+    assert review._short("The answer is no. Ask again.", 200) == "The answer is no."
+    assert review._short("Works on Mac. 3 tests ran.", 200) == "Works on Mac."
