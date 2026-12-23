@@ -39,6 +39,8 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
                                   it. Ignored with the rest of `tickets/` in a git repo (personal by default); proof (`--file`) may point at them
                                   A person's pasted long text (over 1500 characters) or dropped files also land here: `note.md`, text types
                                   and pictures only, at most 25 MB each, named by orch (`orch ticket attach`), never a person's path
+                                  Files a helper made in a working copy under the same relative path are copied here when a step or run
+                                  ends and before the copy goes (`orch.copyfiles`; what was copied: `.orch/run/gathered/<id>.json`)
   secrets/                        GITIGNORED
     publish.json                  {"url": "https://publish.severin.io", "workspace": "ws_…", "token": "orp_…"}
     relay.json                    {"url": "https://relay.severin.io", "workspace": "ws_…"}: no token; the token lives only in the
@@ -72,12 +74,13 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     pending/<ticket id>.jsonl     input waiting for a busy run, one line each (run-pending.schema.json)
     logs/<ticket id>-<run>.log    output of a oneshot run
     hooks-<run>.json              tool hook settings written for one live run ({orch_hooks_file} in agent-adapter.schema.json)
-    own-lines/<ticket id>.json    only once sync is enabled: digests of the history lines, evidence and refs THIS core made for
-                                  the ticket, with this core's local1 MAC (history.md). Unreadable or wrong MAC = nothing proven
+    own-lines/<ticket id>.json    only once sync is enabled: digests of the history lines, evidence, refs, waits, open
+                                  questions and the status THIS core made for the ticket, with this core's local1 MAC
+                                  (history.md). Unreadable or wrong MAC = nothing proven
     sync/                         the sync add-on's records: every decision entry (choices, approved, ignored, checked-files,
                                   allow-delete) is a signed action record, held/* and the pause in state.json carry a local1 MAC
                                   (human-proof.md "Action records"); an entry that does not verify counts for nothing
-                                  copy.json {folder, since}, copy-state.json, copy-index.json: the encrypted copy (crypto.md
+                                  copy.json {folder, since, place}, copy-state.json, copy-index.json: the encrypted copy (crypto.md
                                   §5); its recovery code is in .orch/secrets/sync-copy.json
     resident/                     ORCH-4725: the workspace's one permanent process (orch.resident), which answers the commands
                                   the long-running add-ons ask again and again: run.lock (held as long as it lives, one per

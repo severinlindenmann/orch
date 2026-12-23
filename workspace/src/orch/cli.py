@@ -63,6 +63,22 @@ def _hint() -> str:
     return f"Clear ORCH_ROOT in this window only ({ways}), or point it at a folder with .orch in it."
 
 
+def _other_root(here: Path) -> str:
+    """When the folder this ran in is a workspace of its own: that it was left alone, and the line that works
+    there (a helper's ORCH_ROOT sent its commands in another workspace to its own one, ORCH-4460)."""
+    if not (here / ".orch").is_dir():
+        return ""
+    if _windows():
+        ways = ", ".join(f"{label}: {line}" for label, line in _clear_root_lines())
+        how = f"clear ORCH_ROOT in this window first ({ways})"
+    else:
+        how = "start the command with env -u ORCH_ROOT, for example: env -u ORCH_ROOT orch ticket list"
+    return (
+        f"\n  The workspace in {here} was not read or changed: ORCH_ROOT is set by whoever started this "
+        f"terminal or helper, and it wins over the folder you are in.\n  To work in {here}: {how}"
+    )
+
+
 def _env_root() -> Path | None:
     """ORCH_ROOT, when set and not empty (an empty value counts as unset): the workspace of whoever started
     this process (an agent in a copy of the folder must write to the real tickets). Strict: absolute, an
@@ -110,7 +126,7 @@ def _find_root() -> Path:
         _noted = True
         here = _walk_up()
         if here != env and not any(c in (here, *here.parents) for c in _copies_folders()):
-            print(f"Note: ORCH_ROOT sends this to {env}, not to {here}.", file=sys.stderr)
+            print(f"Note: ORCH_ROOT sends this to {env}, not to {here}.{_other_root(here)}", file=sys.stderr)
     return env
 
 
@@ -584,6 +600,13 @@ class _Parser(argparse.ArgumentParser):
     def __init__(self, *a, **kw):
         kw.setdefault("allow_abbrev", False)
         super().__init__(*a, **kw)
+
+    def add_subparsers(self, **kw):
+        # ORCH-5296: a command's parser names its subcommand as it likes (sub, space_cmd, checks_action);
+        # the name goes on the parsed line, so the checks every command passes read it (service_guard)
+        if len(self.prog.split()) == 2 and kw.get("dest"):  # `orch <command>`: its first level only
+            self.set_defaults(sub_dest=kw["dest"])
+        return super().add_subparsers(**kw)
 
     def error(self, message):
         import re
@@ -1643,7 +1666,7 @@ def run(args: argparse.Namespace) -> None:
     cmd, sub = args.cmd, getattr(args, "sub", None)
     from orch import service_guard
 
-    service_guard.command(root, cmd, sub, getattr(args, "by", None))
+    service_guard.command(root, cmd, service_guard.subcommand(args), getattr(args, "by", None))
     if os.environ.get("ORCH_TICKET"):  # only a run can be the Chat helper (chat.is_helper): skip the import
         from orch import chat
 
@@ -1689,6 +1712,13 @@ def run(args: argparse.Namespace) -> None:
             elif names := init_mod.recommended_names(root):
                 more.append(init_mod.optional_line(names))
                 text.append(more[-1])
+            for note in (
+                init_mod.reach_note(root),  # ORCH-4460: what the helper can not reach here
+                init_mod.passed_over_note(root),  # ORCH-4460: a helper it found is not signed in yet
+            ):
+                if note:
+                    more.append(note)
+                    text.append(note)
             text.append(init_mod.DETAILS)
         except (EOFError, KeyboardInterrupt):  # Ctrl-D / Ctrl-C at a question: no traceback
             raise init_mod.stopped(
@@ -1839,7 +1869,7 @@ def run(args: argparse.Namespace) -> None:
         if args.keep_key is not None:  # ORCH-3022: keep the text's password or token as a key for this ticket
             from orch import keepkey, renew
 
-            renew.not_helper(by())  # a person's action, like orch secret add
+            renew.not_helper(by(), renew.KEY_PERSON_ONLY)  # a person's action, like orch secret add
             texts = {"title": title, **{k: fields[k] for k in ("note", "done_when") if k in fields}}
             if long_text:
                 texts[tickets.LONG_TEXT_FIELD] = long_text
@@ -2032,7 +2062,7 @@ def run(args: argparse.Namespace) -> None:
         if args.keep_key is not None:  # ORCH-4312: keep the new text's password or token as a key for it
             from orch import keepkey, renew
 
-            renew.not_helper(by())  # a person's action, like orch secret add
+            renew.not_helper(by(), renew.KEY_PERSON_ONLY)  # a person's action, like orch secret add
             texts = {
                 **({"title": args.title} if args.title is not None else {}),
                 **{k: fields[k] for k in ("note", "done_when") if isinstance(fields.get(k), str)},
@@ -2104,14 +2134,20 @@ def run(args: argparse.Namespace) -> None:
         )
         _out(args, t, "Outcome saved.")
     elif cmd == "ticket" and sub == "artifacts":
+        from orch import copyfiles
+
+        copyfiles.gather(root, args.id)  # ORCH-4726: also what a helper made in a working copy
         rows = tickets.artifacts_list(root, args.id)
+        lines = [f"{r['name']}  {tickets._size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows]
+        words = {"proof": "evidence of a task", "phone": "from the phone"}
+        lines += [
+            f"{r['name']}  {tickets._size_text(r['size'])}  {words[r['from']]}  {r['path']}"
+            for r in tickets.other_files(root, args.id)
+        ]
         _out(
             args,
             rows,
-            "\n".join(
-                f"{r['name']}  {tickets._size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows
-            )
-            or "No files yet. Put them in: orch ticket artifacts-dir " + args.id,
+            "\n".join(lines) or "No files yet. Put them in: orch ticket artifacts-dir " + args.id,
         )
     elif cmd == "ticket" and sub == "title":
         t = tickets.set_auto_title(root, args.id, args.title, by(), args.description)
@@ -2604,6 +2640,13 @@ def run(args: argparse.Namespace) -> None:
         ):  # the answer is saved; a busy run only delays it reaching the agent
             runs_live.pass_answer(root, t["id"], q, who, wait=False)
         note = _addon_note(root, q)
+        key = re.search(r"\[key ([a-z][a-z0-9-]*)\]", str(q.get("answer") or ""))
+        if key and "[key " not in args.answer:  # ORCH-5203: the pasted key was kept, the answer names it
+            kept = (
+                f"Your answer held a key. orch kept it as {key[1]} for this ticket, and the ticket says "
+                f"[key {key[1]}] in its place. Its helper uses it with: orch secret env {key[1]} -- <command>"
+            )
+            note = f"{kept}\n{note}" if note else kept
         if q.get("kind") == "relay:allow" and args.via in (None, "cli") and _person_at_terminal():
             # ORCH-2530: a person answered the card at a terminal: applied now, in their own process, so the
             # allow that goes back is theirs (the later automation pass has no terminal, and an allow it sends

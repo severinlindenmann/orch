@@ -59,6 +59,7 @@ pub fn router(app: AppState) -> Router {
         .route("/app/frame", get(app_frame))
         .route("/app/frame.js", get(app_frame_js))
         .route("/v1/whoami", get(whoami))
+        .route("/v1/connect", post(crate::connect::redeem))
         .route("/v1/me", axum::routing::patch(patch_me))
         .route(
             "/v1/me/signing-key",
