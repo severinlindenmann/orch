@@ -763,10 +763,16 @@ def test_no_waiting_for_your_answer_wording_left():
 
 def test_no_bare_waiting_status_label_left():
     """5A/10A: the status word for a waiting ticket is "Needs you" everywhere (ids like 'waiting' stay).
-    ORCH-152: "Waiting" is the word only for a ticket that waits without a question (the board's Waiting lane)."""
+    ORCH-152: "Waiting" is the word only for a ticket that waits without a question (the board's Waiting lane).
+    ORCH-4858 (owner's pick): and for a helper that waits for something that is not the person."""
     import re
 
-    lane_words = ("['blocked', 'Waiting']", "lane === 'blocked' ? 'Waiting'")
+    lane_words = (
+        "['blocked', 'Waiting']",
+        "lane === 'blocked' ? 'Waiting'",
+        "you: 'Needs you', waiting: 'Waiting'",  # helpers.js HELPER_WORDS
+        "Waiting:'waiting'",  # live-layer.js: the helper's word back to its state
+    )
     for f in WEBDIR.glob("*.js"):
         text = f.read_text()
         for word in lane_words:
