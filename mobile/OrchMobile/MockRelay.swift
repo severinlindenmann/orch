@@ -14,6 +14,7 @@ actor MockRelay: RelayAPI {
     /// New-topic message id -> the ticket its ack named (ORCH-3546: an extra take sent with `join` goes on it).
     private var topicOfMessage: [String: String] = [:]
     private var mutes: [String: String?] = [:]
+    private var hiddenOnes: Set<String> = []
     private var removed: Set<String> = []
     private var usedCodes: Set<String> = []
     private var phoneSettings = PhoneSettings()
@@ -646,6 +647,7 @@ actor MockRelay: RelayAPI {
         for (id, name) in names.sorted(by: { $0.key < $1.key }) where !list.contains(where: { $0.id == id }) {
             list.append(Workspace(id: id, name: name, description: "", tags: [], online: true, lastSeen: Self.now(), openQuestions: open(id)))
         }
+        for i in list.indices { list[i].hidden = hiddenOnes.contains(list[i].id) }
         // Screenshots of Accept (ORCH-1204): `-mockSigningKey YES` lists a key for Pilatus, not accepted yet on the phone.
         if UserDefaults.standard.bool(forKey: "mockSigningKey"), let i = list.firstIndex(where: { $0.id == Self.pilatus }) {
             list[i].signingKey = Self.pilatusKey
@@ -1105,6 +1107,13 @@ actor MockRelay: RelayAPI {
         try await check()
         guard reachable(workspace) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }
         mutes[workspace] = .some(mute.wire)
+        guard let w = try await workspaces().first(where: { $0.id == workspace }) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }
+        return w
+    }
+    func setHidden(workspace: String, hidden: Bool) async throws -> Workspace {
+        try await check()
+        guard reachable(workspace) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }
+        if hidden { hiddenOnes.insert(workspace) } else { hiddenOnes.remove(workspace) }
         guard let w = try await workspaces().first(where: { $0.id == workspace }) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }
         return w
     }

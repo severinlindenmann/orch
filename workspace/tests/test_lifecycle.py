@@ -492,17 +492,17 @@ def test_an_answer_while_the_agent_runs_goes_in_as_input_no_second_agent(proj, r
 # ---------------------------------------------------------------- fb4: Continue on a finished ticket
 
 
-def test_continue_on_a_review_ticket_keeps_the_live_session_for_the_hour(proj, run, monkeypatch):
+def test_continue_on_a_review_ticket_keeps_the_live_session_for_ten_minutes(proj, run, monkeypatch):
     monkeypatch.setattr(runs_live, "_close", lambda root, rec, interrupt: None)
     monkeypatch.setattr(runs_live, "start_waiting", lambda root: None)
     monkeypatch.delenv("ORCH_RUN_IDLE_SECONDS", raising=False)
     tid = _new(run)
     rec = runs.claim(proj, tid, "human:t", "claude", "live", pid=os.getpid())
-    rec["live"] = {"state": "idle", "since": runs._iso(time.time() - 30 * 60)}
+    rec["live"] = {"state": "idle", "since": runs._iso(time.time() - 8 * 60)}
     runs._write(proj, rec)
     tickets.set_status(proj, tid, "review", "human:t")
-    assert runs_live.cleanup(proj) == []  # 30 min idle on a Review ticket: still open
-    rec["live"]["since"] = runs._iso(time.time() - 61 * 60)
+    assert runs_live.cleanup(proj) == []  # 8 min idle on a Review ticket: still open
+    rec["live"]["since"] = runs._iso(time.time() - 11 * 60)  # ORCH-4721: it ends at Review
     runs._write(proj, rec)
     assert runs_live.cleanup(proj) == [tid]
 

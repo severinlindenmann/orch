@@ -157,11 +157,11 @@ def test_team_rule_line(proj, run, new_ticket):
     assert _item(run, tid)["said"]["stale"] == "gone"
 
 
-def test_a_secret_in_the_quoted_words_is_refused(proj, run, new_ticket):
+def test_quoted_words_are_not_checked_for_passwords(proj, run, new_ticket):
     tid = new_ticket("Windows")
     (proj / ".orch" / "ask-when.md").write_text("- token ghp_" + "a" * 36 + "\n", encoding="utf-8")
-    assert _ask(run, tid, "--said", "rules:1")[0] == 2
-    assert tickets.load(proj, tid)["questions"] == []
+    assert _ask(run, tid, "--said", "rules:1")[0] == 0  # ORCH-4718
+    assert len(tickets.load(proj, tid)["questions"]) == 1
 
 
 def test_the_reviewer_never_answers_a_question_whose_quote_is_out_of_date(proj, run, new_ticket):
