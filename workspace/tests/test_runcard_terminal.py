@@ -328,3 +328,99 @@ def test_the_saved_output_never_holds_a_password_from_the_command(tk, run, here,
     text = (Path(root) / ".orch" / "tickets" / tid / "artifacts" / name).read_text()
     assert value not in text and "(hidden: looks like a secret)" in text
     assert "exit 0" in text and "Key made." in text
+
+
+# ------------------------------------------------------------------ any orch command (ORCH-4903)
+
+FIX = "orch review security 5670 fixed-by 5728"
+
+
+def _finding(root, tid):
+    """Pull request 5670 has a security finding still open; its review ran on ticket `tid`."""
+    from orch import runs, secreview
+
+    sha = "a2b2c2d" + "0" * 33
+    d = runs.run_dir(Path(root))
+    d.mkdir(parents=True, exist_ok=True)
+    state = {"security": {"prs": {"5670": {"sha": sha, "tid": tid, "key": "SEC-1"}}}}
+    (d / "release-keeper.json").write_text(json.dumps(state))
+    secreview.verdict(Path(root), 5670, "problems", "shared folders", "human:owner", sha[:7])
+
+
+def test_a_person_only_orch_command_makes_a_run_card(tk, run, here):
+    root, tid = tk
+    q = _card(run, tid, FIX, "--changes", "Notes that 5728 fixes the finding of 5670")
+    spec = _q(root, tid, q["id"])["card"]["run"]
+    assert spec["class"] == "copy" and spec["exe"] is None and "op" not in spec
+    assert spec["changes"] == "Notes that 5728 fixes the finding of 5670"
+    assert not runcard.phone_ok(_q(root, tid, q["id"]))  # the phone never runs it
+
+
+def test_an_orch_command_never_runs_by_a_click_alone(tk, run, here, monkeypatch):
+    from orch import localrun, runonce
+
+    root, tid = tk
+    q = _card(run, tid, FIX)
+    d = _digest(root, tid, q["id"])
+    monkeypatch.setattr(localrun, "_start", lambda *a, **k: pytest.fail("it ran"))
+    with pytest.raises(Refused, match="use Run in terminal"):
+        runonce.once(Path(root), tid, q["id"], d, by=ME, person=True, via="dashboard", confirmed=True)
+    # a job record written by hand is refused by the watcher too
+    rec = {"kind": "once", "by": ME, "ticket": tid, "argv": FIX.split(), "card": {"q": q["id"], "digest": d}}
+    with pytest.raises(Refused, match="use Run in terminal"):
+        runonce.verify(Path(root), rec)
+    with pytest.raises(Refused, match="your own terminal"):  # Run it now is not for it
+        runcard.run(Path(root), tid, q["id"], d, by=ME, person=True, via="dashboard", confirmed=True)
+    with pytest.raises(Refused, match="Only the signed-in person"):  # nor is a helper's call
+        runcard.run(Path(root), tid, q["id"], d, by="agent:x", person=True, terminal=True)
+
+
+@POSIX
+def test_the_person_runs_the_real_command_from_the_card(tk, run, here, monkeypatch):
+    """The owner's own case (ORCH-4683): his terminal carried a helper's variables, so orch took him for a
+    helper. The card's window runs this orch without them; the helper's own shell stays refused."""
+    from orch import secreview
+
+    root, tid = tk
+    _finding(root, tid)
+    q = _card(run, tid, FIX)
+    _open(root, tid, q["id"])
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("ORCH_RUN", "r_somebody")
+    code, out, err = run(*FIX.split()[1:])  # the helper's shell
+    assert code == 2 and "Only the security review helper" in out + err and "--run" in out + err
+    assert "fixed_by" not in secreview.read_verdicts(Path(root))["5670"]
+    rc = runcard.termrun(Path(root), tid, q["id"], _nonce(here), say=lambda s: None, ask=lambda: "")
+    last = (tickets.load(root, tid).get("run_attempts") or {}).get(q["id"])
+    assert rc == 0, last
+    assert secreview.read_verdicts(Path(root))["5670"]["fixed_by"] == 5728
+    got = _q(root, tid, q["id"])
+    assert got["answer"] == "I ran it" and got["answered_by"] == ME
+    saved = Path(root) / ".orch" / "tickets" / tid / "artifacts" / got["decision"]["ran"]["file"]
+    assert saved.read_text().startswith(f"$ {FIX}\n") and "5728" in got["decision"]["ran"]["output"]
+
+
+@POSIX
+def test_an_orch_command_that_fails_leaves_the_card_open(tk, run, here):
+    root, tid = tk
+    q = _card(run, tid, FIX)  # no security review of 5670 here: the real command refuses
+    _open(root, tid, q["id"])
+    rc = runcard.termrun(Path(root), tid, q["id"], _nonce(here), say=lambda s: None, ask=lambda: "")
+    assert rc == 1 and _q(root, tid, q["id"])["answer"] is None
+    assert tickets.load(root, tid)["run_attempts"][q["id"]]["exit"] == 2
+
+
+def test_it_is_always_this_orch(tk, run, here):
+    root, tid = tk
+    spec = runcard.parse(Path(root), FIX)
+    assert runcard.cardrun_argv(spec, runcard.cardrun_exe(spec)) == [*runcard._orch_argv(), *FIX.split()[1:]]
+
+
+def test_a_sign_in_link_is_never_kept(tk):
+    root, _ = tk
+    token = "TJsGXEzm4-dKtTzPIfQFmw189PuyrTgZ"
+    for line in (f"Setup part: #setup={token}", f"launch dashboard: http://127.0.0.1:8790/#launch={token}",
+                 json.dumps({"fragment": f"#setup={token}"})):  # fmt: skip
+        assert runcard.masked(Path(root), f"before\n{line}\nafter") == (
+            "before\n(hidden: looks like a secret)\nafter"
+        )

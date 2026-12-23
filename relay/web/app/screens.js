@@ -6,6 +6,15 @@
   const badge = (st) => `<span class="badge ${st === 'review' ? 'review' : st}">${esc(STATUS[st])}</span>`;
   const fileChip = (f) => `<span class="file-chip"><span class="file-type">${esc(((f.name || '').split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span><strong>${esc(f.name)}</strong><br><span class="meta">${esc(size(f.size))}</span></span></span>`;
   const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1024)) + ' KB');
+  // A file I sent, in my bubble: a picture with a preview that opens large, any other file a row that opens it.
+  function sentFiles(files) {
+    const pics = [], rest = [];
+    for (const f of files) (f.blob_id && IMG_MIME.has(f.mime) && blobUrl(f.blob_id) !== null ? pics : rest).push(f);
+    const data = (f) => `data-name="${esc(f.name)}"`;
+    const pic = (f) => { const u = blobUrl(f.blob_id); return `<button type="button" class="msg-pic" data-picture="${esc(f.blob_id)}" ${data(f)}>${u ? `<img src="${esc(u)}" alt="">` : '<span class="skeleton"></span>'}<span class="x-pic-cap meta">${esc(f.name)} · ${esc(size(f.size))} · tap to open</span></button>`; };
+    const row = (f) => (f.blob_id ? `<button type="button" class="file-chip msg-file" data-download="${esc(f.blob_id)}" ${data(f)}><span class="file-type">${esc(((f.name || '').split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span class="x-file-words"><strong class="truncate">${esc(f.name)}</strong><span class="meta">${esc(size(f.size))} · tap to open</span></span></button>` : fileChip(f));
+    return (pics.length ? `<div class="msg-pics" data-count="${pics.length}">${pics.map(pic).join('')}</div>` : '') + rest.map(row).join('');
+  }
   const firstLine = (s) => String(s || '').split('\n')[0].trim();
 
   // ---- what waits for the person, from every workspace ----
@@ -111,20 +120,20 @@
   // ---- a chat: a workspace's own conversation, with the open questions of its tickets as cards ----
   function bubble(it) {
     const mine = it.k === 'me';
-    const files = (it.files || []).map((f) => fileChip(f)).join('') + (it.location ? locationChip(it.location) : '');
+    const files = (mine ? sentFiles(it.files || []) : (it.files || []).map((f) => fileChip(f)).join('')) + (it.location ? locationChip(it.location) : '');
     const state = !mine ? '' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} Waits for the connection</span>` : it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`;
     return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${it.result ? 'Result' : 'Helper'}</span>`}
-      ${it.text ? `<span class="thread-line-text">${esc(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
+      ${it.text ? `<span class="thread-line-text">${rich(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
   }
   function cardLine(inner, at) { return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble is-card">${inner}<span class="msg-time">${esc(when(at))}</span></div></div>`; }
   function v2Html(m) {
     if (m.kind === 'request') return requestCard(m);
     if (m.kind === 'command') return commandCard(m);
-    if (m.subtype === 'update') return `<p class="sys-line">${esc(m.summary || '')}</p>`;
+    if (m.subtype === 'update') return `<p class="sys-line">${rich(m.summary || '')}</p>`;
     const more = detailsFold(m);
-    if (isDev(m.from)) return `<div class="thread-line msg-row mine"><div class="msg-bubble"><span class="thread-line-text">${esc(m.summary || '')}</span>${more}<div class="x-foot"><span class="msg-state sent">${m.from === DEV.id ? 'Sent' : m.via && m.via.by === 'browser' ? 'From another browser' : 'From the phone'}</span><span class="msg-time">${esc(when(m.created_at))}</span></div></div></div>`;
+    if (isDev(m.from)) return `<div class="thread-line msg-row mine"><div class="msg-bubble"><span class="thread-line-text">${rich(m.summary || '')}</span>${more}<div class="x-foot"><span class="msg-state sent">${m.from === DEV.id ? 'Sent' : m.via && m.via.by === 'browser' ? 'From another browser' : 'From the phone'}</span><span class="msg-time">${esc(when(m.created_at))}</span></div></div></div>`;
     const sp = DEV.web && R.canSpeak({ text: m.summary, speak: m.body && m.body.speak }, speakSetting()) ? speakBtn(m.id, m.summary, (wsById(wsOfItem(m)) || {}).name) : '';
-    return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble"><span class="msg-from">${m.subtype === 'result' ? 'Result' : 'Helper'}</span><span class="thread-line-text">${esc(m.summary || '')}</span>${more}${sp ? `<div class="x-foot">${sp}<span class="msg-time">${esc(when(m.created_at))}</span></div>` : `<span class="msg-time">${esc(when(m.created_at))}</span>`}</div></div>`;
+    return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble"><span class="msg-from">${m.subtype === 'result' ? 'Result' : 'Helper'}</span><span class="thread-line-text">${rich(m.summary || '')}</span>${more}${sp ? `<div class="x-foot">${sp}<span class="msg-time">${esc(when(m.created_at))}</span></div>` : `<span class="msg-time">${esc(when(m.created_at))}</span>`}</div></div>`;
   }
 
   // The lines of one conversation: a ticket (ws/ticket id) or a workspace's own chat.
@@ -203,7 +212,7 @@
     const label = g ? 'Write to the group' : t ? 'Write about this ticket' : 'Write a message';
     return `<form class="x-composer" data-composer${g ? ` data-group="${esc(g.key)}"` : ''}><div class="menu-pop x-mentions" role="listbox" aria-label="Workspaces in this chat" data-mention-list hidden></div><div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
       <div class="x-composer-line"><label class="btn icon ghost" aria-label="Add files or photos">${ic('clip', 18)}<input type="file" class="sr-only" data-attach multiple></label>
-      <input class="input" name="text" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(label)}"${V.sending ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}>
+      <textarea class="input" name="text" rows="1" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(label)}"${V.sending ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}></textarea>
       ${geoButton()}${micButton('composer')}
       <button class="btn primary" type="submit" aria-label="Send"${V.sending ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
       ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note>${esc(note)}</p></form>`;
@@ -356,6 +365,8 @@
     if (ns && (V.kind === 'chat' || V.kind === 'group')) ns.scrollTop = keep == null ? ns.scrollHeight : keep;
     else if (ns && keep != null) ns.scrollTop = keep;
     if (typed) typed();
+    growBox();
+    if (ns && keep == null && (V.kind === 'chat' || V.kind === 'group')) ns.scrollTop = ns.scrollHeight;
     // one filled button per screen: Send steps back while a card in the pane has its own main button
     const send = pane.querySelector('[data-composer] button[type=submit]');
     if (send) { const quiet = !!pane.querySelector('.b-scroll .btn.primary'); send.classList.toggle('primary', !quiet); send.classList.toggle('outline', quiet); }
@@ -373,6 +384,16 @@
     const talk = $('#b-thread [data-new] .x-talk');
     if (talk) { const b = talk.querySelector('[data-mic]'); b.setAttribute('aria-pressed', String(V.rec === 'new')); talk.querySelector('p strong').textContent = V.rec === 'new' ? (V.recBusy ? 'Writing it down…' : 'Listening… tap again when you are done') : 'Say what you need'; }
     const go = $('#b-thread [data-new] [type=submit]'); if (go) { go.disabled = !!V.sending; go.setAttribute('aria-busy', String(!!V.sending)); }
+  }
+  // The message box is as high as its words (up to the style's about five lines); empty, as high as its hint needs.
+  function growBox() {
+    const el = $('#b-thread [data-composer] [name=text]');
+    if (!el) return;
+    const empty = !el.value;
+    if (empty) el.value = el.placeholder;
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + el.offsetHeight - el.clientHeight + 'px';
+    if (empty) el.value = '';
   }
   // Words typed but not sent (the message box, a comment, an own answer) stay when the pane is drawn again, also when
   // the focus is elsewhere (a Send that failed, a new item arriving).

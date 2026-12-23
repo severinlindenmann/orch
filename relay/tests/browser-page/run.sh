@@ -46,4 +46,4 @@ curl -fs "$PUB/health" > /dev/null || { echo "the relay did not answer on $PUB/h
 node --test "$here/../../web/app/rules.test.js"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
-for s in ${ONLY:-webapp clickthrough screens install more walk places continue history}; do node "$here/$s.mjs"; done
+for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat}; do node "$here/$s.mjs"; done
