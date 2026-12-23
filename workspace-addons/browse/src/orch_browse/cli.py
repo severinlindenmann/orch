@@ -396,6 +396,8 @@ def _real(root: Path, ref: str | None, run: str | None, rest: list[str], as_json
 
     def ticket() -> str:
         own = os.environ.get("ORCH_TICKET")
+        if os.environ.get("ORCH_RUN") and not own:
+            raise Refused("This run has no ticket of its own, so it cannot attach.")
         tid = _ticket(root, ref)
         if own and _in_helper() and tid != _ticket(root, own):
             raise Refused("A helper attaches for its own ticket only.")

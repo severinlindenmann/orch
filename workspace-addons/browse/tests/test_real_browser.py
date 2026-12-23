@@ -69,6 +69,9 @@ def test_a_helper_attaches_for_its_own_ticket_only(ws, folder, capsys, monkeypat
     assert doc["ticket"] == A and doc["endpoint"].startswith("http://127.0.0.1:4242/")
     assert cli.main(["real", "attach", "--ticket", B]) == 2
     assert "own ticket only" in capsys.readouterr().out
+    monkeypatch.delenv("ORCH_TICKET")
+    assert cli.main(["real", "attach", "--ticket", A]) == 2
+    assert "no ticket of its own" in capsys.readouterr().out
 
 
 def test_other_systems_say_so(ws, folder, capsys, monkeypatch):

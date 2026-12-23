@@ -218,7 +218,8 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   tabs; a key nobody used for 24 hours ends.
 - **The network** (`OpenFilter`): every site, this computer and the local network. Refused by address after the one
   lookup: cloud metadata (`netcheck.METADATA`), and on this computer the browser's, the door's and the filter's own port.
-- **Limits, said plainly**: a program of the same user can read the profile and find the private port. Tickets share
+- **Limits, said plainly**: a program of the same user can read the profile, and any program on this computer,
+  another account's too, can search for the private port and drive the browser: use it on a computer you do not share. Tickets share
   logins, so one logging out logs out all. A popup's first moments are not seen by its helper. Downloads go to the
   browser's own folder until ORCH-4535. A computer that reaches the web only through a company proxy is not supported yet.
 - **Tests**: `test_door.py` (the rules, against a stand-in browser), `test_open_filter.py`, `test_real_browser.py` (two

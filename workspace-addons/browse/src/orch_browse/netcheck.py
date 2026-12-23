@@ -334,6 +334,7 @@ METADATA = frozenset(
         "168.63.129.16",  # Azure's machine agent
         "fd00:ec2::254",
         "fd00:ec2::23",
+        "fd00:42::42",  # Scaleway
         "fd20:ce::254",  # Google over IPv6
     )
 )

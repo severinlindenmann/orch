@@ -130,5 +130,10 @@ def mq1(e):
                 check_rc=True)[1].strip()  # fmt: skip
     e.orch(ws, "review", "security", "6", "problems", "the token is compared with ==", "--sha", head)
     e.orch(ws, "github", "release")
+    # ORCH-4904: a "problems" verdict asks nothing; the release waits and one line on the role ticket says so
+    lines = [q for q in e.orchj(ws, "ticket", "show", role)["questions"] if q.get("itself")]
+    check(len(lines) == 1 and "security review of pull request #6" in lines[0]["text"], f"one line: {lines}")
+    check("Release anyway" in lines[0]["options"], f"the line offers the way back: {lines}")
+    check(any("compared with ==" in f for f in lines[0].get("facts") or []), f"the line has the finding: {lines}")
     _, out, _ = e.orch(ws, "review", "list")
-    check("security review of pull request #6" in out, f"a problems verdict puts a card up: {out!r}")
+    check("Nothing waits for you" in out, f"no card waits for the person: {out!r}")

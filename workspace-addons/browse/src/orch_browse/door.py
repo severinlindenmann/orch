@@ -331,6 +331,10 @@ class Client:
                 self._own(params)
             await self._pass(back, method, params, None)
             return None
+        if method in ("Browser.grantPermissions", "Browser.setPermission") and not params.get("origin"):
+            raise Refuse(
+                "Name the site this is for: without one it would hold for every site and every ticket."
+            )
         if method in ROOT_PASSED:
             await self._pass(back, method, params, None)
             return None

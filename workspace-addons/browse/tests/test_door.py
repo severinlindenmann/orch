@@ -238,6 +238,9 @@ async def test_nothing_logs_everyone_out_or_changes_the_whole_browser():
             assert (await a(bad))["message"] == g.WIPE_TEXT
         for quiet in g.ANSWERED:
             assert await a(quiet) == {} and await a(quiet, {}, sid) == {}
+        for grant in ("Browser.grantPermissions", "Browser.setPermission"):
+            assert "Name the site" in (await a(grant))["message"]
+            assert await a(grant, {"origin": "https://a.test"}) == {}
         assert "one shared set" in (await a("Target.createBrowserContext"))["message"]
         heard = {m for _, m in door.fake.heard}
         assert not heard & (g.WIPES | g.ANSWERED | {"Target.createBrowserContext", "Target.setAutoAttach"})
