@@ -1857,7 +1857,8 @@ window.DOCS_SAMPLE = {
    "good": [
     "Small web apps go online too: the server tests and starts the new version and keeps the old one running if it fails. Apps are not locked: they are private by link unless the admin allows public ones.",
     "Pin the files and apps you open often: they stay on top of the Publish page. Pins are kept on this computer only, so they work while the server can't be reached; stopping a share takes its pin away.",
-    "Chats show a small preview of the link: a cropped picture, or the kind of file, never its name. The preview is not locked, the file is. Turn it off in Settings, or for one file."
+    "Chats show a small preview of the link: a cropped picture, or the kind of file, never its name. The preview is not locked, the file is. Turn it off in Settings, or for one file.",
+    "A program such as a print shop's can get a plain download link: one file, up to 200 MB, for up to 7 days. It is not locked: anyone with the link can download it. The publish admin turns this on for a workspace."
    ],
    "related": [
     "safety"
@@ -3014,7 +3015,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A copy on another computer is a preview; sharing with a team is not there yet."
+    "A copy on another computer is a preview; sharing with a team is not there yet.",
+    "Encrypted copy: once a day into a folder you choose, with evidence and chats; only your recovery code opens it."
    ],
    "related": [],
    "tech": {
@@ -3026,6 +3028,10 @@ window.DOCS_SAMPLE = {
      [
       "orch sync now --json",
       "sync once now"
+     ],
+     [
+      "orch sync copy status",
+      "when was the last encrypted copy?"
      ]
     ],
     "files": [

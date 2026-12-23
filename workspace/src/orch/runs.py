@@ -861,6 +861,9 @@ def claim(
     record. prepare: a prepare-only run (ORCH-738): the ticket stays in Backlog, marked Preparing.
     lead: the space whose lead helper holds the ticket (ORCH-4226, a hand claim): the same lock and the same
     one-run-per-ticket rule as every other claim; see lead_renew, lead_release and stale_hand_claim."""
+    from orch import service_guard
+
+    service_guard.work(root)  # ORCH-5296: never for a helper run of another workspace
     ticket = tickets.load(root, tid)
     with locked(root, tid):
         if prepare:
@@ -2396,6 +2399,9 @@ def plan(
         "permissions": perm,
         "workdir": str(workdir_for(root, read(root, tid), tid)),
     }
+    perm_note = adapters.permission_note(name, root, perm, person)
+    # ORCH-4460: the helper hears it too; it saw only a printer or a picture tool fail, with no reason
+    limits = f"\n\n{perm_note} {REACH_ASK}" if perm_note and prompt is None else ""
     argv = None
     resumed = False
     if sid and a["capabilities"]["resume"]:
@@ -2407,7 +2413,9 @@ def plan(
             ),
             None,
         )
-        v["prompt"] = prompt if prompt is not None else resume_prompt(ticket, items, since, name, root)
+        v["prompt"] = (
+            prompt if prompt is not None else resume_prompt(ticket, items, since, name, root) + limits
+        )
         argv = adapters.render(name, "resume", mode, v, root)
         resumed = argv is not None
     new_session = None
@@ -2442,6 +2450,7 @@ def plan(
                 block = harness.start_text(root)
                 if block:
                     text = f"{block[:6000]}\n\n{text}"
+            text += limits
         v.update(prompt=text, new_session=new_session)
         argv = adapters.render(name, "fresh", mode, v, root)
         if argv is None:
@@ -2462,7 +2471,6 @@ def plan(
         from orch import acctrun
 
         argv = acctrun.wrap(argv, subscription, name, root)
-    perm_note = adapters.permission_note(name, root, perm, person)
     return {
         "agent": name,
         "adapter": a["adapter"],
@@ -2493,6 +2501,12 @@ def keep_subscription(root: Path, tid: str, run: str, subscription: dict | None,
 
     with contextlib.suppress(Exception):
         tickets.log(root, tid, acctrun.start_line(subscription), by)
+
+
+REACH_ASK = (
+    "When a step fails because of this, do not try it again and do not work around it: say so on the ticket "
+    "with orch ask, and go on with the other steps."
+)
 
 
 def _session_over(root: Path, name: str, sid: str, folder: Path, row: dict) -> str | None:
@@ -2752,8 +2766,9 @@ def start(
     addons_win: an add-on's wait (Usage, Monitor) refuses also a person's start (`orch space send`,
     ORCH-4226).
     signin_first: refuse the start while the helper tool is signed out (`orch run start`, ORCH-4887)."""
-    from orch import runs_live, worktrees
+    from orch import runs_live, service_guard, worktrees
 
+    service_guard.work(root)  # ORCH-5296: before anything is planned, queued or spawned
     if prepare and not _prepare:
         return start_prepare(root, tid, by, agent=agent)
     tickets.load(root, tid)  # an unknown ticket is refused before anything is planned or spawned
@@ -3034,7 +3049,12 @@ def start(
             proc = subprocess.Popen(
                 cmd,
                 cwd=root,
-                env={**os.environ, "ORCH_ROOT": str(root), **diag.trace_env()},
+                # a start from inside a helper: that helper's key, gateway and MCP door stay with it
+                env={
+                    **launchenv.without_handed(dict(os.environ)),
+                    "ORCH_ROOT": str(root),
+                    **diag.trace_env(),
+                },
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=errlog,
@@ -3209,9 +3229,11 @@ def workdir_for(root: Path, rec: dict | None, tid: str | None = None) -> Path:
 def _agent_environ(root: Path) -> dict:
     """The agent's environment: ours without ORCH_VIA and ORCH_ADDON. A page or an add-on that started the run
     is not where the agent's own changes come from. ORCH_ROOT (always overwritten) names the workspace, so an
-    agent working in a copy of the folder still writes to the real tickets."""
-    drop = ("ORCH_VIA", "ORCH_ADDON", "ORCH_MCP_KEY")  # the last: another run's MCP door
-    env = {k: v for k, v in os.environ.items() if k not in drop}
+    agent working in a copy of the folder still writes to the real tickets. When a helper starts this run,
+    what orch handed to that helper alone (its key, its gateway address and token, the key of its MCP door)
+    is left behind (ORCH-5165)."""
+    drop = ("ORCH_VIA", "ORCH_ADDON")
+    env = {k: v for k, v in launchenv.without_handed(dict(os.environ)).items() if k not in drop}
     if os.name != "nt":  # a run started from a terminal app: none of its variables or folders (ORCH-3317)
         env = launchenv.without_terminal(env)
     return {**env, "ORCH_ROOT": str(root)}

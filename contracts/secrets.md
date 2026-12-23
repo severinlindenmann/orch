@@ -211,6 +211,18 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   the key). The value is never in the ticket, its history, the answer or a record. `[key <name>]` is a placeholder
   for the scanner like `[hidden]`: a profile name only, followed by a space or the line end; anything glued to it is
   scanned as a value.
+- **A key pasted into an answer (ORCH-5203).** An answer is never refused for a password (ORCH-4718). When a person's
+  own answer (not a helper's, not a Review decision) holds exactly one key of a known make (the scanner's `api-key`,
+  `github-token`, `gitlab-or-slack-token` and `api-token` patterns, random-looking, 8 characters or more; not an id
+  that needs a separate secret, such as an AWS key id or a Twilio key SID)
+  that the question does not show already, orch keeps it as above for that ticket (names `api-key`, `github-token`,
+  `token`, `api-token`, numbered when taken) before the answer is saved, and the answer, the history and
+  the output say `[key <name>]`; the history line names `orch secret env <name> -- <command>` for the helper. A label
+  and a password, a web address, a publish link, a login token and two different keys stay as written. A key that
+  cannot be kept leaves the answer as written; an answer that is not saved leaves no key. The rest of the answer is
+  not checked. An answer from a phone is kept the same way, and once it is on the ticket the message saved in
+  `.orch/inbox` (and what `orch relay inbox` prints) says `[key <name>]` too, without the envelope's bytes. A phone's
+  answer that is not applied (the question was answered already) is saved as sent.
 - **Keep it as a key on ticket edit, long texts and epic parts (ORCH-4312).** `orch ticket edit` refused for a secret
   answers the same `secret_in_ticket` JSON with `keep_name`; `orch ticket edit ... --keep-key <name>` (a person only)
   cuts the value out of the texts being changed (title, note, done-when), saves them with `[key <name>]` and keeps the

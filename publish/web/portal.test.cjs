@@ -27,7 +27,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  click(d.querySelector('[data-edit]'));
  check('P-025 edit exposes readonly workspace id',()=>{assert.equal(d.querySelector('#workspace-id').readOnly,true);assert.equal(d.querySelector('#workspace-id').value,'ws_demo_a')});
  click(d.querySelector('[data-copy-id]'));await tick();check('P-025 Copy writes only workspace id',()=>assert.equal(copied,'ws_demo_a'));
- const form=d.querySelector('#editor form');form.elements.name.value='';form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();
+ const form=d.querySelector('#editor form');check('ORCH-5069 plain links are off and said to be unencrypted',()=>{assert.equal(form.elements.raw.checked,false);assert.match(form.elements.raw.closest('label').textContent,/not encrypted/)});form.elements.name.value='';form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();
  check('P-003 empty name error below field',()=>{assert.equal(d.querySelector('#name-error').hidden,false);assert.equal(d.querySelector('#name-error').textContent,'Enter a workspace name.');assert.equal(d.activeElement,form.elements.name);assert.ok(form.querySelector('.danger-zone'))});
  await go('api');const examples=d.querySelectorAll('[data-example]');
  for(const button of examples){click(button);await tick();assert.equal(copied,button.previousElementSibling.textContent);assert.ok(copied.includes('$ORCH_TOKEN'));assert.ok(!copied.includes('demo'))}
@@ -37,6 +37,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  // The master date formatter is not yet served by the portal kit (b301 handoff).
  w.eval(read('workspace/src/orch_ui/static/date.js'));await go('files');
  check('P-026 encryption explanation precedes files and master timestamps distinguish them',()=>{assert.match(d.querySelector('.page-heading').textContent,/File names and contents are encrypted/);const times=[...d.querySelectorAll('.item p.meta')].map(p=>p.textContent);assert.equal(new Set(times).size,3);assert.equal(d.querySelectorAll('[data-menu]').length,3)});
+ check('ORCH-5069 with only encrypted files nothing speaks of plain links',()=>assert.doesNotMatch(d.querySelector('#view').textContent,/plain link/i));
+ w.portalDemo.files[2].raw=true;await w.testPortal.render();check('ORCH-5069 a plain file is marked and the page no longer says all is encrypted',()=>{assert.equal(d.querySelectorAll('.item .chip.warning').length,1);assert.match(d.querySelector('.page-heading').textContent,/except files behind a plain link/)});delete w.portalDemo.files[2].raw;await w.testPortal.render();
  check('ORCH-4629 only a file with a chat preview offers Remove preview',()=>assert.equal(d.querySelectorAll('[data-unpreview]').length,1));
  click(d.querySelector('[data-unpreview]'));await tick();check('ORCH-4629 Remove preview takes it away and keeps the file',()=>{assert.equal(d.querySelectorAll('[data-unpreview]').length,0);assert.equal(d.querySelectorAll('.item').length,3)});
  await go('workspaces');check('PFX-02 change card says Confirm and Needs your OK',()=>{assert.match(d.querySelector('#view').textContent,/Needs your OK/);assert.equal(d.querySelector('[data-act=approve]').textContent,'Confirm')});
