@@ -94,7 +94,7 @@ def _service_line(r: dict, w: int = 12, here: bool = False) -> str:
         seen = services.ago(r["last_seen"])
         return f"  {r['addon']:<{w}}not running (last seen {seen}) - start it: orch start"
     url = services.local_url(r.get("url"))
-    how = " - open it: orch login" if here and url and r["addon"] == "dashboard" else ""
+    how = " - open it: orch login" if here and url and r["addon"] == pagelaunch.LAUNCH_SERVERS[0] else ""
     return f"  {r['addon']:<{w}}" + (url + how if url else f"running (pid {r.get('pid')})")
 
 
