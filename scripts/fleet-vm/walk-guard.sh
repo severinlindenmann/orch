@@ -21,7 +21,7 @@ def sock():
     return s
 port, end = 8103, time.time() + 12
 ls = sock(); ls.bind(("127.0.0.1", port))
-peer = struct.pack("=H2x4s120x", socket.AF_INET, socket.inet_aton("127.0.0.1"))  # packets without a signature are
+peer = struct.pack("=H2x4s120x", socket.AF_INET, socket.inet_aton("127.0.0.1"))  # packets without the MD5 option are
 ls.setsockopt(socket.IPPROTO_TCP, 14, peer + struct.pack("=BBHi80s", 0, 0, 1, 0, b"k"))  # dropped: the client waits
 ls.listen(5)
 while time.time() < end:
