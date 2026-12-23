@@ -55,6 +55,16 @@ summary = "Look up the ticket's pull requests and their checks"
 who = "anyone"
 writes = ["refs", "ext.pull-requests"]
 
+# The Merge queue card on its Settings page (ORCH-5019): `orch pull-requests act <verb> --by X --json -- <value>`,
+# the same as `orch pull-requests queue set`.
+[acts.group-size]
+summary = "Set how many pull requests go into one merge queue group"
+who = "people"
+
+[acts.group-check]
+summary = "Set how a merge queue group is checked: on GitHub, on this computer, or both"
+who = "people"
+
 [[selfcheck]]                              # after every update: pull requests in line have a runner
 label = "Merge queue runner"
 fails = "the merge queue runner is not running while pull requests wait"
