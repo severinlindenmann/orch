@@ -28,8 +28,11 @@ def _checks_line(root: Path) -> str:
     return line
 
 
-def init(root: Path, code: str | None = None, new: bool | None = None) -> list[str]:
-    """Returns plain-words lines about what is in place. `new`: no orch here before this `orch init`
+def init(
+    root: Path, code: str | None = None, new: bool | None = None, warn_to: list[str] | None = None
+) -> list[str]:
+    """Returns plain-words lines about what is in place (`init --json`; people read them in orch doctor).
+    `warn_to` gets the ones a person must see now. `new`: no orch here before this `orch init`
     (is_new, asked before anything was written); None works it out from the ticket folder."""
     from orch import config
 
@@ -62,6 +65,7 @@ def init(root: Path, code: str | None = None, new: bool | None = None) -> list[s
     from orch import health
 
     health.prepare(root)  # orch's own folder for the connection check, marked for the helper tool (ORCH-3154)
+    warns = warn_to if warn_to is not None else []
     lines = [
         "Skill       .agents/skills/orch/SKILL.md (local; not part of your team's files)",
     ]
@@ -77,26 +81,57 @@ def init(root: Path, code: str | None = None, new: bool | None = None) -> list[s
         left = None if ours else harness.local_file_left(root, fn)
         if left:
             lines.append(left)
+            warns.append(left)
     for name, rel, warn in reminders:
         label = adapters.load(name)["label"]
+        if warn:
+            warns.append(warn)
         lines.append(warn or f"Reminder    {rel} (local; {label} is reminded of work with no ticket)")
     # R1.3: a folder with no git hears nothing about git (ORCH-3405)
     if harness._git_exclude(root) is not None:
         lines.append("Local only  orch files stay out of git (.git/info/exclude)")
-    lines += [
-        "Tickets     .orch/tickets/ (stay on this computer, never committed)",
-        f"Ticket keys {code}-1, {code}-2, ... (change the code: orch config set workspace.code <code>)",
-        adapters.permission_line(root),
-        *([w] if (w := harness.git_visible_warning(root)) else []),
-    ]
+    lines += setup_facts(root)
+    if w := harness.git_visible_warning(root):
+        lines.append(w)
+        warns.append(w)
     return lines
 
 
+def setup_facts(root: Path) -> list[str]:
+    """How this workspace is set up, for orch doctor and `init --json`; init prints a short version."""
+    from orch import config
+
+    code = config.workspace_code(root)
+    keys = f"Ticket keys {code}-1, {code}-2, ... (change the code: orch config set workspace.code <code>)"
+    return [
+        "Tickets     .orch/tickets/ (stay on this computer, never committed)",
+        *([keys] if code else []),
+        adapters.permission_line(root),
+        CONSENT,
+    ]
+
+
+def tickets_line(root: Path) -> str:
+    from orch import config
+
+    code = config.workspace_code(root)
+    return f"Tickets     .orch/tickets/ (stay on this computer), keys {code}-1, {code}-2, ..."
+
+
+def turned_on_line(names: list[str]) -> str:
+    """The add-ons just turned on, by the names the dashboard uses."""
+    from orch import addons
+
+    if not names:
+        return "Turned on   nothing new (the recommended add-ons are on, or this install has none)"
+    return f"Turned on   {', '.join(addons.display_title(n) for n in names)}"
+
+
 FIRST_TICKET = 'orch ticket new "<title>"'
-READY = "orch is ready in this folder: local tickets work now."
-CAN_USE = "Your agent can now use tickets."
-CONSENT = "Your agent will be allowed to work in this folder."  # consent for a live start's folder trust
-NO_AGENT = "No agent found yet. Optional: install one (orch agents lists them), then run orch init again."
+READY = "orch is ready in this folder."
+DETAILS = "Details: orch doctor"
+CONSENT = "Your helper is allowed to work in this folder."  # consent for a live start's folder trust
+NO_AGENT = "Helper      none found yet (optional: install one from orch agents, then run orch init again)"
 
 
 STARTER_TITLE = "Set up this workspace"
@@ -197,7 +232,10 @@ def recommended_names(root: Path) -> list[str]:
 
 
 def optional_line(names: list[str]) -> str:
-    return f"Optional    {', '.join(names)}: orch init --recommended (shows what it adds and asks first)"
+    from orch import addons
+
+    titles = ", ".join(addons.display_title(n) for n in names)
+    return f"Optional    {titles}: orch init --recommended (shows what it adds and asks first)"
 
 
 def recommended(root: Path, yes: bool = False, interactive: bool = False) -> list[str]:
@@ -273,9 +311,6 @@ def recommended(root: Path, yes: bool = False, interactive: bool = False) -> lis
     return names
 
 
-_SIGNIN_NOTE: dict[str, str] = {}  # root -> the "not signed in yet" line init ends with (ORCH-4159)
-
-
 def _login_works(name: str) -> tuple[bool | None, str | None]:
     """(signed in?, its sign-in command) for a built-in helper tool, by its own status command (health
     recipe). None: the tool has no login check or gave no readable answer."""
@@ -300,25 +335,22 @@ def _login_works(name: str) -> tuple[bool | None, str | None]:
 def _signed_in_first(found: list[dict]) -> tuple[dict, str | None]:
     """init --yes: the first found helper that is signed in (e2e r12: it took a signed-out helper and the
     first Home was blocked). The first found one stays when it is signed in or cannot tell; when none is
-    signed in it stays too, with the one line init ends with."""
+    signed in it stays too, with the words init puts after its name."""
     works, how = _login_works(found[0]["name"])
     if works is not False:
         return found[0], None
     for r in found[1:]:
         if _login_works(r["name"])[0] is True:
             return r, None
-    label = found[0]["label"]
-    run = f"run {how}" if how else "sign in to it"
-    return found[0], f"{label} is not signed in yet: {run}, or pick another helper in Settings > Helper."
+    return found[0], f"not signed in yet: run {how}" if how else "not signed in yet"
 
 
-def signin_note(root: Path) -> str | None:
-    """The line init ends with when the helper it picked is not signed in, once."""
-    return _SIGNIN_NOTE.pop(str(root), None)
+def _helper_line(label: str, more: str | None = None) -> str:
+    return f"Helper      {label}" + (f" ({more})" if more else "")
 
 
 def choose_agent(root: Path, yes: bool = False, interactive: bool = False) -> str:
-    """Which agent does the work here: asked once (found agents + Other); --yes takes the first found.
+    """Which helper does the work here: asked once (found ones + Other); --yes takes the first found.
     Returns one plain line to show."""
     from orch import config
 
@@ -327,7 +359,7 @@ def choose_agent(root: Path, yes: bool = False, interactive: bool = False) -> st
     if cur:
         try:
             adapters.load(cur, root)
-            return f"Agent: {adapters.load(cur, root)['label']}."
+            return _helper_line(adapters.load(cur, root)["label"])
         except Refused:
             pass  # the saved name no longer exists: ask again
     found = [r for r in adapters.detect() if r["found"]]
@@ -340,18 +372,15 @@ def choose_agent(root: Path, yes: bool = False, interactive: bool = False) -> st
     if yes or not interactive:
         pick, why = _signed_in_first(found)
         _save(root, pick["name"])
-        if why:
-            _SIGNIN_NOTE[str(root)] = why
-        first = pick is found[0]
-        return f"Agent: {pick['label']} ({'found first' if first else 'signed in'})."
-    print("Which agent does the work?")
+        return _helper_line(pick["label"], why)
+    print("Which helper does the work?")
     for i, r in enumerate(found, 1):
         print(f"  {i}) {r['label']}  (found{', ' + r['version'] if r['version'] else ''})")
     print(f"  {len(found) + 1}) Other: type its command")
     ans = input("Pick [1]: ").strip() or "1"
     if ans.isdigit() and 1 <= int(ans) <= len(found):
         _save(root, found[int(ans) - 1]["name"])
-        return f"Agent: {found[int(ans) - 1]['label']}."
+        return _helper_line(found[int(ans) - 1]["label"])
     if ans == str(len(found) + 1):
         return _other(root)
     raise Refused(f"'{ans}' is not on the list. Run orch init again.")
@@ -370,10 +399,10 @@ def _other(root: Path) -> str:
     if not config.NAME_RE.match(name):
         raise Refused(f"'{name}' is not a name orch can use. Use lowercase letters, digits and '-'.")
     if name in adapters.builtin_names() or name in config.agent_entries(root):
-        raise Refused(f"There is already an agent called '{name}'. Pick another name; nothing was changed.")
+        raise Refused(f"There is already a helper called '{name}'. Pick another name; nothing was changed.")
     cmd = input("Command (use {prompt} where the task goes): ").strip()
     if not cmd:
-        return "No agent chosen. Optional: run orch init again to add one."
+        return "Helper      none chosen (optional: run orch init again to add one)"
     from orch import tickets
 
     if not (1 <= len(cmd) <= 500 and "\n" not in cmd and "\r" not in cmd):
@@ -381,4 +410,4 @@ def _other(root: Path) -> str:
     who = tickets.acting_by(None)
     config.add_agent(root, name, cmd, approve=True, by=who)  # a person: approve ONLY what they typed
     _save(root, name)
-    return f"Agent: {name} (starts fresh each run; it cannot continue a conversation)."
+    return _helper_line(name, "starts fresh each run; it cannot continue a conversation")

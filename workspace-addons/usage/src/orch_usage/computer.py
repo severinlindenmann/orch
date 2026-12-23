@@ -447,10 +447,10 @@ def take_over(root: Path, shared: Path, who: str) -> bool:
 
 def _switching_on(root: Path) -> bool:
     """Switch by itself (switching.switching_on, read here without importing switching)."""
-    from . import switching
+    from . import route, switching
 
     try:
-        return switching.switching_on(root)
+        return switching.switching_on(root) and not route.in_use(root)  # ORCH-4911: then nothing is switched
     except Exception:  # noqa: BLE001 - the history line is words only
         return False
 
