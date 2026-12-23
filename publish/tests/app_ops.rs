@@ -290,6 +290,47 @@ async fn backup_is_one_moment_and_restore_brings_it_back() {
 }
 
 #[tokio::test]
+async fn backups_belong_to_the_workspace_not_only_to_the_name() {
+    let (t, ws) = ready(0).await;
+    std::fs::write(data(&t, "order"), "of A").unwrap();
+    let made = |t: &T| {
+        let b = db::backups(&t.st.db.lock().unwrap(), Some("shop")).unwrap();
+        b.into_iter().map(|b| b.workspace).collect::<Vec<_>>()
+    };
+    let r = t
+        .adm("POST", "/admin/api/apps/shop/backups", Value::Null)
+        .await;
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    // a move takes them along
+    let b = t.workspace("B", all_rights()).await;
+    let to = |w: &str| json!({ "to": w });
+    t.adm("POST", "/admin/api/apps/shop/move", to(&b.0)).await;
+    assert_eq!(made(&t), [b.0.as_str()]);
+    t.adm("POST", "/admin/api/apps/shop/move", to(&ws.0)).await;
+    // the name goes to another workspace after a delete
+    t.api(&ws, "DELETE", "/v1/apps/shop", vec![]).await;
+    deploy(&t, &b, "shop").await;
+    assert_eq!(row(&t)["ops"]["backup"]["last_at"], Value::Null);
+    let restore = "/admin/api/apps/shop/restore";
+    let r = t.adm("POST", restore, json!({"id": id})).await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert!(!data(&t, "order").exists());
+    // and gets its own first backup at once
+    set(&t, json!({"backup": true})).await;
+    backup::tick(&t.st).await;
+    // both may be of the same second: the order does not matter here
+    let (mut got, mut want) = (made(&t), vec![b.0.clone(), ws.0.clone()]);
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+    let r = t
+        .adm("POST", restore, json!({"id": id, "other_workspace": true}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(std::fs::read_to_string(data(&t, "order")).unwrap(), "of A");
+}
+
+#[tokio::test]
 async fn a_bad_backup_file_changes_nothing() {
     let (t, _) = ready(0).await;
     let r = t

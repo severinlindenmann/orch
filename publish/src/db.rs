@@ -774,7 +774,15 @@ pub fn delete_backup(c: &Connection, id: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Backups, newest first: of one app, or all.
+/// The workspace's own backups of an app, newest first. A name may be taken by another workspace after a delete:
+/// that one's app never sees, counts or gets the earlier one's backups.
+pub fn backups_of(c: &Connection, app: &str, workspace: &str) -> rusqlite::Result<Vec<BackupRow>> {
+    let mut v = backups(c, Some(app))?;
+    v.retain(|b| b.workspace == workspace);
+    Ok(v)
+}
+
+/// Backups, newest first: of one app name, or all.
 pub fn backups(c: &Connection, app: Option<&str>) -> rusqlite::Result<Vec<BackupRow>> {
     c.prepare(
         "SELECT id,app,workspace,created_at,size,local,s3,note FROM app_backups

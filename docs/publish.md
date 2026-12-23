@@ -418,7 +418,9 @@ orch-publish admin apps set shop                      # what is set, the last ba
   `<data folder>/backups/`. Without S3 they are only on the server's own disk and are lost with it.
 - A backup never leaves less than `ORCH_PUBLISH_BACKUP_MIN_FREE_MB` (5120) free. A failed one is tried again after an
   hour; `ops.backup` in `GET /admin/api/apps` has `error`, and `late: true` after 36 hours without a good one.
-- After an app is deleted its backups stay 30 days: deploy the app again under the same name, then restore.
+- After an app is deleted its backups stay 30 days: deploy the app again under the same name, then restore. Backups
+  belong to the workspace too (a move takes them along): one that another workspace made under the same name is
+  refused without `--other-workspace`.
 ```
 orch-publish admin apps backups shop
 orch-publish admin apps restore shop <backup id>      # stops the app; --start starts it again

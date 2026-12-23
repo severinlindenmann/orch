@@ -786,7 +786,7 @@ async fn app_backups_go_to_s3_and_come_back_from_there() {
     f.lock().unwrap().puts_fail = true;
     backup::tick(&t.st).await;
     let list = || db::backups(&t.st.db.lock().unwrap(), Some("shop")).unwrap();
-    let ops = || backup::ops_json(&t.st, "shop")["backup"].clone();
+    let ops = || backup::ops_json(&t.st, "shop", &ws.0)["backup"].clone();
     assert!(list()[0].local && !list()[0].s3);
     assert!(ops()["error"].as_str().unwrap().contains("S3"), "{}", ops());
     f.lock().unwrap().puts_fail = false;

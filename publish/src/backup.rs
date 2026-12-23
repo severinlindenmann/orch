@@ -70,10 +70,10 @@ fn hours_ago(h: i64) -> String {
 }
 
 /// The operator's settings of an app and the state of its backups, as every app answer shows them.
-pub fn ops_json(st: &State, app: &str) -> Value {
+pub fn ops_json(st: &State, app: &str, workspace: &str) -> Value {
     let (o, last) = {
         let c = st.db.lock().unwrap();
-        let last = db::backups(&c, Some(app))
+        let last = db::backups_of(&c, app, workspace)
             .unwrap_or_default()
             .into_iter()
             .next();
@@ -167,7 +167,7 @@ pub async fn change(st: &State, app: &str, ch: Change) -> ApiResult<Value> {
     if limits_changed && row.status == "running" && st.runner.is_alive(app) {
         restarted = apps::start_existing(st, &row).await == "running";
     }
-    let mut v = ops_json(st, app);
+    let mut v = ops_json(st, app, &row.workspace);
     v["name"] = json!(app);
     v["restarted"] = json!(restarted);
     v["status"] = json!(apps::status_of(st, &row));
@@ -395,7 +395,11 @@ fn walk(c: &Copy, dir: OwnedFd, rel: &Path, depth: usize, seen: &mut Seen) -> st
         }
         match one(c, dir.as_fd(), name, &path, depth, seen) {
             Err(e) if strict => {
-                return Err(std::io::Error::other(format!("{}: {e}", path.display())))
+                return Err(std::io::Error::other(format!(
+                    // the app chose the name: escaped, it goes to logs and to the operator's terminal
+                    "{}: {e}",
+                    path.to_string_lossy().escape_debug()
+                )));
             }
             // a full disk or a folder too deep ends the first walk too; the rest is left to the second
             Err(e) if e.kind() == std::io::ErrorKind::StorageFull => return Err(e),
@@ -775,7 +779,7 @@ pub async fn run(st: &State, app: &str) -> ApiResult<Value> {
         match r {
             Ok(b) => {
                 tracing::info!(app = %a, id = %b.id, bytes = b.size, off_server = b.s3, "app backed up");
-                prune(&s, &a);
+                prune(&s, &a, &row.workspace);
                 Ok(row_json(&b))
             }
             Err(e) => {
@@ -902,12 +906,12 @@ async fn upload(st: &State, b: &mut BackupRow) -> Result<(), String> {
 }
 
 /// Keeps the newest backups of an app and removes the rest; of an app that is gone, those younger than 30 days.
-fn prune(st: &State, app: &str) {
+fn prune(st: &State, app: &str, workspace: &str) {
     let c = st.db.lock().unwrap();
-    let Ok(rows) = db::backups(&c, Some(app)) else {
+    let Ok(rows) = db::backups_of(&c, app, workspace) else {
         return;
     };
-    let gone = matches!(db::get_app(&c, app), Ok(None));
+    let gone = db::get_app(&c, app).is_ok_and(|a| a.is_none_or(|a| a.workspace != workspace));
     let old = hours_ago(KEEP_GONE_DAYS * 24);
     for (i, mut b) in rows.into_iter().enumerate() {
         let file = local_path(st, &b.app, &b.id);
@@ -947,7 +951,10 @@ pub async fn tick(st: &State) {
         let due = {
             let c = st.db.lock().unwrap();
             let o: AppOps = db::app_ops(&c, &app).unwrap_or_default();
-            let last = db::backups(&c, Some(&app)).unwrap_or_default();
+            let Ok(Some(row)) = db::get_app(&c, &app) else {
+                continue;
+            };
+            let last = db::backups_of(&c, &app, &row.workspace).unwrap_or_default();
             let (day, hour) = (hours_ago(EVERY_HOURS), hours_ago(RETRY_HOURS));
             last.first().is_none_or(|b| b.created_at <= day)
                 && o.backup_tried.is_none_or(|t| t <= hour)
@@ -962,12 +969,11 @@ pub async fn tick(st: &State) {
             apps::rm_tree(&p).await;
         }
     }
-    let mut names: Vec<_> = all.into_iter().map(|b| b.app).collect();
-    names.dedup();
+    let mut names: Vec<_> = all.into_iter().map(|b| (b.app, b.workspace)).collect();
     names.sort();
     names.dedup();
-    for n in names {
-        prune(st, &n);
+    for (n, w) in names {
+        prune(st, &n, &w);
     }
 }
 
@@ -982,6 +988,9 @@ pub struct Restore {
     pub file: Option<PathBuf>,
     #[serde(default)]
     pub start: bool,
+    /// the operator says so: a backup another workspace made under this app name
+    #[serde(default)]
+    pub other_workspace: bool,
 }
 
 /// Puts a backup in the place of the app's data. The data it replaces stays beside it for a week.
@@ -1003,7 +1012,7 @@ async fn restore_inner(st: &State, app: &str, r: Restore) -> ApiResult<Value> {
             ApiError::not_found("No such app. Deploy it first (same name), then restore its data.")
         })
     };
-    there(st)?;
+    let owner = there(st)?.workspace;
     let k = key(st)?;
     let work = Work::new(work_root(st).join(util::rand_id(12)))?;
     let file = match (&r.id, &r.file) {
@@ -1013,6 +1022,12 @@ async fn restore_inner(st: &State, app: &str, r: Restore) -> ApiResult<Value> {
                 .into_iter()
                 .find(|b| &b.id == id)
                 .ok_or_else(|| ApiError::not_found("This app has no backup with that id."))?;
+            if b.workspace != owner && !r.other_workspace {
+                return Err(ApiError::conflict(format!(
+                    "That backup is of another workspace's app ({}) which had this name. To give its data to {owner} anyway, add --other-workspace.",
+                    b.workspace
+                )));
+            }
             let local = local_path(st, app, &b.id);
             if local.is_file() {
                 local
@@ -1052,6 +1067,9 @@ async fn restore_inner(st: &State, app: &str, r: Restore) -> ApiResult<Value> {
     let _g = st.app_lock.lock().await;
     // deleted while it was unpacked: nothing to restore into
     let mut row = there(st)?;
+    if row.workspace != owner {
+        return Err(failed("the app went to another workspace meanwhile".into()));
+    }
     apps::halt(st, app).await;
     row.status = "stopped".into();
     db::put_app(&st.db.lock().unwrap(), &row, &util::now())?;
@@ -1198,9 +1216,12 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (from, to) = (d.path().join("from"), d.path().join("to"));
         std::fs::create_dir_all(&from).unwrap();
-        std::fs::write(from.join("closed"), "x").unwrap();
-        std::fs::set_permissions(from.join("closed"), std::fs::Permissions::from_mode(0o000))
-            .unwrap();
+        std::fs::write(from.join("clo\u{1b}sed"), "x").unwrap();
+        std::fs::set_permissions(
+            from.join("clo\u{1b}sed"),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
         let (first, since) = first_copy(&from, &to, 0).unwrap();
         assert!(
             first.files.is_empty(),
@@ -1210,7 +1231,7 @@ mod tests {
             .err()
             .unwrap()
             .to_string();
-        assert!(e.contains("closed"), "{e}");
+        assert!(e.contains("clo\\u{1b}sed"), "{e}");
     }
 
     #[test]

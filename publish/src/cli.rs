@@ -41,10 +41,11 @@ Admin commands:
                                        --backup on does not expire.
   apps backup <name>                   back the app's data up now
   apps backups <name>                  list its backups (they stay 30 days after an app is deleted)
-  apps restore <name> <backup id> [--start]
+  apps restore <name> <backup id> [--start] [--other-workspace]
   apps restore <name> --file <path> [--start]
                                        put a backup in the place of the app's data. The app is stopped and
-                                       stays stopped without --start; the data it had is kept for a week.
+                                       stays stopped without --start; a backup another workspace made
+                                       under this name needs --other-workspace; the data it had is kept for a week.
   (publish has no groups; groups live on the relay: orch-relay admin groups ...)
 
 Admin options:
@@ -138,7 +139,7 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
     let mut a = Admin::default();
     let mut words = vec![];
     let mut set = serde_json::Map::new();
-    let (mut file, mut start) = (None::<String>, false);
+    let (mut file, mut start, mut other) = (None::<String>, false, false);
     let mut it = args.iter();
     while let Some(x) = it.next() {
         match x.as_str() {
@@ -169,6 +170,7 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
             }
             "--file" => file = Some(it.next().ok_or("--file needs a path.")?.clone()),
             "--start" => start = true,
+            "--other-workspace" => other = true,
             s if s.starts_with('-') => return Err(unknown(s)),
             s => words.push(s.to_string()),
         }
@@ -205,6 +207,9 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
                 ),
             };
             b.insert("start".into(), std::mem::take(&mut start).into());
+            if std::mem::take(&mut other) {
+                b.insert("other_workspace".into(), true.into());
+            }
             AdminWhat::AppsRestore {
                 name: name.to_string(),
                 body: Value::Object(b),
@@ -234,8 +239,8 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
     if !set.is_empty() {
         return Err("--memory, --cpus, --awake and --backup only go with 'apps set'.".into());
     }
-    if file.is_some() || start {
-        return Err("--file and --start only go with 'apps restore'.".into());
+    if file.is_some() || start || other {
+        return Err("--file, --start and --other-workspace only go with 'apps restore'.".into());
     }
     Ok(a)
 }
@@ -554,9 +559,10 @@ fn backup_line(b: &Value) -> String {
     };
     let note = b["note"].as_str().filter(|n| !n.is_empty());
     format!(
-        "{}  {}  {} MB  {place}{}\n",
+        "{}  {}  {}  {} MB  {place}{}\n",
         b["id"].as_str().unwrap_or(""),
         b["created_at"].as_str().unwrap_or(""),
+        b["workspace"].as_str().unwrap_or(""),
         (b["size"].as_i64().unwrap_or(0) + (1 << 20) - 1) >> 20,
         note.map(|n| format!("  ({n})")).unwrap_or_default()
     )

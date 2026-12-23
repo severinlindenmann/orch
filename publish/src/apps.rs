@@ -940,7 +940,7 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
         "domain": crate::domains::of_app(st, &a.name, &a.workspace),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     });
-    v["ops"] = crate::backup::ops_json(st, &a.name);
+    v["ops"] = crate::backup::ops_json(st, &a.name, &a.workspace);
     // what is on the publish disk and what is in S3, only while big files go to S3 (ORCH-4026)
     if let Some(s) = crate::bigfiles::app_storage(st, a) {
         v["storage"] = s;
@@ -1200,6 +1200,11 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
         let c = st.db.lock().unwrap();
         db::put_app(&c, &row, &util::now())?;
         db::delete_domain_of(&c, &a.name)?;
+        // its backups go with the app (ORCH-5269); those of an earlier owner of the name do not
+        c.execute(
+            "UPDATE app_backups SET workspace=?3 WHERE app=?1 AND workspace=?2",
+            [&a.name, &a.workspace, &dest.id],
+        )?;
     }
     tracing::info!(app = %a.name, from = %a.workspace, to = %dest.id, "app moved to another workspace (admin)");
     Ok(out)
