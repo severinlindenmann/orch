@@ -474,6 +474,13 @@ the page is new work, not a move, and was not built here.
   (invite: "Work here" / "Work here and manage people"); an invite link works once for 24 hours; the first-person
   setup link and a recovery link work once for 10 minutes.
 
+## A part that did not load (ORCH-4856)
+
+- Allowed without asking, Signed-in devices and Password sign-in: one row in the part's own card (`.card-row`,
+  role alert): one plain sentence ("The list of allowed commands could not be loaded.") and **Try again**. Never
+  "None yet" for a list that was not read. The page asks again by itself at most once a minute.
+- When neither Sign-in read answered, only Signed-in devices says it; its Try again asks for both.
+
 ## Inbox (ORCH-4002)
 
 - `settings-inbox.html`: Settings > Inbox, one switch and level per source, open from the start (ORCH-4547),

@@ -905,9 +905,14 @@ def start_live(
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     # never blocks a start: a screen the tool still shows is explained by check_starting
     with contextlib.suppress(Exception):
+        from orch import worktrees
+
         adapters.trust_folder(name, root)
         if work != root:
             adapters.trust_folder(name, work)
+        elif group := worktrees.group_for(root, tid):
+            # ORCH-5188: given to the tool with --add-dir (runs.store_access): untrusted, it asks about it
+            adapters.trust_folder(name, group, copy_of=root)
     hooks_path = runs.run_dir(root) / f"hooks-{run}.json"
     try:
         hooks = adapters.hooks_doc(name, run, root)
