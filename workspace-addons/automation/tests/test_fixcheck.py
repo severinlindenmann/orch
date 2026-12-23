@@ -463,6 +463,16 @@ def test_a_submodules_own_filter_does_not_run_and_its_edit_is_seen(ws, tmp_path)
     assert not ran.exists(), ran.read_text()
     git(ws, "status")  # the plant works: plain git runs it
     assert ran.exists()
+    ran.unlink()
+    git(ws / "sub", "commit", "-qam", "y")  # `diff.submodule=diff` would run git diff inside the submodule
+    ran.unlink(missing_ok=True)
+    git(ws, "config", "diff.submodule", "diff")
+    git(ws / "sub", "config", "diff.external", f"echo external >> '{ran}'")
+    assert fixcheck._git_state(ws)
+    assert not ran.exists(), ran.read_text()
+    (ws / "sub").rename(tmp_path / "moved")
+    (ws / "sub").symlink_to(ws)  # a link back to the workspace: looked at once, not for ever
+    assert fixcheck._git_state(ws)
 
 
 def test_a_shallow_clone_still_shows_a_helpers_edit(ws):

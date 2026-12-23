@@ -197,7 +197,7 @@ def _git(root: Path, *args: str, data: bytes | None = None) -> subprocess.Comple
             return None
         if drivers and safegit.version(root, root) < (2, 31):  # an older git would not hear the overrides
             return None
-        plain = ["--no-ext-diff", "--no-textconv"] if args[0] == "diff" else []
+        plain = ["--no-ext-diff", "--no-textconv", "--submodule=short"] if args[0] == "diff" else []
         return subprocess.run(
             [exe, *safegit.base_args(true, read_only=args[0] != "apply"), args[0], *plain, *args[1:]],
             cwd=root,
@@ -279,7 +279,11 @@ def _git_state(root: Path) -> str | None:
     listed = _git(root, "ls-files", "--stage", "-z", *where)
     for row in listed.stdout.split(b"\0") if listed is not None and listed.returncode == 0 else []:
         if row.startswith(b"160000 "):  # a submodule: "160000 <commit> 0\t<path>"
-            h.update(row + (_git_state(root / os.fsdecode(row.split(b"\t", 1)[1])) or "?").encode())
+            rel = os.fsdecode(row.split(b"\t", 1)[1])
+            real = (
+                root / rel
+            ).resolve() == root.resolve() / rel  # a link could lead back here, without an end
+            h.update(row + ((_git_state(root / rel) if real else None) or "?").encode())
     base = root.resolve()
     rows = [r for r in st.stdout.decode("utf-8", "replace").split("\0") if r.startswith("?? ")]
     for r in rows[:MAX_SNAPSHOT]:
