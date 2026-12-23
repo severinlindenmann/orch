@@ -127,7 +127,7 @@ def found(root: Path) -> dict[str, dict]:
         if not w.is_dir() or w.is_symlink() or not SLUG.fullmatch(w.name):
             continue
         try:
-            cfg = tomllib.loads((w / "way.toml").read_text(encoding="utf-8"))
+            cfg = tomllib.loads((w / "way.toml").read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             continue
         acts = cfg.get("actions") if isinstance(cfg.get("actions"), dict) else {}
