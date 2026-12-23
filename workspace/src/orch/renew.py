@@ -46,7 +46,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import adapters, health, net, runs, tickets
+from orch import adapters, health, history, net, runs, tickets
 from orch.errors import Refused
 
 SCHEMA = "orch.renew/1"
@@ -490,6 +490,13 @@ def _prepare_waits_for_signin(t: dict) -> bool:
     return t.get("status") == "open" and p.get("state") == "waiting" and p.get("signin") is True
 
 
+def _set_here(root: Path, t: dict) -> bool:
+    """ORCH-5298: the wait for the sign-in (the ticket's wait, or its Prepare's) was set on this computer
+    (history.wait_here; without sync always). One that arrived through sync is left for a person."""
+    w = t.get("prepare") if _prepare_waits_for_signin(t) else t.get("waiting_on")
+    return history.wait_here(root, t, w)
+
+
 def go_on(root: Path, helper: str | None) -> list[str]:
     """Tickets that wait only because this tool's login stopped (a start that failed for no login, or a live
     session that shows the tool's login screen): end what is left of the run and start it again, continuing
@@ -501,6 +508,8 @@ def go_on(root: Path, helper: str | None) -> list[str]:
     went = []
     for t in tickets.list_all(root):
         try:
+            if not _set_here(root, t):
+                continue  # ORCH-5298: a wait for the sign-in that came through sync starts nothing here
             if _prepare_waits_for_signin(t):
                 if adapters.load(adapters.chosen(root), root)["adapter"] == helper:
                     runs.start(root, t["id"], runs_live.AUTOMATION_BY, prepare=True)

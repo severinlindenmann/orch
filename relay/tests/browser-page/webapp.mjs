@@ -175,6 +175,31 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   await p2.getByRole('heading', { name: 'You are signed out' }).waitFor();
   must((await p2.locator('#b-list').innerHTML()) === '' && (await p2.locator('#b-thread').innerHTML()) === '', 'signed out: nothing of hers is left in the page');
   must((await browserOf(anna, { timeout: 0 })) === undefined, 'signed out herself: no browser of hers left on the relay');
+
+  // a refused sign-in says why (ORCH-5287): a sign-in that does not fit keeps the page's own words, and with her
+  // Phones and browsers off the page shows the relay's sentence, not "Sign-in did not work"
+  // from an address of its own (like history.mjs): the relay takes 20 sign-in starts per address in 10 minutes, and
+  // all scripts of run.sh share one relay
+  const ctx3 = await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.41' } });
+  const p3 = await ctx3.newPage();
+  p3.on('pageerror', (e) => errors.push(String(e)));
+  const refused = p3.locator('[data-signin-error]');
+  await p3.route('**/app/signin/finish', (r) => r.continue({ postData: JSON.stringify({ ...r.request().postDataJSON(), code_verifier: 'x'.repeat(43) }) }));
+  await webSignIn(p3, anna, { land: false });
+  await refused.waitFor({ timeout: 20000 });
+  must((await refused.innerText()) === 'Sign-in did not work. Press Sign in again.', 'a sign-in that does not fit: the page asks her to sign in again');
+  await p3.unroute('**/app/signin/finish');
+  await webSignIn(p3, anna);
+  must((await admin('PATCH', '/admin/api/people/' + anna.id, { devices: false })).s === 200, 'the admin turned her Phones and browsers off');
+  await p3.reload();
+  await p3.getByRole('heading', { name: 'This browser was signed out' }).waitFor({ timeout: 20000 });
+  await webSignIn(p3, anna, { land: false });
+  await refused.waitFor({ timeout: 20000 });
+  const why = await refused.innerText();
+  must(why === 'Phones and browsers are off for you. Ask your relay admin.', 'her sign-in is refused with the reason and what to do: ' + why);
+  await shots(p3, 'webapp-devices-off');
+  must((await admin('PATCH', '/admin/api/people/' + anna.id, { devices: true })).s === 200, 'her switch is on again');
+  await ctx3.close();
   const h = await admin('GET', '/admin/api/history');
   const kinds = new Set(h.j.items.map((i) => i.kind));
   must(['web_app', 'web_app_workspace', 'web_signin', 'web_key', 'web_signout'].every((k) => kinds.has(k)), 'the relay history has the switch, the workspace off, sign-ins, the key and sign-outs');

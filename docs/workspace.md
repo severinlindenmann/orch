@@ -22,6 +22,10 @@ command wants a ticket (`orch check add inv-12 "Export the file"`); the id `t_�
 the code from the folder name (`--code INV` to choose it); `orch config set workspace.code INV` changes it for new
 tickets, old keys stay as they are. Numbers are never reused.
 
+`orch ticket new` works only in a folder that `orch init` set up (it has an `.orch/` folder), or below one. Anywhere
+else it is refused with "No orch workspace here (no .orch/ folder). Go to your workspace folder, or run: orch init"
+and writes nothing.
+
 Owner, due day and note are free text for people. orch never acts on them. The summary is one or two sentences on
 where things stand; it is what you see first on the dashboard and the phone.
 
@@ -63,6 +67,11 @@ $ orch ticket tree <id>
 
 A big ticket can be split into sub-tickets. The parent shows "Sub-tickets: 0 of 1 closed".
 
+A ticket with open sub-tickets waits for them: when its helper finishes, it stays in Waiting and moves to Review by
+itself when the last sub-ticket is finished. No new helper is started on it meanwhile. A Review card over open
+sub-tickets says how many are open and which ("2 of 3 sub-tickets still open"), does not suggest closing, and its
+closing button reads "Close, leave 2 open": the open ones stay open.
+
 ## Questions and what needs you
 
 ```sh
@@ -76,6 +85,12 @@ A question that no longer matters (it was answered another way, or the work was 
 the person: `orch answer <id> q1 --discard`, or Discard on the question card (also on Review, where it waits a few
 seconds for Undo). It closes without an answer and no helper is started for it: a working helper is told at once,
 otherwise one line waits for the helper's next run. The ticket can move on. A helper takes back its own question instead: `orch ask <id> --take-back q1 "why"`.
+
+A step only a person can do (a sign-in, a command with your rights) is asked as a run card:
+`orch ask <id> "<text>" --run "<command>" --then "<what happens next>"`. The card shows the command; when it ran, the
+card answers itself and keeps the output on the ticket. An `orch` command on a run card (one that orch refuses to a
+helper) never runs by a click alone: **Run in terminal** types it into the terminal on the card and you press Enter.
+One-time sign-in links are left out of the kept output.
 
 `orch needs` is one list of everything that waits for a person: open questions first, then failed runs and add-on
 rows (for example "automation is not running"). The same list is on the dashboard and the phone.
@@ -155,7 +170,7 @@ questions and answers, history. Relay and publish ship in the same package as bu
 |---|---|
 | `orch init [--code XY]` | Sets up the project folder, asks which agent to use, sets the ticket key code. Safe to run again |
 | `orch ticket new\|list\|show\|tree\|edit\|summary\|status\|wait\|patch` | Tickets. `done` is refused while a ticked task lacks evidence |
-| `orch ticket attach <id> --name <hint>` | Keeps a text file, a picture, a PDF or an Office document (docx, xlsx, pptx, odt, ods, odp, rtf: kept as it is, the helper reads it) with the ticket in `artifacts/` (read from stdin, at most 25 MB). orch picks the file name; the dashboard uses it for a long pasted text (`note.md`) and dropped files |
+| `orch ticket attach <id> --name <hint>` | Keeps a file of any type with the ticket in `artifacts/`, byte for byte (read from stdin, at most 25 MB). Refused: a type that runs when someone opens it (programs, installers, shortcuts, scripts that run on a double-click) and Office files that can carry macros (also the old doc, xls and ppt). Text is checked as UTF-8; pictures, PDF and Office documents by their first bytes. orch picks the file name; the dashboard uses it for a long pasted text (`note.md`) and dropped files |
 | `orch check add\|edit\|move\|remove\|reopen\|start\|stop\|note\|done\|wont-do` | Tasks and evidence |
 | `orch ask` / `answer` / `needs` | Questions and the list of what needs a person |
 | `orch ref add\|list\|rm`, `orch ticket set`, `orch log`, `orch ext set\|unset` | References (URLs, tickets, artifacts and files; kind from the active add-ons, else the known-sites table, else Reference), add-on fields, history, add-on data (`ext.<addon>`; `ext unset <id> <addon>[.<key>] [--if-revision N]` removes it) |
@@ -169,7 +184,11 @@ questions and answers, history. Relay and publish ship in the same package as bu
 | `orch addon add\|list\|remove\|uninstall`, `orch start\|stop\|status`, `orch update` | Add-ons: [addons.md](addons.md) |
 | `orch pause [--reason "<why>"]` / `orch resume` | The runaway brake: pause stops all automation in this workspace (nothing starts on its own), resume turns it back on |
 
-All commands accept `--json` for agents. Exit code 0 = ok, 2 = refused (stderr `Refused: <reason>`; a confirmation that needs `--yes` without a terminal prints just its question; with `--json` stdout `{"error": "<reason>"}`), 1 = bug.
+All commands accept `--json` for agents. A refused command that has one prints the command that works as one more
+line, `Next: <command>`, with the ticket and task you typed filled in (`hint` with `--json`). Every refusal adds one
+line to `refusals.jsonl` in the orch home, with every value (title, name, path, number) replaced by `…`;
+`orch diag refusals [--days 30] [--limit 10]` counts them over every workspace on this computer, and
+`orch config set diag.enabled off` stops the record. Exit code 0 = ok, 2 = refused (stderr `Refused: <reason>`; a confirmation that needs `--yes` without a terminal prints just its question; with `--json` stdout `{"error": "<reason>"}`), 1 = bug.
 
 ## Pause and run cap
 `orch pause` writes `.orch/run/paused.json`. While it is there, every start that is not a person's is refused with
@@ -177,13 +196,24 @@ one sentence ("Automation is paused in this workspace. Turn it back on with: orc
 running one-step agent are not continued, and `orch status` says so. `--reason` keeps one short line of why in the
 same file (a script that pauses on a full disk: "Disk almost full: 8 GB free"); the refusal and `orch status` then
 name it ("Automation is paused in this workspace: Disk almost full: 8 GB free. Turn it back on with: orch resume.").
-Pausing again keeps the first record. A person's own start always works. Only `orch resume` lifts a pause: an
+Pausing again keeps the first record. A person's own start always works. A pause a person set is lifted only by a
+person: a helper's `orch resume` is refused ("… only a person turns it back on"); a pause a helper set itself it may
+lift. Only `orch resume` lifts a pause: an
 update (`orch update`) and a restart of the add-ons leave it as it was. `orch resume` keeps who turned automation
 back on, and when, in `.orch/run/resumed.json`; for a day `orch status` says so ("Automation was turned back on by
 human:anna on 29 Nov 17:17 (human:t had stopped it). Pause it again with: orch pause"). The automation add-on runs
 one loop per workspace (it holds `.orch/run/automation/run.lock`); a second one refuses to start. On top of that,
 automatic starts are capped at 20 per ticket in a rolling 24 hours (counted in `.orch/run/starts.json`); the first refusal
 of the day adds one history line to the ticket. Person starts are never counted.
+
+## What a helper is refused
+- **Another workspace:** a helper that orch started in one workspace can read another workspace on the same computer
+  and write tickets there, but it cannot claim or start work, use keys, start sessions, change settings, add-ons or
+  services, or turn automation back on there. `orch pause` works from anywhere: it is the brake.
+- **While helpers work** in any workspace orch knows on this computer, `orch update`, `orch addon add` and
+  `orch addon remove` from a helper are refused. A helper's `orch uninstall` is refused while helpers work here.
+- **A full disk:** every command that writes answers in one sentence with exit code 2 ("The disk is full, so orch
+  could not save this. Free some disk space …, then try again."); the ticket and settings files stay as they were.
 
 ## Data storage
 `.orch/` in the workspace (contracts/local-files.md). Tickets may be committed; secrets and inbox are gitignored.

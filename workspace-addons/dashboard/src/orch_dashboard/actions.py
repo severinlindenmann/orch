@@ -1333,6 +1333,48 @@ def chat_key(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int
     return 422, str(msg)[:300], None
 
 
+COPY_CODE = ("sync", "copy-code")
+
+
+def copy_code(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
+    """ORCH-5201: the recovery code of the encrypted copy (POST /api/copy-code), for the owner's own session only.
+    `orch sync act copy-code` as the person; like chat_key, the value goes to this request alone."""
+    if args != {}:
+        raise BadRequest("This takes no arguments.")
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    addon, verb = COPY_CODE
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    if not _addon_is_on(root, orch_bin, addon):
+        raise BadRequest("Backup is off here. Turn it on in Settings > Add-ons first.")
+    try:
+        r = _run(
+            [*argv0(orch_bin), addon, "act", verb, "--by", actor(root), "--json", "--", addon],
+            check=False,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            stdin=subprocess.DEVNULL,
+            env=human_env(root, orch_bin),
+        )
+    except subprocess.TimeoutExpired:
+        return 504, "That took too long. Please try again.", None
+    except OSError:
+        raise Unavailable("The orch command could not be started.") from None
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = None
+    if r.returncode == 0 and isinstance(out, dict) and isinstance(out.get("value"), str):
+        return 200, "", {"value": out["value"]}
+    msg = out.get("error") if isinstance(out, dict) else None
+    if not msg:
+        msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
+    return 422, str(msg)[:300], None
+
+
 # ORCH-4585: what the person does to a chat in the list (rename, pin, delete with Undo, read), to an answer
 # (Good / Not good, Try again) and making a chat a ticket, a space or an epic (and Undo right after).
 def _chat_name(a):
@@ -1866,6 +1908,8 @@ def _addon_act(a):
         raise BadRequest("That is not an add-on.")
     if not (isinstance(verb, str) and VERB.fullmatch(verb)):
         raise BadRequest("That action is not available.")
+    if (addon, verb) == COPY_CODE:
+        raise BadRequest("The recovery code is shown by its own button.")  # a click's answer is kept
     if "sign" in a and a["sign"] is not True:
         raise BadRequest("A signed click says sign: true.")
     if "review" in a and (a["review"] is not True or "sign" in a):

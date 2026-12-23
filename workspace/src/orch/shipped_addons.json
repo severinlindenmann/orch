@@ -2102,7 +2102,28 @@
    "group": "safe",
    "until": "No copy of your tickets is kept"
   },
-  "acts": {},
+  "acts": {
+   "copy-code": {
+    "summary": "Show your recovery code",
+    "who": "people",
+    "writes": []
+   },
+   "copy-off": {
+    "summary": "Stop the encrypted copy; what was copied stays",
+    "who": "people",
+    "writes": []
+   },
+   "copy-on": {
+    "summary": "Keep an encrypted copy once a day in the folder you chose",
+    "who": "people",
+    "writes": []
+   },
+   "copy-written": {
+    "summary": "You wrote the recovery code down",
+    "who": "people",
+    "writes": []
+   }
+  },
   "agents_block": "skills/orch-sync/AGENTS-block.md",
   "background": true,
   "before_start": false,
@@ -2119,7 +2140,8 @@
   "docs_pages": [
    {
     "good": [
-     "A copy on another computer is a preview; sharing with a team is not there yet."
+     "A copy on another computer is a preview; sharing with a team is not there yet.",
+     "Encrypted copy: once a day into a folder you choose, with evidence and chats; only your recovery code opens it."
     ],
     "icon": "cloud",
     "id": "sync",
@@ -2159,6 +2181,10 @@
       [
        "orch sync now --json",
        "sync once now"
+      ],
+      [
+       "orch sync copy status",
+       "when was the last encrypted copy?"
       ]
      ],
      "files": [
