@@ -602,7 +602,11 @@ def _act_on_answer(root: Path, drv, rec: dict, spec, w: dict, base: dict | None 
     if word in ("restart", "stop"):
         try:
             getattr(drv, word)(spec)
-        except Refused as e:  # the answer is used up: say why on the ticket and ask again on the next pass
+        except (
+            Refused,
+            OSError,
+        ) as e:  # the answer is used up: say why on the ticket and ask again on the next
+            # pass. OSError: the computer's own error (an entry that can not be written) is no different
             w["question"] = None
             _save_watch(root, rec["id"], w, base)
             try:  # the tool's own words stay in this output, not on the ticket
