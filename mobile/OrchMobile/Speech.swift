@@ -16,8 +16,10 @@ enum SpokenText {
         for u in word where u != "*" && u != "`" {
             probe.append((65...90).contains(u.value) ? Unicode.Scalar(u.value + 32)! : u)
         }
-        let p = String(probe)
-        return p.replacingOccurrences(of: "#", with: "").contains("://") || p.contains("token=") || p.contains("#k=")
+        // byte by byte like the relay: `String.contains` compares whole characters, so an accent mark after `/` hid the link
+        let bytes = Data(String(probe).utf8)
+        func has(_ mark: String, _ data: Data) -> Bool { data.range(of: Data(mark.utf8)) != nil }
+        return has("://", bytes.filter { $0 != UInt8(ascii: "#") }) || has("token=", bytes) || has("#k=", bytes)
     }
 
     /// Links become "link", the markdown marks go, runs of whitespace become one space.

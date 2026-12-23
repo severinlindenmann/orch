@@ -36,6 +36,8 @@ final class PhoneReadBugs3Tests: XCTestCase {
         for said in [SpokenText.make(text: brackets), SpokenText.make(text: glued), SpokenText.make(text: "x", summary: glued)] {
             for part in ["FAKE", "token", "k=", "://", "pub.example"] { XCTAssertFalse(said.contains(part), "\(part) is read aloud: \(said)") }
         }
+        // a mark that combines with the character before it does not hide the link
+        XCTAssertEqual(SpokenText.make(text: "See https://\u{301}pub.example/x now."), "See link now.")
         // what was right before stays right
         XCTAssertEqual(SpokenText.make(text: "**Done.** See `report.md`\n\n# Next\nhttps://example.ch/x?y=1 for details."),
                        "Done. See report.md Next link for details.")
