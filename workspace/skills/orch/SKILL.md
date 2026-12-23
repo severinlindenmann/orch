@@ -499,6 +499,8 @@ puts them on the card, every page at each width.
 
     orch mcp list                                   # every server helpers get here, and the ones waiting for a person's OK
     orch mcp add <name> -- <program> [args]         # a server that runs on this computer; --url https://... for one elsewhere
+    orch mcp add <name> --url https://... --block <tool>,<tool>   # helpers do not get these tools (exact names); --block-none clears
+    orch mcp import                                 # the servers set up inside Claude, Codex or Copilot; the person moves one in: orch mcp import <name>
     orch mcp remove <name>
 
 Names use a-z, 0-9, dash and underscore; a name the admin already shares cannot be added here. A server a helper adds

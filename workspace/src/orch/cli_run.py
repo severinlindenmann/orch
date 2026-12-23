@@ -438,7 +438,7 @@ def _line_place(root: Path, tid: str, line: list[str]) -> dict:
     starts it by itself: {at, of, why, watched}."""
     why = None
     with contextlib.suppress(Exception):
-        why = runs_live._held(root)
+        why = runs_live._held(root) or runs_live._line_limit(root, tid)
         if not why and (hit := runs_live._full(root)):
             why = f"{hit} helpers are working at once, the most you allowed"
         if not why:

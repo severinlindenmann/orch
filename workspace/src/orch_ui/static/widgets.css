@@ -853,7 +853,9 @@ a.sw-item:hover{background:var(--surface-2)}.sw-item.off{color:var(--text-muted)
 .sw-find{display:flex;align-items:center;gap:var(--s1);padding:var(--s1) var(--s1) var(--s2)}
 .sw-find .input{flex:1;min-width:0}
 .sw-list{display:flex;flex-direction:column;gap:var(--space-0)}
-.sw-row[hidden]{display:none}
+.sw-row[hidden],.sw-list[hidden]{display:none}
+.sw-hidden-h{justify-content:flex-start;gap:var(--s2);width:100%;min-height:var(--s7);color:var(--text-muted)}
+.sw-hidden-h[hidden]{display:none}
 .src-marks{display:inline-flex;align-items:center;gap:var(--s1);flex:none;color:var(--text-muted)}
 .src-words{display:none}
 .sw-more-gap{flex:none;width:32px}
@@ -1318,6 +1320,8 @@ button.live-pt:hover{color:var(--brand)}
 }
 .live-now{margin:0;font-weight:600;overflow-wrap:anywhere}
 .live-ask{display:grid;gap:var(--s2);margin:var(--s2) 0}.live-ask-q{margin:0;font-weight:600;overflow-wrap:anywhere}.live-ask-why{margin:0;overflow-wrap:anywhere}.live-ask-opts,.live-ask-line{display:flex;flex-wrap:wrap;gap:var(--s2)}.live-ask-line .input{flex:1;min-width:0}
+/* ORCH-4704: the plan of a plan card asked by a helper without a ticket page (the Manager), then it scrolls */
+.live-ask-doc{max-height:calc(var(--s8) * 5);overflow:auto;overflow-wrap:anywhere}
 /* ORCH-2197: the OK card (a helper waits for an OK on its screen): the command shows, a few rows, then it scrolls */
 .live-ok-t{display:flex;align-items:center;gap:var(--s2)}.live-ok-cmd{max-height:calc(var(--s8) * 2.5);font-family:var(--font-mono)}
 .live-lines{flex:1 0 auto;min-height:var(--s8);margin:0;padding:var(--s2) var(--s3);overflow:auto;border:1px solid var(--border);border-radius:var(--r1);background:var(--surface-2);color:var(--text)}
@@ -2724,8 +2728,10 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-qoptions{flex-direction:column;align-items:stretch}
 .device-app .x-qoptions .qoption{width:100%}
 .device-app .x-composer{display:grid;gap:var(--s2)}
-.device-app .x-composer-line{display:flex;gap:var(--s2);align-items:center}
+.device-app .x-composer-line{display:flex;gap:var(--s2);align-items:flex-end}
 .device-app .x-composer-line .input{flex:1}
+/* ORCH-4941: the message box takes several lines and grows to about five, then scrolls */
+.device-app .x-composer-line textarea.input{height:auto;min-height:var(--touch);max-height:136px;max-height:calc(5lh + var(--s5));resize:none;line-height:1.4;overflow-y:auto;overflow-wrap:anywhere}
 .device-app .x-staged:empty{display:none}
 .device-app .x-spin{animation:device-app-spin 800ms linear infinite}
 .device-app .x-msgpage{display:grid;gap:var(--s3);justify-items:start}
@@ -2838,6 +2844,16 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-foot{display:flex;align-items:center;justify-content:flex-end;gap:var(--s3)}
 .device-app .x-foot .msg-time{margin-top:0}
 .device-app .msg-files{display:grid;gap:var(--s1)}
+/* ORCH-4941: links in chat and cards; a sent picture's preview with its words, a sent file as one row that opens */
+.device-app a.x-link{color:inherit;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.device-app .msg-files .msg-pics .msg-pic{width:240px;max-width:100%;color:var(--text)}
+.device-app .msg-files .msg-pics{flex-wrap:wrap}
+.device-app .msg-files .msg-pics .msg-pic>img,.device-app .msg-files .msg-pics .msg-pic>.skeleton{display:block;width:100%;height:auto;max-height:none;aspect-ratio:4/3;object-fit:cover}
+.device-app .x-pic-cap{display:block;padding:var(--s1) var(--s2);overflow-wrap:anywhere}
+.device-app .msg-files button.msg-file{align-items:center;gap:var(--s2);text-align:left;font:inherit;cursor:pointer}
+.device-app .x-file-words{display:grid;min-width:0}
+.device-app dialog.x-picture{width:min(960px,calc(100% - 32px))}
+.device-app .x-picture img{display:block;max-width:100%;max-height:70dvh;margin:var(--s3) auto 0}
 .device-app .x-wait{color:var(--text);display:inline-flex;align-items:center;gap:var(--s1)}
 .device-app .msg-bubble.is-card .qcard{margin:0}
 .device-app .x-own{border-style:dashed;justify-content:flex-start;gap:var(--s2)}
@@ -3837,7 +3853,7 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .stop-bar.is-near .stop-bar-fill,.stop-bar.is-at .stop-bar-fill{background:var(--warning)}
 .stop-bar-line{position:absolute;top:calc(var(--s1) * -1);bottom:calc(var(--s1) * -1);left:calc(var(--stop) * 1%);width:2px;margin-left:-1px;border-radius:1px;background:var(--text);box-shadow:0 0 0 2px var(--surface)}
 .stop-bar.is-none .stop-bar-line{display:none}
-.stop-row{display:grid;grid-template-columns:168px minmax(0,1fr) 260px;gap:var(--s2) var(--s5);align-items:center;padding:var(--s3) var(--s4)}
+.stop-row{display:grid;grid-template-columns:168px minmax(0,1fr) 296px;gap:var(--s2) var(--s5);align-items:center;padding:var(--s3) var(--s4)}
 .stop-row+.stop-row,.card-h+.stop-row{border-top:1px solid var(--border)}
 .stop-row-l{display:grid;gap:2px;min-width:0}
 .stop-row-m{display:grid;gap:var(--s2);min-width:0}

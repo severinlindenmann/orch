@@ -785,10 +785,9 @@ test('ORCH-45: a login that stopped working is never "Nothing needs you"; neithe
   const page = logins => { const c = context([], {snapshot:false, state:{logins}, locks:new Set(), button:label => ({tag:'button', children:[label], dataset:{}})}); return {c, text:JSON.stringify(c.home())}; };
   const stopped = page({items:[stop]});
   assert.match(stopped.text, /The GitHub login stopped working/);
-  assert.match(stopped.text, /Blocked now/); assert.match(stopped.text, /Things to look at/);  // a row of Blocked now, never a second number
+  assert.match(stopped.text, /Blocked now/); assert.match(stopped.text, /Start here/);  // a row of Blocked now, never a second number
   assert.doesNotMatch(stopped.text, /thing needs you|All clear|Nothing needs you/);
   const runs = page({items:[soon]});
-  assert.match(runs.text, /Things to look at/);
   assert.doesNotMatch(runs.text, /thing needs you|Blocked now/);
   assert.match(runs.text, /The Claude Code login ends on/);
   assert.equal(runs.c.needsYouTotal(), 0);  // the menu badges count questions and results only (as drawn)
@@ -798,9 +797,9 @@ test('ORCH-1699: an empty workspace shows one first step on Home and Tickets, no
   const c = context([], {snapshot:false, state:{}, locks:new Set(), button:label => ({tag:'button', children:[label], dataset:{}}), URLSearchParams, location:{hash:'#tickets'}, history:{replaceState(){}}});
   const home = c.home(), text = JSON.stringify(home);
   // the one empty page (D4) names what is missing and the first step; never "All clear" or "All 0 tickets"
-  const step = nodes(home, n => n.attrs?.['data-key'] === 'empty');
-  assert.equal(step.length, 1, 'one first step');
-  assert.match(JSON.stringify(step[0]), /Write your first ticket.*Say in one sentence what needs doing/);  // W-017
+  const step = nodes(home, n => n.attrs?.['data-key'] === 'start-here');
+  assert.equal(step.length, 1, 'one card with the first steps');
+  assert.match(JSON.stringify(step[0]), /Start here.*Write your first ticket.*One sentence is enough/);  // ORCH-4898
   assert.doesNotMatch(text, /All 0 tickets|all-tickets|finished-today|All clear/);
   vm.runInContext("ticketSearch = 'x'", c);
   const originalH = c.h;
