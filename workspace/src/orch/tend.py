@@ -37,10 +37,14 @@
 - ORCH-4650: a live session stopped on the tool's own question that it belongs to another account (Usage
   switched the subscription) is answered: it goes on with the account in use now.
 
-Every action is a line in the ticket's history. Nothing happens while automation is paused (`orch pause`). No
-daemon: a repeating automation script runs the pass. A session with input still waiting to go in, a running
-command (a CI watcher, a test run), helpers of its own still running in the background, a question on its
-screen, or a person who typed to it in its window in the last bgwork.TALK_MINUTES is never touched (ORCH-267).
+- ORCH-4845: a password or key kept for a Chat card whose time is over leaves the key store (chatkeys.settle),
+  also while automation is paused.
+
+Every action is a line in the ticket's history. Nothing else happens while automation is paused
+(`orch pause`). No daemon: a repeating script runs the pass. A session with input still waiting to go in, a
+running command (a CI watcher, a test run), helpers of its own still running in the background, a question on
+its screen, or a person who typed to it in its window in the last bgwork.TALK_MINUTES is never touched
+(ORCH-267).
 """
 
 from __future__ import annotations
@@ -55,6 +59,7 @@ from orch import (
     addons,
     bgwork,
     brake,
+    chatkeys,
     dispatcher,
     history,
     holders,
@@ -626,6 +631,11 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     ORCH-4787: it also moves the line for a free helper place, so a free place is filled within a minute;
     "queue" says who still waits in it."""
     now = time.time() if now is None else now
+    if not dry_run:  # ORCH-4802: `orch wait` sees that something here starts waiting tickets
+        with contextlib.suppress(OSError):
+            stamp = root.joinpath(".orch", *WAKES_PASS)
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
     held = limitstop.active(root, now) is not None  # nothing is woken while the limit holds
@@ -639,6 +649,10 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                 continue
             if row["action"] == "unlimit":
                 limitstop.forget(root, [row["ticket"]])
+                continue
+            if row["action"] == "kids":  # as in the full pass: it has no wait to clear and starts nothing
+                if tickets.kids_finished(root, row["ticket"]):
+                    done.append({**public, "done": True, "text": tickets.KIDS_DONE})
                 continue
             line = _resume(root, row) or None if row["action"] == "resume" else _wake(root, row)
             if line is None:
@@ -654,15 +668,27 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
 
             with contextlib.suppress(Exception):
                 for r in spaces_work.start_line(root):
-                    done.append(
-                        {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
-                    )
+                    row = {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
+                    why = " ".join(str(r.get("why") or "see the ticket").split())[:200]
+                    done.append(row if r["done"] else {**row, "text": f"{NOT_FROM_SPACE_LINE}: {why}"})
             if runs_live.waiting_line(root):
                 done += make_room(root, now)
                 for tid in runs_live.start_waiting(root, quick=True):
                     key = runs_live.ref(root, tid)
                     done.append({"ticket": tid, "key": key, "action": "start", "done": True})
     return {"paused": False, "actions": done, "queue": queue(root)}
+
+
+WAKES_PASS = ("run", "wakes-pass")  # under .orch/: when the last wake pass ran
+WAKES_RECENT = 300  # seconds; the pass runs once a minute
+
+
+def wakes_running(root: Path) -> bool:
+    """Something here starts waiting tickets (a wake pass ran just now)."""
+    try:
+        return time.time() - root.joinpath(".orch", *WAKES_PASS).stat().st_mtime < WAKES_RECENT
+    except OSError:
+        return False
 
 
 def wake_text(row: dict, root: Path | None = None) -> str:
@@ -848,6 +874,8 @@ def run(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
 
 def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     now = time.time() if now is None else now
+    if not dry_run:
+        chatkeys.settle(root, now)  # also while paused: a password that is over is never kept for longer
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": queue(root)}
     state = _read_state(root)
@@ -959,6 +987,11 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             if live_runs.get(tid.partition(":")[2]) != s.get("run"):
                 state.pop(tid)
             continue
+        if tid.startswith("stops:"):  # the count is the ticket's, over its runs: it goes with the work
+            of = tid.partition(":")[2]
+            if of not in live_runs and runs_live._status(root, of) in (None, *FINISHED):
+                state.pop(tid)
+            continue
         if "nudged_at" in s and live_runs.get(tid) != s.get("run"):
             if "restarted_at" in s:
                 state[tid] = {"restarted_at": s["restarted_at"]}
@@ -1034,7 +1067,9 @@ def _nudge(root: Path, row: dict, state: dict, now: float) -> str:
             up = _move_up(root, tid, n)
     text = nudge_text(root, row["t"], row["idle_seconds"], row.get("since"), early)
     runs_live.send(root, tid, BY, text)
-    state[tid] = {"run": row["run"], "nudged_at": _iso(now), **({"early": True} if early else {})}
+    # the time of the last fresh start stays: one fresh start per RESTART_EVERY, also for the run it started
+    kept = {k: v for k, v in (state.get(tid) or {}).items() if k == "restarted_at"}
+    state[tid] = {**kept, "run": row["run"], "nudged_at": _iso(now), **({"early": True} if early else {})}
     if row.get("open"):
         return f"Sent the helper on: it stopped with open tasks (idle for {quiet}, stop {n})." + up
     return f"Reminded the helper: idle for {quiet} with nothing running" + (
@@ -1088,8 +1123,11 @@ def queue(root: Path) -> list[dict]:
     ]
 
 
+NOT_FROM_SPACE_LINE = "not started from its space's line for a free helper"
 WORDS = {
     "end": "ended",
+    "ask": "asked what to do (what it waited on was dropped or is gone)",
+    "space-line": "started from its space's line for a free helper",
     "nudge": "reminded",
     "restart": "started fresh",
     "leave": "left for a person",
@@ -1119,7 +1157,8 @@ def text(result: dict, dry_run: bool = False) -> str:
         elif dry_run:
             lines.append(f"{a['key']}: would be {WORDS.get(a['action'], a['action'])}")
         else:
-            lines.append(f"{a['key']}: {a.get('text') or WORDS.get(a['action'], a['action'])}")
+            said = NOT_FROM_SPACE_LINE if a["action"] == "space-line" and a.get("done") is False else None
+            lines.append(f"{a['key']}: {a.get('text') or said or WORDS.get(a['action'], a['action'])}")
     if result["queue"]:
         lines.append(
             "Waiting in line: " + ", ".join(f"{q['key']} ({q['priority']})" for q in result["queue"])

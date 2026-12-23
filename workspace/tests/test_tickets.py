@@ -226,7 +226,7 @@ def test_wait_until_without_a_zone_is_local_time_and_the_reply_says_so(proj, run
         code, out, _ = run("wait", tid, "--until", "2030-11-20 08:00")
         assert code == 0
         assert read(proj, tid)["waiting_on"]["until"] == "2030-11-20T07:00:00Z"
-        assert "until Wed 20 Nov 08:00 (local time)" in out
+        assert "until Wed 20 Nov 2030 08:00 (local time)" in out
     finally:
         monkeypatch.undo()
         time.tzset()
@@ -234,11 +234,11 @@ def test_wait_until_without_a_zone_is_local_time_and_the_reply_says_so(proj, run
 
 def test_wait_until_and_on(proj, run, new_ticket, validate):
     tid = new_ticket()
-    assert run("wait", tid, "--until", "2026-11-05T08:00:00+01:00")[0] == 0
+    assert run("wait", tid, "--until", "2030-11-05T08:00:00+01:00")[0] == 0
     t = read(proj, tid)
     validate(t)
     assert t["status"] == "waiting"
-    assert t["waiting_on"] == {"kind": "time", "until": "2026-11-05T07:00:00Z"}
+    assert t["waiting_on"] == {"kind": "time", "until": "2030-11-05T07:00:00Z"}
     assert "wake_at" not in t and "type" not in t
     for on, want in (
         ("ticket:t_other1", {"kind": "ticket", "ref": "t_other1"}),
@@ -1276,3 +1276,37 @@ def test_proof_state_guard_part_needs_no_task():
         _t([c], done_when="The proxy name and the facts; nothing changed on the server.")
     )
     assert ps["uncovered"] == []
+
+
+def test_an_empty_summary_never_replaces_the_handover(proj, run, new_ticket):
+    tid = new_ticket()
+    assert run("ticket", "summary", tid, "Important handover")[0] == 0
+    for empty in ("", "  \n "):
+        code, _, err = run("ticket", "summary", tid, empty)
+        assert code == 2 and "stays" in err and "orch ticket summary" in err
+    assert read(proj, tid)["summary"] == "Important handover"
+
+
+@pytest.mark.parametrize("options", [("", " "), ("Yes", ""), ("Yes", "Yes"), ("Yes", " yes ")])
+def test_answer_buttons_are_never_blank_or_twins(proj, run, new_ticket, options):
+    tid = new_ticket()
+    code, _, err = run("ask", tid, "Pick", "--option", options[0], "--option", options[1])
+    assert code == 2 and "--option" in err
+    assert not json.loads(run("ticket", "show", tid, "--json")[1])["questions"]
+
+
+def test_a_wait_in_the_past_is_refused_and_another_year_is_named(proj, run, new_ticket):
+    tid = new_ticket()
+    code, _, err = run("wait", tid, "--until", "2020-01-01T09:00")
+    assert code == 2 and "in the past" in err and "2020" in err
+    assert not read(proj, tid).get("waiting_on")
+    code, out, _ = run("wait", tid, "--until", "2999-12-23T09:00")
+    assert code == 0 and "2999" in out
+
+
+def test_finishing_with_an_empty_summary_keeps_the_old_one(proj, run, new_ticket):
+    tid = new_ticket()
+    assert run("ticket", "summary", tid, "Where it stands")[0] == 0
+    code, _, err = run("ticket", "status", tid, "done", "--summary", "")
+    assert code == 0, err
+    assert read(proj, tid)["summary"] == "Where it stands"

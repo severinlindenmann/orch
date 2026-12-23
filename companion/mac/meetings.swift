@@ -97,6 +97,10 @@ func clockOf(_ seconds: Double) -> String {
     return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%02d:%02d", s / 60, s % 60)
 }
 
+/// Companion's own sentence under the title of every transcript; nobody said it, so a search leaves it out.
+let recordedOnCall = "Recorded by orch Companion after you said everyone agreed. You = your microphone, Others = the call."
+let recordedInPerson = "Recorded in person by orch Companion with this Mac's microphone, after you chose Record now."
+
 /// transcript.json (done) as Markdown: a title, one line of facts, then "**mm:ss You:** text" lines.
 func transcriptMarkdown(_ o: [String: Any], workspace: String? = nil, ticket: String? = nil, name: String? = nil,
                         people: [String] = []) -> String? {
@@ -111,8 +115,7 @@ func transcriptMarkdown(_ o: [String: Any], workspace: String? = nil, ticket: St
     let room = app == inPersonApp
     var out = "# \(name ?? recordingTitle(app))\n\n\(facts.filter { !$0.isEmpty }.joined(separator: " · "))\n\n"
     if !people.isEmpty { out += "People invited: \(people.joined(separator: ", "))\n\n" }
-    out += room ? "Recorded in person by orch Companion with this Mac's microphone, after you chose Record now.\n\n"
-        : "Recorded by orch Companion after you said everyone agreed. You = your microphone, Others = the call.\n\n"
+    out += (room ? recordedInPerson : recordedOnCall) + "\n\n"
     for l in lines {
         guard let t = l["text"] as? String else { continue }
         let who = room ? "Room" : (l["who"] as? String) == "me" ? "You" : "Others"
