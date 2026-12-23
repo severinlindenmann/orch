@@ -55,6 +55,7 @@ def acts(act_orch):
         )
         and c[:2] != ["private", "--json"]
         and c[:2] != ["look", "shared-pages"]
+        and c[:2] != ["look", "link-previews"]
         and not (c[1:2] == ["profile"] and c[-1] == "--json")
     ]
 
@@ -956,6 +957,7 @@ def test_settings_state_has_agents_and_every_addon(ws, act_orch):
             "status": "found 2.1",
             "chosen": True,
             "models": None,  # an orch before ORCH-362 does not say whether the tool takes a model
+            "install_url": None,  # an orch before ORCH-4899 names no install page
         }
     ]
     assert [(a["name"], a["active"]) for a in s["addons"]] == [("alpha", True), ("beta", False)]
@@ -1425,6 +1427,10 @@ def test_link_commands_and_validation():
         *common,
     ]
     assert actions.build_argv("link.stop", {"id": "f_abc123"}) == ["publish", "delete", "f_abc123", *common]
+    argv = actions.build_argv("link.unpreview", {"id": "f_abc123"})
+    assert argv[:3] == ["publish", "preview", "f_abc123"] and "--off" in argv
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("link.unpreview", {"id": "../x"})
     for op, args in [("link.stop", {"id": "app"}), ("link.stop", {"id": "f_a", "extra": 1})] + [
         ("link.extend", {"id": "f_a", "days": n}) for n in (0, 91, True, "7")
     ]:
