@@ -103,6 +103,8 @@ out=$(ANTHROPIC_API_KEY="$KEY" run --name job3 --brief "$S/bad.md" 2>&1); rc=$?
 echo "$out" | grep -q "$KEY" && fail "the refusal printed the key"
 out=$(run --name "bad name" --brief "$S/brief.md" 2>&1); rc=$?
 [ $rc = 2 ] || fail "a job name with a space: $rc $out"
+out=$(run --name .. --brief "$S/brief.md" 2>&1); rc=$?
+[ $rc = 2 ] || fail "the job name '..': $rc $out"
 out=$(run --name job3 --brief 2>&1); rc=$?
 [ $rc = 2 ] || fail "--brief without a value: $rc $out"
 [ -s "$S/words.log" ] || [ -s "$S/orch.log" ] && fail "a refused start still reached orch or extra-power"
@@ -137,5 +139,10 @@ tok="sk-ant-oat01-made-up"
 out=$(ANTHROPIC_API_KEY="$tok" run --name job7 --brief "$S/brief7.md" 2>"$S/err"); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -qx "claude: sign-in: api= token=set" || fail "subscription token: $rc $out"
 echo "$out" | grep -q "$tok" && fail "the token was shown"
+
+# 8. a session that itself ends with 75 or 72 is a failed job (1), not "no spare Mac" or "key in the commits"
+git reset -q --hard "$before"; echo "say eight" > "$S/brief8.md"
+out=$(CLAUDE_EXIT=75 ANTHROPIC_API_KEY="$KEY" run --name job8 --brief "$S/brief8.md" 2>"$S/err"); rc=$?
+[ $rc = 1 ] || fail "a session's own 75: $rc $(cat "$S/err")"
 
 echo "test-spare-job: PASS"

@@ -46,13 +46,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$job" ] && [ -n "$brief" ] || die "$USAGE"
-case "$job" in *[!A-Za-z0-9._-]*) die "--name takes letters, digits, dot, dash and underscore only." ;; esac
+case "$job" in .*|-*|*[!A-Za-z0-9._-]*) die "--name takes letters, digits, dot, dash and underscore only, and starts with a letter or digit." ;; esac
 
 # --inside <folder>: this is the second start, under `orch secret env`, which starts in an empty folder. The first
 # start hands over its working tree (and, below, its home folder and PATH, so ssh finds the spare Mac's sign-in).
 if [ -n "$inside" ]; then
   [ -n "${ANTHROPIC_API_KEY:-}" ] ||
     die "the key profile '$profile' did not set ANTHROPIC_API_KEY. A person sets it: orch secret profile set $profile --env ANTHROPIC_API_KEY=<key name>"
+  [ -z "$log" ] || : > "$log"   # the key arrived: a later refusal is not the key store's
   cd "$inside" || exit 2
 fi
 
@@ -95,7 +96,9 @@ case "$PWD" in "$HOME"/jobs/*) ;; *) echo "spare-job: no spare Mac is on, so the
 case "${ANTHROPIC_API_KEY:-}" in sk-ant-oat*) export CLAUDE_CODE_OAUTH_TOKEN="$ANTHROPIC_API_KEY"; unset ANTHROPIC_API_KEY ;; esac
 scrub=1   # needs the bubblewrap program there; without it Claude Code would not start at all
 command -v bwrap >/dev/null 2>&1 || { scrub=0; echo "spare-job: bubblewrap is not installed on this spare Mac, so the session's own commands can read the key. Its output and commits are still checked." >&2; }
-exec env CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=$scrub claude -p --model "$1" --dangerously-skip-permissions --output-format text
+CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=$scrub claude -p --model "$1" --dangerously-skip-permissions --output-format text; rc=$?
+case $rc in 72|75) rc=1 ;; esac   # those two codes mean something else to the caller
+exit $rc
 EOT
 start=$(git rev-parse HEAD)
 { bash "$(dirname "$SELF")/spare_session.sh" run --name "$job" --anthropic-key -- bash -c "$AGENT" spare-job "$model" \
