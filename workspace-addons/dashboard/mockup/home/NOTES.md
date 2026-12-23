@@ -83,10 +83,10 @@ Home: the question is body text; answering moves the card out, the next one in, 
   ticket (Start now greyed, the sentence under it), Live (Start a helper, a chat and the manager greyed; Open a terminal
   stays) and Usage (its banner; `Sign in` opens the dashboard at `#sign-in`).
 - `?login=approve` (#1549): a workspace check file that is new or changed waits for the person: the red banner says
-  "The <name> waits for you to approve it" and its one button is `Approve`. The window shows what the check runs in
-  full (with Copy) and Approve sends the CLI's own `orch checks approve <name> --hash <h>` with the content the page
+  "The <name> waits for you to allow it" and its one button is `Allow`. The window shows what the check runs in
+  full (with Copy) and Allow sends the CLI's own `orch checks approve <name> --hash <h>` with the content the page
   showed; `?renew=approve&step=approve-done` is the success line, `?renew=approve&step=approve-changed` the file that
-  changed after the page showed it (nothing approved, the rows are read again). No terminal command on the row.
+  changed after the page showed it (nothing allowed, the rows are read again). No terminal command on the row.
 - The `Renew` button is the renew step (ORCH-46). Until it is in the product, the same place shows `Check again`
   (word list #8; it runs every check once more and a toast says the new state), and `Try again` for a connection that
   cannot be reached; both outlined (one filled button per view).
