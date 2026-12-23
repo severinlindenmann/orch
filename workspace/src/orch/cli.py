@@ -117,7 +117,8 @@ def _needs_setup(root: Path) -> bool:
 
 def _config_writes(args) -> bool:
     """An `orch config` line that saves something: without `orch init` it would leave a folder with only
-    .orch/config.toml in it, half a workspace (ORCH-5341). get, changes, propose and ask-when show only read."""
+    .orch/config.toml in it, half a workspace (ORCH-5341). The reading lines (get, changes, propose,
+    ask-when show) still answer."""
     if args.cmd != "config":
         return False
     return args.sub in ("set", "agent") or (args.sub == "ask-when" and args.action != "show")
