@@ -276,6 +276,17 @@ def _status_cmd(data, args) -> str:
     return "orch stop  (when you are done)" if data else "orch ticket list"
 
 
+def _start(data, args) -> str:
+    """orch start, orch restart: names the dashboard link only when the lines above show one (ORCH-5130)."""
+    from orch import pagelaunch, services
+
+    if any(
+        r["addon"] == pagelaunch.LAUNCH_SERVERS[0] and services.local_url(r.get("url")) for r in data or []
+    ):
+        return "keep working; the dashboard link is above. orch ticket list"
+    return "orch ticket list"
+
+
 def _expert(data, args) -> str:
     """Only a pass that really opened a ticket for a red run points at the ticket list."""
     d = data if isinstance(data, dict) else {}
@@ -535,10 +546,10 @@ HINTS = {
     "inbox sort": "orch inbox list",  # ORCH-4002: Settings > Inbox
     "init": _init,
     "update": _update,
-    "start": "keep working; the dashboard link is above. orch ticket list",
+    "start": _start,
     "stop": "orch ticket list",
     "login": "keep working in the page; how others sign in: orch login --status",
-    "restart": "keep working; the dashboard link is above. orch ticket list",
+    "restart": _start,
     "shot": "look at the pictures, then attach them: orch check done <id> <step> --file <picture>",
     "status": _status_cmd,
     "addon add": _addon_add,

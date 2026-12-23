@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from orch import addons, cardtext, config, history, look, pagelaunch, services, term
+from orch import addons, cardtext, config, history, look, nextstep, pagelaunch, services, term
 from orch.errors import Refused
 
 
@@ -182,6 +182,7 @@ def _services_cmd(args, root: Path) -> None:
 
         worktrees.schedule_sweep(root)  # B12: copies nobody needs, in a detached run (never raises)
         rows = services.start(root)
+        nextstep.remember(args, rows)
         _warn_rows(rows)
         launch = _launch_urls(root, rows) if args.print_launch_url else []
         if args.json:

@@ -6,6 +6,8 @@ import argparse
 import ast
 from pathlib import Path
 
+import pytest
+
 from orch import cli_status, pagelaunch, services, term, worktrees
 
 
@@ -142,3 +144,29 @@ def test_start_and_status_name_orch_login_beside_the_dashboard_address(tmp_path,
     assert "  dashboard   http://127.0.0.1:9421" in lines
     off = cli_status._service_line({"addon": "dashboard", "running": False}, here=True)
     assert "orch login" not in off
+
+
+@pytest.mark.parametrize("cmd", ["start", "restart"])
+@pytest.mark.parametrize(
+    ("rows", "link"),
+    [
+        ([], False),
+        ([{"addon": "scheduler", "running": True, "pid": 7}], False),
+        ([{"addon": "insights", "running": True, "url": "http://127.0.0.1:8422"}], False),
+        ([{"addon": "dashboard", "running": False, "idle": True}], False),
+        ([{"addon": "dashboard", "running": True, "url": "http://127.0.0.1:8421"}], True),
+    ],
+)
+def test_the_next_line_names_the_dashboard_link_only_when_one_is_shown(
+    proj, run, monkeypatch, cmd, rows, link
+):
+    """ORCH-5130: with no dashboard running there is no link above, so Next names neither."""
+    run("init", "--yes")
+    monkeypatch.setattr(services, "start", lambda root: rows)
+    monkeypatch.setattr(services, "stop", lambda root: [])
+    monkeypatch.setattr(worktrees, "schedule_sweep", lambda root: None)
+    code, out, err = run(cmd, "--no-open")
+    assert code == 0, (out, err)
+    want = "keep working; the dashboard link is above. orch ticket list" if link else "orch ticket list"
+    assert out.strip().splitlines()[-1] == f"Next: {want}"
+    assert ("http://127.0.0.1:8421" in out) is link
