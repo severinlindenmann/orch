@@ -493,6 +493,13 @@ Separate copies (git worktrees): `<copies folder>/<first 8 of .orch/.local-id>/<
 Ticket references live in `refs`. Local file references are stored only in `.orch/local/refs/<ticket id>.json`
 and marked `local: true`. `.orch/local/` is in `.orch/.gitignore` (the team's `.gitignore` is never edited).
 
+MCP apps (the small app a connected MCP server offers with a tool answer) are kept as
+`.orch/local/mcp-apps/<id>.json`: `html`, `server`, `tools` (name to `title` and `read_only`: the tools the app may
+call) and `ui` (the page's `_meta.ui`). `<id>` is the sha256 of the file's bytes; a reader refuses a file that does
+not match its name. `.orch/local/mcp-calls.jsonl` says what became of every call an app made, one line per step: `time`, `from` (`app`),
+`server`, `tool`, `outcome` (`sent` before the call, then `ok` or `failed`; `asked`, `refused`), `why`, `yes_by` (who said yes, when the call needed a yes) and `arguments_sha256`, never the contents;
+past 1 MB it starts over and the full one stays as `mcp-calls.1.jsonl`. orch.mcpapps is the only writer.
+
 The people list (several people in one workspace) lives in `.orch/local/people.json` (`orch.people/1`: `revision`,
 `people` with a fixed `pr_` id, name, rights `write`/`decide`/`start`, `owner`, `removed_at`; `devices` with `id`, `person`,
 `tied_at`, `cut_at` and the phone's `name` on the relay when it was tied (shown once the relay forgets it); `log`).
