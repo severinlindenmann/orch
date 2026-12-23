@@ -3467,6 +3467,22 @@ def _ask_left_in_reply(root: Path, tid: str, out: str) -> None:
             tickets.log(root, tid, askcheck.history_text(len(found[1])), "orch")
 
 
+def _start_hint(root: Path, tid: str) -> str | None:
+    """The model this start runs on when it is not the ticket's own (model.start, written by
+    tickets.start_model: an add-on's answer, or the start's own choice such as the security review's Opus).
+    The wrapper plans every turn after the first itself; without this they ran on the ticket's own model.
+    None when the ticket has no such note any more (a person chose a model, or the ticket moved up)."""
+    with contextlib.suppress(Exception):
+        from orch import modelpick
+
+        ticket = tickets.load(root, tid)
+        start = (modelpick.chosen(ticket) or {}).get("start")
+        name = start.get("name") if isinstance(start, dict) else None
+        if name in modelpick.MODELS and not modelpick.by_person(ticket):
+            return name
+    return None
+
+
 def wrap(root: Path, run: str, tid: str, name: str, argv: list[str], **kw) -> int:
     """Run the agent, record its session on the ticket, deliver pending input once, release. A crash inside
     the turn loop (plan, record_session, release raising) still ends the agent, leaves the claim and settles
@@ -3572,7 +3588,7 @@ def _wrap(
                 tickets.log(root, tid, said + "started it again fresh.", "orch")
             p = plan(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
-                prepare=bool(rec.get("prepare")),
+                prepare=bool(rec.get("prepare")), model_hint=_start_hint(root, tid),
             )  # fmt: skip
             argv, stdin, new_session, resumed = p["argv"], p["stdin"], p["session"], False
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
@@ -3583,7 +3599,7 @@ def _wrap(
             # only "that session does not exist" starts fresh; the input of this turn goes in with it
             p = plan(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
-                prepare=bool(rec.get("prepare")),
+                prepare=bool(rec.get("prepare")), model_hint=_start_hint(root, tid),
             )  # fmt: skip
             argv, stdin, new_session = p["argv"], p["stdin"], p["session"]
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
@@ -3673,7 +3689,8 @@ def _wrap(
             return 0 if rc == 0 else rc
         with contextlib.suppress(Exception):
             tickets.resume_after_start_wait(root, tid, f"agent:{name}")  # the extra turn is work again
-        p = plan(root, tid, mode=mode, allow=allow, agent=name)  # input came in meanwhile: one more turn
+        # input came in meanwhile: one more turn, on the model this start runs on
+        p = plan(root, tid, mode=mode, allow=allow, agent=name, model_hint=_start_hint(root, tid))
         argv, stdin, resumed = p["argv"], p["stdin"], p["resumed"]
         env = _permission_env(root, tid, name, base_env, p.get("permissions"))
         new_session = None if p["resumed"] else p["session"]
