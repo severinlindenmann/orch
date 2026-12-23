@@ -1019,12 +1019,12 @@
   // What could not be shown. Gone (404, an unknown address): reading it again cannot help, so the way back is the one
   // step. Anything else: Try again, and the way back when this is not the Factory home (ORCH-5112).
   function failed(error) {
-    const back = primary => link('Back to Factory', '#/', primary);
-    if (error?.gone) return error.order
+    const back = primary => link('Back to Factory', '#/', primary), atHome = ['', '#/', '#content'].includes(location.hash);
+    // on the Factory home itself the way back leads nowhere, so there it is always Try again
+    if (error?.gone && !atHome) return error.order
       ? card('This order no longer exists', p('It was deleted, or the link is wrong. Factory shows every order there is.'), group('actions', back(true)))
       : card('This page does not exist', p('The link is old or wrong. Factory shows every order there is.'), group('actions', back(true)));
     const retry = node('button', 'Try again', 'btn primary'); retry.type = 'button'; retry.addEventListener('click', render);
-    const atHome = ['', '#/', '#content'].includes(location.hash);
     return card('Factory could not load this page', p('Factory did not answer in time. Try again.'), group('actions', retry, ...(atHome ? [] : [back(false)])));
   }
   // render() is a deliberate visit (a link, Back, Try again): the loading frame, the motion, focus on the heading.

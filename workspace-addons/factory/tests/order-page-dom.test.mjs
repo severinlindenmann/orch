@@ -118,4 +118,5 @@ test('5: a missing order leads back to Factory; Try again only where it can help
   assert.match(slow.words, /did not answer in time/);
   assert.deepEqual(slow.buttons, ['Try again', 'Back to Factory']);
   assert.deepEqual((await open('#/', {'/api/home': 503})).buttons, ['Try again']);
+  assert.deepEqual((await open('#/', {'/api/home': 404})).buttons, ['Try again'], 'the home has no way back to itself');
 });
