@@ -359,7 +359,10 @@ use the machine's resolvers (`/etc/resolv.conf` for the TXT entry). As for opera
 below a shared domain can set a cookie for that domain with JavaScript.
 
 ## Sandbox (`ORCH_PUBLISH_SANDBOX`)
-- unset: plain child process (development and tests). `systemd`: one transient unit per app (static, python, node).
+- unset or empty: plain child process with the server's own rights (development and tests); the server warns at start.
+  `systemd`: one transient unit per app (static, python, node). Any other value than `systemd` and `container` (also
+  `Container`) stops the start. The start line in the log names the mode (`app sandbox container`). The old name
+  `PUBLISH_SANDBOX` counts too when the new one is not set.
 - `systemd` mode is only for a server with one workspace that has apps (ORCH-4841). Its apps, and their build and test
   steps, use the server's own network: an app can open the port of every other app without that app's link, and reach
   the admin port and the private network. So the server refuses the apps right for a second workspace (`409`; a new

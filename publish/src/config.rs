@@ -193,6 +193,46 @@ pub(crate) fn var(k: &str) -> Option<String> {
         .ok()
 }
 
+/// What app processes run in (`ORCH_PUBLISH_SANDBOX`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sandbox {
+    /// Empty or unset: child processes with the server's own rights (development and tests).
+    Plain,
+    Systemd,
+    Container,
+}
+
+impl std::fmt::Display for Sandbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Sandbox::Plain => "none",
+            Sandbox::Systemd => "systemd",
+            Sandbox::Container => "container",
+        })
+    }
+}
+
+/// Only the exact values count: a misspelt one is an error, never "no sandbox" (ORCH-4840).
+pub fn parse_sandbox(v: &str) -> Result<Sandbox, String> {
+    match v {
+        "" => Ok(Sandbox::Plain),
+        "systemd" => Ok(Sandbox::Systemd),
+        "container" => Ok(Sandbox::Container),
+        _ => Err(format!(
+            "ORCH_PUBLISH_SANDBOX is '{v}': set it to container or systemd, or leave it empty to run apps without a sandbox (development only)."
+        )),
+    }
+}
+
+/// The one place that reads the sandbox setting, with the same two names as `var`. A value that is not valid
+/// text is refused too, where `var` would take it as unset.
+pub fn sandbox() -> Result<Sandbox, String> {
+    let v = std::env::var_os("ORCH_PUBLISH_SANDBOX")
+        .or_else(|| std::env::var_os("PUBLISH_SANDBOX"))
+        .unwrap_or_default();
+    parse_sandbox(&v.to_string_lossy())
+}
+
 fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
     var(k).and_then(|v| v.parse().ok()).unwrap_or(d)
 }
