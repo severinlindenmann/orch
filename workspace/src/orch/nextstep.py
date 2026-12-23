@@ -77,6 +77,8 @@ def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
     if not t:
         return f"orch ticket show {fallback}"
     n = _name(t, fallback)
+    if tickets.waits_for_kids(t):  # ORCH-4855: it moves to Review by itself; asking again changes nothing
+        return f"nothing until its sub-tickets are finished; see them: orch ticket tree {n}"
     if t.get("status") in ("done", "dropped"):
         return "orch ticket list"
     if t.get("status") == "review":

@@ -3,14 +3,20 @@
 The commands are read from what orch says, their <placeholders> are filled in, and the parser of the command
 gets them (the add-ons' own places are tested in their packages)."""
 
+import argparse
+import importlib
+import importlib.util
 import json
 import re
 import shlex
+import sys
+import types
 from pathlib import Path
 
 import pytest
 
 from orch import cli, health, keystore, mcpoauth, nextstep, renew, tickets
+from orch import addons as addons_mod
 from orch.errors import Refused
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -83,3 +89,92 @@ def test_the_focus_page_in_the_shipped_docs_names_the_add_ons_commands():
         json.loads((ROOT / "workspace/src/orch/shipped_addons.json").read_text(encoding="utf-8"))
     )
     assert set(re.findall(r"orch focus ([a-z]+)", text)) <= {"open", "needs", "setup"}
+
+
+class _Caught(Exception):
+    pass
+
+
+def _addon_parser(name: str, monkeypatch) -> argparse.ArgumentParser | None:
+    """The parser an add-on's own program builds, caught before it reads anything; None without one."""
+    src = ROOT / "workspace-addons" / name / "src"
+    monkeypatch.syspath_prepend(str(src))
+    if "croniter" not in sys.modules and not importlib.util.find_spec("croniter"):  # automation's own dependency; only its parser is read
+        stub = types.ModuleType("croniter")
+        stub.__getattr__ = lambda name: Exception
+        monkeypatch.setitem(sys.modules, "croniter", stub)
+    module = importlib.import_module(f"orch_{name.replace('-', '_')}.cli")
+
+    def catch(self, *a, **k):
+        raise _Caught(self)
+
+    with monkeypatch.context() as m:
+        m.setattr(argparse.ArgumentParser, "parse_args", catch)
+        m.setattr(argparse.ArgumentParser, "parse_known_args", catch)
+        try:
+            module.main(["list"])
+        except _Caught as e:
+            return e.args[0]
+    return None
+
+
+def _subcommands(parser) -> dict:
+    return next((a.choices for a in parser._actions if isinstance(a, argparse._SubParsersAction)), {})
+
+
+DATED = {"decisions.md", "local-only-plan.md", "owner-decisions.md", "owner-plan.md"}  # history and plans
+NOT_FOR_TYPING = {
+    "dashboard.md: orch dashboard token",  # named as retired
+    "write-an-addon.md: orch opening-hours status",  # the made-up add-on of the how-to
+}
+
+
+def test_the_commands_in_the_readme_and_the_docs_exist(monkeypatch):
+    """Command and subcommand words only: a docs line may leave out the arguments."""
+    monkeypatch.syspath_prepend(str(ROOT / "workspace-addons/browse/src"))
+    from orch_browse.cli import BROWSER_CMDS  # browse reads its words itself
+
+    core = _subcommands(cli.build_parser(show_all=True))
+    addon_names = {p.name for p in (ROOT / "workspace-addons").iterdir() if (p / "src").is_dir()}
+    addons = {}
+    unknown = []
+    for doc in [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]:
+        if doc.name in DATED:
+            continue
+        for said in re.findall(r"`orch ([^`]+)`", doc.read_text(encoding="utf-8")):
+            first, *rest = said.split()
+            if not re.fullmatch(r"[a-z][a-z-]*", first):
+                continue  # `orch --help`, `orch <name>`, `orch scheduler|dashboard`
+            if first in addon_names and first != "browse":
+                if first not in addons:
+                    addons[first] = _addon_parser(first, monkeypatch)
+                parser = addons[first]
+                if parser is None:
+                    continue
+                choices = _subcommands(parser)
+            elif first == "browse":
+                choices = dict.fromkeys([*BROWSER_CMDS, "setup", "view"])
+            elif first in core:
+                choices = _subcommands(core[first])
+            else:
+                unknown.append(f"{doc.name}: orch {said}")
+                continue
+            if choices and rest and re.fullmatch(r"[a-z][a-z-]*", rest[0]) and rest[0] not in choices:
+                unknown.append(f"{doc.name}: orch {said}")
+    assert not set(unknown) - NOT_FOR_TYPING, "\n".join(unknown)
+
+
+def test_turning_on_an_add_on_by_the_name_its_page_shows(proj):
+    for project_only in (False, True):
+        with pytest.raises(Refused, match="is named focus") as e:
+            addons_mod.add(proj, "live", project_only=project_only)
+        (args,) = _parse(str(e.value))
+        assert args.names == ["focus"]
+
+
+def test_the_next_line_of_a_ticket_that_waits_for_its_sub_tickets(proj, run, new_ticket):
+    parent = new_ticket("Big")
+    run("ticket", "new", "Part", "--parent", parent)
+    code, out, err = run("ticket", "status", parent, "review", "--by", "agent:helper")
+    assert code == 0 and "Waiting, not Review" in out, out + err
+    assert "ticket status" not in out.split("Next:")[1]
