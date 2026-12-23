@@ -58,6 +58,8 @@ module.exports = {
     await page.setViewportSize({ width: 360, height: 740 });
     const links = page.locator('.set-rail a');
     await links.first().focus();
+    await page.keyboard.press('Tab');  // by key from here on: a click came before, and the ring is only for the keyboard
+    await page.keyboard.press('Shift+Tab');
     for (let i = 0, count = await links.count(); i < count; i++) {
       if (i) await page.keyboard.press('Tab');
       const cut = await links.nth(i).evaluate(a => {
