@@ -207,7 +207,7 @@
       "type": "array",
       "maxItems": 32,
       "items": { "$ref": "#/$defs/session" },
-      "description": "Optional. Agent sessions that worked on this ticket, one entry per agent and machine (host). A new run resumes the entry whose agent and host match; otherwise it starts fresh. No age limit. The gitignored run record (run.schema.json) holds only the claim."
+      "description": "Optional. Agent sessions that worked on this ticket, one entry per agent and machine (host). A new run resumes the entry whose agent and host match, unless it has `ended` or was idle for over a day (ORCH-4721); otherwise it starts fresh. The gitignored run record (run.schema.json) holds only the claim."
     },
     "runs": {
       "type": "array",
@@ -557,7 +557,9 @@
         "agent": { "$ref": "#/$defs/agent_name" },
         "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$", "description": "The agent tool's own session id. Never starts with '-' (it is passed as a command argument)." },
         "host": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$", "description": "Host name of the machine where the session lives; resume only on the same host." },
-        "last_used": { "$ref": "#/$defs/time" }
+        "last_used": { "$ref": "#/$defs/time" },
+        "ended": { "$ref": "#/$defs/time", "description": "Optional. The ticket was finished after this session worked on it: the next run starts fresh (ORCH-4721)." },
+        "picked": { "type": "boolean", "description": "Optional. A person picked this conversation to go on with: the next run continues it even when it is old or the ticket was finished." }
       }
     }
   }

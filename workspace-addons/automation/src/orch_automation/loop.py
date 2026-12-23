@@ -81,6 +81,7 @@ HELD = "held_start"  # automation state: when a start of this ticket was held
 FAILED = "The helper could not start: "
 HELD_REFUSAL = "Not started: "  # core refusing a held start (runs.py); a refused credit says "Not started on"
 HELD_WORDS = FAILED + HELD_REFUSAL  # how a question asked for a held start read
+CRASHED_WORDS = "crashed twice in a row"  # core's stop of automatic starts (orch.crashstop.REFUSED)
 HELD_OVER = "It starts by itself once new helpers may start again, so this needs no answer."
 
 
@@ -403,8 +404,8 @@ class Scheduler:
     def fail(self, tid: str, reason: str) -> None:
         """A run that did not work becomes one question (kind automation:failure), asked once. Not while
         automation is paused (W-043): the pause is the cause, and the person already knows about it."""
-        if paused_cause(reason):
-            return
+        if paused_cause(reason) or CRASHED_WORDS in reason:
+            return  # ORCH-4721: after two crashes the ticket waits with that reason; it is no question
         # ORCH-4353: core's hold refusal, and the ticket shows why: no question, tried again once the hold ends
         if reason.startswith(HELD_REFUSAL) and start_held(orchcli.ticket(self.root, tid)):
             update_state(self.root, tid, **{HELD: fmt(datetime.now(UTC))})
@@ -559,32 +560,52 @@ class Scheduler:
                             orchcli.call(self.root, "ticket", "status", t["id"], "active")
         return started
 
+    def _limit_noted(self) -> dict[str, tuple[dict, dict]]:
+        """{ticket: (its note, the hold of its account)} from core's limit-stop.json; {} when none. A file from
+        before ORCH-4784 has one hold for all its tickets, at the top."""
+        p = Path(self.root) / ".orch" / "run" / "limit-stop.json"
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        noted = data.get("tickets") if isinstance(data, dict) else None
+        holds = data.get("holds") if isinstance(data, dict) else None
+        out = {}
+        for tid, v in noted.items() if isinstance(noted, dict) else []:
+            if isinstance(v, dict):
+                hold = holds.get(v.get("source")) if isinstance(holds, dict) else data
+                out[tid] = (v, hold if isinstance(hold, dict) else {})
+        return out
+
     def limit_waits(self, now: datetime) -> list[str]:
         """ORCH-1786: a ticket whose helper stopped on the subscription's usage limit (core notes it in
         .orch/run/limit-stop.json with the reset time) waits until then (the existing time wait), so the wake in
         tick() starts it once, through `orch run start`: core's run cap and `orch pause` apply. While paused
-        nothing is touched. A reset already passed is left to that wake / core's own resume."""
-        run = Path(self.root) / ".orch" / "run"
+        nothing is touched. A reset already passed is left to that wake / core's own resume.
+        ORCH-4784: each ticket waits for the limit of its own account. First core may start them again now
+        (`orch run tend --wakes`): at once on another account, or because the account has room before its time
+        (asked again every WAITS_AGAIN)."""
         if workspace_paused(self.root):
             return []
-        try:
-            data = json.loads((run / "limit-stop.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        noted = self._limit_noted()
+        if not noted:
             return []
-        noted = data.get("tickets") if isinstance(data, dict) else None
-        if not isinstance(noted, dict) or not noted:
-            return []
-        stamp = data.get("until") if type(data.get("until")) in (int, float) else None
-        if stamp is None:
-            at = data.get("noted_at") if type(data.get("noted_at")) in (int, float) else None
-            if at is None:
-                return []
-            stamp = at + 3600 - LIMIT_GRACE
-        reset = datetime.fromtimestamp(stamp + LIMIT_GRACE, UTC)
-        if reset <= now:
-            return []
+        asked = getattr(self, "_limit_asked", None)
+        if any(v.get("try") for v, _ in noted.values()) or not asked or now - asked >= WAITS_AGAIN:
+            self._limit_asked = now
+            orchcli.call(self.root, "run", "tend", "--wakes")
+            noted = self._limit_noted()
         marked = []
-        for tid in noted:
+        for tid, (_, hold) in noted.items():
+            stamp = hold.get("until") if type(hold.get("until")) in (int, float) else None
+            if stamp is None:
+                at = hold.get("noted_at") if type(hold.get("noted_at")) in (int, float) else None
+                if at is None:
+                    continue
+                stamp = at + 3600 - LIMIT_GRACE
+            reset = datetime.fromtimestamp(stamp + LIMIT_GRACE, UTC)
+            if reset <= now:
+                continue
             t = orchcli.ticket(self.root, tid)
             if (
                 not t

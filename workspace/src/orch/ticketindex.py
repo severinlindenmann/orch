@@ -23,8 +23,9 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 9  # a row or entry changed shape: an index of another version is rebuilt (9: itself_stays)
+VERSION = 10  # a changed row or entry shape rebuilds the index (10: itself_stays with event_at)
 NOTE_HEAD = 200
+_STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # as orch writes times
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
 _NEWER_RE = re.compile(r"orch\.ticket/(\d+)$")
 _CLOSED = ("done", "dropped")
@@ -89,6 +90,30 @@ def _newest(stamps: list[str]) -> str | None:
         if best is None or at > best[0]:
             best = (at, text)
     return best[1] if best else None
+
+
+def _stamp(text) -> float | None:
+    """Epoch seconds of a time in orch's own format (as runs._parse reads it), else None."""
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def event_at(t: dict) -> float | None:
+    """Time of the newest event of a ticket: the newest of its created, updated and history times that are in
+    orch's own format (work-check, ORCH-4802). Times written as orch writes them sort as text, so usually only
+    one is parsed; every other spelling is parsed on its own."""
+    plain, best = [], None
+    for s in (t.get("created_at"), t.get("updated_at"), *[h.get("at") for h in t.get("history") or []]):
+        if isinstance(s, str) and _STAMP_RE.fullmatch(s):
+            plain.append(s)
+        elif (at := _stamp(s)) is not None and (best is None or at > best):
+            best = at
+    for s in sorted(plain, reverse=True):
+        if (at := _stamp(s)) is not None:  # "2026-13-01T..." looks right and is no time: the next one
+            return at if best is None else max(at, best)
+    return best
 
 
 def _chat_count(t: dict) -> int:
@@ -177,6 +202,7 @@ def _row(t: dict) -> dict:
         },
         "failing": _failing(steps),
         "last_at": _newest(stamps),
+        "event_at": event_at(t),
         "chat_lines": _chat_count(t),
         # the add-ons with data on it: `orch ticket list --ext <name>` reads only their files (ORCH-1621)
         "ext": sorted(k for k in t["ext"] if isinstance(k, str)) if isinstance(t.get("ext"), dict) else [],

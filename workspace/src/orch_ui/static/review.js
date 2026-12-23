@@ -264,6 +264,46 @@ UI.reviewFetchApi=(base,f)=>{base=base||'';f=f||((...a)=>window.fetch(...a));
    return base+'/api/file?t='+encodeURIComponent(c.ticket)+'&c='+encodeURIComponent(m[1])+'&n='+encodeURIComponent(m[2])}};
  return api};
 
+/* ---------- the phone's row ---------- */
+/* UI.reviewBar(slot, o) (ORCH-4905, owner picked A on 22 Dec): on a phone the card comes first, so one row stands above it:
+   "Review · 2 of 13 need you" and ← →. A tap opens a sheet with o.nav (Waiting, the groups, Answered), the page's own
+   button (o.menu) and the list. It stands in every state (one card, no card, Answered), so the tabs are never lost. Undo
+   shows in the row while it works, so the card never moves. Wider than a phone: o.nav stands in the slot as before.
+   o: nav · deck() -> the swipeDeck or null · view() 'deck' | 'answered' · group() the group's name or '' · extra() rows the
+   page lists beside the cards · text() a line for the sheet · menu() a node or null · toDeck() show the cards
+   Returns {sync, close, destroy}. */
+UI.reviewBar=(slot,o)=>{
+ const wide=el('div','wide-only'),row=el('div','review-bar phone-only'),mk=(cls,label)=>{const b=el('button','btn '+cls);b.type='button';if(label)b.setAttribute('aria-label',label);return b};
+ const list=mk('outline review-bar-list'),pos=el('span','meta'),undo=mk('outline review-bar-undo'),prev=mk('outline','Previous card'),next=mk('outline','Next card');
+ const ic=n=>{const t=document.createElement('template');t.innerHTML=window.icon?window.icon(n,16):'';return t.content};
+ list.append(ic('cards'),el('span','','Review'),pos);list.setAttribute('aria-haspopup','dialog');undo.append('Undo');prev.append('←');next.append('→');
+ wide.append(o.nav);row.append(list,undo,prev,next);slot.append(wide,row);
+ let sheet=null,box=null,menu=null,line=null,menuWas='';
+ const words=()=>{const d=o.deck(),p=d?d.place:{at:-1,n:0},g=o.group?o.group():'',x=o.extra?o.extra():0;
+  if(o.view()==='answered')return 'Answered';
+  if(g)return p.n?(Math.max(p.at,0)+1)+' of '+p.n+' in '+g:g;
+  const n=p.n+x;return !n?(o.loading&&o.loading()?'':'Nothing waits'):n===1?'1 needs you':p.n?(Math.max(p.at,0)+1)+' of '+n+' need you':n+' need you'};
+ const drawSheet=()=>{if(!sheet)return;const d=o.deck(),m=o.menu?o.menu():null,t=o.text?o.text():'';
+  if(line.textContent!==t)line.textContent=t;line.hidden=!t;
+  const now=m?String(m.outerHTML).replace(/^(<[^>]*?) open(="")?/,'$1'):'';/* drawn again only when it says something else, so an open menu and the keyboard's place stay */
+  if(now!==menuWas){menuWas=now;/* part of the sheet, not a floating menu: a press beside it must not fold it, or Close and the rows jump away under the finger (components.js menus()) */if(m)m.dataset.menuReady='true';menu.replaceChildren(...(m?[m]:[]))}
+  if(d&&d.place.n)d.drawList(box);else box.replaceChildren()};
+ const sync=()=>{const d=o.view()==='deck'?o.deck():null,p=d?d.place:{at:-1,n:0};undo.hidden=!(d&&d.undoable);
+  const w=undo.hidden||p.n<2?words():words().replace(/ (need you|in .+)$/,'');/* beside Undo and the arrows there is room for the number alone */if(pos.textContent!==w)pos.textContent=w;
+  prev.hidden=next.hidden=p.n<2;prev.disabled=p.at<=0;next.disabled=p.at<0||p.at>=p.n-1;drawSheet()};
+ const close=()=>{if(sheet)sheet.close()};
+ const open=()=>{if(sheet)return;const body=el('div','stack review-bar-sheet');line=el('p','meta');menu=el('div');box=el('div','review-list');
+  body.append(line,o.nav,menu,box);sheet=el('dialog','dialog sheet-phone');sheet.setAttribute('aria-label','Review');sheet.dataset.reviewSheet='';
+  sheet.append(el('h2','','Review'),body);document.body.append(sheet);sheet.showModal();/* the kit's sheet from below; overlay.js gives it its one Close */
+  sheet.addEventListener('close',()=>{sheet.remove();wide.append(o.nav);sheet=box=menu=line=null;menuWas='';sync()},{once:true});
+  body.addEventListener('click',e=>{const t=e.target;if(!t.closest)return;
+   if(t.closest('.review-row')){if(o.view()!=='deck'&&o.toDeck)o.toDeck();close()}else if(o.nav.contains(t)&&t.closest('button'))close()});
+  drawSheet();const now=box.querySelector('[aria-current]');if(now&&now.scrollIntoView)now.scrollIntoView({block:'nearest'})};
+ list.onclick=open;undo.onclick=()=>{const d=o.deck();if(d)d.undo();sync()};prev.onclick=()=>{const d=o.deck();if(d)d.step(-1)};next.onclick=()=>{const d=o.deck();if(d)d.step(1)};
+ /* the window grew past a phone: the tabs go back to their place */
+ const mq=typeof window.matchMedia==='function'?window.matchMedia('(min-width:721px)'):null,grew=()=>{if(mq.matches)close()};if(mq&&mq.addEventListener)mq.addEventListener('change',grew);
+ sync();return {sync,close,destroy:()=>{close();if(mq&&mq.removeEventListener)mq.removeEventListener('change',grew)}}};
+
 /* ---------- the page ---------- */
 UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const deckEl=el('section'),ansEl=el('section');deckEl.id='deck';deckEl.setAttribute('aria-label','Review deck');ansEl.id='answered';ansEl.hidden=true;ansEl.setAttribute('aria-label','Answered');
@@ -272,15 +312,16 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  /* W-038 (owner 28 Nov): the attention groups stand between Waiting and Answered; a group with 0 has no button */
  const bGroups=GROUP_ORDER.map(g=>{const b=mkBtn(GROUPS[g],'deck');delete b.dataset.show;b.dataset.group=g;/* [data-show] stays Waiting and Answered */b.hidden=true;b.onclick=()=>pickGroup(g);return b});
  nav.append(bWait,...bGroups,bAns);
- if(o.nav)o.nav.append(nav);else host.append(nav);host.append(deckEl,ansEl);
- let deck=null,view='deck',timer=null,alive=true,dirty=false,loading=false;const gone=new Set();/* id@digest answered here */
+ let bar=null;const syncBar=()=>{if(bar)bar.sync()};/* o.phoneBar (ORCH-4905): UI.reviewBar on a phone; o.barText() and o.barMenu() fill its sheet */
+ if(!o.phoneBar)(o.nav||host).append(nav);host.append(deckEl,ansEl);
+ let loaded=false,deck=null,view='deck',timer=null,alive=true,dirty=false,loading=false;const gone=new Set();/* id@digest answered here */
  const holdMs=o.hold==null?6000:o.hold,held=new Map();/* id -> {body, it, t}: answers not saved yet */
  const sig=it=>it.id+'@'+it.digest;
  const extraNow=()=>typeof o.extra==='function'?Math.max(0,o.extra()|0):0;/* ORCH-2339: rows the page lists beside the cards count in the tab, so the tab, the heading and the menu badge are one number */
  /* in a group the deck holds only that group: Waiting still counts every waiting card */
  const waitCount=(n,withExtra)=>{if(round)n=waitingNow().length;n=n+(withExtra?extraNow():0);bWait.lastChild.textContent=n?String(n):'';syncGroups()};
  const pressed=()=>{bWait.setAttribute('aria-pressed',String(view==='deck'&&!round));bAns.setAttribute('aria-pressed',String(view==='answered'));
-  bGroups.forEach(b=>b.setAttribute('aria-pressed',String(view==='deck'&&!!round&&round.group===b.dataset.group)))};
+  bGroups.forEach(b=>b.setAttribute('aria-pressed',String(view==='deck'&&!!round&&round.group===b.dataset.group)));syncBar()};
  const syncGroups=()=>{const rest=waitingNow();if(round){const n=rest.length+extraNow();bWait.lastChild.textContent=n?String(n):''}bGroups.forEach(b=>{const n=rest.filter(i=>groupOf(i)===b.dataset.group).length;
    /* the group on screen keeps its button while its end view shows (its count is then empty) */
    b.hidden=!n&&!(round&&round.group===b.dataset.group);b.lastChild.textContent=n?String(n):''});pressed()};
@@ -304,7 +345,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   /* held for o.hold ms first: Undo in that time takes the answer back for real (nothing was saved); leaving the page
      or a newer answer saves it at once */
   const k=it.id;if(held.has(k))flushOne(k);held.set(k,{body,it,t:setTimeout(()=>flushOne(k),holdMs)})};
- const flushOne=k=>{const h=held.get(k);if(!h)return;held.delete(k);clearTimeout(h.t);post(h.it,h.body);if(deck&&deck.syncUndo)deck.syncUndo()};
+ const flushOne=k=>{const h=held.get(k);if(!h)return;held.delete(k);clearTimeout(h.t);post(h.it,h.body);if(deck&&deck.syncUndo)deck.syncUndo();syncBar()};
  const flushAll=()=>[...held.keys()].forEach(flushOne);
  const unhold=it=>{const h=held.get(it.id);if(!h)return false;held.delete(it.id);if(round)round.decided=round.decided.filter(x=>x.id!==it.id);clearTimeout(h.t);gone.delete(sig(h.it));syncGroups();if(api.release)api.release(h.it);return true};
  const named=(text,names)=>{const n=names.length,line='I added '+(n===1?'a file':n+' files')+' to this ticket: '+names.join(', ')+'.';return text?text+'\n\n'+line+' Read '+(n===1?'it':'them')+' first.':line+' Read '+(n===1?'it':'them')+' and carry on.'};
@@ -330,7 +371,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   dfDrawn=dfNow();deck=UI.swipeDeck(deckEl,items,{mode:'desk',voice:false,listTitle:'Needs you',compare:o.compare,decisionFirst:o.decisionFirst,...(round?{endView:roundEnd,onEscape:toStart}:{}),start,later,pins,picking:was.picking,ticked:was.ticked,onDecide:send,canDiscard:typeof api.discard==='function'?(it=>!api.canDiscard||!!api.canDiscard(it)):undefined,onRun:(it,x)=>api.run?api.run({id:it.id,digest:it.digest,confirmed:!!x.confirmed}):Promise.resolve({ok:false,error:'This page cannot run it.'}),onShowTerminal:api.showTerminal?id=>api.showTerminal(id):undefined,onTermRun:api.termRun?it=>api.termRun({id:it.id,digest:it.digest}):undefined,onMountTerminal:api.mountTerminal?(h,id)=>api.mountTerminal(h,id):undefined,onTypeIn:api.typeIn?c=>api.typeIn(c):undefined,moreItems:typeof o.moreItems==='function'?o.moreItems:undefined,ticketLink:typeof o.ticketPanel==='function'?it=>it.ticketId?o.ticketPanel(it.ticketId):'':undefined,laterDays:typeof o.laterDays==='function'?o.laterDays:undefined,runTyping:api.typing?it=>api.typing(it.raw):undefined,onNote:api.note?(it,text,files)=>api.note({id:it.id,ticket:it.ticketId,text,files:files||[]}):undefined,...(api.attach&&api.box?{attach:api.box}:{}),canUndo:it=>held.has(it.id),onUndo:it=>{unhold(it)},onChange:()=>{if(deck){waitCount(deck.items.length-Object.keys(deck.answers).length,true);if(o.onChange)o.onChange(deck)}}});
   waitCount(items.length-Object.keys(deck.answers).length,true);if(o.onChange)o.onChange(deck);
   const ae=document.activeElement;if(view==='deck'&&(!ae||ae===document.body)){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
- const apply=(cards,force)=>{lastCards=cards;const all=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it))).map((it,i)=>[it,i]).sort((a,b)=>laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]);/* R2 A: the list's groups in order, the stack's own order inside */
+ const apply=(cards,force)=>{loaded=true;lastCards=cards;const all=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it))).map((it,i)=>[it,i]).sort((a,b)=>laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]);/* R2 A: the list's groups in order, the stack's own order inside */
   lastItems=all;const items=round?all.filter(i=>groupOf(i)===round.group):all;syncGroups();
   if(!items.length&&!(deck&&Object.keys(deck.answers).length)){deck=null;/* D4: the one empty page; its step is See answers (ORCH-2094). The heading already says "Nothing waits for you." */
    /* o.empty() may bring its own step (ORCH-3780: a workspace with no tickets has no answers yet: New ticket) */
@@ -374,12 +415,14 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
     if(typeof IntersectionObserver==='function'){const io=new IntersectionObserver(es=>{if(es.some(x=>x.isIntersecting)&&alive){io.disconnect();ansShown+=ANS_STEP;drawAnswered()}},{rootMargin:'400px 0px'});io.observe(more)}}}
   catch(e){ansEl.replaceChildren(isAuth(e)?UI.state({kind:'empty',title:'Sign in',text:'Run orch review in your terminal. It opens this page signed in.'}):UI.state({kind:'error',title:"Can't reach orch",text:'Is the review page still running in your terminal?',action:{label:'Try again',onClick:drawAnswered}}))}};
  bWait.onclick=()=>{if(round)toStart();else setView('deck')};bAns.onclick=()=>setView('answered');
+ if(o.phoneBar){const slot=o.nav||el('div');if(!o.nav)host.prepend(slot);
+  bar=UI.reviewBar(slot,{nav,deck:()=>deck,view:()=>view,group:()=>round?GROUPS[round.group]:'',extra:extraNow,loading:()=>!loaded,text:o.barText,menu:o.barMenu,toDeck:()=>setView('deck')})}
  deckEl.replaceChildren(UI.state({kind:'loading'}));waitCount(0);setView('deck');
  const tick=()=>{if(typeof document!=='undefined'&&document.visibilityState==='hidden')return;load(dirty);if(view==='answered')drawAnswered()};
  load(false);if(pollMs>0)timer=setInterval(tick,pollMs);
  const onHide=()=>{if(document.visibilityState==='hidden')flushAll()};
  if(typeof window.addEventListener==='function'){window.addEventListener('pagehide',flushAll);window.addEventListener('visibilitychange',onHide)}
- return {reload:()=>load(true),show:setView,get group(){return round?round.group:''},pick:pickGroup,destroy:()=>{flushAll();alive=false;clearInterval(timer);if(typeof window.removeEventListener==='function'){window.removeEventListener('pagehide',flushAll);window.removeEventListener('visibilitychange',onHide)}},get deck(){return deck},tick,get held(){return held.size}};
+ return {reload:()=>load(true),show:setView,syncBar,get group(){return round?round.group:''},pick:pickGroup,destroy:()=>{flushAll();alive=false;if(bar)bar.destroy();clearInterval(timer);if(typeof window.removeEventListener==='function'){window.removeEventListener('pagehide',flushAll);window.removeEventListener('visibilitychange',onHide)}},get deck(){return deck},tick,get held(){return held.size}};
 };
 UI.review={laneOf:c=>cardKindOf(c).lane,mapCard,verdictWord,fmtTime,fmtDue,mapPreview,recordTitle,ticketLine,LANES,laneRank,GROUPS,ROUND};
 })();
