@@ -145,6 +145,22 @@ async fn the_refusal_for_a_phone_that_does_not_reach_the_sender_names_a_step_tha
         words.contains("Beta was taken off") && words.contains("pair it again"),
         "{words}"
     );
+
+    // a browser signed in to the web app (kind "web") has no code to pair with: its person signs in again
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE phones SET kind='web' WHERE id=?1", [&p.0])
+        .unwrap();
+    let (s, v) = t.send(&b, &p.0, "text", json!({"text": "hi"})).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("not_allowed")), "{v}");
+    let words = v["message"].as_str().unwrap_or("").to_string();
+    assert!(
+        words.contains("The browser") && words.contains("sign in again"),
+        "{words}"
+    );
+    assert!(!words.contains("pair it again"), "{words}");
 }
 
 /// A removed phone or browser goes "with everything that is only its own" (idle.rs `remove_phone`). What it told

@@ -220,7 +220,11 @@ pub fn remember_removed(c: &Connection, pid: &str, why: &str, days: Option<i64>)
 /// one step that fixes it (ORCH-2797: the old text named no phone).
 pub fn phone_refusal(c: &Connection, pid: &str, sender: &str) -> String {
     let from = store::ws_name(c, sender).unwrap_or_default();
-    let word = |k: &str| if k == "browser" { "browser" } else { "phone" };
+    // a browser of the web app (kind "web") is a browser here too, as workspaces see it
+    let word = |k: &str| match crate::webapp::outward_kind(k) {
+        "browser" => "browser",
+        _ => "phone",
+    };
     let row: Option<(String, String, bool)> = c
         .query_row(
             "SELECT name,kind,token_hash IS NOT NULL FROM phones WHERE id=?1",
