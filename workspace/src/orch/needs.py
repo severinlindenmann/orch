@@ -156,11 +156,12 @@ def _hold_row(t: dict, title: str) -> list[dict]:
 
 
 def _can_start_row(root: Path, t: dict, title: str) -> list[dict]:
-    """ORCH-5105: the ticket or pull request it waited on is finished and nothing here starts it by itself."""
+    """ORCH-5105: the ticket or pull request it waited on is finished and nothing here starts it by itself
+    (core_rows asks that once, not per ticket)."""
     from orch import startwhen
 
     why = startwhen.ready_why(root, t)
-    if not why or startwhen.starts_waits(root):
+    if not why:
         return []
     return [
         {
@@ -184,6 +185,7 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
 
     resting = parked.ids(root, now)  # ORCH-2431: no row for these, whatever they hold
     seen = set(resting)
+    by_hand = None  # ORCH-5105: nothing here starts a waiting ticket; asked once, when a ticket needs it
     shown = history.shown_json(root, _candidates(root, resting))  # every person field as proven here
     for t in shown:
         seen.add(t["id"])
@@ -248,7 +250,12 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
         elif isinstance(w.get("hold"), str):
             rows += _hold_row(t, title)
         elif w.get("kind") in ("ticket", "pr"):
-            rows += _can_start_row(root, t, title)
+            if by_hand is None:
+                from orch import startwhen
+
+                by_hand = not startwhen.starts_waits(root)
+            if by_hand:
+                rows += _can_start_row(root, t, title)
     from orch import worktrees
 
     for item in worktrees._pending(root)["kept"]:

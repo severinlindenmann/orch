@@ -200,3 +200,17 @@ def test_a_merged_pull_request_says_the_ticket_can_start(proj, run, new_ticket, 
     tickets.ref_set(proj, tid, url, "merged", "agent:pull-requests")
     assert f"It can start now, pull request {url} is merged: orch run start" in run("ticket", "show", tid)[1]
     assert tid in [r["ticket"] for r in json.loads(run("needs", "--json")[1])]
+
+
+def test_needs_asks_once_whether_anything_starts_waits(proj, run, new_ticket, monkeypatch):
+    """Reading every add-on's manifest costs a few ms: once per `orch needs`, not once per waiting ticket."""
+    from orch import needs, startwhen
+
+    other = new_ticket("crew")
+    for name in ("lead", "sound", "light"):
+        run("wait", new_ticket(name), "--on", f"ticket:{other}")
+    _status(proj, other, "review")
+    asked, real = [], startwhen.starts_waits
+    monkeypatch.setattr(startwhen, "starts_waits", lambda root: asked.append(1) or real(root))
+    rows = [r for r in needs.core_rows(proj) if r["kind"] == "overdue-wait"]
+    assert len(rows) == 3 and len(asked) == 1
