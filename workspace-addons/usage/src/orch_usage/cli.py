@@ -408,6 +408,8 @@ def _ender(root: Path):
 def gather(root: Path, recent: bool = False) -> dict:
     """Sync what the readers see, let ended rules fall back, and return accounts with their use. recent: take the
     Usage loop's last look when it is fresh (Settings, ORCH-4397), so no switcher runs while a page loads."""
+    from . import computer
+
     warnings: list[str] = []
     found = switching.last_found(root, _now()) if recent else None
     try:
@@ -439,6 +441,8 @@ def gather(root: Path, recent: bool = False) -> dict:
             f = by_key.get(src.get("key"))
             if f:
                 row["active"] = f.active
+                if f.disabled:
+                    row["held_out"] = True  # turned off in the account switcher: it takes no work (ORCH-4918)
                 use = {name: asdict(w) for name, w in f.windows.items()}
                 row["model_use"] = {m: asdict(w) for m, w in f.models.items()}  # ORCH-4397: per model week
                 row["fetched_at"] = f.fetched_at
@@ -473,7 +477,7 @@ def gather(root: Path, recent: bool = False) -> dict:
     starts = routing.next_start(
         root, found, at
     )  # ORCH-4911: one account per helper: where the next one starts
-    warn = near.taking_work(out, starts)
+    warn = near.look(out, root, starts, computer.work_moves(root), at)
     mem = switching._read(switching.memory_path(root))  # what the loop's last look found (ORCH-620)
     kept = [w for w in mem.get("alerts") or [] if isinstance(w, str)]
     if found is None:  # ORCH-4917: without the numbers nobody knows that every account is at its limit
@@ -483,10 +487,13 @@ def gather(root: Path, recent: bool = False) -> dict:
         "accounts": out,
         "together": together,
         "switcher": cswap.command() is not None,
-        "warnings": warnings,
+        # the line below says the same with the time: never two warnings for one thing (ORCH-4918)
+        "warnings": [
+            w for w in warnings if not (warn and warn.all_full and w == switching.ALL_AT_LIMIT_ALERT)
+        ],
         # one line when an account is past 80% of a limit, with the fix; the Usage page shows the same words
-        "near": near.warning(warn, root),
-        "near_fix": near.button(warn, root),
+        "near": near.line(warn),
+        "near_fix": warn.button if warn else None,
         "starts": starts,
         "prepare": prepare_use(root),
     }

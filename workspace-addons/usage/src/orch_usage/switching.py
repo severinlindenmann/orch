@@ -1197,6 +1197,22 @@ def hold_rows(root: Path) -> list[dict]:
     ]
 
 
+def _all_at_limit_text(root: Path, memory: dict, at: datetime) -> str:
+    """ORCH-4918: when work goes on and a fix that is possible now, from what the last look read."""
+    from . import near
+
+    seen = memory.get("found") if isinstance(memory.get("found"), dict) else {}
+    by_key = {f.key: f for r in seen.get("accounts") or [] if (f := _from_row(r)) is not None}
+    rows = []
+    for a in store.load(root)["accounts"]:
+        if a["type"] != "subscription":
+            continue  # Usage switches between subscriptions only
+        f = by_key.get((a.get("source") or {}).get("key"))
+        use = {n: {"pct": w.pct, "resets_at": w.resets_at} for n, w in f.windows.items()} if f else {}
+        rows.append({**a, "use": use, "missing": f is None, "held_out": bool(f and f.disabled)})
+    return near.needs_text(rows, root, at)
+
+
 def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
     """One row per live warning. Its id carries the time the warning started, so a surface that remembers what it
     showed tells the person once; a warning that cleared and came back is a new row. Got it hides it until then."""
@@ -1220,10 +1236,7 @@ def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
             continue
         if k == "all-at-limit":
             title, tone = "Usage: every account is at or near its limit", "bad"
-            text = (
-                "Usage has no account to switch to, so helpers may stop "
-                "until a limit resets. Raise a limit or turn on another account in Usage."
-            )
+            text = _all_at_limit_text(root, memory, at)
         elif k == "runs-out":
             from . import forecast
 

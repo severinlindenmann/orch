@@ -43,7 +43,7 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
       // Home shows the row's text (the title 'Usage: every account is at or near its limit' stays in orch needs).
       // An add-on's rows change no file the dashboard watches, so its copy of the state takes them in at the next
       // safety rebuild, up to 2 minutes later (state_cache SAFETY_AGE, ORCH-522): look again until then (ORCH-1611)
-      const row = p.getByText('Usage has no account to switch to', { exact: false }).first();
+      const row = p.getByText(/To go on sooner, .* in Usage/).first();  // ORCH-4918: its last sentence, whatever state it is in
       await until('the Usage warning on Home', async () => {
         if (await row.isVisible()) return true;
         await p.reload(); await p.waitForTimeout(3000);

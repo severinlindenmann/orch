@@ -540,6 +540,15 @@ def view(root: Path, shared: Path | None) -> dict | None:
     return out
 
 
+def work_moves(root: Path, seen: dict | None = None) -> bool:
+    """Work goes to another account by itself: this workspace switches, or the one that switches for the computer
+    is running. `seen`: view()'s answer when the caller has it."""
+    from . import switching
+
+    o = seen or view(root, shared_dir(root))
+    return switching.switching_on(root) or bool(o and not o.get("mine") and o.get("running"))
+
+
 # ---------------------------------------------------------------- switch events (for the carry-on)
 
 
