@@ -24,7 +24,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "changes": ("orch changes --since 2026-11-01", "orch changes --since v1.0"),
     "triage": ("orch triage", "orch triage --start"),
     "update": ("orch update", "orch update --to release"),
-    "start": ("orch start", "orch start --no-open"),
+    "start": ("orch start", "orch start --install-service"),
     "stop": ("orch stop", "orch stop --all"),
     "restart": ("orch restart",),
     "status": ("orch status",),
