@@ -546,9 +546,11 @@ function ticketNext(t) {
   const text = ticketNextText(t);
   return text ? h('div', {className:'row ticket-next'}, h('span', {className:'meta'}, text)) : null;
 }
+// The row's "…" opens in the top layer (kit menu-layer, O-08): above its button when the room below is too small, so a
+// low row's menu never runs past the window or under the phone's bottom bar (ORCH-5356).
 function ticketMenu(t, scope) {
   if (snapshot) return null;
-  return h('details', {className:'menu status-menu', 'data-key':'status-menu-' + scope + '-' + t.id},
+  return h('details', {className:'menu menu-layer status-menu', 'data-key':'status-menu-' + scope + '-' + t.id},
     h('summary', {className:'btn ghost icon sm move-button', 'aria-label':'Actions for ' + clean(t.title)}, iconEl('more')),
     h('div', {className:'menu-pop', role:'menu', 'aria-label':'Ticket actions'}, ticketMenuStart(t, scope), h('a', {className:'menu-item', role:'menuitem', href:href(t.id)}, 'Open ticket'), statusItems(t, scope), keepOpenItem(t)));
 }
