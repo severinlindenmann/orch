@@ -58,6 +58,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "diag query": ("orch diag query --since 2h", "orch diag query --lvl error --limit 20"),
     "diag report": ("orch diag report", f'orch diag report --ticket {K} --note "the list stays empty"'),
     "diag tickets": ("orch diag tickets --dry-run", "orch diag tickets"),
+    "diag refusals": ("orch diag refusals", "orch diag refusals --days 7 --limit 20"),
     "diag delete": ("orch diag delete reports", "orch diag delete notes"),
     "report": ('orch report problem "The list stays empty"', 'orch report feature "Sort tickets by due day"'),
     "report problem": (
@@ -286,6 +287,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "relay needs": ("orch relay needs", "orch relay needs --json"),
     "relay outbox": ("orch relay outbox", "orch relay outbox --resend"),
     "relay done": ("orch relay done m_ab12",),
+    "relay act": ("orch relay act done m_ab12",),
     "relay update-request": ("orch relay update-request m_ab12 --ticket ORCH-12",),
     "relay pickups": ("orch relay pickups", "orch relay pickups --waiting"),
     "relay send": (
