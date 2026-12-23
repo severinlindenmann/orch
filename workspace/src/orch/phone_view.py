@@ -3071,6 +3071,8 @@ def _passing_fault(e: Exception) -> bool:
     if e.status is None:
         return not getattr(e, "blocked", False)
     return e.status in (429, 502, 503, 504)
+
+
 _CARD_NAME = re.compile(
     r"[^./\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]"
     r"[^/\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]{0,254}"

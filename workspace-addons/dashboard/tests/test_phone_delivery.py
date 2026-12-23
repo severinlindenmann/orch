@@ -132,7 +132,11 @@ def test_the_newest_question_is_found_in_a_sent_log_over_a_megabyte(ws):
     qid = question(ws)["id"]
     old = json.dumps({"id": "m_old", "type": "text", "to": "ws_x", "text": "x" * 20000})
     new = json.dumps({"id": "m_new", "type": "question", "to": "phones"})
-    save(ws, "secrets/questions-sent.json", {"m_new": {"ticket": "t_7k3f9q", "question_id": qid, "to": "phones"}})
+    save(
+        ws,
+        "secrets/questions-sent.json",
+        {"m_new": {"ticket": "t_7k3f9q", "question_id": qid, "to": "phones"}},
+    )
     log = ws / ".orch" / "run" / "relay" / "sent.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("\n".join([old] * 60 + [new]) + "\n")  # the newest line is last, as it is written
