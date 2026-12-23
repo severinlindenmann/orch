@@ -105,3 +105,30 @@ def test_a_wait_with_no_wake_of_its_own_keeps_its_place(proj, run, start):
         by="human:t",
     )
     assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
+
+
+def test_a_persons_start_of_a_waiting_ticket_keeps_its_place_in_line(proj, run, calm, monkeypatch):
+    """The start said "waits in line and starts when one is finished", and the line left the ticket out."""
+    config.set_key(proj, "workspace", "live_max", 2)
+    busy = _live(proj, run, "working", 1, by="human:t")
+    _live(proj, run, "working", 1, by="human:t")
+    a, b = _ticket(run, "First"), _ticket(run, "After the first")
+    assert run("wait", b, "--on", f"ticket:{a}", "--by", "human:t")[0] == 0
+    runs_live._queue_for_slot(proj, b, "human:t", "start please")
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
+    started = []
+    monkeypatch.setattr(runs, "start", lambda root, tid, by, **kw: started.append(tid) or {"run": "r"})
+    assert runs_live.start_waiting(proj) == []  # no place is free yet
+    runs.release(proj, busy, runs.read(proj, busy)["run"])
+    assert runs_live.start_waiting(proj) == [b] and started == [b]
+
+
+@pytest.mark.parametrize("by,later", [(AUTO, False), ("human:t", True)])
+def test_a_start_no_person_made_or_from_before_the_wait_still_waits(proj, run, calm, by, later):
+    a, b = _ticket(run, "First"), _ticket(run, "After the first")
+    runs_live._queue_for_slot(proj, b, by, "start please")
+    assert run("wait", b, "--on", f"ticket:{a}", "--by", "human:t")[0] == 0
+    if later:  # the wait was set after the person's start: the newer word counts
+        at = runs._iso(time.time() + 60)
+        tickets.apply_op(proj, b, lambda t: t["waiting_on"].update(at=at), by="human:t")
+    assert runs_live.waiting_line(proj) == []

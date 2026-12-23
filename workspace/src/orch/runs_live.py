@@ -302,14 +302,18 @@ def _status(root: Path, tid: str) -> str | None:
 LATER_WAITS = ("ticket", "time", "pr")
 
 
-def _waits_for_later(root: Path, tid: str) -> bool:
+def _waits_for_later(root: Path, tid: str, items: list[dict]) -> bool:
     """ORCH-4530: the ticket is Waiting on another ticket, a time or a pull request: its own wake starts it
     then (a wake that finds no free place clears the wait and queues it again). A place in line it got before
-    (a start that waited) must not start it early."""
+    (a start that waited) must not start it early. Unlike a start a person asked for while it already
+    waited: that one starts at once when a place is free, so it keeps the place in line it was promised."""
     with contextlib.suppress(Exception):
         t = tickets.load(root, tid)
         w = t.get("waiting_on") or {}
-        return t.get("status") == "waiting" and w.get("kind") in LATER_WAITS and not w.get("start")
+        if t.get("status") != "waiting" or w.get("kind") not in LATER_WAITS or w.get("start"):
+            return False
+        since = w.get("at")
+        return not (since and any(str(i["by"]).startswith("human:") and i["at"] >= since for i in items))
     return False
 
 
@@ -2421,9 +2425,13 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     ORCH-2510: a live session outside orch's runs that works the ticket (holders.py) gets the answer from the
     ticket itself; no helper is started next to it.
     An agent's own answer, or an add-on's question, starts nothing. Returns the start result, if any.
+    Release or Drop on a held webhook call goes to no helper: the question quotes the held text, and
+    webhookcheck.settle hands over a released call.
     wait=False (a person's answer command): the start runs in a detached `orch run _resume`, so the answer
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
-    if by.startswith("agent:"):
+    from orch import webhookcheck
+
+    if by.startswith("agent:") or q.get("kind") == webhookcheck.KIND:
         return None
     target = answer_target(root, tid, q)
     if target != tid:
@@ -3257,7 +3265,7 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
             if closed is not None:
                 closed.append(tid)
             continue
-        if _waits_for_later(root, tid):
+        if _waits_for_later(root, tid, items):
             continue  # ORCH-4530: it starts when its wait is over, not when a place is free
         rank = _line_rank(root, tid, items)
         with contextlib.suppress(OSError):
