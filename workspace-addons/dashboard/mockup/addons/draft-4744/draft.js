@@ -15,7 +15,7 @@
 
   const VIEWS = [['board', 'Status board'], ['devices', 'Device list'], ['meters', 'Meter page'], ['table', 'Table'], ['home', 'Card on Home']];
   const SCENES = [['loaded', 'Loaded'], ['empty', 'Empty'], ['lost', 'Cannot be reached'], ['long', 'Very long values']];
-  const NAMES = { A: 'A · One calm sheet', B: 'B · Tiles and dials', C: 'C · Pick and look' };
+  const NAMES = { A: 'A · One calm sheet', B: 'B · Tiles and dials', C: 'C · Pick and look', D: 'D · Free kit and own design' };
   const ui = { view: 'board', scene: 'loaded', sub: '', S: null, at: null, asOf: D.asOf, busy: {} };
 
   /* ---------- pieces every draft uses ---------- */

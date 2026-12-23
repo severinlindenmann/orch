@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- ORCH-4744 draft D: an own design. A floor plan of the office with the machines where they stand. Everything here is
+     the add-on's own HTML and CSS; it runs in a closed frame and gets its data by message. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Office plan</title>
+<style>
+  :root { --good: #98cda3; --info: #8fbef5; --warn: #e5be72; --bad: #f3a3a5; --neutral: #a0aab6; --line: #46606b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/20px ui-sans-serif, system-ui, sans-serif; color: #edf0f3; background: transparent; }
+  .wrap { display: grid; grid-template-columns: minmax(0, 1fr) 300px; border-radius: 12px; overflow: hidden; background: #0f2129; border: 1px solid #24414d; }
+  .plan { padding: 16px; background-image: linear-gradient(#17303a 1px, transparent 1px), linear-gradient(90deg, #17303a 1px, transparent 1px); background-size: 24px 24px; }
+  svg { display: block; width: 100%; height: auto; }
+  .wall { fill: none; stroke: var(--line); stroke-width: 4; stroke-linejoin: round; }
+  .floor { fill: #132a34; }
+  .thing { fill: none; stroke: #35525e; stroke-width: 2; }
+  .room { fill: #9fb6bf; font-size: 15px; }
+  .spot { cursor: pointer; outline: none; }
+  .spot circle.halo { fill: var(--c); opacity: .16; }
+  .spot circle.core { fill: #0f2129; stroke: var(--c); stroke-width: 3; }
+  .spot path, .spot rect { fill: none; stroke: var(--c); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+  .spot text { fill: #edf0f3; font-size: 15px; font-weight: 600; text-anchor: middle; }
+  .spot text.w { fill: var(--c); font-weight: 500; }
+  .spot[aria-pressed=true] circle.core { fill: #24414d; stroke-width: 5; }
+  .spot:focus-visible circle.halo { opacity: .5; }
+  aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 20px; background: #132a34; border-left: 1px solid #24414d; overflow-wrap: anywhere; }
+  h2 { margin: 0; font-size: 20px; line-height: 26px; }
+  p { margin: 0; color: #c1d0d6; }
+  .state { display: flex; gap: 8px; font-weight: 600; color: var(--c); }
+  .state::before { content: ""; flex: none; width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--c); }
+  .m { display: grid; gap: 4px; }
+  .m div { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; line-height: 16px; color: #c1d0d6; }
+  .m div span:first-child { flex: none; } .m div span:last-child { text-align: right; }
+  .m i { display: block; height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--mc) var(--p), #24414d 0); }
+  button { align-self: flex-start; margin-top: auto; min-height: 36px; padding: 0 16px; border: 1px solid #6f8c98; border-radius: 18px; background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: #24414d; } button:focus-visible { outline: 2px solid #61d5b8; outline-offset: 2px; } button:disabled { opacity: .6; }
+  .none { grid-column: 1 / -1; padding: 0 24px 24px; background: #0f2129; }
+  @media (max-width: 720px) { .wrap { grid-template-columns: minmax(0, 1fr); } .plan { padding: 8px; } aside { border-left: 0; border-top: 1px solid #24414d; padding: 16px; } button { min-height: 44px; border-radius: 22px; } .spot text { font-size: 26px; } .room { font-size: 24px; } .thing { display: none; } }
+</style></head>
+<body><div class="wrap" id="w"></div>
+<script>
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const AT = { workshop: [150, 130], window: [560, 105], printer: [385, 325] };
+  const MAC = '<rect x="-15" y="-13" width="30" height="20" rx="2"/><path d="M-7 13h14M0 7v6"/>', PRN = '<path d="M-9 -5v-9h18v9M-9 7h-5v-12h28v12h-5M-9 2h18v11h-18z"/>';
+  const cut = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+  let S = null, cur = '';
+  const say = m => parent.postMessage(m, '*');
+  function draw() {
+    const w = document.getElementById('w'), ds = S.devices, focus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : '';
+    const d = ds.find(x => x.id === cur) || ds.find(x => x.tone === 'bad' || x.tone === 'warn') || ds[0];
+    const spots = ds.map(x => { const [cx, cy] = AT[x.id]; return `<g class="spot" tabindex="0" role="button" data-id="${x.id}" aria-pressed="${x === d}" aria-label="${esc(x.name)}: ${esc(x.word)}" transform="translate(${cx} ${cy})" style="--c:var(--${x.tone})"><circle class="halo" r="46"/><circle class="core" r="30"/>${x.kind === 'printer' ? PRN : MAC}<text y="72">${esc(cut(x.name, 18))}</text><text class="w" y="98">${esc(cut(x.word, 18))}</text></g>`; }).join('');
+    const plan = `<div class="plan"${d ? '' : ' style="grid-column:1/-1"'}><svg viewBox="0 0 760 460" role="group" aria-label="Plan of the office">
+      <path class="floor" d="M20 20h720v420h-720z"/>
+      <path class="thing" d="M340 80h40v110h-40zM680 80h40v110h-40zM60 320h140v80h-140zM580 330h130v60h-130z"/>
+      <path class="wall" d="M20 20h720v420h-400M280 440h-260v-420M320 20v130M320 210v60M20 270h180M260 270h180M500 270h240"/>
+      <text class="room" x="36" y="48">Workshop</text><text class="room" x="340" y="48">Office</text><text class="room" x="36" y="300">Kitchen</text><text class="room" x="600" y="300">Hallway</text>${spots}</svg></div>`;
+    if (!d) { w.innerHTML = plan + '<div class="none"><h2>No machine yet</h2><p>A machine appears on the plan once it is switched on.</p></div>'; return size(); }
+    const busy = (S.busy || []).includes(d.id);
+    w.innerHTML = plan + `<aside aria-live="polite" style="--c:var(--${d.tone})"><h2>${esc(d.name)}</h2><span class="state">${esc(d.word)}</span><p>${esc(d.note)}</p>${d.on ? d.meters.map(m => `<div class="m" style="--mc:var(--${m.tone === 'good' ? 'info' : m.tone});--p:${m.pct}%"><div><span>${esc(m.label)}</span><span>${esc(d.lost ? 'was ' + m.short : m.value)}</span></div><i></i></div>`).join('') : ''}<button type="button" data-go="${d.act.verb}" data-t="${d.id}"${busy ? ' disabled' : ''}>${busy ? 'Trying' : esc(d.act.label)}</button></aside>`;
+    if (focus) { const f = w.querySelector(`[data-id="${focus}"]`); if (f) f.focus(); }
+    size();
+  }
+  const size = () => say({ orch: 'height', px: document.getElementById('w').getBoundingClientRect().height });
+  const pick = e => { const g = e.target.closest('.spot'); if (g) { cur = g.dataset.id; g.focus(); draw(); } return g; };
+  document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) say({ orch: 'act', verb: b.dataset.go, target: b.dataset.t }); else pick(e); });
+  document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && pick(e)) e.preventDefault(); });
+  addEventListener('message', e => { if (e.source === parent && e.data && e.data.orch === 'data') { S = e.data; draw(); } });
+  addEventListener('resize', () => { if (S) size(); });
+  say({ orch: 'ready' });
+</script></body></html>
