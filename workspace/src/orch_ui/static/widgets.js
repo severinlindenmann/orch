@@ -975,7 +975,8 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
     DEM-4", "3 pictures · DEM-7"); a deck without lanes keeps the deadline alone. A finished-work card says it is ready
     for your check, not its kind's name "Test results", which is also a button's word (ORCH-2521) */
  const rowSub=it=>{if(!it.laneName)return it.need||'';const pics=(it.files||[]).filter(f=>f.type==='img'||f.type==='page').length;
-  const why=it.need||(it.lane==='holds_up'&&it.kind!=='stuck'?'A helper waits for this':pics?pics+(pics===1?' picture':' pictures'):it.kind==='check'?'Ready for your check':it.kindLabel||'');
+  const cap=t=>t?t[0].toUpperCase()+t.slice(1):'';/* ORCH-5059: with what really waits known, the row says what it holds, or that nothing waits on it */
+  const why=it.need||(it.waits==='work'&&it.holds?cap(it.holds):it.waits==='can_wait'&&it.lane==='holds_up'?'Nothing waits on this':it.lane==='holds_up'&&it.kind!=='stuck'&&!it.waits?'A helper waits for this':pics?pics+(pics===1?' picture':' pictures'):it.kind==='check'?'Ready for your check':it.kindLabel||'');
   return [why,it.ticket].filter(Boolean).join(' · ')};
  /* ORCH-3597: a card the Reviewer left or marked ready leads with its words ("Ready for you to accept: …"), the same on
     every such card: its row names the ticket and says the Reviewer's words in short underneath */

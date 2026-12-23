@@ -806,3 +806,15 @@ test('ORCH-3597: mapCard marks a result card that leads with the Reviewer\'s wor
   const plain = card('s', {ticket_title: 'Plan', card: {kind: 'check', title: 'Plan', preview: {type: 'doc', headline: 'The list sends at 08:00.', paras: ['x']}}});
   assert.equal(UI.review.mapCard(plain, fakeApi([[]]), NOW).reviewerAsk, false);
 });
+
+test('ORCH-5059: with what really waits from the core the list groups by it, and a row says what it holds', () => {
+  const {UI} = load();
+  const ck = {family: 'answer', kind: 'question', name: 'Question', lane: 'holds_up'};
+  const work = UI.review.mapCard(card('w', {card_kind: ck, waits: {group: 'work', name: 'Work waits', holds: 'holds a release'}}), fakeApi([[]]), NOW);
+  assert.equal(work.laneName, 'Work waits'); assert.equal(work.waits, 'work'); assert.equal(work.holds, 'holds a release'); assert.equal(work.lane, 'holds_up', 'the lane itself stays');
+  const idle = UI.review.mapCard(card('i', {card_kind: ck, waits: {group: 'can_wait', name: 'Can wait', holds: ''}}), fakeApi([[]]), NOW);
+  assert.equal(idle.laneName, 'Can wait');
+  const bad = UI.review.mapCard(card('b', {card_kind: ck, waits: {group: 'soon'}}), fakeApi([[]]), NOW);
+  assert.equal(bad.laneName, 'Holds up work now', 'an unknown group is never trusted: the lane as before'); assert.equal(bad.waits, '');
+  assert.equal(Object.values(UI.review.WAITS).join('|'), 'Work waits|Look at the result|Can wait');
+});
