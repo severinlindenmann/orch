@@ -501,6 +501,30 @@ and how many files of each app are on publish and in S3.
 Test against a real store by hand: `ORCH_TEST_S3_ENDPOINT=… ORCH_TEST_S3_BUCKET=… ORCH_TEST_S3_KEY_ID=…
 ORCH_TEST_S3_SECRET_FILE=… cargo test --test bigfiles real_store -- --ignored` (writes and deletes below `orch-test/`).
 
+## Plain download links (`orch publish file <file> --raw`)
+
+For a program that cannot open a private link, such as a print shop's that fetches a PDF by its address (ORCH-5069):
+
+    orch publish file book.pdf --raw --hours 24 --yes
+    https://publish.example.com/d/f_<26 characters>/book.pdf
+
+- **Not encrypted**: anyone with the link can download the file and the publish server can read it. The command says so
+  and does nothing without `--yes`; an agent asks the person first, for each file or for a batch with every file named.
+- Off for every workspace until the admin turns on "Plain download links" for it on the admin page. Turning it off stops
+  its links at once (on again within their time, they work again).
+- One file up to 200 MB (encrypted files stay at 100 MB), 1 to 168 hours, never longer: it cannot be extended, replaced
+  or made permanent. `orch publish delete <id>` stops it. A download that already runs is finished.
+- Always a download, never shown as a page. A download that broke off can go on (`Range`, `curl -C -`).
+- It counts against the workspace's files and MB like every other file, from the moment the upload starts.
+- Big ones move to the S3 store like other files and are still sent through publish. Stop and expiry (hourly clean-up)
+  delete the copy there too; the link itself ends on time.
+
+The proxy in front must let 200 MB through for `/v1/files/raw` only: see the two `request_body` lines in
+`publish/deploy/publish.caddy` (an existing server's Caddyfile needs them once, by hand). The address is the only
+protection of the file, so keep it out of every log: publish never writes it, and the Caddy block has no access log (if
+you turn one on, add `log_skip /d/*`). Caddy's own error log names it when publish does not answer: the comment in
+`publish.caddy` has the global `log` filter that drops the address.
+
 ## Not included
 Several admins, custom domains per app, app logs view, own databases beyond SQLite.
 

@@ -33,7 +33,7 @@ import subprocess
 import sys
 import threading
 import time
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
 from orch import pagelaunch, procs, tickets
@@ -116,6 +116,17 @@ def cookie_name(server: str, port: int) -> str:
 def set_cookie_header(server: str, port: int, value: str, max_age: int = SESSION_LIFE) -> str:
     """The Set-Cookie value of a page session (HttpOnly, SameSite=Strict, Path=/, kept `max_age` seconds)."""
     return f"{cookie_name(server, port)}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={int(max_age)}"
+
+
+def browser_tag(headers, names) -> str:
+    """A hash of the cookies with these names that a request sent; "" without one. It only tells one browser
+    from another (ORCH-4621: an MCP sign-in is confirmed where it was started) and is never a session."""
+    try:
+        jar = SimpleCookie(headers.get("Cookie") or "")
+    except CookieError:
+        return ""
+    sent = "\n".join(f"{n}={jar[n].value}" for n in names if n in jar)
+    return hashlib.sha256(b"mcp-signin\n" + sent.encode()).hexdigest()[:32] if sent else ""
 
 
 def _records():
@@ -223,6 +234,19 @@ def read_vouch_key(root: Path, create: bool = False) -> str | None:
     if not key:
         return None
     return hmac.new(key.encode(), b"orch-page-read", hashlib.sha256).hexdigest()
+
+
+def vouched_for(root: Path, headers, act: bool = False) -> bool:
+    """For an add-on page server behind the dashboard: did the dashboard vouch for this request? A read passes
+    with either word, an action (`act`) only with the person's. No key made yet: nobody is vouched for."""
+    key = vouch_key(root)
+    if key is None:
+        return False
+
+    def same(name: str, want: str | None) -> bool:
+        return bool(want) and hmac.compare_digest((headers.get(name) or "").encode(), want.encode())
+
+    return same(VOUCH_HEADER, key) or (not act and same(READ_VOUCH_HEADER, read_vouch_key(root)))
 
 
 def _say(line: str) -> None:

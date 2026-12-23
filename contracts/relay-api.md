@@ -62,6 +62,7 @@ server reads to know orch with this relay's return address (`mcp-return.md`). No
 | Method | Path | Request | Response |
 |---|---|---|---|
 | GET | `/v1/whoami` | – | `{id, name, description, tags, icon, color, look_by, phones: n, pending, signing_key, signing_key_state, msg, web_app}` (`web_app`: see Web app below) (`msg`: what this workspace reads, see Message standard v2 below) (`signing_key`: see Signing key below, `null` = none registered yet; `signing_key_state`: see Signing keys: change and withdraw) (`icon`/`color`/`look_by`: look.md): the approved values, plus `pending` = `{description: string\|null, tags: [..]\|null, at}` (only the proposed fields are set; `rev` identifies this exact proposal) or `null` |
+| POST | `/v1/connect` | `{code: "orcc_…", token: "orn_<43 base64url>"}`; no sign-in headers | `200 {workspace, name}` (ORCH-4461). See **One-time connect code** below. `410 gone` unknown, used, replaced or expired code (one answer for all); `422 invalid` a badly formed code or token, the code stays usable |
 | PATCH | `/v1/me` | `{description?: string ≤ 280, tags?: [string ≤ 24, ≤ 8 items]}` (at least one) | `202 {…whoami, status: "pending"}`. The change is only a proposal: the owner must approve it in the admin panel, and until then the old values stay in effect everywhere (directory, refresh snapshot, phones). One pending change per workspace; a new one replaces it. `description` is one line of plain text, characters from Unicode categories L, M, N, P, S and Zs only (no control, newline, bidi or zero-width characters), NFC-normalised, no Default_Ignorable_Code_Point characters (variation selectors, U+034F, U+3164, ...) or U+2800, at most 2 combining marks in a row; tags are lowercase `[a-z0-9-]`, 1–24 characters. Admin-set values follow the same rules. Writes only the pending fields, only while the calling token is still current (else `401`). Bad input → `422 invalid` |
 | PATCH | `/v1/me` (look) | `{icon?: <id>\|null, color?: <token>\|null}` (at least one; look.schema.json `me_look_patch`) | `200 {…whoami}`. Applied at once, not pending; sets `look_by = workspace`. Left out = unchanged, `null` = default. One bad value → `422 invalid`, nothing stored. Look fields mixed with `description`/`tags` or any other field → `422` (send them on their own). Shown to the others in `workspaces.json` (`icon`, `color`, ORCH-4229): a change of the stored look bumps the version and sends a refresh-hint to every related workspace (not to itself), at most once a minute per workspace (`look_hint_at`; a change inside the minute travels with the next refresh); the same look sent again sends nothing (look.md, vectors/look-v1.json `me_patch`) |
 | PATCH | `/v1/me` (message versions) | `{msg: {versions: [1, 2], actions?: [message, files, request, open_chat, make_ticket, start_ticket]}}` (no other field) | `200 {…whoami, msg}`. Applied at once. `versions` holds 1 and/or 2; `actions` left out = message, files, request. Handed out as `msg` on whoami, every directory item and every phone of the refresh snapshot (`{versions: [1], …}` when never told). See **Message standard v2** below |
@@ -213,6 +214,24 @@ form). It is never sent: only the public key is registered here.
   the old one. A key that was withdrawn or blocked stays refused if it is registered again.
 - The relay keeps the key and shows it in whoami and in each directory item (`workspaces.schema.json` `signing_key`)
   as a HINT only: a receiver trusts a key once a person accepted its fingerprint, never because the relay lists it.
+
+### One-time connect code (ORCH-4461)
+
+A workspace on another machine joins the relay with a code; no key file is copied.
+
+- The admin makes a code for a workspace (`connect-code`, admin listener only). It is `orcc_` + 32 random bytes in
+  base64url; the relay keeps only its SHA-256. It works once, for one hour. One open code per workspace: a new one
+  ends the older one, and so do Replace access key and deleting the workspace. Making a code changes nothing else.
+- A workspace that has called the relay or registered a key counts as connected: its code needs `move: true`, because
+  using it disconnects the computer it is on now. An unlinked workspace needs no `move`.
+  This is checked again when the code is used: connected in the meantime and no `move` → `410`.
+- The new machine makes its own access key and sends it with the code (`POST /v1/connect`, https only, never after a
+  redirect). In one transaction the relay stores the key's hash, stops the old access key and drops the stored signing
+  key and a waiting key change (the same as `POST …/token`). The machine then registers its own signing key, which
+  receivers treat as a new contact. The answer holds no secret.
+- The same code with the same access key again answers `200` until the code's hour is over and changes nothing, so a
+  lost answer is no dead end. The same code with another key: `410`.
+- History lines `connect_code`: code made, code used (with the caller's address). Never the code.
 
 ### Signing keys: change and withdraw (ORCH-1201)
 
@@ -1046,6 +1065,7 @@ Auth: `X-Orch-Admin: <admin token>` (file `/etc/orch-relay/admin-token`); the po
 | POST | `/admin/api/workspaces/<id>/profile/approve` | `{rev}`: the `rev` of the proposal the owner looked at | `200` the workspace card. The pending description/tags become live (marked `workspace`), the version is raised and refresh-hints go out. `404` when nothing is pending, `409 conflict` ("This change was replaced, review again.") when `rev` no longer matches |
 | POST | `/admin/api/workspaces/<id>/profile/reject` | `{rev}` | `204`. The pending change is dropped, old values stay. `404` / `409` as for approve |
 | POST | `/admin/api/workspaces/<id>/token` | – | `200 {token, prompt}`. Also drops a pending profile change |
+| POST | `/admin/api/workspaces/<id>/connect-code` | `{move?: bool}` | `201 {id, name, code: "orcc_…", expires, url}` (ORCH-4461), shown once. See **One-time connect code**. `409 conflict` when the workspace is connected and `move` is not `true`; `404` unknown workspace |
 | DELETE | `/admin/api/workspaces/<id>` | – | `204` |
 | GET / PUT | `/admin/api/rules` | PUT: `{rules: [{from, to, text, files, delegate, start}]}` (full list) | `{rules: […]}` |
 | GET | `/admin/api/messages?workspace=&type=&id=&since=&until=&q=&progress=hide&limit=&after=` | – | `{items: [message + {acked}], next}`, decrypted with the master key, newest first. Additive (O-31, P-015, 28 Nov): `id` one message; `since`/`until` Unix seconds of the time the relay stored it (`since ≤ t < until`, one day of the portal; not a number → `422`); `q` (≤ 200 characters) matches the message text and the sender's or receiver's name, case-insensitive; `progress=hide` leaves out progress pings (text updates `ack`, `working`, `note` and `refresh-hint`). With `q` or `progress=hide` the answer adds `hidden` (pings left out) and `scanned`, and one page reads at most 2000 messages: `next` is then set even when fewer than `limit` matched, so the portal goes on |
@@ -1111,7 +1131,7 @@ names it right.
 |---|---|---|---|
 | POST | `/app/signin/start` | `{state, code_challenge, code_challenge_method: "S256"}`, header `X-Orch-App: 1`, same origin | `200 {url}` = the relay's own sign-in page; sets `__Host-orch_app_flow` (binds the flow to this browser, SameSite=Lax, 10 min). 20 starts per address in 10 min (`429`), 500 open flows at most |
 | GET | `/app/signin/back?code=&state=` | – | the app page (`no-store`, `no-referrer`); it sets no cookie and spends nothing: the page itself posts the code |
-| POST | `/app/signin/finish` | `{code, state, code_verifier, shared?}`, `X-Orch-App: 1`, same origin, with the flow cookie | `200 {device, name, person}` and the session cookie `__Host-orch_app` (Secure, HttpOnly, SameSite=Strict, Path=/; only its hash is stored; no `Max-Age` on a shared computer). Code, state, binding cookie and PKCE must all fit, else `400 invalid_grant`; the code is spent on the first try. A history line and a "new browser" push to the person's phones |
+| POST | `/app/signin/finish` | `{code, state, code_verifier, shared?}`, `X-Orch-App: 1`, same origin, with the flow cookie | `200 {device, name, person}` and the session cookie `__Host-orch_app` (Secure, HttpOnly, SameSite=Strict, Path=/; only its hash is stored; no `Max-Age` on a shared computer). Code, state, binding cookie and PKCE must all fit, else `400 invalid_grant`; the code is spent on the first try. With the person's `devices` switch off: `403 devices_off`, and the page shows its `message`. A history line and a "new browser" push to the person's phones |
 | GET | `/app/me` | session cookie | `{kind: "web", device, name, person, shared, has_key, stepped_up, workspaces: [{id, name}]}` (an old browser link: `kind: "browser"` with `old_link_ends`) or `401` |
 | POST | `/app/key` | `{public_key, t, proof}`: Ed25519 over `orch-web-key-v1\n{device}\n{public_key}\n{t}` with the new key | `200`. A first key needs nothing more; a new key for a device that has one (re-key, e.g. another profile copy) needs a fresh code (`403 step_up_needed`) |
 | POST | `/app/stepup` | `{code}` (authenticator or recovery code) | `200 {until}`: the session counts as fresh for 10 minutes. A wrong code → `403` |
@@ -1369,7 +1389,8 @@ The relay signs people in to the dashboards of its workspaces: `relay-signin.md`
 `/v1/signin/flows|exchange|key|check`, the pages under `/signin/…`, the admin routes `/admin/api/people…`,
 `PUT /admin/api/phones/<id>/person`, `PUT /admin/api/workspaces/<id>/dashboard`, `GET /admin/api/signin/providers`).
 Additive here: the admin lists carry `dashboard_url` (workspaces) and `person` (phones and browsers), both `null`
-until the admin sets them.
+until the admin sets them, and `dashboard_urls` (ORCH-4461: every dashboard address, the main one first; `[]` when
+none is set). Phones and other workspaces get only the main one, as `dashboard_url`.
 
 ## Relay fan-out (new in §12, ORCH-2828)
 

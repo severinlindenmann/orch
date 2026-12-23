@@ -531,6 +531,9 @@ class _Person:
     def cookie_ok(self, headers, port):
         return "orch_page" in (headers.get("Cookie") or "")
 
+    def cookie_name(self, port):
+        return f"orch_page_dashboard_{port}"
+
 
 def test_the_dashboard_vouches_for_a_signed_in_person_to_the_addon_page_from_any_computer(stack, monkeypatch):
     """Owner rule (16 Nov): an add-on page behind the dashboard (Focus, Insights) works for the signed-in person
@@ -1065,6 +1068,29 @@ def test_a_relay_sign_in_vouches_to_an_addon_page_only_for_the_owner(stack, monk
     # the cookie alone (no page key) never acts, so it never vouches as the person, owner or not
     assert call(base + "/addon/focus/api/x", headers={"Cookie": who["Cookie"]})[0] == 200
     assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER)
+
+
+def test_a_click_of_anyone_who_may_act_is_vouched_for_to_files_only(stack, monkeypatch):
+    """ORCH-4975: Files takes a star or its switch only with the act vouch. Someone signed in with a password or
+    through the relay who may act here (do_POST checked it) keeps those clicks; their reads stay read vouches."""
+    from orch import pagesession
+
+    base, _ = stack
+    key = "workspace-vouch-key-" + "k" * 30
+    monkeypatch.setattr(pagesession, "vouch_key", lambda root, create=False: key)
+    who = _relay_session(monkeypatch, "member")
+    j = {**who, "Content-Type": "application/json", "Origin": base}
+    act = (base + "/addon/focus/api/act", "POST", j, b"{}")
+    assert call(*act)[0] == 200 and not SEEN[-1][2].get(pagesession.VOUCH_HEADER)
+    # the stack's shipped add-on stands in for Files; "viewer" is not shipped with orch and never gets the word
+    monkeypatch.setattr(server_mod, "ACT_VOUCH", ("focus", "viewer"))
+    assert call(*act)[0] == 200 and SEEN[-1][2].get(pagesession.VOUCH_HEADER) == key
+    assert call(base + "/addon/focus/api/x", headers=who)[0] == 200
+    assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER) and SEEN[-1][2].get(pagesession.READ_VOUCH_HEADER)
+    assert call(base + "/addon/viewer/api/act", "POST", j, b"{}")[0] == 200
+    assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER)
+    n = len(SEEN)
+    assert call(act[0], "POST", {**j, "X-Orch-Page": ""}, b"{}")[0] == 403 and len(SEEN) == n
 
 
 @pytest.mark.parametrize(
