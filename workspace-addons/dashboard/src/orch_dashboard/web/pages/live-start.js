@@ -68,6 +68,8 @@ function liveStartLast(rows) {
 function liveStartWhy(t) {
   const q = (Array.isArray(t?.questions) ? t.questions : []).find(x => x && x.answer == null && x.kind == null);
   const text = q ? String(q.text || '').split(/\s+/).join(' ').trim() : '';
+  // ORCH-5315: a merge card takes no typed answer: no field, only the way to its card
+  if (q && text && typeof mergeAsk === 'function' && mergeAsk(q)) return {question:null, review:{text}, href:'#review?card=' + encodeURIComponent('core:q:' + t.id + ':' + q.id)};
   if (q && text) {
     const options = (Array.isArray(q.options) ? q.options : []).filter(o => typeof o === 'string' && o.trim()).slice(0, 6);
     return {question:{id:q.id, digest:q.digest, text, options}, review:null, href:'#ticket/' + encodeURIComponent(t.id)};

@@ -95,9 +95,17 @@ _READS = {  # every other subcommand is refused
     "look": frozenset({"list", "show", "link-previews", "shared-pages"}),
     "manager": frozenset({"status"}),
     "session": frozenset({"list"}),
+    # ORCH-5296: the settings and keys behind parsers with their own name for the subcommand
+    "checks": frozenset({"list", "templates", "show"}),
+    "tools": frozenset({"list", "notes"}),
+    "people": frozenset({"list"}),
+    "doctor": frozenset(),  # plain `orch doctor` reads; its subcommands clean up, schedule or stop things
 }
 _REFUSED = {  # these subcommands are refused (_ALL: the whole command)
-    "space": frozenset({"hold", "run", "send"}),  # they claim a ticket or start a helper on one
+    # they claim a ticket or start a helper on one, or take either away again (ORCH-5296: the lead too)
+    "space": frozenset({"hold", "run", "send", "release", "unrun", "lead start", "lead stop"}),
+    "triage": frozenset({"--start"}),  # opens a ticket and starts a helper on it
+    "logins": _ALL,  # plain `orch logins` runs every check with the logins here; the rest changes them
     # not `pause`: the brake (R8.6) works from anywhere
     **dict.fromkeys(("resume", "update", "start", "stop", "restart", "uninstall"), _ALL),
 }
@@ -127,6 +135,26 @@ def run_from_elsewhere(root: Path) -> bool:
     if not run or not tid or not re.fullmatch(r"t_[a-z0-9]{6,16}", tid) or _run_is_of(root, run, tid):
         return False
     return any(_run_is_of(ws, run, tid) for ws in _other_workspaces(root))
+
+
+def subcommand(args) -> str | None:
+    """The subcommand of a parsed line, as the lists above name it. Every parser keeps it under a name of
+    its own (sub, space_cmd, checks_action, ...): cli's parser puts that name on the line (sub_dest), so no
+    list can miss a command because of its parser (ORCH-5296). Two commands hide what they do one step
+    further: `space lead <start|stop|show>` and `triage --start` (with --no-run it only opens a ticket)."""
+    sub = getattr(args, getattr(args, "sub_dest", None) or "sub", None)
+    if args.cmd == "space" and sub == "lead":
+        return f"lead {args.lead_cmd}"
+    if args.cmd == "triage" and getattr(args, "start", False) and not getattr(args, "no_run", False):
+        return "--start"
+    return sub
+
+
+def work(root: Path) -> None:
+    """The floor under every command: runs.claim and runs.start call it, so a claim or a helper start by a
+    run of another workspace is refused whichever command asked for it (ORCH-5296)."""
+    if os.environ.get("ORCH_RUN") and run_from_elsewhere(root):
+        raise Refused(OTHER_WORKSPACE)
 
 
 def own_workspace(root: Path, cmd: str, sub: str | None = None) -> None:

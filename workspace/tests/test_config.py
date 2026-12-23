@@ -139,12 +139,16 @@ def _signed_out_claude(bindir):
 @pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
 def test_init_yes_prefers_a_signed_in_helper(proj, run, fake_path):
     """ORCH-4159 (e2e r12 #3): init --yes took the first found helper even signed out; the first Home was
-    blocked. A signed-in one found later wins; nothing to say about logins then."""
+    blocked. A signed-in one found later wins, and init ends with why and how to use the other (ORCH-4460)."""
     _signed_out_claude(fake_path)
     _stub(fake_path, "codex", "0.163.0")  # exits 0: its login check says signed in
     code, out, err = run("init", "--yes")
     assert code == 0 and "Helper      Codex\n" in out, (code, out, err)
     assert config.agent_name(proj) == "codex" and "not signed in yet" not in out
+    assert (
+        "Claude is installed too but not signed in, so orch picked Codex. To use Claude: "
+        "run claude auth login, then run orch config set workspace.agent claude"
+    ) in out
 
 
 @pytest.mark.skipif(os.name == "nt", reason="shell script stubs")

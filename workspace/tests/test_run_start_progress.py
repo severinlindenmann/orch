@@ -115,7 +115,8 @@ def test_codex_start_says_why_it_cannot_reach_out_below_full(proj, run, monkeypa
     config.set_permissions(proj, "auto")
     p = runs.plan(proj, tid, mode="oneshot")
     assert 'sandbox_mode="workspace-write"' in p["argv"]
-    assert "no other folders, no GitHub" in p["permission_note"] and p["permission_note"] in p["note"]
+    assert "no GitHub, printer or online tools" in p["permission_note"] and p["permission_note"] in p["note"]
+    assert p["permission_note"] in p["prompt"] and "with orch ask" in p["prompt"]  # ORCH-4460: the helper too
     config.set_permissions(proj, "full")
     p = runs.plan(proj, tid, mode="oneshot")
     assert 'sandbox_mode="danger-full-access"' in p["argv"] and p["permission_note"] is None

@@ -58,7 +58,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from orch import brake, config, holders, runs, runs_live, tickets
+from orch import brake, config, history, holders, runs, runs_live, tickets
 from orch.errors import Refused
 
 BY = "agent:dispatcher"
@@ -320,6 +320,7 @@ def _factory_work(t: dict, root: Path) -> bool:
                 and isinstance(state, dict)
                 and state.get("role") == "order"
                 and state.get("stage") == "running"
+                and history.status_here(root, order)  # ORCH-5298: an order sync moved starts no crew here
             ):
                 return True
     return False
@@ -350,6 +351,7 @@ def _held_by_person(root: Path, tid: str) -> bool:
     return False
 
 
+NOT_HERE = "it was not put there on this computer (start it here, or set its status here again)"
 IN_BACKLOG = "it is in Backlog"
 
 
@@ -380,6 +382,10 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
             return "its run is not active"
     if t["status"] == "open" and not _factory_work(t, root):
         return IN_BACKLOG  # ORCH-2502: Backlog is kept for later on purpose; nothing starts by itself
+    if not history.status_here(root, t):
+        # ORCH-5298: with sync on, only a ticket this computer put where it is starts by itself; one that
+        # arrived or was moved through sync waits for a person (asked last: it reads the local record)
+        return NOT_HERE
     return None
 
 
@@ -461,8 +467,6 @@ def _held_above(t: dict, by_id: dict[str, dict], own: set[str]) -> bool:
 
 def _moved_before(root: Path, t: dict) -> bool:
     """The dispatcher moved it once already, so a person put it back: it stays in Backlog."""
-    from orch import history
-
     return any(
         h.get("by") == BY and str(h.get("text") or "").startswith(_MOVED) for h in history.lines(root, t)
     )
@@ -479,6 +483,7 @@ def _may_move(root: Path, t: dict, by_id: dict[str, dict], queued: set[str], own
         and not _from_outside(t, own)
         and not _held_above(t, by_id, own)
         and why_not(root, t, queued) == IN_BACKLOG  # nothing else holds it
+        and history.status_here(root, t)  # ORCH-5298: sync put it in Backlog: it is not moved here
         and not _moved_before(root, t)
     )
 
@@ -495,8 +500,8 @@ def refill(root: Path, dry_run: bool = False) -> list[dict]:
     """With fewer than `workflow.ready_low` tickets ready to start, move up to `workflow.ready_fill` from
     Backlog to Ready (priority, then due date, then the oldest). Left alone: a person's ticket, a title that
     starts with later, draft, plan, experiment or feature wish, anything under a plan that waits for a yes,
-    work from outside (another workspace, a mail, a webhook, a tool), a Factory run, whatever why_not holds,
-    and a ticket it moved before."""
+    work from outside (another workspace, a mail, a webhook, a tool), a ticket sync put there, a Factory run,
+    whatever why_not holds, and a ticket it moved before."""
     low = config.ready_low(root)
     if not low or brake.paused(root) is not None:
         return []
@@ -561,8 +566,6 @@ def _same(a: str, b: str) -> bool:
 def _said(root: Path, tid: str, line: str) -> bool:
     """ORCH-3558: the dispatcher's last line on the ticket already says this, so a ticket refused on every
     pass gets the line once (on 13 Dec one ticket got the same line every five minutes)."""
-    from orch import history
-
     for h in reversed(history.lines(root, tickets.load(root, tid))):
         if h.get("by") == BY:
             return _same(str(h.get("text") or ""), line)
