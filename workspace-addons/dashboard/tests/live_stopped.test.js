@@ -77,6 +77,20 @@ test('a helper that was ended in the middle of a step: its chat no longer says "
   assert.equal(plain(C.liveChatStopped(rows, [], ''))[0].did[1].state, 'unknown', 'also when the time it stopped is not known');
 });
 
+test('what the helper said and did after its saved time (the start of its last run) is before the stop too', () => {
+  const rows = [
+    {w: 'h', text: 'Hello', at: '2026-12-06T10:31:00Z', talk: true},
+    {w: 'y', text: 'long work', at: '2026-12-06T10:32:00Z', talk: true},
+    {w: 'h', text: '', at: '2026-12-06T10:32:05Z', talk: true, did: [{state: 'running', words: 'Ran sleep 45'}], working: true},
+    {w: 'y', text: 'go on', at: '2026-12-06T10:40:00Z', sent: true},
+  ];
+  const out = plain(C.liveChatStopped(rows, [], '2026-12-06T10:30:00Z'));
+  assert.deepEqual(out.map(r => r.w), ['h', 'y', 'h', 's', 'y'], 'the stopped line comes after the last thing the helper did');
+  assert.equal(out[2].did[0].state, 'unknown');
+  assert.equal(out[2].working, undefined);
+  assert.ok(out[0].old && out[2].old);
+});
+
 test('ORCH-3410: a browser that may not run "!" lines is refused at the first Send, with the server\'s own line', () => {
   const as = kind => ({kind: () => kind});
   assert.equal(S.liveBangRefused(as('link')), '', 'the sign-in link runs it (the first Send says where it runs)');

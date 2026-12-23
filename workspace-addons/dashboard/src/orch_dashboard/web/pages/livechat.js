@@ -250,7 +250,9 @@ function liveChatEnded(r) {
   return {...rest, did:r.did.map(s => s.state === 'running' ? {...s, state:'unknown'} : s)};
 }
 function liveChatStopped(rows, jobs, stopAt) {
-  const at = Number.isFinite(liveChatTime(stopAt)) ? stopAt : '';
+  // the saved time is the start of the helper's last run: what its own conversation says after that came before the stop
+  let at = Number.isFinite(liveChatTime(stopAt)) ? stopAt : '';
+  if (at) for (const r of rows) if (r.w === 'h' && r.talk && liveChatTime(r.at) > liveChatTime(at)) at = r.at;
   const marked = rows.map(r => r.w === 'h' && (!at || liveChatTime(r.at) <= liveChatTime(at)) ? {...liveChatEnded(r), old:true} : r);
   const all = [...marked, ...(Array.isArray(jobs) ? jobs : [])];
   const sorted = all.map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1])).map(x => x[0]);
