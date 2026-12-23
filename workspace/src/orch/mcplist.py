@@ -361,7 +361,8 @@ def remove(root: Path, name: str) -> bool:
         doc["allow"].pop(name, None)
     _ws_write(root, doc)
     _set_ok(root, name, None)
-    set_off(root, name, False)
+    if name not in admin_servers(root):  # a shadowed entry of an admin's name: the admin's stays off
+        set_off(root, name, False)
     return True
 
 

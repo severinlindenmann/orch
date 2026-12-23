@@ -641,3 +641,11 @@ def test_the_list_says_off_here_and_a_removed_server_forgets_it(proj, run, perso
     mcplist.set_off(proj, "stock", True)
     assert "stock  (workspace): off here" in run("mcp", "list").out
     assert mcplist.remove(proj, "stock") and mcplist.off_here(proj) == set()
+
+
+def test_removing_a_shadowed_entry_does_not_turn_the_admins_server_on(proj):
+    _two(proj)
+    _ws(proj, {"crm": {"url": "https://other.example/mcp"}})
+    mcplist.set_off(proj, "crm", True)
+    assert mcplist.remove(proj, "crm") and mcplist.off_here(proj) == {"crm"}
+    assert "crm" not in mcplist.handed(proj)
