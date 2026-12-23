@@ -368,11 +368,25 @@ def copy_card(root):
     return c
 
 
-def copy_act(root, verb, target):
+PEOPLE = frozenset({"copy-on", "copy-off", "copy-code", "copy-written"})  # as in orch-addon.toml
+
+
+def person_only(verb, by):
+    """The manifest's who = "people", checked again on the parsed command: core looks at the word right after `act`,
+    so an option in front of the verb would pass it by."""
+    from orch import tickets
+
+    if tickets.agent_tool() or not tickets.current_actor(by).startswith("human:"):
+        raise repo.Refused(f"Only a person runs sync {verb}. Ask the user to do it on the dashboard page.")
+
+
+def copy_act(root, verb, target, by=None):
     """The buttons of the encrypted copy's card. Only `copy-code` answers with the code: the manifest lets only a
     person run it, and the dashboard asks for it through a route that keeps no answer (contracts/crypto.md §5)."""
     from . import safecopy
 
+    if verb in PEOPLE:
+        person_only(verb, by)
     if verb == "copy-places":
         return {"places": safecopy.places()}
     if verb == "copy-code":
@@ -402,7 +416,7 @@ def copy_act(root, verb, target):
 def act(root, settings, args):
     verb, target = args.verb, args.target
     if verb.startswith("copy-"):
-        return copy_act(root, verb, target)
+        return copy_act(root, verb, target, args.by)
     if verb == "status":
         return status(root, settings)
     if verb == "check":

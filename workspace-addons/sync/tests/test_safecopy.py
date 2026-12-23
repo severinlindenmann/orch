@@ -403,9 +403,48 @@ CARD_NOW = time.time() - 3600  # the card reads the real clock
 
 def click(root, capsys, verb, target="sync"):
     capsys.readouterr()  # what ran before says its own lines
-    code = cli.main(["--dir", str(root), "act", verb, "--json", "--", target])
+    code = cli.main(["--dir", str(root), "act", verb, "--by", "human:Severin", "--json", "--", target])
     out = capsys.readouterr()
     return code, json.loads(out.out) if out.out.strip().startswith("{") else out.err
+
+
+@pytest.fixture(autouse=True)
+def person(monkeypatch):
+    """These tests are a person's clicks, also when a helper runs them."""
+    from orch import tickets
+
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+
+
+@pytest.mark.parametrize("verb", ["copy-code", "copy-on", "copy-off", "copy-written"])
+def test_a_helper_never_gets_the_code_or_changes_the_copy_wherever_the_options_stand(
+    work, woken, monkeypatch, capsys, verb
+):
+    from orch import tickets
+
+    root, _, cloud = work
+    safecopy.turn_on(root, cloud)
+    code = safecopy.recovery_code(root, seen=False)
+    before = safecopy.status(root)
+    at = ["--dir", str(root), "act"]
+    tries = [[*at, "--json", verb, str(cloud)], [*at, verb, "--json", str(cloud)], [*at, verb, str(cloud)]]
+    for argv in [[*t, "--by", "agent:claude"] for t in tries]:
+        assert cli.main(argv) == 2
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    for argv in tries + [[*t, "--by", "human:Severin"] for t in tries]:
+        assert cli.main(argv) == 2
+    said = capsys.readouterr()
+    assert code not in said.out + said.err and safecopy.status(root) == before
+
+
+def test_the_add_on_checks_the_same_buttons_the_manifest_names():
+    import tomllib
+    from pathlib import Path
+
+    from orch_sync import act
+
+    manifest = tomllib.loads((Path(act.__file__).parent / "orch-addon.toml").read_text(encoding="utf-8"))
+    assert act.PEOPLE == {v for v, a in manifest["acts"].items() if a["who"] == "people"}
 
 
 @pytest.fixture
