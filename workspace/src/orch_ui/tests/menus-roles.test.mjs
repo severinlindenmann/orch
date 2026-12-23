@@ -29,18 +29,20 @@ class N {
   querySelectorAll(sel) { const out = []; const walk = n => n.children.forEach(c => { if (c.one(sel)) out.push(c); walk(c); }); walk(this); return out; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   contains(n) { for (; n; n = n.parent) if (n === this) return true; return false; }
+  get parentElement() { return this.parent; }
 }
 
 function load() {
   const body = new N('body');
   let ready = null, observed = null;
+  const onDoc = {};
   globalThis.window = {};
-  globalThis.document = Object.assign(body, {body, activeElement: null, addEventListener(t, f) { if (t === 'DOMContentLoaded') ready = f; }});
+  globalThis.document = Object.assign(body, {body, activeElement: null, addEventListener(t, f) { if (t === 'DOMContentLoaded') ready = f; else (onDoc[t] ||= []).push(f); }});
   globalThis.MutationObserver = class { constructor(f) { observed = f; } observe() {} };
   delete require.cache[require.resolve('../static/components.js')];
   require('../static/components.js');
   ready();
-  return {body, redraw: () => observed()};
+  return {body, redraw: () => observed(), press: target => onDoc.pointerdown.forEach(f => f({target}))};
 }
 
 const pop = (cls, attrs, ...buttons) => new N('div', cls, attrs).append(...buttons.map(b => new N('button', '', {'aria-label': b})));
@@ -97,6 +99,53 @@ test('focus that leaves an open menu (Tab) closes it; focus moving inside keeps 
   assert.equal(d.open, true);
   leave(outside);
   assert.equal(d.open, false);
+});
+
+// ORCH-5362: the Start button's choice sits in a ticket row's menu. Opening it closed the row's menu (and so itself).
+const nested = () => {
+  const {body, redraw, press} = load();
+  const inner = details(pop('menu-pop start-pop', {role: 'group'}, 'Fresh start'));
+  const outer = details(new N('div', 'menu-pop').append(inner, new N('button')));
+  const other = details(pop('menu-pop', {}, 'Stop')), outside = new N('button');
+  body.append(outer, other, outside);
+  redraw();
+  const set = (d, open) => { d.open = open; d.listeners.toggle.forEach(f => f()); };
+  return {inner, outer, other, outside, press, set};
+};
+
+test('a menu that opens inside an open menu leaves that one open', () => {
+  const {inner, outer, set} = nested();
+  set(outer, true);
+  set(inner, true);
+  assert.equal(outer.open, true, 'the menu around it closed');
+  assert.equal(inner.open, true);
+});
+
+test('with a menu open in a menu: a press outside closes both, a press in the outer one only the inner', () => {
+  const {inner, outer, outside, press, set} = nested();
+  set(outer, true);
+  set(inner, true);
+  press(outer.children[1].children[1]);
+  assert.deepEqual([outer.open, inner.open], [true, false]);
+  set(inner, false);
+  press(outside);
+  assert.equal(outer.open, false, 'the outer menu stayed open after the inner one closed');
+  set(outer, true);
+  set(inner, true);
+  press(outside);
+  assert.deepEqual([outer.open, inner.open], [false, false]);
+});
+
+test('closing the outer menu closes the one inside; another menu that opens closes both', () => {
+  const {inner, outer, other, set} = nested();
+  set(outer, true);
+  set(inner, true);
+  set(outer, false);
+  assert.equal(inner.open, false);
+  set(outer, true);
+  set(inner, true);
+  set(other, true);
+  assert.deepEqual([outer.open, inner.open, other.open], [false, false, true]);
 });
 
 test('a top-layer menu fits the content viewport beside a reserved desktop scrollbar gutter', () => {
