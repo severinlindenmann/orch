@@ -784,7 +784,7 @@ def test_closed_by_a_person_stops_the_live_run_and_refuses_agent_checks(
         lambda: tickets.check_start(proj, tid, "c1", "agent:claude"),
         lambda: tickets.check_remove(proj, tid, "c1", "agent:claude"),
     ):
-        with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+        with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
             write()
     assert tickets.load(proj, tid) == before
     item = tickets.check_add(proj, tid, "a person's note", "human:t")[1]  # a person still can
@@ -832,13 +832,13 @@ def test_an_agent_cannot_reopen_a_closed_ticket_a_person_can(proj, new_ticket, m
         lambda: tickets.set_status(proj, tid, "review", "agent:claude"),
         lambda: tickets.patch(proj, tid, before["revision"], '{"status": "active"}', "agent:claude"),
     ):
-        with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+        with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
             write()
     assert tickets.load(proj, tid) == before and _files(proj) == files
     monkeypatch.setenv("ORCH_AGENT", "claude")  # inside an agent run a person's name is not a person
-    with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+    with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
         tickets.set_status(proj, tid, "ready", "human:t")
-    with pytest.raises(Refused, match="This ticket is closed, so the agent can't change it."):
+    with pytest.raises(Refused, match="This ticket is closed, so the helper can't change it."):
         tickets.log(proj, tid, "late line", "human:t")
     assert _files(proj) == files
     monkeypatch.delenv("ORCH_AGENT")
@@ -853,7 +853,7 @@ def test_an_active_addon_keeps_up_a_done_ticket_with_its_own_data(proj, new_tick
     from orch import addons
 
     monkeypatch.setattr(addons, "active", lambda root: {"rep": {}})
-    msg = "This ticket is closed, so the agent can't change it."
+    msg = "This ticket is closed, so the helper can't change it."
     rep = new_ticket()
     tickets.ext_set(proj, rep, "rep", '{"every": "15 min"}', "human:t")
     tickets.set_status(proj, rep, "done", "human:t")
@@ -970,7 +970,7 @@ def test_closed_ticket_refuses_agent_ext_attach_and_attach_file_before_writing(p
     (proj / "proof.txt").write_text("proof\n")
     tickets.set_status(proj, tid, status, "human:t")
     before, files = tickets.load(proj, tid), _files(proj)
-    msg = "This ticket is closed, so the agent can't change it."
+    msg = "This ticket is closed, so the helper can't change it."
     for write in (
         lambda: tickets.ext_set(proj, tid, "demo", '{"a": 9}', "agent:claude"),
         lambda: tickets.ext_unset(proj, tid, "demo.a", "agent:claude"),
@@ -1007,7 +1007,7 @@ def test_closed_ticket_lets_an_agent_switch_a_repeat_off_and_nothing_else(proj, 
     tickets.ext_set(proj, tid, "automation", json.dumps(rep), "human:t", schema=REPEAT_SCHEMA)
     tickets.ext_set(proj, tid, "demo", '{"a": 1}', "human:t")
     tickets.set_status(proj, tid, status, "human:t")
-    msg = "This ticket is closed, so the agent can't change it."
+    msg = "This ticket is closed, so the helper can't change it."
     for write in (
         lambda: tickets.ext_set(
             proj, tid, "automation", '{"cron": "*/5 * * * *"}', "agent:claude", schema=REPEAT_SCHEMA

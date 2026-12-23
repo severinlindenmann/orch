@@ -2270,7 +2270,7 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "ticket" and sub == "changes":
         who = tickets.acting_by(args)
         t = tickets.ask_for_changes(root, args.id, args.text, who)
-        _out(args, t, f"{t['title']} - sent back with your note. An agent picks it up.")
+        _out(args, t, f"{t['title']} - sent back with your note. A helper picks it up.")
     elif cmd == "ticket" and sub == "patch":
         who, person = _status_who(root, args, args.id, args.data, by())
         try:

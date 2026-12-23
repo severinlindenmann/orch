@@ -902,7 +902,7 @@ def dispatch(args, root: Path) -> bool:
         rec = runs.read(root, tid)
         if rec and not run_id and isinstance(rec.get("pid"), int) and runs.state(rec) == "alive":
             raise Refused(
-                f"An agent process is working on {tid}. Only that run can release it (--run {rec['run']})."
+                f"A helper process is working on {tid}. Only that run can release it (--run {rec['run']})."
             )
         res = runs.release(root, tid, run_id)
         _out(args, res, "Released." if res["released"] else "Nothing to release.")

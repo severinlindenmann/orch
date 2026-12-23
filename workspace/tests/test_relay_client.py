@@ -922,7 +922,7 @@ def test_done_survives_a_refused_ticket_write_and_does_not_retry(proj, run, rel,
     def refuse_first(root, m):
         calls.append(m["id"])
         if len(calls) == 1:
-            raise tickets.ClosedRefused("This ticket is closed, so the agent can't change it.")
+            raise tickets.ClosedRefused("This ticket is closed, so the helper can't change it.")
         return real(root, m)
 
     monkeypatch.setattr(relay, "_ticket_for", refuse_first)

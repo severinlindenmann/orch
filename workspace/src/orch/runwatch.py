@@ -785,7 +785,7 @@ def screen(root: Path, tid: str, lines: int = SCREEN_LINES) -> dict:
     name = runs_live.ref(root, tid)
     if rec and rec.get("mode") != "live":
         if not rec.get("log"):
-            raise Refused(f"The agent on {name} works one step at a time, so there is no screen to show.")
+            raise Refused(f"The helper on {name} works one step at a time, so there is no screen to show.")
         rows = log_tail(root, rec, lines)
         return {
             "ticket": tid,

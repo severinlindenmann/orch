@@ -646,7 +646,7 @@ def _config_rest(args, root: Path) -> None:
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
         value = config.set_agents_may_finish(root, args.value == "on", _actor(args))
-        _out(args, {"workflow.agents_may_finish": value}, f"Agents may mark tickets Done: {args.value}.")
+        _out(args, {"workflow.agents_may_finish": value}, f"Helpers may mark tickets Done: {args.value}.")
     elif args.sub == "set" and args.key == "workflow.reviewer":
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")

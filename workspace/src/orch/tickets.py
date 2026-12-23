@@ -857,7 +857,7 @@ def _is_person(by: str) -> bool:
 SYSTEM = "system"
 
 
-CLOSED_AGENT = "This ticket is closed, so the agent can't change it."
+CLOSED_AGENT = "This ticket is closed, so the helper can't change it."
 
 
 class ClosedRefused(Refused):
@@ -2193,7 +2193,7 @@ def _check_waits_on_something(ticket: dict) -> None:
     )
 
 
-AGENT_FINISH_TEXT = "finished by the agent (agents may finish is on)"
+AGENT_FINISH_TEXT = "finished by the helper (helpers may finish is on)"
 
 
 def _note_agent_finish(ticket: dict, actor: str) -> None:
@@ -2743,12 +2743,12 @@ def wait_for_start(root: Path, tid: str, reason: str, by: str) -> None:
         if ticket["status"] != "active":
             return NO_WRITE
         ticket["status"] = "waiting"
-        ref = (reason.strip() or "The agent did not start")[:200]
+        ref = (reason.strip() or "The helper did not start")[:200]
         ticket["waiting_on"] = {"kind": "external", "ref": ref, "start": True}
         history.created("waits", ticket["waiting_on"])  # ORCH-5298: set on this computer (renew.go_on asks)
         if by.startswith("agent:") and by[6:].strip():  # ORCH-4159: the page names the helper that ran
             ticket["waiting_on"]["agent"] = by[6:].strip()[:60]
-        add_history(ticket, by, "Waiting: the agent is not up")
+        add_history(ticket, by, "Waiting: the helper is not up")
 
     try:
         apply_op(root, tid, op, by=SYSTEM)
@@ -2792,7 +2792,7 @@ def resume_after_start_wait(root: Path, tid: str, by: str) -> None:
             return NO_WRITE
         ticket["status"] = "active"
         ticket["waiting_on"] = None
-        add_history(ticket, by, "The agent is up")
+        add_history(ticket, by, "The helper is up")
 
     try:
         apply_op(root, tid, op, by=SYSTEM)
