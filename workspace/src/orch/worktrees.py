@@ -4709,7 +4709,8 @@ def leave(root: Path) -> dict:
         # empties it once orch is gone from this folder, so it is named like everything else that stays.
         d = copies_dir(root)
         trash = d / TRASH if d is not None else None
-        if trash is not None and not _is_link(trash) and trash.is_dir() and any(True for _ in os.scandir(trash)):
+        waits = trash is not None and not _is_link(trash) and trash.is_dir()
+        if waits and any(True for _ in os.scandir(trash)):
             out["kept"].append(
                 {
                     "ticket": None,
