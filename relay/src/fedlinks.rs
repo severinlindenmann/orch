@@ -333,6 +333,7 @@ pub fn send(
     msg: &Value,
     gate: &signgate::Gate,
     digest: &str,
+    taken: &crate::api::IdUse,
 ) -> Res<Option<String>> {
     let to = msg["to"].as_str().unwrap_or("");
     if !valid_id(to, "ws_", 10) || store::ws_exists(c, to) {
@@ -362,6 +363,8 @@ pub fn send(
     if let Some(why) = msg.as_object().and_then(not_plain) {
         return Err(not_allowed(why));
     }
+    // ORCH-4843: said only once the text passed the partner path's own checks
+    taken.refuse_other()?;
     let mut stored = msg.clone();
     stored["envelope"] = envelope.clone();
     let tx = c.unchecked_transaction()?;

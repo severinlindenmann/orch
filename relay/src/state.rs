@@ -1,6 +1,7 @@
 use crate::crypto::Key;
 use crate::push::{ApnsConfig, Pusher};
 use crate::speech::{Aura, Speaker};
+use crate::wslimits::{env_num, FILES_GB, MESSAGES_GB, SENDS_PER_MINUTE};
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -151,6 +152,14 @@ pub struct App {
     pub upload_grace_ms: std::sync::atomic::AtomicU64,
     /// workspace id -> its uploads in flight (ORCH-4009: a few per workspace, so one cannot hold every slot)
     pub ws_uploads: Mutex<HashMap<String, usize>>,
+    /// ORCH-4843 (`wslimits`): a workspace's messages and uploads a minute, its live file and message bytes, and
+    /// its download slots.
+    pub sends_per_minute: std::sync::atomic::AtomicU32,
+    pub files_store_max: std::sync::atomic::AtomicU64,
+    pub messages_store_max: std::sync::atomic::AtomicU64,
+    /// by workspace id: when its message total was read, and the total (`wslimits::messages_room`)
+    pub message_bytes: Mutex<HashMap<String, (i64, u64)>>,
+    pub downloads: Mutex<HashMap<String, std::sync::Arc<tokio::sync::Semaphore>>>,
     /// ORCH-4009 settings (`upload_limits_from_env`): a workspace's uploads in flight, and the slowest average
     /// workspace upload speed in bytes per second once past the grace time (0 = no floor).
     pub ws_uploads_per_workspace: std::sync::atomic::AtomicUsize,
@@ -297,6 +306,20 @@ impl App {
             ws_upload_min_bps: limits.min_bps.into(),
             upload_inflight: Mutex::new(HashMap::new()),
             ws_uploads: Mutex::new(HashMap::new()),
+            sends_per_minute: u32::try_from(env_num(
+                "ORCH_RELAY_SENDS_PER_MINUTE",
+                SENDS_PER_MINUTE.into(),
+            ))
+            .unwrap_or(u32::MAX)
+            .into(),
+            files_store_max: env_num("ORCH_RELAY_FILES_GB_PER_WORKSPACE", FILES_GB)
+                .saturating_mul(1 << 30)
+                .into(),
+            messages_store_max: env_num("ORCH_RELAY_MESSAGES_GB_PER_WORKSPACE", MESSAGES_GB)
+                .saturating_mul(1 << 30)
+                .into(),
+            message_bytes: Mutex::new(HashMap::new()),
+            downloads: Mutex::new(HashMap::new()),
             push_budget: Mutex::new(HashMap::new()),
             webhook_rate: Mutex::new(HashMap::new()),
             webhook_bytes: Mutex::new(HashMap::new()),

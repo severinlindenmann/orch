@@ -307,6 +307,11 @@ trickle of bytes cannot hold a slot. 32 KB/s is about 0.26 Mbit/s: when honest w
 it (0 turns the floor off) or raise the grace time (1 to 3600 s). Two workspaces sending just above the floor can
 still hold all 4 slots for up to 900 s; set the share to 1 when that matters more than parallel uploads.
 
+Per workspace (ORCH-4843): `ORCH_RELAY_SENDS_PER_MINUTE` (600) messages and file uploads a minute,
+`ORCH_RELAY_FILES_GB_PER_WORKSPACE` (10) of files and `ORCH_RELAY_MESSAGES_GB_PER_WORKSPACE` (2) of messages kept
+(both leave after 90 days). Over the rate → 429, over a space → 507; the workspace keeps the message and tries
+again. Size the two spaces to the server's disk. A workspace downloads at most 4 files at once.
+
 Public Linux binaries, SHA-256 checksums and the deploy folder are published in
 [relay releases](https://github.com/severinlindenmann/orch/releases) under `relay-v*` tags.
 Follow [Install on a fresh server](../relay/deploy/INSTALL.md) to download without a GitHub

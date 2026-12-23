@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub const MAX_BLOB: usize = 100 * 1024 * 1024;
-const MAX_JSON: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_JSON: usize = 2 * 1024 * 1024;
 
 pub fn router(app: AppState) -> Router {
     Router::new()
@@ -594,9 +594,31 @@ async fn post_message(
     body: Bytes,
 ) -> Res<(StatusCode, Json<Value>)> {
     let mut msg = parse_body(&body)?;
-    if msg["schema"] == crate::msgv2::SCHEMA_V2 {
-        return post_message_v2(app, h, msg).await;
+    let me = {
+        // ORCH-4843: the minute's count and the room for messages, before anything is stored
+        let c = app.db.lock().unwrap();
+        let me = auth::workspace(&c, &h)?;
+        crate::wslimits::count_send(&app, &me)?;
+        crate::wslimits::messages_room(&app, &c, &me)?;
+        me
+    };
+    let done = if msg["schema"] == crate::msgv2::SCHEMA_V2 {
+        post_message_v2(app.clone(), h, msg).await
+    } else {
+        post_message_v1(app.clone(), h, msg).await
+    };
+    if matches!(done, Ok((StatusCode::CREATED, _))) {
+        crate::wslimits::messages_stored(&app, &me, body.len() as u64);
     }
+    done
+}
+
+/// `POST /v1/messages` with `orch.msg/1`.
+async fn post_message_v1(
+    app: AppState,
+    h: HeaderMap,
+    mut msg: Value,
+) -> Res<(StatusCode, Json<Value>)> {
     rules::clean_ticket_key(&mut msg);
     let (stored, push) = {
         let c = app.db.lock().unwrap();
@@ -625,7 +647,9 @@ async fn post_message(
             return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
         }
         // ORCH-3386: to a partner's workspace: the link decides, and the text waits in the partner's outbox
-        if let Some(partner) = crate::fedlinks::send(&app, &c, &me, &msg, &checked, &digest)? {
+        if let Some(partner) =
+            crate::fedlinks::send(&app, &c, &me, &msg, &checked, &digest, &taken)?
+        {
             crate::fed::wake(&app, &partner);
             return Ok((StatusCode::CREATED, Json(json!({"id": id}))));
         }
@@ -1002,14 +1026,17 @@ async fn post_blob(
         let c = app.db.lock().unwrap();
         auth::workspace(&c, &h)?
     };
-    if let Some(n) = h
+    let announced = h
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<usize>().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    if announced.is_some_and(|n| n > MAX_BLOB) {
+        return Err(too_large("Files can be at most 100 MB."));
+    }
+    crate::wslimits::count_send(&app, &me)?;
     {
-        if n > MAX_BLOB {
-            return Err(too_large("Files can be at most 100 MB."));
-        }
+        let c = app.db.lock().unwrap();
+        crate::wslimits::files_room(&app, &c, &me, announced.unwrap_or(0) as u64)?;
     }
     let _share = take_share(&app, &me)?;
     let (buf, sha) = read_capped(
@@ -1022,6 +1049,11 @@ async fn post_blob(
     .await?;
     let mut buf = buf;
     let size = buf.len();
+    // again with the real size: a body sent without its length was not counted above
+    {
+        let c = app.db.lock().unwrap();
+        crate::wslimits::files_room(&app, &c, &me, size as u64)?;
+    }
     let id = rand_id("b_", 16);
     crypto::seal_in_place(&app.key, &id, &mut buf);
     store_blob(&app.blob_path(&id), &buf)
@@ -1062,7 +1094,7 @@ async fn get_blob(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> Res<Response> {
-    {
+    let me = {
         let c = app.db.lock().unwrap();
         let me = auth::workspace(&c, &h)?;
         let ok: bool = c.query_row(
@@ -1081,19 +1113,23 @@ async fn get_blob(
         if !ok {
             return Err(not_found("No such file."));
         }
-    }
+        me
+    };
+    let slot = crate::wslimits::download_slot(&app, &me).await?;
     let raw = tokio::fs::read(app.blob_path(&id))
         .await
         .map_err(|_| not_found("No such file."))?;
     let plain = crypto::open_in_place(&app.key, &id, raw)
         .ok_or_else(|| internal("blob does not decrypt"))?;
+    let size = plain.len().to_string();
     Ok((
         [
-            (header::CONTENT_TYPE, "application/octet-stream"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CONTENT_DISPOSITION, "attachment"),
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::CONTENT_DISPOSITION, "attachment".to_string()),
+            (header::CONTENT_LENGTH, size),
         ],
-        plain,
+        crate::wslimits::held_body(plain, slot),
     )
         .into_response())
 }
