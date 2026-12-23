@@ -60,6 +60,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4724, owner): **A workspace has its own rules file**, `.orch/workspace-rules.md` (services, people,
   style; `orch rules`). It wins over orch's general rules, the person's AGENTS.md wins over it. Old lines (4 weeks) are
   listed once a week to a helper, never to the person. Owner picked the full version (q1).
+- 2026-12-22 (ORCH-4619, owner): **a person signs in to an MCP server in one window, right where the person is** (Skills,
+  Home, the ticket, Chat; draft A). Nothing is kept before the person confirmed the account. When a sign-in runs out
+  and cannot be renewed, a helper's tool call waits 5 minutes for the person, then the helper goes on without the
+  server; it does not ask with a question card.
 - 2026-11-21 (ORCH-1036/ORCH-1273, owner): The workspace switcher keeps the person's own "Saved places" (dashboards,
   relay and publish pages) per browser and lists other networks because the person added them; this ends the 8 Nov
   rule that a workspace in another network is never listed. Places from a link are kept only after a tap; local
