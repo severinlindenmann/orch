@@ -17,6 +17,7 @@ The core names no add-on.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -25,7 +26,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import addons, diag, history, procs, readworker, services, ticketindex, tickets
@@ -103,7 +104,7 @@ def _may_need(r: dict, live: set[str]) -> bool:
         or r.get("failing")  # a step that keeps failing (stuck.py)
         or isinstance(w.get("until"), str)
         or isinstance(w.get("hold"), str)  # a start hold an add-on set (ORCH-4047)
-        or (r.get("status") == "waiting" and w.get("kind") in ("ticket", "pr"))  # it can start (ORCH-5105)
+        or w.get("kind") in ("ticket", "pr")  # it may be over and nothing started it (ORCH-4802, ORCH-5105)
         or r.get("status") == "review"
         or r["id"] in live
     )
@@ -155,27 +156,64 @@ def _hold_row(t: dict, title: str) -> list[dict]:
     ]
 
 
-def _can_start_row(root: Path, t: dict, title: str) -> list[dict]:
-    """ORCH-5105: the ticket or pull request it waited on is finished and nothing here starts it by itself
-    (core_rows asks that once, not per ticket)."""
-    from orch import startwhen
+STRANDED_AFTER = 300  # seconds: what starts waiting tickets by itself looks about once a minute
 
-    why = startwhen.ready_why(root, t)
-    if not why:
+
+def _stranded_row(root: Path, t: dict, title: str, now: str, by_hand) -> list[dict]:
+    """ORCH-4802: a ticket that waits on another ticket or a pull request, that wait is over for
+    STRANDED_AFTER and nothing started it (nothing here starts waiting tickets, or it is not running): it
+    stayed Waiting for ever and no list named it. Nothing while paused or while the usage limit holds, when
+    no start is meant to happen. by_hand() true: nothing here starts waiting tickets, so there is nothing to
+    give time to and it is listed at once (ORCH-5105)."""
+    waits = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
+    if not waits:
         return []
-    return [
-        {
-            "id": f"core:wait:{t['id']}",
-            "source": "core",
-            "kind": "overdue-wait",
-            "ticket": t["id"],
-            "title": title,
-            "text": _clip(f"It can start now: {why}.", 500),
-            "tone": "warn",
-            "since": (t.get("waiting_on") or {}).get("at") or _now(),
-            "cli": f"orch run start {t.get('key') or t['id']}",
-        }
-    ]
+    from orch import brake, limitstop, runs, startwhen, tend
+
+    if brake.paused(root) is not None or limitstop.active(root) is not None:
+        return []
+    if (rec := runs.read(root, t["id"])) and runs.state(rec) != "dead":
+        return []  # a helper is starting or running
+    if any(i.get("via") == "slots" and not i.get("delivered_at") for i in runs._pending_read(root, t["id"])):
+        return []  # one is in line for a free slot
+    at = datetime.fromisoformat(now.replace("Z", "+00:00"))
+    cutoff = (at - timedelta(seconds=STRANDED_AFTER)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for w in waits:
+        hit = tend._wake_row(root, t, w)
+        if hit is None:
+            continue
+        if w["kind"] == "pr":  # its state is kept on this ticket, so the ticket changed when it was learned
+            since = t.get("updated_at")
+            what = f"It waited for a pull request, which is {hit['other_status']} now"
+        elif hit["action"] == "wake":
+            since = (hit.get("o") or {}).get("updated_at") or w.get("at")
+            word = startwhen.WORDS.get(hit["other_status"], "finished")
+            what = f"It waited for {hit['other']}, which is {word} now"
+        else:  # dropped, or not found: a watcher would ask the person
+            since = w.get("at")
+            word = "was dropped" if hit["why"] == "dropped" else "is not found"
+            what = f"It waits for {hit['other']}, which {word}"
+        since = since if isinstance(since, str) else now
+        if by_hand():
+            text = f"It can start now: {startwhen.over_words(hit)}."
+        elif since > cutoff:
+            continue  # just over; another wait may be over for longer (any one wakes the ticket)
+        else:
+            text = f"{what}, and no helper started. Continue starts it."
+        return [
+            {
+                "id": f"core:wait:{t['id']}",
+                "source": "core",
+                "kind": "overdue-wait",
+                "ticket": t["id"],
+                "title": title,
+                "text": _clip(text, 500),
+                "tone": "warn",
+                "since": since,
+                "cli": f"orch run start {t.get('key') or t['id']}",
+            }
+        ]
+    return []
 
 
 def core_rows(root: Path, now: str | None = None) -> list[dict]:
@@ -185,7 +223,13 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
 
     resting = parked.ids(root, now)  # ORCH-2431: no row for these, whatever they hold
     seen = set(resting)
-    by_hand = None  # ORCH-5105: nothing here starts a waiting ticket; asked once, when a ticket needs it
+
+    @functools.cache  # reads every add-on's manifest: once, and only when a wait is over
+    def by_hand() -> bool:
+        from orch import startwhen, tend
+
+        return not tend.wakes_running(root) and not startwhen.starts_waits(root)
+
     shown = history.shown_json(root, _candidates(root, resting))  # every person field as proven here
     for t in shown:
         seen.add(t["id"])
@@ -249,13 +293,8 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
             rows.append(row)
         elif isinstance(w.get("hold"), str):
             rows += _hold_row(t, title)
-        elif w.get("kind") in ("ticket", "pr"):
-            if by_hand is None:
-                from orch import startwhen
-
-                by_hand = not startwhen.starts_waits(root)
-            if by_hand:
-                rows += _can_start_row(root, t, title)
+        else:
+            rows += _stranded_row(root, t, title, now, by_hand)
     from orch import worktrees
 
     for item in worktrees._pending(root)["kept"]:

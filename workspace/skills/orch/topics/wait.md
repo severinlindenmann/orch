@@ -11,7 +11,8 @@
     orch wait <id> --clear                               # stop waiting
 
 orch only records the wait. An add-on may wake the ticket when it is due; if none does, tell the user when to come back.
-Waiting on another ticket or a pull request costs nothing: the helper watcher looks without a helper and starts you
+Waiting on another ticket or a pull request costs nothing. Where something here starts waiting tickets (the helper
+watcher; if not, `orch needs` lists the ticket and the person starts it) it looks without a helper and starts you
 only once it is in Review (or Done, with `--event done`), merged or closed (a merge-queue throw-out wakes you too,
 and a red check when the add-on is set to act on failed checks). Woken by another ticket, your first message holds
 its summary and result links. A dropped ticket starts nothing: the person gets one question, Start anyway or Drop

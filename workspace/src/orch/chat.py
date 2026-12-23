@@ -544,6 +544,9 @@ def say(
         hit = chatpick.resolve(root, str(on.get("kind") or ""), str(on.get("id") or ""), who)
         if not hit or on.get("kind") not in ("ticket", "space"):
             raise Refused("That ticket or space was not found.")
+        # as chatlist.work_on, whose own refusal comes after the message is kept: too late to say
+        if hit.get("status") in tickets.CLOSED:
+            raise Refused(f"{hit['label']} is closed. Open it again first, or pick another ticket.")
         if hit.get("owner") and not on.get("anyway"):
             raise Refused(f"This is {hit['owner']}'s ticket. Work on it anyway?")
     if fresh is not None and (not new or chat):
@@ -944,6 +947,7 @@ def _open_to(root: Path, ticket: dict, asker: dict) -> None:
     if r["from"] != frm:
         return  # already open to another workspace: never a second one
     r["messages"] = list(dict.fromkeys([*r.get("messages", []), asker["id"]]))[-50:]
+    relay.add_ask(r, frm, asker["id"])  # ORCH-4711: its result goes back to them at Review
     try:
         theirs = relay._peer_ticket(relay.load_message(root, asker["id"]))
     except (Refused, OSError, ValueError, KeyError):
@@ -1324,7 +1328,13 @@ HELPER_COMMANDS = {
     # its ticket afterwards. Both name a real ticket, never the Chat.
     ("relay", "move"): ("write", {"id", "ticket"}, ("ticket",)),
     ("relay", "link"): ("write", {"id", "ticket"}, ("ticket",)),
-    ("chat", "reply"): ("reply", {"text", "reply_to", "ticket", "ref", "summary"}, ("ticket",)),
+    # follow, about, done_when, step (ORCH-4585): the follow-up buttons and the filled-in Make ticket card, words
+    # only (secret-scanned in reply); helper_prompt asks for them, so they must pass here (ORCH-4839)
+    ("chat", "reply"): (
+        "reply",
+        {"text", "reply_to", "ticket", "ref", "summary", "follow", "about", "done_when", "step"},
+        ("ticket",),
+    ),
     # ORCH-4590: keep a password or key it made for a card (value on stdin), and end it; Show, Copy and Delete
     # are the signed-in person's (chatkeys.reveal / delete: renew.person_only)
     ("chat", "keep"): ("read", {"title", "kind", "row", "secret_label", "until", "used_by"}, ()),

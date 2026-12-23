@@ -54,6 +54,15 @@ module.exports = {
     must((await card.textContent()).includes(`This ticket waits until ${otherKey} · Pricing page for the spring sale is in Review. Then press Start now.`), 'the waiting card does not say after which ticket it starts');
     must((await text()).includes(`Waits until ${otherKey} is in Review`), 'the status line does not say when it starts');
     await shoot('ticket-waiting');
+    // ORCH-5104: a third ticket after this one: this one only waits, so its line says Waiting, never Needs you
+    const third = JSON.parse(orch('ticket', 'new', 'Print the sale flyer', '--start-when', made.id, '--json'));
+    await open('#ticket/' + third.id);
+    await reload();
+    const chain = page.locator('.wait-card').first();
+    await chain.waitFor();
+    must((await chain.textContent()).includes(`${made.key || made.id} is Waiting now.`), 'the chain card does not say the other ticket is Waiting: ' + await chain.textContent());
+    await shoot('ticket-chain');
+    orch('ticket', 'status', third.id, 'dropped');
     await open('#ticket/' + other.id);
     const next = page.locator('.wait-card.next');
     await next.waitFor();

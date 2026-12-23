@@ -369,6 +369,7 @@ and the toast offers Undo (`ticket-keys.js`), as `pages/ticket.js` does with `ti
 
 `?s=waiting`: status line "Starts when ORCH-12 is in Review.", the card "Claude starts by itself when ORCH-12 · … is in
 Review. It gets that ticket's summary and results.", "ORCH-12 is Working now.", Start now and Remove the wait.
+`?s=waiting&ref=ORCH-24` (ORCH-5104): the other ticket itself only waits: "ORCH-24 is Waiting now.", never Needs you.
 `?s=other`: the other ticket, "Next: ORCH-61 · … starts when this is in Review." `?s=dropped`: the core's one question
 "ORCH-12 was dropped. Start ORCH-61 anyway, or drop it too?" in the question card. Looks: kit `.wait-card` (`.next`);
 product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).

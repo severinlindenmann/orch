@@ -151,8 +151,11 @@ def ready_why(root: Path, t: dict) -> str | None:
         return None
     rows = [r for r in (tend._wake_row(root, t, w) for w in ws) if r is not None]
     row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
-    if row is None:
-        return None
+    return None if row is None else over_words(row)
+
+
+def over_words(row: dict) -> str:
+    """A wait that is over (a row of tend._wake_row) in words: "PIL-6 is in Review"."""
     if row["action"] == "ask":
         return f"{row['other']} " + ("was dropped" if row["why"] == "dropped" else "is not found")
     word = row["other_status"] if row.get("kind") == "pr" else WORDS.get(row["other_status"], "finished")
