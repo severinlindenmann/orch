@@ -352,7 +352,8 @@ def addon_checks(root: Path) -> list[dict]:
 
 def background_checks(root: Path) -> list[dict]:
     """ORCH-3403: an add-on turned on here whose background part is not running (the dashboard after its
-    process was stopped): its work does not happen and its page is gone. One the person turned off is fine."""
+    process was stopped): its work does not happen and its page is gone. One the person turned off is fine.
+    ORCH-4446: also what a running one could not open at its start (the port for other computers)."""
     try:
         rows = services.workspace_rows(root)
     except Exception:  # noqa: BLE001  a list that cannot be read says nothing about the add-ons
@@ -367,6 +368,11 @@ def background_checks(root: Path) -> list[dict]:
         )
         for r in rows
         if not r.get("running") and not r.get("idle")
+    ] + [
+        _row(f"start of {r['addon']}", False, p["fact"], p["next"] or "Run: orch start")
+        for r in rows
+        if r.get("running")
+        for p in services.problems(root, r["addon"], r.get("pid"))
     ]
 
 
@@ -544,6 +550,10 @@ def doctor(root: Path) -> dict:
     if late:
         rows.append(late)
     if (root / ".orch").is_dir():
+        from orch import init as init_mod
+
+        # what orch init no longer prints (ORCH-4900); its label column becomes "Label: fact"
+        rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
         rows.append(_row("background work", True, procs.power_words(root)))  # ORCH-2407: the limits, in words
     from orch import macfolders
 
@@ -749,6 +759,10 @@ def uninstall(root: Path) -> dict:
                 removed.append(f"Stopped the background process of {row['addon']}")
     except (Refused, OSError):
         pass
+    from orch import autostart
+
+    if autostart.remove(root):  # orch start --install-service (Linux)
+        removed.append("The service that started orch here after a restart")
     for name in reversed(list(addons.listed(root))):
         addons.remove(root, name)
         removed.append(f"Add-on {name}")

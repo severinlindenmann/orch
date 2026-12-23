@@ -82,18 +82,35 @@ def test_a_workspace_server_names_the_tools_that_get_it_and_orchs_one_sign_in(ws
     monkeypatch.setattr(mcplist, "oks", lambda root: {"docs": mcplist.version(server)})
     states = {"docs": None}
     monkeypatch.setattr(mcpsignin, "state", lambda root, name, source, srv: states[name])
+    who = {"docs": None}
+    monkeypatch.setattr(mcpsignin, "account", lambda root, name: who[name])
     row = _item(model.build(ws), "docs")
     assert row["where"] == "workspace" and row["reach"].startswith("Claude")
-    assert row["signin"].startswith("No sign-in kept by orch") and "orch mcp signin docs" in row["signin"]
+    assert row["signin"].startswith("Not signed in") and row["sign_in"] == "first"  # the row's own Sign in button
     assert row["actions"] == [] and row["problems"] == []  # orch keeps this sign-in: no Check through the tool
     states["docs"] = "signed-in"
     row = _item(model.build(ws), "docs")
     assert row["signin"] == "Signed in once with orch, for every helper tool" and row["signin_state"] == "connected"
+    assert "sign_in" not in row
+    who["docs"] = "anna@example.ch"
+    assert _item(model.build(ws), "docs")["signin"] == "Signed in as anna@example.ch"
     states["docs"] = "again"
     row = _item(model.build(ws), "docs")
-    assert (
-        row["signin_state"] == "needs-sign-in" and row["looks"][0]["fix"] == "In your terminal: orch mcp signin docs."
-    )
+    assert row["signin_state"] == "needs-sign-in" and row["looks"][0]["fix"] == "Press Sign in again."
+    assert row["sign_in"] == "again"
+
+
+def test_a_program_with_its_own_browser_sign_in_is_marked(ws, monkeypatch):
+    """ORCH-4622: orch cannot catch that sign-in, so the row says where it happens and asks for nothing."""
+    from orch import mcplist, mcpsignin
+
+    server = {"command": ["npx", "mcp-remote", "https://shop.example/mcp"], "signin": "computer"}
+    _ws_server(ws, "shop", server)
+    monkeypatch.setattr(mcplist, "oks", lambda root: {"shop": mcplist.version(server)})
+    monkeypatch.setattr(mcpsignin, "state", lambda root, name, source, srv: None)
+    row = _item(model.build(ws), "shop")
+    assert row["signin"] == "Signs in on this computer" and row["signin_state"] == "own"
+    assert row["problems"] == [] and row["looks"] == []
 
 
 def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):

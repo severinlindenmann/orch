@@ -319,6 +319,19 @@ async fn apps_python_runs_behind_proxy() {
     let g = call(&t.public, "GET", "/a/pyapp/some/path?x=1", &[], vec![]).await;
     assert_eq!(g.status, 200);
     assert_eq!(g.text(), "hello /some/path?x=1 /a/pyapp");
+    // ORCH-4802: the app gets the path as it was sent: nothing decoded, nothing cut off
+    for sent in [
+        "my%20file",
+        "a%3Fb=1",
+        "tag%23one",
+        "a%2Fb",
+        "caf%C3%A9",
+        "50%25",
+    ] {
+        let g = call(&t.public, "GET", &format!("/a/pyapp/{sent}"), &[], vec![]).await;
+        assert_eq!(g.status, 200, "{sent}: {}", g.text());
+        assert_eq!(g.text(), format!("hello /{sent} /a/pyapp"));
+    }
     let l = t.api(&ws, "GET", "/v1/apps", vec![]).await.json();
     assert_eq!(l["items"][0]["status"], "running");
     assert_eq!(l["items"][0]["stack"], "python");
