@@ -64,15 +64,12 @@ def _header(folder: Path) -> dict:
 
 
 def _home(account_home: Path | None) -> Path:
-    """The person's own home (the core's real_home: right under a test or a guarded orch home too)."""
+    """The person's own home (the core's personal_home: the account's, in a test instance the test's own)."""
     if account_home:
         return Path(account_home)
-    try:
-        from orch import addons
+    from orch.home import personal_home
 
-        return Path(addons.real_home())
-    except Exception:  # noqa: BLE001
-        return Path(os.path.expanduser("~"))
+    return Path(personal_home())
 
 
 def _tools(root: Path) -> dict[str, dict]:
@@ -665,7 +662,6 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
 ACCOUNT_OFF = "Off for helpers here, like all account connectors"
 REACH_WORDS = {
     "version": "if its version can",
-    "no-signin": "without its sign-in for now",
     "no": "not supported yet",
 }
 
@@ -717,7 +713,7 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         it["problems"].append(look["detail"])
         it["looks"].append(look)
     got = [t for t, r in reach.items() if r == "yes"]
-    partly = [f"{t} ({REACH_WORDS[r]})" for t, r in reach.items() if r in ("version", "no-signin")]
+    partly = [f"{t} ({REACH_WORDS[r]})" for t, r in reach.items() if r == "version"]
     if got or partly:
         it["reach"] = ", ".join(got + partly)
     missing = [t for t, r in reach.items() if r == "no"]

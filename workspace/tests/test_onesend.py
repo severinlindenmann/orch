@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fakes import WS
 from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
 
-from orch import chatstate, commands, msgsig, msgtrust, onesend, people, relay, tickets
+from orch import chatstate, commands, keystore, msgsig, msgtrust, onesend, people, relay, tickets
 
 _C = Path(__file__).resolve().parents[2] / "contracts"
 VEC = json.loads((_C / "vectors" / "message-standard-v1.json").read_text(encoding="utf-8"))
@@ -929,3 +929,34 @@ def test_an_inbox_pull_notices_the_upgrade_and_a_relay_without_health_is_no_erro
     assert not onesend.serves(proj, onesend.CHAT_SEQ)
     assert run("relay", "inbox")[0] == 0  # the fake has no /health: still a clean pull, serves read once
     assert onesend.serves(proj, onesend.CHAT_SEQ)
+
+
+# ---- a key pasted into a phone's answer (ORCH-5203) --------------------------------------------------------
+
+PASTED_KEY = "sk-ant-" + "oat01-hXcAF5KQxgYUNzxtdje0KeKAF" + "BMYuQ7gJ79yy99aPv3GpIK"
+
+
+def _orch_files(proj) -> str:
+    return "".join(p.read_text(encoding="utf-8") for p in (proj / ".orch").rglob("*") if p.is_file())
+
+
+@pytest.mark.parametrize("helper", [False, True])  # `orch relay inbox` at a helper's session start too
+def test_a_pasted_key_leaves_the_saved_phone_answer(proj, run, conn, new_ticket, monkeypatch, helper):  # noqa: F811
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    _serve(proj, conn, run, "fanout")
+    signer = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    m = _answer(req, "other")
+    m["answer"] = {k: v for k, v in m["answer"].items() if k != "by"}
+    m["answer"]["text"] = f"here is the key {PASTED_KEY} thanks"
+    signed = _sign(signer, m)
+    signed["answer"] = {**signed["answer"], "by": f"human:{PHONE}"}
+    conn.inbox += [signed, _relay_state(req["id"], "answered", 3)]
+    if helper:
+        monkeypatch.setenv("ORCH_RUN", "r_1")
+    out = relay.inbox(proj)
+    assert _qstate(proj, tid)["answer"] == "here is the key [key api-key] thanks"
+    assert keystore.read_profiles(proj)["api-key"]["tickets"] == [tid]
+    assert PASTED_KEY not in _orch_files(proj) and PASTED_KEY not in str(out)
+    saved = (proj / ".orch" / "inbox" / f"{signed['id']}.json").read_text(encoding="utf-8")
+    assert "[key api-key]" in saved and '"signed"' not in saved

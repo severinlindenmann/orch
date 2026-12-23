@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -123,6 +124,17 @@ def current(root: Path, tid: str) -> int | None:
     return n if n >= 1 else None
 
 
+def named(root: Path, tid: str, run: int | None) -> int | None:
+    """The run a helper's result or finding is for: the one it names, else the run going on. A number above the
+    run that is stored as going on has not begun, and means that run too: a start that found the ticket busy
+    hands the helper already at work the next run's number ("This is run 5" while run 4 runs), and that run
+    never begins with this helper. With no stored start (ORCH-3555) the named number stands."""
+    if run is None:
+        return current(root, tid)
+    going = ((load_state(root).get(tid) or {}).get("current_run") or {}).get("run")
+    return going if isinstance(going, int) and run > going else run
+
+
 def number_for(root: Path, tid: str, at: str) -> int | None:
     """The number the run that started at `at` got (None: it was started before runs had numbers)."""
     cur = (load_state(root).get(tid) or {}).get("current_run") or {}
@@ -156,7 +168,7 @@ def result(
 ) -> dict:
     if outcome not in OUTCOMES:
         raise ValueError("The outcome is one of: " + ", ".join(OUTCOMES) + ".")
-    n = run if run is not None else current(root, tid)
+    n = named(root, tid, run)
     if not isinstance(n, int) or n < 1:
         raise ValueError("This ticket has no run yet. Say which one with --run.")
     text = _plain(text, MAX_TEXT)
@@ -180,8 +192,10 @@ def result(
 
 
 def match_name(title: str) -> str:
-    """Two findings with the same match name are the same finding: lower case, letters and digits only."""
-    return " ".join(re.findall(r"[a-z0-9]+", str(title).lower()))[:120]
+    """Two findings with the same match name are the same finding: lower case, letters and digits only, in any
+    script (a title in Japanese or Russian has a name too, and "Größe" is not "Grüße")."""
+    text = unicodedata.normalize("NFC", str(title)).lower()
+    return " ".join(re.findall(r"[^\W_]+", text))[:120]
 
 
 def finding_ticket(
@@ -403,6 +417,8 @@ def over_limit(root: Path, tid: str, now: datetime) -> int | None:
     limit, at = cur.get("limit"), parse(cur.get("at"))
     if not isinstance(limit, int) or not at or cur.get("stopped"):
         return None
+    if any(x["run"] == cur.get("run") for x in run_lines(root, tid)):
+        return None  # that run was seen to end: its limit says nothing about a later run of the ticket
     return limit if (now - at).total_seconds() > limit * 60 else None
 
 
