@@ -137,7 +137,7 @@ def _bounded(name: str, fn, timeout: float):
     return box["r"]
 
 
-def _out(argv: list[str], timeout: float = 10) -> str:
+def _out(argv: list[str], timeout: float = 10, any_code: bool = False) -> str:
     """stdout of a fixed system tool, '' when it is missing, fails or takes too long. C locale: stable numbers.
     Inside a look's time budget (`take`) the timeout is what is left of it, and a tool that does not answer in time
     is noted in the budget's errors."""
@@ -178,7 +178,7 @@ def _out(argv: list[str], timeout: float = 10) -> str:
         return ""
     except (OSError, subprocess.SubprocessError):
         return ""
-    return r.stdout if r.returncode == 0 else ""
+    return r.stdout if r.returncode == 0 or any_code else ""
 
 
 def _read(path: str) -> str:
@@ -440,7 +440,9 @@ def _disks_windows() -> list[Disk]:
 def disks() -> list[Disk]:
     if WINDOWS:
         return _disks_windows()
-    return parse_df(_out(["df", "-kP"]))
+    # df ends with 1 when one mount can not be read (a network disk that went away, a folder it may not look
+    # into) and still lists every other disk: its lines count either way
+    return parse_df(_out(["df", "-kP"], any_code=True))
 
 
 def disk_of(path: Path, all_disks: list[Disk]) -> Disk | None:

@@ -316,6 +316,11 @@ def cmd_share(args, root: Path) -> int:
             drv, spec
         )  # as add and start: launchd cannot use Documents, Desktop, iCloud Drive
         store.save(root, rec)
+        try:  # a re-used id starts with an empty log, as `add` does (ORCH-1131)
+            store.set_aside_old_log(root, sid, wid)
+        except Refused:
+            store.delete(root, sid)
+            raise
         store.logs_dir(root).mkdir(parents=True, exist_ok=True)
         try:
             drv.install(spec)

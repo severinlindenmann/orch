@@ -438,7 +438,7 @@ def rule_add(args, root: Path, who: str) -> int:
         raw["ticket"] = ticket
     if args.ends:
         raw["ends"] = args.ends
-    if args.per_hour:
+    if args.per_hour is not None:  # 0 is refused in plain words, not taken as "not given"
         raw["limits"] = {"per_hour": args.per_hour}
     try:
         r = rules.validate(raw)
