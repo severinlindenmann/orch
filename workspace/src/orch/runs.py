@@ -1674,8 +1674,47 @@ def _clip(text: str, n: int = 600) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def _item_text(text: str, n: int = 1500) -> str:
+    """One queued item as a start or resume prompt shows it. Words from outside come line quoted ("> ",
+    R3.2), with orch's own lines before and after. ORCH-5164: joined into one line and cut at the end, the
+    quote marks stood mid-line and a long text pushed orch's lines (the reply line, the warnings) out. So an
+    item with quoted lines keeps its lines, and only what is too long is cut, the quoted words and orch's
+    lines each with their own room: no length of theirs removes a line of ours, and no line of theirs stands
+    unquoted."""
+    lines = [ln for ln in (" ".join(x.split()) for x in str(text).splitlines()) if ln]
+    if not any(ln.startswith(">") for ln in lines):
+        return _clip(text, n)
+    out: list[str] = []
+    room = {True: n, False: n}  # quoted, orch's own
+    cut = 0
+
+    def gap() -> None:
+        nonlocal cut
+        if cut:
+            out.append(f"(orch cut {cut} more characters of the quoted words here)")
+            cut = 0
+
+    for ln in lines:
+        quoted = ln.startswith(">")
+        if not quoted:
+            gap()
+        left = room[quoted] - 3  # the line break and indent count too: many short lines get no more room
+        shown = ln if len(ln) <= left else ln[: max(left - 1, 0)]
+        room[quoted] = left - len(shown) - (shown != ln)
+        if quoted:
+            cut += len(ln) - len(shown)
+        if shown.strip(">… "):
+            out.append(shown if shown == ln else shown + "…")
+        elif shown == ln:
+            out.append(ln)  # an empty quoted line of theirs
+        else:
+            room[quoted] = max(left, 0)  # nothing shown: nothing used
+    gap()
+    return "\n  ".join(out)  # indented: no line of an item starts like the next item
+
+
 def _items_text(items: list[dict]) -> str:
-    return "\n".join(f"- {i['by']}: {_clip(i['text'], 1500)}" for i in items)
+    return "\n".join(f"- {i['by']}: {_item_text(i['text'])}" for i in items)
 
 
 def _description_plan(ticket: dict) -> list[str]:
@@ -2101,7 +2140,7 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
     if hist:
         out.append(
             "What changed lately:\n"
-            + "\n".join(f"- {h.get('by', '?')}: {_clip(h.get('text', ''), 300)}" for h in hist)
+            + "\n".join(f"- {h.get('by', '?')}: {_item_text(h.get('text', ''), 300)}" for h in hist)
         )
     if items:
         out.append("New since the work was asked for:\n" + _items_text(items))
@@ -2257,7 +2296,7 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
             continue
         if h.get("by") == f"agent:{agent}" and not history.is_reserved_label(h.get("by")):
             continue
-        news.append(f"- {h.get('by', '?')}: {_clip(h.get('text', ''), 300)}")
+        news.append(f"- {h.get('by', '?')}: {_item_text(h.get('text', ''), 300)}")
     parts = _description_plan(ticket)
     if parts:
         parts.append(f"The person's description: {ticket['note']}")
