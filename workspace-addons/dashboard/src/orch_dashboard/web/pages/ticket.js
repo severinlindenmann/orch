@@ -1190,7 +1190,8 @@ function taskDragBind() {
   const clear = () => document.querySelectorAll('[data-drag-row]:is(.dragging,.drop-before,.drop-after)').forEach(n => n.classList.remove('dragging', 'drop-before', 'drop-after'));
   document.addEventListener('dragstart', e => {
     const row = rowAt(e);
-    if (!row || row.getAttribute('draggable') !== 'true') return;
+    if (!row || !e.target.closest?.('.menu-grip[draggable="true"]')) return;
+    e.dataTransfer.setDragImage?.(row, 0, 0);
     taskDrag = {tid:row.dataset.ticket, cid:row.dataset.taskRow};
     e.dataTransfer.setData('text/plain', taskDrag.cid);
     e.dataTransfer.effectAllowed = 'move';
@@ -1267,8 +1268,8 @@ function taskRows(t) {
     const snippet = editing ? {text:''} : taskSnippet(t, task, doing, change);
     const state = failed ? 'Check failed' : doing ? taskWord(task, live) : '';
     return h('li', {className:'task-row' + (task.wont_do ? ' skipped' : ''), 'data-key':'task-' + (cid || i), 'data-task-row':own ? cid : null, 'data-ticket':own ? tid : null,
-      'data-drag-row':own ? '' : null, draggable:own && !editing ? 'true' : null},
-      own ? h('span', {className:'menu-grip', 'aria-hidden':'true', title:'Drag to move'}, iconEl('grip')) : null,
+      'data-drag-row':own ? '' : null},
+      own ? h('span', {className:'menu-grip', 'aria-hidden':'true', title:'Drag to move', draggable:!editing ? 'true' : null}, iconEl('grip')) : null,
       mark,
       h('div', {className:'grow task-line'}, title,
         snippet.text ? h('p', {className:'meta task-snippet', title:snippet.text, 'data-key':snippet.key || null}, snippet.text) : null,
@@ -1947,6 +1948,12 @@ async function ticketSendChanges(t, note) {
   window.orch.toast(sent.ok ? 'Changes sent' : changeError(sent), sent.ok ? 'ok' : 'error');
   return sent.ok;
 }
+// ORCH-4615: the sub-tickets of a ticket and how many are still open; the closing button says that those stay open, in
+// the Review card's words (review._kids_strip).
+function ticketKids(t) {
+  const kids = window.DashHelpers?.childrenOf && typeof tickets === 'function' ? window.DashHelpers.childrenOf(tickets(), t) : [];
+  return {total:kids.length, open:kids.filter(k => !['done', 'dropped'].includes(k.status)).length};
+}
 function ticketChangesEditor(t) {
   const key = 'ticket-changes-' + t.id;
   const host = h('div', {'data-key':key});
@@ -1954,7 +1961,9 @@ function ticketChangesEditor(t) {
   // new changes arrived after you looked (the Done still happens; bringing them back then needs your OK).
   const tip = typeof t.review_tip === 'string' && /^[0-9a-f]{40,64}$/.test(t.review_tip) ? t.review_tip : '';
   const closing = t.status !== 'review';  // W-029: Done was chosen by hand on a ticket that is not in Review
-  const done = ticketButton('Close it', 'primary sm', () => { doneAsked.delete(t.id); return moveTicket(t.id, 'done', false, tip ? {review_tip:tip} : {}); }, {'data-key':'ticket-button-Accept-' + (tip ? tip.slice(0, 20) : 'none')}); // keyed by the tip: a refresh never keeps a handler with a stale one
+  const kids = ticketKids(t);
+  const closeWord = kids.open ? 'Close, leave ' + kids.open + ' open' : 'Close it';
+  const done = ticketButton(closeWord, (kids.open ? 'outline' : 'primary') + ' sm', () => { doneAsked.delete(t.id); return moveTicket(t.id, 'done', false, {...(tip ? {review_tip:tip} : {}), ...(kids.open ? {kids_ok:true} : {})}); }, {'data-key':'ticket-button-Accept-' + (tip ? tip.slice(0, 20) : 'none') + (kids.open ? '-kids' + kids.open : '')}); // keyed by the tip: a refresh never keeps a handler with a stale one
   // ORCH-250, changed by ORCH-2593: a step still open no longer turns Close it off (only an open question does); the note says what is left.
   const unfinished = array(t.checklist).filter(c => !c.done && !c.wont_do).length;
   // ORCH-548 (owner 18 Nov): an open question stops it too, with the same words as the Review card
@@ -1963,11 +1972,12 @@ function ticketChangesEditor(t) {
   if (asks) { done.disabled = true; done.setAttribute('aria-disabled', 'true'); }
   const askNote = asks ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-question'}, '! ' + (asks === 1 ? 'A question on this ticket still waits for your answer. Answer it first, then press Close it.' : asks + ' questions on this ticket still wait for your answer. Answer them first, then press Close it.')) : null;
   const unfinishedNote = unfinished ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-steps'}, '! ' + (unfinished === 1 ? '1 step is' : unfinished + ' steps are') + ' not finished.' + (closing ? '' : ' Press Keep working to get ' + (unfinished === 1 ? 'it' : 'them') + ' done.')) : null;
+  const kidsNote = kids.open ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-kids'}, '! ' + kids.open + ' of ' + kids.total + (kids.total === 1 ? ' sub-ticket' : ' sub-tickets') + ' still open') : null;
   const row = h('div', {className:'row ticket-review-actions'});
   const open_parts = array(t.proof?.uncovered).length;
   const uncovered = open_parts ? h('span', {className:'meta warn', 'data-key':'ticket-review-uncovered'}, '! ' + (open_parts === 1 ? '1 part' : open_parts + ' parts') + ' of “Done when” ' + (open_parts === 1 ? 'has' : 'have') + ' no task') : null;
   const shown = tip ? h('span', {className:'meta', 'data-key':'ticket-review-tip'}, 'Changes up to ', h('code', {}, tip.slice(0, 12))) : null;
-  const open = ticketButton('Keep working', 'outline sm', () => {
+  const open = ticketButton('Keep working', (kids.open ? 'primary' : 'outline') + ' sm', () => {
     locks.add(key);
     // The feedback box (ORCH-422): words, a pasted screenshot, a file or a voice note; Ctrl/Cmd+Enter sends.
     const box = h('div', {id:'ticket-changes-box-' + t.id});
@@ -1992,8 +2002,8 @@ function ticketChangesEditor(t) {
     comp.field.focus();
   });
   // W-029: not in Review there is nothing to send back; the other way out keeps the ticket where it is
-  const stay = closing ? ticketButton('Not yet', 'outline sm', () => { doneAsked.delete(t.id); render(); }, {'data-key':'ticket-done-not-yet'}) : null;
-  row.append(...[done, closing ? stay : open, unfinishedNote, askNote, uncovered, shown].filter(Boolean)); host.append(row); return host;
+  const stay = closing ? ticketButton('Not yet', (kids.open ? 'primary' : 'outline') + ' sm', () => { doneAsked.delete(t.id); render(); }, {'data-key':'ticket-done-not-yet'}) : null;
+  row.append(...[done, closing ? stay : open, kidsNote, unfinishedNote, askNote, uncovered, shown].filter(Boolean)); host.append(row); return host;
 }
 // ORCH-3863: the eyeline names the card; a title that is the question itself (or a cut copy of it) is not said twice.
 function ticketEyeline(title, words, next) {
@@ -2518,7 +2528,7 @@ function ticketReviewCard(t) {
     list.length ? overviewTasksLine(t, reviewEvidence(t)) : reviewEvidence(t),
     ticketProofLine(t, true),
     snapshot ? null : h('div', {className:'stack', 'data-key':'review-actions-' + t.id}, ticketChangesEditor(t),
-      closing ? null : h('p', {className:'meta'}, 'Close it finishes the ticket. Keep working opens a box right here for what should change.')));
+      closing ? null : h('p', {className:'meta'}, (ticketKids(t).open ? 'Closing finishes only this ticket.' : 'Close it finishes the ticket.') + ' Keep working opens a box right here for what should change.')));
 }
 // What the helper (or you) said when a task was finished: the note shown in Results of a Done ticket.
 function completionNotes(t) {
