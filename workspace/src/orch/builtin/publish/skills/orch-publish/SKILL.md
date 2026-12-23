@@ -64,6 +64,18 @@ file, never its name. Decide before you share:
 
 Look at the picture whose path it prints, and put it on the ticket next to the link.
 {{/files}}
+{{#raw}}
+
+**A plain download link** (a print shop or another program fetches the file by its address)
+
+    orch publish file book.pdf --raw --hours 24 --yes  # one file up to 200 MB, 1-168 hours, link ends in the file name
+    orch publish delete <f_id>                         # stop it before its end
+
+This file is NOT encrypted: anyone with the link can download it, and the publish server can read it. Use it only
+when the other side cannot open a normal link. Before `--yes`, ask the person with `orch ask` and name the file, or
+every file of the batch, who gets the link and for how long; their yes covers only those files. It cannot be kept
+longer or replaced: share it again.
+{{/raw}}
 {{#apps}}
 
 **Put a small app online**
@@ -128,5 +140,5 @@ The owner approves it before it takes effect; `orch publish profile` shows what 
 
 ## Rules
 - Publish only what the user asked for. Never anything from `.orch/secrets/` or a file with keys or passwords.
-- Maximum file size: 100 MB.
+- Maximum file size: 100 MB{{#raw}} (plain links: 200 MB){{/raw}}.
 - `orch publish whoami` shows what this workspace may share. If something is refused, tell the user the plain reason.

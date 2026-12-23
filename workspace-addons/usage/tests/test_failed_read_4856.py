@@ -83,11 +83,18 @@ def test_the_server_never_sends_the_cause(ws, monkeypatch, capsys, cause):
         raise cause
 
     monkeypatch.setattr(server.PageData, "get", broken)
+    # ORCH-4975: /api/ answers only with the dashboard's word for a signed-in person
+    from orch import pagesession
+
+    monkeypatch.setattr(
+        pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30
+    )
+    reader = {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(ws)}
     srv = server.make_server(ws, 0, nonce="ab" * 16)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         port = srv.server_address[1]
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/page")
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/page", headers=reader)
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(req, timeout=5)
         said = e.value.read().decode()

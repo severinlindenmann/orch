@@ -107,6 +107,24 @@ def test_a_move_gives_the_ok_moves_the_key_and_leaves_the_tools_file(proj, perso
     assert _row(proj, "docs")["there"] == "orch"
 
 
+@pytest.mark.parametrize("name", ["CODEX_HOME", "CODEX_API_KEY"])
+def test_a_codex_setting_in_the_terminal_leaves_a_person_a_person(proj, person, monkeypatch, capsys, name):
+    """ORCH-5286: `orch mcp ok` and `orch mcp import` refused the person who typed them."""
+    _claude({"docs": {"url": "https://d.example/mcp"}})
+    (proj / ".orch").mkdir(exist_ok=True)
+    (proj / ".orch" / "mcp.json").write_text(
+        json.dumps({"schema": "orch.mcp/1", "servers": {"drive": {"url": "https://drive.example/mcp"}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(name, str(proj.parent / "codex-settings"))
+    monkeypatch.setenv("CODEX_THREAD_ID", "x")  # a command Codex itself runs
+    assert cli.main(["mcp", "ok", "drive"]) == 2 and cli.main(["mcp", "import", "docs"]) == 2
+    assert capsys.readouterr().err.count("Only a person") == 2 and mcplist.handed(proj) == {}
+    monkeypatch.delenv("CODEX_THREAD_ID")
+    assert cli.main(["mcp", "ok", "drive"]) == 0 and cli.main(["mcp", "import", "docs"]) == 0
+    assert set(mcplist.handed(proj)) == {"drive", "docs"}
+
+
 def test_a_programs_key_goes_over_as_its_variable(proj, person):
     _codex(f'[mcp_servers.weather]\ncommand = "uvx"\nargs = ["weather-mcp"]\nstartup_timeout_sec = 20\n'
            f'[mcp_servers.weather.env]\nWEATHER_API_KEY = "{KEY}"\n')  # fmt: skip
