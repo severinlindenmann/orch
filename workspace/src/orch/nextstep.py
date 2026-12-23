@@ -833,7 +833,11 @@ HINTS = {
             else 'describe this workspace: orch relay profile --description "..." --tags a,b'
         )
     ),
-    "relay invite": lambda d, a: f"open {a.folder} in your helper; it is connected to the relay.",
+    "relay invite": lambda d, a: (
+        f"open {a.folder} in your helper; it is connected to the relay."
+        if a.folder
+        else "run the two lines on the other computer within the hour."
+    ),
     "relay status": _relay_status,
     "relay whoami": "orch relay status",
     "relay key": "orch relay status",

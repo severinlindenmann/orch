@@ -88,6 +88,49 @@ def test_core_accepts_the_manifest():
     assert m["dashboard"]["stage"] == "preview" and m["name"] == "files"
 
 
+def _dashboard(monkeypatch, tty=True):
+    from orch import pagelaunch, term
+
+    from orch_files import service
+
+    seen = []
+    monkeypatch.setattr(pagelaunch, "dashboard_url", lambda root, page: ("http://127.0.0.1:8777", None))
+    monkeypatch.setattr(pagelaunch, "launch_url", lambda root, server, url: f"{url}#launch=tok-{server}")
+    monkeypatch.setattr(pagelaunch, "open_browser", seen.append)
+    monkeypatch.setattr(term, "is_terminal", lambda s: tty)
+    monkeypatch.setattr(service, "start", lambda root: {"pid": 42, "port": 8433})
+    return seen
+
+
+def test_open_shows_files_in_the_dashboard_signed_in(ws, capsys, monkeypatch):
+    """ORCH-4975: the page's own address has no sign-in, so its data would stay closed there."""
+    seen = _dashboard(monkeypatch)
+    code, out, _ = run(capsys, "--dir", str(ws), "open")
+    assert code == 0 and seen == ["http://127.0.0.1:8777/#addon/files#launch=tok-dashboard"]
+    assert "http://127.0.0.1:8777/#addon/files" in out and "launch=" not in out
+    code, out, _ = run(capsys, "--dir", str(ws), "open", "--no-open", "--json")
+    assert json.loads(out)["url"] == "http://127.0.0.1:8777/#addon/files" and len(seen) == 1
+    code, out, _ = run(capsys, "--dir", str(ws), "start", "--json")
+    assert json.loads(out)["url"] == "http://127.0.0.1:8433"  # what the dashboard connects to
+
+
+def test_open_without_a_terminal_carries_no_sign_in(ws, capsys, monkeypatch):
+    seen = _dashboard(monkeypatch, tty=False)
+    assert run(capsys, "--dir", str(ws), "open")[0] == 0
+    assert seen == ["http://127.0.0.1:8777/#addon/files"]
+
+
+def test_open_without_the_dashboard_says_what_to_do_and_starts_nothing(ws, capsys, monkeypatch):
+    from orch import addons
+
+    from orch_files import service
+
+    monkeypatch.setattr(addons, "active_manifests", lambda root: {"files": {}})
+    monkeypatch.setattr(service, "start", lambda root: 1 / 0)
+    code, _, err = run(capsys, "--dir", str(ws), "open")
+    assert code == 2 and "Turn it on: orch addon add dashboard" in err
+
+
 def test_a_slow_check_never_holds_a_search_up(built, capsys, monkeypatch):
     """ORCH-4755: the check for changed files took 21 to 46 s on a big workspace; the search answers from the index
     after SEARCH_WAIT and says that the check goes on."""

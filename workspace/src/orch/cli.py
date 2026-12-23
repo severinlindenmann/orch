@@ -1866,7 +1866,7 @@ def run(args: argparse.Namespace) -> None:
         if args.keep_key is not None:  # ORCH-3022: keep the text's password or token as a key for this ticket
             from orch import keepkey, renew
 
-            renew.not_helper(by())  # a person's action, like orch secret add
+            renew.not_helper(by(), renew.KEY_PERSON_ONLY)  # a person's action, like orch secret add
             texts = {"title": title, **{k: fields[k] for k in ("note", "done_when") if k in fields}}
             if long_text:
                 texts[tickets.LONG_TEXT_FIELD] = long_text
@@ -2059,7 +2059,7 @@ def run(args: argparse.Namespace) -> None:
         if args.keep_key is not None:  # ORCH-4312: keep the new text's password or token as a key for it
             from orch import keepkey, renew
 
-            renew.not_helper(by())  # a person's action, like orch secret add
+            renew.not_helper(by(), renew.KEY_PERSON_ONLY)  # a person's action, like orch secret add
             texts = {
                 **({"title": args.title} if args.title is not None else {}),
                 **{k: fields[k] for k in ("note", "done_when") if isinstance(fields.get(k), str)},
@@ -2631,6 +2631,13 @@ def run(args: argparse.Namespace) -> None:
         ):  # the answer is saved; a busy run only delays it reaching the agent
             runs_live.pass_answer(root, t["id"], q, who, wait=False)
         note = _addon_note(root, q)
+        key = re.search(r"\[key ([a-z][a-z0-9-]*)\]", str(q.get("answer") or ""))
+        if key and "[key " not in args.answer:  # ORCH-5203: the pasted key was kept, the answer names it
+            kept = (
+                f"Your answer held a key. orch kept it as {key[1]} for this ticket, and the ticket says "
+                f"[key {key[1]}] in its place. Its helper uses it with: orch secret env {key[1]} -- <command>"
+            )
+            note = f"{kept}\n{note}" if note else kept
         if q.get("kind") == "relay:allow" and args.via in (None, "cli") and _person_at_terminal():
             # ORCH-2530: a person answered the card at a terminal: applied now, in their own process, so the
             # allow that goes back is theirs (the later automation pass has no terminal, and an allow it sends
