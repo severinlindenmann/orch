@@ -692,6 +692,8 @@ function reviewListModel(deck, follow = false) {
     const fold = {key:'ticket:' + t, label:same ? xs[0].cause.label : clean(xs[0].it.ticketTitle || xs[0].it.ticket || '')};
     if (fold.label) xs.forEach(x => { x.cause = fold; });
   });
+  // a row never crosses the headings: the same words or ticket under two of them are two rows, so the counts agree
+  if (reviewWaitsKnown(waiting.map(x => x.it.raw))) waiting.forEach(x => { if (x.cause) x.cause = {key:x.waits.group + '|' + x.cause.key, label:x.cause.label}; });
   const count = new Map();
   waiting.forEach(x => { if (x.cause) count.set(x.cause.key, (count.get(x.cause.key) || 0) + 1); });
   const rows = [], groups = new Map();

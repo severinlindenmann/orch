@@ -992,13 +992,13 @@ test('ORCH-5059 (pick B): the cards of one ticket are one row with Open; each ca
   c.document.querySelector = () => queue;
   c.reviewDrawSide(queue, deck);
   const group = key => buttons(queue).find(b => b.attrs['data-review-group'] === key);
-  assert.equal(text(group('ticket:t1')), '2 · Ticket t1Open', 'four release holds with other numbers are one row');
-  assert.equal(text(group('ticket:t3')), '2 · Ticket t3Open');
+  assert.equal(text(group('work|ticket:t1')), '2 · Ticket t1Open', 'four release holds with other numbers are one row');
+  assert.equal(text(group('can_wait|ticket:t3')), '2 · Ticket t3Open');
   assert.deepEqual(nodes(queue).filter(n => n.attrs?.['data-review-row']).map(n => n.attrs['data-review-row']), ['x', 'y'], 'a card of another ticket with the same words is not folded in');
   assert.equal(c.reviewListModel(deck).all, 4);
   const heads = nodes(queue).filter(n => n.attrs?.['data-review-waits']).map(n => text(n.children[0]));
   assert.deepEqual(heads, ['Work waits3 cards', 'Can wait3 cards'], 'a heading counts the cards, also those in a folded row');
-  group('ticket:t1').onclick();
+  group('work|ticket:t1').onclick();
   assert.deepEqual(nodes(queue).filter(n => n.attrs?.['data-review-row']).map(n => n.attrs['data-review-row']).slice(0, 2), ['h1', 'h2'], 'Open lists its cards, each opens alone');
   assert.deepEqual(buttons(queue).map(text).filter(t => /answer all|for all/i.test(t)), [], 'never one button that answers several');
 });
@@ -1017,3 +1017,12 @@ function window_UI_lane(cards) {
   const WAITS = {work:'Work waits', result:'Look at the result', can_wait:'Can wait'};
   return cards.map(c => c.waits && WAITS[c.waits.group] ? WAITS[c.waits.group] : 'Holds up work now').join('|');
 }
+
+test('ORCH-5059: the same words under two headings are two rows, so each heading counts what its number says', () => {
+  const c = ctx({}), queue = h('div');
+  const it = (id, ticketId, waits) => ({id, title:'Which restaurant?', ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits}});
+  const items = [it('a', 't1', WAIT('work', 'holds a task')), it('b', 't2', WAIT('can_wait'))];
+  c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
+  const heads = nodes(queue).filter(n => n.attrs?.['data-review-waits']).map(n => n.attrs['data-review-waits'] + ':' + text(n.children[0]));
+  assert.deepEqual(heads, ['work:Work waits1 card', 'can_wait:Can wait1 card']);
+});
