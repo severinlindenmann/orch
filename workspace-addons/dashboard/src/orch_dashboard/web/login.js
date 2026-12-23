@@ -185,7 +185,11 @@
     starting = true;
     try { r = await fetch('/session/me', {cache: 'no-store'}); } catch (_) { r = null; } finally { starting = false; }
     if (r?.status === 401) { await showLogin(notice); return; }
-    if (!r?.ok) { if (window.orchLinkNote) await showLogin(); return; }  // offline: the page says so
+    if (!r?.ok) {  // offline or a server error: the page says so. A broken link's line opens the sign-in only on the
+      // sign-in page: a dashboard page may belong to a signed-in browser (ORCH-4883)
+      if (window.orchLinkNote && document.documentElement.hasAttribute('data-signin-only')) await showLogin();
+      return;
+    }
     const said = notice || window.orchLinkNote;
     window.orchLinkNote = null;  // signed in: a sign-in link that did not work changes nothing
     if (document.documentElement.hasAttribute('data-signin-only')) { onSignInPage(); return; }

@@ -14,7 +14,7 @@ const DID_NOT_WORK = /^This sign-in link did not work\. Part of it may be missin
 const wait = () => new Promise(r => setTimeout(r, 30));
 
 // signedIn: what the server says about this browser; password: the workspace's door asks for name and password
-async function open(hash, {signedIn = false, password = false, me = {login:'link'}} = {}) {
+async function open(hash, {signedIn = false, password = false, me = {login:'link'}, meStatus = 0} = {}) {
   const asked = [], doors = [], listeners = {};
   const answer = (status, body) => ({status, ok:status < 400, text:async () => body, json:async () => body, clone() { return this; }});
   const location = {hash, pathname:'/', search:'', origin:'http://127.0.0.1:1', href:'http://127.0.0.1:1/', reload() {}};
@@ -31,6 +31,7 @@ async function open(hash, {signedIn = false, password = false, me = {login:'link
     fetch:async url => {
       asked.push(url);
       if (url === '/session') return answer(403, 'This sign-in link was already used or has ended. Sign in again.');
+      if (url === '/session/me' && meStatus) return answer(meStatus, 'Server error');
       if (url === '/session/me') return signedIn ? answer(200, me) : answer(401, 'Sign in to see this.');
       if (url === '/signin/door') return answer(200, {password});
       throw new Error('not expected: ' + url);
@@ -98,4 +99,10 @@ test('a browser that only reads is told the link did not work', async () => {
   const p = await open('#launch=abc', {signedIn:true, me:{login:null}});
   assert.equal(p.doors.length, 1);
   assert.match(p.doors[0].notice, DID_NOT_WORK);
+});
+
+test('the server errs on who is signed in: no card over a dashboard, the sign-in page still says the line', async () => {
+  assert.equal((await open('#launch=abc', {signedIn:true, meStatus:500})).doors.length, 0);
+  const out = await open('#launch=abc', {meStatus:500});
+  assert.match(out.doors[0].notice, DID_NOT_WORK);
 });
