@@ -297,6 +297,25 @@ def test_a_helper_cannot_name_another_ticket_or_run_through_the_variables(ws, ri
     assert len(relay.requests) == before  # nothing left this workspace
 
 
+def test_a_helper_that_clears_its_variables_is_still_in_its_run(ws, rig, monkeypatch):
+    """Without the variables it looks like the person; its process parents still say which run it is."""
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    claim()
+    _other_ticket(ws)
+    who = api.Who(helper=False, by="human:anna")
+    monkeypatch.setenv("ORCH_TICKET", "t_other1")  # as `--ticket` does for the person
+    with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+        mac.send(ws, who, "mac.status", {})
+    # the person at a terminal, inside no run: any ticket, and no run id from a variable
+    claim(pid=None, pid_started=None)
+    monkeypatch.setenv("ORCH_RUN", "r_fresh01")
+    r = mac.send(ws, who, "mac.status", {})
+    relay.mac_answers(pub)
+    assert relay.requests[r["id"]]["seen_obj"]["ticket"]["id"] == "t_other1"
+    assert relay.requests[r["id"]]["seen_obj"]["run"] == ""
+
+
 def test_a_session_that_claimed_its_ticket_by_hand_asks_with_the_claims_run(ws, rig, monkeypatch):
     from orch import procs
 
