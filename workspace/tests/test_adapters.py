@@ -770,7 +770,40 @@ def test_detect_env():
     assert d({}) is None
     assert d({"ORCH_AGENT": "mine", "CLAUDECODE": "1"}) == "mine"
     assert d({"CLAUDECODE": "1"}) == "claude" and d({"CLAUDE_CODE_ENTRYPOINT": "cli"}) == "claude"
-    assert d({"CODEX_HOME": "/x"}) == "codex"
+    assert d({"CODEX_THREAD_ID": "x"}) == "codex"
+
+
+CODEX_SETTINGS = {  # what Codex documents for a person's own shell
+    "CODEX_HOME": "/any/folder",
+    "CODEX_SQLITE_HOME": "/any/folder",
+    "CODEX_API_KEY": "x",
+    "CODEX_ACCESS_TOKEN": "x",
+    "CODEX_CA_CERTIFICATE": "/any/ca.pem",
+    "CODEX_INSTALL_DIR": "/any/bin",
+    "CODEX_NON_INTERACTIVE": "1",
+}
+# Seen in a command Codex 0.172 itself ran with full access (its sandbox modes add CODEX_SANDBOX*).
+CODEX_MARKERS = (
+    "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS",
+    "CODEX_CI",
+    "CODEX_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "CODEX_TOOL_CALL_ID",
+    "CODEX_VERSION",
+)
+
+
+def test_a_persons_codex_settings_are_not_a_codex_session():
+    """ORCH-5286: CODEX_HOME or a key in a shell profile made orch refuse the person as a helper."""
+    assert adapters.detect_env(CODEX_SETTINGS) is None
+    assert adapters.human_environ({**CODEX_SETTINGS, "PATH": "/bin"}) == {**CODEX_SETTINGS, "PATH": "/bin"}
+
+
+@pytest.mark.parametrize("marker", [*CODEX_MARKERS, "CODEX_SANDBOX", "CODEX_A_NEWER_MARKER"])
+def test_a_command_inside_codex_is_still_codex(marker):
+    env = {**CODEX_SETTINGS, marker: "1"}
+    assert adapters.detect_env(env) == "codex" and adapters.detect_env({marker: "1"}) == "codex"
+    assert adapters.human_environ(env) == CODEX_SETTINGS
 
 
 def _fake_bin(dirpath: Path, name: str, version: str):
