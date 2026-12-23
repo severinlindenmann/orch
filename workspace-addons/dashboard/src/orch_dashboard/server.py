@@ -3166,7 +3166,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         )
         from . import update as _update
 
-        if self._frame is None and not self._signed_in():  # even the free ops need the sign-in (R4.1a)
+        if self._frame is None and not self._signed_in():
             from orch.pagesession import SIGNIN_MSG
 
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
@@ -3194,13 +3194,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             why = actions.owner_only_why(body.get("op"))  # ORCH-4980
             return self._send(403, why.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
-        if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
-            if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
-                return self._token_person(body)
-            if not session:
-                from orch.pagesession import SIGNIN_MSG
+        # a password, outside-account or (retired) token sign-in acts as its own person, never the computer's "You: ..."
+        if tok is not None and body.get("op") in ("person.set", "person.add"):
+            return self._token_person(body)
+        if not session:
+            # every op needs the page key (ORCH-4978): the cookie alone, or a pass that may not act, names no person,
+            # and the command would run as the computer's own person
+            from orch.pagesession import SIGNIN_MSG
 
-                return self._send(403, SIGNIN_MSG.encode(), "text/plain; charset=utf-8")
+            person = self._frame is None and tokenlogin.current(self, need_page=False)
+            said = SIGNIN_MSG if person else self._refused_text(SIGNIN_MSG)
+            return self._send(403, said.encode(), "text/plain; charset=utf-8")
         with _update.click():  # no automatic update starts during a person's click (or right after it)
             return self._act_run(body, op_name, session)
 
