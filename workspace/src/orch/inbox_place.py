@@ -196,6 +196,8 @@ def any_type(item: dict, how: str) -> bool:
 def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
     """Put item `mid` on ticket `ref` once. Returns {id, ticket, key, put (False: it was there already),
     files, started ("started", "woke" or ""), why_not}."""
+    from orch import inbox_drop
+
     if how not in HOW:
         raise ValueError(f"unknown way {how!r}")
     item = _item(root, mid)
@@ -241,7 +243,14 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
     for p in saved:
         try:
             kept = tickets.attach(
-                root, tid, p.name, p.read_bytes(), BY, originals=True, any_type=any_type(item, how)
+                root,
+                tid,
+                p.name,
+                p.read_bytes(),
+                BY,
+                originals=True,
+                any_type=any_type(item, how),
+                outside=item.get("source") not in inbox_drop.KEEPS_GUIDE_NAMES,
             )
             res["files"].append(kept["name"])
         except (Refused, OSError, ValueError) as err:

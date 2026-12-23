@@ -80,7 +80,9 @@ def _home_path(p: str) -> str:
         return p
 
 
-def _service_line(r: dict, w: int = 12) -> str:
+def _service_line(r: dict, w: int = 12, here: bool = False) -> str:
+    """One background add-on. here: a row of the workspace the person is in, so its dashboard says how to
+    open it signed in; the bare address only shows the Sign in page (ORCH-4897)."""
     w = max(w, len(r["addon"]) + 2)
     if r.get("error"):
         return f"  {r['addon']:<{w}}did not start: {r['error']}"
@@ -92,7 +94,8 @@ def _service_line(r: dict, w: int = 12) -> str:
         seen = services.ago(r["last_seen"])
         return f"  {r['addon']:<{w}}not running (last seen {seen}) - start it: orch start"
     url = services.local_url(r.get("url"))
-    return f"  {r['addon']:<{w}}" + (url or f"running (pid {r.get('pid')})")
+    how = " - open it: orch login" if here and url and r["addon"] == pagelaunch.LAUNCH_SERVERS[0] else ""
+    return f"  {r['addon']:<{w}}" + (url + how if url else f"running (pid {r.get('pid')})")
 
 
 def _status_line(r: dict, w: int = 12, here: bool = False) -> str:
@@ -201,7 +204,7 @@ def _services_cmd(args, root: Path) -> None:
         else:
             print(f"Started in {root.name}:")
             w = addons.name_width(r["addon"] for r in rows)
-            print("\n".join(_service_line(r, w) for r in rows))
+            print("\n".join(_service_line(r, w, here=True) for r in rows))
             print("Stop: orch stop")
             if hint := restart_hint():
                 print(hint)

@@ -1302,8 +1302,8 @@ def _remaining_parsers(sub, common):
         metavar="COMMAND",
         help="one command the person runs with one click (Run it now); the card answers itself I ran it",
     )
-    g.add_argument("--changes", metavar="LINE", help="with --run (not an orch command): what it changes")
-    g.add_argument("--undo", metavar="LINE", help="with --run (not an orch command): how to undo it")
+    g.add_argument("--changes", metavar="LINE", help="with --run: what it changes (not for Run it now)")
+    g.add_argument("--undo", metavar="LINE", help="with --run: how to undo it (not for Run it now)")
     g.add_argument(
         "--login", action="store_true", help="with --run: a sign-in for the person (needs a terminal)"
     )
