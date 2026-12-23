@@ -682,16 +682,20 @@ function reviewListGroup(g) {
 }
 // The Reviewer's line under the list (W-036): what it did today in one line; Look opens Answered, where each entry
 // has its reason and Undo.
-function reviewReviewerLine() {
+function reviewReviewerText() {
   const all = reviewAccepted().filter(a => !a.earlier && a.undone !== true && !reviewUndone.has(reviewRowKey(a)));
-  if (!all.length) return null;
+  if (!all.length) return '';
   const rows = all.filter(a => !a.itself), own = all.length - rows.length;
   const acc = rows.filter(a => !a.answer && !a.back).length, back = rows.filter(a => a.back).length, ans = rows.filter(a => a.answer).length;
   const parts = [acc ? 'accepted ' + acc : '', back ? 'sent back ' + back : '', ans ? 'answered ' + ans : ''].filter(Boolean);
+  return [parts.length ? 'The Reviewer ' + parts.join(', ') + ' for you today.' : '', own ? 'orch did ' + own + (own === 1 ? ' thing' : ' things') + ' by itself.' : ''].filter(Boolean).join(' ');
+}
+function reviewReviewerLine() {
+  const text = reviewReviewerText();
+  if (!text) return null;
   const look = h('button', {type:'button', className:'btn ghost sm', 'data-review-look':''}, 'Look');
   look.onclick = () => reviewShow('answered');
-  return h('div', {className:'card-row', 'data-review-reviewer':''}, h('p', {className:'meta grow'}, 
-    [parts.length ? 'The Reviewer ' + parts.join(', ') + ' for you today.' : '', own ? 'orch did ' + own + (own === 1 ? ' thing' : ' things') + ' by itself.' : ''].filter(Boolean).join(' ')), look);
+  return h('div', {className:'card-row', 'data-review-reviewer':''}, h('p', {className:'meta grow'}, text), look);
 }
 function reviewListNodes(deck, follow = false) {
   const m = reviewListModel(deck, follow), queue = reviewQueueLine(), reviewer = reviewScope ? null : reviewReviewerLine();
@@ -708,11 +712,15 @@ function reviewListNodes(deck, follow = false) {
     m.total > 1 ? h('div', {className:'review-list-groups'}, h('div', {className:'review-group', role:'list', 'aria-label':'Waiting'}, m.rows.flatMap(r => r.group ? reviewListGroup(r) : [reviewListRow(r)]))) : null,
     steps.length ? h('div', {className:'card-row'}, steps, where) : null, queue ? h('div', {className:'card-row'}, queue) : null, reviewer].filter(Boolean);
 }
+// What the lines under the list say now. They come with the page's own data, which can arrive after the cards: the
+// paint draws the list again when they changed (ORCH-4904: the line stayed away while the same cards waited).
+const reviewListLines = () => (reviewScope ? '' : array(state?.counts?.needs_you?.queue).length + '|' + reviewReviewerText());
 // draws the list into its place on the page (the aside beside the card, or the card after it); an empty list hides it
 function reviewDrawSide(queue, deck, follow = true) {
   if (!queue) return;
   reviewDeck = deck || null;
   const kids = reviewListNodes(reviewDeck, follow), ae = typeof document === 'object' ? document.activeElement : null;
+  if (queue.dataset) queue.dataset.reviewLines = reviewListLines();
   if (queue.dataset) queue.dataset.reviewTotal = String(reviewListModel(reviewDeck).total);  // every waiting card, also those behind Next five or in a group
   const held = ae && queue.contains?.(ae) ? ae.dataset?.reviewRow || ae.dataset?.reviewGroup || ae.dataset?.reviewMore || '' : '';
   if (typeof queue.replaceChildren === 'function') queue.replaceChildren(...kids); else queue.children = kids;
@@ -1242,7 +1250,10 @@ function mountReview(main) {
   // the list's place and the place of the Waiting / Answered switch are filled once and left alone by the paint
   main.querySelectorAll('[data-review-side],[data-review-nav]').forEach(s => { if (!mounts.has(s)) mounts.set(s, {destroy() {}}); });
   // a list place the paint just made (the window crossed a width, the right panel opened) is drawn from the deck on screen
-  main.querySelectorAll('[data-review-queue]').forEach(q => { if (!q.childNodes?.length && reviewDeck) reviewDrawSide(q, reviewDeck); });
+  main.querySelectorAll('[data-review-queue]').forEach(q => {
+    if (!q.childNodes?.length && reviewDeck) reviewDrawSide(q, reviewDeck);
+    else if (q.dataset?.reviewLines != null && q.dataset.reviewLines !== reviewListLines()) reviewDrawSide(q, reviewDeck, false);
+  });
   reviewKeepPlace(main);
   // the one-click question rows: the paint leaves a mounted host alone; its card redraws only when the question changes
   main.querySelectorAll('[data-review-ask]').forEach(box => {

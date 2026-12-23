@@ -7,6 +7,11 @@ module.exports = {
   name: 'Review: what orch did by itself, and Release anyway',
   covers: ['review.undo'],
   async run({ page, open, reload, act, must, orchAsPerson, workspace }) {
+    // other cards wait: the line must come although the cards stay the same
+    for (const [title, text] of [['Plan the lunch', 'Which day?'], ['Order the paper', 'Which paper?']]) {
+      const other = JSON.parse(orchAsPerson('ticket', 'new', title, '--json')).id;
+      orchAsPerson('ask', other, text, '--option', 'One', '--option', 'Two', '--recommend', 'One');
+    }
     const tid = JSON.parse(orchAsPerson('ticket', 'new', 'Release keeper', '--json')).id;
     // the line as the release keeper writes it (tickets.did_itself), put into the ticket file
     const file = path.join(workspace, '.orch', 'tickets', tid + '.json');

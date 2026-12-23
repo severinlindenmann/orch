@@ -625,6 +625,19 @@ test('What the Reviewer did: an earlier verdict of a ticket says so and has no b
   assert.match(text(card), /Earlier verdict: a newer one counts/);
   assert.equal(nodes(card).filter(n => n.tag === 'button' && text(n) === 'Keep working').length, 0);
 });
+test('the line under the list comes when its data arrives after the cards (ORCH-4904)', () => {
+  const state = {review:{cards:[CARD], accepted:[]}}, c = ctx({}, {state, mounts:new Map()}), queue = h('div');
+  queue.childNodes = queue.children;
+  const main = {querySelector:() => null, querySelectorAll:sel => sel === '[data-review-queue]' ? [queue] : []};
+  const line = () => /by itself\. ?Look/.test(text(queue));
+  c.reviewDrawSide(queue, listDeck(3)); queue.childNodes = queue.children;
+  assert.equal(line(), false);
+  state.review.accepted = [{ticket:'t_aaaa11', title:'Release keeper', itself:true, question:'q7', at:'2026-12-22T10:00:00Z', undo:'itself', undo_label:'Release anyway', why:'Releases wait: a'}];
+  c.mountReview(main);
+  assert.equal(line(), true, 'the same cards wait: the paint draws the new line');
+  const drawn = queue.children; queue.childNodes = drawn; c.mountReview(main);
+  assert.equal(queue.children, drawn, 'nothing changed: not drawn again');
+});
 test('ORCH-1804: "Open ticket" shows the card\'s ticket beside the deck (#review?ticket=), the ticket page itself, in place of All cards', () => {
   const at = hash => ({location:{hash}, snapshot:false, array:v => Array.isArray(v) ? v : [], history:{state:null, replaceState(){}},
     ticketOf:id => id === 't_abcdef' ? {id, key:'DT-41'} : null, detail:t => h('div', {className:'ticket-page'}, 'ticket ' + t.key), missingTicket:id => h('p', {}, 'gone ' + id)});
