@@ -22,7 +22,7 @@ from orch import locks, macheld, net, secretscan, term
 from orch.errors import Refused
 
 MAGIC = b"OPF1"
-MAX_FILE = 100 * 1024 * 1024
+MAX_FILE = 100 * 1024 * 1024  # until the publish server said its own limit (file_limit)
 MAX_APP = 100 * 1024 * 1024
 NAME_RE = re.compile(r"^[a-z0-9-]{2,40}$")  # existing apps (stop, remove, ...)
 # a NEW app name also starts and ends with a letter or digit (it becomes part of a container image name)
@@ -221,6 +221,34 @@ def whoami(root: Path) -> dict:
     skillrender.remember_rights(root, who)  # the skill lists what this workspace may share
     skillrender.refresh_skills(root)
     return who
+
+
+def file_limit(root: Path | None, size: int = 0) -> int:
+    """The biggest file, in bytes, the publish server takes: what it last said (max_file_mb of whoami). Asked
+    again only when `size` is over that, so a limit the server's owner raised counts at once (ORCH-5077)."""
+
+    def known() -> int:
+        cfg = net.read_json(net.secrets_dir(root) / "publish.json", {})
+        mb = cfg.get("max_file_mb") if isinstance(cfg, dict) else None
+        return mb * 1024 * 1024 if type(mb) is int and mb > 0 else MAX_FILE
+
+    if root is None:
+        return MAX_FILE
+    limit = known()
+    if size > limit:
+        try:
+            whoami(root)
+        except Refused:  # not connected or not reachable: what is known counts
+            return limit
+        limit = known()
+    return limit
+
+
+def _refuse_too_big(root: Path | None, size: int, what: str) -> None:
+    limit = file_limit(root, size)
+    if size > limit:
+        mb = limit // (1024 * 1024)
+        raise Refused(f"The {what} is bigger than {mb} MB, the server's limit. Share a smaller one.")
 
 
 def profile(root: Path, description: str | None, tags: list[str] | None) -> dict:
@@ -617,8 +645,7 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
         raise Refused("The folder needs at least one .html page to be shared.")
     if len(files) > 2000:
         raise Refused("The folder has more than 2000 files.")
-    if sum(p.stat().st_size for _, p in files) > MAX_FILE:
-        raise Refused("The folder is bigger than 100 MB.")
+    _refuse_too_big(root, sum(p.stat().st_size for _, p in files), "folder")
     # ORCH-4021 (owner, R5.2): what is inside the files is not scanned; the names were, above
     datas = [p.read_bytes() for _, p in files]
     macheld.refuse_any(root, [(r, d) for (r, _), d in zip(files, datas, strict=True)])  # mac.md §2.1
@@ -669,13 +696,11 @@ def _file_content(root: Path, path: Path, shown: dict) -> tuple[bytes, str]:
     """Prepare the same bytes for checking and sharing (the name is scanned, the contents not: ORCH-4021)."""
     if path.is_dir():
         content, mime = bundle(path, shown, root), BUNDLE_TYPE
-        if len(content) > MAX_FILE:
-            raise Refused("The folder is bigger than 100 MB.")
+        _refuse_too_big(root, len(content), "folder")
     elif not path.is_file():
         raise Refused("No file or folder found. Give an existing path to check or share.")
-    elif path.stat().st_size > MAX_FILE:
-        raise Refused("The file is bigger than 100 MB.")
     else:
+        _refuse_too_big(root, path.stat().st_size, "file")
         content = path.read_bytes()
         scan_names(root, [], path.name)  # the name only: contents are not scanned (ORCH-4021, R5.2)
         macheld.refuse_if_held(root, content, path.name)  # mac.md §2.1: a file from This Mac never leaves

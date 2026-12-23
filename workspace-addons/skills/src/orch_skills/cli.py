@@ -388,6 +388,8 @@ def _bin_text(rows: list[dict]) -> str:
 def _checkup_run(root: Path, verb: str, target: str | None) -> dict:
     """One `orch skills checkup <verb>`; Refused in plain words."""
     try:
+        if verb == "done":
+            return cc.done(root)
         if verb == "propose":
             try:
                 draft = json.loads(target if target is not None else sys.stdin.read(1_000_000))
@@ -428,7 +430,7 @@ def _only_a_person(args) -> None:
 
 def _checkup(args, root: Path) -> int:
     """`orch skills checkup <verb>` and `orch skills propose` (a health check's helper sends one proposal)."""
-    verb = "propose" if args.cmd == "propose" else args.verb
+    verb = args.verb if args.cmd == "checkup" else "done" if args.done else "propose"
     if verb in _PERSON_DECIDES:
         _only_a_person(args)
     target = args.draft if verb == "propose" else getattr(args, "state", None) or getattr(args, "id", None)
@@ -614,7 +616,9 @@ def main(argv=None) -> int:
         elif verb not in ("start", "list"):
             s.add_argument("id")
     s = p("propose", help="a health check's helper sends one proposal (JSON)")
-    s.add_argument("--draft")
+    what = s.add_mutually_exclusive_group()
+    what.add_argument("--draft")
+    what.add_argument("--done", action="store_true", help="the check is finished, also with nothing to propose")
     s = p("act", help=argparse.SUPPRESS)
     s.add_argument("verb")
     s.add_argument("target")

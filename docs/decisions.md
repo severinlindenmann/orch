@@ -13,19 +13,31 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
   tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
   and Chat are never ended by this, and a person's own session is never refused.
+- 2026-12-23 (ORCH-5021): **no page is written for a test that reads the commands named in README and docs/.** It
+  is a check, not a feature a person uses; ORCH-4855 adds the parser test it would extend.
+- 2026-12-23 (ORCH-5021, owner on q1): the docs say proof once, as "proof, called Evidence in orch", then Evidence.
 - 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
   person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
   release shows.
 - 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
   cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
   Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.
+- 2026-12-22 (ORCH-4940, owner): After a new sign-in the relay web app shows the person's earlier chats and tickets: a
+  browser reads what the person's earlier browsers and phone could read, for the workspaces the person still has a
+  right on. Phones keep their rule (what came after they paired). Owner picked A over an empty chat with a line (q1).
 - 2026-12-22 (ORCH-4620): **an MCP sign-in from another device comes back to an https address**, the workspace's own or
   the relay's, one per sign-in server and on the relay also per workspace, so no consent is shared between
   workspaces. Google: the Desktop client stays for the way back on the same computer; the https address needs a "Web
   application" client of the person's own, one per workspace. Contract `contracts/mcp-return.md`.
+- 2026-12-23 (ORCH-4667, owner pick on q1): **a helper cannot run Apple Shortcuts on This Mac.** macOS cannot stop a
+  running Shortcut, and without Full Disk Access Companion cannot see what one does. Not asked for again unless macOS
+  offers both. Contract `contracts/mac.md`.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
+- 2026-12-23 (ORCH-4747, owner): **a whole agent session may run on the owner's spare computers.** The only secret it may
+  bring is an Anthropic API key with a spend limit, never a subscription login. Push and pull requests stay on the home
+  computer.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
@@ -40,6 +52,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   rule that a workspace in another network is never listed. Places from a link are kept only after a tap; local
   addresses stay in their browser. Owner picked option A and draft A and approved "Saved places", "Add place",
   "Share my places".
+- 2026-12-23 (ORCH-4876, owner pick A on q1, then "Start work"): **Backup keeps an encrypted copy in a folder the
+  person chooses, opened by a recovery code they write down.** The code also stays in `.orch/secrets/` (R4.1). Tickets,
+  files, evidence and chats are in the copy; keys and settings never. It extends the Backup add-on, not restic (R8.5).
 - 2026-12-22 (ORCH-4525, owner): **a person hides workspaces from their own lists**, kept on the relay per person ("Hide
   per person", ORCH-4249 q4), so the dashboard switcher, Your workspaces and the phone show the same list. Words
   approved with the look (ORCH-4810 q1): Hide, Hidden (N), Show. Only the list changes: rights, chats, notifications and
@@ -389,6 +404,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   again from the inbox file. A held message with a key is refused, never held. The phone keeps the value in memory
   only (never in its outbox file) and offers Keep only to a workspace whose ticket pages say `keeps_keys`; an older
   one gets Remove only. The relay holds the message like every other (the A1 risk the owner accepted).
+- 2026-12-22 (ORCH-4902, owner picked A on q1): **finished results close in one list.** Two or more finished tickets that
+  orch suggests closing, with every step done and shown and no picture, are one Review card: a row per ticket, Look
+  opens one as its own card, Close all closes them with the usual Undo. A picture, a draft, an open step, a pull request
+  not merged or a ticket sent back before keeps its own card. Nothing closes by itself. A result's row in the list
+  names its ticket.
 - 2026-12-17 (ORCH-2408, owner yes on q1): **the focused review is the default.** `workflow.decision_first` is on
   by default: Review cards, the orch review page and the phone lead with "You decide", "If you wait" and "What
   matters" (slices A-F, ORCH-2182..2187). `orch config set workflow.decision_first off` brings the old card back.
@@ -432,11 +452,25 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   of the 9 Dec plan). Each relay decides with its own row; the partner's workspace key is pinned on the link and
   vouched for by the partner's relay only. What our ticket is about (title, ticket line) never goes to a partner. A
   text that ends undelivered is told to its sender. Contract `contracts/relay-partners.md` section 10.
+- 2026-12-22 (ORCH-4711, owner picked the full version on q1): **a workspace that asks gets the result by itself.** A
+  ticket made from another workspace's plain message, Inbox file or Chat request sends its summary and files back at
+  Review, answering that message; before, only a handed-over task did. Files go out with no extra question (the owner
+  accepted that). Only a ticket made FROM the message, never one it was put on later, and only to a workspace of our
+  own relay: another company is answered by hand (ORCH-3386). The sender sees Delivered, In their Inbox, On their
+  ticket, Answered on its own ticket.
+- 2026-12-18 (ORCH-4531, owner on q2 and q3): **helpers get one real browser per workspace, with full access.** One
+  Chromium that keeps its logins, one profile per workspace, a VNC view in the dashboard; only the cloud metadata
+  address stays blocked, local addresses open. On a Mac its window starts minimised. Helpers never get its debugging
+  port: orch's own door shows each one its own ticket's tabs. The walled browser per ticket stays as the later locked mode.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
+- 2026-12-22 (ORCH-4914, owner pick A on q1): **one word and one place for where a subscription stops.** A percent of a
+  subscription is a stop ("stops at 90%", "no stop"), dollars of an API credit stay a limit. The stop is set in Change
+  rules on the Usage page; Settings, Your helper only links there. "How work is spread" is not shown until helper
+  starts use it. The command keeps its name (`orch usage limit`).
 - 2026-12-22 (ORCH-4499, owner pick A on q1): **outside Inbox items get a proposed ticket; only a clear booking code
   goes by itself.** A mail, webhook or tool item may be proposed any open ticket. With sorting on for its source, it
   goes there by itself only when a clear code (6 or more capital letters and digits, really mixed) stands on exactly
@@ -458,6 +492,17 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   ticket's details are in Settings, This workspace, and belong to orch itself (the `insights.*` settings keep their names
   and values). Insights ends as an add-on. A workspace that had only Insights gets one row on Home; orch never turns
   Usage on by itself.
+- 2026-12-22 (ORCH-4652, part of ORCH-4528, owner): **the dispatcher may fill Ready from Backlog, off by default.** With
+  `workflow.ready_low` set (0 = off) and fewer tickets than that ready to start, one pass moves up to
+  `workflow.ready_fill` (default 8) from Backlog to Ready. It skips a person's ticket, titles that start with later,
+  draft, plan, experiment or feature wish, sub-tickets of a plan that waits for a yes, Factory runs and work from
+  outside (another workspace, a mail, a call, a webhook, a tool), and moves a ticket only once, so a person moving it back wins. Without the setting ORCH-2502
+  holds as before: nothing in Backlog starts by itself.
+- 2026-12-22 (ORCH-4618, owner pick C on ORCH-4617): **a helper never gets an MCP server or its sign-in, only orch's own
+  door.** One local address per server for each run; orch starts programs, signs in, renews, blocks tools and logs calls
+  in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.
+  Known limit: a helper runs as the same user, so it could swap the files of a local server program and get that one
+  program's key.
 - 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was

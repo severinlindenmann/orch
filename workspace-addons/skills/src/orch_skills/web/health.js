@@ -18,8 +18,18 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, {weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false});
   };
+  // `answered` (ORCH-5050): true = the helper said it is done, false = it ended without that, null = not known
+  const stopped = () => !view.running && !!view.last && view.last.answered === false;
+  function emptyLine() {
+    if (view.running) return 'The helper is looking for things to improve. What it finds shows up here.';
+    if (stopped()) return 'There is no result yet. Run it again to look for things to improve.';
+    if (view.last && view.last.answered) return 'Nothing to propose right now.';
+    return view.last ? 'Run a health check to look for things to improve.' : '';
+  }
   function lastLine() {
+    if (view.running) return 'A health check is running.';  // no result before there is one
     const what = 'A helper reads the last 30 days and proposes fixes.', at = view.last ? when(view.last.at) : '';
+    if (stopped()) return what + ' The last run' + (at ? ' (' + at + ')' : '') + ' stopped before it was finished.';
     // only a run a person started writes this time, so beside a Monday switch that is on it says whose run it was
     return at ? what + ' Last run ' + (view.weekly === 'on' ? 'by hand ' : '') + at + '.' : what;
   }
@@ -44,15 +54,17 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
     const box = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Every Monday 07:00', disabled: off || !!busy});
     box.checked = view.weekly === 'on';
     box.addEventListener('change', () => click('Saving…', 'health-weekly', box.checked ? 'on' : 'off', box.checked ? 'It runs every Monday at 07:00.' : 'It no longer runs by itself.'));
-    return h('label', {className: 'row check-row'}, box, h('span', {text: 'Every Monday 07:00'}), off ? h('span', {className: 'meta', text: 'Needs Automation'}) : null);
+    const row = h('label', {className: 'row check-row'}, box, h('span', {text: 'Every Monday 07:00'}), off ? h('span', {className: 'meta', text: 'Needs Automation'}) : null);
+    if (!off || !embedded) return row;  // only the dashboard has the add-ons page
+    return h('div', {className: 'row'}, row, h('a', {className: 'btn ghost sm', href: '/#addons', target: '_top', text: 'See add-ons'}));
   }
   function head() {
-    const ticket = view.running && view.last ? view.last.ticket : '';
+    const ticket = (view.running || stopped()) && view.last ? view.last.ticket : '';
     return h('div', {className: 'card-h card-h-split'},
       h('div', {className: 'grow'}, h('h2', {id: 'health-h', text: 'Health check'}), h('p', {className: 'meta', role: 'status', text: busy || lastLine()})),
       weekly(),
       ticket && embedded ? h('a', {className: 'btn ghost sm', href: '/#ticket/' + encodeURIComponent(ticket), target: '_top', text: 'See the ticket'}) : null,
-      h('button', {type: 'button', className: 'btn outline', disabled: !!busy || view.running, text: view.running ? 'Checking…' : 'Run a health check',
+      h('button', {type: 'button', className: 'btn outline', disabled: !!busy || view.running, text: view.running ? 'Checking…' : stopped() ? 'Run it again' : 'Run a health check',
         onclick: () => click('Starting…', 'health-start', 'health', 'A health check starts. It takes about 10 minutes.')}));
   }
 
@@ -103,8 +115,8 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
   function draw() {
     node.hidden = !(view && view.available);
     if (node.hidden) return;
-    const rows = view.proposals.map(row);
-    node.replaceChildren(head(), ...(rows.length ? rows : view.last ? [h('p', {className: 'muted pad', text: 'Nothing to propose right now.'})] : []));
+    const rows = view.proposals.map(row), empty = emptyLine();
+    node.replaceChildren(head(), ...(rows.length ? rows : empty ? [h('p', {className: 'muted pad', text: empty})] : []));
   }
   async function load(fresh) {
     clearTimeout(timer);

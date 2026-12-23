@@ -57,6 +57,8 @@
   Insights page, which is gone). The page runs the add-on's real `health.js` on `demo/api/health/` (`index.html` is the
   card's answer, `pr_demo0001` the change Accept shows). Demo: one tested proposal, one for the admin. A click says to
   open Skills from the dashboard, as in the product outside it.
+  While a check runs the card says so and names no result; one whose helper stopped early says that and offers Run it
+  again (ORCH-5050, moved here from the Insights page). Without Automation the greyed switch has See add-ons beside it.
 
 - ORCH-5057: Edit a skill starts with What it does and Steps, Cancel and Save right under them; the header's other
   fields follow under "More about this skill" (`.sheet-section`, no toggle). Connected services and Logins offer Ask

@@ -182,3 +182,21 @@ def test_another_browser_reusing_an_older_link_of_a_kept_session_still_ends_it(l
     assert kept["cookie"].split(".")[0] == first["cookie"].split(".")[0]
     assert req(port, "POST", "/session", {"token": tok1}, ua=PHONE)[0] == 403  # another browser, old link
     assert req(port, "GET", "/session/list", **kept)[0] in (401, 403)
+
+
+def test_an_allowed_list_that_cannot_be_read_is_a_failure_not_an_empty_list(live, monkeypatch):
+    """ORCH-4856: /api/allowed answered an empty list then, so Settings said "None yet" about commands it never saw."""
+    from orch import runonce
+
+    root, port = live
+    me = sign_in(root, port)
+    monkeypatch.setattr(runonce, "listing", lambda root: [])
+    status, _, body = req(port, "GET", "/api/allowed", cookie=me["cookie"], page=me["page"])
+    assert (status, json.loads(body)) == (200, {"allowed": []})
+
+    def broken(root):
+        raise PermissionError(13, "Permission denied", "/Users/lea/allowed.json")
+
+    monkeypatch.setattr(runonce, "listing", broken)
+    status, _, body = req(port, "GET", "/api/allowed", cookie=me["cookie"], page=me["page"])
+    assert status == 503 and body == b"The list could not be read."

@@ -25,7 +25,8 @@ def proposal(**over):
 
 
 LISTING = {
-    "last": {"ticket": "t_chk123", "at": "2026-11-15T08:12:00Z", "runs": 412, "tickets": 38, "found": 3},
+    "last": {"ticket": "t_chk123", "at": "2026-11-15T08:12:00Z", "runs": 412, "tickets": 38,
+             "answered": True, "found": 3},
     "running": False, "weekly": "off",
     "proposals": [proposal(), proposal(id="pr_zzzz9999", status="proposed", likely=True)],
 }  # fmt: skip
@@ -160,7 +161,7 @@ def test_the_card_read_is_whitelisted_and_needs_the_sign_in(ask, monkeypatch):
     data = json.loads(body)
     assert code == 200 and b"SECRET" not in body and b"evidence" not in body
     assert [p["id"] for p in data["proposals"]] == [PID, "pr_zzzz9999"]
-    assert data["last"]["found"] == 3 and data["usage"] is False
+    assert data["last"]["answered"] is True and data["last"]["found"] == 3 and data["usage"] is False
     assert data["weekly"] == "off" and data["running"] is False and data["available"] is True
     assert set(data["proposals"][0]) == {"id", "kind", "title", "plain", "likely", "status", "tests", "target"}
 

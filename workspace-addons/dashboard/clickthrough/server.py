@@ -261,8 +261,9 @@ IDS = seed()
 sys.path.insert(0, str(ROOT / "workspace" / "tests"))
 import fakes  # the same fakes the workspace tests use
 
-SOON = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 7 * 86400))
-LATER = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 14 * 86400))
+
+def in_days(n: int) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + n * 86400))
 
 
 def standin_publish() -> fakes.Fake:
@@ -271,10 +272,10 @@ def standin_publish() -> fakes.Fake:
 
     def post_file(
         m, q, body
-    ):  # the shared file: as the fake does, but it ends in a week (the fake's date is past)
+    ):  # the shared file: as the fake does, but it ends after the days asked for (the fake's date is past)
         status, out = first_post(m, q, body)
-        expires[out["id"]] = SOON
-        return status, {**out, "expires_at": SOON}
+        expires[out["id"]] = in_days(int(q.get("days", ["7"])[0]))
+        return status, {**out, "expires_at": expires[out["id"]]}
 
     def list_files(m, q, b):
         status, out = first_list(m, q, b)
@@ -283,8 +284,8 @@ def standin_publish() -> fakes.Fake:
     def extend(m, q, body):
         if m.group(1) not in f.files:
             return 404, {"error": "not_found", "message": "No such file."}
-        expires[m.group(1)] = LATER
-        return 200, {"id": m.group(1), "expires_at": LATER}
+        expires[m.group(1)] = max(expires[m.group(1)], in_days(json.loads(body)["days"]))  # never sooner
+        return 200, {"id": m.group(1), "expires_at": expires[m.group(1)]}
 
     first_post = next(fn for meth, rx, fn in f.routes if (meth, rx) == ("POST", "/v1/files"))
     first_list = next(fn for meth, rx, fn in f.routes if (meth, rx) == ("GET", "/v1/files"))
@@ -337,7 +338,7 @@ def keyed_workspace(ws: str, name: str, seed: str) -> dict:
         "description": "",
         "tags": [],
         "online": True,
-        "last_seen": SOON,
+        "last_seen": in_days(7),
         "can_send": dict(no),
         "accepts_from": dict(no),
         KEY_FIELD: {"alg": "ed25519", "public_key": msgsig.b64url(pub), "key_id": msgsig.key_id(pub)},
@@ -353,7 +354,7 @@ def standin_relay() -> fakes.Fake:
             "description": "Cooks the team lunch.",
             "tags": [],
             "online": True,
-            "last_seen": SOON,
+            "last_seen": in_days(7),
             "can_send": {"text": True, "files": True, "delegate": False, "start": False},
             "accepts_from": {"text": True, "files": True, "delegate": False, "start": False},
         }

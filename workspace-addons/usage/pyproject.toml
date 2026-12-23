@@ -1,7 +1,7 @@
 [project]
 name = "orch-usage"
 version = "0.1.0"
-description = "Usage: every account the helpers spend on, its limits, its order and a history of every change."
+description = "Usage: every account the helpers spend on, where it stops, its order and a history of every change."
 requires-python = ">=3.11"
 dependencies = ["jsonschema>=4", "tzdata>=2024.1; sys_platform == 'win32'"]
 

@@ -43,6 +43,7 @@ KIT_FILES = (
 WEB_FILES = ("index.html", "skills.js", "health.js")
 TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript"}
 PLAIN = "text/plain; charset=utf-8"
+NOT_READ = "Skills could not read its data. Try again in a moment."
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
 FRESH_SECONDS = 20  # the readers are asked at most this often; a click asks again at once (?fresh=1)
@@ -163,6 +164,11 @@ class Handler(BaseHTTPRequestHandler):
             return "The Skills page is not available in this install."
         return check_request("GET", self.headers, self.server.server_address[1], api=api, signed_in=signed_in)
 
+    def _not_read(self, code: int, path: str, e: Exception) -> None:
+        """One plain sentence for the page; the cause (it may name a file) goes to the log only (ORCH-4856)."""
+        print(f"skills page: {path} could not be read ({type(e).__name__}: {e})", file=sys.stderr)
+        return self._send(code, NOT_READ.encode())
+
     def do_GET(self):
         path, _, query = self.path.partition("?")
         signed_in = self._signed_in()
@@ -182,8 +188,10 @@ class Handler(BaseHTTPRequestHandler):
 
             try:
                 body = self.data.get(fresh=query == "fresh=1")
-            except (Refused, RuntimeError, OSError) as e:
+            except Refused as e:
                 return self._send(503, str(e).encode())
+            except (RuntimeError, OSError) as e:
+                return self._not_read(503, path, e)
             return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
         if path == "/api/health":  # the Health check card: read on its own, so the list never waits for it
             body = {**self.health.get(fresh=query == "fresh=1"), "usage": _usage_on(self.data.root)}
@@ -204,8 +212,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"not found")
             try:
                 body = edit.load(self.data.root, target, self.data.orch_names())
-            except (Refused, RuntimeError, OSError) as e:
+            except Refused as e:
                 return self._send(409, str(e).encode())
+            except (RuntimeError, OSError) as e:
+                return self._not_read(409, path, e)
             return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
         if path == "/":
             prefix = self.headers.get("X-Forwarded-Prefix") or ""
