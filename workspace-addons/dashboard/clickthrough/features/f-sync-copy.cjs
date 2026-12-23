@@ -36,6 +36,10 @@ module.exports = {
       must(fs.readdirSync(folder).some(n => n.startsWith('orch-copy-')), 'no copy in the chosen folder');
       await reload();
       await key('copy-last').filter({ hasText: 'Last good copy' }).waitFor();
+      await key('copy-code-show').click();
+      await key('copy-code-value').waitFor();
+      await page.locator('dialog[open]').getByRole('button', { name: 'Done' }).click();
+      await page.locator('dialog[open]').waitFor({ state: 'detached' });
       must(!(await page.content()).includes(code), 'the code stayed in the page');
       await act('addon.act', () => key('copy-turn-off').click());
       await key('copy-choose').waitFor();

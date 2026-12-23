@@ -979,7 +979,7 @@ async function copyShowCode() {
     h('p', {className:'code-show', 'data-key':'copy-code-value'}, got.value),
     h('p', {className:'meta'}, 'If this computer is lost, only this code opens the copy. orch can’t make it again.'), say), actions);
   const leave = actions.firstChild;
-  if (leave) leave.textContent = known ? 'Close' : 'Later';
+  if (leave) leave.textContent = known ? 'Done' : 'Later';  // not 'Close': the kit takes a button of that name out
   actions.append(copy);
   if (!known) {
     const wrote = button('I wrote it down', 'primary', async () => { await window.orch.close(d); await copyClick('copy-written'); });
