@@ -50,58 +50,86 @@ pub mod webhooks;
 pub mod webpush;
 pub mod wipe;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// A purge piece that held the database lock longer than this is named in the log (ORCH-5031).
+pub const PURGE_HOLD_WARN: Duration = Duration::from_millis(250);
+
+/// What one purge run did: rows deleted, how often it took the database lock, and the longest it held it.
+#[derive(Debug, Default)]
+pub struct PurgeRun {
+    pub messages: usize,
+    pub blobs: usize,
+    pub holds: usize,
+    pub longest_hold: Duration,
+}
+
+/// One purge run in small pieces (ORCH-3730, ORCH-5031): the database lock is taken for each piece on its own and
+/// given back for `pause` in between, so the requests that wait for it get their turn. Blocking: call it from
+/// `spawn_blocking`.
+pub fn purge_run(app: &state::AppState, at: i64, pause: Duration) -> PurgeRun {
+    let run = std::cell::RefCell::new(PurgeRun::default());
+    let hold = |piece: &dyn Fn(&rusqlite::Connection) -> rusqlite::Result<usize>| {
+        let c = app.db.lock().unwrap();
+        let t = Instant::now();
+        let r = piece(&c);
+        drop(c);
+        let held = t.elapsed();
+        let mut run = run.borrow_mut();
+        run.holds += 1;
+        run.longest_hold = run.longest_hold.max(held);
+        drop(run);
+        std::thread::sleep(pause);
+        r
+    };
+    match store::purge_each(hold, &app.cfg.data_dir, at) {
+        Ok((m, b)) => {
+            let mut run = run.borrow_mut();
+            (run.messages, run.blobs) = (m, b);
+        }
+        Err(e) => tracing::warn!("purge failed: {e}"),
+    }
+    let _ = hold(&|c| subs::purge(c, at));
+    let _ = hold(&|c| subs_seen::purge(c, at));
+    let _ = hold(&|c| feed::purge(c));
+    let _ = hold(&|c| {
+        signin::purge(c, at);
+        places::purge(c, at);
+        Ok(0)
+    });
+    let gone = std::cell::RefCell::new(Vec::new());
+    let _ = hold(&|c| {
+        *gone.borrow_mut() = mac::purge(c, at);
+        Ok(0)
+    });
+    for id in gone.into_inner() {
+        let _ = std::fs::remove_file(mac::blob_dir(app).join(id));
+    }
+    run.into_inner()
+}
 
 /// Delete messages and blobs older than 90 days, now and then.
 pub fn spawn_purge(app: state::AppState) {
     tokio::spawn(async move {
         loop {
-            // ORCH-3730: old messages go in small batches, the lock given back between them, so a big backlog
-            // never stalls every request; the rest of the purge then runs once.
-            let at = util::now();
-            let mut batched = 0;
-            loop {
-                let a = app.clone();
-                let n = tokio::task::spawn_blocking(move || {
-                    store::purge_batch(&a.db.lock().unwrap(), at)
-                })
-                .await;
-                match n {
-                    Ok(Ok(n)) => {
-                        batched += n;
-                        if n < store::PURGE_BATCH {
-                            break;
-                        }
-                    }
-                    Ok(Err(e)) => {
-                        tracing::warn!("purge failed: {e}");
-                        break;
-                    }
-                    Err(_) => break,
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
             let a = app.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                let c = a.db.lock().unwrap();
-                match store::purge(&c, &a.cfg.data_dir, at) {
-                    Ok((m, b)) if batched + m + b > 0 => {
-                        tracing::info!("purged {} messages, {b} blobs", batched + m)
-                    }
-                    Err(e) => tracing::warn!("purge failed: {e}"),
-                    _ => {}
-                }
-                let _ = subs::purge(&c, at);
-                let _ = subs_seen::purge(&c, at);
-                let _ = feed::purge(&c);
-                signin::purge(&c, at);
-                places::purge(&c, at);
-                let gone = mac::purge(&c, at);
-                for id in gone {
-                    let _ = std::fs::remove_file(mac::blob_dir(&a).join(id));
-                }
+            let run = tokio::task::spawn_blocking(move || {
+                purge_run(&a, util::now(), Duration::from_millis(20))
             })
             .await;
+            if let Ok(run) = run {
+                let ms = run.longest_hold.as_millis();
+                if run.messages + run.blobs > 0 {
+                    tracing::info!(
+                        "purged {} messages, {} blobs; longest lock hold {ms} ms",
+                        run.messages,
+                        run.blobs
+                    );
+                }
+                if run.longest_hold > PURGE_HOLD_WARN {
+                    tracing::warn!("a purge piece held the database lock for {ms} ms");
+                }
+            }
             speech::purge(&app.cfg.data_dir, util::now(), store::RETENTION_SECS);
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
