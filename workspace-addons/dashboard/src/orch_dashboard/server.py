@@ -3534,6 +3534,8 @@ def act_reply(body: dict, extra) -> dict:
     ):
         # the new ticket's id: New ticket and Triage open it by id, never by guessing from the title
         reply["created"] = {"id": extra["id"][:40]}
+    if body.get("op") == "inbox.new" and isinstance(extra, dict) and isinstance(extra.get("ticket"), str):
+        reply["created"] = {"id": extra["ticket"][:40]}  # ORCH-4702: Make ticket and start starts it by id
     steps = extra.get("steps") if body.get("op") == "ticket.new" and isinstance(extra, dict) else None
     if isinstance(steps, dict):  # ORCH-185: the tickets of an epic made in the same request, by position
         made, failed = steps.get("made"), steps.get("failed")

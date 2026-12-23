@@ -1851,7 +1851,6 @@ def _control_paths(top: Path, tip: str, head: str | None = None) -> list[str]:
         ".roo",
         ".continue",
         ".gemini",
-        "gemini.md",
         ".idea",
         ".pre-commit-config.yaml",
         "lefthook.yml",
@@ -1859,7 +1858,7 @@ def _control_paths(top: Path, tip: str, head: str | None = None) -> list[str]:
         ".npmrc",
         "mise.toml",
         ".tool-versions",
-        *adapters.AGENT_CONTROL_NAMES,
+        *adapters.GUIDE_NAMES,
     }
     found = set()
     for modes, path in _changes(top, tip, head):

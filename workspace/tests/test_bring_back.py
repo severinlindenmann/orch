@@ -2063,7 +2063,8 @@ def test_b13f_odd_names_are_never_approvable(done_copy, name):
 
 
 @pytest.mark.parametrize(
-    "name", [".cursorrules", ".npmrc", ".env.local", "GEMINI.md", ".pre-commit-config.yaml"]
+    "name",
+    [".cursorrules", ".npmrc", ".env.local", "GEMINI.md", "AGENTS.override.md", ".pre-commit-config.yaml"],
 )
 def test_b13f_more_control_files(done_copy, name):
     """Fable #11: more files that tools read and act on need a person's look."""

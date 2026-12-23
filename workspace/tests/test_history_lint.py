@@ -150,6 +150,14 @@ PERSON_OK = {
     ("workspace/src/orch/relay.py", "_answer_by"): "a relay message's body (its own rule), not a ticket",
     (
         "workspace/src/orch/relay.py",
+        "_go_counts",
+    ): "q is of the ticket _waiting_request / apply_request_answers took from history.shown_ticket",
+    (
+        "workspace/src/orch/relay.py",
+        "_say_not_applied",
+    ): "q is of the ticket apply_request_answers took from history.shown_ticket",
+    (
+        "workspace/src/orch/relay.py",
         "_is_mine",
     ): "writer-side crash check: compares the raw stored by with what this verdict wrote",
     (
