@@ -257,7 +257,7 @@ def broken_files(root: Path) -> list[dict]:
 
 def broken_ticket(root: Path, ref: str) -> dict | None:
     """Why the ticket a page asked for (an id or a key) was not found, when a broken ticket file is the
-    reason: {text, sure}, in the words of `orch ticket show` (without its "can't be read": the page's title says
+    reason: {text, sure}, in the words of `orch ticket show` (less its "can't be read": the page's title says
     that). sure is False when no broken file names the key, so it may also be a key that never existed. None
     when no ticket file is broken (ORCH-5108)."""
     from orch import ticketindex
