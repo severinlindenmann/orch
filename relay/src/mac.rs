@@ -230,7 +230,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "mac_seal TEXT",
         "mac_seal_ms INTEGER",
     ] {
-        let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+        crate::store::add_column(c, "workspaces", col)?;
     }
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS computers(id TEXT PRIMARY KEY, person TEXT NOT NULL, gen INTEGER NOT NULL,

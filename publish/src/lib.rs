@@ -108,7 +108,8 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
     }
     std::fs::create_dir_all(&cfg.apps_dir)?;
     runner::set_roots(&[&cfg.data_dir, &cfg.apps_dir]);
-    let conn = db::open(&cfg.data_dir.join("publish.db")).map_err(std::io::Error::other)?;
+    let conn = db::open(&cfg.data_dir.join("publish.db"))
+        .map_err(|e| std::io::Error::other(db::start_error(e)))?;
     let http = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
         .build_http();
     let app_key = util::load_or_create_key(&cfg.data_dir.join("app-cap.key"))?;

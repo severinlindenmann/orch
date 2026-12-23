@@ -77,7 +77,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     // which link and which message an outbox or inbox row belongs to
     for t in ["fed_outbox", "fed_inbox"] {
         for col in ["link", "msg_id", "digest"] {
-            let _ = c.execute(&format!("ALTER TABLE {t} ADD COLUMN {col} TEXT"), []);
+            crate::store::add_column(c, t, &format!("{col} TEXT"))?;
         }
     }
     c.execute_batch(

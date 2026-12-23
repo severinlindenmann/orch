@@ -79,12 +79,12 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "web_app_veto INTEGER NOT NULL DEFAULT 0",
         "web_app_veto_at INTEGER",
     ] {
-        let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+        crate::store::add_column(c, "workspaces", col)?;
     }
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN grant_ws TEXT", []);
+    crate::store::add_column(c, "phones", "grant_ws TEXT")?;
     // ORCH-4142: the browser's notification address (Web Push), sealed with the master key
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN web_push TEXT", []);
-    let _ = c.execute("ALTER TABLE signin_flows ADD COLUMN app_bind TEXT", []);
+    crate::store::add_column(c, "phones", "web_push TEXT")?;
+    crate::store::add_column(c, "signin_flows", "app_bind TEXT")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, device TEXT NOT NULL, person TEXT NOT NULL,
             gen INTEGER NOT NULL, shared INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
@@ -94,7 +94,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             kind TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL);",
     )?;
     // ORCH-4249: the continue cookie's hash (only on a session that is not on a shared computer)
-    let _ = c.execute("ALTER TABLE web_sessions ADD COLUMN cont_hash TEXT", []);
+    crate::store::add_column(c, "web_sessions", "cont_hash TEXT")?;
     c.execute(
         "CREATE INDEX IF NOT EXISTS web_sessions_cont ON web_sessions(cont_hash)",
         [],

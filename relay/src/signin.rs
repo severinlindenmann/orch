@@ -85,8 +85,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             PRIMARY KEY(hash, person));",
     )?;
     // The address the relay may send people back to (admin "Dashboard address"), and the person a phone belongs to.
-    let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_url TEXT", []);
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN person_id TEXT", []);
+    crate::store::add_column(c, "workspaces", "dashboard_url TEXT")?;
+    crate::store::add_column(c, "phones", "person_id TEXT")?;
     // ORCH-4504: a workspace a phone or browser dropped itself, or that dropped it (a lost phone): it stays off that
     // device's derived list until the device is removed
     c.execute(
@@ -94,16 +94,10 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         [],
     )?;
     // ORCH-4504: the person's "Phones and browsers" switch, on by default
-    let _ = c.execute(
-        "ALTER TABLE people ADD COLUMN devices INTEGER NOT NULL DEFAULT 1",
-        [],
-    );
+    crate::store::add_column(c, "people", "devices INTEGER NOT NULL DEFAULT 1")?;
     // The person's generation: raised by every admin Reset, carried in the ticket and the check, so after a Reset
     // the person is signed out of every workspace.
-    let _ = c.execute(
-        "ALTER TABLE people ADD COLUMN gen INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
+    crate::store::add_column(c, "people", "gen INTEGER NOT NULL DEFAULT 0")?;
     Ok(())
 }
 

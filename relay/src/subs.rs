@@ -50,17 +50,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     )?;
     // ORCH-2831 (§12.7): the event format of a subscriber, 1 (the old event types) or 2 (reduced `orch.msg/2`
     // items). Forward-only and idempotent; the cut-over (ORCH-2836) makes 2 the only one.
-    let has: bool = c.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('subscribers') WHERE name='format'",
-        [],
-        |r| r.get::<_, i64>(0).map(|n| n > 0),
-    )?;
-    if !has {
-        c.execute(
-            "ALTER TABLE subscribers ADD COLUMN format INTEGER NOT NULL DEFAULT 1",
-            [],
-        )?;
-    }
+    crate::store::add_column(c, "subscribers", "format INTEGER NOT NULL DEFAULT 1")?;
     Ok(())
 }
 

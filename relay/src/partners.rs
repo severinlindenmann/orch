@@ -268,7 +268,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS fed_log_at ON fed_log(at);",
     )?;
     // ORCH-3728: a Remove note their relay did not get yet (sent again by `retry_notes`)
-    let _ = c.execute("ALTER TABLE partners ADD COLUMN pending_note TEXT", []);
+    crate::store::add_column(c, "partners", "pending_note TEXT")?;
     Ok(())
 }
 

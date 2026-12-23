@@ -248,12 +248,12 @@ impl App {
         let mut conn =
             Connection::open(cfg.data_dir.join("relay.db")).map_err(|e| e.to_string())?;
         crate::signin::register_fold(&conn).map_err(|e| e.to_string())?;
-        crate::store::init(&conn).map_err(|e| e.to_string())?;
+        crate::store::init(&conn).map_err(crate::store::start_error)?;
         // ORCH-3383: the relay's own keys, made once; lost keys are reported, never silently replaced
         crate::relaycard::ensure(&mut conn, &key, &cfg.public_url).map_err(|e| e.to_string())?;
-        crate::partners::init(&conn).map_err(|e| e.to_string())?;
-        crate::fed::init(&conn).map_err(|e| e.to_string())?;
-        crate::fedlinks::init(&conn).map_err(|e| e.to_string())?;
+        crate::partners::init(&conn).map_err(crate::store::start_error)?;
+        crate::fed::init(&conn).map_err(crate::store::start_error)?;
+        crate::fedlinks::init(&conn).map_err(crate::store::start_error)?;
         if let Ok(Some(crate::relaycard::KeyState::Lost)) = crate::relaycard::load(&conn, &key) {
             tracing::warn!("this relay's keys are lost: no relay card is served; run `orch-relay admin keys new --confirm-lost`");
         }
