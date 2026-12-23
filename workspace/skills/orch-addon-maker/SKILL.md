@@ -78,10 +78,10 @@ Not for this kind: `background`, `[page]`, `setup`, `before_start`, `merge_queue
 The blocks cannot look the way they want (a floor plan, a poster, their own colours)? Write one HTML file beside `main.py` and name it in the view: `"own_page": "page.html"` for the whole page, or a block `own` for a piece between the others (at most 4). Start with `--template own-page`.
 
 - One file, at most 256 KB, everything inline: script, style, pictures as `data:`. It runs in a closed frame: no internet, no storage, no other file, no frames inside.
-- `orch.show(fn)`: `fn(data)` gets the view's `data` (an object, at most 64 KB) now and at every change, and draws all of it. `orch.act("restart", "office")` presses a button the view's blocks offer; anything else does nothing. Never loop without an end in it: that freezes the whole dashboard tab. orch asks the person before each press, except buttons with `"safe": true` (check again: it changes nothing).
+- `orch.show(fn)`: `fn(data)` gets the view's `data` (an object, at most 64 KB) now and at every change, and draws all of it. `orch.act("restart", "office")` presses a button the view's blocks offer; anything else does nothing. Never loop without an end in it: that freezes the whole browser tab. orch asks the person before each press, except buttons with `"safe": true` (check again: it changes nothing).
 - Colours of orch when you want them: `var(--orch-text)`, `muted`, `surface`, `border`, `brand`, `good`, `warn`, `bad`.
 - The normal `blocks` stay needed: they show when the page does not open and on the phone, and orch writes what they call wrong above an own page.
-- Put text in with `textContent`, never `innerHTML`. Buttons are real `<button>`s with a visible focus. It has to fit 390 pixels wide; no `100vh`.
+- Put text in with `textContent`, never `innerHTML`. Buttons are real `<button>`s that show when the keyboard is on them. It has to fit 390 pixels wide; no `100vh`.
 - Look at it: open the file by itself (`orch shot <file> --width 1280,390 --out <folder>`); it draws the sample in it.
 
 **5. Write its own skill**
