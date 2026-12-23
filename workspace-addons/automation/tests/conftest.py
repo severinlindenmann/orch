@@ -128,6 +128,11 @@ elif args[:2] == ["run", "start"]:
         t["waiting_on"] = {{"kind": "external", "ref": "Monitor: Processor overloaded", "hold": "monitor", "was": "ready"}}
         save(t)
         print(json.dumps({{"error": "Not started: Monitor: Processor overloaded: new helpers wait: This computer load_per_core 1.1"}})); sys.exit(2)
+    if (root / ("lined-" + tid)).exists():  # like core since ORCH-4807: held, and in line
+        t = load(tid); t["status"] = "waiting"
+        t["waiting_on"] = {{"kind": "external", "ref": "Monitor: Processor overloaded", "hold": "monitor", "was": "ready"}}
+        save(t)
+        print(json.dumps({{"error": "ORCH-1 waits in line: Monitor: Processor overloaded.", "pending": True}})); sys.exit(2)
     if (root / ("busy-" + tid)).exists():
         print(json.dumps({{"error": "An agent is already working on this ticket.", "pending": "--text" in args}})); sys.exit(2)
     log = ".orch/run/logs/" + tid + "-r1.log"

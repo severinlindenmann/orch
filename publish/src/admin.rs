@@ -46,6 +46,7 @@ pub fn router(st: State) -> Router {
         .route("/admin/api/storage", get(storage))
         .route("/admin/api/files", get(files_list))
         .route("/admin/api/files/:id", delete(file_delete))
+        .route("/admin/api/files/:id/preview", delete(file_preview_delete))
         .route("/admin/api/apps", get(apps_list))
         .route("/admin/api/apps/:name/restart", post(app_restart))
         .route("/admin/api/apps/:name/stop", post(app_stop))
@@ -239,6 +240,7 @@ async fn ws_create(St(st): St<State>, h: HeaderMap, body: Bytes) -> ApiResult<Re
         color: lk.color.flatten(),
         look_by: None,
         show_on_shared_pages: true,
+        link_previews: true,
     };
     let w = Workspace {
         look_by: (w.icon.is_some() || w.color.is_some()).then(|| "admin".to_string()),
@@ -435,9 +437,10 @@ async fn files_list(St(st): St<State>, h: HeaderMap, Query(q): Query<Q>) -> ApiR
     check(&st, &h)?;
     let (limit, after) = q.paging()?;
     let (rows, next) = db::list_files(&st.db.lock().unwrap(), None, limit, after)?;
+    let kinds = db::preview_kinds(&st.db.lock().unwrap(), &rows)?;
     let items: Vec<Value> = rows
         .iter()
-        .map(|f| json!({"id": f.id, "workspace": f.workspace, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at}))
+        .map(|f| json!({"id": f.id, "workspace": f.workspace, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at, "preview": kinds.get(&f.id)}))
         .collect();
     Ok(Json(json!({"items": items, "next": next})))
 }
@@ -451,6 +454,19 @@ async fn file_delete(
     db::get_file(&st.db.lock().unwrap(), &id)?
         .ok_or_else(|| ApiError::not_found("No such file."))?;
     files::remove(&st, &id);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes the unencrypted chat preview of any file away (abuse); the file and its link stay.
+async fn file_preview_delete(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<StatusCode> {
+    check(&st, &h)?;
+    let c = st.db.lock().unwrap();
+    db::get_file(&c, &id)?.ok_or_else(|| ApiError::not_found("No such file."))?;
+    db::delete_preview(&c, &id)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

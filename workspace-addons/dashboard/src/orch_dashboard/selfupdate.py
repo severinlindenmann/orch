@@ -1,7 +1,8 @@
 """After `orch update` replaced this package, a running server restarts itself on the next page request.
 
-The server compares a cheap stamp of its installed files (version, size and content hash of server.py and the
-page) with the one taken at start (cached for 2 s). The content, not the inode or time: turning on another
+The server compares a cheap stamp of its installed files (version, content hash of server.py and the page, and
+orch's and this add-on's list of installed files with their hashes, so a change in any file counts: ORCH-4727) with
+the one taken at start (cached for 2 s). The content, not the inode or time: turning on another
 add-on reinstalls orch's shared tool env and writes the same files again, which is no update (ORCH-2744). When it changed, the page request is answered with a short
 "orch was updated, restarting" page that reloads itself, and the process is replaced by a fresh one (same pid,
 same port, same nonce) once the new code imports. POSIX only (on Windows exec starts a new pid, so `orch update`
@@ -50,8 +51,25 @@ def _version() -> str | None:
         return None
 
 
+_code: dict = {"id": None}
+
+
+def _code_id() -> str | None:
+    """The installed code of orch and this add-on. While an install is being written its file list is missing for
+    a moment: then the last answer still counts, so a half-written install never starts a restart."""
+    try:
+        from orch import addons
+
+        got = addons.code_id(("orch-workspace", PKG.replace("_", "-")))
+    except Exception:  # noqa: BLE001 - no orch to ask (or an older one): the files below still tell
+        got = None
+    if got:
+        _code["id"] = got
+    return _code["id"]
+
+
 def stamp() -> tuple:
-    return (_version(), _sig(_HERE / "server.py"), _sig(_HERE / "web" / "index.html"))
+    return (_version(), _sig(_HERE / "server.py"), _sig(_HERE / "web" / "index.html"), _code_id())
 
 
 _START = stamp()
