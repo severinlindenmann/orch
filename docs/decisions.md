@@ -377,6 +377,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4702, owner picked F): **a file does not change how a workspace's request starts.** A request with a
+  file gets its own ticket with the file on it, like a text: it starts by itself when that workspace may open new
+  requests here, else it waits on one card, which now also offers "Always start theirs" (a person's answer; it gives
+  the `make_ticket` Always for the whole workspace). Files sent within 2 minutes of a request's first message join that
+  ticket. Only a file with no words and no request waits in the Inbox (narrows ORCH-4006). Everything else in the
+  dashboard's Inbox gets one button, "Make ticket and start"; a guess or a helper still never starts anything.
 - 2026-12-22 (ORCH-4718, owner picked "Full version" on q1): **no password check on what is written in a chat or a
   question.** Chat texts, chat names, chat cards, commands typed in a chat, questions with their options and answers
   and Run cards are saved as written, also with a publish link, a token or a password in them. A ticket made from
