@@ -125,7 +125,8 @@ if (typeof document === 'object' && typeof document.addEventListener === 'functi
 // from the renew step when it is there, else Check again / Try again. Never checked yet or nothing set: no card.
 // ---- Subscriptions (ORCH-4397, owner picked draft D): where each subscription stops taking new helpers, one row per
 // window (5 hours, week) and per model week the account switcher reports; a field saved when it is left, empty = no
-// stop. The Usage add-on keeps the rule and its history (`orch usage act limit|stop`); without it nothing shows here.
+// stop, or for the 5 hours the default Usage then applies (r.default_stop, ORCH-4848), shown in the empty field.
+// The Usage add-on keeps the rule and its history (`orch usage act limit|stop`); without it nothing shows here.
 const settingsStopSaved = new Set();
 function stopResetWords(iso) {
   const ms = iso ? new Date(iso) - Date.now() : NaN;
@@ -141,9 +142,10 @@ function stopBar(used, stop) {
   if (stop != null) bar.style.setProperty('--stop', String(stop));
   return bar;
 }
+const stopDefault = r => r.stop == null && r.default_stop != null;  // no stop of its own: the default one applies
 async function stopSave(a, r, input) {
   const raw = input.value.trim(), v = raw === '' ? null : Math.round(Number(raw)), what = r.model || r.window;
-  if (v != null && !(v >= 1 && v <= 100)) { input.setAttribute('aria-invalid', 'true'); window.orch.toast('A stop is a percent from 1 to 100, or empty for no stop.', 'error'); return; }
+  if (v != null && !(v >= 1 && v <= 100)) { input.setAttribute('aria-invalid', 'true'); window.orch.toast('A stop is a percent from 1 to 100, or empty for ' + (r.default_stop != null ? 'the default, ' + r.default_stop + '%.' : 'no stop.'), 'error'); return; }
   input.removeAttribute('aria-invalid');
   if (v === r.stop || (v == null && r.stop == null)) return;
   const key = 'stop-' + a.id + '-' + what;
@@ -155,19 +157,20 @@ async function stopSave(a, r, input) {
 }
 function stopRow(a, r) {
   const what = r.model || r.window, key = 'stop-' + a.id + '-' + what, used = typeof r.used === 'number' ? r.used : null;
+  const stop = stopDefault(r) ? r.default_stop : r.stop;
   const name = r.model ? r.label : r.window === '5h' ? '5 hours' : 'Week';
   const reset = stopResetWords(r.resets_at);
-  const input = h('input', {className:'input usage-num', type:'number', min:'1', max:'100', inputmode:'numeric', placeholder:'No stop',
-    value:r.stop == null ? '' : String(r.stop), 'aria-label':a.label + ': stop at, percent of ' + (r.model ? name + ' helpers' : name),
+  const input = h('input', {className:'input usage-num', type:'number', min:'1', max:'100', inputmode:'numeric', placeholder:r.default_stop != null ? String(r.default_stop) : 'No stop',
+    value:r.stop == null ? '' : String(r.stop), 'aria-label':a.label + ': stop at, percent of ' + (r.model ? name + ' helpers' : name) + (r.default_stop != null ? ', empty means the default, ' + r.default_stop + '%' : ''),
     'data-key':'settings-' + key, disabled:snapshot || settingsBusy.has(key)});
   input.addEventListener('input', () => { settingsStopSaved.delete(key); input.removeAttribute('aria-invalid'); });
   input.addEventListener('change', () => stopSave(a, r, input));
   return h('div', {className:'stop-row', 'data-key':'settings-stop-row'},
     h('div', {className:'stop-row-l'}, h('strong', {}, name), h('span', {className:'meta'}, (r.model ? 'this week' + (reset ? ' · ' : '') : '') + reset)),
-    h('div', {className:'stop-row-m'}, stopBar(used, r.stop),
+    h('div', {className:'stop-row-m'}, stopBar(used, stop),
       h('span', {className:'meta'}, used == null ? 'not read yet' : [h('strong', {}, Math.round(used) + '%'), ' used now']),
-      used != null && r.stop != null && used >= r.stop ? h('span', {className:'meta stop-past'}, (used > r.stop ? 'Past' : 'At') + ' its stop: helpers already working finish. New helpers go to the next one.') : null),
-    h('div', {className:'stop-box'}, h('label', {className:'row'}, h('span', {}, 'Stop at'), input, h('span', {}, '%')),
+      used != null && stop != null && used >= stop ? h('span', {className:'meta stop-past'}, (used > stop ? 'Past' : 'At') + ' its stop: helpers already working finish. New helpers go to the next one' + (stopDefault(r) ? ' that has room.' : '.')) : null),
+    h('div', {className:'stop-box'}, h('label', {className:'row'}, h('span', {}, 'Stop at'), input, h('span', {}, '%'), stopDefault(r) ? h('span', {className:'meta'}, 'default') : null),
       settingsStopSaved.has(key) ? h('span', {className:'badge done stop-saved', role:'status'}, '✓ Saved') : null));
 }
 const STOP_STATE = {'in-use':['In use now', 'pill done'], full:['Full', 'pill needs'], limit:['At its stop', 'pill needs'], off:['Off', 'pill'], missing:['Not found', 'pill needs']};
@@ -187,9 +190,10 @@ function subscriptionStops(settings) {
       h('a', {className:'btn ghost sm', href:'#addon/usage'}, 'Open Usage')));
   };
   const models = [...new Set(subs.flatMap(a => array(a.rows).filter(r => r.model).map(r => r.label)))];
+  const byDefault = subs.flatMap(a => a.rows).find(r => r.default_stop != null);
   return h('div', {className:'stack', id:'subscriptions', 'data-key':'settings-section-stops'},
     h('h2', {className:'set-sub'}, 'Subscriptions'),
-    h('p', {className:'meta'}, 'A helper starts on the first one in your order that has room. Set where each one stops taking new helpers. Leave a field empty for no stop. It is saved when you leave the field.'),
+    h('p', {className:'meta'}, 'A helper starts on the first one in your order that has room. Set where each one stops taking new helpers. ' + (byDefault ? 'An empty 5 hours field means the default, ' + byDefault.default_stop + '%. Any other empty field means no stop.' : 'Leave a field empty for no stop.') + ' It is saved when you leave the field.'),
     models.length ? h('p', {className:'meta'}, models.join(' and ') + ' rows: only ' + models.join(' and ') + ' helpers stop there. Other models keep starting.') : null,
     list.map(card),
     h('p', {className:'meta'}, 'Which subscription each helper started on today, and why: ', h('a', {href:'#addon/usage'}, 'Usage')));
@@ -2768,11 +2772,11 @@ async function sharedLinkAction(control) {
     window.open(link.link, '_blank', 'noopener,noreferrer');
     return;
   }
-  const stop = control.dataset.native === 'link-stop';
+  const stop = control.dataset.native === 'link-stop', unshow = control.dataset.native === 'link-unpreview';
   const send = async () => {
     control.disabled = true;
-    const result = stop ? await act('link.stop', {id:link.id}) : await act('link.extend', {id:link.id, days:7});
-    window.orch.toast(result.ok ? (stop ? 'Sharing stopped.' : 'Link extended.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+    const result = stop ? await act('link.stop', {id:link.id}) : unshow ? await act('link.unpreview', {id:link.id}) : await act('link.extend', {id:link.id, days:7});
+    window.orch.toast(result.ok ? (stop ? 'Sharing stopped.' : unshow ? 'Preview removed. Chats that already showed it may keep it.' : 'Link extended.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
     await loadSharedLinks();
     await loadAddon(shownAddon());
     control.disabled = false;
@@ -2799,7 +2803,7 @@ async function pinAction(control) {
 function bindAddonControls(host) {
   const down = isPublish(shownAddon()) && addonViews[shownAddon()]?.view?.notice_tone === 'warn';   // sharing can't be reached: share, extend and stop sharing wait
   host.querySelectorAll('[data-native]').forEach(control => {
-    if (down && ['link-share', 'link-extend', 'link-stop'].includes(control.dataset.native)) control.disabled = true;
+    if (down && ['link-share', 'link-extend', 'link-stop', 'link-unpreview'].includes(control.dataset.native)) control.disabled = true;
     if (control.dataset.native === 'link-text') { control.oninput = () => { linkUi.text = control.value; }; return; }
     control.onclick = () => control.dataset.native === 'repeat' ? repeatsDialog() : control.dataset.native === 'link-connect' ? linkConnect(shownAddon()) : PIN_NATIVE.test(control.dataset.native) ? pinAction(control) : control.dataset.native.startsWith('app-') ? appAction(control) : sharedLinkAction(control);
   });

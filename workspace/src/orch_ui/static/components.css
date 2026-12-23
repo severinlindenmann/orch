@@ -29,7 +29,7 @@ svg{flex-shrink:0;vertical-align:middle}
 button svg,a svg{pointer-events:none}
 [hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--brand);outline-offset:3px}
-::selection{background:var(--brand-soft);color:var(--text)}
+::selection{background:var(--brand);color:var(--on-brand)}/* solid: brand-soft is a fill (your own messages, the row you are on) and hid the marking on it */
 .meta,.eyebrow,.faint{font-size:12px;line-height:16px;color:var(--text-faint)}
 .muted{color:var(--text-muted)}
 .meta.muted{color:var(--text-muted)}

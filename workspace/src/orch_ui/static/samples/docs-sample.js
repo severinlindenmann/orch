@@ -1275,6 +1275,10 @@ window.DOCS_SAMPLE = {
       "add a server once; a program goes after two dashes"
      ],
      [
+      "orch mcp add <name> --url <address> --block <tool>",
+      "leave single tools out, for example to keep a drive read-only"
+     ],
+     [
       "orch mcp ok <name> --seen <version>",
       "a person's OK for a new or changed server"
      ],
@@ -1828,7 +1832,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Small web apps go online too: the server tests and starts the new version and keeps the old one running if it fails. Apps are not locked: they are private by link unless the admin allows public ones.",
-    "Pin the files and apps you open often: they stay on top of the Publish page. Pins are kept on this computer only, so they work while the server can't be reached; stopping a share takes its pin away."
+    "Pin the files and apps you open often: they stay on top of the Publish page. Pins are kept on this computer only, so they work while the server can't be reached; stopping a share takes its pin away.",
+    "Chats show a small preview of the link: a cropped picture, or the kind of file, never its name. The preview is not locked, the file is. Turn it off in Settings, or for one file."
    ],
    "related": [
     "safety"
@@ -1838,6 +1843,10 @@ window.DOCS_SAMPLE = {
      [
       "orch publish file report.pdf",
       "a private link, kept 7 days"
+     ],
+     [
+      "orch publish file <file> --no-preview",
+      "chats show no preview"
      ],
      [
       "orch publish app <folder>",
@@ -3070,8 +3079,8 @@ window.DOCS_SAMPLE = {
       "only when you ask"
      ],
      [
-      "orch usage pace on",
-      "use the subscription furthest behind its even weekly pace first"
+      "orch usage pace off",
+      "keep your own order of the subscriptions"
      ],
      [
       "orch usage show copilot on",
