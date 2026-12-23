@@ -457,7 +457,12 @@ def _tick(root: Path, start, last_click: float | None, clicking: bool, now: floa
     if isinstance(nxt, (int, float)) and now < nxt:
         return "later"
     info = updateinfo.info(use_cache=False)
-    if info.get("update_available") is not True or not info.get("newest"):
+    wanted = info.get("update_available") is True
+    if reqs and info.get("update_available") is None and info.get("installed"):
+        # the installed commit is not recorded, so orch cannot tell whether it is current. A person allowed
+        # this update: it runs and settles the version; "Already up to date" would be a guess
+        wanted = True
+    if not wanted or not info.get("newest"):
         if reqs and info.get("newest"):  # nothing to install: the senders hear so
             from orch import updaterequest
 
