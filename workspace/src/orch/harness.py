@@ -307,6 +307,9 @@ ORCH_IGNORE = [
     # which messages the relay took (ORCH-2313): it was missing here, so in a git repository every write of
     # it was refused without a word and a message another command had sent kept showing as not sent
     "relay-posted.json",
+    # goals, to-dos and their files, and who changed which rule (ORCH-5384): the person's, as the tickets are
+    "spaces/",
+    "rule-changes.jsonl",
 ]
 
 
