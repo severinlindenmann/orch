@@ -3743,6 +3743,16 @@ tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
 }
 .review-main:not(:has(.swipe.pairing))>*{max-width:var(--review-card-w)}
 @media (max-width:720px){
+ /* ORCH-4905 (owner picked A, 22 Dec): one row above the card on a phone (UI.reviewBar); the deck's own top row (its
+    count, its bar, a second list button) gives its room to the card, and Undo stands in this row */
+ .review-bar{display:flex;gap:var(--s2);min-width:0}
+ .review-bar>.btn{min-height:var(--touch)}
+ .review-bar-list{flex:1;justify-content:flex-start;min-width:0}
+ .review-bar-list>.meta{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .review-main:has(.review-bar) .swipe-top{display:none}
+ .review-bar-sheet{padding-bottom:var(--s5)}
+ .review-bar-sheet .segmented .btn{min-height:var(--touch)}
+ .review-bar-sheet .state-menu>.menu-pop{position:static;width:auto;max-width:none;max-height:none;margin-top:var(--s2)}/* in the sheet the switches open in place, in its own scroll */
  body[data-live-layer] .swipe-actions{bottom:var(--live-pad,0px)}
  body[data-live-layer]:has(>.tabbar) .swipe-actions{bottom:calc(var(--touch) + var(--live-pad,0px) + env(safe-area-inset-bottom))}
  :where(html:not([data-window=wide])) .review-queue-row{min-height:var(--touch)}
