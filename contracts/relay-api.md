@@ -1102,6 +1102,15 @@ names it right.
 30 days, 14 days idle, 12 hours on a shared computer. A client-sent `x-orch-web-device` header is always dropped (the
 relay sets it itself, with a per-process MAC). A bearer token of a `web` device is refused.
 
+**What a browser reads (ORCH-4940).** A phone reads broadcasts stored since it paired, what was sent to it and its own
+texts. A web app browser reads what any phone or web app browser of the **same person** could read: broadcasts and
+feed rows since the first of them, texts sent to any of them, and the texts and files any of them sent. So signing out
+and in again shows the same chats and tickets. This holds for `/v1/phone/messages`, `/items`, `/updates`, `/blobs/<id>`,
+`/speech/<id>`, the `reply_to` of `/v1/phone/send` and `/v1/feed*`. The workspace list is still the person's rights at
+read time: no right, nothing. In `/v1/phone/messages` a `from` that is a `ph_…` id is always the person's own device.
+Old browser links and phones read as before. A device that ended is remembered as long as messages are kept (90 days).
+Writing, answering, keys and questions sent to one named device stay with that device.
+
 **Proof on every write.** Every `POST`/`PUT`/`PATCH`/`DELETE` of a web device carries `X-Orch-Proof: <t>.<sig>`:
 Ed25519 with the device's key over `orch-web-proof-v1\n{METHOD}\n{path and query}\n{sha256 hex of the body}\n{t}`,
 `t` within 300 s of the relay's clock. Missing or wrong → `403 proof_needed`; a device with no key yet → `403 key_needed`. The key is made with WebCrypto
