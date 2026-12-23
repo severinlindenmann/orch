@@ -211,3 +211,16 @@ def test_release_builds_and_write_jobs_reach_no_outside_action_by_tag_through_th
 def test_rust_and_testflight_workflows_reach_only_pinned_third_party_actions(name):
     text = (WORKFLOWS / name).read_text(encoding="utf-8")
     assert not_fixed(reached(text, WORKFLOWS.parents[1]), also_github=False) == [], name
+
+
+@pytest.mark.parametrize("part", ["relay", "publish"])
+def test_no_build_cache_on_the_release_keepers_test_branch(part):
+    """ORCH-5297: the program built on release-test/<n>-<commit> can be the one a release deploys, and GitHub
+    keeps caches per branch name; every step of that build that restores a cache is skipped there."""
+    lines = (WORKFLOWS / f"{part}.yml").read_text(encoding="utf-8").splitlines()
+    at = [i for i, x in enumerate(lines) if re.search(r"uses:\s*(Swatinem/rust-cache|actions/cache)", x)]
+    assert at, "no cache step found: update this test when the build changes"
+    for i in at:
+        assert lines[i + 1].strip() == "if: ${{ !startsWith(github.ref, 'refs/heads/release-test/') }}", lines[i]
+    text = "\n".join(x for x in lines if not x.lstrip().startswith("#"))
+    assert not re.search(r"^\s+cache\s*:", text, re.MULTILINE), "a setup step with its own cache"

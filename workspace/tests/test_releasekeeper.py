@@ -950,7 +950,98 @@ def test_a_run_on_the_release_commit_or_one_before_with_the_same_program_files_i
     w = build_world(tmp_path, [run_row(1, before)])
     assert w.built_run("relay", rel)["databaseId"] == 1
     own = run_row(2, rel, f"release-test/31-{rel[:8]}", "workflow_dispatch")
-    assert build_world(tmp_path, [run_row(1, before), own]).built_run("relay", rel)["databaseId"] == 2
+    w = build_world(tmp_path, [run_row(1, before), own])
+    w.own_runs = [2]  # the keeper started run 2 itself
+    assert w.built_run("relay", rel)["databaseId"] == 2
+
+
+# ORCH-5297: "the keeper's own run" is the run id GitHub named at the keeper's start, never a branch name.
+def test_a_hand_started_run_on_a_branch_named_like_the_keepers_is_not_the_releases_program(tmp_path, clone):
+    rel = _git(clone, "rev-parse", "HEAD")
+    theirs = run_row(7, rel, f"release-test/9999-{rel[:8]}", "workflow_dispatch")
+    same_name = run_row(8, rel, f"release-test/31-{rel[:8]}", "workflow_dispatch")  # the keeper's very branch
+    w = build_world(tmp_path, [theirs, same_name])
+    w.own_runs = [5]  # what the keeper started itself: another run
+    assert w.built_run("relay", rel) is None
+    assert rk.prepare(w, "relay", 31, rel, rel)["why"] == "no green relay build of this tree yet"
+    w.own_runs = [5, 8]
+    assert w.built_run("relay", rel)["databaseId"] == 8
+    # an older push run on develop still serves when the newest fitting run is somebody's hand start
+    w = build_world(tmp_path, [run_row(1, rel), theirs])
+    assert w.built_run("relay", rel)["databaseId"] == 1
+
+
+def test_own_run_ids_are_numbers_from_the_keepers_starts_only():
+    rel = "a" * 40
+    row = run_row(7, rel, f"release-test/31-{rel[:8]}", "workflow_dispatch")
+    assert rk.release_build_run(row, rel, [7])
+    for own in ((), None, [], [8], ["7"], [True]):
+        assert not rk.release_build_run(row, rel, own), own
+    assert not rk.release_build_run({**row, "databaseId": True}, rel, [1])
+    assert not rk.release_build_run({**row, "databaseId": None}, rel, [None])
+
+
+def test_the_started_run_is_read_from_what_gh_prints():
+    repo = "severinlindenmann/orch"
+    said = "Created workflow_dispatch event for ci.yml at release-test/31-dddddddd\n"
+    assert rk.started_run(said + f"https://github.com/{repo}/actions/runs/20411223344\n", repo) == 20411223344
+    assert rk.started_run(said, repo) is None  # an older gh names no run: nothing is the keeper's
+    assert rk.started_run("https://github.com/someone/else/actions/runs/5\n", repo) is None
+    assert rk.started_run(f"https://github.com/x-{repo}/actions/runs/5\n", repo) is None
+
+
+def test_a_start_keeps_the_run_id_gh_named(tmp_path):
+    w = rk.World(None, cfg(tmp_path), None, known=KNOWN)
+    w.bot_ok = lambda: None
+    said = iter(
+        [
+            "https://github.com/severinlindenmann/orch/actions/runs/41\n",
+            "Created workflow_dispatch event\n",  # no run named
+        ]
+    )
+    calls = []
+
+    def gh(argv, **k):
+        calls.append(argv[1:])
+        return subprocess.CompletedProcess(argv, 0, next(said), "")
+
+    w._run = gh
+    assert w.dispatch("ci.yml", ["-f", "windows=true"], "release-test/31-dddddddd") == 41
+    assert w.dispatch("e2e.yml", [], "release-test/31-dddddddd") is None
+    assert w.own_runs == [41]
+    assert calls[0][:3] == ["workflow", "run", "ci.yml"] and calls[0][-2:] == ["-f", "windows=true"]
+
+
+def test_the_keepers_run_ids_stay_in_the_state_and_only_they_are_judged(tmp_path, monkeypatch):
+    """The start writes the ids down; a later pass judges only those runs, and knows them when it looks for
+    the release's program. A run somebody started by hand on the keeper's branch decides nothing."""
+    at(monkeypatch, "2026-11-17T00:30:00+00:00")
+    pick = {"develop": DEV, "green": G1, "main": MAIN, "unreleased": UN3}
+    st: dict = {"own_runs": [3]}
+    w = rk.World(None, cfg(tmp_path), {"heads": pick, "last_release": 30, "results": {"dispatch": 41}})
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert st["release"]["runs"] == [41, 41] and st["own_runs"] == [3, 41, 41]
+    br = st["release"]["test_branch"]
+    at(monkeypatch, "2026-11-17T01:30:00+00:00")
+    theirs = {**run(G1, "workflow_dispatch", at="2026-11-17T01:20:00Z", rid=99), "headBranch": br}
+    out = go(tmp_path, heads=pick, state=st, runs={"ci.yml": [theirs], "e2e.yml": [theirs]})
+    assert out["state"]["release"]["phase"] == "testing" and "cut" not in [
+        d.split(":")[0] for d in out["did"]
+    ]
+    assert "ci none" in out["lines"][-1]
+    assert out["state"]["own_runs"] == [3, 41, 41]
+    ours = {**run(G1, "workflow_dispatch", at="2026-11-17T01:00:00Z", rid=41), "headBranch": br}
+    out = go(tmp_path, heads=pick, state=st, runs={"ci.yml": [theirs, ours], "e2e.yml": [theirs, ours]})
+    assert "cut" in [d.split(":")[0] for d in out["did"]]
+
+
+def test_the_state_keeps_only_the_newest_own_run_ids(tmp_path):
+    st = {"own_runs": list(range(1, 200)) + ["x", True]}
+    w = rk.World(
+        None, cfg(tmp_path), {"heads": {"develop": DEV, "main": MAIN, "unreleased": []}}, known=KNOWN
+    )
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert st["own_runs"] == list(range(200 - rk.OWN_RUNS_KEPT, 200))
 
 
 def test_a_run_started_by_hand_on_a_side_branch_is_never_the_releases_program(tmp_path, clone):
