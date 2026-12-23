@@ -3099,7 +3099,7 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .ticket-talk.talk-line{display:grid;gap:var(--s2)}
 
 /* Sign-in doors (ORCH-1035, ORCH-3035, ORCH-3033): a full-page screen over the app before it can be used. .door covers
-   the page; .door-card is a sign-in card (title, fields, one button); .door-help says whom to ask for a sign-in link. */
+   the page; .door-card is a sign-in card (title, fields, one button); .door-help is one case with its next step (your own workspace, a guest). */
 .door{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:24px 16px;overflow:auto;background:var(--bg);animation:door-in var(--dur-base) var(--ease-enter)}
 @keyframes door-in{from{opacity:0}to{opacity:1}}
 .door-inner{display:grid;justify-items:center;gap:24px;width:min(640px,100%)}
@@ -3114,9 +3114,7 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .door-help-title{margin:0;font-size:16px;line-height:24px;font-weight:600}
 .door-help p{margin:0;color:var(--text-muted);font-size:14px;line-height:20px}
 .door-help strong{color:var(--text);font-weight:600}
-.door-hint{display:grid;gap:4px;margin:8px 0 0;padding-top:12px;border-top:1px solid var(--border)}
-.door-help .door-hint p{color:var(--text-faint);font-size:12px;line-height:16px}
-.door-hint code{font-family:var(--font-mono);color:var(--text-muted);white-space:nowrap}
+.door-help code{font-family:var(--font-mono);white-space:nowrap}
 /* Password door and setup (ORCH-3035): the 6-digit code field, the authenticator QR box, the ten recovery codes */
 .door-steps-box{display:grid;justify-items:center;width:min(400px,100%)}
 .door-steps-box>.door-card{width:100%}
