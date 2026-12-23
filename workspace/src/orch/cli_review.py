@@ -1182,6 +1182,8 @@ def _undo(args, root: Path) -> None:
     if q is not None and not re.fullmatch(r"q[0-9]{1,4}", q):
         raise Refused("Give the question like q3.")
     res = autoreview.undo(root, tid, who, q)
+    if res["undone"] == "itself":  # ORCH-4904: the part of orch that did it acts at its next look
+        return _out(args, res, f"{res['key']}: {res['question']} is now: {res['answer']}.")
     said = {
         "accept": "back in Review for you, with “I review the result” on",
         "back": "back in Review for you, with “I review the result” on; the helper's new task is gone",

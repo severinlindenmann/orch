@@ -1,10 +1,10 @@
 """ORCH-4006: outside ways in to the Inbox (a webhook address with files, a mail, another workspace, a tool).
 
-Every outside drop waits in the Inbox marked from outside, is note-only (never starts a helper) and is matched
-only to tickets its sender is linked to: a webhook to the ticket its address was made for, a tool or webhook
-to the tickets a person put its drops on, another workspace to the tickets it sent or we wrote to it about; a
-mail
-to none (a From line can be forged). Files are kept byte for byte.
+Every outside drop waits in the Inbox marked from outside and is note-only (never starts a helper). Its sender
+may name only a ticket it is linked to: a webhook the ticket its address was made for, a tool or webhook the
+tickets a person put its drops on, another workspace the tickets it sent or we wrote to it about; a mail none
+(a From line can be forged). orch may propose any open ticket for a mail, webhook or tool (ORCH-4499,
+test_inbox_codes). Files are kept byte for byte.
 """
 
 from __future__ import annotations
@@ -73,36 +73,32 @@ def test_a_tool_names_a_ticket_it_is_not_linked_to_no_proposal(proj, starts):
     assert r["not_linked"] and "proposed" not in r
     assert all("guess" not in _row(proj, x["id"]) for x in r["items"])
     assert "not linked" in inbox_drop.text_drop(r)
-    assert inbox_suggest.reachable(proj, _row(proj, r["items"][0]["id"])) == []
     assert starts == [] and not _chat(proj, tid)
 
 
-def test_a_tool_a_person_linked_gets_proposals_and_guesses_only_there(proj, starts):
-    tid, other = _ticket(proj, "Invoice Meier"), _ticket(proj, "Kitchen")
+def test_a_tool_a_person_linked_may_name_that_ticket(proj, starts):
+    tid = _ticket(proj, "Invoice Meier X7K9P2")
     first = inbox_drop.drop(proj, text="first", source="tool", frm="crm", by="orch")
     inbox_drop.put(proj, [first["batch"]], tid, how="person", by=ME)
     assert inbox_drop.linked(proj, "tool", "crm") == {tid}
     assert inbox_drop.linked(proj, "tool", "other-tool") == set(), "links are per sender"
     r = inbox_drop.drop(
-        proj, [("scan.jpg", PIC)], text="second", source="tool", frm="crm", ticket=tid, by="o"
+        proj, [("scan.jpg", PIC)], text="second X7K9P2", source="tool", frm="crm", ticket=tid, by="o"
     )
     e = _row(proj, r["items"][0]["id"])
     assert r["proposed"] and e["guess"]["ticket"]["id"] == tid and e["ticket"] is None
-    assert [t["id"] for t in inbox_suggest.reachable(proj, e)] == [tid]
-    with pytest.raises(Refused, match="may not reach"):
-        inbox_drop.put(proj, [r["batch"]], other, how="guess", by="orch")
     got = inbox_drop.put(proj, [r["batch"]], tid, how="guess", by="orch")
     assert got["put"] and got["started"] == "" and "outside" in got["why_not"]
     assert starts == [], "a put from outside never starts a helper"
 
 
-def test_a_mail_is_never_guessed_and_never_linked(proj):
+def test_a_mail_is_never_linked_but_may_be_proposed_any_open_ticket(proj):
     tid = _ticket(proj, "Invoice Meier")
     r = inbox_drop.drop(proj, text="Mail: invoice", source="mail", frm="a@b.example", by=ME)
     inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME)
     r2 = inbox_drop.drop(proj, text="Mail: again", source="mail", frm="a@b.example", ticket=tid, by=ME)
     assert r2["not_linked"] and inbox_drop.linked(proj, "mail", "a@b.example") == set()
-    assert inbox_suggest.reachable(proj, _row(proj, r2["items"][0]["id"])) is None
+    assert [t["id"] for t in inbox_suggest.reachable(proj, _row(proj, r2["items"][0]["id"]))] == [tid]
 
 
 # ------------------------------------------------------------------ tool: orch inbox drop
