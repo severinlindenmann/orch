@@ -24,7 +24,11 @@ async function rulesLoad(force = false) {
     if (!res.ok) throw new Error(String(res.status));
     const d = await res.json();
     if (!Array.isArray(d?.changes) || !Array.isArray(d?.areas)) throw new Error('shape');
-    rlUi.data = d; rlUi.failed = false; rlUi.more = d.changes.length >= RL_PAGE;
+    // earlier changes the person loaded stay under a fresh first page (the page reads again every 20 s)
+    const last = d.changes[d.changes.length - 1], have = new Set(d.changes.map(rlKey));
+    const kept = last && d.changes.length >= RL_PAGE ? rlArr(rlUi.data?.changes).filter(c => c && !have.has(rlKey(c)) && String(c.at) < String(last.at)) : [];
+    rlUi.more = kept.length ? rlUi.more : d.changes.length >= RL_PAGE;
+    rlUi.data = kept.length ? {...d, changes:d.changes.concat(kept)} : d; rlUi.failed = false;
   } catch (_) { rlUi.failed = true; }
   finally { rlUi.loading = false; rlUi.at = Date.now(); }  // a failed read waits as long as a good one
   if (route().kind === 'rules') render();

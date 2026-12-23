@@ -178,7 +178,8 @@ function listRow(key, title, meta, action, attrs = {}) {
 }
 // A long add-on question (a whole proposal) shows as its first sentence; the full text is in the question card.
 function shortQuestion(text) {
-  const first = String(text || '').split(/(?<=[?.])\s/)[0].trim();
+  // "e.g." and "i.e." end no sentence
+  const first = String(text || '').split(/(?<![\s(](?:e\.g|i\.e)\.)(?<=[?.])\s/)[0].trim();
   return first.length > 110 ? first.slice(0, 107) + '…' : first;
 }
 // Changes a helper made in its own copy, waiting to be added to the person's files (the signed copies.approve path).
