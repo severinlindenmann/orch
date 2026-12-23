@@ -260,8 +260,6 @@ def held_by(
         return name, _ts(w.get("at"))
     if not names or root is None or not isinstance(w.get("ref"), str):
         return None
-    from orch import history
-
     want = f"Waiting: {w['ref']}"
     for h in reversed(history.lines(root, ticket)):
         by = str(h.get("by") or "")
