@@ -191,7 +191,8 @@ def test_a_pass_that_could_not_save_its_state_shows_its_reason(on, monkeypatch, 
     status = cli.status_result(on, cli.DEFAULTS | cli.read(on, "settings"))
     assert status["last_error"] == failed["last_error"]
     assert "Problem: [Errno 2] No such file or directory" in cli.status_line(status)
-    lp.run_forever(once=True)  # another pass held the step lock: no problem of this one, and the old one is gone
+    # another pass held the step lock: no problem of this one, and the old one is gone
+    lp.run_forever(once=True)
     assert info(on)["last_error"] is None
 
 
