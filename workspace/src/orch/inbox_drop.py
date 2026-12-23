@@ -360,11 +360,12 @@ def drop(
 
 
 def linked(root: Path, source: str, frm: str, rows: dict[str, dict] | None = None) -> set[str]:
-    """ORCH-4006: the ticket ids an outside sender may be matched to (a proposal it names, a guess).
+    """ORCH-4006: the ticket ids an outside sender is linked to: it may name them in its own field, and
+    the model sees them first. (A guess may propose any open ticket to a mail, webhook or tool: ORCH-4499.)
     - another workspace: the tickets it sent us or we wrote to it about (the router's rule);
     - a webhook: the ticket its address was made for (the relay says it with each call), and
     - a webhook or a tool: the tickets a person already put its drops on.
-    Mail is linked to nothing: a From line can be forged, so a mail waits until a person puts it."""
+    Mail is linked to nothing: a From line can be forged."""
     if source == "workspace":
         from orch import inbox_suggest
 
@@ -568,8 +569,7 @@ def put(
         if how in ("guess", "agent") and e.get("secret"):  # a person decides where a secret goes (ORCH-4172)
             raise Refused(f"{e['id']} holds a secret: a person puts it on a ticket.")
         if how == "guess":
-            reach = inbox_suggest.reachable(root, e)
-            if reach is None or tid not in {x["id"] for x in reach}:
+            if not inbox_suggest.may_go_by_itself(root, e, tid):
                 raise Refused(f"The sender of {e['id']} may not reach {key}.")
         todo.append(e)
     have = set(((t.get("ext") or {}).get("relay") or {}).get("messages") or [])
@@ -768,13 +768,9 @@ def back_to_inbox(root: Path, refs: list[str], *, by: str) -> dict:
     return {"back": back}
 
 
-UNLOCK_AFTER = 30  # ORCH-3997 challenge: a source's level unlocks after about 30 of your decisions on it
-
-
 def decisions(rows: list[dict]) -> dict:
     """ORCH-4002: per source, how many proposals a person decided and how many of them they accepted (put
-    on the proposed ticket, or said right). Settings > Inbox shows "You accepted 41 of 44 proposals" and
-    unlocks a source's level after UNLOCK_AFTER decisions."""
+    on the proposed ticket, or said right). Settings > Inbox shows "You accepted 41 of 44 proposals"."""
     out: dict[str, dict] = {}
     for e in rows:
         g = e.get("guess")
@@ -787,13 +783,19 @@ def decisions(rows: list[dict]) -> dict:
 
 
 SORT_SOURCES = ("phone", "computer", "mail", "webhook", "tool", "workspace")  # the Inbox's sources
+# the owner's pick A on ORCH-4499: from these only a clear booking code goes by itself, never a sureness level
+CODE_ONLY = ("mail", "webhook", "tool")
+# ORCH-4547: said once, when a person turns a source from outside on (the same words: pages/inbox.js)
+OUTSIDE_NOTE = (
+    "A sender can be faked. What orch puts on a ticket stays marked as from outside, "
+    "and a helper on that ticket may read it."
+)
 
 
 def set_sort(root: Path, sources: list[str], on: bool, sure: int | None, *, by: str) -> dict:
     """ORCH-4002, Settings > Inbox: put a source's proposals on their ticket by itself (on/off) and how sure
-    orch must be. A person only. Turning it on or changing the level waits until the person decided
-    UNLOCK_AFTER proposals of these sources (ORCH-3997 challenge: the number must earn its meaning); off
-    always works."""
+    orch must be. A person only, for any source at any time (ORCH-4547, the owner: no 30 decisions first).
+    `outside`: one of these sources is from outside, so whoever turns it on is told OUTSIDE_NOTE."""
     from orch import config
 
     if not str(by).startswith("human:"):
@@ -804,22 +806,23 @@ def set_sort(root: Path, sources: list[str], on: bool, sure: int | None, *, by: 
     sources = list(dict.fromkeys(sources))
     if sure is not None and not config.SORT_SURE_MIN <= sure <= config.SORT_SURE_MAX:
         raise Refused(f"Give a level from {config.SORT_SURE_MIN} to {config.SORT_SURE_MAX}.")
-    if on or sure is not None:
-        d = decisions(inbox_sorted.items(root))
-        done = sum(d.get(x, {}).get("decided", 0) for x in sources)
-        if done < UNLOCK_AFTER:
-            raise Refused(f"Decide {UNLOCK_AFTER - done} more proposals first; then you can turn this on.")
     now = config.sort_on(root)
     want = [x for x in config.SORT_ON_SOURCES if (x in now and x not in sources) or (on and x in sources)]
     config.set_sort_on(root, ",".join(want) or "none", by=by)
     if on and config.sort_mode(root) != "suggest":
         config.set_sort_mode(root, "suggest", by=by)  # sorting by itself works only while orch proposes
-    if sure is not None:
+    leveled = [x for x in sources if x not in CODE_ONLY]  # the others have no level: none is kept for them
+    if sure is not None and leveled:
         lv = config.sort_sure_all(root)
-        for x in sources:
+        for x in leveled:
             lv["by_source"][x] = int(sure)
         config.set_sort_sure(root, config.sort_sure_text(lv), by=by)
-    return {"sources": sources, "on": on, "sure": config.sort_sure(root, sources[0])}
+    return {
+        "sources": sources,
+        "on": on,
+        "sure": config.sort_sure(root, (leveled or sources)[0]),
+        "outside": any(x in OUTSIDE for x in sources),
+    }
 
 
 def waiting_count(root: Path) -> int:
@@ -989,7 +992,6 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
         "groups": out,
         "counts": counts,
         "decisions": decisions(inbox_sorted.items(root)),
-        "unlock_after": UNLOCK_AFTER,
         "sure": {"default": sure["default"], "by_source": sure["by_source"]},
         "sort_on": config.sort_on(root),
     }

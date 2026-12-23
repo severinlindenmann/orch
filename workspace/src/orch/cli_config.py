@@ -769,6 +769,8 @@ def _config_rest(args, root: Path) -> None:
         # ORCH-3063: sure guesses go on the ticket by themselves for these sources. Only a person adds a
         # source (it moves items); anyone may take one away (back to suggest only).
         who = _actor(args)
+        from orch import inbox_drop
+
         want = config._parse_sort_on(args.value)
         if set(want) - set(config.sort_on(root)) and not who.startswith("human:"):
             raise Refused("Only a person turns sorting on: orch config set in their own terminal.")
@@ -782,6 +784,8 @@ def _config_rest(args, root: Path) -> None:
             )
             if config.sort_mode(root) != "suggest":
                 text += " It works once guessing is on: orch config set workflow.sort suggest"
+            if set(value) & set(inbox_drop.OUTSIDE):  # ORCH-4547: the same note as Settings > Inbox
+                text += "\n" + inbox_drop.OUTSIDE_NOTE
         _out(args, {"workflow.sort_on": value}, text)
     elif args.sub == "set" and args.key == "workflow.sort_sure":
         # ORCH-4001: how sure a guess must be to go on its ticket by itself, per source (default 80). Only a

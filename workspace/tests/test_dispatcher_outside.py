@@ -20,6 +20,7 @@ from orch import (
     chatlist,
     companion_summary,
     companion_ws,
+    config,
     dispatcher,
     inbox_chat,
     inbox_daily,
@@ -27,6 +28,7 @@ from orch import (
     inbox_place,
     inbox_points,
     inbox_sorted,
+    inbox_suggest,
     relay,
     tickets,
     webhookcheck,
@@ -90,6 +92,18 @@ def test_an_outside_item_put_on_a_backlog_ticket_keeps_it_there(proj, calm, star
     _refill_on(proj)
     tid = _backlog(proj)
     inbox_drop.put(proj, [_drop(proj, source)], tid, how="person", by=ME)
+    assert _pass(proj) == [] and _status(proj, tid) == "open" and starts == []
+
+
+@pytest.mark.parametrize("source", ["mail", "webhook", "tool"])
+def test_an_item_that_goes_there_by_its_booking_code_keeps_the_ticket_there(proj, calm, starts, source):  # noqa: F811
+    """ORCH-4499: with sorting on, a clear code puts it on the ticket with no person in between."""
+    config.set_sort_mode(proj, "suggest")
+    config.set_sort_on(proj, source)
+    _refill_on(proj)
+    tid = _backlog(proj, "Vietnam trip 55H6TA")
+    mid = _drop(proj, source, "Booking code (PNR): 55H6TA")
+    assert [p["id"] for p in inbox_suggest.run(proj)["put"]] == [mid]
     assert _pass(proj) == [] and _status(proj, tid) == "open" and starts == []
 
 

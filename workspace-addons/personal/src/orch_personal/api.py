@@ -1153,8 +1153,8 @@ def to_orch_inbox(root: Path, who: Who, iid: str) -> dict:
     """ORCH-4006: Send to Inbox. The person copies one mail into the workspace's Inbox (from outside, source
     mail): the mail as a file (from, to, cc, date, subject, text) and its subject as the words. Read only: the
     mail source is only read (`show`), nothing is sent or changed there. A mail waits in the Inbox until a
-    person puts it on a ticket (it is never matched by itself: a From line can be forged) and never starts a
-    helper. The same mail again stays one item."""
+    person puts it on a ticket, or by itself when mail sorting is on and it names a clear booking code
+    (ORCH-4499: a From line can be forged, so nothing else counts), and never starts a helper. The same mail again stays one item."""
     need_person(who, "send a mail to the Inbox")
     try:
         from orch import inbox_drop

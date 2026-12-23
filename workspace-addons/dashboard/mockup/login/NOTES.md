@@ -4,7 +4,8 @@
   "Sign in", "Open your sign-in link in this browser.", then both cases, the owner first (ORCH-4897): "Is this your own
   workspace?" (run `orch login` in the workspace folder) and "Did someone send you this address?" (ask that person for a
   sign-in link, just for you; it works once, then this browser stays signed in). `?state=link`: a sign-in link that was
-  already used or has ended (notice above). `?state=bookmark`: an old `/go/` bookmark (retired in Login 4) lands here with
+  already used or has ended (notice above). `?state=cut`: a link whose code is cut off, too long or has other characters
+  (ORCH-4883). `?state=bookmark`: an old `/go/` bookmark (retired in Login 4) lands here with
   the note that it no longer works.
 - No token field and no "Who is using orch?" picker any more: every sign-in is a person (a link from orch, password
   and code, or the relay).

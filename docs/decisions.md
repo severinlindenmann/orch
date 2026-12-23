@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4980, owner pick on q1): **a person who signs in to the dashboard under their own name works on
+  tickets; the owner runs the computer.** Everything that runs a command or changes helpers, add-ons, relay, publish,
+  updates and settings is owner only. One rule with one list of what everyone may do, not rights per action (R4.1).
 - 2026-12-22 (ORCH-4721, owner picked the full version): **a helper session ends.** Ten quiet minutes after its
   ticket reaches Review, Done or Dropped, or after a day idle; the next start is fresh from the ticket (this replaces
   ORCH-3974, "a closed ticket's session stays until its cache runs out"). After two crashes in a row orch starts the
@@ -20,6 +23,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
+- 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
+  own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
+  no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
+  only the program's own words; nothing leaves the computer.
 - 2026-12-12 (ORCH-4021, owner): **orch publish no longer scans what is inside shared files for secrets** (R5.2
   changed): every compressed video and some pictures were refused. The shared name, every path inside and the
   `--note` are still scanned, and secret-looking files (dot files, keys, `credentials*.json`) stay left out of a
@@ -390,6 +397,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the `make_ticket` Always for the whole workspace). Files sent within 2 minutes of a request's first message join that
   ticket. Only a file with no words and no request waits in the Inbox (narrows ORCH-4006). Everything else in the
   dashboard's Inbox gets one button, "Make ticket and start"; a guess or a helper still never starts anything.
+- 2026-12-22 (ORCH-4890, owner pick A on q1; changes "one or two choices" of ORCH-3902): **up to three short answers on
+  Home.** A plain question (the core's one tap) with up to three answers of 60 letters together is answered in its
+  Needs you row, the suggested one marked Suggested, with the same 5 s Undo and the ticket page's send. More or longer
+  answers, cards and anything the one-tap rule keeps (money, sending, deleting, keys, starting) keep "Open to decide".
 - 2026-12-22 (ORCH-4718, owner picked "Full version" on q1): **no password check on what is written in a chat or a
   question.** Chat texts, chat names, chat cards, commands typed in a chat, questions with their options and answers
   and Run cards are saved as written, also with a publish link, a token or a password in them. A ticket made from
@@ -398,6 +409,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
   Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
   computer that wrote it stays as written, and sync does not pause for it.
+- 2026-12-22 (ORCH-4904, owner pick B on q1, `security`): **orch does not ask its own repeat questions.** A security
+  review with a problem makes no card: the release waits (as before) and one line under Answered names the pull request
+  and the finding, with Release anyway; only a person's click on it lets the release go. A Usage rule the person said is
+  applied at once by `orch usage propose`, with one line and Undo (2 days, while nobody changed the rule since). This
+  replaces "a rule said becomes a card the person applies" (ORCH-3037). Accepted: a helper names the person's words
+  itself; every change is in the Usage history with those words.
 - 2026-12-22 (ORCH-3386, relay partners step 4): **a link between two workspaces is live only while both admins have
   it on, per direction, and passes plain texts only.** Workspaces keep their real ids across relays, so a message
   travels byte for byte and no message format changes (this replaces the stand-in ids and the `fed` field
@@ -409,18 +426,28 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
-- 2026-12-22 (ORCH-4652, part of ORCH-4528, owner): **the dispatcher may fill Ready from Backlog, off by default.** With
-  `workflow.ready_low` set (0 = off) and fewer tickets than that ready to start, one pass moves up to
-  `workflow.ready_fill` (default 8) from Backlog to Ready. It skips a person's ticket, titles that start with later,
-  draft, plan, experiment or feature wish, sub-tickets of a plan that waits for a yes, Factory runs and work from
-  outside (another workspace, a mail, a call, a webhook, a tool), and moves a ticket only once, so a person moving it back wins. Without the setting ORCH-2502
-  holds as before: nothing in Backlog starts by itself.
+- 2026-12-22 (ORCH-4499, owner pick A on q1): **outside Inbox items get a proposed ticket; only a clear booking code
+  goes by itself.** A mail, webhook or tool item may be proposed any open ticket. With sorting on for its source, it
+  goes there by itself only when a clear code (6 or more capital letters and digits, really mixed) stands on exactly
+  one open ticket: a note, never a start. A ticket key, a plain number and the model's guess stay proposals at any
+  level, because a sender can be faked. This replaces "mail gets no guess" and "only linked tickets" of ORCH-4006.
+- 2026-12-22 (ORCH-4547, the owner on q1): **a person turns sorting on for any source at once.** The lock of about 30
+  decided proposals per source (ORCH-3997 challenge) is gone from Settings > Inbox and `orch inbox sort`; "You
+  accepted 41 of 44 proposals" stays as information. Off stays the default and only a person turns a source on. A
+  source from outside says once, when it is turned on, that a sender can be faked and a helper may read the note.
+  Mail and website forms have no sureness level: only a clear booking code goes by itself (pick A on ORCH-4499).
 - 2026-12-22 (ORCH-4787, owner: what the Manager does by hand becomes a fix in orch): **a free helper place is
   filled within a minute.** The automation add-on's pass (every minute, no AI call) also moves the line for a free
   place, not only a full `orch run tend`. While others wait in line, the session of a finished ticket ends after 2
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
+- 2026-12-22 (ORCH-4652, part of ORCH-4528, owner): **the dispatcher may fill Ready from Backlog, off by default.** With
+  `workflow.ready_low` set (0 = off) and fewer tickets than that ready to start, one pass moves up to
+  `workflow.ready_fill` (default 8) from Backlog to Ready. It skips a person's ticket, titles that start with later,
+  draft, plan, experiment or feature wish, sub-tickets of a plan that waits for a yes, Factory runs and work from
+  outside (another workspace, a mail, a call, a webhook, a tool), and moves a ticket only once, so a person moving it back wins. Without the setting ORCH-2502
+  holds as before: nothing in Backlog starts by itself.
 - 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was

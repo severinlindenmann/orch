@@ -894,7 +894,9 @@ def reply_ticket(root: Path, ref: str, text: str, summary: str | None = None) ->
     """The helper answers in a ticket's chat (`orch chat reply --ticket <id>` on a ticket that is not the
     workspace Chat): one chat line on the ticket by the helper."""
     text = _ticket_text(text)
-    short = tickets.clean_summary(summary) or msgsummary.require(text, None, "chat answer")  # ORCH-2539
+    short = tickets.clean_summary(summary) or msgsummary.require(
+        text, None, "chat answer", f"orch chat reply --ticket {ref}"
+    )  # ORCH-2539
     t = _chat_ticket(root, ref)
     who = tickets.current_actor()
     mid = tickets.chat_line_id()

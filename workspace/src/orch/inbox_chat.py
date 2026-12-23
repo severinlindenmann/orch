@@ -262,7 +262,7 @@ def _close_request(root: Path, old: dict, mid: str, to_words: str, by: str) -> s
     return q["id"]
 
 
-def _reopen_request(root: Path, t: dict, mid: str, by: str) -> str:
+def _reopen_request(root: Path, t: dict, mid: str, by: str, held: bool = False) -> str:
     """ORCH-3470: Undo of _close_request (the item moved back): the question is open again, the ticket waits
     for the person's OK, and the held pickup holds again. Returns the question id ("" when not ours)."""
     from orch import relay  # relay imports inbox_sorted
@@ -285,14 +285,14 @@ def _reopen_request(root: Path, t: dict, mid: str, by: str) -> str:
         rec.pop("not_started", None)
         rec["hold"] = q["id"]
 
-    with relay.locked(root):
+    with contextlib.nullcontext() if held else relay.locked(root):  # not reentrant
         relay._pickups_edit(root, hold)
     if not tickets.reopen_question(root, t["id"], q["id"], by, f"Undo: {q['id']} is open again"):
         return ""
     return q["id"]
 
 
-def move(root: Path, mid: str, to: str, *, by: str, title: str = "") -> dict:
+def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool = False) -> dict:
     """A person moves item `mid` to a ticket (key or id), to "chat" (Keep in Chat) or to "new" (a new ticket
     named `title`, else the item's summary). Returns {id, from, to, changed, old_helper, started, why_not}."""
     if not str(by).startswith("human:"):
@@ -340,7 +340,7 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "") -> dict:
             # read it before, else the whole item: its queued input was taken back on the way out)
             inbox_sorted.place(root, item, {"id": target["id"], "key": target.get("key")}, "put", by=by)
             with contextlib.suppress(Refused, OSError, ValueError):
-                if _reopen_request(root, target, mid, by):
+                if _reopen_request(root, target, mid, by, held):
                     res["request"] = "open again"
             moves = len(item.get("earlier") or [])
             if any(runs.read_state(root, target["id"], _pids(mid, target["id"], moves)).values()):
