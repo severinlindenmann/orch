@@ -369,13 +369,14 @@
   async function edit(it, d) {
     const box = d.querySelector('.stack');
     box.replaceChildren(h('p', {className: 'muted', text: 'Loading…'}));
-    let item;
+    let item, status = 0, said = '';
     try {
       const r = await fetch(P + '/api/item/' + encodeURIComponent(it.edit.id), {cache: 'no-store'});
-      if (!r.ok) throw new Error((await r.text()).slice(0, 300) || 'No answer.');
+      status = r.status;
+      if (!r.ok) { said = await r.text(); throw new Error('refused'); }
       item = await r.json();
     } catch (e) {
-      box.replaceChildren(h('div', {className: 'banner error', role: 'alert'}, h('p', {text: e.message || 'It could not be opened.'})));
+      box.replaceChildren(h('div', {className: 'banner error', role: 'alert'}, h('p', {text: failText(status, said, 'It could not be opened. Close this and try again.')})));
       return;
     }
     d.querySelector('.sheet-h h2').textContent = 'Edit ' + item.name;
@@ -510,15 +511,20 @@
     for (const id of ['loading', 'error', 'loaded']) $(id).hidden = id !== which;
     $('view-region').setAttribute('aria-busy', String(which === 'loading'));
   }
+  // the sentence for a failed read, never the server's raw answer or the browser's own words (ORCH-4856)
+  const failText = (status, said, other) => window.UI?.failText ? window.UI.failText(status, said, other) : other || 'orch did not answer. Try again in a moment.';
   async function load(fresh) {
+    let status = 0, said = '';
     try {
       const r = await fetch(P + '/api/page' + (fresh ? '?fresh=1' : ''), {cache: 'no-store'});
-      if (!r.ok) throw new Error((await r.text()).slice(0, 200) || 'No answer.');
+      status = r.status;
+      if (!r.ok) { said = await r.text(); throw new Error('refused'); }
       model = await r.json();
       show('loaded');
       draw();
     } catch (e) {
-      $('error-text').textContent = e.message || 'No answer.';
+      console.error(e);
+      $('error-text').textContent = failText(status, said);
       show('error');
     }
   }

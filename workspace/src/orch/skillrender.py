@@ -122,14 +122,21 @@ def facts_for(root: Path, skill: str, spec: dict) -> dict[str, bool]:
 
 
 def remember_rights(root: Path, who: dict) -> None:
-    """Keep what the publish server allows this workspace (files, apps, permanent, public, raw) for it."""
+    """Keep what the publish server allows this workspace (files, apps, permanent, public, raw) for the skill,
+    and the biggest file it takes (publish.file_limit)."""
     from orch import net
 
     p = root / ".orch" / "secrets" / "publish.json"
     cfg = _json(p)
     rights = who.get("rights") if isinstance(who, dict) else None
-    if cfg and isinstance(rights, dict) and cfg.get("rights") != rights:
-        net.write_json(p, {**cfg, "rights": {k: bool(v) for k, v in rights.items()}}, True)
+    new = {}
+    if isinstance(rights, dict):
+        new["rights"] = {k: bool(v) for k, v in rights.items()}
+    mb = who.get("max_file_mb") if isinstance(who, dict) else None
+    if type(mb) is int and mb > 0:
+        new["max_file_mb"] = mb
+    if cfg and any(cfg.get(k) != v for k, v in new.items()):
+        net.write_json(p, {**cfg, **new}, True)
 
 
 # ---------------------------------------------------------------- the GitHub skill (a local fact)
