@@ -1729,6 +1729,22 @@ class World:
         """A question on the role ticket through `orch ask` (the same card a helper makes)."""
         return self.orch(["ask", *args, "--by", BY])
 
+    def itself(self, ref: str, line: str, taken: str, back: str, facts: list[str]) -> str | None:
+        """ORCH-4904: one line on the role ticket about what the keeper did without asking, with the way back
+        only a person takes (tickets.did_itself). Its question id; None in a dry run. May raise Refused."""
+        if self.sim is not None:
+            return f"q_line{len(self.did)}"
+        if self.dry:
+            return None
+        tid = tickets.resolve(self.root, ref)
+        return tickets.did_itself(self.root, tid, line, taken, back, BY, facts=facts, stays=True)["id"]
+
+    def itself_over(self, ref: str, qid: str, why: str) -> None:
+        self.did.append(f"line-over:{qid}")
+        if self.sim is None and not self.dry:
+            with contextlib.suppress(Refused, OSError, ValueError):
+                tickets.itself_over(self.root, tickets.resolve(self.root, ref), qid, why, BY)
+
     def secret_free(self, text: str) -> bool:
         return not secret_lines(text, self.root)
 
