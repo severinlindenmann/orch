@@ -149,6 +149,13 @@ def pick_name(root: Path, body: dict[str, str]) -> str | None:
     name = name[:NAME_MAX].strip("-") or "key"
     if keystore.env_denied(name.replace("-", "_").upper(), "env"):
         name = f"{name}-key"
+    return _free_name(root, name)
+
+
+def _free_name(root: Path, name: str) -> str:
+    """`name`, or name-2, name-3 ... when a key or a profile has it already."""
+    from orch import keystore
+
     try:
         taken = set(keystore.read_profiles(root)) | {k["name"] for k in keystore.list_keys(root)}
     except Refused:
@@ -157,6 +164,66 @@ def pick_name(root: Path, body: dict[str, str]) -> str | None:
     while name in taken:
         name, n = f"{base}-{n}", n + 1
     return name
+
+
+# ---------------------------------------------------------------- a key pasted into an answer (ORCH-5203)
+
+# The makes of key an answer is read for, and the name each gets: only a key with a known start (the one
+# scanner's own patterns). A password after a label, a web address, a publish link or a login token stays in
+# the answer as written (ORCH-4718): nothing here guesses.
+ANSWER_NAMES = {
+    "api-key": "api-key",
+    "github-token": "github-token",
+    "gitlab-or-slack-token": "token",
+    "aws-key": "aws-key",
+    "api-token": "api-token",
+}
+
+
+def in_answer(root: Path, text: str) -> tuple[str, str, str] | None:
+    """(name, value, the answer with [key <name>] where the value was) when a person's answer holds one key
+    of a known make; None when it holds none, or two different ones (then it is saved as written). The answer
+    is never refused for it."""
+    from orch import secretscan
+
+    found: dict[str, str] = {}
+    for kind, rx in secretscan.PATTERNS:
+        if kind in ANSWER_NAMES:
+            for m in rx.finditer(text):
+                found.setdefault(m.group(0), kind)
+    if len(found) != 1:
+        return None
+    value, kind = next(iter(found.items()))
+    if len(value) < MIN_LEN or len(value) > 4096 or not secretscan._random_piece(value):
+        return None  # plain words with a key's start (sk-learn-...) are no key
+    name = _free_name(root, ANSWER_NAMES[kind])
+    return name, value, text.replace(value, f"[key {name}]")
+
+
+def keep_answer(root: Path, name: str, value: str, ticket: str, who: str) -> bool:
+    """Keep the key of an answer for its ticket's helper before the answer is saved. False when it could not
+    be kept (no key store here, a damaged file): the answer is then saved as written, never lost."""
+    from orch import cli_secret
+
+    try:
+        cli_secret.keep_new_key(root, name, "token", value, ticket, who, fresh=True)
+    except (Refused, OSError):
+        return False
+    return True
+
+
+def drop_answer(root: Path, name: str, ticket: str) -> None:
+    """The answer was not saved after all: the key kept for it a moment ago goes again. Best effort."""
+    from orch import home as orch_home
+    from orch import keystore
+
+    with contextlib.suppress(Refused, OSError):
+        with orch_home._key_lock(orch_home.key_dir(root)):
+            profiles = keystore.read_profiles(root)
+            if profiles.get(name, {}).get("tickets") == [ticket]:
+                del profiles[name]
+                keystore.write_profiles(root, profiles)
+            keystore.remove(root, name)
 
 
 def take(root: Path, name: str, body: dict[str, str]) -> tuple[dict[str, str], str]:
