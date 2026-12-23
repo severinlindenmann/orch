@@ -3114,6 +3114,8 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
         digest = asked.get("question_digest")
         if not isinstance(digest, str) or not digest:  # no digest of the question as sent: never unchecked
             raise Refused(QUESTION_UNCHECKABLE)
+        if via != "phone":  # another workspace's or system's words, not the person's
+            tickets.mark_outside(root, asked["ticket"])
         t, q = tickets.answer(
             root,
             asked["ticket"],
@@ -4472,13 +4474,12 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
         peer = _shown_name(root, msg["from"], "another workspace")
     me = _shown_name(root, _cfg(root)["workspace"], "")
     task, by = _task_of(msg), _by_relay(msg["from"])
-    t = tickets.create(root, f"{peer} wants to: {task}"[:200], by)
-    tid = t["id"]
     b = msg.get("body", {})
     ext = {"origin": "workspace", "from": msg["from"], "allow_message": msg["id"]}
     if named := _shown_name(root, msg["from"], ""):
         ext["from_name"] = named  # shown as who asked (Home: "<Name> asked"); a label only, never checked
-    tickets.ext_set(root, tid, "relay", json.dumps(ext), by)
+    # who asked is in the ticket's first write: it never looks like the person's own ticket
+    tid = tickets.create(root, f"{peer} wants to: {task}"[:200], by, ext={"relay": ext})["id"]
     action = {
         "message": msg["id"],
         "peer": msg["from"],
@@ -6423,6 +6424,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         if mid in r.get("messages", []):
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), mid][-50:]
+        r["outside"] = True  # stays when the id drops off the list (dispatcher.refill)
         _keep_line(r, got)
         tickets.add_history(t, by, line, "relay")
         if t.get("status") == "done":  # Review/Done: the other workspace has more on it
@@ -6665,13 +6667,12 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
         line = line or f"sent {name}"
     title = f"From {who}: {line or 'a request'}"
     title = title if len(title) <= 120 else title[:119].rstrip() + "…"
-    tid = tickets.create(root, title, by)["id"]
     ext: dict = {"origin": "workspace", "from": frm, "request_message": mid}
     if named := _shown_name(root, frm, ""):
         ext["from_name"] = named  # shown as who asked; a label only, never checked
     if pt := _peer_ticket(msg):
         ext["peer_ticket"], ext["peer_key"] = pt  # their next message about it finds this ticket
-    tickets.ext_set(root, tid, "relay", json.dumps(ext), by)
+    tid = tickets.create(root, title, by, ext={"relay": ext})["id"]
     if may_give_tasks(root, frm):
         tickets.apply_op(
             root,
@@ -6859,6 +6860,7 @@ def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
         if mid in r.get("messages", []):
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), mid][-50:]
+        r["outside"] = True  # stays when the id drops off the list (dispatcher.refill)
         tickets.add_history(t, _by_relay(frm), line, "relay")
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -7031,6 +7033,8 @@ def _ticket_for(root: Path, msg: dict) -> str:
     b, by = msg["body"], f"agent:relay from {msg['from']}"
     peer = clean_untrusted(name_of(root, msg["from"]), 60) or msg["from"]
     v2 = isinstance(msg.get("v2"), dict)
+    # the lasting mark beside the message id, which drops off the list; the person's own phone needs none
+    mark = {} if msg["from"].startswith("ph_") else tickets.outside_ext()["relay"]
     if v2:  # a v2 command (commands.py): a phone is named as the person's phone, never by its id
         from orch import commands
 
@@ -7047,6 +7051,8 @@ def _ticket_for(root: Path, msg: dict) -> str:
             if commands.is_open_chat(root, msg):  # Add to this chat (ORCH-2814)
                 who = commands._names(root, (commands.record(root, msg) or {}).get("members") or [])
                 line = f"{peer} asked to add {who or 'a workspace'} to this chat"
+            if mark:
+                tickets.mark_outside(root, on)  # before their words are on it
             tickets.apply_op(
                 root,
                 on,
@@ -7064,6 +7070,8 @@ def _ticket_for(root: Path, msg: dict) -> str:
                 and r.get("from") == msg["from"]
                 and t.get("status") not in tickets.CLOSED
             ):  # remember this message too, so a second `done` finds the same ticket
+                if mark:
+                    tickets.mark_outside(root, t["id"])
                 if (atid := _allow_ticket(root, msg["id"])) is not None and atid != t["id"]:
                     _merge_allow(root, atid, t["id"], by)  # before the record below: safe to run twice
                 more = [*r.get("messages", []), msg["id"]]
@@ -7081,6 +7089,8 @@ def _ticket_for(root: Path, msg: dict) -> str:
             r = copy.get("ext", {}).get("relay", {})
             if (atid := _allow_ticket(root, msg["id"])) is not None and atid != copy["id"]:
                 _merge_allow(root, atid, copy["id"], by)
+            if mark:
+                tickets.mark_outside(root, copy["id"])
             more = [*r.get("messages", []), msg["id"]]
             tickets.apply_op(
                 root,
@@ -7101,6 +7111,8 @@ def _ticket_for(root: Path, msg: dict) -> str:
     atid = _allow_ticket(root, msg["id"])  # the allow question's ticket becomes the task's ticket
     if atid is not None:
         tid = atid
+        if mark:
+            tickets.mark_outside(root, tid)
 
         def retitle(tk):
             tk["title"] = title
@@ -7110,10 +7122,9 @@ def _ticket_for(root: Path, msg: dict) -> str:
 
         tickets.apply_op(root, tid, retitle, by=tickets.SYSTEM)
     else:
-        tid = tickets.create(root, title, by)["id"]
         # a re-run after a crash finds this ticket (allow_message) and reuses it, never makes a second
-        first = {"allow_message": msg["id"], "from": msg["from"]}
-        tickets.ext_set(root, tid, "relay", json.dumps(first), by)
+        first = {"allow_message": msg["id"], "from": msg["from"], **mark}
+        tid = tickets.create(root, title, by, ext={"relay": first})["id"]
         if line := _allow_history(root, msg):
             tickets.apply_op(root, tid, lambda tk: tickets.add_history(tk, by, line, "relay"), by=by)
     if not tickets.load(root, tid)["checklist"]:
