@@ -158,7 +158,8 @@ MCP_RETURN_CSP = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri
 
 
 def _mcp_page(title: str, *lines: str) -> bytes:
-    """The small door card with one of the two answers of the way back; the relay says the same (relay/src/mcpreturn.rs)."""
+    """The small door card with one of the two answers of the way back; the other way back says the
+    same (contracts/mcp-return.md)."""
     body = "".join(f'<p class="door-text">{line}</p>' for line in lines)
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
