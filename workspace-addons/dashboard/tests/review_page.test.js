@@ -947,3 +947,14 @@ test('ORCH-3780: an empty Review on a workspace with no tickets offers New ticke
   const kitSrc = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8');
   assert.match(kitSrc, /see=e\.step\|\|\{label:'See answers'/, 'the kit takes the page\'s own empty step');
 });
+
+test('ORCH-4902: every finished result\'s row names its ticket, and the list of results counts its tickets', () => {
+  const c = ctx({});
+  assert.equal(c.reviewRowTitle({kind:'check', title:'Fixed, tests pass.', ticketTitle:'Search keeps its words'}), 'Search keeps its words');
+  assert.equal(c.reviewRowTitle({kind:'choice', title:'Which restaurant?', ticketTitle:'Plan the lunch'}), 'Which restaurant?');
+  const list = {id:'core:results', kind:'results', title:'3 results are ready to close', listTitle:'3 results ready to close', ticket:'3 tickets', rows:[{}, {}, {}]};
+  assert.equal(c.reviewRowTitle(list), '3 results ready to close');
+  c.window.UI = {...c.window.UI, review:{weigh:it => it.rows ? it.rows.length : 1}};
+  const m = c.reviewListModel({items:[list, {id:'a', kind:'choice', title:'Which?'}], answers:{}, index:0});
+  assert.equal(m.total, 4, 'the same number as the menu badge'); assert.equal(m.rows.length, 2);
+});

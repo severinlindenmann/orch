@@ -30,6 +30,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | the panel beside a Review card (owner, 26 Nov, ORCH-2185) | Ticket / Chat / What the helper does (tabs; "Terminal" only when the plain terminal's typing setting is on); in the card's More: Ask about this, Watch the helper | `#review?ticket=<id>&tab=chat\|helper` | Session, Open the session, Remind me |
 | ask a stopped or idle helper to go on (Home, Review, Helpers; ORCH-2521) | Remind (the button; then "Message sent") | `picked: 'nudge'`, `nudgeHelper` | Nudge, Ping, Poke |
 | put a Review card off (owner, 26 Nov; ORCH-3005) | Later (one button; the choices under it are times only: Later today, and for a ticket's question Tomorrow, Next Monday, In a week, which park the ticket); a Review card has no "Not now" | `swipeDeck` `laterDays` | Remind me |
+| close several finished tickets at once on Review (owner, 22 Dec, ORCH-4902) | Results (the card's name); "N results are ready to close"; Close all N / One by one; Look on a row | `closes_in_list` (`orch review list`), card kind `results` | Batch, Bundle, Bulk close, Accept all |
 | sort a list of ideas on Review (owner, 26 Nov, ORCH-2186) | Keep / Later / No per idea; Save (Save, N left for later) | `orch ask --idea`, `ideas`, `left_from` | Approve, Reject, Maybe, Remind me |
 | related item on a ticket (owner W-012 A, 28 Nov) | Link / Links; Add link | `ref`, `refs` | Reference, References, Add reference |
 | evidence on a task | Evidence | `evidence` | Proof, Artifact |
