@@ -760,7 +760,9 @@ HINTS = {
     ),
     "relay done": "orch relay inbox",
     "relay update-request": lambda d, a: (
-        "the person answers the card on the ticket; carry on, orch replies to the sender by itself"
+        "run it without --dry-run to hand the request to orch"
+        if (d or {}).get("dry_run")
+        else "the person answers the card on the ticket; carry on, orch replies to the sender by itself"
         if (d or {}).get("state") == "asking"
         else "carry on; orch updates at the next quiet moment and replies to the sender by itself"
     ),
