@@ -89,8 +89,10 @@ const liveCmdOk = c => c.length > 0 && c.length <= LIVE_CMD_MAX && !/[\x00-\x1f\
 // without may be what a command printed.
 const LIVE_CMD_SHELL = /^```\s*(?:bash|sh|zsh|shell)\s*$/i;
 const LIVE_CMD_PART = /^(?:[!$#%>{}()|&]|(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function)(?:\s|$)|[\w-]+\s*\(\))/;
+// $'...' and quotes inside $(...) nest in ways this walk does not follow: such a block stays words.
+const LIVE_CMD_DEEP = /\$'|\$\([^)]*["'`]/;
 function liveCmdWhole(line) {
-  if (!liveCmdOk(line) || LIVE_CMD_PART.test(line)) return false;
+  if (!liveCmdOk(line) || LIVE_CMD_PART.test(line) || LIVE_CMD_DEEP.test(line)) return false;
   let quote = '';
   for (let i = 0; i < line.length; i++) {
     const c = line[i];

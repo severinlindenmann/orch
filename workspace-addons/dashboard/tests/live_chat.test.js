@@ -186,14 +186,15 @@ test('a bash block with one command per line is one command, joined so a failure
     [{t: 'text', text: 'Run these:'}, {t: 'cmd', text: 'brew upgrade --cask codex && codex --version', lines: ['brew upgrade --cask codex', 'codex --version']},
       {t: 'text', text: 'Then I go on.'}]);
   const row = lines => p('```sh\n' + lines.join('\n') + '\n```')[0];
-  for (const ok of ['cd "My Folder" && ls', 'make 2>&1 | tail -5', 'make &> out.log', "echo 'a; b || c & d # e'", 'echo a\\;b', 'open http://x.ch/#top', 'sudo ls'])
+  for (const ok of ['cd "My Folder" && ls', 'make 2>&1 | tail -5', 'make &> out.log', "echo 'a; b || c & d # e'", 'echo a\\;b', 'open http://x.ch/#top', 'sudo ls', 'echo "$(date)"'])
     assert.equal(row([ok, 'ls']).text, ok + ' && ls', ok);
 });
 
 test('a block that would not stop at the first failure, or is no list of commands, stays words', () => {
   const kind = (lines, lang = 'bash') => C.liveChatParts('```' + lang + '\n' + lines.join('\n') + '\n```')[0].t;
   for (const no of ['a; b', 'a || b', 'a &', '# first', 'a # why', 'cat <<EOF', 'a \\', 'a &&', 'a |', "echo 'open", 'echo "open', 'if true', 'for x in 1 2',
-    'done', '{', 'f() {', '$ ls', '!ls'])
+    'done', '{', 'f() {', '$ ls', '!ls',
+    "echo $'\\'' ; touch f ; echo '", `echo "$(echo '"')" ; touch f ; echo '"'`])
     assert.equal(kind(['ls', no]), 'text', no);
   assert.equal(kind(['ls', 'pwd'], ''), 'text', 'no shell name: it may be what a command printed');
   assert.equal(kind(['a: 1', 'b: 2'], 'yaml'), 'text');
