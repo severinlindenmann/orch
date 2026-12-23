@@ -24,6 +24,7 @@ SERVER_OPS = {
     "app.env.set",
     "link.connect",
     "link.share",
+    "link.upload",
     "logins.code",
     "logins.replace",
     "relay.connect",
