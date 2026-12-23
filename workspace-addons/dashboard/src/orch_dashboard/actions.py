@@ -1357,6 +1357,8 @@ def copy_code(root: Path, orch_bin: str | None, args, session: bool) -> tuple[in
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=30,
             stdin=subprocess.DEVNULL,
             env=human_env(root, orch_bin),
