@@ -156,6 +156,21 @@ def test_unchecked_when_step_not_done(proj, new_ticket, conn):  # noqa: F811
     assert "checked" not in r
 
 
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_mac_proof_never_becomes_a_phone_result(proj, new_ticket, conn, unreadable):  # noqa: F811
+    from orch import macheld
+
+    marker = "private Mac document marker"
+    tid = _evidence_ticket(proj, new_ticket, [("mac.json", doc(marker), "2026-11-11T08:00:00Z")])
+    raw = (proj / ".orch/tickets" / tid / "evidence/mac.json").read_bytes()
+    macheld.add(proj, raw, "mac.json")
+    if unreadable:
+        (proj / ".orch/local/mac-held.json").write_text("not JSON")
+    view = phone_view.view_for(proj, tid)
+    assert not view.get("results")
+    assert marker not in json.dumps(view)
+
+
 def test_secrets_never_leave_in_result_text_kv_or_table(proj, new_ticket, conn):  # noqa: F811
     keystore.add(proj, "api-token", "token", SECRET)
     forms = [SECRET, SECRET.encode().hex(), base64.b64encode(SECRET.encode()).decode()]

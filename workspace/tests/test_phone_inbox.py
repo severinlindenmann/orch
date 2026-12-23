@@ -205,6 +205,37 @@ def test_the_cameras_own_preview_is_the_thumb_of_a_big_jpeg(proj, conn):
     assert conn.blobs[pic["thumb"]["blob_id"]] == small
 
 
+def test_a_mac_picture_in_the_inbox_sends_no_small_preview(proj, conn):
+    """mac.md §2.1: the preview inside a JPEG is made from the file, so the file is checked first."""
+    from orch import macheld
+
+    small = b"\xff\xd8\xff\xe0tiny-preview\xff\xd9"
+    big = _jpeg_with_exif_thumb(small) + b"\x00" * (phone_inbox.THUMB_MAX + 10)
+    macheld.add(proj, big, "photo.jpg")
+    _drop(proj, files=(("IMG_1.jpg", big),))
+    pic = phone_inbox.build(proj, PHONE)["groups"][0]["items"][0]
+    assert not pic.get("thumb") and not conn.blobs
+
+
+@pytest.mark.parametrize("list_ok", [True, False])
+def test_a_mac_picture_in_the_inbox_tells_the_phone_only_its_name(proj, conn, monkeypatch, list_ok):
+    """mac.md §2.1: when, where and with what a photo was taken is read from the file too."""
+    from orch import filemeta, macheld
+
+    meta = {"taken": "2026-12-01T10:00:00", "place": {"lat": 47.05, "lon": 8.3}, "camera": "Phone"}
+    monkeypatch.setattr(filemeta, "cached", lambda *_a: meta)
+    _drop(proj, files=(("a.png", PNG),))
+    item = phone_inbox.build(proj, PHONE)["groups"][0]["items"][0]
+    assert item["meta"] and item["thumb"]
+    if list_ok:
+        macheld.add(proj, PNG, "a.png")
+    else:
+        (proj / ".orch" / "local").mkdir(parents=True, exist_ok=True)
+        (proj / ".orch" / "local" / "mac-held.json").write_text("{not json")
+    item = phone_inbox.build(proj, PHONE)["groups"][0]["items"][0]  # also a preview made before is not named
+    assert item["name"] == "a.png" and "meta" not in item and "thumb" not in item
+
+
 def test_a_secret_item_shows_no_name_words_or_thumb(proj):
     key = "AKIA" + "Q" * 16
     _drop(proj, files=(("keys.txt", f"aws_access_key_id = {key}\n".encode()),))

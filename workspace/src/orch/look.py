@@ -224,28 +224,49 @@ def _shared_file() -> Path:
     return addons.home() / "shared-pages.json"
 
 
-def shared_pages(root: Path) -> bool:
-    """Show the workspace name and icon on shared file pages (default on). Kept per machine, like the lock."""
-    doc = net.read_json(_shared_file(), {})
+def _switch(root: Path, file: Path) -> bool:
+    """A person's on/off choice for this workspace (default on). Kept per machine, like the lock."""
+    doc = net.read_json(file, {})
     v = doc.get(config._perm_key(root)) if isinstance(doc, dict) else None
     return v if isinstance(v, bool) else True
 
 
+def shared_pages(root: Path) -> bool:
+    """Show the workspace name and icon on shared file pages."""
+    return _switch(root, _shared_file())
+
+
 def set_shared_pages(root: Path, on, by: str = "human:owner") -> bool:
-    """Publish: show the workspace name and icon on shared file pages. Only a person (the signed-in dashboard
-    session or a terminal) may change it, either way; an agent is refused. The caller never comes from a
-    request field."""
+    """Publish: show the workspace name and icon on shared file pages."""
+    return _set_switch(root, on, by, _shared_file(), "show_on_shared_pages")
+
+
+def _previews_file() -> Path:
+    return _shared_file().with_name("link-previews.json")
+
+
+def link_previews(root: Path) -> bool:
+    """Chat previews of shared files. Off: nothing unencrypted is made or sent."""
+    return _switch(root, _previews_file())
+
+
+def set_link_previews(root: Path, on, by: str = "human:owner") -> bool:
+    """Publish: chat previews of this workspace's file links. Off removes the ones already there."""
+    return _set_switch(root, on, by, _previews_file(), "link_previews")
+
+
+def _set_switch(root: Path, on, by: str, file: Path, field: str) -> bool:
+    """Only a person (the signed-in dashboard session or a terminal) may change it, either way; an agent is
+    refused. The caller never comes from a request field."""
     if by.startswith("agent:"):
         raise Refused("Only a person can change this. Ask them to switch it in the dashboard.")
     if not isinstance(on, bool):
         raise Refused("Choose on or off.")
     if "publish" in connected(root):
         cfg = net.load_service(root, "publish")
-        net.call_json(
-            "PATCH", cfg["url"] + "/v1/me", net.auth_headers(cfg), {"show_on_shared_pages": on}, timeout=30
-        )
-    doc = net.read_json(_shared_file(), {})
+        net.call_json("PATCH", cfg["url"] + "/v1/me", net.auth_headers(cfg), {field: on}, timeout=30)
+    doc = net.read_json(file, {})
     doc = doc if isinstance(doc, dict) else {}
     doc[config._perm_key(root)] = on
-    net.write_json(_shared_file(), doc)
+    net.write_json(file, doc)
     return on

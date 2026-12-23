@@ -18,6 +18,7 @@ from orch import (
     inbox_points,
     inbox_sorted,
     inbox_suggest,
+    macheld,
     nextstep,
     runs_live,
     ticketchats,
@@ -269,7 +270,9 @@ def dispatch(args, root: Path) -> bool:
     elif args.sub == "points":
         # ORCH-3062: any tool hands a call in; suggest only unless a person put "call" in workflow.sort_on
         try:
-            raw = json.loads(Path(args.file).read_text(encoding="utf-8"))
+            data = Path(args.file).read_bytes()
+            macheld.refuse_if_held(root, data, "The call")  # mac.md §2.1: its card goes to the phone
+            raw = json.loads(data.decode("utf-8"))
         except (OSError, ValueError) as e:
             raise Refused(
                 f"orch cannot read {args.file} as JSON ({e}). Check the file and try again."

@@ -146,7 +146,10 @@ def scan(root: Path, folder: Path, without_content: bool = False, files: list | 
     A refusal in content/ names the row and how to send the report without it (ORCH-1772).
 
     What is checked is what would leave: the files as `payload` gives them (lines sent before left out)."""
+    from orch import macheld
+
     for rel, data, _ in files if files is not None else payload(folder, without_content)[0]:
+        macheld.refuse_if_held(root, data)  # a file from This Mac stays on the workspace, in a report too
         p = Path(rel)
         own = not rel.startswith(ADDED)
         wrote = own and not rel.startswith("screen/")  # orch's own writer made it

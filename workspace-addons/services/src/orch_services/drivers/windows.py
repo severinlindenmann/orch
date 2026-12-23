@@ -170,6 +170,10 @@ class Windows(Driver):
     def entry_path(self, spec: Spec) -> Path:
         return settings_path(spec)
 
+    def installed(self, spec: Spec) -> bool:
+        # the settings file lies in the workspace and may be a copy: ask Task Scheduler
+        return self._run("/Query", "/TN", task_name(spec)).returncode == 0
+
     def install(self, spec: Spec) -> None:
         self._write(spec)
 
@@ -204,6 +208,11 @@ class Windows(Driver):
         if not self._keeper_alive(run) or not winproc.is_same(run.get("pid"), run.get("pid_start")):
             return Status(running=False)
         return Status(running=True, pid=run["pid"], since=_since(run))
+
+    def last_exit(self, spec: Spec) -> int | None:
+        """The exit code the keeper noted when the program ended by itself; None when it was ended or still runs."""
+        code = (self._run_info(spec) or {}).get("exit")
+        return code if isinstance(code, int) and not isinstance(code, bool) else None
 
     def uninstall(self, spec: Spec) -> None:
         self.stop(spec)

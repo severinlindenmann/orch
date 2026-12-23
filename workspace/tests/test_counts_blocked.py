@@ -18,7 +18,7 @@ CODEX_STOPPED = {
 
 
 def _seed_login_block(root):
-    """The walk's case: the chosen helper's login stopped (Home: "The Codex login stopped working.")."""
+    """The walk's case: the chosen helper's login stopped (Home: "Your helper's sign-in stopped working.")."""
     other = {**CODEX_STOPPED, "name": "claude", "label": "Claude", "helper": "claude", "chosen": False}
     health.save(root, [CODEX_STOPPED, other], datetime.now(UTC))
     assert health.last(root), "the seeded login check is read back"
@@ -31,7 +31,7 @@ def test_a_stopped_login_counts_once_everywhere(proj, run):
     # the one source: the chosen helper's login counts; a tool this workspace does not run does not
     assert now["blocked"]["count"] == 1
     assert now["blocked"]["items"] == [
-        {"kind": "login", "name": "codex", "text": "The Codex login stopped working."}
+        {"kind": "login", "name": "codex", "text": "Your helper's sign-in stopped working."}
     ]
     assert now["stuck"] == 0, "stuck stays the blocked tickets only"
     # orch counts ("the numbers every page shows")
@@ -100,8 +100,12 @@ def test_login_words_follow_home():
 def test_a_never_signed_in_login_is_not_signed_in_yet():
     """ORCH-4159 (e2e r12 #4): counts says what Home says for a login that never worked here (ORCH-3402)."""
     never = {**CODEX_STOPPED, "worked": False}
-    assert counts._login_words(never) == "Codex is not signed in yet."
-    assert counts._login_words({**never, "worked": True}) == "The Codex login stopped working."
+    assert counts._login_words(never) == "Your helper is not signed in yet."
+    assert counts._login_words({**never, "worked": True}) == "Your helper's sign-in stopped working."
+    assert counts._login_words({**never, "state": "unreachable"}) == "Your helper cannot be reached."
+    # another tool keeps its own name (ORCH-4755: only the helper tool is "Your helper")
+    github = {"name": "github", "label": "GitHub", "kind": "login", "state": "renew", "worked": True}
+    assert counts._login_words(github) == "The GitHub login stopped working."
 
 
 def test_picking_another_helper_clears_the_old_helpers_block_at_once(proj, run):

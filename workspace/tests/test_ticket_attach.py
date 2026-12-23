@@ -424,12 +424,56 @@ def test_attach_keeps_an_original_only_when_asked_and_only_what_it_says(proj, ru
 
 
 @pytest.mark.parametrize(
-    "hint", ["run.sh", "page.html", "x.svg", "x.exe", "a.zip", "a.pptm", "a.docm", "a.doc", "a.xls", "a.ppt"]
+    "hint", ["x.exe", "setup.msi", "run.bat", "a.pptm", "a.docm", "a.xlsm", "a.doc", "a.xls", "A.EXE"]
 )
-def test_attach_originals_still_refuses_what_can_run(proj, run, hint):
+def test_attach_originals_still_refuses_what_runs_when_opened(proj, run, hint):
     tid = _new(run)
-    with pytest.raises(Refused, match="PDF and Office documents"):
-        tickets.attach(proj, tid, hint, b"PK\x03\x04", "agent:x", originals=True)
+    with pytest.raises(Refused, match="runs when someone opens it"):
+        tickets.attach(proj, tid, hint, b"PK\x03\x04", "agent:x", originals=True, any_type=True)
+    assert tickets.artifacts_list(proj, tid) == []
+
+
+@pytest.mark.parametrize(
+    "hint, data",
+    [
+        ("report.html", b"<!doctype html><p>Report</p><script>1</script>"),
+        ("baseline-queries.sql", b"select 1;\n"),
+        ("check.py", b"print('ok')\n"),
+        ("run.sh", b"#!/bin/sh\necho ok\n"),
+        ("logo.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+        ("analysis.ipynb", b'{"cells": [], "nbformat": 4}'),
+        ("export.zip", b"PK\x03\x04rest"),
+        ("data.parquet", b"PAR1\x00\x01binary\xffPAR1"),
+        ("conf.xml", b"<a/>"),
+    ],
+)
+def test_attach_originals_keeps_any_other_type_byte_for_byte(proj, run, hint, data):
+    """ORCH-3941: a helper's or the person's file of any type goes on the ticket as it is; a phone or another
+    workspace still sends only text, pictures and voice."""
+    tid = _new(run)
+    with pytest.raises(Refused, match="Text files, pictures and voice recordings can"):
+        tickets.attach(proj, tid, hint, data, "agent:x")
+    # the Inbox (outside senders) keeps the short list
+    if hint.rsplit(".", 1)[-1] not in tickets.ATTACH_TEXT:
+        with pytest.raises(Refused, match="PDF and Office documents"):
+            tickets.attach(proj, tid, hint, data, "agent:x", originals=True)
+    r = tickets.attach(proj, tid, hint, data, "agent:x", originals=True, any_type=True)
+    assert r["name"] == hint and (proj / r["path"]).read_bytes() == data
+
+
+@pytest.mark.parametrize("hint", ["noext", ".md", "..", "", "a.toolongextension12"])
+def test_attach_originals_needs_a_name_with_a_type(proj, run, hint):
+    tid = _new(run)
+    with pytest.raises(Refused, match="type at the end"):
+        tickets.attach(proj, tid, hint, b"x", "agent:x", originals=True, any_type=True)
+
+
+def test_attach_originals_still_checks_text_pictures_and_documents(proj, run):
+    tid = _new(run)
+    bad = (("a.png", b"<html>"), ("a.pdf", b"<html>"), ("a.md", b"\x00\x01"), ("a.csv", b"\xff\xfe"))
+    for hint, data in bad:
+        with pytest.raises(Refused):
+            tickets.attach(proj, tid, hint, data, "agent:x", originals=True, any_type=True)
     assert tickets.artifacts_list(proj, tid) == []
 
 
@@ -500,5 +544,8 @@ def test_cli_attach_of_other_bytes_under_that_name_is_still_checked(proj, run, m
         buffer = io.BytesIO(b"<p>two</p>")
 
     monkeypatch.setattr(sys, "stdin", In())
-    code, _, err = run("ticket", "attach", tid, "--name", "page.html", "--by", "agent:x")
-    assert code == 2 and "it shows on the ticket by itself" in err
+    code, out, err = run("ticket", "attach", tid, "--name", "page.html", "--by", "agent:x")
+    # ORCH-3941: a web page may be attached now; other bytes under a taken name get a name of their own
+    assert code == 0, out + err
+    assert (d / "page.html").read_bytes() == b"<p>one</p>"
+    assert (d / "page (2).html").read_bytes() == b"<p>two</p>"

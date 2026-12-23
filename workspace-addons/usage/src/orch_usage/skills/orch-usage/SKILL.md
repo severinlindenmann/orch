@@ -182,6 +182,18 @@ limits and would not reach one within 10 minutes at the current pace, and moves 
 switch it would make while switching is off, and a warning when every account is at or near its limit land in the
 history. Switching is off until the person turns it on. Without the account switcher Usage shows and warns only.
 
+**Order by pace** (subscriptions, on until a person turns it off)
+
+    orch usage pace                                # is it on?
+    orch usage pace on                             # a person only: Usage keeps the order by itself
+    orch usage pace off                            # a person only: the order stays as it is now
+
+Each look puts the subscription that loses more at its weekly reset first: the unused part of its week (up to its own
+weekly limit) per hour left to its own reset. The order moves only when another one loses 1.25 times as much or more, or
+when the first one has no room, and an account with 85 % or more of its 5 hours used is not moved up. API credits, gateways and
+helper tools keep their places, and a place set until a date wins until then. Every move is in the history with both
+numbers. While it is on, a place set by hand for a subscription (`orch usage order`) can move again at the next look.
+
 **Each helper on its own account** (`[usage] route`, ORCH-4396)
 
     orch usage route                               # how helpers get a subscription with room now

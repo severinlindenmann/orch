@@ -97,6 +97,8 @@ OPS = (
     "wa_finish",
     "wa_helpers",
     "wa_delete",
+    "mac_feature",
+    "mac_code_b",
 )
 INBOX = ("mail", "messages")
 
@@ -314,6 +316,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if path == "/api/tickets":
                 return self._json({"tickets": _open_tickets(self.root)})
+            if path == "/api/mac":  # This Mac (ORCH-4453): the Macs, the second lock, code A
+                return self._json(_mac_page(self.root))
         except Refused as e:
             return self._json({"error": str(e)}, 409)
         except Exception:  # noqa: BLE001 - never drop the connection without an answer
@@ -468,7 +472,97 @@ def _act(root: Path, op: str, args: dict):
         ):
             raise Refused("Something is missing in that click. Reload the page and try again.")
         return api.meetings_tickets(root, who, _s(args, "id"), steps)
+    if op == "mac_feature":  # the second lock, one switch per feature
+        from . import mac as mac_mod
+
+        api.need_person(who, "change what helpers may ask your Mac")
+        on = args.get("on")
+        if not isinstance(on, bool):
+            raise Refused("Something is missing in that click. Reload the page and try again.")
+        mac_mod.set_feature(root, _s(args, "feature"), on)
+        return _mac_page(root, fresh=False)
+    if op == "mac_code_b":  # the key check: code B from the Mac, typed here
+        from . import mac as mac_mod
+
+        api.need_person(who, "check your Mac's key")
+        return mac_mod.check_code_b(root, _s(args, "code"))
     raise Refused("Unknown action.")
+
+
+def _mac_page(root: Path, fresh: bool = True) -> dict:
+    """What the This Mac part shows: on/off, the Macs, code A while a check waits, and the feature switches."""
+    from . import mac as mac_mod
+
+    part = store.settings(root)["parts"].get("mac") or {}
+    out = {
+        "features": [
+            {"id": f, "label": mac_mod.ACTIONS[acts[0]][0], "on": mac_mod.feature_on(part, f)}
+            for f, acts in mac_mod.FEATURES.items()
+        ],
+    }
+    if not part.get("on"):
+        return {**out, "on": False, "macs": [], "code": None}
+    if not fresh:
+        return {**out, "on": True}
+    try:
+        got = mac_mod.status(root)
+    except Refused as e:  # the relay is not reachable or not set up: show the part, say why
+        got = {"on": True, "macs": [], "code": None, "problem": str(e)}
+    try:
+        lately = mac_lately(root)
+    except Exception:  # noqa: BLE001 - odd saved requests never hide the page
+        lately = []
+    return {**out, **got, "workspace": mac_mod._ws_name(root), "lately": lately}
+
+
+# how a request to the Mac ended, in the person's words (the Activity list of This Mac)
+_ENDED = {
+    "done": "done",
+    "refused": "you said no on the Mac",
+    "failed": "allowed, but it did not work on the Mac",
+    "expired": "you did not answer on the Mac in time",
+    "cancelled": "cancelled",
+    "not_delivered": "your Mac did not answer",
+    "no_answer": "your Mac did not answer",
+    "unreadable": "the answer could not be opened here",
+    "refused_relay": "the relay refused it",
+    "open": "waiting for your Mac",
+}
+
+
+def mac_lately(root: Path, days: int = 7, limit: int = 20) -> list[dict]:
+    """What helpers asked the Mac in the last days, newest first: the feature, which Mac, how it ended, the ticket."""
+    from . import mac as mac_mod
+
+    since = mac_mod._now_ms() - days * 86_400_000
+    st = mac_mod.load(root)
+    # one row per watched session, not one per click or screen read in it
+    quiet = ("mac.cancel", "mac.check", "mac.session_end", *mac_mod.SESSION_STEPS)
+    rows = []
+    recs = [r for r in st["requests"].values() if isinstance(r, dict)]
+    for rec in sorted(recs, key=lambda r: -int(r.get("at_ms") or 0)):
+        at = int(rec.get("at_ms") or 0)
+        if at < since or rec.get("action") in quiet:
+            continue
+        label = mac_mod.ACTIONS.get(rec.get("action"), (None,))[0]
+        if not label:
+            continue
+        ended = _ENDED.get(rec.get("state"), "waiting for your Mac")
+        if rec.get("state") == "refused" and rec.get("decided") in ("rule", "off"):
+            ended = "the rule on your Mac said no"
+        m = st["macs"].get(rec.get("mac")) or {}
+        rows.append(
+            {
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at / 1000)),
+                "what": label,
+                "mac": m.get("name") or "Your Mac",
+                "ended": ended,
+                "ticket": rec.get("ticket") or None,
+            }
+        )
+        if len(rows) >= limit:
+            break
+    return api._with_keys(root, rows)
 
 
 def _upload_start(size) -> dict:

@@ -63,7 +63,7 @@ pub const SIGNINS_PER_HOUR: i64 = 10;
 /// A sign-in flow of a Mac lives this long (as every flow).
 const LIVE_STREAMS: u32 = 2;
 
-pub const ACTIONS: [&str; 15] = [
+pub const ACTIONS: [&str; 19] = [
     "mac.status",
     "mac.screenshot",
     "mac.whats_open",
@@ -79,9 +79,19 @@ pub const ACTIONS: [&str; 15] = [
     "mac.tell",
     "mac.cancel",
     "mac.check",
+    // wave 2 (ORCH-4580): a watched session for mouse and keyboard
+    "mac.session",
+    "mac.control",
+    "mac.screen_read",
+    "mac.session_end",
 ];
-/// Not counted in the limits (cancel ends a card; check is the key check before a workspace is ticked).
-const FREE_ACTIONS: [&str; 2] = ["mac.cancel", "mac.check"];
+/// Not counted in the limits (cancel ends a card; check is the key check before a workspace is ticked; session_end
+/// ends a session).
+const FREE_ACTIONS: [&str; 3] = ["mac.cancel", "mac.check", "mac.session_end"];
+/// Steps and reads inside a session the Mac allowed: their own bucket (`ctl_per_minute`, `ctl_per_day`), not the
+/// day count of the other actions, so one session does not use up the day. The Mac only runs them inside a running
+/// session; the relay cannot see sessions and only counts.
+const SESSION_ACTIONS: [&str; 2] = ["mac.control", "mac.screen_read"];
 const RESULT_STATUS: [&str; 5] = ["done", "refused", "failed", "expired", "cancelled"];
 const DECIDED: [&str; 4] = ["rule", "once", "always", "off"];
 
@@ -96,6 +106,8 @@ pub struct Limits {
     pub pair_per_day: i64,
     pub mac_per_day: i64,
     pub bytes_per_day: i64,
+    pub ctl_per_minute: i64,
+    pub ctl_per_day: i64,
 }
 
 pub const DEFAULT_LIMITS: Limits = Limits {
@@ -103,6 +115,8 @@ pub const DEFAULT_LIMITS: Limits = Limits {
     pair_per_day: 300,
     mac_per_day: 600,
     bytes_per_day: 1024 * 1024 * 1024,
+    ctl_per_minute: 60,
+    ctl_per_day: 1500,
 };
 const LIMITS_KEY: &str = "mac_limits";
 
@@ -123,12 +137,15 @@ pub fn limits(c: &Connection) -> Limits {
         pair_per_day: n("pair_per_day", DEFAULT_LIMITS.pair_per_day),
         mac_per_day: n("mac_per_day", DEFAULT_LIMITS.mac_per_day),
         bytes_per_day: n("bytes_per_day", DEFAULT_LIMITS.bytes_per_day),
+        ctl_per_minute: n("ctl_per_minute", DEFAULT_LIMITS.ctl_per_minute),
+        ctl_per_day: n("ctl_per_day", DEFAULT_LIMITS.ctl_per_day),
     }
 }
 
 fn limits_json(l: &Limits) -> Value {
     json!({"pair_per_minute": l.pair_per_minute, "pair_per_day": l.pair_per_day,
-        "mac_per_day": l.mac_per_day, "bytes_per_day": l.bytes_per_day})
+        "mac_per_day": l.mac_per_day, "bytes_per_day": l.bytes_per_day,
+        "ctl_per_minute": l.ctl_per_minute, "ctl_per_day": l.ctl_per_day})
 }
 
 /// A refusal with the seconds to wait (`429 rate_limited`, `retry_after`, `Retry-After`).
@@ -1226,6 +1243,57 @@ fn count_request(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
     Ok(())
 }
 
+/// A step or read inside a session: its own bucket per pair (a minute and a day).
+fn count_session(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
+    let l = limits(c);
+    let t = now();
+    for (span, max, why) in [
+        (60, l.ctl_per_minute, "Too many steps to this Mac."),
+        (
+            86_400,
+            l.ctl_per_day,
+            "This workspace sent its steps for today to this Mac.",
+        ),
+    ] {
+        let (n, first): (i64, Option<i64>) = c.query_row(
+            "SELECT COALESCE(SUM(n),0), MIN(at) FROM mac_counts WHERE kind='ctl' AND ws=?1 AND mac=?2 AND at>?3",
+            params![ws, mac, t - span],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if n >= max {
+            return Err(MacErr::Limited(first.map_or(span, |f| f + span - t), why));
+        }
+    }
+    // the Mac as a whole (all workspaces together): twice a pair's minute and day; the Mac itself runs steps only
+    // inside its one running session, so more is only work for it (each request is opened and written down)
+    for (span, max, why) in [
+        (
+            60,
+            l.ctl_per_minute.saturating_mul(2),
+            "This Mac takes no more steps this minute.",
+        ),
+        (
+            86_400,
+            l.ctl_per_day.saturating_mul(2),
+            "This Mac took all its steps for today.",
+        ),
+    ] {
+        let (n, first): (i64, Option<i64>) = c.query_row(
+            "SELECT COALESCE(SUM(n),0), MIN(at) FROM mac_counts WHERE kind='ctl' AND mac=?1 AND at>?2",
+            params![mac, t - span],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if n >= max {
+            return Err(MacErr::Limited(first.map_or(span, |f| f + span - t), why));
+        }
+    }
+    c.execute(
+        "INSERT INTO mac_counts(at,kind,ws,mac,n) VALUES(?1,'ctl',?2,?3,1)",
+        params![t, ws, mac],
+    )?;
+    Ok(())
+}
+
 /// The key check and cancel are outside the request limits, but have their own small one per pair and direction.
 pub const FREE_PER_MINUTE: i64 = 20;
 
@@ -1382,6 +1450,8 @@ async fn ws_request(
     let tx = c.unchecked_transaction()?;
     if FREE_ACTIONS.contains(&action) {
         count_free(&c, &ws, to)?;
+    } else if SESSION_ACTIONS.contains(&action) {
+        count_session(&c, &ws, to)?;
     } else {
         count_request(&c, &ws, to)?;
     }
@@ -2454,6 +2524,8 @@ async fn put_limits(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> R
         pair_per_day: n("pair_per_day", cur.pair_per_day, 100_000)?,
         mac_per_day: n("mac_per_day", cur.mac_per_day, 100_000)?,
         bytes_per_day: n("bytes_per_day", cur.bytes_per_day, 100 * 1024 * 1024 * 1024)?,
+        ctl_per_minute: n("ctl_per_minute", cur.ctl_per_minute, 600)?,
+        ctl_per_day: n("ctl_per_day", cur.ctl_per_day, 100_000)?,
     };
     c.execute(
         "INSERT INTO settings(k,v) VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=excluded.v",

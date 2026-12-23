@@ -53,9 +53,9 @@ module.exports = {
     }, PNG.toString('base64'));
     await box.locator('.attachment-tile', { hasText: 'flyer-shot.png' }).waitFor();
     await shoot(page, 'ticket-pasted-screenshot');
-    // a file of a kind tickets do not take: refused in the box with plain words, nothing added
+    // a program (a file that runs when opened; ORCH-3941: every other type is taken): refused with plain words
     await box.locator('input[type=file]').setInputFiles({ name: 'setup.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('MZ') });
-    must(/only text files, pictures, voice recordings, PDF and Office documents/i.test(await box.locator('.attachment-error').textContent()), 'a refused file does not say why');
+    must(/a program or an Office file with macros cannot be added/i.test(await box.locator('.attachment-error').textContent()), 'a refused file does not say why');
     must(!(await box.locator('.attachment-tile', { hasText: 'setup.exe' }).count()), 'a refused file was added');
     await shoot(page, 'ticket-refused-file');
     // drag a picture over the ticket: the drop label shows; dropping adds it to the box

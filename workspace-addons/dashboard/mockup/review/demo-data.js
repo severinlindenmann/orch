@@ -215,6 +215,9 @@ window.SWIPE_ITEMS=[
  {id:'o3',kind:'choice',kindLabel:'Choose',icon:'cards',ticket:'DT-48',ticketId:'DT-48',ticketTitle:'Export button',task:'o3',when:'today 10:40',title:'Which name for the export button?',
   then:'The helper uses the name you pick.',
   preview:{type:'options',options:[{id:'Export',title:'Export',suggested:true},{id:'Download',title:'Download',text:'Says what happens on a phone.'}]}},
+ /* an option of any length (ORCH-4892): the row shows it whole, the button says Use this answer */
+ {id:'o4',kind:'choice',kindLabel:'Choose',icon:'cards',ticket:'DT-51',ticketId:'DT-51',ticketTitle:'Team lunch',when:'today 10:42',title:'Who pays the deposit for the table?',
+  preview:{type:'options',options:[{id:'Ask finance first',title:'Ask finance first',suggested:true},{id:'Pay the deposit of 200 francs now from the team budget, so the restaurant holds the table for Friday at 12:15, and settle the rest on the day with the company card',title:'Pay the deposit of 200 francs now from the team budget, so the restaurant holds the table for Friday at 12:15, and settle the rest on the day with the company card'},{id:'Cancel the booking',title:'Cancel the booking'}]}},
  {id:'d4',kind:'question',kindLabel:'Plan',icon:'note',ticket:'DT-44',ticketId:'DT-44',ticketTitle:'Invoice reminders',when:'today 10:02',need:'7 invoices are overdue',title:'Send invoice reminders every Monday',
   why:'The helper wants to start a schedule.',okLabel:'Start reminders',signs:true,
   then:'Every Monday 08:00 to customers with invoices older than 30 days (7 today). First one Mon 17 Nov. Nothing is sent before.',
@@ -246,6 +249,10 @@ window.SWIPE_ITEMS=[
   why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'1 step is left',text:'Book the table',fill:'Book the table'},suggest:'no',
   then:'Closes with 1 step not done. Nothing else starts.',/* ORCH-2593: an open step no longer turns Close it off */
   preview:{type:'doc',progress:{done:1,total:2},steps:['Done: Ask the team what they want','Open: Book the table']}},
+ /* ORCH-4615: a result over open sub-tickets: how many are open, and a closing button that says it leaves them open */
+ {id:'d10',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-50',ticketId:'DT-50',ticketTitle:'Summer party',when:'today 09:28',need:'2 of 3 sub-tickets still open',title:'The plan for the day is split into three sub-tickets',
+  okLabel:'Close, leave 2 open',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'2 of 3 sub-tickets still open',text:'Order the food; Send the invitations'},suggest:'no',
+  then:'The ticket is done. Its 2 open sub-tickets stay open.',preview:{type:'doc',progress:{done:1,total:1},steps:['Split the plan into sub-tickets']}},
  {id:'d6',kind:'draft',kindLabel:'Draft',icon:'image',ticket:'DT-29',ticketId:'DT-29',ticketTitle:'Invoice export',task:'d6',about:'Design the export screen',when:'Thu 16:20',title:'Invoice export screen',
   why:'New screen for the October export.',okLabel:'Build it',
   then:'The helper builds the screen. You check it before it is used.',

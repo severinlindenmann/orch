@@ -1,5 +1,5 @@
 """orch usage list|needs|seen|history|limit|period|order|on|off|end|left|spent|for|model|together|add|remove|restore|ask|
-share|pick|switching|act|run|start|stop|status|before-start|gateway|gateway-policy|check
+share|pick|switching|pace|act|run|start|stop|status|before-start|gateway|gateway-policy|check
 (store: store.py; readers: readers/; early switching: switching.py; background process: service.py)."""
 
 from __future__ import annotations
@@ -846,6 +846,8 @@ def run(args) -> int:
         return _only_keys_cmd(args, root, who)
     if cmd == "route":
         return _route_cmd(args, root, who)
+    if cmd == "pace":
+        return _pace_cmd(args, root, who)
     if cmd == "gateway-policy":
         return _gateway_policy_cmd(args, root, who)
     tz, at = when.zone(root), _now()
@@ -937,6 +939,11 @@ def run(args) -> int:
     rule_cmd = cmd in ("limit", "period", "end", "for", "model", "order")
     if changed and rule_cmd and not credit_end and result["rule"].get("ends"):
         nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result)}."
+    if cmd == "order" and changed and result["type"] == "subscription" and not result["rule"].get("ends"):
+        from . import evenpace
+
+        if evenpace.is_on(root):  # else the next look moves it back and nobody knows why
+            nxt += " Usage orders subscriptions by itself. To keep your order: orch usage pace off"
     ends = f", ends {_local(result['credit_ends'], root)}" if result.get("credit_ends") else ""
     if credit_end and changed:
         nxt = SAVED + (" From then on it is not used." if ends else "")
@@ -1259,6 +1266,29 @@ def _check_cmd(args, root: Path) -> int:
     nxt = "Next: orch usage list" if not bad else "Next: fix it, then run orch usage check again"
     _emit(args, {"checks": rows, "next": nxt}, f"{text}\n{nxt}")
     return 0 if not bad or args.json else 3  # JSON (the page's Check): the answer says it, the click worked
+
+
+def _pace_cmd(args, root: Path, who: str) -> int:
+    """`orch usage pace [on|off]` (ORCH-4653): the subscription that loses more at its weekly reset is used first. A
+    person's choice, on until they turn it off; without a value it only says how it is set."""
+    from . import evenpace
+
+    changed = False
+    if args.state is not None:
+        if who.startswith("agent:") or _helper_run():
+            raise Refused("Only a person can turn the order by pace on or off. Ask them to run the command.")
+        changed = evenpace.set_on(root, who, args.state == "on")
+    on = evenpace.is_on(root)
+    if on:
+        text = "Usage puts the subscription that loses more at its weekly reset first, by itself."
+        if not cswap.command():
+            text += " " + NO_SWITCHER
+    else:
+        text = "The order stays as a person set it."
+    text += " This setting counts for every workspace on this computer."
+    nxt = "Next: orch usage list" if on else "Next: orch usage order <account> <place>"
+    said = "" if args.state is None else SAVED + " " if changed else "Already like that. "
+    return _emit(args, {"pace_order": on, "changed": changed, "next": nxt}, f"{said}{text}\n{nxt}")
 
 
 def _loop_cmd(args, root: Path) -> int:
@@ -1728,6 +1758,9 @@ def main(argv=None) -> int:
     )
     s.add_argument("name", help="the helper tool on a ChatGPT plan, or copilot (orch usage list names them)")
     s.add_argument("state", help="on or off")
+    s.add_argument("--by", help=BY)
+    s = p("pace", "Use the subscription that loses more at its weekly reset first, by itself (a person only)")
+    s.add_argument("state", nargs="?", choices=("on", "off"), help="leave out to see how it is set")
     s.add_argument("--by", help=BY)
     s = p("switching", "Turn switching accounts by itself on or off")
     s.add_argument("state", help="on or off")

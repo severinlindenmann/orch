@@ -366,12 +366,28 @@ def bump(d: dict) -> int:
     return d["gen"]
 
 
+def code_id() -> str | None:
+    """Which orch code is installed now (orch and Services), or None when that cannot be told (ORCH-4727)."""
+    try:
+        from orch import addons
+
+        return addons.code_id(("orch-workspace", "orch-services"))
+    except Exception:  # noqa: BLE001 - an older core: then nothing is known about updates
+        return None
+
+
 def mark(root: Path, sid: str, running: bool) -> int:
     """Remember when the service last changed state (the `since` of a stopped service) and what the person wants.
     Returns the new `gen`."""
 
+    code = code_id()
+
     def change(d: dict) -> None:
         d.update(running=running, since=now())
+        for k in ("again", "renew"):  # started or stopped now: nothing left to do after an update
+            d.pop(k, None)
+        if code:
+            d["code"] = code
         bump(d)
 
     return change_state(root, sid, change)["gen"]
