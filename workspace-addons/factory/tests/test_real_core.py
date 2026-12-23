@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from orch_factory import commands, flow
+from orch_factory.store import Refused, Store
 
 REPO = Path(__file__).resolve().parents[3]
 PYTHON = REPO / "workspace/.venv/bin/python"
@@ -102,6 +103,53 @@ def test_real_core_person_clicks_plan_send_and_start(ws, real_orch, proposal):
     crew = flow.crew_add(ws, order, "booking-form")
     assert crew["created"] is True
     assert flow.crew_add(ws, order, "booking-form") == {**crew, "created": False}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("may_finish", "status"), [(False, "review"), (True, "done")])
+def test_real_core_ship_finishes_the_orders_ticket(ws, real_orch, proposal, may_finish, status):
+    """ORCH-5115: a shipped order's ticket stayed Working and then To do for ever."""
+
+    def orch(*args):
+        argv = [str(real_orch), *args, "--json"]
+        out = subprocess.run(argv, cwd=ws, capture_output=True, text=True, timeout=60, check=False)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+
+    if may_finish:
+        (ws / ".orch/config.toml").write_text("[workflow]\nagents_may_finish = true\n")
+    p = json.loads(proposal)
+    p["line"] = [{"stage": "ship", "stop": True, "why": "You decide whether it goes live."}]
+    p["skipped"], p["handovers"] = [], []
+    p["tasks"] = [{**p["tasks"][0], "stage": "ship"}]
+    task = p["tasks"][0]["slug"]
+    order = commands.idea(ws, "Real booking page", b"Draft")["order"]
+    q = commands.propose(ws, order, json.dumps(p).encode())["question"]
+    orch("answer", order, q, "Start", "--by", "human:test")
+    crew = flow.crew_add(ws, order, task)["ticket"]
+    orch("ticket", "status", crew, "done", "--by", "human:test")
+    stop = {"schema": "orch.factory.proposal/1", "kind": "stop", "stage": "ship"}
+    stop["items"] = [{"title": "Booking page", "tag": "cant-undo"}]
+    q = flow.stop(ws, order, json.dumps(stop).encode())["question"]
+    orch("answer", order, q, "Ship it", "--by", "human:test")
+    assert flow.next_step(ws, order)["step"] == "ship"
+    orch("ticket", "status", order, "active", "--by", "agent:test")
+
+    with pytest.raises(Refused, match="recorded as shipped.*no summary.*orch factory ship"):
+        flow.ship(ws, order)
+    assert commands.order_ticket(ws, order)["status"] == "active"
+    assert "finish" in flow.next_step(ws, order)
+    orch("ticket", "summary", order, "The booking page is live.", "--by", "agent:test")
+    assert flow.ship(ws, order)["status"] == status
+
+    ticket = commands.order_ticket(ws, order)
+    assert ticket["status"] == status and ticket["ext"]["factory"]["stage"] == "shipped"
+    step = flow.next_step(ws, order)
+    assert step["step"] == "done" and "finish" not in step
+    assert commands.show(ws, order)["stage"] == "shipped"
+    assert [r["type"] for r in Store(ws).journal_read()].count("shipped") == 1
+    with pytest.raises(Refused, match="already shipped"):
+        flow.ship(ws, order)
 
 
 MAC_FILE = """

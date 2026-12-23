@@ -247,7 +247,13 @@ def a18(e):
         f.human(order, s2["question"], "Ship it")
         nxt = f.f("next", order)
         check(nxt["step"] == "ship", f"next after Ship it: {nxt}")
+        # without a summary core keeps the ticket open: ship says so, and the same command finishes it (ORCH-5115)
+        f.refused("ship", order, why="summary")
+        check("finish" in f.f("next", order), "next does not say the shipped order's ticket is still open")
+        f.w.o("ticket", "summary", order, "The booking page is live.")
         check(f.f("ship", order)["step"] == "done", "ship did not finish")
+        status = f.ticket(order)["status"]
+        check(status in ("done", "review"), f"a shipped order's ticket is still {status}")
         check(f.f("next", order)["step"] == "done", "next is not done after ship")
         check(f.ticket(order)["ext"]["factory"]["stage"] == "shipped", "stage is not shipped")
         rc, out = f.fac("view")
