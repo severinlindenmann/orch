@@ -429,7 +429,7 @@
     const list = [...groups].map(([id, rows]) => ({ id, rows: rows.slice().sort((a, b) => expMs(a) - expMs(b)) }));
     list.sort((a, b) => expMs(a.rows[0]) - expMs(b.rows[0]));
     const all = !next;
-    const row = f => `<article class="item card-row" data-row>${icon('lock')}<div class="grow"><h3>${esc(size(f.size))} · ${esc(expiry(f.expires_at))}</h3><p class="meta">${esc(shared(f.created_at))}</p></div>${menu(`Manage this file from ${workspaceName(f.workspace)}`, `<button class="danger" data-delete="${esc(f.id)}">Delete…</button>`)}</article>`;
+    const row = f => `<article class="item card-row" data-row>${icon('lock')}<div class="grow"><h3>${esc(size(f.size))} · ${esc(expiry(f.expires_at))}</h3><p class="meta">${esc(shared(f.created_at))}</p></div>${menu(`Manage this file from ${workspaceName(f.workspace)}`, `${f.preview ? `<button data-unpreview="${esc(f.id)}">Remove preview</button>` : ''}<button class="danger" data-delete="${esc(f.id)}">Delete…</button>`)}</article>`;
     view.innerHTML = head('Files', 'File names and contents are encrypted. Not even the admin can read them.') + (items.length ? `<p class="meta">${all ? plural(items.length, 'file', 'files') : `Showing ${items.length} of ${total}`} · soonest to expire first</p>` : '') +
       (items.length ? `<section class="card">${list.map(g => {
         const count = all ? g.rows.length : Math.max(g.rows.length, Number(workspaces.find(w => w.id === g.id)?.files) || 0);
@@ -443,6 +443,17 @@
       if (current !== generation) return;
       showFiles(items.concat(page.items || []), page.next, total);
       view.querySelector('#more-files')?.focus();
+    }));
+    view.querySelectorAll('[data-unpreview]').forEach(button => button.addEventListener('click', () => {
+      const file = items.find(f => f.id === button.dataset.unpreview);
+      void run(button.closest('.item'), async () => {
+        const current = generation;
+        await api(`${path('files', file.id)}/preview`, 'DELETE');
+        if (current !== generation) return;
+        file.preview = null;
+        showFiles(items, next, total);
+        notify('Preview removed.');
+      });
     }));
     view.querySelectorAll('[data-delete]').forEach(button => button.addEventListener('click', async () => {
       const file = items.find(f => f.id === button.dataset.delete);
