@@ -16,6 +16,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
   cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
   Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.
+- 2026-12-22 (ORCH-4940, owner): After a new sign-in the relay web app shows the person's earlier chats and tickets: a
+  browser reads what the person's earlier browsers and phone could read, for the workspaces the person still has a
+  right on. Phones keep their rule (what came after they paired). Owner picked A over an empty chat with a line (q1).
 - 2026-12-22 (ORCH-4620): **an MCP sign-in from another device comes back to an https address**, the workspace's own or
   the relay's, one per sign-in server and on the relay also per workspace, so no consent is shared between
   workspaces. Google: the Desktop client stays for the way back on the same computer; the https address needs a "Web
