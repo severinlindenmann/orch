@@ -129,7 +129,8 @@ pub fn chat(c: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
         let members: Vec<String> = serde_json::from_str::<Vec<String>>(&m)
             .unwrap_or_default()
             .into_iter()
-            .filter(|w| *w == h || (talks(c, &h, w) && talks(c, w, &h)))
+            // ORCH-2798: an unlinked member is out too (nothing is stored for it), until it is linked again
+            .filter(|w| *w == h || store::talk_both_ways(c, &h, w))
             .collect();
         json!({"host": h, "members": members})
     }))
@@ -151,8 +152,14 @@ fn speaker(m: &Value) -> &str {
     }
 }
 
-fn talks(c: &Connection, a: &str, b: &str) -> bool {
-    store::rule_flags(c, a, b).is_some_and(|f| f[0])
+/// Does a device of workspace `ws` show stored message `id` (its index line there has the device flag)?
+pub fn on_devices_of(c: &Connection, id: &str, ws: &str) -> bool {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM fan_rows f JOIN messages m ON m.seq=f.seq WHERE m.id=?1 AND f.ws=?2 AND f.dev=1)",
+        params![id, ws],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// `PUT /v1/chats/<chat>`: the host tells the relay who is in its group chat (§12.1, D6). The same call again
@@ -191,7 +198,8 @@ async fn put_chat(
         ));
     }
     for w in members.iter().filter(|w| **w != me) {
-        if store::ws_name(&c, w).is_none() || !talks(&c, &me, w) || !talks(&c, w, &me) {
+        // talk both ways, and not unlinked (ORCH-2798): the same rule that keeps a member in the chat (`chat`)
+        if store::ws_name(&c, w).is_none() || !store::talk_both_ways(&c, &me, w) {
             return Err(not_allowed(
                 "Every member must be connected with you (talk both ways).",
             ));
@@ -442,6 +450,9 @@ fn owner_state(c: &Connection, key: &crate::crypto::Key, sender: &str, st: &Valu
         return Ok(()); // a v1 question: no relay state for it
     };
     if fanout::owner_of(&item) != sender {
+        if !msgv2::knows_item(c, of, &item, sender)? {
+            return Err(not_found("No such message to update."));
+        }
         return Err(not_allowed(
             "You may not send this state: only the item's owner settles it.",
         ));
@@ -478,13 +489,14 @@ fn owner_state(c: &Connection, key: &crate::crypto::Key, sender: &str, st: &Valu
 
 /// `POST /v1/messages` with `to` = `person` or a chat id (§12.1). Called by api.rs after auth, `from`, the
 /// envelope rule and the duplicate check. Returns the stored message.
-pub fn accept_ws(
+pub(crate) fn accept_ws(
     c: &Connection,
     key: &crate::crypto::Key,
     me: &str,
     mut m: Value,
     digest: &str,
     chk: &crate::signgate::V2Check,
+    taken: &crate::api::IdUse,
 ) -> Res<Value> {
     if fanout::ms_ingress(&m) == "refused_relay_field" {
         return Err(invalid(
@@ -514,6 +526,13 @@ pub fn accept_ws(
                     "No such chat. Its host registers it first (PUT /v1/chats/<chat>).",
                 ))
             }
+            // ORCH-2798: a member's line goes to the host's inbox; nothing is stored for an unlinked host
+            Some(ch) if s(&ch, "host") != me && crate::idle::unlinked(c, s(&ch, "host")) => {
+                return Err(not_allowed(crate::idle::unlinked_refusal(
+                    c,
+                    s(&ch, "host"),
+                )))
+            }
             Some(ch) if !member(&ch, me) => {
                 return Err(not_allowed("You are not a member of this chat."))
             }
@@ -522,7 +541,7 @@ pub fn accept_ws(
     }
     let world = world_for(c, key, &m)?;
     if kind == "state" && sub == "read" {
-        return ws_read(c, key, me, m, digest, chk);
+        return ws_read(c, key, me, m, digest, chk, taken);
     }
     match fanout::reach(&world, &m) {
         Err("unknown_chat") => {
@@ -562,6 +581,7 @@ pub fn accept_ws(
         }
     }
     msgv2::check_attachments(c, me, &m)?;
+    taken.refuse_other()?;
     m["via"] = json!({"by": "workspace"});
     store_checked(c, key, &mut m, digest, chk)?;
     tx.commit()?;
@@ -654,6 +674,7 @@ fn ws_read(
     mut m: Value,
     digest: &str,
     chk: &crate::signgate::V2Check,
+    taken: &crate::api::IdUse,
 ) -> Res<Value> {
     let Some(reader) = fanout::ms_reader(&m) else {
         return Err(not_allowed(
@@ -673,6 +694,7 @@ fn ws_read(
         match move_mark(c, &reader, &chat_id, &inside, upto)? {
             Mark::Kept(n) => Ok(json!({"id": m["id"], "kept": true, "read_up_to": n})),
             Mark::Moved(_) => {
+                taken.refuse_other()?;
                 m["via"] = json!({"by": "workspace"});
                 store_checked(c, key, &mut m, digest, chk)?;
                 Ok(m)

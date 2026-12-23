@@ -628,11 +628,17 @@ let reviewDeck = null;               // the deck on screen (the list is drawn fr
 const STUCK_CAUSE = {'helper:unmerged':'Pull request not merged', 'helper:idle':'Helper stopped working', 'helper:failing':'Checks keep failing',
   'helper:permission':'Helper waits for your OK', 'reviewer:unsure':'Waits for your check'};
 // ORCH-3597: a result card the Reviewer left or marked ready leads with its words, the same on every such card; its
-// row names the ticket instead (the key stays beside it), so two ready tickets are two rows, never one folded group
+// row names the ticket instead (the key stays beside it), so two ready tickets are two rows, never one folded group.
+// ORCH-4902: every finished result's row does ("Fixed, tests pass." six times told nothing apart); the one card that
+// closes several results says how many
 function reviewRowTitle(it) {
   const t = clean(it?.ticketTitle || '');
-  return it?.reviewerAsk && t && t !== it.title ? t : clean(it?.title || '');
+  if (it?.kind === 'results') return clean(it.listTitle || it.title);
+  return (it?.reviewerAsk || it?.kind === 'check') && t ? t : clean(it?.title || '');
 }
+// how many waiting things a card of the deck stands for (the list of results: its tickets), so the list's "N waiting"
+// and the heading stay the menu badge's number
+const reviewWeigh = it => window.UI?.review?.weigh ? window.UI.review.weigh(it) : 1;
 // what a card waits for, when other cards can wait for the same: a kind of stopped work, else the card's own words
 function reviewCauseOf(it) {
   const cause = it?.raw?.cause;
@@ -665,7 +671,7 @@ function reviewListModel(deck, follow = false) {
   if (reviewListFrom >= rows.length) reviewListFrom = Math.max(0, Math.floor((rows.length - 1) / REVIEW_PAGE) * REVIEW_PAGE);
   if (rows.length <= REVIEW_PAGE) reviewListAll = false;
   const from = reviewListAll ? 0 : reviewListFrom, page = reviewListAll ? rows : rows.slice(from, from + REVIEW_PAGE);
-  return {total:waiting.length, rows:page, all:rows.length, from, more:!reviewListAll && from + REVIEW_PAGE < rows.length, back:reviewListAll ? rows.length > REVIEW_PAGE : from > 0};
+  return {total:waiting.reduce((n, x) => n + reviewWeigh(x.it), 0), rows:page, all:rows.length, from, more:!reviewListAll && from + REVIEW_PAGE < rows.length, back:reviewListAll ? rows.length > REVIEW_PAGE : from > 0};
 }
 function reviewListJump(id) {
   const i = array(reviewDeck?.items).findIndex(it => it.id === id);
@@ -1211,7 +1217,7 @@ function reviewQueueLine() {
   return n ? h('p', {className:'meta grow', 'data-key':'review-queue-line'}, n + (n === 1 ? ' waits' : ' wait') + ' to be merged, nothing to do') : null;
 }
 function reviewSetWaiting(main, deck) {
-  reviewWaiting = deck ? Math.max(0, array(deck.items).length - Object.keys(deck.answers || {}).length) : null;
+  reviewWaiting = deck ? array(deck.items).reduce((n, it) => n + (deck.answers?.[it.id] ? 0 : reviewWeigh(it)), 0) : null;
   const sub = main.querySelector('[data-key="heading"] p.muted');
   if (sub && sub.textContent !== reviewSubtitle()) sub.textContent = reviewSubtitle();
 }
