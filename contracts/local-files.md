@@ -77,6 +77,10 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     sync/                         the sync add-on's records: every decision entry (choices, approved, ignored, checked-files,
                                   allow-delete) is a signed action record, held/* and the pause in state.json carry a local1 MAC
                                   (human-proof.md "Action records"); an entry that does not verify counts for nothing
+    resident/                     ORCH-4725: the workspace's one permanent process (orch.resident), which answers the commands
+                                  the long-running add-ons ask again and again: run.lock (held as long as it lives, one per
+                                  workspace), resident.json {pid, started} (used only while that process started then) and
+                                  resident.log (its last start). Without it every caller runs its commands itself
     <add-on name>/                runtime files of an add-on's background process (pid, port, nonce, log).
                                   Never trusted alone: a pid is used only when > 1 and its identity is checked (addon-manifest.md, Background)
   record/                         GITIGNORED. What agents did: runs/<run>.jsonl, detail/, jobs/, counts/, proposals/, outbox-usage/
