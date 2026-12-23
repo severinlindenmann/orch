@@ -304,13 +304,13 @@ def _checks_now(run):
 def test_a_settings_file_that_cannot_be_read_is_one_row_of_the_check_list(proj, run):
     """ORCH-5110: doctor printed one Refused line and no check list."""
     assert run("init")[0] == 0
-    before = len(_checks_now(run)[1])
+    before = [r for r in _checks_now(run)[1] if r["name"] != "setup"]  # those rows say what the file holds
     _settings(proj, '[workspace\nagent = "claude"\n')
     bad, rows = _checks_now(run)
     assert [r["name"] for r in bad] == ["settings file"], bad
     assert bad[0]["fact"] == "The settings file .orch/config.toml cannot be read: line 1 is not valid."
     assert "Correct line 1" in bad[0]["next"]
-    assert len(rows) == before + 1  # every other check still ran
+    assert len(rows) == len(before) + 1  # every other check still ran
     code, out, _ = run("doctor")
     assert code == 0 and "1 thing to fix." in out and "orch is set up in this folder" in out
     (proj / ".orch/config.toml").write_bytes(b'[workspace]\nname = "\xff"\n')

@@ -97,7 +97,7 @@ def checks() -> dict[tuple[str, str], tuple]:
         ("workspace", "protected_machines"): _parsed(config._parse_protected, f"{names} of machine names"),
         ("workspace", "ios_builds"): _one_of(*config.IOS_BUILDS),
         ("workspace", "icon"): (lambda v: v in look.ICON_IDS, "an icon orch has"),
-        ("workspace", "color"): (lambda v: v in look.COLOR_IDS, "a color orch has"),
+        ("workspace", "color"): (lambda v: v in look.COLOR_IDS, "a colour orch has"),
         ("workspace", "live_idle_minutes"): _whole(1),
         ("workspace", "live_max"): (
             lambda v: type(v) is int and (v == 0 or v in config.LIVE_MAX_CHOICES),
@@ -126,6 +126,8 @@ def checks() -> dict[tuple[str, str], tuple]:
         ("workflow", "evidence_challenger_call"): _TEXT,
         ("workflow", "prepare_daily_limit"): _whole(0, config.MAX_PREPARE_DAILY_LIMIT),
         ("workflow", "dispatcher_helpers"): _span(config.DISPATCHER_HELPERS_CHOICES),
+        ("workflow", "ready_low"): _span(config.READY_LOW_CHOICES),
+        ("workflow", "ready_fill"): _span(config.READY_FILL_CHOICES),
         ("workflow", "budget_cap_percent"): _span(config.BUDGET_CAP_CHOICES),
         ("spaces", "max_helpers"): _span(config.SPACE_HELPERS_CHOICES),
         ("record", "keep_days"): (lambda v: type(v) is int, "a whole number of days"),

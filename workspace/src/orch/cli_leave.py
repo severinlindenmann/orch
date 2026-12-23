@@ -561,7 +561,10 @@ def doctor(root: Path) -> dict:
         from orch import init as init_mod
 
         # what orch init no longer prints (ORCH-4900); its label column becomes "Label: fact"
-        rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        try:
+            rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        except (Refused, OSError):
+            pass  # they come from the settings file, which has its own problem row (ORCH-5110)
         rows.append(_row("background work", True, procs.power_words(root)))  # ORCH-2407: the limits, in words
     from orch import macfolders
 
