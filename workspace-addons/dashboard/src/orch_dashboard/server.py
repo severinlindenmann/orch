@@ -87,6 +87,7 @@ LEAN_OPS = (
     "session.pin",
     "session.name",
     "mcp-app.call",
+    "link.upload",  # a piece of a file changes nothing on the page
 )
 # A message to a ticket's helper (ORCH-3531): the answer is the op's own result (saved, delivered, starting) on the
 # cached state at once; the ticket and its run follow in an urgent background build (these pages echo the words
@@ -132,7 +133,7 @@ MID_BODY = (
 )  # an add-on click: a Save carries its text (at most 160 KB as UTF-8, escaped twice as JSON)
 # app.env.set: an 8 KB value may double when escaped as JSON; mcp-app.call: an app's arguments, 64 KB
 MID_OPS = ("addon.act", "app.env.set", "mcp-app.call")
-BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share", "inbox.drop")
+BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.upload", "inbox.drop")
 _BIG_READS = threading.BoundedSemaphore(1)
 # ORCH-3705: a big body waits at most BIG_WAIT s for the slot and must arrive within BIG_GRACE s plus 16 KB/s
 BIG_WAIT, BIG_GRACE, BIG_MIN_RATE = 30.0, 30.0, 16 * 1024
@@ -259,6 +260,9 @@ PROXY_BODY = 16384
 # Shipped add-ons whose own page the owner opens with any of their ways in (password, remote), not only the sign-in
 # link (ORCH-3948): Personal holds the owner's own notes, mail and calendar.
 OWNER_VOUCH = ("personal",)
+# Shipped add-ons whose own POST anyone who may act here can do, however they signed in (ORCH-4975): Files keeps a
+# star and the "show ignored files" switch, nothing of one person's own. do_POST has checked _can_act before.
+ACT_VOUCH = ("files",)
 
 
 def _proxy_location(where: str | None, name: str, port: int) -> str | None:
@@ -1377,7 +1381,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         up = {"Host": f"127.0.0.1:{port}", "X-Forwarded-Prefix": f"/addon/{name}"}
         # the person signed in here: vouch for them to the add-on's own page server (_vouch_person: the sign-in
         # link, or for Personal the owner's own password or remote sign-in, ORCH-3948)
-        if self._vouch_person(name):
+        if self._vouch_person(name) or (method == "POST" and name in ACT_VOUCH and self._shipped(name)):
             from orch.pagesession import VOUCH_HEADER, vouch_key
 
             key = vouch_key(self.root, create=True)
@@ -2089,8 +2093,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
                     rows = runonce.listing(self.root)
-                except Exception:  # noqa: BLE001  an unreadable list shows none
-                    rows = []
+                except Exception as e:  # noqa: BLE001  never "None yet" for a list that was not read (ORCH-4856)
+                    print(
+                        f"dashboard: the allowed list could not be read ({type(e).__name__})", file=sys.stderr
+                    )
+                    return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
             return self._send(
                 200, json.dumps({"allowed": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
             )
@@ -2815,19 +2822,16 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             code, text = termbridge.resize(body["ticket"], body["cols"], body["rows"], body.get("page"), may)
         self._send(code, text.encode(), "application/json" if code == 200 else "text/plain; charset=utf-8")
 
-    def _chat_key(self):
-        """POST /api/chat/key (ORCH-4590): Show or Copy on a connection or key card in Chat. The owner's own
+    def _owner_value(self, ask, refused):
+        """A secret value for the owner's eyes: POST /api/chat/key (ORCH-4590, Show or Copy on a connection or key
+        card in Chat) and POST /api/copy-code (ORCH-5201, the encrypted copy's recovery code). The owner's own
         session only (the sign-in link's or the owner's own sign-in, never an add-on page's pass or another
         person's token login); the answer is never stored or cached and nothing logs the value."""
         why = self._fence()
         if why:
             return self._send(403, why.encode(), "text/plain; charset=utf-8")
         if not self._owner_session():
-            return self._send(
-                403,
-                b"Only the workspace owner sees a kept password, signed in here.",
-                "text/plain; charset=utf-8",
-            )
+            return self._send(403, refused.encode(), "text/plain; charset=utf-8")
         try:
             n = int(self.headers.get("Content-Length") or "")
             if not 0 < n <= 1024:
@@ -2836,7 +2840,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except (ValueError, OSError):
             return self._send(400, b"That request could not be read.", "text/plain; charset=utf-8")
         try:
-            code, text, out = actions.chat_key(self.root, self.orch_bin, args, session=True)
+            code, text, out = ask(self.root, self.orch_bin, args, session=True)
         except actions.BadRequest as e:
             return self._send(400, str(e).encode(), "text/plain; charset=utf-8")
         except actions.NeedsPerson as e:
@@ -3097,7 +3101,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/voice/words":
             return self._voice_words()
         if path == "/api/chat/key":
-            return self._chat_key()
+            return self._owner_value(
+                actions.chat_key, "Only the workspace owner sees a kept password, signed in here."
+            )
+        if path == "/api/copy-code":
+            return self._owner_value(
+                actions.copy_code, "Only the workspace owner sees the recovery code, signed in here."
+            )
         if path in ("/api/diag", "/api/diag/report", "/api/diag/open", "/api/diag/share"):
             return self._diag_post(path)
         px = PROXY.fullmatch(path)
@@ -3162,7 +3172,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         )
         from . import update as _update
 
-        if self._frame is None and not self._signed_in():  # even the free ops need the sign-in (R4.1a)
+        if self._frame is None and not self._signed_in():
             from orch.pagesession import SIGNIN_MSG
 
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
@@ -3190,13 +3200,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             why = actions.owner_only_why(body.get("op"))  # ORCH-4980
             return self._send(403, why.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
-        if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
-            if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
-                return self._token_person(body)
-            if not session:
-                from orch.pagesession import SIGNIN_MSG
+        # a password, outside-account or (retired) token sign-in acts as its own person, never the computer's "You: ..."
+        if tok is not None and body.get("op") in ("person.set", "person.add"):
+            return self._token_person(body)
+        if not session:
+            # every op needs the page key (ORCH-4978): the cookie alone, or a pass that may not act, names no person,
+            # and the command would run as the computer's own person
+            from orch.pagesession import SIGNIN_MSG
 
-                return self._send(403, SIGNIN_MSG.encode(), "text/plain; charset=utf-8")
+            person = self._frame is None and tokenlogin.current(self, need_page=False)
+            said = SIGNIN_MSG if person else self._refused_text(SIGNIN_MSG)
+            return self._send(403, said.encode(), "text/plain; charset=utf-8")
         with _update.click():  # no automatic update starts during a person's click (or right after it)
             return self._act_run(body, op_name, session)
 
@@ -3759,13 +3773,16 @@ def make_server(
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
-    srv.remote_servers, srv.remote_error = [], None
+    srv.remote_servers, srv.remote_error, srv.remote_failed = [], None, []
     for where in [remote] if isinstance(remote, tuple) else remote or []:
         try:
             other = _RemoteServer(where, handler)
         except OSError as e:
             why = f"could not listen on {where[0]} port {where[1]} ({e.strerror or e})"
             srv.remote_error = f"{srv.remote_error}; {why}" if srv.remote_error else why
+            srv.remote_failed.append(
+                (where[0], where[1], e)
+            )  # said by start, remote status, doctor (ORCH-4446)
         else:
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes

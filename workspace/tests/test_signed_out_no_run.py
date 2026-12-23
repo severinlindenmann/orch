@@ -5,10 +5,12 @@ Waiting for an answered one), and goes on by itself once the sign-in works.
 """
 
 import json
+import os
+import stat
 
 import pytest
 
-from orch import adapters, health, renew, runs, runs_live, tickets
+from orch import adapters, config, health, renew, runs, runs_live, tickets
 
 
 def _logins(proj, state, helper="claude"):
@@ -163,6 +165,105 @@ def test_an_answer_on_a_review_ticket_waits_for_the_sign_in_too(proj, chosen, st
     runs_live._start_for_answer(proj, tid, "human:t")
     assert starts == [] and tickets.load(proj, tid)["status"] == "waiting"
     assert renew.waits_for_signin(tickets.load(proj, tid))
+
+
+# ------------------------------------------------------------------------- orch run start (ORCH-4887)
+
+
+@pytest.fixture
+def claims(monkeypatch):
+    """Records a start that got as far as claiming the ticket; nothing is spawned."""
+    calls: list[str] = []
+
+    def stop(root, tid, by, name, mode, **kw):
+        calls.append(tid)
+        raise runs.Refused("reached the claim")
+
+    monkeypatch.setattr(runs, "claim_routed", stop)
+    monkeypatch.setattr(runs_live, "available", lambda a: False)
+    monkeypatch.setattr(runs_live, "tmux_missing", lambda root: None)
+    monkeypatch.setattr(runs_live, "_full", lambda root: 0)
+    monkeypatch.setattr(adapters, "check_start_folder", lambda name, root: None)
+    return calls
+
+
+def test_run_start_while_signed_out_starts_nothing_and_names_the_sign_in(
+    proj, chosen, claims, new_ticket, run
+):
+    _logins(proj, "renew")
+    tid = new_ticket("Draft the January newsletter")
+    key = runs_live.ref(proj, tid)
+    before = tickets.load(proj, tid)
+    code, out, err = run("run", "start", tid)
+    assert code != 0 and claims == [] and runs.read(proj, tid) is None
+    assert "Waits for the sign-in: Claude is not signed in yet" in err
+    assert f"Next: run claude auth login, then orch run start {key}" in err and "Next:" not in out
+    after = tickets.load(proj, tid)
+    assert after["status"] == before["status"] == "open" and after["history"] == before["history"]
+
+
+@pytest.mark.parametrize("state", ["works", "unreachable", None])
+def test_run_start_goes_on_unless_the_login_failed(proj, chosen, claims, new_ticket, run, state):
+    if state:
+        _logins(proj, state)
+    tid = new_ticket("Draft the January newsletter")
+    _, _, err = run("run", "start", tid)
+    assert claims == [tid] and "Waits for the sign-in" not in err
+
+
+def test_run_start_on_another_tool_that_is_signed_in_goes_on(proj, chosen, claims, new_ticket, run):
+    _logins(proj, "renew")
+    tid = new_ticket("Draft the January newsletter")
+    run("run", "start", tid, "--agent", "codex")
+    assert claims == [tid]
+
+
+def test_run_start_right_after_the_sign_in_is_not_held_by_the_old_check(
+    proj, chosen, claims, new_ticket, run, monkeypatch
+):
+    _logins(proj, "renew")
+    tid = new_ticket("Draft the January newsletter")
+    monkeypatch.delenv("ORCH_NO_HEALTH_CHECK")
+    monkeypatch.setattr(health, "soon", lambda root, **kw: False)
+    asked = []
+
+    def check(root, **kw):
+        asked.append(kw)
+        _logins(root, "works")
+
+    monkeypatch.setattr(health, "check", check)
+    run("run", "start", tid)
+    assert asked == [{"only": "claude", "go_on": False}] and claims == [tid]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
+@pytest.mark.parametrize("signed_in", [False, True])
+def test_the_first_run_start_right_after_init_asks_the_login(
+    proj, claims, new_ticket, run, monkeypatch, tmp_path, signed_in
+):
+    """ORCH-5285: nothing is saved about the login after orch init, and the first start ran into a 401."""
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    stub = bindir / "claude"
+    answer = json.dumps({"loggedIn": signed_in})
+    stub.write_text(
+        f"#!/bin/sh\nif [ \"$1\" = auth ]; then echo '{answer}'; exit 0; fi\necho 'claude 2.0.0'\n"
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bindir), "/usr/bin", "/bin"]))
+    monkeypatch.delenv("ORCH_NO_HEALTH_CHECK")
+    monkeypatch.setattr(health, "soon", lambda root, **kw: False)
+    code, out, err = run("init", "--yes")
+    assert code == 0 and config.agent_name(proj) == "claude", (out, err)
+    assert ("not signed in yet" in out) is not signed_in and health.last(proj) is None
+    tid = new_ticket("Write the offer")
+    code, _, err = run("run", "start", tid)
+    if signed_in:
+        assert claims == [tid] and "Waits for the sign-in" not in err
+        return
+    assert code == 2 and claims == [] and runs.read(proj, tid) is None
+    assert "Waits for the sign-in: " in err
+    assert "No helper started. Next: run claude auth login, then orch run start" in err
 
 
 # ------------------------------------------------------------------- orch run start --wait-signin (ORCH-4755)
