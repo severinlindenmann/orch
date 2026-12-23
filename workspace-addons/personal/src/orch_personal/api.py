@@ -2058,7 +2058,7 @@ def _get(v: notes_mod.Vault, ref: str):
 
 def _get_allowed(v: notes_mod.Vault, ref: str, allowed: set[str]):
     """Resolve a name only among the notes this helper may read, so a refusal never names other notes."""
-    hits = [i for i in allowed if i == ref] or [
+    hits = [i for i in allowed if notes_mod._nfc(i) == notes_mod._nfc(ref)] or [
         i for i in allowed if notes_mod._fold(i.rsplit("/", 1)[-1]) == notes_mod._fold(ref)
     ]
     if len(hits) != 1:
