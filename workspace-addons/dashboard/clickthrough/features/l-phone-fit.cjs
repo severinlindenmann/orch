@@ -47,12 +47,32 @@ module.exports = {
         const r = await page.evaluate(fit);
         if (r.sideways > 1) problems.push(`${width} ${hash}: scrolls sideways (${r.sideways} px too wide)`);
         for (const c of r.cut) problems.push(`${width} ${hash}: cut at the right edge: ${c}`);
+        if (hash === '#addon/focus') {  // ORCH-4755: the headings that fold a band
+          const heads = await page.$$eval('main .wall-bt', bs => bs.map(b => b.getBoundingClientRect().height));
+          if (!heads.length) problems.push(`${width} ${hash}: no heading to fold`);
+          for (const h of heads) if (h < 43.5) problems.push(`${width} ${hash}: a heading is ${h} px high`);
+        }
         if (hash === '#tickets') {
           const low = await page.$$eval('main a.short-title, main .ticket-table td:first-child a', as => as.filter(a => a.getBoundingClientRect().height > 0 && a.getBoundingClientRect().height < 43.5).map(a => a.innerText.trim().slice(0, 30)));
           for (const t of low) problems.push(`${width} #tickets: ticket link under 44 px high: ${t}`);
         }
       }
     }
+    // ORCH-4755: the state on a ticket looks as before, and a finger hits it over 44 px (4 px below it, the rest above)
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open('#ticket/' + tid);
+    const pill = page.locator('main summary.pill').first();
+    await pill.waitFor({ timeout: 15000 });
+    const hits = await pill.evaluate(el => {
+      const dock = document.getElementById('live-dock');  // a Live pane another click-through left open lies over the page
+      if (dock) dock.style.visibility = 'hidden';
+      const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.bottom;
+      const got = [2, -12, -37].map(d => { const at = document.elementFromPoint(x, y + d); return at === el || el.contains(at) ? 'ok' : (at?.outerHTML || 'nothing').slice(0, 80); });
+      if (dock) dock.style.visibility = '';
+      return got;
+    });
+    if (hits.some(h => h !== 'ok')) problems.push('390 #ticket: the state is not 44 px to tap: ' + JSON.stringify(hits));
+    await shot('ticket-state');
     must(!problems.length, 'the phone width does not fit:\n' + problems.join('\n'));
     await page.setViewportSize({ width: 390, height: 844 });
     await open('#tickets');

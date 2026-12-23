@@ -187,6 +187,12 @@ both to the right at 1280 to 1920). Two or more cards show the list in the left 
   me type), `&tab=helper&none=1` (no helper works on this now). Run it on a sign-in card shows the plain terminal in
   the helper tab beside the card; a phone keeps the live view. Words: owner, 26 Nov ("take the recommended").
 
+- 22 Dec (ORCH-4896, owner picked A): a finished ticket is labelled **Result** and an ideas question **Ideas** (both were
+  Document). A finished ticket asks "You decide: Is <ticket> done?" with what changed as the quiet line under it; it says
+  tested only when a check ran. **Put it live** is the one name on the button, in the strip after the click and in
+  Answered. "Kept exactly as you saw it." stands only on answers whose card showed a file or a picture. Undo leaves the
+  strip when its time is over (after Later too), never greyed out.
+
 ## Gaps against the approved Review drafts (26 Nov 2026, ORCH-2316)
 
 The Fable walk of PR #3204 compared the build with the owner's picks of 25 Nov (R2 A, R3 B, R4 A, R6 A, drafts in
@@ -198,6 +204,7 @@ card (results and Try it yourself too) and opens the comment box at once (ORCH-3
 "Comment is on. Click a paragraph…" with Whole card and Done is gone; a spot on a picture is marked in the large
 view). A question card has **Discard** in its foot beside Open ticket: it closes a question that no longer matters,
 waits for Undo like an answer, and starts no helper. A finished result says "Everything you asked for is done and tested."
+(since ORCH-4896 only when a check ran; else "All N steps are done, each with evidence.")
 and folds the steps under "What the helper did: N steps, each with its evidence"; a part still open reads "You asked
 for: … You got: …" on top.
 
@@ -273,6 +280,10 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   Merge: the checks chip with its time, the exact version, the change as one Open row, Comment. Plan: the question, up to
   4 points, one "Good to know" line, the whole plan as one Open row. One word Open for every file. Suggested says why.
   Demo cards: c41 (choice with the plan), s1 and d7 (checks), m1 (merge), g3 (plan).
+- 22 Dec (ORCH-4905, owner picked A): on a phone the card comes first. One row stands above it ("Review · 2 of 13 need
+  you", ← →, and Undo while it works); the title, the tabs (Waiting, the groups, Answered) and Auto Review moved into the
+  sheet the row opens, above the list. The row stands in every state: Answered, a group, one card, no card. From 721 px
+  nothing changed. Kit `UI.reviewBar`; open this page at 390 px, also with `?one=1` and `?empty=1`.
 - 17 Dec (ORCH-4328, plan A of ORCH-3588): a finished-work card of visual work shows its before picture first and the
   after picture of the same width right beside it in its files row, captioned "Before: ..." and "After: ...". Work moved on with
   no picture of the result has a red strip "No picture of the result" with the fixed reason (built in CI only / not
@@ -281,5 +292,9 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 17 Dec (ORCH-2408, owner said yes): the decision-first card is the default here and in the product
   (`workflow.decision_first` on by default; `orch config set workflow.decision_first off` brings the old card back).
   `review.html` shows it without a parameter; `?decide=0` shows the old card.
+- 22 Dec (ORCH-4904, owner picked B): two questions orch wrote itself are gone. **Answered** starts with "Done by itself":
+  one line per thing orch did with its suggested answer (a release waits for a security fix, a Usage rule as you said it),
+  its details, the ticket and one way back (Release anyway, Undo). The line under the list counts them ("orch did 2 things
+  by itself. Look"). A release that still waits stays listed on later days; a way back that no longer works says why.
 - 22 Dec (ORCH-4892, owner picked B): an option may be any length and its row shows it whole; the answer button and the
   Picked line name it only up to 24 characters, else they say "Use this answer" / "Picked this answer". Demo card: o4.
