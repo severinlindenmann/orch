@@ -35,7 +35,7 @@ function reviewWaitsOf(c) {
   const lane = (window.UI?.review?.laneOf || (x => x?.card_kind?.lane))(c);
   if (lane === 'look' || lane === 'proposed') return {group:'result', holds:''};
   if (c?.new_request) return {group:'can_wait', holds:''};
-  return {group:'work', holds:c?.card_kind?.kind === 'stuck' || c?.kind === 'stuck' ? 'work stopped' : ''};
+  return {group:'work', holds:c?.card_kind?.kind === 'stuck' || c?.card?.kind === 'stuck' || c?.kind === 'stuck' ? 'work stopped' : ''};
 }
 const reviewWaitsRank = c => REVIEW_WAITS_ORDER.indexOf(reviewWaitsOf(c).group);
 const reviewWaitsKnown = cards => cards.some(c => c?.waits && REVIEW_WAITS[c.waits.group]);
@@ -47,7 +47,10 @@ function reviewWaitsCount(cards) {
 }
 // the deck and the list go by what waits: Work waits, then results, then what can wait (each in the core's order)
 function reviewCards() {
-  const all = [...reviewStuckCards(), ...reviewOwnCards().map(reviewPlainCard), ...reviewDraftCards().filter(reviewMine)];
+  let all = [...reviewStuckCards(), ...reviewOwnCards().map(reviewPlainCard), ...reviewDraftCards().filter(reviewMine)];
+  // the page's own cards (work that stopped, a draft) get the same fact once the core says it, so every list that reads
+  // it (also the kit's "All cards" on a phone) has one set of headings
+  if (reviewWaitsKnown(all)) all = all.map(c => { if (c?.waits && REVIEW_WAITS[c.waits.group]) return c; const w = reviewWaitsOf(c); return {...c, waits:{...w, name:REVIEW_WAITS[w.group]}}; });
   return all.map((c, i) => [reviewWaitsRank(c), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
 }
 // ORCH-1108 (owner's pick on ORCH-1102): work that stopped (Home's rows: a pull request left open, an idle helper, checks

@@ -965,3 +965,18 @@ test('ORCH-5059 (pick B): the cards of one ticket are one row with Open; each ca
   assert.deepEqual(nodes(queue).filter(n => n.attrs?.['data-review-row']).map(n => n.attrs['data-review-row']).slice(0, 2), ['h1', 'h2'], 'Open lists its cards, each opens alone');
   assert.deepEqual(buttons(queue).map(text).filter(t => /answer all|for all/i.test(t)), [], 'never one button that answers several');
 });
+test('ORCH-5059: the page\'s own stopped-work cards carry what waits once the core says it (one set of headings in every list)', () => {
+  const tickets = [{id:'t_abcdef', key:'DT-41', title:'Newsletter', status:'waiting', questions:[{id:'q3', text:'Home block'}]}, {id:'t_aaaa02', key:'DT-2', title:'Docs', status:'active', questions:[]}];
+  const rows = [{id:'core:q:t_abcdef:q3', source:'core', ticket:'t_abcdef', since:'2026-11-15T09:00:00Z', title:'Newsletter', answer:{question:'q3', digest:ID, options:['A', 'B']}}, STUCK('helper:idle', 't_aaaa02')];
+  const of = card => home({settings:{}, runs:{}, services:[], review:{cards:[card], answered:[]}}, tickets, rows).reviewCards();
+  const known = of({...CARD, waits:WAIT('can_wait')}), stuck = known.find(x => x.card.kind === 'stuck');
+  assert.deepEqual({...stuck.waits}, {group:'work', holds:'work stopped', name:'Work waits'});
+  assert.equal(known.indexOf(stuck), 0, 'work that stopped stays first');
+  assert.equal(window_UI_lane(known), 'Work waits|Can wait');
+  assert.ok(of(CARD).every(x => !x.waits), 'an older core says nothing: the cards stay as they were');
+});
+// the list group the kit gives each card (UI.review.mapCard: `waits` wins over the lane)
+function window_UI_lane(cards) {
+  const WAITS = {work:'Work waits', result:'Look at the result', can_wait:'Can wait'};
+  return cards.map(c => c.waits && WAITS[c.waits.group] ? WAITS[c.waits.group] : 'Holds up work now').join('|');
+}
