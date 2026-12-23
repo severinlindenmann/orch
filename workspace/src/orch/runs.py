@@ -2396,6 +2396,9 @@ def plan(
         "permissions": perm,
         "workdir": str(workdir_for(root, read(root, tid), tid)),
     }
+    perm_note = adapters.permission_note(name, root, perm, person)
+    # ORCH-4460: the helper hears it too; it saw only a printer or a picture tool fail, with no reason
+    limits = f"\n\n{perm_note} {REACH_ASK}" if perm_note and prompt is None else ""
     argv = None
     resumed = False
     if sid and a["capabilities"]["resume"]:
@@ -2407,7 +2410,9 @@ def plan(
             ),
             None,
         )
-        v["prompt"] = prompt if prompt is not None else resume_prompt(ticket, items, since, name, root)
+        v["prompt"] = (
+            prompt if prompt is not None else resume_prompt(ticket, items, since, name, root) + limits
+        )
         argv = adapters.render(name, "resume", mode, v, root)
         resumed = argv is not None
     new_session = None
@@ -2442,6 +2447,7 @@ def plan(
                 block = harness.start_text(root)
                 if block:
                     text = f"{block[:6000]}\n\n{text}"
+            text += limits
         v.update(prompt=text, new_session=new_session)
         argv = adapters.render(name, "fresh", mode, v, root)
         if argv is None:
@@ -2462,7 +2468,6 @@ def plan(
         from orch import acctrun
 
         argv = acctrun.wrap(argv, subscription, name, root)
-    perm_note = adapters.permission_note(name, root, perm, person)
     return {
         "agent": name,
         "adapter": a["adapter"],
@@ -2493,6 +2498,12 @@ def keep_subscription(root: Path, tid: str, run: str, subscription: dict | None,
 
     with contextlib.suppress(Exception):
         tickets.log(root, tid, acctrun.start_line(subscription), by)
+
+
+REACH_ASK = (
+    "When a step fails because of this, do not try it again and do not work around it: say so on the ticket "
+    "with orch ask, and go on with the other steps."
+)
 
 
 def _session_over(root: Path, name: str, sid: str, folder: Path, row: dict) -> str | None:

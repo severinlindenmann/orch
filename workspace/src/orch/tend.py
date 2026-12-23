@@ -539,9 +539,16 @@ def _wakes(root: Path) -> list[dict]:
         ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
         if not ws or runs.read(root, t["id"]):
             continue
+        # ORCH-5175: only a wait set on this computer starts a helper here; one that came through sync says
+        # so once on the ticket and waits for a person
+        here = [w for w in ws if history.wait_here(root, t, w)]
         # ORCH-4656: any one of several waits wakes it; one that fired wins over one that only asks
-        rows = [r for r in (_wake_row(root, t, w) for w in ws) if r is not None]
+        rows = [r for r in (_wake_row(root, t, w) for w in here) if r is not None]
         row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
+        if row is None:
+            away = [w for w in ws if w not in here and _wake_row(root, t, w) is not None]
+            if away:
+                row = {"ticket": t["id"], "key": _key(t), "action": "synced", "t": t, "w": away[0]}
         if row is not None:
             out.append(row)
     return out
@@ -563,10 +570,23 @@ def _wake_row(root: Path, t: dict, w: dict) -> dict | None:
     return None if seen is None else {"ticket": t["id"], "key": _key(t), "t": t, "w": w, **seen}
 
 
+def synced_wait_text(key: str) -> str:
+    """Why a wait that came through sync starts nothing here, and the one thing to do. None of the wait's
+    own words: they are another computer's."""
+    return (
+        "What this ticket waited for is there, but the wait was not set on this computer, so no helper "
+        f"starts by itself here. To go on here: orch run start {key}"
+    )
+
+
 def _wake(root: Path, row: dict) -> str | None:
     """Act on one row of _wakes: "" when it asked (or the question failed), None when it was no longer
     this pass's to start (cleared first elsewhere), else the history line of the start."""
     tid = row["ticket"]
+    if row["action"] == "synced":  # ORCH-5175: said once on the ticket, nothing starts
+        line = synced_wait_text(row["key"])
+        said = any(isinstance(h, dict) and h.get("text") == line for h in history.lines(root, row["t"]))
+        return None if said else line
     if row["action"] == "ask":
         with contextlib.suppress(Exception):
             if startwhen.ask(root, row["t"], row["w"], row["why"], row["other"], BY):
@@ -827,6 +847,8 @@ def _resume(root: Path, row: dict) -> str:
     tid = row["ticket"]
     if row.get("rec") and not _end(root, row):
         return ""
+    # ORCH-5175: asked before the wait is cleared (clearing forgets it): was it set on this computer?
+    here = bool(row.get("w")) and history.wait_here(root, row.get("t"), row["w"])
     if row.get("w") and not tickets.clear_wait_if(root, tid, row["w"], BY):
         return ""  # someone else ended that wait first and starts it
     data = limitstop.read(root)
@@ -842,7 +864,7 @@ def _resume(root: Path, row: dict) -> str:
         how = "it waits in line for a free slot"
     except Exception as e:  # noqa: BLE001 - the reason goes into the history
         if row.get("w"):
-            _wait_again(root, tid, row["w"])
+            _wait_again(root, tid, row["w"], here)
         if row["why"] == "elsewhere":  # no other account has room: it goes on when its own one does
             wait = tickets.load(root, tid).get("waiting_on")
             limitstop.kept(root, tid, entry, wait if isinstance(wait, dict) else {})
@@ -851,14 +873,18 @@ def _resume(root: Path, row: dict) -> str:
     return f"Started the helper again: {words} ({how})."
 
 
-def _wait_again(root: Path, tid: str, w: dict) -> None:
+def _wait_again(root: Path, tid: str, w: dict, here: bool) -> None:
     """The start failed after its wait was cleared: the wait is back (unless the start set its own), so its
-    time still wakes the ticket and it is never left with nothing that starts it."""
+    time still wakes the ticket and it is never left with nothing that starts it. here: it was a wait set on
+    this computer before it was cleared, so it is one again (ORCH-5175; one that came through sync stays
+    one that starts nothing by itself)."""
 
     def op(t):
         if t.get("waiting_on") or t.get("status") in FINISHED:
             return tickets.NO_WRITE
         t["status"], t["waiting_on"] = "waiting", w
+        if here:
+            history.created("waits", w)
         tickets.add_history(t, BY, "Waiting again: the helper could not start")
 
     with contextlib.suppress(Exception):
@@ -953,7 +979,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             if tickets.kids_finished(root, tid):  # its last sub-ticket was finished while it was set Waiting
                 done.append({**public, "done": True, "text": tickets.KIDS_DONE})
             continue
-        elif action in ("ask", "wake"):
+        elif action in ("ask", "wake", "synced"):
             line = _wake(root, row)
             if line is None:
                 continue  # ORCH-4060: another pass or a click cleared it first and starts it: never twice
@@ -1133,6 +1159,7 @@ WORDS = {
     "leave": "left for a person",
     "wake": "started again (what it waited on is finished)",
     "kids": "moved to Review (all its sub-tickets are finished)",
+    "synced": "not started: its wait was not set on this computer",
     "limit": "held until the usage limit resets",
     "resume": "started again (the usage limit reset)",
     "carry": "sent on (the account was switched at the usage limit)",

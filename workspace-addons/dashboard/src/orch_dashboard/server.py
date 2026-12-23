@@ -2822,19 +2822,16 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             code, text = termbridge.resize(body["ticket"], body["cols"], body["rows"], body.get("page"), may)
         self._send(code, text.encode(), "application/json" if code == 200 else "text/plain; charset=utf-8")
 
-    def _chat_key(self):
-        """POST /api/chat/key (ORCH-4590): Show or Copy on a connection or key card in Chat. The owner's own
+    def _owner_value(self, ask, refused):
+        """A secret value for the owner's eyes: POST /api/chat/key (ORCH-4590, Show or Copy on a connection or key
+        card in Chat) and POST /api/copy-code (ORCH-5201, the encrypted copy's recovery code). The owner's own
         session only (the sign-in link's or the owner's own sign-in, never an add-on page's pass or another
         person's token login); the answer is never stored or cached and nothing logs the value."""
         why = self._fence()
         if why:
             return self._send(403, why.encode(), "text/plain; charset=utf-8")
         if not self._owner_session():
-            return self._send(
-                403,
-                b"Only the workspace owner sees a kept password, signed in here.",
-                "text/plain; charset=utf-8",
-            )
+            return self._send(403, refused.encode(), "text/plain; charset=utf-8")
         try:
             n = int(self.headers.get("Content-Length") or "")
             if not 0 < n <= 1024:
@@ -2843,7 +2840,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except (ValueError, OSError):
             return self._send(400, b"That request could not be read.", "text/plain; charset=utf-8")
         try:
-            code, text, out = actions.chat_key(self.root, self.orch_bin, args, session=True)
+            code, text, out = ask(self.root, self.orch_bin, args, session=True)
         except actions.BadRequest as e:
             return self._send(400, str(e).encode(), "text/plain; charset=utf-8")
         except actions.NeedsPerson as e:
@@ -3104,7 +3101,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/voice/words":
             return self._voice_words()
         if path == "/api/chat/key":
-            return self._chat_key()
+            return self._owner_value(
+                actions.chat_key, "Only the workspace owner sees a kept password, signed in here."
+            )
+        if path == "/api/copy-code":
+            return self._owner_value(
+                actions.copy_code, "Only the workspace owner sees the recovery code, signed in here."
+            )
         if path in ("/api/diag", "/api/diag/report", "/api/diag/open", "/api/diag/share"):
             return self._diag_post(path)
         px = PROXY.fullmatch(path)
@@ -3770,13 +3773,16 @@ def make_server(
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
-    srv.remote_servers, srv.remote_error = [], None
+    srv.remote_servers, srv.remote_error, srv.remote_failed = [], None, []
     for where in [remote] if isinstance(remote, tuple) else remote or []:
         try:
             other = _RemoteServer(where, handler)
         except OSError as e:
             why = f"could not listen on {where[0]} port {where[1]} ({e.strerror or e})"
             srv.remote_error = f"{srv.remote_error}; {why}" if srv.remote_error else why
+            srv.remote_failed.append(
+                (where[0], where[1], e)
+            )  # said by start, remote status, doctor (ORCH-4446)
         else:
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes
