@@ -2707,11 +2707,11 @@ async function sharedLinkAction(control) {
     window.open(link.link, '_blank', 'noopener,noreferrer');
     return;
   }
-  const stop = control.dataset.native === 'link-stop';
+  const stop = control.dataset.native === 'link-stop', unshow = control.dataset.native === 'link-unpreview';
   const send = async () => {
     control.disabled = true;
-    const result = stop ? await act('link.stop', {id:link.id}) : await act('link.extend', {id:link.id, days:7});
-    window.orch.toast(result.ok ? (stop ? 'Sharing stopped.' : 'Link extended.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+    const result = stop ? await act('link.stop', {id:link.id}) : unshow ? await act('link.unpreview', {id:link.id}) : await act('link.extend', {id:link.id, days:7});
+    window.orch.toast(result.ok ? (stop ? 'Sharing stopped.' : unshow ? 'Preview removed. Chats that already showed it may keep it.' : 'Link extended.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
     await loadSharedLinks();
     await loadAddon(shownAddon());
     control.disabled = false;
@@ -2738,7 +2738,7 @@ async function pinAction(control) {
 function bindAddonControls(host) {
   const down = isPublish(shownAddon()) && addonViews[shownAddon()]?.view?.notice_tone === 'warn';   // sharing can't be reached: share, extend and stop sharing wait
   host.querySelectorAll('[data-native]').forEach(control => {
-    if (down && ['link-share', 'link-extend', 'link-stop'].includes(control.dataset.native)) control.disabled = true;
+    if (down && ['link-share', 'link-extend', 'link-stop', 'link-unpreview'].includes(control.dataset.native)) control.disabled = true;
     if (control.dataset.native === 'link-text') { control.oninput = () => { linkUi.text = control.value; }; return; }
     control.onclick = () => control.dataset.native === 'repeat' ? repeatsDialog() : control.dataset.native === 'link-connect' ? linkConnect(shownAddon()) : PIN_NATIVE.test(control.dataset.native) ? pinAction(control) : control.dataset.native.startsWith('app-') ? appAction(control) : sharedLinkAction(control);
   });

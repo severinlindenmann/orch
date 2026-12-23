@@ -1515,17 +1515,12 @@ def test_a_drive_qualified_name_is_refused_even_when_such_a_file_is_there(proj, 
     assert chat.chat_files(proj, gid, ["agenda.txt"]) == [{"name": "agenda.txt", "size": 7}]
 
 
-def test_say_scans_the_file_names_for_secrets_like_the_words(proj, run):
-    """ORCH-2218 (R5.2): a file name goes into the Chat history and the helper's input, so it is scanned too.
-    A hit refuses with one sentence that names the kind, never the value; nothing is written."""
+def test_say_names_a_missing_file_and_checks_no_password(proj, run):
+    """ORCH-4718: a file name is not checked for passwords; a file that is not in the Chat is still refused."""
     gid = _chat_file(proj, run)
     secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
     code, out, err = run("chat", "say", "--by", "human:marco", "--json", f"--file={secret}.txt", "--", "hi")
-    assert (
-        code != 0 and "The Chat file has a GitHub token in its name at column 1, so nothing was saved." in err
-    ), err
-    assert secret not in err and secret not in out
-    assert len(err.strip().splitlines()) == 1
+    assert code != 0 and "not in the Chat" in err and "token" not in err.replace(secret, ""), err
     assert chat.read_day(proj, chat.day_key(proj))["messages"][-1]["text"] == "first"
     assert not any(secret in json.dumps(h) for h in tickets.load(proj, gid)["history"])
 
