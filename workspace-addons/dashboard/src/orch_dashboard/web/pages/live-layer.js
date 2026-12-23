@@ -804,6 +804,7 @@ function liveWhereFill(root = document) {
     if (el.dataset.sig === sig) continue;
     el.dataset.sig = sig;
     el.hidden = !m;
+    const typed = el.contains(document.activeElement);  // the link keeps the keyboard when the words around it change
     if (!m) { el.replaceChildren(); continue; }
     const bar = m.step ? h('span', {}) : null;
     if (bar) bar.style.width = Math.round((m.step.n - 1) / m.step.of * 100) + '%';
@@ -817,6 +818,7 @@ function liveWhereFill(root = document) {
           h('span', {className:'truncate'}, m.link.name), typeof iconEl === 'function' ? iconEl('external') : null)
           : h('span', {className:'truncate', title:m.link.name}, m.link.name)) : null,
     ].filter(Boolean));
+    if (typed) el.querySelector('a')?.focus({preventScroll:true});
   }
 }
 // W-047: the pane of a session that is starting: the header the session's pane will have (a plain terminal's >_ icon,
