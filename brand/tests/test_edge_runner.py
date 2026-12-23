@@ -542,7 +542,7 @@ exit 0
 @pytest.mark.parametrize("case", ["ok", "job runs", "leftover", "sign-up fails"])
 def test_register_hands_the_token_over_only_when_no_job_runs(tmp_path, case):
     """ORCH-5170: config.sh takes the token as an argument, which any program on the machine can read. Runs the real
-    register part with a temporary folder and fake system commands; runner 1 is signed up, runner 2 is not."""
+    register part with a temporary folder and fake system commands; runner 1 has a sign-up, runner 2 has none."""
     setup = (RUNNER / "setup.sh").read_text()
     top = setup[setup.index("user_of() {"):setup.index('if [ "${1:-}" = register ]')]
     part = setup[setup.index('if [ "${1:-}" = register ]'):setup.index('[ -z "${1:-}" ] || { echo "usage')]
@@ -568,23 +568,23 @@ def test_register_hands_the_token_over_only_when_no_job_runs(tmp_path, case):
     r = subprocess.run(["/bin/bash", "-c", script, "setup.sh", "register"], input="TOK\n", env=env,
                        capture_output=True, text=True, timeout=60)
     did = log.read_text().splitlines()
-    signed = [i for i, ln in enumerate(did) if ln.startswith("config.sh") and "--token TOK" in ln]
+    handed = [i for i, ln in enumerate(did) if ln.startswith("config.sh") and "--token TOK" in ln]
     stops = [i for i, ln in enumerate(did) if ln.startswith("systemctl stop orch-edge-runner-loop.service")]
     restart = "systemctl start orch-edge-runner-loop.service"
     if case == "job runs":
-        assert r.returncode == 1 and "A CI job is running" in r.stderr and not signed and not stops
+        assert r.returncode == 1 and "A CI job is running" in r.stderr and not handed and not stops
         return
     assert stops and "pkill -KILL -u orch-ci" in did
     if case == "leftover":
-        assert r.returncode == 1 and not signed and did[-1] == restart
+        assert r.returncode == 1 and not handed and did[-1] == restart
     elif case == "sign-up fails":
-        assert r.returncode != 0 and len(signed) == 1 and did[-1] == restart  # runner 1 works again
+        assert r.returncode != 0 and len(handed) == 1 and did[-1] == restart  # runner 1 works again
     else:
         assert r.returncode == 0, r.stderr
-        assert len(signed) == 1
-        assert max(stops[0], did.index("pkill -KILL -u orch-ci"), did.index("pkill -KILL -u orch-ci-2")) < signed[0]
+        assert len(handed) == 1
+        assert max(stops[0], did.index("pkill -KILL -u orch-ci"), did.index("pkill -KILL -u orch-ci-2")) < handed[0]
         for loop in ("orch-edge-runner-loop.service", "orch-edge-runner-loop-2.service"):
-            assert did.index(f"systemctl enable --now {loop}") > signed[0]
+            assert did.index(f"systemctl enable --now {loop}") > handed[0]
         assert "TOK" not in r.stdout + r.stderr
 
 

@@ -73,18 +73,18 @@ if [ "${1:-}" = register ]; then
     # GitHub's config.sh takes the token only as an argument, and every program on this machine can read the arguments
     # of a running one: a job could sign up a runner of its own with it (ORCH-5170). So no job runs meanwhile:
     # with one running this ends here (ORCH_SETUP_FORCE=1 stops the job instead), then every runner stops and so does
-    # whatever a job left running. The runners already signed up start again below, also when this fails.
+    # whatever a job left running. The runners that have a sign-up start again below, also when this fails.
     if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -x Runner.Worker >/dev/null 2>&1; then
       echo "A CI job is running on orch edge right now; register again when every runner is idle (or ORCH_SETUP_FORCE=1)." >&2
       exit 1
     fi
-    start_signed_up() {
+    restart_known() {
       local k
       for k in $(seq 1 "$N"); do
         [ ! -f "$B/creds$(sfx_of "$k")/.runner" ] || systemctl start "orch-edge-runner-loop$(sfx_of "$k").service" || true
       done
     }
-    trap start_signed_up EXIT
+    trap restart_known EXIT
     stop_all
     for k in 1 2 3 4 5 6 7 8 9; do
       U=$(user_of "$k"); uid=$(id -u "$U" 2>/dev/null) || continue
