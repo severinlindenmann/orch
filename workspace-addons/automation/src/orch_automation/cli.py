@@ -531,7 +531,11 @@ def _run(args, root: Path) -> int:
         out(rs, "\n".join(f"{r['title']}: {r['text']}" for r in rs) or "Nothing needs you here.")
     elif args.cmd == "list":
         rows = describe(root)
-        out(rows, "\n".join(list_line(x) for x in rows) or "Nothing scheduled.")
+        text = "\n".join(list_line(x) for x in rows) or "Nothing scheduled."
+        if rows and not service.running_pid(root):
+            # the times above are the plan; nothing keeps it while Automation is stopped (ORCH-5369)
+            text += "\nAutomation is stopped: nothing starts by itself. Start it: orch automation start"
+        out(rows, text)
     elif args.cmd == "view":
         from .view import build
 

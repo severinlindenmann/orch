@@ -21,7 +21,7 @@ import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import runfiles
+from . import runfiles, scripts
 from .cron import fmt, parse
 from .runner import load_state, sdir, update_state
 
@@ -268,6 +268,37 @@ def _file_kind(root: Path, tid: str, name: str) -> str:
     )
 
 
+def _script_name(t: dict) -> str | None:
+    """The one script this repeat runs instead of a helper (ext.automation.script), or None."""
+    name = ((t.get("ext") or {}).get("automation") or {}).get("script")
+    return name if isinstance(name, str) and scripts.NAME_RE.match(name) else None
+
+
+def _script_output(root: Path, tid: str, name: str, line: dict) -> str | None:
+    """The file that holds what a failed script run printed (scripts._attach_log keeps it with the ticket's files
+    as <name>-output.txt, a later one as "<name>-output (2).txt"): the one written when this run ended."""
+    start = parse(line.get("at"))
+    took = line.get("took") if isinstance(line.get("took"), int) else 0
+    if not start:
+        return None
+    own = re.compile(re.escape(name) + r"-output(?: \(\d+\))?\.txt")
+    try:
+        found = [
+            p for p in (root / ".orch" / "tickets" / tid / "artifacts").iterdir() if own.fullmatch(p.name)
+        ]
+    except OSError:
+        return None
+    best = None
+    for p in found:
+        try:
+            late = p.stat().st_mtime - start.timestamp() - took
+        except OSError:
+            continue
+        if -2 <= late <= 120 and (best is None or late < best[0]):
+            best = (late, p.name)
+    return best[1] if best else None
+
+
 def runs(root: Path, t: dict, running: bool = False) -> list[dict]:
     """Every run of a role, newest first: number, when, how long, outcome (words and tone), what it checked, its
     files with their open state, its findings, cost when one was recorded."""
@@ -282,6 +313,7 @@ def runs(root: Path, t: dict, running: bool = False) -> list[dict]:
         if isinstance(f.get("run"), int):
             found.setdefault(f["run"], []).append(f)
     opens = _opens(root)
+    script = _script_name(t)
     out = []
     for x in lines:
         n = x["run"]
@@ -293,6 +325,22 @@ def runs(root: Path, t: dict, running: bool = False) -> list[dict]:
         else:
             kind = "none" if x.get("exit") == 0 else "stopped"
         files = list((o or {}).get("files") or [])
+        words, text = OUTCOME_WORDS[kind], (o or {}).get("text") or ""
+        name = x.get("script") or script
+        if name and not o and not x.get("skipped"):
+            # a script's run, no helper: say what the script did and lead to what it printed (ORCH-5369)
+            code = x.get("exit")
+            if code == 0:
+                words, text = "finished", f"The script {name} ran and ended without an error."
+            else:
+                kind, words = "failed", "the script failed"
+                printed = _script_output(root, tid, name, x)
+                files += [printed] if printed and printed not in files else []
+                text = (
+                    f"The script {name} was stopped at its time limit."
+                    if code == scripts.TIMED_OUT
+                    else f"The script {name} failed (exit code {code})."
+                ) + (" Open what it printed to see why." if printed else "")
         for f in found.get(n, []):
             files += [name for name in f.get("files") or [] if name not in files]
         out.append(
@@ -301,9 +349,9 @@ def runs(root: Path, t: dict, running: bool = False) -> list[dict]:
                 "at": x["at"],
                 "took": x.get("took") if isinstance(x.get("took"), int) else None,
                 "outcome": kind,
-                "words": OUTCOME_WORDS[kind],
+                "words": words,
                 "tone": OUTCOME_TONE[kind],
-                "text": (o or {}).get("text") or "",
+                "text": text,
                 "checked": (o or {}).get("checked") or [],
                 "cost": 0 if kind == "skipped" else (o or {}).get("cost"),
                 "files": [
