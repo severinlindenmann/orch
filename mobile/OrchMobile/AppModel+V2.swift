@@ -379,10 +379,19 @@ extension AppModel {
         if case RelayError.api(let status, _, _) = error { return status == 408 || status == 429 || status >= 500 }
         return false
     }
-    private static let keptKey = "v2KeptCommands"
     private var kept: [JSONValue] {
-        get { (UserDefaults.standard.data(forKey: Self.keptKey)).flatMap { try? JSONDecoder().decode([JSONValue].self, from: $0) } ?? [] }
-        set { UserDefaults.standard.set(try? JSONEncoder().encode(Array(newValue.suffix(20))), forKey: Self.keptKey) }
+        get {
+            if let keptCommands { return keptCommands }
+            let list = KeptCommands.load(KeptCommands.url(besideOutbox: outboxDirectory))
+            keptCommands = list
+            return list ?? []
+        }
+        set {
+            let list = Array(newValue.suffix(20))
+            guard list != kept else { return }
+            keptCommands = list
+            KeptCommands.save(list, to: KeptCommands.url(besideOutbox: outboxDirectory))
+        }
     }
     private func keep(_ m: JSONValue) { if !kept.contains(where: { $0["id"] == m["id"] }) { kept += [m] } }
     private func dropKept(_ m: JSONValue) { kept = kept.filter { $0["id"] != m["id"] } }

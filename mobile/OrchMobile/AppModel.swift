@@ -3,6 +3,7 @@ import Observation
 #if canImport(UIKit)
 import UIKit
 #endif
+import SafariServices
 
 enum Tab: Hashable { case chats, settings }
 
@@ -196,7 +197,11 @@ final class AppModel {
     private let session: URLSession
     let voiceMode: VoiceInput.Mode
 
-    private let outboxDirectory: URL
+    let outboxDirectory: URL
+    /// Commands waiting to be sent again, read from their file once (AppModel+V2 `kept`).
+    @ObservationIgnored var keptCommands: [JSONValue]?
+    /// Forgets the sign-ins and pages of the in-app browser (Safari view); tests put their own in.
+    static var clearBrowser: () -> Void = { SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil) }
     private let defaults: UserDefaults
     private let credentialStore: any CredentialStore
     /// The last credential read failed without saying the pairing is gone: queue and snapshot are kept, and the next
@@ -266,6 +271,7 @@ final class AppModel {
         case .missing:
             box.wipe()
             if defaults.object(forKey: "pairedPhoneId") != nil {
+                Self.forgetOpened()
                 message = AppModel.pairAgainMessage
                 defaults.removeObject(forKey: "pairedPhoneId")
             }
@@ -1786,7 +1792,16 @@ final class AppModel {
         if pendingSignOut.load() == old { pendingSignOut.delete() }
     }
 
+    /// What opening things left on the phone: the in-app browser's sign-ins to dashboards, the small previews of shared
+    /// pictures, and opened files (ORCH-5174).
+    static func forgetOpened() {
+        clearBrowser()
+        try? FileManager.default.removeItem(at: inboxThumbRoot)
+        OpenedFiles.removeAll()
+    }
+
     private func reset() {
+        Self.forgetOpened()
         dataGeneration &+= 1   // ORCH-4237: a refresh, pull or stream still on its way shows nothing of the old pairing
         snapshotTask?.cancel(); snapshotTask = nil; snapshotRevision = -1; restoredFromSnapshot = false
         LocalSnapshotStore.delete(at: snapshotURL)
@@ -1798,7 +1813,8 @@ final class AppModel {
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
-        UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
+        UserDefaults.standard.removeObject(forKey: KeptCommands.oldDefaultsKey); keptCommands = []
+        KeptCommands.save([], to: KeptCommands.url(besideOutbox: outboxDirectory))
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")
         readState = ReadState(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)

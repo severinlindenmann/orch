@@ -107,6 +107,68 @@ enum BackupExclusion {
     }
 }
 
+/// Commands that did not reach the relay yet (their text included), beside the outbox: protected and kept out of
+/// backups, which UserDefaults cannot be (ORCH-5174).
+enum KeptCommands {
+    /// Where they were before; moved to the file on the first read.
+    static let oldDefaultsKey = "v2KeptCommands"
+
+    static func url(besideOutbox directory: URL) -> URL {
+        directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + "-commands.json")
+    }
+
+    /// nil: there is a file, but it cannot be read now (before the first unlock); ask again later.
+    static func load(_ url: URL, moving defaults: UserDefaults = .standard) -> [JSONValue]? {
+        if let old = defaults.data(forKey: oldDefaultsKey) {
+            let list = (try? JSONDecoder().decode([JSONValue].self, from: old)) ?? []
+            if list.isEmpty || save(list, to: url) { defaults.removeObject(forKey: oldDefaultsKey) }
+            return list
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return (try? JSONDecoder().decode([JSONValue].self, from: data)) ?? []
+    }
+
+    @discardableResult
+    static func save(_ list: [JSONValue], to url: URL) -> Bool {
+        if list.isEmpty { try? FileManager.default.removeItem(at: url); return true }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(list).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch { return false }
+        BackupExclusion.exclude(url)   // an atomic write makes a new file: mark it every time
+        return true
+    }
+}
+
+/// Files of a message or ticket written to disk only to show or share them: one folder each under tmp, readable while
+/// the phone is unlocked, removed when the view goes and all together at sign-out (ORCH-5174).
+enum OpenedFiles {
+    static let previewPrefix = "orch-preview-", videoPrefix = "orch-video-"
+
+    static func folder(_ prefix: String, in root: URL = FileManager.default.temporaryDirectory) -> URL {
+        root.appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
+    }
+
+    /// The file `name` (already a safe name) in a new folder of its own; nothing stays behind when the write fails.
+    static func write(_ data: Data, name: String, prefix: String = previewPrefix, in root: URL = FileManager.default.temporaryDirectory) throws -> URL {
+        let folder = folder(prefix, in: root)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent(name)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            return url
+        } catch { try? FileManager.default.removeItem(at: folder); throw error }
+    }
+
+    static func removeAll(in root: URL = FileManager.default.temporaryDirectory) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix(previewPrefix) || name.hasPrefix(videoPrefix) {
+            try? fm.removeItem(at: root.appendingPathComponent(name))
+        }
+    }
+}
+
 enum LocalSnapshotStore {
     private static let log = Logger(subsystem: "io.severin.orch", category: "snapshot")
 
