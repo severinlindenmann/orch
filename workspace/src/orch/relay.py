@@ -963,10 +963,15 @@ def ticket_words_for(root: Path, ws_id: str) -> bool:
 
 
 def shown_names(root: Path) -> list[str]:
-    """The names in workspaces.json as orch prints them: the relay sent them, so they are data (R3.2). Control
-    and invisible characters go, line breaks become a space, each is cut to 60 characters."""
+    """Who this workspace can write to, by the names in workspaces.json. The list also holds workspaces that
+    may only write to this one: they are left out (an entry that does not say, as a phone, counts).
+    The relay sent the names, so they are data (R3.2): control and invisible characters go, line breaks become
+    a space, each is cut to 60 characters."""
     out = []
     for w in _directory(root):
+        can = w.get("can_send")
+        if isinstance(can, dict) and can.get("text") is not True:
+            continue
         name = " ".join(clean_untrusted(str(w.get("name") or ""), 60).split())
         if name:
             out.append(name)

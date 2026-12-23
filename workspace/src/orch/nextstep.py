@@ -409,7 +409,7 @@ def _relay_names(args) -> list[str]:
     from orch import relay
 
     try:
-        return [w["name"] for w in relay._directory(args.orch_root) if w.get("name")]
+        return relay.shown_names(args.orch_root)
     except Exception:  # a hint must never break the command it follows
         return []
 
