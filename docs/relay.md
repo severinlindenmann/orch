@@ -100,14 +100,20 @@ from them, or we sent them a message about it),
 else to the ticket of the message it answers, as queued input framed as outside data, and records it in
 `.orch/run/relay/pickups.json`; the automation host starts one helper run per ticket and records the run on each
 message (`orch relay pickups`). Status updates and group copies are not passed on.
-A message that reaches no ticket here is a new request (ORCH-2575): core makes a ticket of its own for it ("From
+A message that reaches no ticket here, with or without a file, is a new request (ORCH-2575, files ORCH-4702): core makes a ticket of its own for it ("From
 <workspace>: <first words>"), never the Chat ticket. When the person lets that workspace give tasks here (an Always
 answer on one of its tasks) the helper starts by itself; else the ticket carries one card (kind `relay:request`,
-Work on it / No, just answer them) and the pickup is held until a person answers it (`orch relay pickups` shows
+Work on it / Always start theirs / No, just answer them; Always start theirs also puts "may open new requests" on
+the Always list) and the pickup is held until a person answers it (`orch relay pickups` shows
 "waits for your OK"; a helper's answer is refused and never counts). No closes the ticket and passes the message to
 the Chat helper, which answers the sender in plain words. Later messages about the same request land on this ticket
-and wait for the same answer. A standing "may open new requests" list of its own is ORCH-2536 (relay permissions);
-until then the workspace's Always allow for tasks counts. Otherwise only a message that names the Chat ticket goes
+and wait for the same answer. Both a standing "may open new requests" (Always list, whole workspace)
+and the workspace's Always allow for tasks count. A request's file is put on its ticket when it is text, a picture, a
+recording, a PDF or Office document, a zip, or a table in another encoding, and its first bytes fit its name; any other
+kind (a program, a shortcut, an Office file with macros, a web page; ORCH-4967), and one that is over 25 MB or gone, is
+named there with how to fetch it. A file from outside or from a phone whose final name is one an agent tool reads as its guide
+(CLAUDE.md, AGENTS.md ...) is saved as `received-<name>`, on a ticket, in the Inbox and in `received/`. A file sent within 2 minutes of the first message of that workspace's request (or
+task) lands on the same ticket (rule `together`). A file with no words that belongs to no request waits in the Inbox. Otherwise only a message that names the Chat ticket goes
 to Chat.
 Answers land on the asking ticket (ORCH-3932): `orch relay send` to another workspace from a ticket's helper run
 (ORCH_RUN + ORCH_TICKET naming its live claim) goes out for that ticket by itself; `--no-ticket` sends it for none.
@@ -117,7 +123,7 @@ gives a message already sent its ticket (the sent log's `ticket`, plus `linked_a
 message> --ticket <id>` puts a workspace's message on a ticket as the router would (input, pickup with rule `put`,
 the Sorted list's `put` line), links the question it answers when that had no ticket, and keeps the sender (and
 their ticket) in the ticket's `ext.relay.peers`, so their next message lands there by itself. Each pickup keeps the
-rule that placed it (`rule`: named, reply, their_ticket, waiting, new, chat, put); the inbox line, the ticket's
+rule that placed it (`rule`: named, reply, their_ticket, waiting, together, new, chat, put); the inbox line, the ticket's
 history line and `orch relay pickups` say it in words.
 The sender hears what happened (ORCH-2348): the receiving orch answers each message by itself with one fixed line,
 "Passed on to ORCH-12" / "Passed on to Chat", or "Delivered" for a task that waits for the person there. The sender's
@@ -211,7 +217,7 @@ subscribers that no longer exist): `POST /admin/api/cleanup?dry_run=1` counts it
 ## Partners: connect with another company's relay
 
 A partner is another company's relay you trust (ORCH-3384). Nothing of your workspaces is visible to a partner, and
-nothing passes, until later steps add links between single workspaces.
+nothing passes, until both admins switched on a link between two workspaces (below).
 
 1. **Partners > Add partner**: give their company a name (only you see it) and copy the invite text. It works once,
    for 24 hours. Send it to their admin any way you like.
@@ -222,7 +228,25 @@ nothing passes, until later steps add links between single workspaces.
 4. **Pause** stops the partner at once (their pause stays theirs). **Remove** ends it on both sides. **Block** also
    refuses their relay's code for good; they can only come back with new keys and a new call.
 
-The same on the server: `orch-relay admin partners list|invite|accept|confirm|pause|resume|remove|block|log`.
+### Links: one workspace of yours and one of theirs
+
+A link lets texts pass between two workspaces, each direction only while **both** admins have it on (ORCH-3386). Files,
+questions and tasks do not pass.
+
+1. Open the partner, **Share a workspace**: pick one of yours and the direction (both ways, you send only, you receive
+   only). Their admin sees its name, never your other workspaces.
+2. Their admin presses **Answer**, picks one of theirs and the direction. **Decline** says no.
+3. The link shows **Live**, with what each side allows. **Change** narrows or widens your side; **Switch off** stops it
+   at once, without the other admin.
+
+Your workspace then finds the other one as `Acme AG · Procurement` in `orch relay`, and writes to it like to any
+workspace: `orch relay send "Acme AG · Procurement" "…" --ticket <id>`. The answer lands on that ticket. What arrives
+is data from another company: a new request waits for a person's OK, and the title of your ticket never goes to them.
+A text that could not be delivered (their relay away for 6 days, the link switched off) shows **Not delivered** on its
+ticket. At most 500 texts a day are taken per link. A workspace that got a new key must be shared again.
+
+The same on the server: `orch-relay admin partners list|invite|accept|confirm|pause|resume|remove|block|log`, and for
+links `partners links <id>`, `partners link <id> <workspace id> both|send|receive`, `partners unlink <id> <link id>`.
 The partner log (who did what, never content) is on the partner's panel and as CSV. Contract:
 `contracts/relay-partners.md`.
 

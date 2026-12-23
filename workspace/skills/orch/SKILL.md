@@ -73,6 +73,9 @@ ask; its list replaces the one above.
                                         [--needs-ok "<what>"]   # the last two only when the text gives a reason
     orch ticket prepared <id>             # after the suggested plan (tasks): one "Prepared" line on the ticket
 
+Limits of `orch ticket summary`:
+- At most 200 characters, one or two plain sentences; details go in a step note or a file.
+
 Limits of `orch ticket found`:
 - At most 20 sources and 10 facts. Characters at most: name 120, link 500, lines 300, could_not_open 200, each fact 300.
 
@@ -90,7 +93,7 @@ The Auto Reviewer and Away mode (only when the person turned on `workflow.auto_r
 Drafts are the person's alone: a `--draft` card, a `--choose` card whose options show files, and the ticket that carries one are answered and accepted only by the person themselves, signed in, never by a program or a helper. The Reviewer, its second look, its routine answers and `orch answer` / `orch review answer` from a script or your shell are refused for them; `orch review accepted` lists them under "Waiting for your pick".
 Prepare (Save ticket, `orch run start <id> --prepare`): orch skips it with no helper when every field is filled, the ticket was prepared already, a helper made the sub-ticket, `workflow.prepare_on_save` is off or the daily limit (`workflow.prepare_daily_limit`) is reached. A prepare helper never changes the status (`orch ticket status`, `orch wait` are refused); its one question keeps the ticket in Backlog.
 Releases (for a script that repeats, only when the person turned on `workflow.release_merge` in Settings): a release Merge card made with `orch ask ... --merge --release` is merged for the person by `orch review tend-releases` once every check of its pull request is green; otherwise the person clicks Merge. `--dry-run` only says it.
-Security review (you were started as one by the release keeper, ticket "Security review: pull request #N"): read only, follow the ticket's note, then record exactly one verdict: `orch review security <N> ok "<one line>" --sha <commit>` (nothing High or Medium left) or `orch review security <N> problems "<the worst finding>" --sha <commit>`, with the commit the note names. Releases wait for it. A later pull request M fixes a problems finding of N: `orch review security <N> fixed-by <M>` (only a person or N's review helper; anyone else asks the person); the release then waits only until M is merged with its own security OK.
+Security review (you were started as one by the release keeper, ticket "Security review: pull request #N"): read only, follow the ticket's note, then record exactly one verdict: `orch review security <N> ok "<one line>" --sha <commit>` (nothing High or Medium left) or `orch review security <N> problems "<the worst finding>" --sha <commit>`, with the commit the note names. Releases wait for it. A later pull request M fixes a problems finding of N: `orch review security <N> fixed-by <M>` (only a person or N's review helper; anyone else asks the person with that command on a run card, `orch ask --run`); the release then waits only until M is merged with its own security OK.
 
 **Finish a step**
 
@@ -157,7 +160,7 @@ a command and names the workflow. Only the person changes the setting.
     orch space send "<space>" <ticket|d1> [--model sonnet]   # send a helper off on it (a to-do becomes a ticket first)
     orch space run "<space>" d1 d2 d3 --after d2=d1  # start together; d2 starts after d1 reaches Review
     orch space unrun "<space>" <ticket>             # take a waiting ticket out before it starts
-    orch space hold "<space>" <ticket> ...   # the space's lead takes tickets; run it again within 30 min to keep them
+    orch space hold "<space>" <ticket> ...   # only a lead a person started by hand: take tickets; again within 30 min to keep them
     orch space release "<space>" [<ticket>]   # the lead lets one or all go (finished tickets go by themselves)
 
 A space is the person's: make one (`orch space new`) only when they ask. Work on its tickets as on any ticket.
@@ -269,6 +272,7 @@ switches when its turn ends.
     orch ask <id> --in-conversation <q> "<their words>"  # the person answered you in your window, not on the card: write their words on it, it closes
 
 Limits of `orch ask`:
+- A question has answers to pick: two or more --option, and --recommend one of them.
 - The question is one short sentence of at most 40 words; the rest goes in --fact, --because or a card.
 - A card (--draft, --link, --plan or --choose) needs --then; it takes --option only with --choose, and --choose needs at least two --option "ID=Title[:file]".
 - --before and --after go together (with --choose: --before alone).
@@ -279,8 +283,8 @@ Write the question for a person who has not seen your work, in plain words:
 - Say what you need to know and why it matters. Use names (the task, the document), never internal ids like `c1` or `q1`, and never folder or file paths such as `docs/` or `.orch/...` (a path is fine only inside a quoted error message).
 - Offer at least two short answer options a person can click and recommend one with `--recommend` (the person can still answer in their own words). Keep the question to one sentence or two.
 - NEVER ask the person to provide, paste or type a password, token, API key or any other credential, neither in the question nor as an option (not even "and credentials in .orch/secrets/ if needed"). `orch ask` refuses such questions.
-- When the person must run one command (a setting only a person may change, an install), make it a run card: `orch ask <id> "Turn on release walks?" --run "orch config set github.release_walks install,services" --option "Leave it off for now"` (the other answer is one of: Not now, Leave it off for now, Leave it as it is, Skip it, Do it later). The card shows the command with Copy and Run it now; one click runs it for the person and answers I ran it, with what it printed. orch writes what it changes and how to undo it, never you. Only some orch settings, the commands an add-on that is on offers for cards (its skill names them) and `brew install|uninstall|upgrade <plain names>` get Run it now; any other command (and a sign-in such as `codex login`) still gets the card, with Copy and, where the person's page has a terminal, Run in terminal: it types the command into that terminal and the person presses Enter there. Never write a command for the person into a plain question: only a run card gives them these buttons. You never answer a run card yourself.
-- Any other command on a run card (a script of the workspace, a build tool) also gets Run once: the person's click runs it here, its output shows in the chat, and with exit 0 the card is answered I ran it with the last lines. After that the person may allow it without asking. Then run it yourself with `orch run allowed <id> -- sh tools/check.sh` (word for word as on the card): it prints the output and exits with the command's exit code. `orch run allowed-list` shows what is allowed here. An edited script, another argument, a deploy or anything that reaches another computer is refused: ask again with `orch ask --run`. You never add to that list (run allow, run allow-remove and run once are the person's clicks).
+- When the person must run one command (a setting only a person may change, an install), make it a run card: `orch ask <id> "Turn on release walks?" --run "orch config set github.release_walks install,services" --option "Leave it off for now"` (the other answer is one of: Not now, Leave it off for now, Leave it as it is, Skip it, Do it later). The card shows the command with Copy and Run it now; one click runs it for the person and answers I ran it, with what it printed. orch writes what it changes and how to undo it, never you. Only some orch settings, the commands an add-on that is on offers for cards (its skill names them) and `brew install|uninstall|upgrade <plain names>` get Run it now; any other command (any other `orch` command only a person may run, such as `orch review security 12 fixed-by 15`, a script, a sign-in such as `codex login`) still gets the card, with Copy and, where the person's page has a terminal, Run in terminal: it types the command into that terminal and the person presses Enter there. Never write a command for the person into a plain question: only a run card gives them these buttons. You never answer a run card yourself.
+- Any other command on a run card (a script of the workspace, a build tool; not an `orch` command) also gets Run once: the person's click runs it here, its output shows in the chat, and with exit 0 the card is answered I ran it with the last lines. After that the person may allow it without asking. Then run it yourself with `orch run allowed <id> -- sh tools/check.sh` (word for word as on the card): it prints the output and exits with the command's exit code. `orch run allowed-list` shows what is allowed here. An edited script, another argument, a deploy or anything that reaches another computer is refused: ask again with `orch ask --run`. You never add to that list (run allow, run allow-remove and run once are the person's clicks).
 - If you need access you do not have: ask only "Is access to <the service> set up for this workspace?" or offer the option "I will set it up myself", and say in the ticket summary what is missing. A person sets access up outside the chat (credentials live in `.orch/secrets/`, ignored by git); you never receive them in an answer.
 
 **To ask the owner to decide on something they must see** (a draft, options A/B/C, before/after, a plan, a link before it goes public), put a card on the question. It is the same `orch ask`, with `--draft`, `--link`, `--plan` or `--choose` and `--then` (what happens after the answer). Never decide for the owner.
@@ -404,7 +408,7 @@ Big = several steps or several areas, clearly. A small request stays one ticket.
         orch ticket new "<goal>" --note "<what and why>. Not included: <what is left out>"
         orch ticket new "<part>" --parent <id> --done-when "<how a person sees it is done>"
 
-4. Do the sub-tickets in order, one at a time. Show the plan with `orch ticket tree <id>`.
+4. Each sub-ticket gets its own helper session: never do its work in yours. Set them going in order: for each one after the first `orch wait <id> --on ticket:<the one before>`, then `orch run start <first>`, then `orch ticket status <parent> done --summary "<line>"` (it waits, and moves to Review when the last one is finished). Show the plan with `orch ticket tree <id>`.
 
 Plans may change: update the tickets and `orch log <id> "<what changed>"`. No one signs off on a plan.
 
@@ -503,6 +507,8 @@ puts them on the card, every page at each width.
 
     orch mcp list                                   # every server helpers get here, and the ones waiting for a person's OK
     orch mcp add <name> -- <program> [args]         # a server that runs on this computer; --url https://... for one elsewhere
+    orch mcp add <name> --url https://... --block <tool>,<tool>   # helpers do not get these tools (exact names); --block-none clears
+    orch mcp import                                 # the servers set up inside Claude, Codex or Copilot; the person moves one in: orch mcp import <name>
     orch mcp remove <name>
 
 Names use a-z, 0-9, dash and underscore; a name the admin already shares cannot be added here. A server a helper adds

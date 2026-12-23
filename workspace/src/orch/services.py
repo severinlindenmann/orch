@@ -414,9 +414,9 @@ def _printable(v: object) -> str:
 
 def _workspace_root(root: Path) -> Path:
     if not (root / ".orch").is_dir():
-        raise Refused(
-            "No orch workspace here (no .orch/ folder). Go to your workspace folder, or run: orch init"
-        )
+        from orch import nextstep
+
+        raise Refused(nextstep.NOT_SET_UP)
     return root
 
 
@@ -611,6 +611,11 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
         if res.get("warning"):
             row["warning"] = _printable(res["warning"])
         rows.append(row)
+    if only is None:  # the process that answered their commands (ORCH-4725); a start brings a fresh one
+        from orch import resident
+
+        with contextlib.suppress(Exception):  # it ends by itself once its callers are gone
+            resident.stop(root)
     try:
         listed = running(strict=True)
     except Refused:  # unreadable right now: never saved over; the stopped ones' dead pids drop later
