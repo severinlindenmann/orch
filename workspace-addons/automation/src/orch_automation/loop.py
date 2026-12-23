@@ -81,6 +81,7 @@ HELD = "held_start"  # automation state: when a start of this ticket was held
 FAILED = "The helper could not start: "
 HELD_REFUSAL = "Not started: "  # core refusing a held start (runs.py); a refused credit says "Not started on"
 HELD_WORDS = FAILED + HELD_REFUSAL  # how a question asked for a held start read
+CRASHED_WORDS = "crashed twice in a row"  # core's stop of automatic starts (orch.crashstop.REFUSED)
 HELD_OVER = "It starts by itself once new helpers may start again, so this needs no answer."
 
 
@@ -403,8 +404,8 @@ class Scheduler:
     def fail(self, tid: str, reason: str) -> None:
         """A run that did not work becomes one question (kind automation:failure), asked once. Not while
         automation is paused (W-043): the pause is the cause, and the person already knows about it."""
-        if paused_cause(reason):
-            return
+        if paused_cause(reason) or CRASHED_WORDS in reason:
+            return  # ORCH-4721: after two crashes the ticket waits with that reason; it is no question
         # ORCH-4353: core's hold refusal, and the ticket shows why: no question, tried again once the hold ends
         if reason.startswith(HELD_REFUSAL) and start_held(orchcli.ticket(self.root, tid)):
             update_state(self.root, tid, **{HELD: fmt(datetime.now(UTC))})
@@ -812,8 +813,10 @@ class Scheduler:
         """One pass. Returns the ticket ids a run was started for.
         While `orch pause` is on nothing starts: no agent run, no script, no inbox pass, no Try again. Nothing due
         is used up (wake times, planned repeats, phone texts, queued input, relay messages and pickups all stay
-        waiting), so `orch resume` starts them on the next pass. Time limits and the health checks still run."""
+        waiting), so `orch resume` starts them on the next pass. Time limits, the health checks and the removal
+        of kept passwords whose time is over still run."""
         self.cfg = load_config(self.root)
+        self.settle_keys(now)
         self.check_watch()
         self.enforce_limits(now)
         if workspace_paused(self.root):
@@ -1023,6 +1026,18 @@ class Scheduler:
             if self.start_run(tid, "a new problem report", now) == "started":
                 started.append(tid)
         return started
+
+    def settle_keys(self, now: datetime) -> None:
+        """ORCH-4845: a password or key kept for a Chat card leaves the key store once its time is over, although
+        nobody opens the chat. Every pass, in this process (core's chatkeys.settle reads a few small files)."""
+        try:
+            from orch import chatkeys
+
+            chatkeys.settle(self.root, now.timestamp())
+        except (ImportError, AttributeError):
+            return  # an older core: the value goes when its card is read, as before
+        except Exception as error:  # noqa: BLE001 - ORCH-3795: one broken look never stops the pass
+            print(f"kept passwords: pass failed: {type(error).__name__}", flush=True)
 
     def doctor_soon(self, now: datetime) -> None:
         """The machine's health checks and clean-up (core `orch doctor pass`) belong to no ticket: once a minute

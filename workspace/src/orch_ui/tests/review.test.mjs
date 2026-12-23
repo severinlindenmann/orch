@@ -306,6 +306,14 @@ test('answerRecord: a plain question (options without pictures) shows no empty t
   assert.equal(UI.cardShown({card: plain, ticket: 'T-1'}), null, 'the ticket page shows no empty picture tiles either');
 });
 
+test('ORCH-4884: an ideas answer under Answered says how it was sorted, not "Looks good"', () => {
+  const {UI} = load();
+  vm.runInNewContext(read('widgets.js').match(/^UI\.ideasWord=.*$/m)[0], {UI});  // the page's own words (widgets.js)
+  const rec = d => UI.answerRecord(entry({action: 'approve', ...d}, {card: {kind: 'draft', title: 'Which ideas?'}}), {now: NOW}).byClass('decision-verdict')[0].textContent;
+  assert.equal(rec({ideas: {keep: ['A'], no: ['B'], later: ['C']}}), '1 kept, 1 no, 1 for later');
+  assert.equal(rec({ideas: {keep: ['A', 'B'], no: [], later: []}}), '2 kept, 0 no');
+  assert.equal(rec({}), 'Looks good');
+});
 test('answerRecord: words per action, text via textContent, relation lines', () => {
   const {UI} = load();
   const w = (a, k) => UI.review.verdictWord({card: k || {kind: 'draft', ok_label: 'Build it'}, decision: a});
