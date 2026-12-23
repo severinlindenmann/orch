@@ -283,6 +283,12 @@ function liveCmdParts(text) {
     return /\bonly if\b/i.test(before) || /^\W*if\b/i.test(last) ? {...p, fallback:true} : p;
   });
 }
+// A helper's long chat line is folded (O-19) by its words only: its commands never hide in the fold (ORCH-5216). fold:
+// the words are long, so the commands stand under the fold; else the whole line shows, its commands in place.
+function liveChatFold(r) {
+  const parts = liveCmdParts(r.full || r.text), words = parts.filter(p => p.t === 'text').map(p => p.text).join('\n');
+  return {fold:!!r.full && liveChatLong(words), parts};
+}
 // The one plain line above the terminal: what the command changes, read before Enter (orch did not check it).
 const LIVE_HERE_PASSWORD = /(^|[\s;&|(])(sudo|doas|su|ssh|passwd)(\s|$)/;
 // count: how many commands run in a row (ORCH-5216)
@@ -901,13 +907,17 @@ function liveChatRow(r, tid = '') {
   // the step's results as small widgets (pages/results-feed.js); plain links only where no widget can be drawn
   const widgets = !!(r.step && tid && typeof resultsHost === 'function' && typeof window === 'object' && window.UI?.result);
   const links = widgets ? [] : (r.links || []).map(l => h('a', {className:'live-link', href:l.href, target:'_blank', rel:'noopener'}, l.label));
+  const fold = r.w === 'h' ? liveChatFold(r) : {fold:false, parts:[]};
+  const part = p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback, p.lines)
+    : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text);
   return h('div', {className:'live-chat-msg' + (r.pending ? ' msg-pending' : ''), 'data-w':r.w},
     r.pending ? h('span', {className:'meta msg-state', role:'status'}, h('span', {className:'msg-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')),
       r.slow ? 'You · Still sending, the connection is slow' : 'You · Sending')
       : r.done ? h('span', {className:'meta msg-state sent', role:'status'}, 'You · Sent' + (stamp ? ' · ' + stamp : ''))
       : liveChatHead((r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : ''), r.full || r.text),
-    ...(r.w === 'h' && r.full && typeof chatBody === 'function' ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at})]
-      : (r.w === 'h' && r.text ? liveCmdParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
+    ...(r.w === 'h' && fold.fold && typeof chatBody === 'function'
+      ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at}), ...fold.parts.filter(p => p.t === 'cmd').map(part)]
+      : (r.w === 'h' && r.text ? fold.parts : r.text ? [{t:'text', text:r.text}] : []).map(part)),
     liveChatFiles(tid, r.files),
     links.length ? h('div', {className:'live-links'}, links) : null,
     widgets ? resultsHost(tid, {key:'chat-results-' + tid + '-' + r.step, step:r.step, cls:'live-results', label:'Results of this step'}) : null);

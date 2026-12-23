@@ -15,7 +15,7 @@ vm.createContext(ctx);
 // ORCH-3274: an answered ask's one line comes from pages/livepinned.js (loaded before livechat.js on the page)
 const pinned = fs.readFileSync(path.join(web, 'pages/livepinned.js'), 'utf8');
 vm.runInContext(pinned.slice(0, pinned.indexOf('if (typeof module')), ctx);
-vm.runInContext(model + '\nthis.api = {liveChatModel, liveTalkReal, liveChatSplit, liveChatMine, liveViewRead, liveViewWrite, liveChatParts, liveCmdTyped, liveCmdParts, liveHereSay, liveHereMatch, liveHereEnd, LIVE_CHAT_MAX, LIVE_CHAT_TEXT, LIVE_VIEW_KEY};', ctx);
+vm.runInContext(model + '\nthis.api = {liveChatModel, liveTalkReal, liveChatSplit, liveChatMine, liveViewRead, liveViewWrite, liveChatParts, liveChatFold, liveCmdTyped, liveCmdParts, liveHereSay, liveHereMatch, liveHereEnd, LIVE_CHAT_MAX, LIVE_CHAT_TEXT, LIVE_VIEW_KEY};', ctx);
 const C = ctx.api;
 const plain = x => JSON.parse(JSON.stringify(x));
 
@@ -198,6 +198,14 @@ test('a block that would not stop at the first failure, or is no list of command
   assert.equal(kind(['ls', 'pwd'], ''), 'text', 'no shell name: it may be what a command printed');
   assert.equal(kind(['a: 1', 'b: 2'], 'yaml'), 'text');
   assert.equal(kind(['echo ' + 'x'.repeat(600), 'echo ' + 'y'.repeat(600)]), 'text', 'longer than one run takes');
+});
+
+test('the commands of a long chat line never hide in its fold', () => {
+  const block = '```bash\nls\npwd\ndate\n```', short = C.liveChatFold({full:'Check it:\n' + block, text:'x'}), long = C.liveChatFold({full:'word '.repeat(80) + '\n' + block, text:'x'});
+  assert.equal(short.fold, false, 'few words: the whole line shows');
+  assert.equal(long.fold, true);
+  for (const f of [short, long]) assert.deepEqual(plain(f.parts.filter(p => p.t === 'cmd').map(p => p.lines)), [['ls', 'pwd', 'date']]);
+  assert.equal(C.liveChatFold({text:'Hi'}).fold, false);
 });
 
 test('the lines around a row of commands speak of several, a failure says the rest did not run', () => {

@@ -38,9 +38,7 @@ t.setdefault("history", []).extend([
   {"at": at(3), "by": "agent:standin", "chat_message": True,
    "text": "To unblock it, type this here:\\n\`echo orch-4307-ran\`\\nIf macOS answers \\"Permission denied\\", this one does the same with your password:\\n\`sh tools/ask-pass.sh\`"},
   {"at": at(2), "by": "agent:standin", "chat_message": True,
-   "text": "Then bring it up to date. It takes about a minute:\\n\`sh tools/slow.sh\`"},
-  {"at": at(1), "by": "agent:standin", "chat_message": True,
-   "text": "Last, check all of it:\\n\`\`\`bash\\necho row-one\\nsh tools/status.sh\\necho row-three\\n\`\`\`"}])
+   "text": "Then bring it up to date. It takes about a minute:\\n\`sh tools/slow.sh\`"}])
 tickets._write(root, t)
 `, tid);
     await page.route(/\/api\/state(\?.*)?$/, async route => {
@@ -160,7 +158,20 @@ tickets._write(root, t)
       await pictures('failed', st);
 
       // several commands in a row (ORCH-5216): one Run here, one Enter, and it stops at the first that fails
+      python(`
+import sys, datetime
+from pathlib import Path
+from orch import tickets
+root, tid = Path.cwd(), sys.argv[1]
+t = tickets.load(root, tid)
+t.setdefault("history", []).append({"at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"), "by": "agent:standin", "chat_message": True,
+  "text": "Last, check all of it:\\n\`\`\`bash\\necho row-one\\nsh tools/status.sh\\necho row-three\\n\`\`\`"})
+tickets._write(root, t)
+`, tid);
+      await reload();
+      await openPane();
       const row = block('echo row-one');
+      await row.waitFor({ timeout: 15000 });
       must(await row.locator('[data-key="live-here-run"]').count() === 1, 'the row of commands has not one Run here');
       must(/3 commands, one after the other\. It stops at the first that fails\./.test(await row.innerText()), 'the row does not say how it runs');
       must((await row.locator('.live-cmd code').innerText()).trim() === 'echo row-one &&\nsh tools/status.sh &&\necho row-three', 'the row is not shown one command per line');
