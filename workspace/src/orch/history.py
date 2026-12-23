@@ -54,8 +54,8 @@ OWN_MAX = 20_000  # digests kept per kind and ticket (the oldest go first)
 OWN_BYTES = 4 * 1024 * 1024  # a larger store file verifies nothing for THAT ticket only
 _TID_RE = re.compile(r"t_[a-z0-9]{6,16}")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
-KINDS = ("lines", "evidence", "refs", "steps", "answers")
-_OPTIONAL_KINDS = ("steps", "answers")  # in the store file only once they hold a digest
+KINDS = ("lines", "evidence", "refs", "steps", "answers", "waits")
+_OPTIONAL_KINDS = ("steps", "answers", "waits")  # in the store file only once they hold a digest
 _REF_LOOSE = ("title", "status", "thumb")  # an add-on or a person edits these later; not part of the digest
 # a step's "doing" mark (tickets.check_start), bound to the step's CONTENT (text, covers): a rewritten
 # step is not the one the person started. The rest (done, evidence, ...) changes.
@@ -201,7 +201,15 @@ def _take_created(ticket: dict) -> dict[str, list]:
             take("refs", r)
         for q in ticket.get("questions") if isinstance(ticket.get("questions"), list) else []:
             take("answers", q)
+        for w in _waits_in(ticket):
+            take("waits", w)
     return found
+
+
+def _waits_in(ticket: dict) -> list[dict]:
+    """Every wait the ticket holds now: `waiting_on` and the `waits` list (the same object may be in both)."""
+    ws = ticket.get("waits") if isinstance(ticket.get("waits"), list) else []
+    return [w for w in (ticket.get("waiting_on"), *ws) if isinstance(w, dict)]
 
 
 def register_written(root: Path, ticket: dict) -> None:
@@ -212,9 +220,12 @@ def register_written(root: Path, ticket: dict) -> None:
         if not isinstance(ticket, dict):
             return
         found = _take_created(ticket)
-        if not any(found.values()) or not sync_enabled(root):
+        if not sync_enabled(root):
             return
-        remember(root, ticket.get("id"), found)
+        # ORCH-5175: a wait counts as made here only while the ticket holds it; one that fired or was cleared
+        # is forgotten, so the same wait written back through sync later is not this computer's
+        now = {d for d in (_digest("waits", w) for w in _waits_in(ticket)) if d}
+        remember(root, ticket.get("id"), found, waits_now=now)
     except Exception:  # noqa: BLE001 - recording is best effort; a missed object only shows as not verified
         pass
 
@@ -455,19 +466,24 @@ def _own(root: Path, tid) -> dict | None:
     return out
 
 
-def remember(root: Path, tid, found: dict[str, list]) -> bool:
+def remember(root: Path, tid, found: dict[str, list], waits_now: set | None = None) -> bool:
     """Record these objects of ticket `tid` (per kind) as made by this core. The caller holds the ticket's
     lock. False when nothing could be recorded (they then show as not verified here: fail closed). A store
-    that cannot be trusted is started again (what it held shows as not verified)."""
+    that cannot be trusted is started again (what it held shows as not verified).
+    waits_now (the write path gives it): the digests of the waits the ticket holds now; a recorded wait that
+    is not among them is forgotten."""
     if not isinstance(tid, str) or not _TID_RE.fullmatch(tid):
         return False
     new = {k: [d for d in (_digest(k, o) for o in found.get(k) or []) if d] for k in KINDS}
-    if not any(new.values()):
-        return True
     root = Path(root)
-    have = _read_own(root, tid) if os.path.lexists(_own_path(root, tid)) else None
+    there = os.path.lexists(_own_path(root, tid))
+    if not any(new.values()) and (waits_now is None or not there):
+        return True
+    have = _read_own(root, tid) if there else None
     have = have or {k: [] for k in KINDS}
     merged = {k: list(dict.fromkeys([*have[k], *new[k]]))[-OWN_MAX:] for k in KINDS}
+    if waits_now is not None:
+        merged["waits"] = [d for d in merged["waits"] if d in waits_now]
     if merged == have:
         return True
     body = {"schema": "orch.own-lines/2", **_own_record(tid, merged)}
@@ -540,6 +556,7 @@ def adopt_local_objects(root: Path) -> int:
                     ],
                     "refs": [r for r in doc.get("refs") or [] if isinstance(r, dict)],
                     "steps": [c for c in doc.get("checklist") or [] if isinstance(c, dict) and "by" in c],
+                    "waits": _waits_in(doc),
                 }
                 if remember(root, tid, found):
                     n += 1
@@ -693,6 +710,24 @@ def answer_proven(root: Path, ticket, question) -> bool:
             and line_digest(h) in own.get("lines", ())
             for h in hist
         )
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+
+
+def wait_here(root: Path, ticket, wait) -> bool:
+    """May this wait start a helper by itself on this computer (ORCH-5175)? Sync never enabled: yes, as
+    before. Otherwise only a wait core set on this computer (`orch wait`, a new ticket's start-after, a
+    patch) and the ticket still holds: one that arrived or changed through sync starts nothing here until a
+    person sets it here again or starts the ticket. Never raises (an error is no proof)."""
+    root = _need_root(root)
+    try:
+        if not sync_enabled(root):
+            return True
+        if not isinstance(ticket, dict) or not isinstance(wait, dict):
+            return False
+        own = _own(root, ticket.get("id")) or {}
+        d = _digest("waits", wait)
+        return d is not None and d in own.get("waits", ())
     except Exception:  # noqa: BLE001 - fail closed
         return False
 

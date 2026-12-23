@@ -1647,6 +1647,7 @@ def create(
         from orch import startwhen
 
         ticket["status"], ticket["waiting_on"] = "waiting", dict(waiting_on)
+        history.created("waits", ticket["waiting_on"])  # ORCH-5175: set on this computer
         add_history(ticket, by, startwhen.note(waiting_on, root), at=t)
     elif ready:
         ticket["status"] = "ready"
@@ -6305,6 +6306,7 @@ def wait(
 
     def op2(ticket):
         replaced.clear()  # apply_op may run it again on a newer revision
+        history.created("waits", w)  # ORCH-5175: this wait is set on this computer (history.wait_here)
         old = waits_of(ticket)
         cur = ticket.get("waiting_on")
         if isinstance(cur, dict) and plain_wait(cur) and cur not in old:
@@ -6596,6 +6598,7 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
                 _set_field(ticket, k, obj[k])
         if "waiting_on" in obj:
             ticket["waiting_on"] = w
+            history.created("waits", w)  # ORCH-5175: set on this computer (None is not recorded)
         if status != "waiting":
             ticket["waiting_on"] = None
         if status in ("open", "ready"):  # ORCH-4656: moved out of waiting by hand: no wait comes back
