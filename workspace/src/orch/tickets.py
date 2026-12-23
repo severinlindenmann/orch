@@ -133,6 +133,17 @@ def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def local_day(at: str | None = None) -> str:
+    """ORCH-4802: the date on this computer's clock ('2026-12-22') of a stored UTC time (left out: now).
+    "Today" for a person ends at midnight here, not at UTC midnight. A text that is no time: its first ten
+    characters."""
+    try:
+        dt = datetime.fromisoformat((at or now()).replace("Z", "+00:00"))
+        return (dt.astimezone() if dt.tzinfo else dt).strftime("%Y-%m-%d")
+    except (ValueError, OverflowError, OSError):  # OSError: Windows and odd or very old times
+        return str(at)[:10]
+
+
 def parse_time(text: str) -> str:
     """Any ISO 8601 time -> UTC RFC 3339 ending in Z. Without offset = local time (ORCH-619)."""
     t = text.strip()
@@ -4378,7 +4389,14 @@ def set_plan(root: Path, tid: str, goal: str, not_included: str | None, by: str)
 
 
 def set_summary(root: Path, tid: str, text: str, by: str) -> dict:
-    """No history line: it would double the history on every run."""
+    """No history line: it would double the history on every run. An empty text is refused (ORCH-4802): an
+    empty shell variable would replace the handover with nothing and no history keeps the old one. A page
+    clears a summary through `edit`."""
+    if not str(text or "").strip():
+        raise Refused(
+            "The summary is empty, so the one on the ticket stays. Write what was done and what is left: "
+            f'orch ticket summary {tid} "<what was done and what is left>"'
+        )
     clean_field("summary", text)
     no_secret(root, {"summary": text}, "summary")
 
@@ -4698,6 +4716,11 @@ def _guard_question(
     """Two plain refusals (ORCH-332). A question never offers a protected (production) machine for a test.
     A question that asks whether to skip a step must name where it would run if the answer is no (a bare
     yes/no was once read as "run it now, on production")."""
+    said = [" ".join(str(o).split()).casefold() for o in options or []]
+    if "" in said:
+        raise Refused("An answer option is empty. Give every --option the words the person should read.")
+    if len(set(said)) != len(said):  # ORCH-4802: two equal buttons ask nothing
+        raise Refused("Two answer options read the same. Give each --option its own words.")
     parts = [text, *options, *([recommended] if recommended else [])]
     machines = config.protected_machines(root)
     if machines:
@@ -6278,6 +6301,9 @@ def record_answered(
     return apply_op(root, tid, op, by=by)[1]
 
 
+PAST_WAIT_GRACE = 300  # seconds: "until now" from a script, and clocks a little apart
+
+
 def waiting_value(kind: str, ref: str | None = None, until: str | None = None) -> dict:
     if kind not in WAIT_KINDS:
         raise Refused(f"A wait kind is one of: {', '.join(WAIT_KINDS)}.")
@@ -6447,6 +6473,15 @@ def _new_wait(
         w = waiting_value("time", until=until)
         from .net import when as _local_when
 
+        # ORCH-4802: a wait that is over already is a mistyped date. Only `orch wait` asks: a stored one
+        # stays editable
+        oldest = datetime.now(UTC) - timedelta(seconds=PAST_WAIT_GRACE)
+        if w["until"] < oldest.strftime("%Y-%m-%dT%H:%M:%SZ"):
+            here = datetime.now().astimezone()
+            raise Refused(
+                f"{_local_when(w['until'])} is in the past (now: {here:%a %d %b %Y %H:%M}). "
+                "Give a time that is still to come."
+            )
         return w, f"Waiting until {_local_when(w['until'])}"
     kind, sep, ref = on.partition(":")
     if not sep or kind not in WAIT_KINDS or kind == "time":
