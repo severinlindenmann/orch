@@ -151,6 +151,19 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   assert.deepEqual(order, order.slice().sort((a, b) => a - b)); assert.ok(order.every(i => i > -1));
   assert.ok(!key(page, 'tiles') && !key(page, 'review-line') && !key(page, 'finished-today'), 'the number row, the Review line and Finished are gone');
 });
+test('ORCH-4890: up to three short answers answer on Home; four, long ones or a question that is not one tap open first', () => {
+  const row = (options, oneTap = true) => {
+    const page = homeCtx([{id:'t1', key:'PIL-1', title:'Hotel', status:'waiting', questions:[{id:'q1', text:'Which hotel?', options}]}], [], {review:cards({...qcard('t1', oneTap), options}),
+      counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}]}, in_progress:[], not_started:[]}}).home();
+    return key(page, 'need-answer-core:q:t1:q1') ? 'here' : text(key(page, 'need-open-core:q:t1:q1'));
+  };
+  assert.equal(row(['Hotel Seeblick', 'Hotel Bahnhof', 'Decide in January']), 'here');
+  assert.equal(row(['Blue', 'Green']), 'here');
+  assert.equal(row(['x'.repeat(30), 'y'.repeat(30)]), 'here', '60 letters together still fit');
+  assert.equal(row(['x'.repeat(31), 'y'.repeat(30)]), 'Open to decide', 'long answers open first');
+  assert.equal(row(['A', 'B', 'C', 'D']), 'Open to decide', 'four answers open first');
+  assert.equal(row(['Hotel Seeblick', 'Hotel Bahnhof', 'Decide in January'], false), 'Open to decide', 'a card, money, sending or deleting opens first');
+});
 test('Home A: with nothing blocked there is no Blocked card; the first row fills its suggested answer; nothing waiting says so', () => {
   const {tickets, rows} = BUSY();
   const calm = rows.filter(r => r.kind === 'question'), list = tickets.filter(t => !['t7'].includes(t.id));

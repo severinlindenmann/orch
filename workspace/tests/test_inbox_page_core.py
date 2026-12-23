@@ -1,8 +1,7 @@
 """ORCH-4002: what the Inbox page needs from the core.
 
 File details (time taken, camera, place) read from the kept original; Undo of a put (back into the Inbox);
-per-source decisions ("You accepted 41 of 44") and the switch that unlocks after 30 of them; the waiting
-count.
+per-source decisions ("You accepted 41 of 44") and the switch per source; the waiting count.
 """
 
 from __future__ import annotations
@@ -173,21 +172,22 @@ def test_accepting_a_proposal_counts(proj, monkeypatch):
     assert inbox_drop.listing(proj)["decisions"]["computer"] == {"decided": 1, "accepted": 1}
 
 
-def test_the_switch_unlocks_after_30_decisions_off_always_works(proj, monkeypatch):
-    with pytest.raises(Refused, match="Decide 30 more"):
-        inbox_drop.set_sort(proj, ["phone"], True, 80, by=ME)
+def test_a_person_turns_any_source_on_at_once(proj):
+    """ORCH-4547: no 30 decisions first, for sources from outside too; still a person only."""
+    assert inbox_drop.listing(proj)["decisions"] == {} and config.sort_on(proj) == []
+    with pytest.raises(Refused, match="Only a person"):
+        inbox_drop.set_sort(proj, ["mail"], True, 80, by="agent:claude")
+    assert inbox_drop.set_sort(proj, ["mail"], True, 90, by=ME)["outside"] is True
+    assert config.sort_on(proj) == ["mail"]
+    assert config.sort_sure_all(proj)["by_source"] == {}, "only a booking code counts: no level is kept"
+    assert inbox_drop.set_sort(proj, ["phone"], True, None, by=ME)["outside"] is False
     with pytest.raises(Refused, match="Only a person"):
         inbox_drop.set_sort(proj, ["phone"], False, None, by="agent:claude")
     r = inbox_drop.set_sort(proj, ["phone"], False, None, by=ME)
     assert r["on"] is False and "phone" not in config.sort_on(proj)
-    monkeypatch.setattr(
-        inbox_drop,
-        "decisions",
-        lambda rows: {"tool": {"decided": 20, "accepted": 19}, "workspace": {"decided": 10, "accepted": 9}},
-    )
     r = inbox_drop.set_sort(proj, ["tool", "workspace"], True, 70, by=ME)
     assert set(config.sort_on(proj)) >= {"tool", "workspace"}
-    assert config.sort_sure(proj, "tool") == 70 and config.sort_sure(proj, "phone") == 80
+    assert config.sort_sure(proj, "workspace") == 70 and config.sort_sure(proj, "phone") == 80
     assert config.sort_mode(proj) == "suggest"
     inbox_drop.set_sort(proj, ["tool"], False, None, by=ME)
     assert "tool" not in config.sort_on(proj) and "workspace" in config.sort_on(proj)
@@ -200,6 +200,13 @@ def test_cli_back_and_sort(proj, run):
     assert run("inbox", "put", mid, tid)[0] == 0
     code, out, _ = run("inbox", "back", mid, "--json")
     assert code == 0 and json.loads(out)["back"] == [mid]
-    code, _, err = run("inbox", "sort", "phone", "on")
-    assert code == 2 and "Decide 30 more" in err
+    code, out, _ = run("inbox", "sort", "phone", "on")
+    assert code == 0 and "faked" not in out
     assert run("inbox", "sort", "phone", "off")[0] == 0
+    code, out, _ = run("inbox", "sort", "mail", "on", "--sure", "70")
+    assert code == 0 and "only a clear booking code" in out and "% sure" not in out
+    assert inbox_drop.OUTSIDE_NOTE in out
+    code, out, _ = run("inbox", "sort", "tool", "workspace", "on", "--sure", "70")
+    assert code == 0 and "at least 70% sure; only a clear booking code for tool" in out
+    code, out, _ = run("inbox", "sort", "mail", "off")
+    assert code == 0 and "faked" not in out
