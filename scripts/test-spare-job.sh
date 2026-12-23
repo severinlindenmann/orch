@@ -55,7 +55,8 @@ echo "careless: ${ANTHROPIC_API_KEY:-none} and again ${ANTHROPIC_API_KEY:-none}"
 echo "$prompt" > done.txt && git add -A && git commit -qm "Do the brief" || exit 90
 exit "${CLAUDE_EXIT:-0}"
 EOF
-chmod +x "$S/bin/orch" "$S/bin/claude"
+printf '#!/bin/bash\n' > "$S/bin/bwrap"   # the spare Mac has bubblewrap (case 6: it has not)
+chmod +x "$S/bin/orch" "$S/bin/claude" "$S/bin/bwrap"
 
 git -c init.defaultBranch=develop init -q "$S/repo"; cd "$S/repo" || exit 1
 git config user.name "Test Person"; git config user.email person@example.invalid
@@ -123,5 +124,10 @@ echo "say three" > "$S/brief3.md"
 out=$(CLAUDE_LEAK=1 ANTHROPIC_API_KEY="$KEY" run --name job5 --brief "$S/brief3.md" 2>"$S/err"); rc=$?
 [ $rc = 72 ] && grep -q "hold the key. Do not push" "$S/err" || fail "commits with the key: $rc $(cat "$S/err")"
 grep -q "$KEY" "$S/err" && fail "the warning printed the key"
+
+# 6. a spare Mac without bubblewrap: the session still runs and says that its commands can read the key
+rm "$S/bin/bwrap"; git reset -q --hard "$before"; echo "say six" > "$S/brief6.md"
+out=$(ANTHROPIC_API_KEY="$KEY" run --name job6 --brief "$S/brief6.md" 2>"$S/err"); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -q "scrub=0" && echo "$out" | grep -q "bubblewrap is not installed" || fail "no bubblewrap: $rc $out"
 
 echo "test-spare-job: PASS"

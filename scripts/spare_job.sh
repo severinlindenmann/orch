@@ -14,7 +14,7 @@
 #   spare-mac, in the workspace --workspace names, default: this folder's), which records the use on the helper's
 #   run. Started with ANTHROPIC_API_KEY already set (for example by a person's own `orch secret env`), it uses that.
 #   The key is never a command word and never written to a file, here or there. On the spare Mac the session's own
-#   commands (shell, tool servers) do not get it, and wherever it still shows in the output it is replaced before
+#   commands (shell, tool servers) do not get it (where bubblewrap is installed there), and wherever it still shows in the output it is replaced before
 #   the output is shown or logged.
 # The log: everything the session printed, in <git folder>/spare-job-<job>.log (or --log), also shown as it runs.
 # Exit code: the session's. No spare Mac on: nothing is started here and the code is 75, so the caller can run
@@ -83,9 +83,12 @@ echo "spare-job: $job starts (model $model); log: $log" >&2
 # computer by this command.
 # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: Claude Code keeps the key for its own calls and takes it out of what it starts
 # (shell commands, tool servers), so a job's command cannot print it or write it into the job folder by accident.
+# It needs the bubblewrap program on the spare Mac; where that is missing the session says so and runs without.
 IFS= read -r -d '' AGENT <<'EOT' || true
 case "$PWD" in "$HOME"/jobs/*) ;; *) echo "spare-job: no spare Mac is on, so the job was not started." >&2; exit 75 ;; esac
-exec env CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 claude -p --model "$1" --dangerously-skip-permissions --output-format text
+scrub=1   # needs the bubblewrap program there; without it Claude Code would not start at all
+command -v bwrap >/dev/null 2>&1 || { scrub=0; echo "spare-job: bubblewrap is not installed on this spare Mac, so the session's own commands can read the key. Its output and commits are still checked." >&2; }
+exec env CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=$scrub claude -p --model "$1" --dangerously-skip-permissions --output-format text
 EOT
 start=$(git rev-parse HEAD)
 { bash "$(dirname "$SELF")/spare_session.sh" run --name "$job" --anthropic-key -- bash -c "$AGENT" spare-job "$model" \
