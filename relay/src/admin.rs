@@ -339,9 +339,20 @@ async fn add_ws(
     })?;
     let desc = parse_description(&v["description"])?;
     let lk = crate::look::parse(&v)?;
-    let id = rand_id("ws_", 10);
     let token = rand_token("orn_", 32);
     let mut c = app.db.lock().unwrap();
+    // ORCH-3386: never an id a partner's linked workspace has
+    let id = loop {
+        let id = rand_id("ws_", 10);
+        let used: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM fed_links WHERE remote_ws=?1)",
+            [&id],
+            |r| r.get(0),
+        )?;
+        if !used {
+            break id;
+        }
+    };
     // One transaction: a bad group (or a taken new group name) creates nothing.
     let tx = c.transaction()?;
     let grp = match (v.get("group"), v.get("new_group")) {
@@ -594,6 +605,7 @@ async fn del_ws(
         "DELETE FROM phone_mutes WHERE ws=?1",
         // sign in with the relay (signin.rs): rights on it, its flows and codes
         "DELETE FROM person_rights WHERE workspace=?1",
+        "DELETE FROM person_hidden WHERE workspace=?1",
         "DELETE FROM signin_flows WHERE workspace=?1",
         "DELETE FROM signin_codes WHERE workspace=?1",
         // its own keys of shared model gateways (gateways.rs)

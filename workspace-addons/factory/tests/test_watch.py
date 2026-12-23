@@ -594,3 +594,22 @@ def test_a_pass_derives_each_order_once(ws, run, monkeypatch):
     monkeypatch.setattr(watch, "MEASURE_EVERY", 0)  # the measurement runs in this pass too
     watch.once(ws)
     assert seen.count(order) == 1, seen
+
+
+def test_a_pass_reads_only_the_factory_tickets(ws, run):
+    """ORCH-4802: every 20 seconds the watcher read every ticket of the workspace. A crew sub-ticket is still
+    seen (it carries Factory's data), and an orch without --ext is asked for the full list as before."""
+    order, _ = started(ws, run)
+    (ws / "no-full-list").touch()  # the fake core refuses a full list from here on
+    assert watch.once(ws) == [{"order": order, "why": "anna answered start"}]
+    (ws / "no-full-list").unlink()  # `next` and `crew add` are the manager's commands, not the watcher's
+    run("next", order)
+    tid = run("crew", "add", order, "booking-form")["ticket"]
+    (ws / "no-full-list").touch()
+    assert watch.once(ws) == []
+    edit(ws, tid, lambda t: t.update(status="done"))
+    woke = watch.once(ws)
+    assert [w["order"] for w in woke] == [order] and "booking-form is done" in woke[0]["why"]
+    (ws / "no-full-list").unlink()
+    (ws / "old-core").touch()
+    assert watch.once(ws) == []

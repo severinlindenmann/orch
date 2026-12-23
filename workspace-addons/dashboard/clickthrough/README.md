@@ -91,6 +91,8 @@ module.exports = {
   `orchAsPerson(...)` is the same as the person at the computer, `orchIn(dir, ...)` in another folder of the home,
   `git(dir, ...)` git with no settings of this computer, `python(code, ...args)` a short snippet with orch importable.
 - `until(check, what)`: after a change made outside the page, wait until the page's state passes `check(state)`.
+- `viewHas(addon, words)`: after a command changed what an add-on's page lists, wait for it before `open` (the
+  server keeps the view and an open page asks again only every 15 s).
 - `addonOff(name)`: turn an add-on off again at the end (as the person) and wait until the state no longer lists it; the one 404 the page may still get for that add-on's view (its own state lags a poll) is not an error.
 - `home` is the throw-away home, `standins` where the stand-ins listen.
 - `open(hash)` goes to a dashboard address and waits until it is drawn; `reload()` reloads and waits.
@@ -100,6 +102,10 @@ module.exports = {
   again) is no error; a RegExp names every address it matches.
 - A click-through that leaves the browser logged out (a failed login step) does not spoil the lane: after each
   one the runner checks the browser still reads the state and holds the page secret, else logs in again.
+- After each click-through the runner also puts back what would change a later one: the workspace settings
+  (`config.toml`), the chosen person, the Chat, the copy settings, a git folder; it stops helpers
+  left running and finishes Spaces left open.
+  Tickets stay, so never read "the first two rows" or an exact total of a list others add to.
 - `act(op, fn)` runs `fn` (your click) and waits for the page to send `op`; it fails when the server refuses it.
   `act(op, fn, {refused: true})` is for an action that is meant to be refused here (it needs an outside service
   this demo has not got): then check that the page shows the plain refusal.

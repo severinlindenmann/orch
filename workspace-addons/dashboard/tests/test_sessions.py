@@ -58,7 +58,7 @@ def _state():
         "t_sess0005": {"running": False},
         "t_sess0009": {"running": False, "pending": 0, "last_activity": None, "claim": None},
         "t_sess0007": _run(
-            "waiting", "On hold", "Waiting for the pull request checks", live=False, hold="x y"
+            "waiting", "Waiting", "Waiting for the pull request checks", live=False, hold="x y"
         ),
     }
     return {"tickets": tickets, "runs": runs, "start_line": {"waiting": ["t_sess0008"], "why": None}}
@@ -91,7 +91,7 @@ def test_every_session_with_status_waits_lines_tool_model_and_open_time(tmp_path
     assert work["opened_at"] == "2026-11-17T20:00:00Z" and work["open_seconds"] == 1500
     assert work["closes_in_seconds"] == 1800 and work["tool"]
     assert (
-        hold["status"] == "working" and hold["word"] == "On hold" and hold["mode"] == "oneshot"
+        hold["status"] == "working" and hold["word"] == "Waiting" and hold["mode"] == "oneshot"
     )  # one step at a time: its log's last lines from the same read (ORCH-1797)
     assert hold["lines"] == ["t_sess0007 one", "t_sess0007 last"]
     assert {"kind": "hold", "what": "x y"} in hold["waiting_on"]
@@ -220,6 +220,21 @@ def test_open_sessions_without_a_ticket_join_the_list_by_their_title(tmp_path, s
     )
     assert (man["kind"], man["status"]) == ("manager", "idle")
     assert got["t_sess0001"]["kind"] == ""
+
+
+def test_the_manager_that_needs_you_says_its_newest_question(tmp_path, screens):
+    """ORCH-4704: the tile said only 'Your answer'; the newest question is the one on top in the pane."""
+    st = _state()
+    asked = [
+        {"id": "q2", "text": "Old one?", "answer": None},
+        {"id": "q3", "text": "New  one?", "answer": None},
+    ]
+    st["sessions"] = [
+        {"id": "t_manager1", "kind": "manager", "title": "Manager", "open": True, "questions": asked},
+    ]
+    st["runs"]["t_manager1"] = _run("you", "Needs you", "Your answer")
+    man = {s["id"]: s for s in sessions.build(tmp_path, "orch", st, 2)}["t_manager1"]
+    assert (man["status"], man["question"]) == ("needs-you", "New one?")
 
 
 def test_a_manager_idle_for_days_is_idle_not_stuck_in_the_working_colour(tmp_path, screens):
