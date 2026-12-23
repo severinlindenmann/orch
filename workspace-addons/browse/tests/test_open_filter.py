@@ -31,6 +31,14 @@ def test_cloud_metadata_never_opens_whatever_name_leads_there(answers):
     assert got == [] and "metadata" in why
 
 
+def test_metadata_inside_the_networks_own_nat64_prefix(monkeypatch):
+    f = OpenFilter(set)
+    monkeypatch.setattr(netcheck.resolve_open, "__defaults__", ((), _dns("2001:db8:64::a9fe:a9fe")))
+    assert f.decide("x.test", 80)[0] is not None
+    f.nat64 = [netcheck.ipaddress.ip_network("2001:db8:64::/96")]
+    assert f.decide("x.test", 80)[0] is None
+
+
 @pytest.mark.parametrize("host", ["169.254.169.254", "2852039166", "0xa9fea9fe", "0251.0376.0251.0376"])
 def test_metadata_by_address_in_any_spelling(host):
     assert netcheck.resolve_open(host, 80, False)[0] == []

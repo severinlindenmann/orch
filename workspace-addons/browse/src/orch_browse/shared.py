@@ -27,7 +27,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import paths, realbrowser
+from . import netcheck, paths, realbrowser
 from .proxy import OpenFilter
 
 IDLE_SECONDS = 30 * 60
@@ -283,6 +283,8 @@ class Server:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, self.stopping.set)
         await asyncio.to_thread(self.browser.clear_leftovers)
+        # the network's own IPv6 spelling of IPv4 addresses, so a metadata address cannot hide in it
+        self.filter.nat64 = await asyncio.to_thread(netcheck.nat64_prefixes)
         self.filter.start()
         old = paths.read_state(self.folder).get("port")
         await self.door.listen(old if isinstance(old, int) and 1024 <= old < 65536 else 0)
