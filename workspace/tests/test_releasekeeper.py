@@ -913,18 +913,22 @@ def build_world(tmp_path, runs):
             return [
                 r
                 for r in runs
-                if want.get("event", r["event"]) == r["event"]
+                if r["workflow"] == args[args.index("--workflow") + 1]
+                and want.get("event", r["event"]) == r["event"]
                 and want.get("branch", r["headBranch"]) == r["headBranch"]
             ]
         return {"artifacts": [{"name": "orch-relay-linux-x86_64", "expired": False}]}
 
     w._gh_json = gh_json
-    w.jobs = lambda run_id, strict=False: [{"name": "relay / test", "conclusion": "success"}]
+    job_of = {r["databaseId"]: "relay / test" if r["workflow"] == "ci.yml" else "relay" for r in runs}
+    w.jobs = lambda run_id, strict=False: [{"name": job_of[run_id], "conclusion": "success"}]
     return w
 
 
-def run_row(n, sha, branch="develop", event="push"):
+def run_row(n, sha, branch="develop", event="push", workflow=None):
+    """A push run is ci.yml's; a hand-started one is the build-only workflow's unless said otherwise."""
     return {
+        "workflow": workflow or ("ci.yml" if event != "workflow_dispatch" else rk.PROGRAMS),
         "databaseId": n,
         "headSha": sha,
         "headBranch": branch,
@@ -969,6 +973,54 @@ def test_a_hand_started_run_on_a_branch_named_like_the_keepers_is_not_the_releas
     # an older push run on develop still serves when the newest fitting run is somebody's hand start
     w = build_world(tmp_path, [run_row(1, rel), theirs])
     assert w.built_run("relay", rel)["databaseId"] == 1
+
+
+def test_the_keepers_own_ci_test_run_is_never_the_releases_program(tmp_path, clone):
+    """Its jobs restore caches kept per branch name, which whoever may push can fill first, and code from a
+    cache can replace the program after it was built. Only the build-only run counts."""
+    rel = _git(clone, "rev-parse", "HEAD")
+    br = f"release-test/31-{rel[:8]}"
+    tests = run_row(9, rel, br, "workflow_dispatch", "ci.yml")
+    w = build_world(tmp_path, [tests])
+    w.own_runs = [8, 9]  # the keeper started both itself
+    assert w.built_run("relay", rel) is None
+    w = build_world(tmp_path, [tests, run_row(8, rel, br, "workflow_dispatch")])
+    w.own_runs = [8, 9]
+    assert w.built_run("relay", rel)["databaseId"] == 8
+    w.jobs = lambda run_id, strict=False: [{"name": "relay", "conclusion": "failure"}]
+    assert w.built_run("relay", rel) is None
+
+
+def test_the_keeper_starts_the_program_build_beside_the_tests(tmp_path, monkeypatch):
+    at(monkeypatch, "2026-11-17T00:30:00+00:00")
+    pick = {"develop": DEV, "green": G1, "main": MAIN, "unreleased": UN3}
+    out = go(tmp_path, heads=pick, programs=True, results={"dispatch": 41})
+    assert out["did"][1:] == ["dispatch:ci.yml", "dispatch:e2e.yml", f"dispatch:{rk.PROGRAMS}"]
+    assert out["state"]["release"]["runs"] == [41, 41]  # the build is not judged with the tests
+    assert out["state"]["own_runs"] == [41, 41, 41]
+
+    class NoBuild(rk.World):  # GitHub refuses the build: the tests go on, and the pass says so
+        def dispatch(self, workflow, extra, ref="develop"):
+            if workflow == rk.PROGRAMS:
+                raise rk.Refused("HTTP 500")
+            return super().dispatch(workflow, extra, ref)
+
+    st: dict = {}
+    w = NoBuild(None, cfg(tmp_path), {"heads": pick, "last_release": 30, "programs": True}, known=KNOWN)
+    lines = rk.pass_once(w, st, "ORCH-79", None)
+    assert st["release"]["phase"] == "testing"
+    assert any("server programs did not start: HTTP 500" in x for x in lines)
+
+
+def test_the_program_build_starts_only_for_servers_and_when_the_commit_has_it(tmp_path, clone):
+    before = _git(clone, "rev-parse", "HEAD")
+    has = _commit(clone, {f".github/workflows/{rk.PROGRAMS}": "on: workflow_dispatch\n"})
+    for servers, sha, want in (("relay", has, 1), ("relay", before, 0), ("", has, 0)):
+        w = rk.World(None, cfg(tmp_path, servers=servers), None, known=KNOWN)
+        started = []
+        w.dispatch = lambda wf, extra, ref, started=started: started.append((wf, ref))
+        assert w.start_programs(sha, "release-test/31-x") is None
+        assert started == [(rk.PROGRAMS, "release-test/31-x")] * want
 
 
 def test_own_run_ids_are_numbers_from_the_keepers_starts_only():

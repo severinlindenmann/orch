@@ -27,13 +27,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable branch, 5 Dec 2026
         with:
           components: rustfmt, clippy
-      # No build cache on the release keeper's test branch: the program of that run can be the one a release
-      # deploys (releasekeeper.built_run), and GitHub keeps caches per branch NAME, so whoever may push could
-      # fill the cache of a release-test/ name first (ORCH-5297). A develop or main run restores only what
-      # develop and main runs saved. As relay-release.yml: built from the sources alone. No other step before the
-      # release build may restore a cache (brand/tests/test_ci_action_pins.py).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
-        if: ${{ !startsWith(github.ref_name, 'release-test/') }}  # a branch or a tag of that name
         with:
           workspaces: publish
       - run: cargo fmt --check

@@ -130,6 +130,9 @@ TEST_TIMEOUT_H = 4  # dispatched runs that have not finished after this: say it 
 # #1508): `gh workflow run --ref develop` runs on develop's HEAD, which is often newer than the green commit a
 # release is cut from, so the keeper waited for runs that were never started. Removed when testing ends.
 TEST_BRANCH = "release-test/"
+# Builds the server programs of the commit on the test branch, with no cache and no tests (ORCH-5297): the
+# only hand-started workflow whose program a release may deploy.
+PROGRAMS = "release-programs.yml"
 OWN_RUNS_KEPT = 60  # ids of the keeper's own test runs kept in the state: far past the days GitHub lists
 KEEP_STAGED = 2  # newest prepared programs kept per server (rollback)
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
@@ -1428,29 +1431,34 @@ class World:
         return rec if same else None
 
     def built_run(self, part: str, sha: str) -> dict | None:
-        """The newest ci run that built the program of this release (no local build): a push to develop or
-        main, or a run the keeper started itself (`own_runs`) on the release's test branch; on the release
-        commit or one before it; with every file the program is built from (`built_from`) equal to the
-        release's; a green "<part> / test" job; its artifact still kept. A run somebody started by hand never
-        counts, whatever its files or its branch's name say (ORCH-5166, ORCH-5297). The run as a whole may be
-        cancelled or red in another part."""
+        """The newest run that built the program of this release (no local build): a ci push run on develop or
+        main (green "<part> / test" job), or the build-only run (PROGRAMS, green "<part>" job) the keeper
+        started itself (`own_runs`) on the release's test branch; on the release commit or one before it; with
+        every file the program is built from (`built_from`) equal to the release's; its artifact still kept.
+        A run somebody started by hand never counts, whatever its files or its branch's name say (ORCH-5166,
+        ORCH-5297). Nor does the keeper's own ci test run: its jobs restore caches kept per branch name, which
+        whoever may push can fill first. A develop or main run restores only what develop and main saved. The
+        run as a whole may be cancelled or red in another part."""
         if self.sim is not None:
             return self.sim.get("built", {}).get(part)
-        rows: list[dict] = []
-        for flt in (
-            ["--event", "push", "--branch", "develop"],
-            ["--event", "push", "--branch", "main"],
-            ["--event", "workflow_dispatch"],
-        ):
-            rows += (
-                self._gh_json(
+        rows: list[tuple[dict, str]] = []  # (run, the job that built the program)
+        lists = [
+            ("ci.yml", f"{part} / test", ["--event", "push", "--branch", "develop"]),
+            ("ci.yml", f"{part} / test", ["--event", "push", "--branch", "main"]),
+        ]
+        if self.own_runs:
+            lists.append((PROGRAMS, part, ["--event", "workflow_dispatch"]))
+        for wf, job, flt in lists:
+            rows += [
+                (r, job)
+                for r in self._gh_json(
                     [
                         "run",
                         "list",
                         "--repo",
                         self.cfg.repo,
                         "--workflow",
-                        "ci.yml",
+                        wf,
                         "--status",
                         "completed",
                         *flt,
@@ -1461,9 +1469,9 @@ class World:
                     ]
                 )
                 or []
-            )
+            ]
         tried = 0
-        for r in sorted(rows, key=lambda x: str(x.get("createdAt") or ""), reverse=True):
+        for r, job in sorted(rows, key=lambda x: str(x[0].get("createdAt") or ""), reverse=True):
             if not release_build_run(r, sha, self.own_runs):
                 continue
             if self._git("merge-base", "--is-ancestor", r["headSha"], sha).returncode != 0:
@@ -1475,7 +1483,7 @@ class World:
             if tried > 10:
                 break
             if not any(
-                j.get("name") == f"{part} / test" and j.get("conclusion") == "success"
+                j.get("name") == job and j.get("conclusion") == "success"
                 for j in self.jobs(r["databaseId"]) or []
             ):
                 continue
@@ -1686,6 +1694,24 @@ class World:
         if isinstance(rid, int) and not isinstance(rid, bool):
             self.own_runs.append(rid)
             return rid
+        return None
+
+    def start_programs(self, sha: str, ref: str) -> str | None:
+        """Starts the build-only run (PROGRAMS) of the server programs on the release's test branch, when this
+        workspace deploys servers and the commit has that workflow. A line when it could not be started: the
+        tests go on, and only a develop or main run can then give the program."""
+        if not self.cfg.servers:
+            return None
+        if self.sim is not None:
+            there = bool(self.sim.get("programs"))
+        else:
+            there = self._git("cat-file", "-e", f"{sha}:.github/workflows/{PROGRAMS}").returncode == 0
+        if not there:
+            return None
+        try:
+            self.dispatch(PROGRAMS, [], ref)
+        except (Refused, subprocess.TimeoutExpired, OSError) as e:
+            return f"the build of the server programs did not start: {str(e)[:160]}"
         return None
 
     def new_ticket(
@@ -2271,7 +2297,7 @@ def own_run(run: dict, own) -> bool:
 
 
 def release_build_run(run: dict, sha: str, own=()) -> bool:
-    """A ci run whose program may be a release's: a push to develop or main, or a run the keeper started
+    """A run whose program may be a release's: a push to develop or main, or a run the keeper started
     itself (`own`: the ids of its starts) on the test branch of this very commit (release-test/<n>-<sha8>,
     pushed at `sha`). The branch's name is no proof: anyone who may push can make a branch of that name and
     start a run on it by hand (ORCH-5297)."""
@@ -3507,6 +3533,9 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     if started and all(started):  # gh named every run: only these are judged (else, as before: the newest)
         rel["runs"] = started
     st["release"] = rel
+    failed = w.start_programs(sha, rel["test_branch"])  # not judged with the tests: it only builds
+    if failed:
+        out.append(f"release {n}: {failed}")
     names = " and ".join(_wf_name(wf) for wf, _ in w.cfg.workflows)
     return out + [f"release {n}: {len(un)} pull requests waiting; started {names} on {sha[:8]}"]
 
@@ -4115,7 +4144,8 @@ def helper_steps(prep: dict, script: str | None = None) -> str:
             )
         else:
             lines.append(
-                f"\n{part}: not prepared ({p.get('why') or 'unknown'}): fetch the CI artifact yourself."
+                f"\n{part}: not prepared ({p.get('why') or 'unknown'}): fetch the CI artifact yourself, "
+                "only from a ci run of a push to develop or main."
             )
         if p.get("needs"):
             lines.append(f" Look at: {'; '.join(p['needs'])}.")

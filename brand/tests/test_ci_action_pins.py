@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-RELEASES = ("relay-release.yml", "publish-release.yml")
+RELEASES = ("relay-release.yml", "publish-release.yml", "release-programs.yml")
 # a `uses` key: first on its line (after `- ` or not), or after `{` or `,` in flow style; key and value may be quoted
 USES = re.compile(r"""(?:^\s*(?:-\s+)?|[{,]\s*)["']?uses["']?\s*:\s*["']?([^\s"',{}#]+)""")
 COMMENT = re.compile(r"\s#\s*(\S.*)$")
@@ -149,6 +149,24 @@ def test_release_build_uses_only_fixed_actions_and_no_cache(name):
     )
 
 
+def test_the_run_a_release_program_comes_from_only_builds():
+    """ORCH-5297: code from a restored cache can replace an artifact of any job in its run, so the whole run
+    the release keeper takes a program from restores nothing and does nothing but build."""
+    text = (WORKFLOWS / "release-programs.yml").read_text(encoding="utf-8")
+    code = "\n".join(x.split("  #")[0] for x in text.splitlines() if not x.lstrip().startswith("#"))
+    assert [a.split("@")[0] for a, _ in all_uses(text)] == [
+        "actions/checkout",
+        "dtolnay/rust-toolchain",
+        "actions/upload-artifact",
+    ], "a new step here can reach the program a release deploys: no cache, no tests, no action of this repo"
+    assert "cache" not in code.lower()
+    assert re.search(
+        r"^on:\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:$", code, re.MULTILINE
+    )
+    assert re.findall(r"runs-on:\s*(.+)", code) == ["ubuntu-24.04"]  # a fresh machine, never a kept one
+    assert re.findall(r"cargo .+", code) == ["cargo build --locked --release"]
+
+
 def test_workflows_with_a_write_permission_use_no_outside_action_by_tag():
     bad = {}
     for f in sorted(WORKFLOWS.glob("*.y*ml")):
@@ -211,25 +229,3 @@ def test_release_builds_and_write_jobs_reach_no_outside_action_by_tag_through_th
 def test_rust_and_testflight_workflows_reach_only_pinned_third_party_actions(name):
     text = (WORKFLOWS / name).read_text(encoding="utf-8")
     assert not_fixed(reached(text, WORKFLOWS.parents[1]), also_github=False) == [], name
-
-
-NO_CACHE_ON_TEST_BRANCH = "if: ${{ !startsWith(github.ref_name, 'release-test/') }}"
-CACHE_STEP = re.compile(r"uses:\s*\S*cache", re.I)
-
-
-@pytest.mark.parametrize("part", ["relay", "publish"])
-def test_no_build_cache_on_the_release_keepers_test_branch(part):
-    """ORCH-5297: the program built on release-test/<n>-<commit> can be the one a release deploys, and GitHub
-    keeps caches per branch (or tag) name. Up to the release build, the one step that restores a cache is
-    skipped under that name, and no other step restores one, neither here nor in an action of this repo."""
-    text = (WORKFLOWS / f"{part}.yml").read_text(encoding="utf-8")
-    before, build, _ = text.partition("cargo build --release")
-    assert build, "no release build found: update this test when the build changes"
-    lines = [x for x in before.splitlines() if not x.lstrip().startswith("#")]
-    at = [i for i, x in enumerate(lines) if CACHE_STEP.search(x)]
-    assert len(at) == 1 and "Swatinem/rust-cache@" in lines[at[0]], [lines[i] for i in at]
-    assert lines[at[0] + 1].split("  #")[0].strip() == NO_CACHE_ON_TEST_BRANCH
-    local = reached("\n".join(lines), WORKFLOWS.parents[1])[len("\n".join(lines)) :]
-    assert not CACHE_STEP.search(local), "an action of this repo restores a cache before the release build"
-    for body in ("\n".join(lines), local):
-        assert not re.search(r"^\s+cache\s*:", body, re.MULTILINE), "a setup step with its own cache"
