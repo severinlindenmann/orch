@@ -386,13 +386,17 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
+- 2026-12-22 (ORCH-4914, owner pick A on q1): **one word and one place for where a subscription stops.** A percent of a
+  subscription is a stop ("stops at 90%", "no stop"), dollars of an API credit stay a limit. The stop is set in Change
+  rules on the Usage page; Settings, Your helper only links there. "How work is spread" is not shown until helper
+  starts use it. The command keeps its name (`orch usage limit`).
 - 2026-12-22 (ORCH-4787, owner: what the Manager does by hand becomes a fix in orch): **a free helper place is
   filled within a minute.** The automation add-on's pass (every minute, no AI call) also moves the line for a free
   place, not only a full `orch run tend`. While others wait in line, the session of a finished ticket ends after 2
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
-- 2026-12-22 (ORCH-4914, owner pick A on q1): **one word and one place for where a subscription stops.** A percent of a
-  subscription is a stop ("stops at 90%", "no stop"), dollars of an API credit stay a limit. The stop is set in Change
-  rules on the Usage page; Settings, Your helper only links there. "How work is spread" is not shown until helper
-  starts use it. The command keeps its name (`orch usage limit`).
+- 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
+  waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
+  in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
+  refused and forgotten. The ticket still says why it waits; a person's own start still goes ahead.
