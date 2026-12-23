@@ -2365,10 +2365,10 @@ async fn a_web_upload_takes_its_slot_before_its_body_is_read() {
     let (ck, dev, k) = signed_in_with_key(&t, &p).await;
     let file = vec![5u8; 3 * 1024 * 1024];
     // another file: the same one again within a second carries the same proof and is refused as sent twice
-    let other = vec![6u8; 3 * 1024 * 1024];
+    let next = vec![6u8; 3 * 1024 * 1024];
     // twice: the slot is given back after each
     assert_eq!(
-        web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/blobs", &other)
+        web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/blobs", &next)
             .await
             .status(),
         201
