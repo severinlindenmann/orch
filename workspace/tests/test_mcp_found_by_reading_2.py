@@ -173,7 +173,7 @@ def test_a_lifetime_sent_as_text_still_gets_the_token_renewed(docs, web):
     mcpoauth.start(docs, "docs", port=40123)
     done = mcpoauth.finish(docs, "docs", f"{CALLBACK}?code=c&state={_state(docs)}")
     assert done["expires_at"] and 3500 < done["expires_at"] - time.time() <= 3600
-    for odd in ("soon", "-5", "1e9", "²", ""):  # anything else stays "no end known", as before
+    for odd in ("soon", "-5", "1e9", "²", "", "9" * 5000):  # anything else stays "no end known", as before
         web({("POST", AS + "/token"): (200, {}, {"access_token": "at-11111111", "expires_in": odd})})
         mcpoauth.start(docs, "docs", port=40123)
         done = mcpoauth.finish(docs, "docs", f"{CALLBACK}?code=c&state={_state(docs)}")

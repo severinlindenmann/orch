@@ -654,7 +654,8 @@ def _token_call(endpoint: str, client: dict, methods: list, form: dict) -> dict:
     if isinstance(doc.get("refresh_token"), str) and doc["refresh_token"]:
         out["refresh_token"] = doc["refresh_token"]
     exp = doc.get("expires_in")
-    if isinstance(exp, str) and exp.isascii() and exp.isdigit():  # some servers send the number as text
+    # some servers send the number as text (a very long one is no lifetime, and int() refuses it)
+    if isinstance(exp, str) and exp.isascii() and exp.isdigit() and len(exp) <= 12:
         exp = int(exp)
     if isinstance(exp, (int, float)) and not isinstance(exp, bool) and 0 < exp < 10 * 365 * 86400:
         out["expires_at"] = int(time.time() + exp)
