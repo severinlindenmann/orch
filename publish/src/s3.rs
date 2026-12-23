@@ -611,7 +611,13 @@ impl Store {
         body: Vec<u8>,
     ) -> S3Result<reqwest::Response> {
         let r = self
-            .call(reqwest::Method::PUT, Some(full_key), query, extra, Some(body))
+            .call(
+                reqwest::Method::PUT,
+                Some(full_key),
+                query,
+                extra,
+                Some(body),
+            )
             .await?;
         // a refusal's text is read here, and this client has no read timeout of its own
         tokio::time::timeout(self.stall, Self::ok(r))

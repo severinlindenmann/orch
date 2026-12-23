@@ -476,8 +476,11 @@ version gets new names, so a queued delete never hits a live object. A request r
 pointer: shared files and everything of private apps stream through publish (Range passed on).
 
 Delete, replace, expiry, app removal and a new app version delete the old objects (a queue, retried while the store is
-off). While the store cannot be reached, big uploads stay on the disk and move later; files already in S3 answer
-`503` "This file is temporarily unavailable. Try again in a few minutes." with `Retry-After`, and the file page says so.
+off). An upload to the store may take as long as it needs: it fails only after 60 seconds without progress, and is
+tried again on the next pass. A failed upload alone does not make files in S3 unavailable; one small call to the store
+then decides whether it is down. While the store cannot be reached, big uploads stay on the disk and move later; files
+already in S3 answer `503` "This file is temporarily unavailable. Try again in a few minutes." with `Retry-After`, and
+the file page says so.
 Once a day the mover lists the store and counts objects older than a day that publish no longer knows (leftovers):
 logged and shown in `GET /admin/api/storage`, never deleted by itself. `orch publish list` shows "in S3" per file
 and how many files of each app are on publish and in S3.
