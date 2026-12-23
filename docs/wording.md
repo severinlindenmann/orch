@@ -71,6 +71,8 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | the card with ideas to sort (owner, 22 Dec, ORCH-4896) | Ideas | `ideas` (`orch ask --idea`) | Document (for ideas) |
 | the click that puts something live on Review (owner, 22 Dec, ORCH-4896) | Put it live (button, the strip after the click, Answered) | `put_live`, stored answer `Merge` | Merge (on a Review card that puts something live) |
 | an answered Review card that showed a file or a picture (owner, 22 Dec, ORCH-4896) | Kept exactly as you saw it. (nothing on a plain question) | `shown` | - |
+| Backup's daily copy that only the person can open, in a folder they choose (owner, ORCH-4876) | Encrypted copy | `orch sync copy` | - |
+| what opens the encrypted copy; the person writes it down (owner, ORCH-4876) | Recovery code | `orch sync copy code` | - |
 
 Rules
 - Words are the same in sentences: "Needs you (2)", "Answered Yes · Marco · phone", "Evidence on this task".
