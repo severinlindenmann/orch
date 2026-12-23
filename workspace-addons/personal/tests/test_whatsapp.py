@@ -8,7 +8,7 @@ import json
 import zipfile
 
 import pytest
-from conftest import as_helper, jrun
+from conftest import as_helper, jrun, marked
 
 LRM = chr(0x200E)  # the invisible mark WhatsApp puts before system and attachment lines
 NNBSP = chr(0x202F)  # the narrow space WhatsApp writes before AM/PM
@@ -524,6 +524,12 @@ def test_a_name_with_a_closed_quote_still_speaks(wa):
 # --- c6: use in a ticket: a chat, or the days of it picked, goes to a ticket as one file ---------------------
 def _sent(fake_orch):
     return json.loads(fake_orch.read_text(encoding="utf-8"))
+
+
+def test_a_whatsapp_chat_put_on_a_ticket_marks_it_as_from_outside(chat, cli, ws, fake_orch, wa):
+    assert jrun(cli, "use", "DM1-12", "messages", chat["id"], "--preview")[0] == 0
+    assert not marked(ws, "t_abc123")
+    assert jrun(cli, "use", "DM1-12", "messages", chat["id"])[0] == 0 and marked(ws, "t_abc123")
 
 
 def test_the_person_hands_a_whole_chat_to_a_ticket(chat, cli, ws, fake_orch, wa):

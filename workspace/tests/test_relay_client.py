@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import time
 
 import pytest
 from fakes import WS
@@ -4013,6 +4014,66 @@ def test_a_skill_refresh_that_fails_half_way_keeps_every_skill_whole(proj, run, 
     with pytest.raises(PermissionError):
         relay.refresh(proj)
     assert (b / "SKILL.md").read_text().endswith("new") and not old.exists()
+
+
+def test_two_refreshes_at_once_never_take_each_others_files(proj, run, rel, monkeypatch):
+    """ORCH-4459: right after `orch addon add relay` the background service refreshed too. Both used the one
+    .orch/tmp-refresh folder, and the first to finish deleted the other's workspaces.json before it moved."""
+    import threading
+
+    from orch import relay
+
+    connect(run, rel)
+    real, first_in, second_asked = relay._commit, threading.Event(), threading.Event()
+    calls, errors = [], []
+
+    def slow_commit(*a):
+        calls.append(1)
+        if len(calls) == 1:  # the first waits with its files staged until the second had time to get here
+            first_in.set()
+            second_asked.wait(5)
+            time.sleep(0.3)
+        real(*a)
+
+    monkeypatch.setattr(relay, "_commit", slow_commit)
+
+    def go():
+        try:
+            relay.refresh(proj)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    a, b = threading.Thread(target=go), threading.Thread(target=go)
+    a.start()
+    assert first_in.wait(5)
+    b.start()
+    second_asked.set()
+    a.join(20), b.join(20)
+    assert not errors and len(calls) == 2
+    assert (proj / ".agents/skills/orch-relay/workspaces.json").is_file()
+    assert not (proj / ".orch/tmp-refresh").exists() and not (proj / ".orch/refresh.lock").exists()
+
+
+def test_an_older_answer_never_replaces_a_newer_refresh(proj, run, rel, monkeypatch):
+    """ORCH-4459: a refresh whose answer came before another refresh went in asks the relay again."""
+    from orch import relay
+
+    connect(run, rel)
+    rel.snapshot.update(version=5)
+    real, asked = relay._api, []
+
+    def slow(root, method, path, *a, **kw):
+        out = real(root, method, path, *a, **kw)
+        if path == "/v1/refresh":
+            asked.append(1)
+            if len(asked) == 1:  # while this answer (5) is on its way, another refresh brings 6 in
+                rel.snapshot.update(version=6)
+                relay.refresh(proj)
+        return out
+
+    monkeypatch.setattr(relay, "_api", slow)
+    relay.refresh(proj)
+    assert json.loads((proj / ".orch/secrets/shared.json").read_text())["version"] == 6 and len(asked) == 3
 
 
 def _locked_replace(monkeypatch, match):

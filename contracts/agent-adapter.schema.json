@@ -152,7 +152,8 @@
               "properties": {
                 "binary": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "description": "Found on PATH = installed." },
                 "env_any": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "Any set = orch runs inside this tool (labels agent:<name>)." },
-                "env_prefix": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }
+                "env_prefix": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$", "description": "Any variable that starts with it = orch runs inside this tool, except the names in env_settings." },
+                "env_settings": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" }, "description": "Optional (ORCH-5286). Names under env_prefix that the tool documents as settings a person puts in their own shell: they never say that the tool is running." }
               }
             }
           ]
