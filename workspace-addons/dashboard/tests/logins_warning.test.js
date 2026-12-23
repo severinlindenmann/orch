@@ -169,14 +169,14 @@ test('a command a helper writes in backticks in its question is offered to copy;
 test('a check file that waits for the person says so on Home and in Settings, with no terminal command (#1549)', () => {
   const check = item({name: 'db-dev', label: 'Databricks dev', state: 'unreachable', approve: 'new', runs: 'databricks current-user me',
     hash: '0123456789abcdef0123456789abcdef', how: 'Look at it, then approve it.', sign_in: 'orch checks approve db-dev --hash 0123'});
-  assert.deepEqual(helpers.needState(check), {word: 'Not approved yet', tone: 'needs'});
-  assert.equal(helpers.needSignIn(check), '');  // the Approve button takes its place
+  assert.deepEqual(helpers.needState(check), {word: 'Not allowed yet', tone: 'needs'});
+  assert.equal(helpers.needSignIn(check), '');  // the Allow button takes its place
   assert.equal(helpers.needKindWord({kind: 'tool'}), 'Tool');
   assert.deepEqual(helpers.needState({...check, approve: 'broken', runs: undefined, hash: undefined}), {word: 'Cannot be read', tone: 'error'});
   const {api} = page({items: [check]});
-  const own = {tag: 'button', attrs: {}, kids: ['Approve']};
+  const own = {tag: 'button', attrs: {}, kids: ['Allow']};
   const b = page({items: [check]}, {renewButton: () => own}).api.loginStoppedRow(api.loginWarnings().stopped[0]);
-  assert.match(text(b), /^The Databricks dev login waits for you to approve it\.Approve$/);
+  assert.match(text(b), /^The Databricks dev login waits for you to allow it\.Allow$/);
   assert.doesNotMatch(text(b), /orch checks approve/);
 });
 
