@@ -355,8 +355,8 @@ def test_a_cache_too_big_to_walk_still_fires_its_rule(env, fake_clean, monkeypat
         env["mem"].folders_at = min(env["mem"].folders_at, T0 + i * loop.FOLDERS_EVERY_S)
     assert env["mem"].folders["uv-cache"]["size_gb"] > 5
     log = [json.loads(x) for x in (store.base(env["root"]) / "actions.jsonl").read_text().splitlines()]
-    did = {x["do"] for x in log if x.get("rule") == "b-uv-cache"}
-    assert did and "clean" not in did  # it fired; a try run only says what it would do
+    fired = [x for x in log if x.get("rule") == "b-uv-cache"]
+    assert fired and all(x["try"] for x in fired)  # it fired; a try run only says what it would do
 
 
 def test_a_try_run_clean_looks_for_candidates_only_when_it_fires(env, fake_clean):
