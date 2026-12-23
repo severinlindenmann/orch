@@ -47,6 +47,12 @@ struct MacAsk {
     let canAlways: Bool
     let preview: [UInt8]?  // a screenshot to look at before it is sent (ORCH-4452 fills it)
     var text: String = ""  // mac.clipboard_set: the whole text, shown on the card (plain, at most 1024 characters)
+    var session: MacSessionAsk? = nil  // mac.session (ORCH-4580): minutes, apps, sites, why
+}
+
+/// Runs the steps and reads of a running session (ORCH-4580 step 3).
+protocol MacControlHandler: AnyObject {
+    func run(_ r: MacRequest, _ s: MacSession, core: MacSessionCore) async -> MacActionResult
 }
 
 enum MacAnswer: Equatable { case once, always, no, expired, cancelled }
@@ -139,6 +145,20 @@ final class MacLink {
     private var cards: [String: (MacAnswer) -> Void] = [:]  // request id -> answer
     private var cardWs: [String: String] = [:]  // request id -> the workspace that asked
     private var runRead: Set<String> = []
+    private var sessionCards: Set<String> = []  // open mac.session cards (closed when the rule goes Off)
+
+    // wave 2: a watched session (ORCH-4580, design note ORCH-4660 §2)
+    let session = MacSessionCore()
+    private(set) lazy var watch = MacSessionWatch(core: session)
+    let clipboard = MacClipboardAside()
+    weak var control: MacControlHandler?
+    /// What the session asks of this Mac (the real one; `--mac-agent` tests put in a test Mac)
+    var sys = MacSystem.real
+    /// UI: the frame and bar of a running session (nil = none), and the Resume offer after the owner's own stop
+    var showSession: (MacSession?) -> Void = { _ in }
+    var showStopped: (MacSession, MacStop) -> Void = { _, _ in }
+    /// True only once the frame and bar are wired (`showSession` shows the sign): no session starts without it
+    var signReady = false
 
     /// UI hooks
     var onChange: () -> Void = {}
@@ -157,6 +177,7 @@ final class MacLink {
         seen = files.read("seen.json", MacSeen.self) ?? MacSeen()
         let dev = files.read("device.json", MacDevice.self)
         relay = MacRelay(keys: keys, tokens: tokens, device: dev)
+        session.onStop = { [weak self] s, reason in self?.sessionStopped(s, reason) }
     }
 
     var device: MacDevice? { relay.device }
@@ -165,13 +186,21 @@ final class MacLink {
     // MARK: settings
 
     func setRule(_ feature: String, _ r: MacRule) {
-        settings.rules[feature] = r
+        settings.rules[feature] = macAskOnlyFeatures.contains(feature) && r == .allowed ? .ask : r
         save()
+        if feature == "control", r == .off {
+            endSession(.gone)
+            for id in sessionCards { closeCard(id); cards[id]?(.cancelled) }
+        }
     }
 
     func setOn(_ on: Bool) {
         settings.on = on
         save()
+        if !on {
+            endSession(.gone)
+            for id in sessionCards { closeCard(id); cards[id]?(.cancelled) }
+        }
     }
 
     func setHosts(_ hosts: [String]) {
@@ -236,6 +265,7 @@ final class MacLink {
     }
 
     func signOut() async {
+        endSession(.gone)
         streamTask?.cancel()
         streamTask = nil
         await relay.signOut()
@@ -295,6 +325,7 @@ final class MacLink {
             guard var c = checked[place.id] else { continue }
             if let k = place.signKey, MS.b64urlEncode(k) != c.key {
                 c.keyChanged = true
+                if session.sessionWs == place.id { endSession(.gone) }
             } else if place.signKey != nil {
                 c.keyChanged = false
             }
@@ -338,6 +369,7 @@ final class MacLink {
     }
 
     func untick(_ ws: String) async {
+        if session.sessionWs == ws { endSession(.gone) }
         _ = await setTicked(ticked.filter { $0 != ws })
     }
 
@@ -520,6 +552,8 @@ final class MacLink {
             await answer(r, status: "cancelled", decided: "rule", reason: "cancelled", line: line)
             return
         }
+        if r.action == "mac.session" { await takeSession(r, line: line); return }
+        if macSessionActions.contains(r.action) { await takeInSession(r, line: line); return }
         let c = checked[r.ws]!
         let runKey = r.ws + " " + r.run
         let decision = macDecide(action: r.action, settings: settings, grants: grants, ws: r.ws, wsKey: c.short, ticket: r.ticket,
@@ -543,23 +577,7 @@ final class MacLink {
                              ticketTitle: r.ticketTitle, action: r.action, what: t.what,
                              canAlways: !r.ticket.isEmpty && r.action != "mac.clipboard_set", preview: preview,
                              text: r.action == "mac.clipboard_set" ? (r.args["text"]?.string ?? "") : "")
-            let a = await withCheckedContinuation { (k: CheckedContinuation<MacAnswer, Never>) in
-                var finished = false
-                let done: (MacAnswer) -> Void = { [weak self] a in
-                    guard !finished else { return }
-                    finished = true
-                    self?.cards[r.id] = nil
-                    self?.cardWs[r.id] = nil
-                    k.resume(returning: a)
-                }
-                cards[r.id] = done
-                cardWs[r.id] = r.ws
-                showCard(ask, done)
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 300 * 1_000_000_000)
-                    if self?.cards[r.id] != nil { self?.closeCard(r.id); done(.expired) }
-                }
-            }
+            let a = await askCard(ask, ws: r.ws)
             switch a {
             case .once: decided = "once"
             case .always:
@@ -594,6 +612,180 @@ final class MacLink {
             result = .failed("not_available")
         }
         await answer(r, status: result.status, decided: decided, reason: result.reason, line: line, result: result)
+    }
+
+    /// Show a card and wait for the person (at most 5 minutes, then expired).
+    private func askCard(_ ask: MacAsk, ws: String) async -> MacAnswer {
+        await withCheckedContinuation { (k: CheckedContinuation<MacAnswer, Never>) in
+            var finished = false
+            let id = ask.request
+            let done: (MacAnswer) -> Void = { [weak self] a in
+                guard !finished else { return }
+                finished = true
+                self?.cards[id] = nil
+                self?.cardWs[id] = nil
+                k.resume(returning: a)
+            }
+            cards[id] = done
+            cardWs[id] = ws
+            showCard(ask, done)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 300 * 1_000_000_000)
+                if self?.cards[id] != nil { self?.closeCard(id); done(.expired) }
+            }
+        }
+    }
+
+    // MARK: wave 2: the session (ORCH-4580)
+
+    /// `mac.session`: the person's rule (Off / Ask), the checks, the owner's slot or the card, then the session starts.
+    private func takeSession(_ r: MacRequest, line: MacActivity) async {
+        var line = line
+        guard let c = checked[r.ws] else { return }
+        let refuse = { (decided: String, why: String, l: MacActivity) async in
+            await self.answer(r, status: "refused", decided: decided, reason: why, line: l)
+        }
+        guard settings.on, let f = macFeature(for: "mac.session"), settings.rule(f) != .off else {
+            await refuse("off", "off", line); return
+        }
+        let ask: MacSessionAsk
+        switch macSessionAsk(r.args) {
+        case let .success(a): ask = a
+        case let .failure(e): line.reason = e.rawValue; await refuse("rule", e.rawValue, line); return
+        }
+        line.what = macSessionWhat(ask)
+        // the "Helper is using your Mac" sign must be there before a session may start (fail closed)
+        if !signReady { line.reason = "no_sign"; await refuse("rule", "no_sign", line); return }
+        if r.ticket.isEmpty { line.reason = MacSessionRefusal.noTicket.rawValue; await refuse("rule", MacSessionRefusal.noTicket.rawValue, line); return }
+        if let b = ask.apps.first(where: { !macBrowsers.contains($0) && sys.opensWeb($0) }) {
+            line.reason = MacSessionRefusal.unknownBrowser.rawValue
+            line.what += " · " + b
+            await refuse("rule", MacSessionRefusal.unknownBrowser.rawValue, line)
+            return
+        }
+        if sys.screenClosed() { await refuse("rule", MacSessionRefusal.locked.rawValue, line); return }
+        if !sys.trusted() { await refuse("rule", MacSessionRefusal.needsPermission.rawValue, line); return }
+        let (busy, fits) = await MainActor.run { (session.busy, session.slot?.fits(ws: r.ws, ask, now: macMono()) ?? false) }
+        if busy { await refuse("rule", "session_busy", line); return }
+        if let why = limits.take(ws: r.ws, now: now(), openCards: cards.count, wantsCard: !fits) {
+            files.write("limits.json", limits)
+            line.reason = why
+            await refuse("rule", why, line)
+            return
+        }
+        files.write("limits.json", limits)
+        var decided = "rule"  // the person started it in the menu
+        if !fits {
+            let card = MacAsk(request: r.id, ws: r.ws, wsName: c.name, wsShort: c.short, nameChanged: !c.nameNow.isEmpty, ticket: r.ticket,
+                              ticketTitle: r.ticketTitle, action: r.action, what: line.what, canAlways: false, preview: nil, session: ask)
+            sessionCards.insert(r.id)
+            let said = await askCard(card, ws: r.ws)
+            sessionCards.remove(r.id)
+            switch said {
+            case .once, .always: decided = "once"
+            case .no:
+                if limits.said(no: r.ws, now: now()) { notify("\(c.name) asked too often. It is paused for 15 minutes.") }
+                files.write("limits.json", limits)
+                line.decided = "person"
+                await answer(r, status: "refused", decided: "once", reason: "no", line: line)
+                return
+            case .expired: await answer(r, status: "expired", decided: "rule", reason: "no_answer", line: line); return
+            case .cancelled: await answer(r, status: "cancelled", decided: "rule", reason: "cancelled", line: line); return
+            }
+        }
+        // the Mac may have changed while the card waited: check again, then start
+        let started: MacSession? = await MainActor.run {
+            guard !self.session.busy, !self.sys.screenClosed(), self.sys.trusted(), self.settings.on, self.usable(r.ws),
+                  let f = macFeature(for: "mac.session"), self.settings.rule(f) != .off else { return nil }
+            let s = MacSession(sid: MacCrypto.newId("ms_"), ws: r.ws, wsName: c.name, ticket: r.ticket, ticketTitle: r.ticketTitle,
+                               run: r.run, apps: ask.apps, sites: ask.sites, marker: macNewMarker(),
+                               ends: macMono() + Double(ask.minutes * 60))
+            guard self.sys.beginWatch(self) else { return nil }
+            self.sys.keepClipboard(self)
+            self.session.start(s, now: macMono())
+            self.session.front(bundle: self.sys.frontBundle(), now: macMono())
+            guard self.session.running != nil else { return nil }  // a never-listed app was in front
+            self.showSession(s)
+            return s
+        }
+        guard let s = started else { await refuse("rule", "session_busy", line); return }
+        let endsMs = Int64((now() + Double(ask.minutes * 60)) * 1000)
+        let json = "{\"sid\":\(MacCrypto.jstr(s.sid)),\"ends_ms\":\(endsMs),\"apps\":[\(s.apps.map(MacCrypto.jstr).joined(separator: ","))],"
+            + "\"sites\":[\(s.sites.map(MacCrypto.jstr).joined(separator: ","))]}"
+        await answer(r, status: "done", decided: decided, reason: "", line: line, result: MacActionResult(status: "done", json: Array(json.utf8)))
+    }
+
+    /// `mac.control`, `mac.screen_read`, `mac.session_end`: only in the running session of this workspace and ticket.
+    private func takeInSession(_ r: MacRequest, line: MacActivity) async {
+        let sid = r.args["sid"]?.string ?? ""
+        let auth = await MainActor.run { session.authorize(sid: sid, ws: r.ws, ticket: r.ticket) }
+        switch auth {
+        case let .failure(d):
+            var l = line
+            l.reason = d.word
+            await answer(r, status: "refused", decided: "rule", reason: d.word, line: l)
+        case let .success(s):
+            if r.action == "mac.session_end" {
+                await MainActor.run { session.stop(.helperEnded, now: macMono()) }
+                await answer(r, status: "done", decided: "rule", reason: "", line: line,
+                             result: MacActionResult(status: "done", json: Array("{\"ended\":true}".utf8)))
+                return
+            }
+            let result = await control?.run(r, s, core: session) ?? .failed("not_available")
+            await answer(r, status: result.status, decided: "rule", reason: result.reason, line: line, result: result)
+        }
+    }
+
+    /// The core ended a session (main thread): stop listening, the owner's clipboard back, the bar away, Activity.
+    private func sessionStopped(_ s: MacSession, _ reason: MacStop) {
+        // after the owner's own stop the watch keeps going for the Resume time (a lock then ends the chance to
+        // resume); the heartbeat ends it when that time is over
+        if !reason.resumable { sys.endWatch(self) }
+        sys.putBackClipboard(self)
+        showSession(nil)
+        if reason.resumable { showStopped(s, reason) }
+        files.log(MacActivity(at: now(), ws: s.ws, wsName: s.wsName, ticket: s.ticket, ticketTitle: s.ticketTitle,
+                              action: "mac.session", what: "", outcome: "ended", decided: "rule", reason: reason.rawValue))
+        onChange()
+    }
+
+    /// End the running session (Stop helper in the menu, sign out, untick, rule Off).
+    func endSession(_ reason: MacStop) {
+        let stop = { [weak self] in
+            self?.session.stop(reason, now: macMono())
+            if reason == .gone { self?.session.dropResume() }
+        }
+        if Thread.isMainThread { stop() } else { DispatchQueue.main.async(execute: stop) }
+    }
+
+    /// Read before every posted event (main thread): the switch, the rule and the workspace as when the session started.
+    /// A running batch sees a rule Off, untick, key change or sign out at its next event even when the main queue waits.
+    @MainActor func sessionStillAllowed(_ s: MacSession) -> String? {
+        guard settings.on, signedIn else { return "off" }
+        guard let f = macFeature(for: "mac.session"), settings.rule(f) != .off else { return "off" }
+        guard usable(s.ws) else { return "workspace_gone" }
+        return nil
+    }
+
+    /// The owner's Resume on the bar (main thread): within 30 s of the owner's own stop, the Mac still open.
+    @MainActor func resumeSession() -> Bool {
+        guard let ws = session.stopped?.session.ws, !sys.screenClosed(), sys.trusted(), settings.on, usable(ws),
+              let f = macFeature(for: "mac.session"), settings.rule(f) != .off else { session.dropResume(); return false }
+        guard session.resume(now: macMono()) else { return false }
+        guard sys.beginWatch(self) else { session.stop(.listener, now: macMono()); return false }
+        sys.keepClipboard(self)
+        session.front(bundle: sys.frontBundle(), now: macMono())
+        guard session.running != nil else { return false }
+        showSession(session.running)
+        onChange()
+        return true
+    }
+
+    /// The owner's start in the menu: a slot for 5 minutes the first fitting `mac.session` of that workspace takes.
+    @MainActor func offerSession(ws: String, minutes: Int, apps: [String], sites: [String]) {
+        session.slot = MacSlot(ws: ws, minutes: max(1, min(15, minutes)), apps: apps.compactMap(macCleanBundle),
+                               sites: sites.compactMap(macCleanHost), until: macMono() + MacSlot.life)
+        onChange()
     }
 
     /// Sign (and seal) the answer, send it, write the Activity line.
@@ -647,4 +839,37 @@ func macSignInWords(_ e: MacHTTPError) -> String {
     case "invalid_grant": return "The sign-in did not finish. Try again."
     default: return "The relay did not answer (\(e.status)). Check the address and try again."
     }
+}
+
+
+/// What a session needs from the Mac itself. `.real` is this Mac; tests (`--mac-agent`) replace it so no event is
+/// listened to or posted on the computer running the tests.
+struct MacSystem {
+    var screenClosed: @MainActor () -> Bool
+    var trusted: @MainActor () -> Bool
+    var frontBundle: @MainActor () -> String
+    var beginWatch: @MainActor (MacLink) -> Bool
+    var endWatch: @MainActor (MacLink) -> Void
+    var keepClipboard: @MainActor (MacLink) -> Void
+    var putBackClipboard: @MainActor (MacLink) -> Void
+    /// The app opens web addresses (a browser that is not on the list, whose tab cannot be read: refused)
+    var opensWeb: @MainActor (String) -> Bool
+
+    @MainActor static let real = MacSystem(
+        screenClosed: { macScreenClosed() },
+        trusted: { macTrusted() },
+        frontBundle: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" },
+        beginWatch: { $0.watch.begin() },
+        endWatch: { $0.watch.end() },
+        keepClipboard: { $0.clipboard.keep() },
+        putBackClipboard: { $0.clipboard.putBack() },
+        opensWeb: { macOpensWeb($0) })
+
+}
+
+/// Apps Launch Services lists as openers of https addresses (bundle ids, lowercased).
+@MainActor func macOpensWeb(_ bundle: String) -> Bool {
+    guard let u = URL(string: "https://example.com") else { return true }
+    let ids = NSWorkspace.shared.urlsForApplications(toOpen: u).compactMap { Bundle(url: $0)?.bundleIdentifier?.lowercased() }
+    return ids.contains(bundle.lowercased())
 }

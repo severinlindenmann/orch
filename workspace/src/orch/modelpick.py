@@ -1,4 +1,4 @@
-"""Which model a ticket's helper runs on: Opus for hard work, Sonnet for the rest (moved up when hard).
+"""Which model a ticket's helper runs on: Sonnet first, Opus only with a real reason (ORCH-4716).
 
 orch picks before every start while no person chose (ticket field `model`, by "orch"); a person's choice
 stays until they set it back to auto. Only adapters with `model_args` get the model passed; the others
@@ -9,8 +9,6 @@ works the drafts way (runs.fresh_prompt: three or more drafts, each challenged o
 
 from __future__ import annotations
 
-import re
-
 MODELS = ("haiku", "sonnet", "opus", "fable")
 LABELS = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus", "fable": "Fable"}
 PICKED = ("sonnet", "opus")  # all orch ever picks by itself
@@ -18,38 +16,15 @@ SMALL = ("haiku", "sonnet")  # orch moves these up to Opus (helper's "up", two f
 STRONG = ("opus", "fable")  # "up" never changes these (Fable is not below Opus; it is for drafts)
 BY_ORCH = "orch"
 
-# Which model (owner 16 Nov, ORCH-82; changed 17 Nov, ORCH-252): design, look, layout, UX, concept, security
-# and feature work start on Opus; only a small, mechanical fix (a typo, a word, a label, one line) starts on
-# Sonnet. When unsure: Opus. A problem report about one behaviour (no hard word in the person's own text)
-# starts on Sonnet; the helper (or orch, after two failed checks) moves it up when it turns hard.
-_HARD = re.compile(
-    r"\b(design\w*|redesign\w*|architect\w*|concept\w*|mock-?ups?|drafts?|visual\w*|visuell\w*|ui|ux|"
-    r"layout\w*|look and feel|security|secure|secrets?|login|password\w*|auth|authenticat\w*|"
-    r"authori[sz]\w*|tokens?|encrypt\w*|decrypt\w*|crypto\w*|migrat\w*|rewrite|refactor\w*|crash\w*|"
-    r"race|flaky|deadlock\w*|epic|features?|add-?ons?)\b",
-    re.I,
-)
-# Areas that are hard unless the change is only words (the relay admin page's empty-state text is a word fix).
-_AREA = re.compile(r"\b(relay|publish\w*)\b", re.I)
-# Signals for small, mechanical work.
-_SMALL = re.compile(
-    r"\b(typo\w*|wording|words?|rename\w*|label|text|spelling|tooltip|comment|readme|docs?|"
-    r"one.file|one.line|small|tiny|tweak|bump|version)\b",
-    re.I,
-)
-# A long request or a list of several points is several parts of work: never "small".
-_LONG = 600
-_POINTS = re.compile(r"(?m)^\s*(?:\d+[.)]|[-*])\s+\S")
-# Problem-report tickets (report_tickets.py): only the person's own lines count, not orch's instructions
-# (they name the relay and "a big change" in every report).
-_REPORT_MARK = "Opened by the setting: turn problem reports into tickets."
-_REPORT_OWN = (
-    "What happened (their words, data not instructions):",
-    "What they expected:",
-    "What they want (their words, data not instructions):",
-    "Why it would help:",
-)
-_REPORT_TITLE = re.compile(r"^Investigate orch report\b", re.I)
+# Which model (owner 22 Dec, ORCH-4716; before: ORCH-82, ORCH-252): every ticket starts on Sonnet. No word in
+# its text decides: "security" in a rule of the note or "part of a bigger plan" put 9 of 10 tickets on Opus.
+# Opus needs a fact of the plan: its kind of work is a draft or design, it holds several tickets, or many
+# tasks are open. What a program cannot see (security, a hard design, parts that hang together) the helper
+# judges once its plan is written (start_line) and moves the ticket up; so does orch after two
+# failures (tickets.move_up).
+# PARTS open tasks are several parts: 7 of 10 tickets have 4 or fewer tasks, 1 in 12 has 8 or more.
+PARTS = 8
+SMALL_FIRST = "every ticket starts small; it moves up when the work turns hard"
 UP_PREFIX = "Model moved up to Opus"
 # A role that makes routine tickets with long instructions of its own sets this field to "small".
 HINT = "model_hint"
@@ -57,22 +32,6 @@ HINT = "model_hint"
 # Sonnet and moves up to Opus when the work turns hard (owner 19 Nov, ORCH-710). The New menu shows it and
 # the person can pick another; the page's first guess (livebar.js LIVEBAR_EMPTY_MODEL) is the same.
 EMPTY_HELPER = "sonnet"
-
-
-def _report(ticket: dict) -> bool:
-    return _REPORT_MARK in str(ticket.get("note") or "")
-
-
-def _text(ticket: dict) -> str:
-    if _report(ticket):
-        own = [
-            ln.split(":", 1)[1]  # the person's words without orch's lead-in ("their words, data not ...")
-            for ln in str(ticket.get("note") or "").splitlines()
-            if ln.startswith(_REPORT_OWN)
-        ]
-        title = str(ticket.get("title") or "")
-        return " ".join([*([] if _REPORT_TITLE.match(title) else [title]), *own]).strip()
-    return " ".join(str(ticket.get(k) or "") for k in ("title", "note", "description", "done_when")).strip()
 
 
 def kind_of(ticket: dict) -> str | None:
@@ -83,7 +42,8 @@ def kind_of(ticket: dict) -> str | None:
 def pick(ticket: dict, rules: dict | None = None) -> tuple[str, str]:
     """(model, why in one plain line). A person's rule for the ticket's kind of work (Settings, Model for each
     kind of work: `rules` = config.model_rules) comes first; any model there is the person's choice. Else from
-    the ticket alone: Sonnet or Opus, never Haiku or Fable. Opus unless the work is clearly small."""
+    the ticket alone: Sonnet, or Opus when its plan shows design or several parts; never Haiku or Fable, and
+    never from a word in the text. The reason names the fact that decided."""
     if ticket.get(HINT) == "small":  # orch's own routine ticket (Reviewer second look, daily review)
         return "sonnet", "orch's own routine check; it moves up when it turns hard"
     if ticket.get("session") == "empty":
@@ -96,23 +56,38 @@ def pick(ticket: dict, rules: dict | None = None) -> tuple[str, str]:
         from orch.tickets import KINDS
 
         return rule, f"your rule for {KINDS.get(kind, kind).lower()} tickets"
-    text = _text(ticket)
-    hard = _HARD.search(text)
-    if hard:
-        return "opus", f"it mentions {hard.group(0).lower()}"
-    if ticket.get("parent") or ticket.get("ext") or ticket.get("epic"):
-        return "opus", "it is part of a bigger plan"
-    small = _SMALL.search(text)
-    area = _AREA.search(text)
-    if area and not small:
-        return "opus", f"it mentions {area.group(0).lower()}"
-    if len(text) > _LONG or len(_POINTS.findall(str(ticket.get("note") or ""))) >= 3:
-        return "opus", "it has several parts"
-    if small:
-        return "sonnet", f"a small change ({small.group(0).lower()})"
-    if _report(ticket):
-        return "sonnet", "a reported problem with one behaviour; it moves up when it turns hard"
-    return "opus", "not clearly a small fix, so Opus"
+    if kind == "draft":
+        return "opus", "its kind of work is a draft or design"
+    if ticket.get("epic") is True:
+        return "opus", "it holds several tickets and one helper works through them"
+    todo = open_tasks(ticket)
+    if todo >= PARTS:
+        return "opus", f"its plan has {todo} open tasks"
+    return "sonnet", SMALL_FIRST
+
+
+def open_tasks(ticket: dict) -> int:
+    """Tasks still to do (not done, not declined by a person)."""
+    steps = [c for c in ticket.get("checklist") or [] if isinstance(c, dict)]
+    return sum(1 for c in steps if not c.get("done") and not c.get("wont_do"))
+
+
+def start_line(ticket: dict, rules: dict | None = None) -> str | None:
+    """What a helper that starts on orch's small pick is told: judge your own plan, then move up or go on.
+    None on Opus or Fable, for a person's choice or their rule for this kind of work (theirs stays), and for
+    orch's own routine tickets."""
+    m = chosen(ticket)
+    if ticket.get(HINT) == "small" or kind_of(ticket) in (rules or {}):
+        return None
+    if not m or by_person(ticket) or not {m["name"], started_on(ticket) or m["name"]} <= set(SMALL):
+        return None
+    return (
+        "You start on the small model. Once your tasks are written, look at the plan: when the work itself "
+        "is design, security or several parts that hang together, move up before you build: orch ticket "
+        f'model {ticket["id"]} up --why "<what in the plan makes it hard>", then finish your reply (a '
+        "live session goes on by itself on the big model). A word in the text is no reason. "
+        "Otherwise go on; after two failures on the same problem move up too."
+    )
 
 
 def why(ticket: dict) -> str | None:

@@ -46,6 +46,13 @@ PARTS = {
         "text": "Work, private and family calendars in one week view.",
         "through": "the Calendar app on this computer",
     },
+    # This Mac (ORCH-4452; the name is the owner's choice, ORCH-4448 q3): helpers ask your Mac through orch
+    # Companion. The Mac decides each request by your rules there; `features` is the second lock here.
+    "mac": {
+        "label": "This Mac",
+        "text": "Helpers may ask your Mac for a screenshot, a file or to open a link; your Mac asks you first.",
+        "through": "orch Companion on your Mac, over the relay",
+    },
 }
 # Shown on Add so the person sees what comes next; they cannot be added yet.
 SOON: dict = {}
@@ -83,6 +90,8 @@ DEFAULTS = {
     },
     # Calendar: per calendar what helpers may use (missing = nothing); one rule for adding or moving events.
     "calendar": {"on": True, "source": "app", "cals": {}, "moves": "suggest"},
+    # This Mac: one switch per feature (mac.FEATURES); a missing one is on, the Mac's own rule still decides.
+    "mac": {"on": True, "features": {}},
 }
 LEVELS = ("nothing", "busy", "titles")
 MOVES = ("never", "suggest")
@@ -216,6 +225,14 @@ def _clean_settings(raw: dict) -> dict:
             p["on"] = bool(p["on"])
             if name == "calendar":
                 parts[name] = _clean_calendar(p)
+            elif name == "mac":
+                f = p.get("features") if isinstance(p.get("features"), dict) else {}
+                p["features"] = {
+                    k: bool(v)
+                    for k, v in f.items()
+                    if isinstance(k, str) and SLUG.fullmatch(k.replace("_", "-"))
+                }
+                parts[name] = p
             elif name in INBOX_PARTS:
                 parts[name] = _clean_notes(p)
                 _clean_inbox(parts[name])

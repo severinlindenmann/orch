@@ -324,6 +324,45 @@ def _mark_copies(items: list[dict]) -> None:
             it["copy_row"] = "Helpers can get both: open it to keep one."  # the row's hint (r-1130-1253-ws-6)
 
 
+def _own_off(root: Path, name: str) -> bool:
+    """A skill of this computer that helpers here do not get, because the workspace has personal skills off. One
+    whose name the workspace also has stays on: the tools switch by name only."""
+    from orch import ownskills
+
+    return not ownskills.is_on(root, name) and name not in ownskills.workspace_names(root)
+
+
+def _account_skills(root: Path, tl: dict, own_tools: set[str]) -> list[dict]:
+    """One row for the skills of the tool's signed-in account, while the workspace has personal skills off."""
+    from orch import ownskills
+
+    tools = [tl[n] for n in sorted(own_tools) if tl[n]["personal_skills"].get("account_off")]
+    if not tools or ownskills.value(root) == "on":
+        return []
+    label, on = tools[0]["label"], ownskills.account_on(root)
+    return [
+        {
+            "id": item_id("skill", "account", ACCOUNT_SKILLS),
+            "kind": "skill",
+            "name": f"{label} account skills",
+            "where": "account",
+            "from": f"In your {label} account",
+            "on": on,
+            "switch": "setting",
+            "description": (
+                f"Helpers here get the skills of your {label} account"
+                if on
+                else "Off for helpers here. Turn on only if this workspace needs them"
+            ),
+            "fields": {},
+            "tools": {},
+            "_folder": None,
+            "problems": [],
+            "looks": [],
+        }
+    ]
+
+
 def skills(
     root: Path, account_home: Path | None = None, keys: set[str] | None = None, idle: set[str] | None = None
 ) -> list[dict]:
@@ -339,7 +378,8 @@ def skills(
     from . import changes
 
     fresh = changes.tags(root)
-    items = []
+    own_tools = {n for n, t in tl.items() if t.get("personal_skills")}
+    items = _account_skills(root, tl, own_tools)
     for where, name, folder in _skill_sources(root, account_home):
         head = _header(folder)
         meta = head.get("metadata") if isinstance(head.get("metadata"), dict) else {}
@@ -387,6 +427,10 @@ def skills(
             if hand:
                 item["locked"] = _by_hand(tl[hand[0]])
             item["tools"] = {t["label"]: ("off" if name in skill_off.get(n, {}) else "on") for n, t in seeing.items()}
+            # off here by the workspace's setting (ORCH-4715)
+            if where == "mine" and own_tools & set(seeing) and _own_off(root, name):
+                item["on"] = False
+                item["tools"].update({t["label"]: "off" for n, t in seeing.items() if n in own_tools})
             limits = [t for n, t in seeing.items() if n not in skill_off and t["switches"].get("skill_limit")]
             if limits and where == "workspace":
                 t = limits[0]
@@ -756,6 +800,7 @@ def _account_services(seen: dict, asker: dict | None, taken: set[str], off: bool
 
 PER_WORKSPACE = "This switch counts for this workspace only; your other workspaces keep their own"
 ACCOUNT_SWITCH = "account-connectors"
+ACCOUNT_SKILLS = "account-skills"
 
 
 def _profiles(root: Path) -> dict:
@@ -950,6 +995,12 @@ def turn(root: Path, target: str, on: bool, account_home: Path | None = None, wh
     tl = _tools(root)
     if it["kind"] == "skill" and it["switch"] == "linked":
         changed = switches.set_linked(root, it["name"], on)
+    elif it["kind"] == "skill" and it["switch"] == "setting":
+        from orch import ownskills
+
+        changed = ownskills.turn(root, None, on)
+    elif it["kind"] == "skill" and it["where"] == "mine" and _own_switch(root, it, on):
+        changed = True
     elif it["kind"] == "skill":
         changed = False
         for n, t in tl.items():
@@ -981,6 +1032,23 @@ def turn(root: Path, target: str, on: bool, account_home: Path | None = None, wh
     else:
         raise Refused(f"{it['name']} cannot be turned off here.")
     return {"item": find(root, target, account_home), "changed": changed}
+
+
+def _own_switch(root: Path, it: dict, on: bool) -> bool:
+    """A skill of this computer while the workspace has personal skills off: its name on or off the workspace's
+    list (ORCH-4715). On: a line orch wrote earlier in the tool's own settings goes too. False: not such a case,
+    the tool's own switch does it."""
+    from orch import ownskills
+
+    mine = [t for t in _tools(root).values() if t.get("personal_skills") and t["label"] in it["tools"]]
+    if not mine or ownskills.value(root) == "on" or it["name"] in ownskills.workspace_names(root):
+        return False
+    if on:
+        for n, t in _tools(root).items():
+            if _fmt(t) == "json" and t["label"] in it["tools"] and isinstance(t["switches"].get("skill"), dict):
+                jsonswitch.set_entry(root, n, t, "skill", it["name"], True)
+    ownskills.turn(root, it["name"], on)
+    return True
 
 
 def _turn_service(root: Path, tl: dict, it: dict, on: bool) -> bool:

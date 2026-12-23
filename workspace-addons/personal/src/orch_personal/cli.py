@@ -200,6 +200,10 @@ def run(args) -> int:
         return _ways(root, who, args)
     if cmd == "calendar":
         return _calendar(root, who, args)
+    if cmd == "mac":
+        from . import cli_mac
+
+        return cli_mac.run(root, args, _emit)
     if cmd == "view":
         from .view import build
 
@@ -982,6 +986,9 @@ def main(argv=None) -> int:
         p(x, "add-source", help="add a ready source, off until you turn it on (person)").add_argument(
             "template"
         )
+    from . import cli_mac
+
+    cli_mac.add_parsers(sub, p)
     w = p(sub, "ways", help="ways in: your own scripts that reach a source on this computer")
     ws = w.add_subparsers(dest="sub")
     p(ws, "list", help="each way in: off, needs your permission, stopped or works")

@@ -94,6 +94,27 @@ def add_parsers(sub, common) -> None:
     q.add_argument("--model", help="the model for this helper (haiku, sonnet, opus or fable)")
     q.add_argument("--agent", help="the helper tool for this start, if not the workspace's")
     q = ps.add_parser(
+        "run",
+        parents=[common],
+        help="run several to-dos or tickets of a space at once, some after others (the page's Run now)",
+    )
+    q.add_argument("space", help="its name or id")
+    q.add_argument(
+        "items", nargs="+", help="to-dos (d1, d2, ...) and tickets; a to-do becomes a ticket first"
+    )
+    q.add_argument(
+        "--after",
+        action="append",
+        default=[],
+        metavar="ITEM=OTHER",
+        help="ITEM starts when OTHER (one of the items) is finished; the others start at once",
+    )
+    q.add_argument("--model", help="the model for these helpers (haiku, sonnet, opus or fable)")
+    q.add_argument("--agent", help="the helper tool for these starts, if not the workspace's")
+    q = ps.add_parser("unrun", parents=[common], help="take a ticket out of Run now before it starts")
+    q.add_argument("space", help="its name or id")
+    q.add_argument("item", help="the ticket")
+    q = ps.add_parser(
         "hold",
         parents=[common],
         help="the lead helper takes tickets of its space and keeps the ones it holds",
@@ -294,7 +315,7 @@ def dispatch(args, root: Path) -> bool:
         sp = spaces.reopen(root, args.space, by)
         _out(args, {"ok": True, "space": sp}, f"Opened {sp['name']} again")
         return True
-    if cmd in ("send", "hold", "release"):
+    if cmd in ("send", "hold", "release", "run", "unrun"):
         return _work(args, root, cmd, by)
     raise Refused(f"Unknown: orch space {cmd}")
 
@@ -365,6 +386,12 @@ def _work(args, root: Path, cmd: str, by: str) -> bool:
         made = f"Made the to-do {args.item} into {r['key']}. " if r["made"] else ""
         _out(args, {"ok": True, **r}, f"{made}Sent a helper off on {r['key']}. Its work shows on the ticket.")
         return True
+    if cmd == "run":
+        return _run_now(args, root, by)
+    if cmd == "unrun":
+        r = spaces_work.take_out(root, args.space, args.item, by)
+        _out(args, {"ok": True, **r}, "Taken out of Run now: " + ", ".join(r["taken"]))
+        return True
     if cmd == "hold":
         import os
 
@@ -398,4 +425,33 @@ def _work(args, root: Path, cmd: str, by: str) -> bool:
         {"ok": True, "released": gone},
         ("Let go: " + ", ".join(gone)) if gone else "The lead held none of them.",
     )
+    return True
+
+
+def _run_now(args, root: Path, by: str) -> bool:
+    from orch import spaces_work
+
+    after: dict[str, str] = {}
+    for pair in args.after:
+        item, sep, other = str(pair).partition("=")
+        if not sep or not item.strip() or not other.strip():
+            raise Refused("--after is ITEM=OTHER, e.g. --after d2=d1.")
+        after[item.strip().casefold()] = other.strip()
+    names = {x.casefold() for x in args.items}
+    for k in after:
+        if k not in names:
+            raise Refused(f"--after names {k}, which is not one of the items to run.")
+    items = [{"item": x, "after": after.get(x.casefold())} for x in args.items]
+    r = spaces_work.run_now(root, args.space, items, by, model=args.model, agent=args.agent)
+    lines = []
+    for x in r["items"]:
+        made = f" (was {x['item']})" if x["made"] else ""
+        if x["state"] == "started":
+            lines.append(f"{x['key']}{made}: a helper started")
+        elif x["state"] == "after":
+            lines.append(f"{x['key']}{made}: starts when {x['after']} is finished")
+        else:
+            why = f" ({x['why']})" if x.get("why") else ""
+            lines.append(f"{x['key']}{made}: {spaces_work.FREE_WORDS}{why}")
+    _out(args, {"ok": True, **r}, "\n".join(lines))
     return True

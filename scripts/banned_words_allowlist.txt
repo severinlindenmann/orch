@@ -36,6 +36,12 @@ relay/src/macsig.rs                  # message signatures version 2 (P-256, a pe
 relay/src/mac.rs                     # a Mac's signed calls and signed results (ORCH-4450)
 relay/tests/mac.rs
 relay/tests/mac_vectors.rs
+workspace-addons/personal/src/orch_personal/maccrypto.py  # the workspace half of message signatures v2 and the Mac seal (ORCH-4452)
+workspace-addons/personal/src/orch_personal/mac.py        # This Mac: signed requests to a person's Mac, only signed answers count (ORCH-4452)
+workspace-addons/personal/tests/mac_testmac.py            # a test Mac that signs its answers like Companion (ORCH-4452)
+workspace-addons/personal/tests/test_mac.py
+workspace-addons/personal/tests/test_mac_crypto.py
+e2e/scenarios_mac.py                                      # e2e MAC1: signed Mac messages through the real relay (ORCH-4452)
 scripts/gen_mac_vectors.py
 contracts/vectors/msgsig-v2-p256.json
 contracts/vectors/mac-check-v1.json

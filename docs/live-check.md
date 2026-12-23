@@ -14,7 +14,7 @@ plain program (no AI) and uses only the Python standard library.
 | Admin ports 8410-8412 closed on every public IPv4 and IPv6 address of both sites (an address this machine has no route to, such as IPv6 on GitHub's machines, is named in the line; none reachable fails) | outside only (GitHub Actions) |
 | Admin listeners answer 200 over the private network (direct: hostinger-vps.nb.severin.io:8412 and :8411) | inside only |
 | Admin pages answer 200 through the private https gateway (https://relay-admin.internal.severin.io/admin, https://publish-admin.internal.severin.io/admin; run by Management) | inside only |
-| Newest outside run is green and at most 3 hours old; when it is older and this run just started a new one (the computer was off for hours), it waits up to 4 minutes for that run instead of alerting on the old result. A failed outside run gets one second try (run by orch automation: the run it started, or one started now) and alerts only when that one fails too, because a GitHub machine without network fails every line | inside, with `--outside-from` |
+| Newest outside run is green and at most 3 hours old; when it is older and this run just started a new one (the computer was off for hours), it waits up to 10 minutes for that run instead of alerting on the old result. A failed outside run gets one second try (run by orch automation: the run it started, or one started now) and alerts only when that one fails too, because a GitHub machine without network fails every line | inside, with `--outside-from` |
 | Starts the next outside run when the newest one is 50 minutes old or more (GitHub drops its own hourly plan) | inside by orch automation, with `--outside-from` |
 | A relay message from one check workspace reaches another | inside, with `--relay-a` / `--relay-b` |
 | A tiny file is published, fetched and deleted | inside, with `--publish-ws` |
@@ -72,8 +72,9 @@ failed. The program exits 0 when `ok` is `true` and 1 otherwise, with one except
 when every failed check is no connection at all (timed out, refused, no route, name not found; never an HTTP
 answer or a TLS fault), the result also has `"unreachable": true` and a `network` line (the machine's own public address and the time, for the server team to look for its packets; each server address and
 two other sites, each `reached`, `timed out` or `no route`), and the program exits 3. `live-check.yml` then
-runs the check once more on a fresh GitHub machine and only that run counts: on 12 Dec (18:01, 21:01, 22:20)
-single GitHub machines got no IPv4 connection to the server for minutes while relay and publish were fine.
+runs the check on three fresh GitHub machines at the same moment. The run is red when none of them gets a connection
+(a real outage) or when one that does finds a fault. From 13 to 22 Dec, 35 of 49 checks from GitHub's Amazon machines
+and 9 of 204 from its Microsoft machines got no IPv4 connection, mostly while the next machine did.
 
 ## Admin pages stay private
 

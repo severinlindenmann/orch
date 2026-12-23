@@ -611,6 +611,11 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
         if res.get("warning"):
             row["warning"] = _printable(res["warning"])
         rows.append(row)
+    if only is None:  # the process that answered their commands (ORCH-4725); a start brings a fresh one
+        from orch import resident
+
+        with contextlib.suppress(Exception):  # it ends by itself once its callers are gone
+            resident.stop(root)
     try:
         listed = running(strict=True)
     except Refused:  # unreadable right now: never saved over; the stopped ones' dead pids drop later

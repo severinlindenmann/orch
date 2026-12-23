@@ -11,9 +11,9 @@ obj=$(mktemp -d)
 trap 'rm -f "$obj/objc_try.o"; rmdir "$obj"' EXIT
 clang -O2 -fobjc-arc -target arm64-apple-macos14.2 -c "$here/objc_try.m" -o "$obj/objc_try.o"
 swiftc -O -swift-version 5 -target arm64-apple-macos14.2 -framework AppKit -framework CoreAudio -framework AVFoundation \
-  -framework ServiceManagement -framework EventKit -framework Carbon -framework AuthenticationServices -import-objc-header "$here/objc_try.h" -o "$app/Contents/MacOS/orch-companion" \
-  "$obj/objc_try.o" "$here/main.swift" "$here/record.swift" "$here/setup.swift" "$here/transcribe.swift" "$here/workspaces.swift" "$here/card.swift" "$here/meetings.swift" "$here/recordings.swift" "$here/settings.swift" "$here/ownservice.swift" "$here/calendar.swift" "$here/rules.swift" "$here/icon.swift" "$here/hotkey.swift" \
-  "$here/maccrypto.swift" "$here/macrules.swift" "$here/macrelay.swift" "$here/maclink.swift" "$here/macagent.swift" "$here/macselftest.swift" "$here/thismac.swift" "$here/maccard.swift" "$here/../../mobile/OrchMobile/MessageSignature.swift"
+  -framework ServiceManagement -framework EventKit -framework Carbon -framework AuthenticationServices -framework ScreenCaptureKit -framework PDFKit -import-objc-header "$here/objc_try.h" -o "$app/Contents/MacOS/orch-companion" \
+  "$obj/objc_try.o" "$here/main.swift" "$here/record.swift" "$here/setup.swift" "$here/transcribe.swift" "$here/workspaces.swift" "$here/card.swift" "$here/meetings.swift" "$here/recordings.swift" "$here/settings.swift" "$here/ownservice.swift" "$here/calendar.swift" "$here/rules.swift" "$here/icon.swift" "$here/hotkey.swift" "$here/macactions.swift" \
+  "$here/maccrypto.swift" "$here/macrules.swift" "$here/macrelay.swift" "$here/maclink.swift" "$here/macagent.swift" "$here/macselftest.swift" "$here/thismac.swift" "$here/maccard.swift" "$here/macsession.swift" "$here/maccontrol.swift" "$here/macsign.swift" "$here/../../mobile/OrchMobile/MessageSignature.swift"
 cp "$here/Info.plist" "$app/Contents/Info.plist"
 # the app icon (icon 2 "Listening ring", ORCH-3432); icon/make-icns.sh makes it from icon/companion-app.svg
 cp "$here/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"

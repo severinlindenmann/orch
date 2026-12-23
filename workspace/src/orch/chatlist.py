@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import re
 from pathlib import Path
 
 from orch import chat, net, phone_view, runs, tickets
@@ -29,6 +30,14 @@ CONTEXT_LINES = 6  # what the helper is told when the person goes back to an old
 FEEDBACK = ("good", "bad")
 KINDS = ("ticket", "space", "epic")
 MAX_STEPS = 8
+# Chat's Auto has one message and no plan to judge, so words decide here (tickets: modelpick, ORCH-4716).
+_HARD = re.compile(
+    r"\b(design\w*|redesign\w*|architect\w*|concept\w*|mock-?ups?|drafts?|visual\w*|visuell\w*|ui|ux|"
+    r"layout\w*|look and feel|security|secure|secrets?|login|password\w*|auth|authenticat\w*|"
+    r"authori[sz]\w*|tokens?|encrypt\w*|decrypt\w*|crypto\w*|migrat\w*|rewrite|refactor\w*|crash\w*|"
+    r"race|flaky|deadlock\w*|epic|features?|add-?ons?)\b",
+    re.I,
+)
 
 
 # ---------------------------------------------------------------- the record, split into chats
@@ -139,16 +148,16 @@ def _clip(text: str, n: int) -> str:
     return phone_view._clip(text, n)
 
 
-def title_of(msgs: list[dict], meta: dict | None = None) -> str:
+def title_of(msgs: list[dict], meta: dict | None = None, n: int = TITLE_MAX) -> str:
     named = (meta or {}).get("title")
     if isinstance(named, str) and named.strip():
-        return named.strip()[:TITLE_MAX]
+        return named.strip()[:n]
     first = next((m for m in msgs if is_person(m) and str(m.get("text") or "").strip()), None)
     first = first or next((m for m in msgs if str(m.get("text") or "").strip()), None)
     text = " ".join(str((first or {}).get("text") or "").split())
     if not text and first and first.get("files"):
         text = str(first["files"][0].get("name") or "")
-    return _clip(text or "New chat", TITLE_MAX)
+    return _clip(text or "New chat", n)
 
 
 def _made(meta: dict, msgs: list[dict]) -> dict | None:
@@ -262,7 +271,6 @@ def rename(root: Path, cid: str, title: str, by: str | None = None) -> dict:
     title = " ".join(str(title or "").split())
     if len(title) > TITLE_MAX:
         raise Refused(f"A chat's name has at most {TITLE_MAX} characters.")
-    tickets.no_secret(root, {"title": title}, "Chat name")
     _known(root, cid)
 
     def fn(d):
@@ -454,8 +462,8 @@ LEFT_OUT = "(left out: it held a password or key)"
 
 
 def _kept(root: Path, text: str) -> str:
-    """A chat line as it goes onto a ticket: one that holds a secret is left out (R5.2; a line from a phone or
-    another workspace was never scanned like the person's own words)."""
+    """A chat line as it goes onto a ticket: one that holds a secret is left out (R5.2; the words of a chat are
+    saved without a check, ORCH-4718)."""
     try:
         tickets.no_secret(root, {"text": text}, "Chat")
     except Refused:
@@ -497,7 +505,12 @@ def make(
         made = _made(mm, msgs)
         if made and tickets.ticket_path(root, made["id"]).exists():
             return {**made, "again": True}
-        name = " ".join(str(title or title_of(msgs, mm)).split())[:200] or "From a chat"
+        own = " ".join(title_of(msgs, mm).split())
+        name = " ".join(str(title or own).split())
+        # ORCH-4718: a chat may hold a password, a ticket's title may not (checked whole, then cut; the chat's
+        # own title is a cut already: the words it was cut from are checked, ORCH-4804)
+        whole = title_of(msgs, mm, chat.MAX_TEXT) if name == own else name
+        name = name[:200] if name and _kept(root, whole) == whole else "From a chat"
         tickets.no_secret(root, {"title": name, "steps": list(steps or [])}, "Ticket")
         clean_steps = [" ".join(str(s).split())[:200] for s in (steps or []) if str(s).strip()][:MAX_STEPS]
         if kind == "epic" and not clean_steps:
@@ -714,13 +727,11 @@ def set_model(root: Path, cid: str, model: str, by: str | None = None) -> dict:
 
 
 def model_for(choice: str | None, text: str, files: int = 0) -> tuple[str, str | None]:
-    """(model to run, what Auto chose: fast | best | None). Auto: best for hard or long work (modelpick's hard
-    words, a long text), fast for the rest. Fast is Sonnet and Best is Opus (orch's own two); Haiku only by name."""
-    from orch import modelpick
-
+    """(model to run, what Auto chose: fast | best | None). Auto: best for hard or long work (the hard
+    words above, a long text), fast for the rest. Fast is Sonnet and Best is Opus (orch's own two); Haiku only by name."""
     if choice in MODEL_OF:
         return MODEL_OF[choice], None
-    hard = bool(modelpick._HARD.search(text or "")) or len(text or "") > 800 or files > 2
+    hard = bool(_HARD.search(text or "")) or len(text or "") > 800 or files > 2
     how = "best" if hard else "fast"
     return MODEL_OF[how], how
 
