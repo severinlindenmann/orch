@@ -52,6 +52,7 @@ pub mod webhook_proof;
 pub mod webhooks;
 pub mod webpush;
 pub mod wipe;
+pub mod wslimits;
 
 use std::time::Duration;
 

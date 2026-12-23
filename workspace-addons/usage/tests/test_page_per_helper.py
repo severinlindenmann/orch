@@ -74,7 +74,7 @@ def test_the_last_account_with_room_is_still_worth_a_warning(full_login, ws):
     full_login.answer(switcher_data(first=(100.0, 44.0), second=(42.0, 95.0), third=(100.0, 20.0)))
     m = _page(ws)
     assert m["status"]["account"] == "second" and m["status"]["tone"] == "attn"
-    assert m["near"].startswith("second is at 95% of its weekly limit")
+    assert m["near"].startswith("second used 95% of its week")
 
 
 def test_every_account_full_says_when_there_is_room_again(full_login, ws):
@@ -147,7 +147,7 @@ def test_the_login_switching_way_keeps_its_line_and_switch(cli, full_login, ws):
     m = _page(ws)
     assert m["per_start"] is False and m["starts"] is None
     assert m["status"]["text"].startswith("first in use")
-    assert m["near"].startswith("first is at 100%")
+    assert m["near"].startswith("first used 100% of its 5 hours")
 
 
 def test_a_switcher_that_cannot_run_one_helper_alone_keeps_the_switch(cli, fake_switcher, ws):
