@@ -17,10 +17,10 @@ orch is a prototype. Things will go wrong, and those are what we want to hear ab
 
 ## Day 1
 
-1. **Look at the clock,** then follow the [Quick start](../README.md#-quick-start). Do not ask us for help at first: the
+1. **Look at the clock,** then follow the [Quick start](../README.md#-quick-start), in the folder you picked. Do not ask us for help at first: the
    place where you get stuck is the finding.
-2. **Give your agent one small, real piece of work,** in a normal sentence. For example: "Write the release notes for
-   last week from the git log. Ask me which title to use."
+2. **Give your agent one small, real piece of work,** in a normal sentence. For example: "Put the notes in this folder
+   together into one summary. Ask me which title to use."
 3. **Watch the dashboard** (`orch start` opens it). Answer the question when it comes.
 4. **Open the evidence** on the finished ticket. Does it show that the work is done? If not, send it back.
 5. **Look at the clock again** and write down how long the first finished ticket took.
@@ -35,11 +35,12 @@ question: did you come back to it, and why or why not?
 ## Tell us
 
 **[Fill in the short form](https://github.com/severinlindenmann/orch/discussions/new?category=show-and-tell)** on GitHub.
-Only the first question is required. It is public, so leave out names, customer data and keys.
+Only the first question is required. It is public, so leave out names, customer data and keys. Check pasted
+terminal text for your user name and folder names.
 
 - **You would rather not write in public?** Answer the person who invited you, with the same questions.
 - **One clear bug?** [Open an issue](https://github.com/severinlindenmann/orch/issues/new/choose), with what `orch doctor`
-  says.
+  says (look through it first: it can show folder names).
 - **A security problem?** Not in public: use **Report a vulnerability** in the
   [Security tab](https://github.com/severinlindenmann/orch/security).
 

@@ -5,6 +5,7 @@ body:
       value: |
         You tried orch, or built something with it? Tell us how it went, also when it did not work.
         Only the first question is required. **This is public:** no passwords, keys, customer data or private names.
+        Check pasted terminal text for your user name and folder names.
   - type: textarea
     id: story
     attributes:
