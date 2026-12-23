@@ -928,6 +928,13 @@ test('ORCH-4902: Look opens that row, One by one opens them all; neither answers
   assert.deepEqual(looked, ['r1', 'all']); assert.equal(decided.length, 0);
 });
 
+test('ORCH-4902: the deck\'s place counts cards for the arrows and tickets for the words', () => {
+  const {d} = deck([draft('a'), results(3), draft('z')]), at = () => { const p = d.place; return [p.at, p.n, p.from, p.all]; };
+  assert.deepEqual(at(), [0, 3, 1, 5]);
+  d.step(1); assert.deepEqual(at(), [1, 3, 2, 5]);
+  d.step(1); assert.deepEqual(at(), [2, 3, 5, 5]);
+});
+
 // ORCH-3775 (UX audit 10 Dec r2): the finish card counts each answer by what it was, never "approved" (L2); a question
 // you answered counts as answered; a line with 0 is not shown
 const tallyLines = host => host.querySelector('.tally').children.map(s => s.textContent);
@@ -1074,4 +1081,52 @@ test('ORCH-4241: a merge shows its checks and version as chips and the change as
   assert.deepEqual(b.host.querySelector('.swipe-points').querySelectorAll('li').map(li => li.textContent), ['How busy, 24 h', 'Disk free, 30 days', 'What Monitor did', 'No new look']);
   b.host.querySelector('.swipe-plan').querySelector('.swipe-filerow-open').click();
   assert.ok(b.host.querySelector('.swipe-viewer.words'), 'the whole plan reads big, no spot');
+});
+
+// ORCH-4905 (owner picked A, 22 Dec): one row above the card on a phone; the tabs, Auto Review and the list in its sheet
+function phoneBar(items, o = {}, extra = {}) {
+  N.prototype.showModal = function () { this.open = true; };
+  N.prototype.close = function () { this.open = false; (this.listeners.close || []).splice(0).forEach(f => f()); };
+  N.prototype.contains = function (x) { for (let n = x; n; n = n.parent) if (n === this) return true; return false; };
+  doc.body.replaceChildren();
+  const window = {UI: {toast() {}, statusIcon: () => new N('span')}};
+  for (const f of ['widgets.js', 'review.js']) vm.runInNewContext(readFileSync(new URL('../static/' + f, import.meta.url), 'utf8'), {window, document: doc, setTimeout, clearTimeout, performance, console, Promise});
+  const UI = window.UI, slot = new N('div'), nav = new N('nav'), tab = new N('button'), at = {view: 'deck', group: ''};
+  tab.append('Answered'); nav.append(tab);
+  let bar = null;
+  const d = items ? UI.swipeDeck(new N('section'), items, {mode: 'desk', voice: false, compare: false, onChange: () => bar?.sync(), ...o}) : null;
+  bar = UI.reviewBar(slot, {nav, deck: () => d, view: () => at.view, group: () => at.group, toDeck: () => { at.view = 'deck'; }, ...extra});
+  const [list, undo, prev, next] = slot.querySelector('.review-bar').children;
+  return {d, bar, slot, nav, tab, at, list, undo, prev, next, says: () => list.querySelector('.meta').textContent, sheet: () => doc.body.querySelector('.sheet-phone'),
+    tap: n => { const body = n.closest('.review-bar-sheet'); n.click(); (body.listeners.click || []).forEach(f => f({target: n})); }};
+}
+test('phone row: says where you are in every state, and its number counts what the page lists beside the cards', () => {
+  const p = phoneBar([check('a'), check('b'), check('c')], {}, {extra: () => 1});
+  assert.equal(p.says(), '1 of 4 need you'); assert.equal(p.prev.disabled, true);
+  p.next.click(); assert.equal(p.d.index, 1); assert.equal(p.says(), '2 of 4 need you');
+  p.at.group = 'Quick look'; p.bar.sync(); assert.equal(p.says(), '2 of 3 in Quick look');
+  p.at.view = 'answered'; p.bar.sync(); assert.equal(p.says(), 'Answered'); assert.equal(p.next.hidden, true);
+  assert.equal(phoneBar([check('a')]).says(), '1 needs you');
+  assert.equal(phoneBar(null, {}, {extra: () => 2}).says(), '2 need you');
+  assert.equal(phoneBar(null).says(), 'Nothing waits');
+  assert.equal(phoneBar(null, {}, {loading: () => true}).says(), '', 'nothing is said before the cards are read');
+});
+test('phone row: Undo stands in it only while it works', async () => {
+  let can = true;
+  const p = phoneBar([check('a'), check('b'), check('c')], {canUndo: () => can});
+  assert.equal(p.undo.hidden, true);
+  p.d.fly('ok'); await wait(400);
+  assert.equal(p.undo.hidden, false); assert.equal(p.says(), '1 of 2', 'beside Undo and the arrows the number alone');
+  p.undo.click(); assert.equal(p.undo.hidden, true); assert.equal(p.says(), '1 of 3 need you');
+  p.d.fly('ok'); await wait(400); can = false; p.bar.sync(); assert.equal(p.undo.hidden, true);
+});
+test('phone row: the sheet holds the tabs, the page\'s button and the list; a pick closes it and the tabs go back', () => {
+  const p = phoneBar([check('a'), check('b')], {}, {text: () => '2 things need you.', menu: () => { const n = new N('details'); n.append('Auto Review: Off'); return n; }});
+  p.list.click();
+  assert.match(p.sheet().textContent, /2 things need you\..*Answered.*Auto Review: Off.*Spring catalogue b/);
+  p.at.view = 'answered';
+  p.tap(p.sheet().querySelectorAll('.review-row')[1]);
+  assert.equal(p.sheet(), null); assert.equal(p.d.index, 1); assert.equal(p.at.view, 'deck', 'a row always shows its card');
+  assert.equal(p.nav.parent.classList.contains('wide-only'), true);
+  p.list.click(); p.tap(p.tab); assert.equal(p.sheet(), null);
 });

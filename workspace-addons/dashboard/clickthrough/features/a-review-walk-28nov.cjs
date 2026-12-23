@@ -6,19 +6,25 @@
 // - O-04 / W-042: at phone width the card comes first and the list after it in the same page;
 // - W-039: Esc closes the ticket beside the card and the page stays where it was;
 // - W-043: a paused automation is one line on top; "Turn on" turns it on again (orch resume) with one click.
+const fs = require('node:fs');
+const path = require('node:path');
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
 module.exports = {
   name: 'Review: card first, five rows with Next five and All, no Compare, the paused line with Turn on',
   covers: ['pause.resume', 'page:review'],
-  async run({page, open, reload, act, orch, orchAsPerson, python, until, must, shot}) {
+  async run({page, open, reload, act, orch, orchAsPerson, python, until, must, shot, workspace}) {
     const made = [];
     try { await walk(); } finally { tidy(); }
     // the tickets made here are closed again, so later click-throughs find the lists they expect
     function tidy() { for (const tid of made) { try { orchAsPerson('ticket', 'status', tid, 'dropped'); } catch (e) { /* already closed */ } } }
     async function walk() {
+    // each menu has a picture: results with nothing to look at would stand as one card (ORCH-4902), and this walk is about the list
+    fs.writeFileSync(path.join(workspace, 'menu-walk.png'), PNG);
     for (let i = 1; i <= 8; i++) {
       const tid = python('import sys; from pathlib import Path; from orch import tickets; print(tickets.create(Path.cwd(), sys.argv[1], "agent:standin")["id"])', 'Walk ' + i + ': menu for week ' + i).trim();
       orch('check', 'add', tid, 'Write the menu');
-      orch('check', 'done', tid, 'c1', '--note', 'Menu ' + i + ' written.');
+      orch('check', 'done', tid, 'c1', '--note', 'Menu ' + i + ' written.', '--file', 'menu-walk.png');
       orch('ticket', 'summary', tid, 'Week ' + i + ' has six dishes with seasonal vegetables.');
       orch('ticket', 'status', tid, 'done');
       made.push(tid);
@@ -148,12 +154,11 @@ module.exports = {
       return {head: t('.swipe-head'), preview: t('.swipe-preview'), foot: t('.swipe-foot:not(.empty)'), acts: Math.round(document.querySelector('.swipe-actions').getBoundingClientRect().top + scrollY), cardEnd: Math.round(c.getBoundingClientRect().bottom + scrollY)};
     });
     must(read.head != null && (read.preview == null || read.head < read.preview) && (read.foot == null || (read.foot > read.head && (read.preview == null || read.foot > read.preview))), 'the phone card is not question, evidence, explanation: ' + JSON.stringify(read));
-    // O-06: the phone's own list (Needs you · 1 of N) has no Compare and no ticks either
-    await page.locator('.swipe-jump-all').click();
-    const over = page.locator('.swipe-overview');
+    // O-06: the phone's own list (the row above the card opens it, ORCH-4905) has no Compare and no ticks either
+    await page.locator('.review-bar-list').click();
+    const over = page.locator('dialog[data-review-sheet]');
     await over.locator('.review-row').first().waitFor();
     must(await over.getByRole('button', {name:/Compare/}).count() === 0 && await over.locator('.review-tick-box').count() === 0, 'the phone list has Compare');
-    await shot('phone-list');
     await over.getByRole('button', {name:'Close'}).click();
     await over.waitFor({state:'detached'});
     // the keyboard reaches the card before the list (W-036): the first stops inside the page are the switch (Waiting,

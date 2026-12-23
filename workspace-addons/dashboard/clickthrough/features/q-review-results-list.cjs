@@ -61,6 +61,17 @@ module.exports = {
         await page.setViewportSize({ width: w, height: h });
         await row(three[0]).waitFor();
         must(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page scrolls sideways at ' + w);
+        if (w !== 390) continue;
+        // the phone's row and its sheet (ORCH-4905) count tickets too, so they say the menu badge's number
+        const bar = page.locator('.review-bar .review-bar-list'), sheet = page.locator('dialog[data-review-sheet]');
+        const said = (await bar.innerText()).trim();
+        must(new RegExp('\\b' + badge + ' need you$').test(said), 'the row on the phone says "' + said + '", the menu badge ' + badge);
+        await bar.click();
+        must((await sheet.locator('.review-row', { hasText: total + ' results ready to close' }).count()) === 1, 'the sheet does not list the results as one row');
+        must((await sheet.locator('[data-show="deck"]').innerText()).includes(String(badge)), 'Waiting in the sheet says another number');
+        if (process.env.CT_SHOTS) await page.screenshot({ path: path.join(process.env.CT_SHOTS, 'results-sheet-390.png') });
+        await page.keyboard.press('Escape');
+        await sheet.waitFor({ state: 'detached' });
       }
       await page.setViewportSize({ width: 1280, height: 900 });
       await shot('list', host);  // the runner takes it at 1280, 1920 and 390

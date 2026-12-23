@@ -16,6 +16,7 @@ class N {
   replaceChildren(...c) { this.children = []; this.own = ''; this.append(...c); }
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
+  get content() { return new N('#fragment'); }  // a <template>'s
   focus() {}
   showModal() { this.open = true; }
   fire(t, e = {}) { (this.listeners[t] || []).forEach(f => f({preventDefault() {}, ...e})); }
@@ -306,6 +307,14 @@ test('answerRecord: a plain question (options without pictures) shows no empty t
   assert.equal(UI.cardShown({card: plain, ticket: 'T-1'}), null, 'the ticket page shows no empty picture tiles either');
 });
 
+test('ORCH-4884: an ideas answer under Answered says how it was sorted, not "Looks good"', () => {
+  const {UI} = load();
+  vm.runInNewContext(read('widgets.js').match(/^UI\.ideasWord=.*$/m)[0], {UI});  // the page's own words (widgets.js)
+  const rec = d => UI.answerRecord(entry({action: 'approve', ...d}, {card: {kind: 'draft', title: 'Which ideas?'}}), {now: NOW}).byClass('decision-verdict')[0].textContent;
+  assert.equal(rec({ideas: {keep: ['A'], no: ['B'], later: ['C']}}), '1 kept, 1 no, 1 for later');
+  assert.equal(rec({ideas: {keep: ['A', 'B'], no: [], later: []}}), '2 kept, 0 no');
+  assert.equal(rec({}), 'Looks good');
+});
 test('answerRecord: words per action, text via textContent, relation lines', () => {
   const {UI} = load();
   const w = (a, k) => UI.review.verdictWord({card: k || {kind: 'draft', ok_label: 'Build it'}, decision: a});
@@ -821,6 +830,17 @@ test('ORCH-4902: two or more results fold into one card; one alone, and one not 
   assert.match(list.why, /done and tested/);
   const [soft] = UI.review.foldResults(map([done('1'), done('2', {closes_in_list: {got: 'x', tested: false}})]), new Set());
   assert.doesNotMatch(soft.why, /tested/, 'tested is said only when a check ran on every one');
+});
+test('ORCH-4902: the phone\'s row counts tickets like the menu badge, not cards', () => {
+  const words = (place, group = '', extra = 0) => { const {UI} = load(), slot = new N('div');
+    UI.reviewBar(slot, {nav: new N('nav'), deck: () => ({place}), view: () => 'deck', group: () => group, extra: () => extra}); return slot.byClass('meta')[0].textContent; };
+  assert.equal(words({at: 1, n: 3, from: 2, all: 5}), '2 of 5 need you');
+  assert.equal(words({at: 2, n: 3, from: 5, all: 5}, '', 1), '5 of 6 need you');
+  assert.equal(words({at: 0, n: 1, from: 1, all: 3}), '3 need you', 'the list alone');
+  assert.equal(words({at: 0, n: 1, from: 1, all: 3}, 'Quick look'), '3 in Quick look');
+  assert.equal(words({at: 0, n: 1, from: 1, all: 1}, 'Quick look'), '1 of 1 in Quick look');
+  assert.equal(words({at: 1, n: 13}), '2 of 13 need you', 'a deck that says no tickets counts its cards');
+  assert.equal(words({at: 0, n: 1, from: 1, all: 1}), '1 needs you');
 });
 test('ORCH-4902: Close all sends one answer per ticket after the Undo time, each with its own digest; Undo sends none', async () => {
   const sent = [], held = [], back = [];

@@ -13,11 +13,11 @@ ended the turn: the tool then fires its failure hook instead of the normal one, 
 calls `orch run done`. Any number of live sessions per workspace, unless Settings > Helper > Helpers at
 once (workspace.live_max) sets a limit; then a start waits in line for a slot. A session idle (or
 waiting for a person) for an hour (workspace.live_idle_minutes: the tool's prompt cache is gone then; 10
-minutes once the ticket is in Review, Done or Dropped and the sessions are full, about five open, ORCH-3974;
-such a session does not count toward the limit, nor does one idle while it only waits for pull request checks)
-is closed on the next `orch run` call (there is no daemon), but never while it runs a wait on pull request
-checks (that wait merges on green, ORCH-221); its session id stays on the ticket, so the next start
-continues it.
+minutes once the ticket is in Review, Done or Dropped, ORCH-4721; such a session does not count toward the
+limit, nor does one idle while it only waits for pull request checks) is closed on the next `orch run` call
+(there is no daemon), but never while it runs a wait on pull request checks (that wait merges on green,
+ORCH-221) unless it was idle for a day; its session id stays on the ticket, so the next start continues it,
+unless the ticket was finished or a day passed (ORCH-4721).
 Nothing here reads the screen to decide anything, with one exception: a run still "starting" (no hook has
 fired) is checked against the adapter's live.screens (a screen the tool shows before it is up). The run's
 own wrapper passes the harmless first-run ones (theme, notes, trust of the `orch init` folder) with the
@@ -854,9 +854,11 @@ def start_live(
     hands it to the tool's process alone, never to tmux."""
     cur = runs.read(root, tid)
     mine = cur is not None and runs.state(cur) == "alive"
-    # the Manager and an urgent start (red develop, ORCH-699) never wait in line
-    hit = None if mine or over_limit or tickets.is_manager(root, tid) else _full(root)
-    held = None if (mine or hit) else _held(root, by)
+    # the Chat (ORCH-4785), the Manager and an urgent start (red develop, ORCH-699) never wait in line; the
+    # Chat not for a busy computer or a limit either, whoever started it: a person waits there for an answer
+    chat = tickets.is_general(root, tid)
+    hit = None if mine or over_limit or chat or tickets.is_manager(root, tid) else _full(root)
+    held = None if (mine or hit or chat) else _held(root, by)
     slot_text = busy_text or f"{by} asked for more work on this ticket."
     if held:
         _queue_for_slot(root, tid, by, slot_text, priority, start=start)
@@ -873,7 +875,7 @@ def start_live(
     with auto_place(
         root, tid, by,
         lambda why: _queue_for_slot(root, tid, by, slot_text, priority, start=start),
-        skip=mine or over_limit or tickets.is_manager(root, tid) or tickets.is_general(root, tid),
+        skip=mine or over_limit or chat or tickets.is_manager(root, tid),
     ):  # fmt: skip
         rec, copy_notes = runs.claim_routed(
             root, tid, by, name, "live", take_over=take_over, busy_text=busy_text, start_opts=start_opts,
@@ -2930,10 +2932,11 @@ def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
 
 
 def cleanup(root: Path) -> list[str]:
-    """Close live sessions that have waited (idle, or for a person) for more than the limit, never only
-    because their ticket closed (ORCH-3974; no daemon: this runs on every `orch run` call), and remove tmux
-    sessions whose claim is gone. The limit is [workspace] live_idle_minutes, an hour by default: the tool's
-    prompt cache is gone by then. The session id stays on the ticket, so Continue resumes."""
+    """Close live sessions that have waited (idle, or for a person) for more than the limit, and remove tmux
+    sessions whose claim is gone (no daemon: this runs on every `orch run` call). The limit is [workspace]
+    live_idle_minutes, an hour by default (the tool's prompt cache is gone by then), and FINISHED_IDLE_SECONDS
+    once the ticket is in Review, Done or Dropped (ORCH-4721). The session id stays on the ticket: Continue
+    resumes it, unless the ticket was finished or it was idle for a day (runs._session_over)."""
     limit = idle_seconds(root)
     closed = []
     for rec in records(root):
@@ -2960,16 +2963,16 @@ def cleanup(root: Path) -> list[str]:
             idle = time.time() - runs._parse(live["since"])
         except (KeyError, ValueError):
             continue
-        # A finished ticket's idle session closes early only when the sessions are full; else it stays warm
-        # the full hour, so Continue on a Review ticket keeps its session (fb4). Attention keeps the hour.
-        short = live.get("state") == "idle" and _finished(root, tid) and _crowded(root)
+        # ORCH-4721 (owner, 22 Dec): a session ends at Review. The few minutes are for a quick word right
+        # after it; a later one starts fresh from the ticket. Attention (a dialog) keeps the hour.
+        short = live.get("state") == "idle" and _finished(root, tid)
         lim = min(limit, FINISHED_IDLE_SECONDS) if short else limit
-        # ORCH-3974: never closed only because its ticket closed; the cache keeps until the idle limit
         if not idle > lim:
             continue  # not due: the costly looks below (its transcript, up to 16 MB) wait (ORCH-3723)
-        if _runs_check_wait(rec):
+        over = idle > max(limit, runs.SESSION_IDLE_MAX)  # ORCH-4721: idle a day ends it whatever still runs
+        if not over and _runs_check_wait(rec):
             continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
-        if _keeps_busy(root, rec):
+        if not over and _keeps_busy(root, rec):
             continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
         if _claim_close(root, rec, short and idle <= limit):
             try:
@@ -3241,7 +3244,8 @@ def _start_held_by(root: Path, tid: str) -> str | None:
 def start_waiting(root: Path, quick: bool = False) -> list[str]:
     """Slots opened: start the tickets waiting in line, in priority order, while slots are free.
     quick (the pass of every minute, ORCH-4787): once an add-on holds one start, the other tickets it holds
-    already are not asked about again, except every fifth minute (each question is a program of its own)."""
+    already are not asked about again, except every fifth minute (each question is a program of its own).
+    A Chat an older orch put in line goes first and needs no free slot (ORCH-4785)."""
     started: list[str] = []
     quick = quick and int(time.time() // 60) % 5 != 0
     said_no: set[str] = set()
@@ -3250,17 +3254,18 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
     for tid in closed:  # a place an older orch left for a ticket that is Done: it goes (ORCH-2295)
         with contextlib.suppress(Exception):
             leave_line(root, tid)
-    for tid, _ in line:
-        if _full(root) or _held(root):
+    chats = {tid for tid, _ in line if tickets.is_general(root, tid)}
+    for tid in sorted((tid for tid, _ in line), key=lambda t: t not in chats):
+        if tid not in chats and (_full(root) or _held(root)):
             break
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.held(root, tid):
             continue
-        if auto_hold(root, tid, items[0]["by"]):
+        if tid not in chats and auto_hold(root, tid, items[0]["by"]):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
         if _status(root, tid) in ("done", "dropped"):
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
-        if quick and _start_held_by(root, tid) in said_no:
+        if quick and tid not in chats and _start_held_by(root, tid) in said_no:
             continue
         if holders.holder(root, tid) is not None:
             continue  # ORCH-2510: a live session outside orch works it; it starts once that session ends

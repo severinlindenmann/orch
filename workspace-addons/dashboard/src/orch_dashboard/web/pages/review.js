@@ -437,6 +437,12 @@ function runCardTypedAt(k) {
 // instead of a refusal after the click. Before the sign-in answer is here the server decides (as liveBangRefused).
 const RUN_CARD_LINK_ONLY = 'Run once works only in the dashboard opened with the sign-in link. At the computer orch runs on, run orch login in your own terminal or click Open dashboard in the orch menu, then answer this card there.';
 const RUN_CARD_LINK_ONLY_BOTH = 'Run once and Run in terminal work only in the dashboard opened with the sign-in link. At the computer orch runs on, run orch login in your own terminal or click Open dashboard in the orch menu, then answer this card there.';
+// ORCH-4903: an orch command has no Run once (it never runs by a click alone), so its line does not name it.
+const RUN_CARD_LINK_ONLY_ORCH = RUN_CARD_LINK_ONLY.replace('Run once', 'Run in terminal');
+function runCardRefused(command, typeOk) {
+  if (/^orch(\s|$)/.test(String(command || ''))) return typeOk ? undefined : RUN_CARD_LINK_ONLY_ORCH;
+  return typeOk ? RUN_CARD_LINK_ONLY : RUN_CARD_LINK_ONLY_BOTH;
+}
 function runCardLinkOnly(login = window.orchLogin) {
   const kind = typeof login?.kind === 'function' ? login.kind() : undefined;
   const owner = typeof login?.owner === 'function' && login.owner();  // ORCH-4350: the owner's own sign-in may
@@ -466,7 +472,7 @@ function runCardNode(ticketId, q, o = {}) {
     termRun: runCardTermOk(q) && !linkOnly ? () => runCardTermRun({ticket:ticketId, key, digest:q.digest}) : undefined,
     mount: runCardTermOk(q) && !linkOnly ? runCardMount : undefined,
     ticket: (typeof ticketOf === 'function' && ticketOf(ticketId)?.key) || undefined,
-    refused: linkOnly && q.card.run.class === 'copy' ? (typeOk ? RUN_CARD_LINK_ONLY : RUN_CARD_LINK_ONLY_BOTH) : undefined,
+    refused: linkOnly && q.card.run.class === 'copy' ? runCardRefused(q.card.run.command, typeOk) : undefined,
     once: snapshot || linkOnly ? undefined : async () => {
       const r = await act('card.once', {ticket:ticketId, key, digest:q.digest, confirmed:true}, {quiet:true});
       if (!r.ok) return {ok:false, error:String(r.text || 'It did not start. Try again.').slice(0, 300)};
@@ -682,14 +688,20 @@ function reviewListGroup(g) {
 }
 // The Reviewer's line under the list (W-036): what it did today in one line; Look opens Answered, where each entry
 // has its reason and Undo.
-function reviewReviewerLine() {
-  const rows = reviewAccepted().filter(a => !a.earlier && a.undone !== true && !reviewUndone.has(reviewRowKey(a)));
-  if (!rows.length) return null;
+function reviewReviewerText() {
+  const all = reviewAccepted().filter(a => !a.earlier && a.undone !== true && !reviewUndone.has(reviewRowKey(a)));
+  if (!all.length) return '';
+  const rows = all.filter(a => !a.itself), own = all.length - rows.length;
   const acc = rows.filter(a => !a.answer && !a.back).length, back = rows.filter(a => a.back).length, ans = rows.filter(a => a.answer).length;
   const parts = [acc ? 'accepted ' + acc : '', back ? 'sent back ' + back : '', ans ? 'answered ' + ans : ''].filter(Boolean);
+  return [parts.length ? 'The Reviewer ' + parts.join(', ') + ' for you today.' : '', own ? 'orch did ' + own + (own === 1 ? ' thing' : ' things') + ' by itself.' : ''].filter(Boolean).join(' ');
+}
+function reviewReviewerLine() {
+  const text = reviewReviewerText();
+  if (!text) return null;
   const look = h('button', {type:'button', className:'btn ghost sm', 'data-review-look':''}, 'Look');
   look.onclick = () => reviewShow('answered');
-  return h('div', {className:'card-row', 'data-review-reviewer':''}, h('p', {className:'meta grow'}, 'The Reviewer ' + parts.join(', ') + ' for you today.'), look);
+  return h('div', {className:'card-row', 'data-review-reviewer':''}, h('p', {className:'meta grow'}, text), look);
 }
 function reviewListNodes(deck, follow = false) {
   const m = reviewListModel(deck, follow), queue = reviewQueueLine(), reviewer = reviewScope ? null : reviewReviewerLine();
@@ -706,11 +718,15 @@ function reviewListNodes(deck, follow = false) {
     m.total > 1 ? h('div', {className:'review-list-groups'}, h('div', {className:'review-group', role:'list', 'aria-label':'Waiting'}, m.rows.flatMap(r => r.group ? reviewListGroup(r) : [reviewListRow(r)]))) : null,
     steps.length ? h('div', {className:'card-row'}, steps, where) : null, queue ? h('div', {className:'card-row'}, queue) : null, reviewer].filter(Boolean);
 }
+// What the lines under the list say now. They come with the page's own data, which can arrive after the cards: the
+// paint draws the list again when they changed (ORCH-4904: the line stayed away while the same cards waited).
+const reviewListLines = () => (reviewScope ? '' : array(state?.counts?.needs_you?.queue).length + '|' + reviewReviewerText());
 // draws the list into its place on the page (the aside beside the card, or the card after it); an empty list hides it
 function reviewDrawSide(queue, deck, follow = true) {
   if (!queue) return;
   reviewDeck = deck || null;
   const kids = reviewListNodes(reviewDeck, follow), ae = typeof document === 'object' ? document.activeElement : null;
+  if (queue.dataset) queue.dataset.reviewLines = reviewListLines();
   if (queue.dataset) queue.dataset.reviewTotal = String(reviewListModel(reviewDeck).total);  // every waiting card, also those behind Next five or in a group
   const held = ae && queue.contains?.(ae) ? ae.dataset?.reviewRow || ae.dataset?.reviewGroup || ae.dataset?.reviewMore || '' : '';
   if (typeof queue.replaceChildren === 'function') queue.replaceChildren(...kids); else queue.children = kids;
@@ -821,9 +837,37 @@ function reviewAcceptedRow(a) {
 // W-036 / O-04: the first block of the Answered view (no longer a column under the list): every entry with its reason,
 // Send back and Undo. What the Reviewer may accept is unchanged.
 function reviewAcceptedCard() {
-  const rows = reviewAccepted();
+  const rows = reviewAccepted().filter(a => !a.itself);
   if (!rows.length) return null;
   return card('review-accepted', 'What the Reviewer did', '', rows.map(reviewAcceptedRow));
+}
+// ORCH-4904 (owner's pick B, 22 Dec): what orch did itself instead of asking a question that always gets the same answer:
+// one line each (a release that waits for a security fix, a Usage rule as you said it) with its details and the one way
+// back (Release anyway, Undo). A click is the person's answer; the part of orch that did it acts on it.
+const reviewChosen = new Map();
+async function reviewTakeBack(a, button) {
+  if (snapshot || !a.undo || button.disabled) return false;
+  button.disabled = true;
+  const r = await act('review.undo', {ticket:a.ticket, question:a.question});
+  window.orch.toast(r.ok ? clean(a.undo_label) + ': saved' : String(r.text || 'Could not save it. Try again.').slice(0, 200), r.ok ? 'ok' : 'error');
+  if (r.ok) { reviewChosen.set(reviewRowKey(a), a.undo_label); reviewUndone.add(reviewRowKey(a)); render(); } else button.disabled = false;
+  return r.ok;
+}
+function reviewItselfRow(a) {
+  const key = reviewRowKey(a), line = clean(a.why || ''), cut = line.indexOf(': ');
+  const chosen = a.chosen || reviewChosen.get(key);
+  const note = chosen ? 'You chose: ' + clean(chosen) : a.over ? 'Settled: ' + clean(a.over) : '';
+  const back = !a.undo || chosen || snapshot ? null : h('button', {type:'button', className:'btn ghost sm', 'data-key':key + '-undo'}, clean(a.undo_label));
+  if (back) back.onclick = () => reviewTakeBack(a, back);
+  return h('div', {className:'card-row', 'data-key':key},
+    h('div', {className:'grow'},
+      h('p', {}, cut > 0 ? h('strong', {}, line.slice(0, cut + 1)) : null, cut > 0 ? line.slice(cut + 1) : line),
+      ...array(a.facts).map(f => h('p', {className:'meta'}, clean(f))),
+      h('p', {className:'meta'}, h('a', {href:'#ticket/' + encodeURIComponent(a.ticket)}, clean(a.key || 'Ticket')), note ? ' · ' + note : null)), back);
+}
+function reviewItselfCard() {
+  const rows = reviewAccepted().filter(a => a.itself);
+  return rows.length ? card('review-itself', 'Done by itself', '', rows.map(reviewItselfRow)) : null;
 }
 // W-043: questions that closed by themselves today because their cause is gone (a helper or orch itself took its
 // own question back, with the reason): Answered says so in one line each.
@@ -1144,6 +1188,8 @@ function reviewTicketFollow(deck) {
   setTimeout(render, 0);
   return true;
 }
+const reviewPhone = () => !snapshot && typeof matchMedia === 'function' && matchMedia('(max-width:720px)').matches;
+let reviewDrawnPhone = false;
 let reviewDrawnNarrow = null;  // how the page was last drawn (the layout watcher below draws again only on a change)
 // ORCH-4412, draft D: the main Review's "In Spaces" block, one row per Space that waits ("World Trip 2027 · 3 waiting ›"),
 // under the Needs you list (wide) or right under the card's answers (narrow); a row opens that Space's Review.
@@ -1157,6 +1203,7 @@ function reviewInSpaces() {
       h('span', {className:'meta in-spaces-go'}, n + ' waiting', iconEl('chevron-right')))));
 }
 function reviewPage(scope = '') {
+  const phone = reviewDrawnPhone = reviewPhone();
   if (reviewScope !== scope) { reviewScope = scope; reviewOddSince = 0; }
   const open = snapshot ? '' : reviewTicketId(), narrow = reviewDrawnNarrow = reviewNarrow(), answered = (reviewView = reviewViewNow()) === 'answered';
   // the page's own list: an aside beside the card (wide), or a card after it in the same scroll (narrow). The kit's
@@ -1173,14 +1220,16 @@ function reviewPage(scope = '') {
   const spaces = answered ? null : reviewInSpaces(), own = scope ? '-' + scope : '';
   const main = h('div', {className:'review-main stack', 'data-key':'review-main'},
     h('div', {'data-review-nav':'', 'data-key':'review-nav' + own}),
-    answered ? reviewAcceptedCard() : null, answered ? reviewClosedCard() : null,
+    answered ? reviewItselfCard() : null, answered ? reviewAcceptedCard() : null, answered ? reviewClosedCard() : null,
     !answered && reviewExtraFirst() ? reviewExtraCard() : null,
     h('div', {'data-review-host':'', 'data-key':'review-host' + own}),
     narrow ? spaces : null,
     !answered && !reviewExtraFirst() ? reviewExtraCard() : null, answered ? null : next);
   const rail = h('div', {className:'stack review-rail', 'data-key':'review-rail'}, side, narrow ? null : spaces);
   return fragment(
-    scope ? null : heading('Review', reviewSubtitle(), {actions:reviewAutoMenu()}),
+    // ORCH-4905 (owner picked A, 22 Dec): on a phone the card comes first; the title, the tabs and Auto Review stand in
+    // the sheet the row above the card opens (the kit's UI.reviewBar). The heading stays for screen readers.
+    scope ? null : phone ? h('h1', {className:'sr-only', 'data-key':'heading-phone'}, 'Review') : heading('Review', reviewSubtitle(), {actions:reviewAutoMenu()}),
     scope ? null : reviewPausedLine(),
     // The card comes before the list in the page in every layout, so Tab reaches the decision first (W-036). Wide: the
     // master still stands the list on the left; an open ticket takes the list's place (ORCH-1804). Narrow: one column.
@@ -1207,7 +1256,10 @@ function mountReview(main) {
   // the list's place and the place of the Waiting / Answered switch are filled once and left alone by the paint
   main.querySelectorAll('[data-review-side],[data-review-nav]').forEach(s => { if (!mounts.has(s)) mounts.set(s, {destroy() {}}); });
   // a list place the paint just made (the window crossed a width, the right panel opened) is drawn from the deck on screen
-  main.querySelectorAll('[data-review-queue]').forEach(q => { if (!q.childNodes?.length && reviewDeck) reviewDrawSide(q, reviewDeck); });
+  main.querySelectorAll('[data-review-queue]').forEach(q => {
+    if (!q.childNodes?.length && reviewDeck) reviewDrawSide(q, reviewDeck);
+    else if (q.dataset?.reviewLines != null && q.dataset.reviewLines !== reviewListLines()) reviewDrawSide(q, reviewDeck, false);
+  });
   reviewKeepPlace(main);
   // the one-click question rows: the paint leaves a mounted host alone; its card redraws only when the question changes
   main.querySelectorAll('[data-review-ask]').forEach(box => {
@@ -1225,9 +1277,10 @@ function mountReview(main) {
     const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed ' + (reviewExtraFirst() ? 'above.' : 'below.')}
       : !snapshot && reviewNoTickets() ? {step:{label:'New ticket', href:'#new'}} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
-    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
+    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, phoneBar:!snapshot, barText:() => reviewScope ? '' : reviewSubtitle(), barMenu:() => reviewScope ? null : reviewAutoMenu(), compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
     mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
   });
+  main.querySelectorAll('[data-review-host]').forEach(host => mounts.get(host)?.page?.syncBar?.());  // the phone's row and its sheet follow each paint (a switch saved)
   mountReviewPanel(main);
 }
 // W-039: opening or closing the ticket beside the card keeps the page where it is (the shell scrolls a changed address
@@ -1300,7 +1353,7 @@ function reviewMotion(main, open) {
     if (g && Date.now() - g.at < 1500 && o.leave) o.leave(g.node, g.rect, main.querySelector('.review-layout') || document.body, {x:g.x, y:g.y});
     if (side) o.reveal(side, {y:0});
   }
-  if (now.view !== was.view) main.querySelectorAll('[data-key="review-accepted"],[data-key="review-closed"]').forEach(n => o.reveal(n, {y:4}));
+  if (now.view !== was.view) main.querySelectorAll('[data-key="review-itself"],[data-key="review-accepted"],[data-key="review-closed"]').forEach(n => o.reveal(n, {y:4}));
   return true;
 }
 function reviewCloseTicket() {
@@ -1316,8 +1369,11 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     const a = e.target.closest?.('a[href^="#review"]');
     if (a && typeof route === 'function' && reviewOnPage() && (/[?&]ticket=/.test(a.getAttribute('href')) || reviewTicketId())) { reviewKeepY = {y:window.scrollY || 0, at:Date.now()}; reviewMainTake(); }
     if (a && a.closest('[data-key="review-ticket-close"]')) reviewPanelTake();  // W-039: it leaves the way it came
+    // ORCH-4905: the phone's sheet stands outside the page area whose clicks the shell reads, so its switches save here
+    const sw = e.target.closest?.('[data-review-sheet] [data-key^="review-switch-"]');
+    if (sw && !sw.disabled) reviewSwitch(sw.dataset.key.slice('review-switch-'.length));
     // Waiting / Answered (also the empty page's "See answers"): the page's own blocks follow the view on screen
-    if (e.target.closest?.('[data-review-nav],[data-review-host]')) setTimeout(() => { if (reviewViewNow() !== reviewView && typeof route === 'function' && reviewOnPage()) render(); }, 0);
+    if (e.target.closest?.('[data-review-nav],[data-review-host],[data-review-sheet]')) setTimeout(() => { if (reviewViewNow() !== reviewView && typeof route === 'function' && reviewOnPage()) render(); }, 0);
   }, true);
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.defaultPrevented || typeof route !== 'function' || !reviewOnPage() || !reviewTicketId()) return;
@@ -1331,7 +1387,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 // again only when the layout really differs from the one on screen, so a paint can never start the next paint.
 function reviewLayoutChanged() {
   if (typeof route !== 'function' || typeof render !== 'function' || !reviewOnPage() || reviewDrawnNarrow == null) return false;
-  if (reviewNarrow() === reviewDrawnNarrow) return false;
+  if (reviewNarrow() === reviewDrawnNarrow && reviewPhone() === reviewDrawnPhone) return false;
   render();
   return true;
 }
