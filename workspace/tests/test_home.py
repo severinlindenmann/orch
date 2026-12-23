@@ -321,9 +321,9 @@ def test_a_test_instance_has_its_own_personal_home(test_instance, monkeypatch):
 
 
 @pytest.mark.parametrize("change", ["normal install", "not strict", "no orch home", "orch home elsewhere"])
-def test_anything_less_than_a_test_instance_keeps_the_accounts_home(test_instance, monkeypatch, tmp_path, change):
+def test_less_than_a_test_instance_keeps_the_accounts_home(test_instance, monkeypatch, tmp_path, change):
     acct, _own = test_instance
-    if change == "normal install":  # whatever a project's environment sets, a person's install never follows it
+    if change == "normal install":  # never follows a project's environment
         monkeypatch.setattr(hp, "install_kind", lambda: "normal")
     elif change == "not strict":
         monkeypatch.setenv("ORCH_HOME_STRICT", "0")
