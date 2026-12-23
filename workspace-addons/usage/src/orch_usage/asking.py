@@ -119,7 +119,15 @@ def ask(
     wakes: list[str] = []
     stop_first = False  # the first reason is a whole sentence about a stopped credit
     found = None
+    subs = routing._Subs(root, at)
+    if name is None:  # a credit the caller was told to use is only checked for room
+        subs.empty, subs.providers = routing.empty_now(root, at)
     for a in allowed:
+        said = subs.said_empty(a) if a["type"] == "api-key" else None
+        if said:
+            reasons.append(routing._empty_words(a))
+            wakes.append(said)
+            continue
         if a["type"] == "subscription":
             if found is None:
                 found = switching.last_found(root, at) if probe else None  # the look read it just now
@@ -129,6 +137,12 @@ def ask(
                     found = None
                 found = found if found is not None else []
             f = next((x for x in found if x.key == a.get("source", {}).get("key")), None)
+            subs.found = found
+            said = subs.said_empty(a, f)
+            if said:
+                reasons.append(routing._empty_words(a))
+                wakes.append(said)
+                continue
             if f is None and probe:
                 reasons.append(a["label"])
                 continue

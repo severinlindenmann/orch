@@ -86,6 +86,24 @@ def test_the_look_asks_for_the_same_start(full, ws):
     assert "helpers" in routing.held(ws)
 
 
+@pytest.mark.parametrize("route", ["start", "ask"])
+def test_a_used_up_account_is_no_room_whatever_its_numbers_say(full, ws, monkeypatch, route):
+    """ORCH-4784: the account said it is used up, its numbers still show room: the wait stays until it is not."""
+    until = store.utc_text(AT + timedelta(hours=2))
+    said = [{"agent": "main-tool", "account": n, "until": until} for n in ("first", "second", "TEAMCO")]
+    monkeypatch.setattr(routing, "empty_now", lambda root, at: (said, SUB))
+    full.answer(ROOM)
+    if route == "start":
+        assert _start(ws, empty=said)["go"] is False
+    else:
+        assert asking.ask(ws, "helpers", at=AT)["go"] is False
+    _look(ws)
+    assert "helpers" in routing.held(ws)
+    said.clear()
+    _look(ws, 2)
+    assert routing.held(ws) == {}
+
+
 def test_looking_starts_and_switches_nothing(full, cli, ws, monkeypatch):
     assert _start(ws)["go"] is False
     full.answer(ROOM)
