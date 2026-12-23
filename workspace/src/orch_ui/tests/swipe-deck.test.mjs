@@ -20,6 +20,7 @@ class N {
   get firstChild() { return this.children[0]; }
   adopt(c) { if (!(c instanceof N)) c = Object.assign(new N("#text"), {own: String(c)}); if (c.tag === '#fragment') return c.children.splice(0).flatMap(x => { x.parent = null; return this.adopt(x); }); c.parent?.children.splice(c.parent.children.indexOf(c), 1); c.parent = this; return [c]; }
   append(...c) { c.forEach(x => this.children.push(...this.adopt(x))); }
+  insertBefore(x, ref) { const add = this.adopt(x); this.children.splice(ref ? this.children.indexOf(ref) : this.children.length, 0, ...add); return x; }
   prepend(...c) { c.reverse().forEach(x => this.children.unshift(...this.adopt(x))); }
   replaceChildren(...c) { this.children.forEach(x => { x.parent = null; }); this.children = []; this.own = ''; this.append(...c); }
   remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; } }
@@ -338,7 +339,8 @@ test('the list: a group header is the ticket name with the count only when more 
   assert.equal(rows[0].classList.contains('is-current'), true, 'the card on screen: tinted, no "Now" pill');
   assert.doesNotMatch(list.textContent, /Now/);
   assert.equal(rows[3].querySelector('.review-row-sub').textContent, 'Sends Friday 08:00', 'the deadline under the title');
-  assert.equal(rows[1].querySelector('.review-row-sub'), null, 'no deadline: no second line');
+  assert.equal(rows[1].querySelector('.review-row-title').textContent, 'Weekly report', 'a result is named by its ticket (ORCH-4802)');
+  assert.equal(rows[1].querySelector('.review-row-sub').textContent, 'Spring catalogue b', 'no deadline: what changed stands under it');
   rows[2].click(); assert.equal(d.index, 2, 'a row opens its card');
 });
 test('the card head: title first, then one quiet line (type · deadline · ticket key), no time stamp', () => {
@@ -413,11 +415,14 @@ test('a PDF tile shows its first page through the browser\'s own PDF view (FileV
   host.querySelector('.swipe-file').click();
   assert.equal(viewed[0].shots[0].preview.type, 'pdf');
 });
-test('the "If you close it" line is in the pinned answers bar, not at the card\'s end', () => {
+test('the "If you close it" line stands at the end of the card, above its foot; the pinned bar holds only the buttons (ORCH-4802)', () => {
   const {host} = deck([check('a', {then: 'The ticket is done.'})]);
   const bar = host.querySelector('.swipe-actions');
-  assert.match(bar.querySelector('.swipe-bar-then').textContent, /Close it: The ticket is done\.Keep working: /);
-  assert.equal(host.querySelector('.swipe-card').querySelector('.swipe-then'), null);
+  assert.equal(bar.querySelector('.swipe-bar-then'), null);
+  const card = host.querySelector('.swipe-card'), line = card.querySelector('.swipe-bar-then');
+  assert.match(line.textContent, /Close it: The ticket is done\.Keep working: /);
+  const foot = card.querySelector('.swipe-foot');
+  if (foot) assert.equal(card.children.indexOf(line), card.children.indexOf(foot) - 1);
 });
 
 test('more than six files: five tiles and a "+N more" tile that shows the rest, none dropped (ORCH-421)', () => {
@@ -844,7 +849,7 @@ test('R6 A: a part still open shows You asked for / You got on top; finished ste
   const c = deck([done, check('d')]);
   const fold = c.host.querySelector('.doc-steps');
   assert.ok(fold, 'the steps are one click away');
-  assert.equal(fold.querySelector('summary').textContent, 'What the helper did: 2 steps, each with its evidence');
+  assert.equal(fold.querySelector('summary').textContent, 'What the helper did: 2 tasks');
 });
 test('R2 A: the list is called by o.listTitle and a Review row says why it waits and its ticket', () => {
   const ask = {...draft('a'), lane: 'holds_up', laneName: 'Holds up work now', ticket: 'DEM-4'};
@@ -895,11 +900,12 @@ test('ORCH-3597: two cards the Reviewer marked ready give two different rows, an
   assert.equal(card.querySelector('.swipe-head').children.find(x => x.tag === 'h3').textContent, ready, "the Reviewer's words stay the title");
   assert.equal(card.querySelector('.swipe-ticket').textContent, 'Plakat Herbstkampagne gestalten', 'the ticket name beside them');
   assert.match(card.querySelector('.swipe-meta').textContent, /MA-1/, 'and its key');
-  // a result card titled by what changed keeps that title in its row; the card still names its ticket
+  // ORCH-4802: the row names a result by its ticket, what changed stands under it; the card still names its ticket
   const c = {...check('r3'), title: 'The banner is drawn.', ticket: 'MA-4', ticketTitle: 'Banner'};
   const one = deck([c, draft('r4')]);
   const l2 = new N('div'); one.d.drawList(l2);
-  assert.equal(l2.querySelectorAll('.review-row-title')[0].textContent, 'The banner is drawn.');
+  assert.equal(l2.querySelectorAll('.review-row-title')[0].textContent, 'Banner');
+  assert.match(l2.querySelectorAll('.review-row-sub')[0].textContent, /The banner is drawn\./);
   assert.equal(one.host.querySelector('.swipe-ticket').textContent, 'Banner');
 });
 
