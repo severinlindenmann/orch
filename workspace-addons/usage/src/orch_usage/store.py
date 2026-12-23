@@ -892,6 +892,11 @@ def allowed_periods(a: dict) -> tuple[str, ...]:
     return ("5h", "week") if a["type"] == "subscription" else ("week", "month", "until")
 
 
+def limit_noun(a: dict) -> str:
+    """docs/wording.md (owner, ORCH-4914): a percent of a subscription is its stop, dollars are a limit."""
+    return "stop" if a["type"] == "subscription" else "limit"
+
+
 def set_limit(
     a: dict,
     rows: list[dict],
@@ -902,15 +907,15 @@ def set_limit(
     until: str | None,
     end: str | None,
 ) -> None:
-    unit = unit or default_unit(a)
+    unit, noun = unit or default_unit(a), limit_noun(a)
     if a["type"] == "subscription" and unit != "%":
-        raise Refused("A subscription limit is a percent, for example 90%.")
+        raise Refused("A subscription's stop is a percent, for example 90%.")
     if a["type"] != "subscription" and unit != "$":
         raise Refused(f"{a['label']} counts dollars, for example $25.")
     if value is not None and not value > 0:
-        raise Refused("A limit is a number above 0. To take a limit away, write none.")
+        raise Refused(f"A {noun} is a number above 0. To take a {noun} away, write none.")
     if unit == "%" and value is not None and value > 100:
-        raise Refused("A percent limit is at most 100%.")
+        raise Refused(f"A {noun} in percent is at most 100%.")
     rule = copy.deepcopy(a["rule"])
     limits = rule["limits"]
     if period is None:
@@ -920,13 +925,13 @@ def set_limit(
             period = "week" if a["type"] == "subscription" else "month"
         else:
             raise Refused(
-                f"{a['label']} has two limits. Say which one: --period "
+                f"{a['label']} has two {noun}s. Say which one: --period "
                 + " or --period ".join(x["period"] for x in limits)
                 + "."
             )
     if period not in allowed_periods(a):
         raise Refused(
-            f"A limit of {a['label']} counts over "
+            f"A {limit_noun(a)} of {a['label']} counts over "
             + " or ".join(PERIOD_WORDS[p] for p in allowed_periods(a))
             + "."
         )
@@ -939,9 +944,9 @@ def set_limit(
     same = [x for x in limits if x["period"] == period]
     if value is None:
         if not same:
-            raise Refused(f"{a['label']} has no {PERIOD_WORDS[period]} limit. Nothing changed.")
+            raise Refused(f"{a['label']} has no {PERIOD_WORDS[period]} {noun}. Nothing changed.")
         limits.remove(same[0])
-        what = f"limit removed ({PERIOD_WORDS[period]})"
+        what = f"{noun} removed ({PERIOD_WORDS[period]})"
     else:
         lim = {"value": value, "unit": unit, "period": period}
         if period == "until":
@@ -952,11 +957,13 @@ def set_limit(
             limits[limits.index(same[0])] = lim
         elif len(limits) >= MAX_LIMITS:
             raise Refused(
-                f"{a['label']} already has two limits. Change one of them or remove one with 'none'."
+                f"{a['label']} already has two {noun}s. Change one of them or remove one with 'none'."
             )
         else:
             limits.append(lim)
-        what = f"limit {fmt_value(value, unit)} ({PERIOD_WORDS[period]})"
+        what = (
+            f"{'stops at' if noun == 'stop' else 'limit'} {fmt_value(value, unit)} ({PERIOD_WORDS[period]})"
+        )
     limits.sort(key=lambda x: PERIODS.index(x["period"]))
     _rule_change(a, rows, who, what, rule, end)
 
@@ -984,27 +991,27 @@ def set_period(
     limits = rule["limits"]
     if not limits:
         raise Refused(
-            f"{a['label']} has no limit yet. Set one first: orch usage limit {a['label']} <number>."
+            f"{a['label']} has no {limit_noun(a)} yet. Set one first: orch usage limit {a['label']} <number>."
         )
     if of is None:
         if len(limits) > 1:
             raise Refused(
-                f"{a['label']} has two limits. Say which one: --of "
+                f"{a['label']} has two {limit_noun(a)}s. Say which one: --of "
                 + " or --of ".join(x["period"] for x in limits)
                 + "."
             )
         of = limits[0]["period"]
     hit = [x for x in limits if x["period"] == of]
     if not hit:
-        raise Refused(f"{a['label']} has no {PERIOD_WORDS.get(of, of)} limit.")
+        raise Refused(f"{a['label']} has no {PERIOD_WORDS.get(of, of)} {limit_noun(a)}.")
     if new not in allowed_periods(a):
         raise Refused(
-            f"A limit of {a['label']} counts over "
+            f"A {limit_noun(a)} of {a['label']} counts over "
             + " or ".join(PERIOD_WORDS[p] for p in allowed_periods(a))
             + "."
         )
     if new != of and any(x["period"] == new for x in limits):
-        raise Refused(f"{a['label']} already has a {PERIOD_WORDS[new]} limit.")
+        raise Refused(f"{a['label']} already has a {PERIOD_WORDS[new]} {limit_noun(a)}.")
     if new == "until" and not until:
         raise Refused("Say until when it counts: --until YYYY-MM-DD.")
     lim = hit[0]
@@ -1034,10 +1041,10 @@ def set_model_stop(
         if model not in stops:
             raise Refused(f"{a['label']} has no {model.capitalize()} stop. Nothing changed.")
         stops.pop(model)
-        what = f"{model.capitalize()} stop removed"
+        what = f"stop removed ({model.capitalize()} week)"
     else:
         stops[model] = value
-        what = f"{model.capitalize()} stops at {fmt_value(value, '%')}"
+        what = f"stops at {fmt_value(value, '%')} ({model.capitalize()} week)"
     if stops:
         rule["model_stops"] = {m: stops[m] for m in MODEL_FAMILIES if m in stops}
     else:
@@ -1045,8 +1052,24 @@ def set_model_stop(
     _rule_change(a, rows, who, what, rule, end)
 
 
-def limits_words(rule: dict | None) -> str:
-    """The limits of a rule in a few words: '90% per week, $100 per month', or 'no limits'."""
+def limits_words(rule: dict | None, subscription: bool = False) -> str:
+    """Where a rule stops, in a few words (docs/wording.md, ORCH-4914): a subscription 'stops at 90% (5 hours,
+    default), 70% (week), 48% (Fable week)', an API credit or helper tool has a limit: '$100 per month' or 'no limit'.
+    The 5 hours without a stop of their own say the default that applies then (ORCH-4848)."""
+    if subscription:
+        from .switching import DEFAULT_EARLY
+
+        own = {lim["period"]: lim for lim in (rule or {}).get("limits") or []}
+        stops = []
+        for p in PERIODS:
+            early = DEFAULT_EARLY.get(p, 100.0)
+            if p in own:
+                stops.append(f"{fmt_value(own[p]['value'], own[p]['unit'])} ({PERIOD_WORDS[p]})")
+            elif early < 100.0:
+                stops.append(f"{fmt_value(early, '%')} ({PERIOD_WORDS[p]}, default)")
+        for m, v in ((rule or {}).get("model_stops") or {}).items():
+            stops.append(f"{fmt_value(v, '%')} ({m.capitalize()} week)")
+        return "stops at " + ", ".join(stops) if stops else "no stop"
     parts = []
     for lim in (rule or {}).get("limits") or []:
         v = fmt_value(lim["value"], lim["unit"])
@@ -1055,19 +1078,17 @@ def limits_words(rule: dict | None) -> str:
             if lim["period"] == "until"
             else f"{v} per {PERIOD_WORDS[lim['period']]}"
         )
-    for m, v in ((rule or {}).get("model_stops") or {}).items():
-        parts.append(f"{m.capitalize()} {fmt_value(v, '%')} per week")
-    return ", ".join(parts) or "no limits"
+    return ", ".join(parts) or "no limit"
 
 
 def after_end(a: dict) -> str:
-    """What a temporary rule falls back to when it ends (expire), in words: 'then no limits' (ORCH-3852)."""
-    return f"then {limits_words(a.get('prev'))}"
+    """What a temporary rule falls back to when it ends (expire), in words: 'then stops at 90% (week)' (ORCH-3852)."""
+    return f"then {limits_words(a.get('prev'), a['type'] == 'subscription')}"
 
 
 def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "") -> None:
     """End the current rule at a time; it then falls back to the rule before its last change (the history line says
-    to what: 'then no limits'; the owner kept this on ORCH-3852). None: no end.
+    to what; the owner kept this on ORCH-3852). None: no end.
     `said`: the end in the workspace's words for the history line ('2026-11-19 08:00')."""
     old = copy.deepcopy(a["rule"])
     if end is None:

@@ -697,7 +697,7 @@ def _passed_say(out: dict, passed: list[str]) -> dict:
 
 def _every_full(full: tuple[list[str], list[str]]) -> tuple[str, str | None]:
     reasons, wakes = full
-    why = "every subscription is at its limit" + (f" ({reasons[0]})" if reasons else "")
+    why = "every subscription is full or at its stop" + (f" ({reasons[0]})" if reasons else "")
     return why, (min(wakes) if wakes else None)
 
 
@@ -775,7 +775,7 @@ def _in_use(root: Path, found) -> dict | None:
 
 
 _STOP = re.compile(
-    r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|switches early at) (?P<stop>[\d.]+)%(?P<soon>, reached in under .*)?"
+    r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|stops at|switches early at) (?P<stop>[\d.]+)%(?P<soon>, reached in under .*)?"
 )
 _WIN = {"5 hours": "5-hour", "week": "week"}
 
@@ -962,7 +962,7 @@ def needs_rows(root: Path) -> list[dict]:
         n = len(h.get("tickets") or [])
         text = str(h.get("why") or "")
         text += f" {n} ticket{'s' if n != 1 else ''} wait{'s' if n == 1 else ''}." if n else ""
-        text += " Raise the limit or allow another account for it on the Usage page."
+        text += " Raise a stop or limit, or allow another account for it on the Usage page."
         out.append(
             {
                 "id": f"usage:no-room-{kind}",

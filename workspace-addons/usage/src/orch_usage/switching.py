@@ -16,7 +16,7 @@ dispatcher, ORCH-507). Only labels, numbers and times.
 Another program that switches accounts (ORCH-612): Usage remembers the account it put in use. When the account in
 use changes without Usage, it writes that in the history and switches away once more; when the other program
 switches back again, Usage stops switching away from that account and asks the person once which rule should win
-(`orch usage needs`: Usage's limits win = `switching on`, the other program wins = `switching off`).
+(`orch usage needs`: Usage's rules win = `switching on`, the other program wins = `switching off`).
 """
 
 from __future__ import annotations
@@ -155,7 +155,7 @@ def set_switching(root: Path, who: str, on: bool) -> bool:
     """Turn switching on or off; True when it changed. Written in the history.
 
     `on` while Usage holds still because another program kept switching back (see held()) is the person's answer
-    "Usage's limits win": Usage switches by itself again (True). Any answer settles the hold: it counts up `answers`
+    "Usage's rules win": Usage switches by itself again (True). Any answer settles the hold: it counts up `answers`
     in settings.json, which the loop reads (the loop alone writes its memory, so this never races with a look)."""
     with store._lock(root):
         cur = switching_on(root)
@@ -168,7 +168,7 @@ def set_switching(root: Path, who: str, on: bool) -> bool:
         _write(settings_path(root), s)
         if cur == on:
             row = {
-                "what": "switching again: Usage's limits win",
+                "what": "switching again: Usage's rules win",
                 "account": hold.get("account"),
                 "label": hold.get("label") or "Usage",
                 "before": "stopped",
@@ -206,7 +206,7 @@ def held(root: Path) -> dict | None:
 
 
 WARNING_WORDS = {
-    "all-at-limit": "every account is at or near its limit",
+    "all-at-limit": "every account is full or near its stop",
     "switch-failed": "could not switch to an account",
     "runs-out": "a kind of work runs out soon",
 }
@@ -501,7 +501,7 @@ def _model_stop(a: dict, use: SubscriptionUse, model: str | None) -> str | None:
     w = use.models.get(model) if stop is not None else None
     if w is None or w.pct is None or w.pct < float(stop):
         return None
-    return f"{model.capitalize()} {w.pct:g}% of {float(stop):g}%"
+    return f"{model.capitalize()} {w.pct:g}%, stops at {float(stop):g}%"
 
 
 def judge(
@@ -528,13 +528,17 @@ def judge(
             continue
         if w.pct >= full:
             under = good = False
-            why = why or f"{word} {w.pct:g}% of {full:g}%"
+            why = why or (
+                f"{word} {w.pct:g}%, stops at {full:g}%" if full < 100 else f"{word} {w.pct:g}% of 100%"
+            )
         elif w.pct >= limit:
             good = False  # past the early switch, not full: left when another has room, else kept
-            why = why or f"{word} {w.pct:g}%, switches early at {limit:g}%"
+            why = why or f"{word} {w.pct:g}%, stops at {limit:g}%"
         elif w.pct + pace.get(window, 0.0) * ahead >= limit:
             good = False
-            why = why or f"{word} {w.pct:g}% of {limit:g}%, reached in under {ahead:g} min at this pace"
+            why = (
+                why or f"{word} {w.pct:g}%, stops at {limit:g}%, reached in under {ahead:g} min at this pace"
+            )
     stopped = _model_stop(a, use, model)
     if stopped:
         under = good = False
@@ -571,11 +575,13 @@ def choose(
             f"{good[0].account['label']} is the first account in order that is under its limits",
         )
     if active and active.under:
-        return Choice(active, active, cands, True, "every account is at or near a limit; staying")
+        return Choice(active, active, cands, True, "every account is full or near its stop; staying")
     under = [c for c in cands if c.under and c.account["id"] not in skip]
     if under:
-        return Choice(under[0], active, cands, True, "every account is at or near a limit; this one has room")
-    return Choice(None, active, cands, True, "every account is at its limit")
+        return Choice(
+            under[0], active, cands, True, "every account is full or near its stop; this one has room"
+        )
+    return Choice(None, active, cands, True, "every account is full or at its stop")
 
 
 def note_served(root: Path, account_id: str, word: str, at: datetime) -> None:
@@ -670,7 +676,7 @@ def _recent_failures(memory: dict, at: datetime) -> dict[str, str]:
     return out
 
 
-ALL_AT_LIMIT_ALERT = "Every account is at or near its limit."
+ALL_AT_LIMIT_ALERT = "Every account is full or near its stop."
 
 
 def alerts(accounts: list[dict], ch: Choice, failed: dict[str, str]) -> list[str]:
@@ -811,7 +817,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         state = "; ".join(_use_words(c) for c in ch.candidates) or "no account to read"
         hist.append(
             _row(
-                "warning: every account is at or near its limit",
+                "warning: every account is full or near its stop",
                 where.account if where else None,
                 None,
                 state,
@@ -1081,8 +1087,8 @@ def hold_rows(root: Path) -> list[dict]:
         return []
     acc, target = hold.get("label") or "an account", hold.get("target_label") or "another account"
     text = (
-        f"Another program keeps switching back to {acc}, which Usage counts as at its limit "
-        f"({hold.get('why') or 'its limit'}). Usage stopped switching to {target} and waits for you. "
+        f"Another program keeps switching back to {acc}, which Usage counts as at its stop "
+        f"({hold.get('why') or 'its stop'}). Usage stopped switching to {target} and waits for you. "
         "Which rule should win?"
     )
     return [
@@ -1095,10 +1101,10 @@ def hold_rows(root: Path) -> list[dict]:
             "text": text[:500],
             "tone": "needs-you",
             "since": hold["since"],
-            "cli": "orch usage switching on   (Usage's limits win)   or   orch usage switching off",
+            "cli": "orch usage switching on   (Usage's rules win)   or   orch usage switching off",
             "actions": [
                 {
-                    "label": "Usage's limits win",
+                    "label": "Usage's rules win",
                     "verb": "switching",
                     "target": "on",
                     "review": {"done": "Usage switches by itself again. Stop the other program first."},
@@ -1136,10 +1142,10 @@ def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
         if hidden.get(k) == w["since"]:
             continue
         if k == "all-at-limit":
-            title, tone = "Usage: every account is at or near its limit", "bad"
+            title, tone = "Usage: every account is full or near its stop", "bad"
             text = (
                 "Usage has no account to switch to, so helpers may stop "
-                "until a limit resets. Raise a limit or turn on another account in Usage."
+                "until one starts again. Raise a stop or turn on another account in Usage."
             )
         elif k == "runs-out":
             from . import forecast

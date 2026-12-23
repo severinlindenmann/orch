@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import when
+from . import store, when
 
 NEAR_PCT = 80.0  # more than this share of a limit used: warn
 LIMIT_WORDS = {"5h": "5-hour", "week": "weekly", "month": "monthly"}
@@ -54,12 +54,12 @@ def _pick(accounts: list[dict], root: Path) -> tuple[str, str, dict | None] | No
         what = f"its {word} limit" if word else "its limit"
     used = share * cap / 100.0
     isp = "pct" in (row.get("use") or {}).get(name, {})
-    if lim and not (isp and cap >= 100):  # an own limit: say how much of it, in the card's words
-        cap_text = f"{cap:g}%" if isp else f"${cap:g}"
-        used_text = f"{used:.0f}%" if isp else f"${used:.2f}"
-        text = f"{label} used {used_text} of {what.replace('its ', 'its own ', 1)} of {cap_text}"
+    if lim and isp and cap < 100:  # its own stop, in the card's words (docs/wording.md: a percent is a stop)
+        text = f"{label} used {used:.0f}% of its {store.PERIOD_WORDS.get(name, name)} and stops at {cap:g}%"
+    elif lim and not isp:
+        text = f"{label} used ${used:.2f} of {what} of ${cap:g}"
     else:
-        text = f"{label} is at {min(share, 999):.0f}% of {what}"
+        text = f"{label} used {min(share, 999):.0f}% of its {store.PERIOD_WORDS.get(name, name)}"
     if len(found) > 1:
         text += f" ({len(found) - 1} more past {NEAR_PCT:.0f}%)"
     text += "."
