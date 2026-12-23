@@ -682,6 +682,7 @@ dialog.sheet{width:100%}
 /* ORCH-3902: the compact card of a Home Needs you row: the choices as small buttons at the row's end, Undo in place */
 .qcard.qcompact{padding:0;background:none;border:0;border-radius:0;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s2)}
 .qcompact .qcontrols,.qcompact .qoptions{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0}
+.qcompact .btn.primary .badge{color:inherit;border-color:currentColor;background:transparent}
 .qcompact .qstatus{font-size:var(--fs-meta);color:var(--text-muted)}
 .qcompact .qstatus.pending{padding:0;background:none}
 .qcompact .qstatus.error{color:var(--danger)}
@@ -1123,6 +1124,9 @@ dialog.chat-fl-sheet>.chat-fl{flex:1 1 auto;border:0;background:none}
 .chat-up>summary .ic{width:var(--s3);height:var(--s3)}
 .chat-up[open]>summary,.chat-up>summary:hover{color:var(--text)}
 .chat-up>.menu-pop{left:0;right:auto;width:max-content;max-width:calc(100vw - var(--s6))}
+/* the menus of a chat (three dots, +, Make it bigger): as wide as their words, never as narrow as the button (ORCH-4785) */
+.chat-page details.menu:not(.chat-up)>.menu-pop{width:max-content;max-width:calc(100vw - var(--s6))}
+.chat-page details.menu-up:not(.chat-up)>.menu-pop{left:0;right:auto}
 .chat-model .menu-item{align-items:flex-start;gap:var(--s3)}
 .chat-model .menu-item>.grow{display:grid;flex:1}
 .chat-model [aria-checked=false]>.ic-wrap{visibility:hidden}

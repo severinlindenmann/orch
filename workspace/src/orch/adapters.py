@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -73,6 +74,16 @@ _warned: set[str] = set()
 AGENT_CONTROL_NAMES = frozenset({".claude", ".codex", "claude.md", "claude.local.md"})
 # The guide files agents read in a project, in the order a profile proposal reads them (profile_propose.py).
 GUIDE_FILES = ("AGENTS.md", "CLAUDE.md")
+# Every file name (case-folded) an agent tool reads as its own guide, in any folder it works in.
+GUIDE_NAMES = AGENT_CONTROL_NAMES | {g.lower() for g in GUIDE_FILES} | {"agents.override.md", "gemini.md"}
+
+
+def outside_name(name: str) -> str:
+    """The name a file from outside is saved under: one an agent tool would read as its guide gets
+    `received-` in front (ORCH-4702). Give it the FINAL name, after all cleaning: a name checked before the
+    cleaning can still turn into a guide's. Compared as a file system that ignores case sees it."""
+    seen = unicodedata.normalize("NFKC", name).casefold().strip(" .")
+    return f"received-{name}" if seen in GUIDE_NAMES else name
 
 
 def builtin_names() -> list[str]:
@@ -490,12 +501,12 @@ def check_start_folder(name: str, root: Path) -> None:
 
 
 def permission_line(root: Path) -> str:
-    """One plain line saying what agents may do without asking here."""
+    """One plain line saying what helpers may do without asking here."""
     mode = config.permissions(root)
     words = {
-        "ask": "agents ask before editing files or running commands",
-        "auto": "agents work on their own and the tool checks risky steps",
-        "full": "agents never ask, even for risky steps",
+        "ask": "helpers ask before editing files or running commands",
+        "auto": "helpers work on their own and the tool checks risky steps",
+        "full": "helpers never ask, even for risky steps",
     }
     return f"Permissions {mode}: {words[mode]} (change: orch config set workspace.permissions ask|auto|full)"
 

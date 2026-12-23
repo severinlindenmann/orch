@@ -4,7 +4,9 @@
 words match the ticket's words clearly better than every other space; when no space is clearly ahead nothing
 happens (the owner: no proposal, no question). A word counts more when it is rare in the workspace and when it
 stands in the space's name or goal (3x) or notes and to-dos (2x) rather than in its tickets' titles (1x). The
-sum is damped by the size of the space's words, so a big space does not win only by being big."""
+sum is damped by the size of the space's words, so a big space does not win only by being big. One shared word
+is enough only when it is in the space's name or goal (ORCH-4837): "Order the cake" does not belong in a space
+because one of its to-dos says "Order the food"."""
 
 from __future__ import annotations
 
@@ -15,7 +17,9 @@ from pathlib import Path
 from orch import spaces, tickets
 
 AUTO = "auto"
-MIN_SCORE = 3.0  # one rare word of the space's name or goal is enough; one word of a ticket title is not
+MIN_SCORE = 3.0  # one rare word of the space's name or goal is enough
+# shared words needed when none is in the name or goal: a rare word's weight grows with the workspace
+MIN_WORDS = 2
 LEAD = 2.0  # the best space must score at least twice the second one
 WEIGHTS = {"name": 3.0, "goal": 3.0, "notes": 2.0, "todos": 2.0, "titles": 1.0}
 _WORD = re.compile(r"[^\W_]{3,}", re.UNICODE)
@@ -68,7 +72,11 @@ def fitting(root: Path, text: str) -> dict | None:
     for sp in open_spaces:
         f = fields[sp["id"]]
         vocab = set().union(*f.values())
-        raw = sum(idf(w) * max(WEIGHTS[k] for k, ws in f.items() if w in ws) for w in want if w in vocab)
+        shared = want & vocab
+        if len(shared) < MIN_WORDS and not shared & (f["name"] | f["goal"]):
+            scored.append((0.0, sp))
+            continue
+        raw = sum(idf(w) * max(WEIGHTS[k] for k, ws in f.items() if w in ws) for w in shared)
         scored.append((raw / math.sqrt(max(1.0, len(vocab) / 30.0)), sp))
     scored.sort(key=lambda x: -x[0])
     best, sp = scored[0]

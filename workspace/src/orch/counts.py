@@ -277,9 +277,18 @@ def _login_name(item: dict) -> str:
 
 def _login_words(item: dict) -> str:
     """The Blocked now row of a stopped login: "The Team portal login stopped working."
-    (DashHelpers.needStoppedWord)."""
+    (DashHelpers.needStoppedWord). The helper tool's own sign-in says "Your helper", never the tool's name,
+    as Home does (home.js loginStoppedRow, R7.5): Insights and the phone show these words too (ORCH-4755)."""
+    if item.get("helper") and item.get("helper") == item.get("name") and not item.get("approve"):
+        from orch.health import never_signed_in
+
+        if item.get("state") == "unreachable":
+            return "Your helper cannot be reached."
+        if never_signed_in(item):
+            return "Your helper is not signed in yet."
+        return "Your helper's sign-in stopped working."
     if item.get("approve") in ("new", "changed"):
-        tail = " waits for you to approve it"
+        tail = " waits for you to allow it"
     elif item.get("approve") == "broken":
         tail = " cannot be read"
     elif item.get("state") == "unreachable":
