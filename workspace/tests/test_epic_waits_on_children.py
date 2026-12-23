@@ -1,4 +1,4 @@
-"""ORCH-4302: an epic whose own steps are finished only waits for its sub-tickets: its helper is On hold
+"""ORCH-4302: an epic whose own steps are finished only waits for its sub-tickets: its helper is Waiting
 (never Blocked), it gives no idle row on Review and the helper watcher never reminds or restarts it."""
 
 import subprocess
@@ -80,7 +80,7 @@ def test_idle_epic_helper_is_on_hold_not_blocked(proj, epic, child):
     assert [w["kind"] for w in waits] == ["tickets"]
     assert runwatch.signal(rec, waits) == "waiting"
     st = runwatch.helper_state("waiting", waits, 3 * 3600)
-    assert st["word"] == "On hold" and st["detail"] == "Waiting for its sub-tickets (1 of 2 done)"
+    assert st["word"] == "Waiting" and st["detail"] == "Waiting for its sub-tickets (1 of 2 done)"
 
 
 def test_idle_epic_gives_no_blocked_row_on_review(proj, epic, child, new_ticket):
@@ -349,3 +349,31 @@ def test_the_reviewer_never_closes_over_open_kids(proj, in_review, run):
         tickets.accept_for_owner(proj, eid, "small")
     rows = reviewer.run(proj, facts_of=lambda u: None)["actions"]
     assert eid not in [r["ticket"] for r in rows]
+
+
+def test_the_open_kids_come_from_the_index_not_from_every_ticket_file(proj, in_review, monkeypatch):
+    """ORCH-4889: each card over open sub-tickets read every ticket file again; at 10,000 tickets one build of
+    the dashboard's state took 44 s instead of 8, and the merge queue's speed check stopped the queue."""
+    eid, kids = in_review
+
+    def every_file(*a, **kw):
+        raise AssertionError("the open sub-tickets were read from every ticket file")
+
+    monkeypatch.setattr(tickets, "list_all", every_file)
+    assert [k["id"] for k in tickets.open_children(proj, eid)] == [kids[1]]
+    assert tickets.open_children(proj, eid)[0]["title"] == "Second server"
+    assert tickets.open_children(proj, kids[1]) == []
+
+
+def test_the_index_gives_one_tickets_kids_by_creation_time(proj, in_review, new_ticket):
+    from orch import ticketindex
+
+    eid, kids = in_review
+    late = new_ticket("Third server")
+    tickets.set_parent(proj, late, eid, "human:tester")
+    same = [
+        r for r in ticketindex.rows(proj) if r.get("parent") == eid
+    ]  # the order and rows of the whole list
+    assert ticketindex.children(proj, eid) == same and {r["id"] for r in same} == {*kids, late}
+    assert tickets._kids_count(proj, eid) == {"total": 3, "closed": 1, "open": 2}
+    assert ticketindex.children(proj, late) == [] and tickets._kids_count(proj, late)["total"] == 0
