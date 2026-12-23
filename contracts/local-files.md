@@ -317,12 +317,12 @@ One JSON line per decision, schema `orch.sorted/1`:
 {"schema": "orch.sorted/1", "id": "m_…", "at": "…Z", "source": "phone|workspace|webhook|call|other",
  "from": "ph_…|ws_…", "from_name"?: "Marco's iPhone", "type"?: "text|file", "summary": "≤200 chars",
  "summary_source": "sender|first_line|orch", "files"?: [{"name", "size"?}], "sent_at"?: "…Z",
- "ticket": {"id": "t_…", "key": "ORCH-12"} | null, "reason": "named|reply|their_ticket|waiting|new|chat|refused|point",
+ "ticket": {"id": "t_…", "key": "ORCH-12"} | null, "reason": "named|reply|their_ticket|waiting|together|new|chat|refused|point",
  "decision": "route", "by": "orch|human:…|agent:…", "note"?: "made ORCH-12, waiting for your OK"}
 ```
 
-- **Who writes:** the ORCH-2575 router (`relay._route_peer_text`: `named`, `reply`, `their_ticket`, `waiting`, `new`,
-  `chat`), the phone rules (`chat` for General, `named`, `new`, `refused` when the people list does not let the phone
+- **Who writes:** the ORCH-2575 router (`relay._route_peer_text`: `named`, `reply`, `their_ticket`, `waiting`,
+  `together` (a file sent within 2 minutes of their request, ORCH-4702), `new`, `chat`), the phone rules (`chat` for General, `named`, `new`, `refused` when the people list does not let the phone
   in; such an item keeps only who and when, summary "(not let in)", no files) and `orch relay topic` (a Chat text made a ticket: a newer `new` line, `by` the person or helper). `ticket` is
   null for Chat and for refused items.
 - **Once:** the same decision (decision, ticket, reason) for the same id again writes nothing, so a retried or
