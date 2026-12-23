@@ -99,7 +99,7 @@
       items.push(`<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${who ? `<span class="msg-from">${esc(who)}</span>` : ''}<span class="thread-line-text">${rich(l.text)}</span><div class="x-foot"><span class="msg-time">${esc(when(l.at))}</span></div></div></div>`);
     }
     // own texts the host has not echoed yet
-    for (const it of D.messages) { const m = it.message; if (m.from === DEV.id && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => l.sender === 'you' && l.text === (m.body && m.body.text))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }
+    for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => l.sender === 'you' && l.text === (m.body && m.body.text))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }
     const mute = groupMuted(g), reply = R.groupReplyTo(g);
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><span class="wsb s32 x-grp" aria-hidden="true">${ic('users', 16)}</span>
       <div class="grow"><h1 class="truncate">${esc(g.title)}</h1><span class="meta truncate" data-group-members>${esc(R.stripText(g.members.map((m) => m.name)))}</span></div>
