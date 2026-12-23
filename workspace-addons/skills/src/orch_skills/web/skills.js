@@ -455,7 +455,8 @@
   function newSkill() {
     const input = h('input', {className: 'input', type: 'text', id: 'new-name', autocomplete: 'off', spellcheck: 'false', maxlength: '64',
       placeholder: 'weekly-report', 'aria-describedby': 'new-hint'});
-    const hint = h('p', {className: 'meta', id: 'new-hint', text: 'Small letters, digits and dashes. It starts as a draft in this workspace; you fill in what it does.'});
+    const usual = 'Small letters, digits and dashes. It starts as a draft in this workspace; you fill in what it does.';
+    const hint = h('p', {className: 'meta', id: 'new-hint', text: usual});
     const make = h('button', {className: 'btn primary', type: 'submit', text: 'Make skill'});
     const taken = new Set(items('skills').map(i => i.name));
     const problem = v => !v ? 'Give the skill a name.' : !NAME.test(v) ? 'Use small letters, digits and single dashes, like weekly-report.'
@@ -469,7 +470,8 @@
       const bad = problem(name);  // checked when the person presses Make, said next to the field
       input.setAttribute('aria-invalid', String(!!bad));
       hint.className = bad ? 'meta err' : 'meta';
-      if (bad) { hint.textContent = bad; input.focus(); return; }
+      hint.textContent = bad || usual;  // a good name takes the old error away before the skill is made (ORCH-5052)
+      if (bad) { input.focus(); return; }
       const ok = await change('new', 'skill:workspace:' + name, () => say('Made the draft skill ' + name + '.'), make);
       if (ok) d.close();
     });
