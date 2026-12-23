@@ -15,7 +15,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import fixcheck, orchcli, roles, scripts, service, startwaits
+from . import fixcheck, orchcli, roles, scripts, service, startwaits, syncapproval
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .orchcli import tickets as read_tickets
 from .plain import daily_or_slower, workspace_tz, zone
@@ -421,15 +421,9 @@ class Scheduler:
             return
         self._held_looked = now
         for t in read_tickets(self.root):
-            for q in t.get("questions") or []:
-                text = q.get("text")
-                if (
-                    q.get("kind") not in KINDS
-                    or q.get("answer") is not None
-                    or not isinstance(text, str)
-                    or not text.startswith(HELD_WORDS)
-                ):
-                    continue
+            for q in self.own_questions(
+                t, answered=False, words=lambda x: isinstance(x, str) and x.startswith(HELD_WORDS)
+            ):
                 if (
                     orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), HELD_OVER)
                     is not None
@@ -459,19 +453,27 @@ class Scheduler:
                 started.append(tid)
         return started
 
+    def own_questions(self, t: dict, answered: bool, words=None, skip=None):
+        """The ticket's automation:failure questions this loop may act on: open ones (answered False) or answered
+        ones, with words(text) true and an id not in skip when given. THE one place every pass that starts a run
+        for a question takes them from (ORCH-5175, ORCH-5298): with sync on, an open question counts only when it
+        was asked on this computer and an answer only when it was given here; one that came through sync is left
+        as it is, for a person."""
+        for q in t.get("questions") or []:
+            if not isinstance(q, dict) or q.get("kind") not in KINDS or (q.get("answer") is None) == answered:
+                continue
+            if (words and not words(q.get("text"))) or (skip and q.get("id") in skip):
+                continue
+            if syncapproval.question_here(self.root, t["id"], q):
+                yield q
+
     def close_paused(self, now: datetime) -> list[str]:
         """W-043: automation runs again, so every open automation:failure question whose cause was the pause is
         taken back with that reason (it leaves Review, the ticket's history says why) and the start it stood for
         is tried once. The question is closed first, so it is never started twice for one question."""
         started = []
         for t in read_tickets(self.root):
-            for q in t.get("questions") or []:
-                if (
-                    q.get("kind") not in KINDS
-                    or q.get("answer") is not None
-                    or not paused_cause(q.get("text"))
-                ):
-                    continue
+            for q in self.own_questions(t, answered=False, words=paused_cause):
                 if (
                     orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), PAUSE_OVER)
                     is None
@@ -530,10 +532,8 @@ class Scheduler:
         for t in read_tickets(self.root):
             sched = (t.get("ext") or {}).get("automation") or {}
             acted = [a for a in sched.get("acted") or [] if isinstance(a, str)]
-            for q in t.get("questions") or []:
-                if q.get("kind") not in KINDS or q.get("answer") is None or q.get("id") in acted:
-                    continue
-                acted = (acted + [q["id"]])[-50:]
+            for q in self.own_questions(t, answered=True, skip=acted):
+                acted[:] = (acted + [q["id"]])[-50:]  # in place: own_questions reads it for the next one
                 if not orchcli.set_ext(self.root, t, acted=acted):
                     break  # the ticket changed: look again next pass
                 t["revision"] = (t.get("revision") or 0) + 1
@@ -804,17 +804,30 @@ class Scheduler:
             if not isinstance(st, dict) or not isinstance((st.get("current_run") or {}).get("limit"), int):
                 continue
             limit = roles.over_limit(self.root, tid, now)
-            if limit and orchcli.run_running(self.root, tid):
+            if limit and self._limited_run_goes_on(tid, st["current_run"], limit):
                 roles.mark_stopped(self.root, tid)
                 orchcli.call(self.root, "run", "stop", tid)
                 orchcli.log(self.root, tid, f"Stopped after {limit} minutes: the time limit of this repeat.")
+
+    def _limited_run_goes_on(self, tid: str, cur: dict, limit: int) -> bool:
+        """A helper runs on the ticket and it can be the run the limit was set for. One that began (core's own
+        record) after that limit was over is another run: a helper a person started later is never stopped for
+        the limit of a run that ended."""
+        st = orchcli.run_status(self.root, tid)
+        if not st or not st.get("running"):
+            return False
+        claim = st.get("claim") if isinstance(st.get("claim"), dict) else {}
+        began, at = parse(claim.get("started_at")), parse(cur.get("at"))
+        return not (began and at and began > at + timedelta(minutes=limit))
 
     def tick(self, now: datetime) -> list[str]:
         """One pass. Returns the ticket ids a run was started for.
         While `orch pause` is on nothing starts: no agent run, no script, no inbox pass, no Try again. Nothing due
         is used up (wake times, planned repeats, phone texts, queued input, relay messages and pickups all stay
-        waiting), so `orch resume` starts them on the next pass. Time limits and the health checks still run."""
+        waiting), so `orch resume` starts them on the next pass. Time limits, the health checks and the removal
+        of kept passwords whose time is over still run."""
         self.cfg = load_config(self.root)
+        self.settle_keys(now)
         self.check_watch()
         self.enforce_limits(now)
         if workspace_paused(self.root):
@@ -912,6 +925,14 @@ class Scheduler:
             and (parse(mine.get("wake_at")) or now) + timedelta(minutes=WAKE_RETRY_MINUTES) <= now
             and orchcli.run_running(self.root, tid) is not True
         )
+        if until and until <= now and (fresh or again) and not syncapproval.wait_here(self.root, tid, w):
+            # ORCH-5175: a wait that came through sync starts nothing here; said once, a person goes on
+            if fresh:
+                orchcli.log(self.root, tid, orchcli.synced_wait_text(t))
+                update_state(
+                    self.root, tid, last_wake=w.get("until"), wake_at=fmt(now), wake_tries=WAKE_RETRIES
+                )
+            return
         if until and until <= now and (fresh or again):
             res = self.start_due(tid, "wait time reached", now)
             update_state(
@@ -1024,6 +1045,18 @@ class Scheduler:
             if self.start_run(tid, "a new problem report", now) == "started":
                 started.append(tid)
         return started
+
+    def settle_keys(self, now: datetime) -> None:
+        """ORCH-4845: a password or key kept for a Chat card leaves the key store once its time is over, although
+        nobody opens the chat. Every pass, in this process (core's chatkeys.settle reads a few small files)."""
+        try:
+            from orch import chatkeys
+
+            chatkeys.settle(self.root, now.timestamp())
+        except (ImportError, AttributeError):
+            return  # an older core: the value goes when its card is read, as before
+        except Exception as error:  # noqa: BLE001 - ORCH-3795: one broken look never stops the pass
+            print(f"kept passwords: pass failed: {type(error).__name__}", flush=True)
 
     def doctor_soon(self, now: datetime) -> None:
         """The machine's health checks and clean-up (core `orch doctor pass`) belong to no ticket: once a minute

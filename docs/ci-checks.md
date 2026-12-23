@@ -401,15 +401,27 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   public, GitHub's machines cost nothing). `orch-edge-manual` sends only manual runs (Actions > CI > Run workflow).
 - **Offline = GitHub by itself**: the route reads the runner list with the same secret `MAC_RUNNER_STATUS_TOKEN`.
   No secret, no answer or no online runner with the label `orch-edge`: GitHub's machines.
-- **Queue capacity (`EDGE_RUNNER=orch-edge-queue`)**: route only the add-on Python suites, the Linux workspace
-  shards and lightweight rules and contract checks to edge (brand stays on GitHub: its tests run the runner's
-  own hooks; the workspace shards are back on edge since ORCH-2329 made their four timing tests steady, with a
-  30-minute limit per shard there) on develop pushes and same-repository
+- **Queue groups run on GitHub's machines; orch edge is their fall back** (ORCH-4821). Measured 19 to 22 Dec, the
+  8 jobs this setting moved then (three of them the workspace shards), minutes from the start of the run until all
+  8 are done, waiting included (first attempts with all 8 green, so fewer than the groups named):
+
+  | Where | Runs | Median | Longest |
+  |---|---|---|---|
+  | GitHub's machines (manual runs, nearly all release tests) | 30 | 10.0 | 13.4 |
+  | orch edge, the 34 groups before | 32 | 16.2 | 29.6 |
+  | orch edge, the last 10 groups (its disk overloaded) | 3 | 38.6 | 52.0 |
+
+  The longest run on GitHub's machines was shorter than the median on orch edge. Turn the setting below on only
+  while GitHub's machines are backed up, and off again after.
+- **Queue capacity (`EDGE_RUNNER=orch-edge-queue`)**: route only the add-on Python suites and the
+  lightweight rules and contract checks to edge (brand stays on GitHub: its tests run the runner's own hooks; the
+  three Linux workspace shards always run on GitHub's machines, so one group never fills every runner: ORCH-4835)
+  on develop pushes and same-repository
   `orch-queue/` PRs into develop. This does not turn on the extra builds above. The hosted lookup checks the
-  runner list before scheduling; if none is online or the list is unavailable the jobs use `ubuntu-latest`.
-  Busy online runners accept queued work; GitHub cannot move a job already assigned labels if the pool then
-  disappears. The runner watch handles that by itself (ORCH-1932, `scripts/runner_watch.py`): when a run's jobs
-  wait for our own runners and none that could take them has been online for 10 minutes in a row, the `runner-watch`
+  runner list before scheduling and picks orch edge only when every orch edge runner is online and none is busy;
+  if one is offline or busy, there is none, or the list is unavailable, the jobs use `ubuntu-latest`. The lookup sees one moment: runs picked at the same time, or jobs that still wait for a runner,
+  can share orch edge. GitHub cannot move a job already assigned labels if the pool then disappears. The runner
+  watch handles that by itself (ORCH-1932, `scripts/runner_watch.py`): when a run's jobs wait for our own runners and none that could take them has been online for 10 minutes in a row, the `runner-watch`
   job starts `runner-fallback.yml` for that run (only then, never per finished ci run: ORCH-2730) and cancels the run;
   the fallback waits until the run has stopped and starts it again as a whole, so the route reads the runner list again
   and sends the jobs to GitHub's machines (at most twice per run; no other job depends on the watch). The watch

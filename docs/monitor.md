@@ -182,7 +182,9 @@ installed there, nothing listens there, nothing new is opened to the internet (R
 
 The background process (`orch monitor start`, started by `orch start`) serves a loopback API at the `url` of
 `orch monitor status --json` (`http://127.0.0.1:<port>`, default port 8441), fenced by the shared UI origin checks
-(`orch_ui.origin.check_request`); the dashboard reaches it through its add-on proxy. It only reads: every change is a
+(`orch_ui.origin.check_request`); the dashboard reaches it through its add-on proxy. `/api/` answers only when the
+dashboard vouches for a signed-in person (`orch.pagesession.vouched_for`), else 403 "Sign in to …", this computer's
+own address too; without the dashboard, use the CLI. It only reads: every change is a
 click the dashboard runs as the person, `orch monitor act <verb> --by <person> --json -- <target>`. The same documents
 come from the CLI with `--json` (one implementation, R4.3). Additive only: keys may be added, never removed or
 renamed. A number the OS does not give is `null`, never 0.

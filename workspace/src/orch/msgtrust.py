@@ -1395,12 +1395,17 @@ def without_kept_key(m: dict) -> tuple[dict, dict | None]:
         else:
             out.pop("ext", None)
     if isinstance(env, dict):
-        e = {k: v for k, v in env.items() if k != "signed"}
-        with contextlib.suppress(msgsig.SigError, TypeError, ValueError):
-            e["bytes_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
-        out["envelope"] = e
+        out["envelope"] = envelope_without_bytes(env)
     kk = top if top is not None else inner  # a verified message's ext is its signed one: the same
     return out, kk if isinstance(kk, dict) else {}
+
+
+def envelope_without_bytes(env: dict) -> dict:
+    """The envelope with no signed bytes, only their SHA-256: for a saved message a value was taken out of."""
+    e = {k: v for k, v in env.items() if k != "signed"}
+    with contextlib.suppress(msgsig.SigError, TypeError, ValueError):
+        e["bytes_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
+    return e
 
 
 def _inner_keep_key(env: dict):
