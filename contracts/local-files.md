@@ -69,7 +69,7 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
   addons.json                     NOT committed by default. {"active": {"<name>": {"version", "activated_at"}}}: the ONE switch for an add-on here (addon-manifest.md)
   run/                            GITIGNORED, per machine, never committed
     relay/receipts.json           ORCH-2348: {"given": {<their message>: at}, "got": {<our message>: {state:
-                                  passed_on|delivered, where?, at, from}}, "asked": {"<ticket>/<workspace>":
+                                  passed_on|inbox|delivered, where?, at, from}}, "asked": {"<ticket>/<workspace>":
                                   {message, question, at}}}; the newest 500 of each
     tickets/<ticket id>.json      the claim of the one agent run on that ticket (run.schema.json); <ticket id>.lock = O_EXCL lock file
     pending/<ticket id>.jsonl     input waiting for a busy run, one line each (run-pending.schema.json)
@@ -304,7 +304,10 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    ORCH-3932: `orch relay move <message> --ticket <id>` keeps `{from, peer_ticket?, peer_key?}` in the ticket's
    `ext.relay.peers` (at most 20): that sender counts as linked to the ticket, and its later message naming the same
    ticket of theirs lands there. `orch relay link <sent message> --ticket <id>` writes `ticket` and `linked_at` into
-   that line of `.orch/run/relay/sent.jsonl` (only a line with no ticket, or the Chat's). Each row of
+   that line of `.orch/run/relay/sent.jsonl` (only a line with no ticket, or the Chat's).
+   ORCH-4711: a ticket made from a workspace's plain message keeps `ext.relay.asks`: `[{from, message, result_sent?,
+   results?, told?}]` (at most 10): the message its result answers, the id of the result sent, how many went, and a
+   digest of the words and files told last. Each row of
    `.orch/run/relay/pickups.json` keeps `rule`, the reason it landed there (inbox_sorted reasons, `put` for a move).
 4. `start` with key K runs the ticket whose `ext.relay.start_key` is K **and** `ext.relay.from` is the sender, while it is open/active/waiting; if there is none, a new ticket is made with that key.
 5. `answer` → written into the ticket's question (`via: relay` or `phone`); `refresh-hint` → the workspace runs the refresh by itself (inbox pull and Relay tab); `orch relay refresh` still works by hand.
@@ -320,6 +323,7 @@ One JSON line per decision, schema `orch.sorted/1`:
 {"schema": "orch.sorted/1", "id": "m_…", "at": "…Z", "source": "phone|workspace|webhook|call|other",
  "from": "ph_…|ws_…", "from_name"?: "Marco's iPhone", "type"?: "text|file", "summary": "≤200 chars",
  "summary_source": "sender|first_line|orch", "files"?: [{"name", "size"?}], "sent_at"?: "…Z",
+ "relay_message"?: "m_… the workspace's message an Inbox item came in with (ORCH-4711)",
  "ticket": {"id": "t_…", "key": "ORCH-12"} | null, "reason": "named|reply|their_ticket|waiting|together|new|chat|refused|point",
  "decision": "route", "by": "orch|human:…|agent:…", "note"?: "made ORCH-12, waiting for your OK"}
 ```

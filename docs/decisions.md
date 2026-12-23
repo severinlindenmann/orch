@@ -435,6 +435,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   of the 9 Dec plan). Each relay decides with its own row; the partner's workspace key is pinned on the link and
   vouched for by the partner's relay only. What our ticket is about (title, ticket line) never goes to a partner. A
   text that ends undelivered is told to its sender. Contract `contracts/relay-partners.md` section 10.
+- 2026-12-22 (ORCH-4711, owner picked the full version on q1): **a workspace that asks gets the result by itself.** A
+  ticket made from another workspace's plain message, Inbox file or Chat request sends its summary and files back at
+  Review, answering that message; before, only a handed-over task did. Files go out with no extra question (the owner
+  accepted that). Only a ticket made FROM the message, never one it was put on later, and only to a workspace of our
+  own relay: another company is answered by hand (ORCH-3386). The sender sees Delivered, In their Inbox, On their
+  ticket, Answered on its own ticket.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard

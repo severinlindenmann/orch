@@ -96,12 +96,16 @@ No new route, no new field: a receipt is an ordinary `text` message the receivin
 with `body.update.kind = "ack"` and `reply_to` = the id of the message it is about (message.schema.json, unchanged).
 
 - `body.text` is one of the fixed lines `Passed on to <KEY>` (`<KEY>` = the receiver's ticket key, e.g. `ORCH-1194`),
-  `Passed on to Chat`, `Passed on to a ticket` (a ticket without a key) or `Delivered` (it is there: a `delegate` or
+  `Passed on to Chat`, `Passed on to a ticket` (a ticket without a key), `In the Inbox` (ORCH-4711: a file that waits
+  there for a person to put it on a ticket) or `Delivered` (it is there: a `delegate` or
   `start` that waits for the receiver's person to allow it, or, ORCH-2549, one a standing allow lets through with no
   question). No title, no content of the message goes back.
 - A text about a ticket carries `ticket` (the receiver's own ticket, the sender's rule for every message) and `key`;
   one that went to Chat carries `body.general: true` and no `ticket`.
-- At most one receipt per message. A receipt is an update: it is never passed on to a ticket and never answered
+- At most one receipt per message; a file that got `In the Inbox` gets one more, `Passed on to <KEY>`, when it is put on
+  a ticket within 2 days (ORCH-4711); that second one carries `body.general: true` and no `ticket`, so it links the
+  sender to nothing. The sender shows "In their Inbox", then "On their ticket <KEY>", never back. A
+  sender that does not know `In the Inbox` reads it as Delivered. A receipt is an update: it is never passed on to a ticket and never answered
   with a receipt.
 - `Declined` (ORCH-2189, RP4 A): the one fixed line the receiver's orch sends when its person presses Decline on a
   1:1 `delegate` or `start`. Same form as above (`ack`, `reply_to` = the task, `body.general: true`, no `ticket`);
@@ -118,7 +122,7 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   not know the line reads it as Delivered (as every line it does not know).
 - **Answered** needs no line: a text or file of the other workspace with `reply_to` = one of our messages answers it.
   The sender shows "Answered" on that message with a link to the reply, and the reply says which message it answers.
-  A receipt or status note is never an answer.
+  A receipt or status note is never an answer; a text marked `result` is one (ORCH-4711).
 - The sender takes a receipt only from the workspace it sent that message to, and only the fixed lines: any other
   words count as `Delivered` (the text is data, R3.2). An older orch that does not know receipts lists the text as
   any other update; a sender that hears nothing shows `Sent` as before.
@@ -143,6 +147,22 @@ own ticket (message.schema.json, unchanged).
   shows `Allowed`. An older sender shows the text on its ticket and keeps `Waiting for <name>` or `Sent`.
 - Only for a hand-over message that is in the receiver's own inbox, of type `delegate` or `start`, from exactly
   the workspace the result goes to. The words are data (R3.2).
+
+### Result of a ticket made from a plain message (ORCH-4711)
+
+The same messages go back, in the same form, when a ticket the receiver made FROM a plain `text` or `file` of another
+workspace reaches Review or Done: one orch made for a new request, one a person made from Inbox items, or one a person
+made from Chat. `reply_to` = that message, so the result lands on the ticket it was sent for.
+
+- Not for a message that only landed on, or was put on, a ticket that existed already: that ticket's own work never goes
+  out by itself. Not for a ticket that holds Inbox items of several workspaces. Not while the
+  receiver's person has not said "Work on it" to the request.
+- Files: those marked `result`; when none is marked, the file evidence with no mark. Never one marked `check` or
+  `support`.
+- A ticket opened again tells its next finish only when the summary or the files are different. A later request about the
+  same ticket of the sender's becomes the message the next result answers.
+- Only for a message that is in the receiver's own inbox, from exactly the workspace the result goes to.
+- Never to a workspace of a relay partner, or one the list does not name (ORCH-3386): the helper answers those by hand.
 
 ### Watching a ticket of another workspace (ORCH-4062)
 
