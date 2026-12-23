@@ -392,6 +392,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-17 (ORCH-2408, owner yes on q1): **the focused review is the default.** `workflow.decision_first` is on
   by default: Review cards, the orch review page and the phone lead with "You decide", "If you wait" and "What
   matters" (slices A-F, ORCH-2182..2187). `orch config set workflow.decision_first off` brings the old card back.
+- 2026-12-22 (ORCH-4896, owner yes on q1): **words on Review cards.** A finished ticket is a Result and an ideas question
+  is Ideas (no longer Document); a finished ticket asks "Is <ticket> done?" and says tested only when a check ran; Put it
+  live is the one name for that click; "Kept exactly as you saw it." only where a file or picture was shown; Undo leaves
+  when its time is over.
 - 2026-12-17 (ORCH-3998, owner 11 Dec on ORCH-3997): **file metadata is kept everywhere.** No part of orch removes
   a file's metadata (place, time, camera, Exif, XMP, PNG text chunks, colour profile) on purpose. The phone sends a
   picked photo as the file it is (a larger or odd kind becomes a JPEG with its metadata copied over), a video keeps
