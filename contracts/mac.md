@@ -128,6 +128,30 @@ never with the chat rows, and deletes the row when it is done and after 24 h at 
   The workspace side builds this (ORCH-4452); the relay cannot see it.
   The same hold covers the other ways out of the workspace: `orch publish` refuses such a file alone, in a shared
   folder or in an app, and the sync add-on never pushes it to the sync remote (it stays on this computer).
+  A command that copies the **words** of a file into a ticket, a card or Chat checks the file first, because the
+  words then leave as part of the ticket. Every place where orch reads a file and something of it can leave:
+
+  | What reads the file | Where it goes | Held by |
+  |---|---|---|
+  | `relay send --file`, group files, voice, any other blob | relay | `relay.scan_blob` |
+  | proof files, named files, card pictures and pages, Inbox pictures with their small preview, place and camera | phone | `phone_view._scan_verdict`, `phone_inbox._item` |
+  | result documents (`.json` evidence) | phone | `phone_view.result_candidates` |
+  | `orch ask` with a `.md`, `.txt` or `.json` file (`--file`, `--before`, `--after`, `--option`) | card: phone, sync | `cli_review._read_small` |
+  | `orch check record --output` | ticket: phone, sync | `tickets._output_tail` (the whole file) |
+  | `ticket new` and `ticket edit --texts-stdin`, `ticket found`, `orch inbox drop --text-stdin` | ticket, Inbox: phone, sync | the piped bytes, in `cli.py` and `cli_inbox.py` |
+  | `orch chat points` | Chat card: phone | the file, in `cli_chat.py` |
+  | `orch factory idea`, `draft`, `propose`, `autopilot`, `change`, `stop` (file or stdin) | cards; another workspace | `orch_factory.cli` |
+  | `orch automation fix propose --diff` | card: phone | `fixcheck.propose` |
+  | problem reports, with added files | relay admin | `relay_problems.scan` |
+  | `orch publish`: file, folder, app and its `app.toml`, `env set` (file or stdin) | publish | `publish.py` |
+  | `orch services share` | other computers on the private network | `share_server` (404) |
+  | sync: ticket files; the choice "keep mine" | sync remote | `step.stage`, `pause.resolve` |
+
+  Not held, on purpose: what a helper types or quotes itself; `orch run send --file`, job tables and
+  `orch context add` (they stay in the workspace; context items must ask here before they are ever sent); a note or a mail draft in the
+  person's own account; a file the helper's own agent tool reads, or a reviewing model reads for the ticket; and what
+  goes sealed back to the person's own Mac. orch pushes no project files to git; a helper that does so with git
+  itself follows the helper rule. An empty file is never held.
   The hold is by the exact bytes (SHA-256): a changed copy (another picture format, a crop, a zip, text copied into
   a new file) is not held, only secret-scanned; the helper rule covers it. If the list of held files
   (`.orch/local/mac-held.json`) is there but cannot be read, orch sends no file at all until it can (fail closed).
@@ -202,6 +226,14 @@ sign-in windows), sites for a browser. It ends on Stop, on any key, click or scr
 points, on lock, sleep or screen saver, on a never-listed app in front, when Companion cannot watch the input, after 60 s
 of secure input, or when the minutes are over; only the person may Resume within 30 s. A request for a session that is
 not running is refused `no_session`, one for a session that ended `stopped_<why>`.
+
+**Shortcuts are not offered (ORCH-4667).** There is no action that runs an Apple Shortcut, inside or outside a session.
+macOS has no command to stop a running one, so "ends at once" would not hold, and it tells an app only a Shortcut's
+name, id and number of actions, not what they do: Companion could not see that it changed or that it holds a Run Shell
+Script. Reading the contents would need Full Disk Access. Ways around it are refused too: `open_url` takes https only
+(no `shortcuts://`), `open_file` refuses shortcut files, a click on a menu is refused, and the Shortcuts app, Automator
+and Script Editor are on the never-list. Open: keys pressed while a context menu is open are not checked for the menu
+(ORCH-5004).
 
 Both explicit screen reads and `read_after` collect accessibility text on a worker, leaving Stop and the input
 watcher responsive. Every attribute or single-child fetch checks cancellation and a 1.5-second deadline; at most

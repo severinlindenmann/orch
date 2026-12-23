@@ -400,3 +400,16 @@ def test_a_helper_edit_of_a_file_changed_already_is_seen(ws):
     (q,) = open_q(ws, tid)
     assert "Fix now" not in q["options"]
     assert any("files of this workspace" in f for f in q["facts"])
+
+
+def test_a_diff_from_the_mac_makes_no_card(ws):
+    """mac.md §2.1: the card names what is in the diff and goes to the phone."""
+    from orch import macheld
+
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    before = open_q(ws, tid)
+    macheld.add(ws, GOOD_DIFF.encode())
+    assert propose(ws, tid) != 0
+    assert open_q(ws, tid) == before

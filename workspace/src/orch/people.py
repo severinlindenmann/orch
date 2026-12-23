@@ -481,17 +481,25 @@ def add(root: Path, name: str, rights=None, *, expect: int | None = None, by: st
     name = clean_name(name)
     rights = clean_rights(list(DEFAULT_RIGHTS) if rights is None else rights)
     made = {}
+    alone: list[bool] = []
 
     def what(doc):
         if name.casefold() in _active_names(doc):
             raise Refused(f"{name} is already in the list.")
         if sum(1 for p in doc["people"] if not p.get("removed_at")) >= MAX_PEOPLE:
             raise Refused(f"A workspace holds at most {MAX_PEOPLE} people.")
+        alone[:] = [len(doc["people"]) == 1]  # removed ones count too: shared before keeps its skills
         made.update(id=_new_id(doc), name=name, rights=rights, owner=False, added_at=now(), removed_at=None)
         doc["people"].append(dict(made))
         return f"Added {name} ({_words(rights)})"
 
     _change(root, what, expect=expect, by=by)
+    if alone == [True]:  # shared from now on: helpers stop getting the person's own skills (ORCH-4715)
+        from orch import ownskills
+
+        with contextlib.suppress(Refused, OSError):  # the person is added either way
+            if ownskills.default_off(root):
+                made["personal_skills_off"] = True
     return made
 
 

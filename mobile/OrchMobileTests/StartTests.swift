@@ -83,4 +83,48 @@ final class StartTests: XCTestCase {
         XCTAssertFalse(StartRules.showsPrivateHint(["a": .reachable, "b": .checking]))
         XCTAssertTrue(StartRules.showsPrivateHint(["a": .reachable, "b": .unreachable]))
     }
+
+    // MARK: Hide workspaces (ORCH-4525)
+
+    func testHiddenOnesStandApartAndAnOlderRelayOffersNoHide() throws {
+        let item = #"{"id":"ws_pilatus001","name":"P","description":"","tags":[],"online":true,"last_seen":null,"open_questions":0,"muted_until":null,"dashboard_url":"https://p.example""#
+        func row(_ more: String) throws -> StartRow {
+            StartRules.rows([try JSONCoding.decoder.decode(Workspace.self, from: Data((item + more + "}").utf8))])[0]
+        }
+        let away = try row(#","hidden":true"#), here = try row(#","hidden":false"#), older = try row("")
+        XCTAssertEqual(StartRules.listed([away, here, older]), [here, older])
+        XCTAssertEqual(StartRules.away([away, here, older]), [away])
+        XCTAssertNil(older.hidden, "an older relay: no Hide")
+        XCTAssertNil(try row(#","hidden":"yes""#).hidden, "an odd value is read as none")
+        let bare = StartRow(id: "c", name: "C", icon: nil, color: nil, dashboard: nil, tiles: [], hidden: true)
+        XCTAssertEqual(StartRules.away([bare]), [bare], "also one with nothing to open can be shown again")
+        XCTAssertEqual(StartRules.awayTitle(3), "Hidden (3)")
+    }
+
+    @MainActor
+    func testHideChangesOnTheTapStaysAfterARefreshAndGoesBackWhenTheRelaySaysNo() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("start-hide-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir)
+        model.openSampleInvite(); await model.connect(phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
+        let ws = MockRelay.reports
+        XCTAssertEqual(model.workspace(ws)?.hidden, false)
+        await model.setMute(ws, .forever)
+
+        await model.setHidden(ws, true)
+        XCTAssertEqual(model.workspace(ws)?.hidden, true)
+        XCTAssertEqual(model.workspace(ws)?.mutedUntil, "forever", "the mute stays as it is")
+        await model.refresh()
+        XCTAssertEqual(model.workspace(ws)?.hidden, true, "the relay keeps it")
+
+        let mock = try XCTUnwrap(model.mock)
+        await mock.setOffline(true)
+        await model.setHidden(ws, false)
+        XCTAssertEqual(model.workspace(ws)?.hidden, true, "back, the relay could not take it")
+        XCTAssertEqual(model.tapProblem?.text, TapRules.hideNotSaved)
+        await mock.setOffline(false)
+        await model.tapProblem?.retry()
+        XCTAssertEqual(model.workspace(ws)?.hidden, false, "Try again sends the same change")
+        XCTAssertNil(model.tapProblem)
+    }
 }

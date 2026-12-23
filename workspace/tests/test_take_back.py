@@ -1,6 +1,7 @@
 """`orch ask T --take-back q3 "reason"`: a helper takes back its own question that no longer matters."""
 
 import json
+import re
 
 import pytest
 
@@ -218,7 +219,23 @@ def test_only_the_cli_calls_take_back():
     from pathlib import Path
 
     src = Path(relay.__file__).parent
-    hits = {
-        p.name for p in src.rglob("*.py") if "take_back" in p.read_text(encoding="utf-8", errors="ignore")
-    }
+    texts = {p.name: p.read_text(encoding="utf-8", errors="ignore") for p in src.rglob("*.py")}
+    hits = {n for n, s in texts.items() if re.search(r"take_back(?!_itself)", s)}
     assert hits <= {"tickets.py", "cli.py"}, hits
+    # orch's own line under Answered (ORCH-4904) has its own function, called by the security review only
+    itself = {n for n, s in texts.items() if "take_back_itself" in s}
+    assert itself <= {"tickets.py", "autoreview.py"}, itself
+
+
+def test_the_asker_settles_its_own_question_on_a_closed_ticket_and_nothing_else(tk, run):
+    """ORCH-4727: an alert whose ticket was closed moves to an open ticket; the old question is settled there.
+    The ticket stays closed, and another agent still changes nothing on it."""
+    root, tid = tk
+    q = _ask(run, tid)
+    assert run("ticket", "status", tid, "dropped", "--by", "human:x")[0] == 0
+    code, out, err = run("ask", tid, "--take-back", q["id"], "moved", "--json", "--by", "agent:y")
+    assert code == 2 and "closed" in out + err
+    assert _take(run, tid, q["id"], "moved")[0] == 0
+    t = tickets.load(root, tid)
+    assert t["status"] == "dropped" and t["questions"][0]["taken_back"]["reason"] == "moved"
+    assert run("log", tid, "more", "--by", "agent:x")[0] == 2

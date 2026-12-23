@@ -207,7 +207,7 @@
       "type": "array",
       "maxItems": 32,
       "items": { "$ref": "#/$defs/session" },
-      "description": "Optional. Agent sessions that worked on this ticket, one entry per agent and machine (host). A new run resumes the entry whose agent and host match; otherwise it starts fresh. No age limit. The gitignored run record (run.schema.json) holds only the claim."
+      "description": "Optional. Agent sessions that worked on this ticket, one entry per agent and machine (host). A new run resumes the entry whose agent and host match, unless it has `ended` or was idle for over a day (ORCH-4721); otherwise it starts fresh. The gitignored run record (run.schema.json) holds only the claim."
     },
     "runs": {
       "type": "array",
@@ -513,6 +513,11 @@
         "decision": { "type": "object", "description": "Optional (Review stack), set when answered. action (approve|use|use_with_changes|send_back|dont|none_of_these), picked, allows, changes[], words{text,voice[]}, pins[], summary (the one plain line that is also `answer`), replaces (an earlier entry this one answers again), replaced_by (set later on the old entry; never part of the signed binding).", "required": ["action", "summary"], "properties": { "action": { "enum": ["approve", "use", "use_with_changes", "send_back", "dont", "none_of_these"] }, "picked": { "type": ["string", "null"] }, "allows": { "type": ["string", "null"] }, "changes": { "type": "array", "items": { "type": "string" } }, "words": { "type": "object" }, "pins": { "type": "array", "items": { "type": "object" } }, "summary": { "type": "string" }, "replaces": { "type": ["string", "null"] }, "replaced_by": { "type": ["string", "null"] } } },
         "at": { "$ref": "#/$defs/time", "description": "Optional (Review stack). When the decision was made." },
         "owner_only": { "type": "boolean", "const": true, "description": "Optional (ORCH-425). The owner undid an answer the Reviewer or Away mode gave (orch review undo): the question waits for the owner and is never answered for them again." },
+        "itself": {
+          "type": "object", "additionalProperties": false,
+          "properties": { "stays": { "type": "boolean" }, "over": { "$ref": "#/$defs/time" }, "why": { "type": "string", "maxLength": 120 } },
+          "description": "Optional (ORCH-4904). orch or an add-on did the suggested thing without asking: the question was written already answered (options: the answer taken, the way back) and is one line under Answered on Review. A person's click on the way back (orch review undo <ticket> <question>) replaces the answer; `over`/`why`: it can no longer be taken. stays: listed until it is over, not only on its day. Never set from an incoming message."
+        },
         "taken_back": {
           "type": "object", "additionalProperties": false, "required": ["at", "by", "reason"],
           "properties": { "at": { "$ref": "#/$defs/time" }, "by": { "$ref": "#/$defs/who" }, "reason": { "type": "string", "minLength": 1, "maxLength": 300 } },
@@ -541,7 +546,7 @@
         "agent": { "$ref": "#/$defs/agent_name" },
         "started": { "$ref": "#/$defs/time" },
         "ended": { "$ref": "#/$defs/time", "description": "Optional. When the run ended. Absent while it runs, or when it never said it ended (its process died)." },
-        "minutes": { "type": "integer", "minimum": 0, "description": "Optional, with ended: whole minutes from started to ended, rounded." },
+        "minutes": { "type": "integer", "minimum": 0, "description": "Optional, with ended: the helper's working time in whole minutes, rounded (pauses left out; from started to ended where the agent tool keeps no conversation)." },
         "tasks": { "type": "array", "maxItems": 200, "items": { "type": "string", "pattern": "^c[0-9]{1,4}$" }, "description": "Optional. The checklist items this run finished (orch check done inside the run), in the order it finished them, each once." }
       }
     },
@@ -552,7 +557,9 @@
         "agent": { "$ref": "#/$defs/agent_name" },
         "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$", "description": "The agent tool's own session id. Never starts with '-' (it is passed as a command argument)." },
         "host": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$", "description": "Host name of the machine where the session lives; resume only on the same host." },
-        "last_used": { "$ref": "#/$defs/time" }
+        "last_used": { "$ref": "#/$defs/time" },
+        "ended": { "$ref": "#/$defs/time", "description": "Optional. The ticket was finished after this session worked on it: the next run starts fresh (ORCH-4721)." },
+        "picked": { "type": "boolean", "description": "Optional. A person picked this conversation to go on with: the next run continues it even when it is old or the ticket was finished." }
       }
     }
   }

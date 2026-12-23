@@ -184,9 +184,20 @@ def _wake(root: Path, item: dict, ticket: dict, note: str) -> str:
 # ------------------------------------------------------------------ put
 
 
+def any_type(item: dict, how: str) -> bool:
+    """ORCH-4692: may this item's files be any type (a zip, a web page, code)? Yes when a person puts it on
+    the ticket or it is the person's own drop. What orch or a helper sorts by itself from outside keeps the
+    short list. A file that runs when opened is refused either way."""
+    from orch import inbox_drop
+
+    return how == "person" or item.get("source") in inbox_drop.OWN
+
+
 def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
     """Put item `mid` on ticket `ref` once. Returns {id, ticket, key, put (False: it was there already),
     files, started ("started", "woke" or ""), why_not}."""
+    from orch import inbox_drop
+
     if how not in HOW:
         raise ValueError(f"unknown way {how!r}")
     item = _item(root, mid)
@@ -200,8 +211,7 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
     if t.get("status") in tickets.CLOSED:
         raise Refused(f"{key} is closed. Open it again first, or pick another ticket: orch ticket list")
     if how == "guess":  # a guess never widens who may reach what (trust rules)
-        reach = inbox_suggest.reachable(root, item)
-        if reach is None or tid not in {x["id"] for x in reach}:
+        if not inbox_suggest.may_go_by_itself(root, item, tid):
             raise Refused(f"The sender of {mid} may not reach {key}.")
     if how == "person" and not str(by).startswith("human:"):
         raise ValueError("a person's put needs a person")
@@ -228,9 +238,26 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
     if not wrote:
         res["why_not"] = "it was on this ticket already"
         return res
+    failed = []
     for p in saved:
-        with contextlib.suppress(Refused, OSError, ValueError):
-            res["files"].append(tickets.attach(root, tid, p.name, p.read_bytes(), BY, originals=True)["name"])
+        try:
+            kept = tickets.attach(
+                root,
+                tid,
+                p.name,
+                p.read_bytes(),
+                BY,
+                originals=True,
+                any_type=any_type(item, how),
+                outside=item.get("source") not in inbox_drop.KEEPS_GUIDE_NAMES,
+            )
+            res["files"].append(kept["name"])
+        except (Refused, OSError, ValueError) as err:
+            failed.append(f"{p.name} ({str(err).splitlines()[0][:300]})")
+    if failed:  # said on the ticket, never dropped in silence (ORCH-4692)
+        res["failed"] = failed
+        with contextlib.suppress(Refused, OSError):
+            tickets.log(root, tid, "Not saved on the ticket: " + "; ".join(failed), BY)
     with contextlib.suppress(OSError, ValueError, Refused):
         inbox_sorted.place(root, item, {"id": tid, "key": t.get("key")}, REASON_OF[how], by=by)
     ok, why = may_start(root, item, msg, t, how, by)

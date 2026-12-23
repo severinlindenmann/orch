@@ -1674,6 +1674,10 @@ def test_phone_long_text_that_cannot_be_saved_does_not_fail_the_message(proj, ru
     assert "could not be saved" in said and len(rel.sent) == 1  # described and acked once
 
 
+class _Died(BaseException):
+    """The process dies mid-step. An ordinary error no longer ends the pull (ORCH-4802)."""
+
+
 def test_phone_text_crash_before_seen_is_idempotent(proj, run, rel, monkeypatch):
     from orch import relay
 
@@ -1681,11 +1685,11 @@ def test_phone_text_crash_before_seen_is_idempotent(proj, run, rel, monkeypatch)
     rel.inbox.append(msg("m_phone00000000002", "text", {"text": "Do X"}, frm=PHONE))
 
     def boom(root, mid):
-        raise RuntimeError("crash")
+        raise _Died("crash")
 
     real = relay._mark_seen
     monkeypatch.setattr(relay, "_mark_seen", boom)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(_Died):
         relay.inbox(proj)
     monkeypatch.setattr(relay, "_mark_seen", real)
     rel.acked.clear()
@@ -2437,11 +2441,11 @@ def test_phone_text_added_to_a_ticket_is_acked_once_on_rerun(proj, run, rel, new
     rel.inbox.append(msg("m_phone00000000005", "text", {"text": "More"}, frm=PHONE, ticket=tid))
 
     def boom(root, mid):
-        raise RuntimeError("crash")
+        raise _Died("crash")
 
     real = relay._mark_seen
     monkeypatch.setattr(relay, "_mark_seen", boom)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(_Died):
         relay.inbox(proj)
     monkeypatch.setattr(relay, "_mark_seen", real)
     out = run("relay", "inbox")[1]
@@ -2459,10 +2463,10 @@ def test_phone_ack_is_marked_before_it_is_sent(proj, run, rel, monkeypatch):
 
     def spy(root, *a, **k):
         seen_flag.append(relay._v3_state(root)["acked"])
-        raise RuntimeError("slow relay died")
+        raise _Died("slow relay died")
 
     monkeypatch.setattr(relay, "send_text", spy)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(_Died):
         relay.inbox(proj)
     monkeypatch.setattr(relay, "send_text", real)
     assert seen_flag == [["m_phone00000000006"]]

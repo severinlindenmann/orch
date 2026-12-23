@@ -9,7 +9,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from conftest import jrun, switcher_data
 
-from orch_usage import service, store, switching
+from orch_usage import cli as usage_cli
+from orch_usage import evenpace, page, service, store, switching
 from orch_usage.readers import SubscriptionUse
 
 T0 = datetime(2026, 11, 16, 18, 0, 0, tzinfo=UTC)
@@ -18,6 +19,12 @@ T0 = datetime(2026, 11, 16, 18, 0, 0, tzinfo=UTC)
 @pytest.fixture(autouse=True)
 def never_the_real_switcher(tmp_path, monkeypatch):
     monkeypatch.setenv("ORCH_USAGE_SWITCHER", str(tmp_path / "no-switcher-here"))
+
+
+@pytest.fixture(autouse=True)
+def the_order_is_the_persons(monkeypatch):
+    """These tests are about limits and switching in a set order; the order by itself: test_pace_order.py."""
+    monkeypatch.setattr(evenpace, "is_on", lambda root: False)
 
 
 def seed(cli):
@@ -372,6 +379,107 @@ def test_a_failed_switch_and_a_full_house_show_in_list_and_status(cli, switcher,
     switching.look(ws, at(0))
     _, out = jrun(cli, "list")
     assert any("Could not switch to TEAMCO" in w for w in out["warnings"])
+
+
+LIMIT_WORDS = ("every account is at", "Every account is at")
+
+
+def _says_full(text) -> bool:
+    return any(w in (text if isinstance(text, str) else json.dumps(text)) for w in LIMIT_WORDS)
+
+
+def test_a_failed_switch_never_says_that_every_account_is_full(cli, switcher, ws):
+    """ORCH-4917: first is over its limit, the two others have room, but no switch works."""
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    switcher.use(first=(100.0, 50.0), second=(5.0, 20.0), third=(42.0, 61.0))
+    switcher.failing()
+    r = switching.look(ws, at(0))
+    assert r["did"] == "switch failed" and r["failed"] == ["TEAMCO", "second"]
+    r = switching.look(ws, at(30))  # both are left out now: still not "every account is at its limit"
+    assert r["did"] == "waiting to try again" and r["all_at_limit"] is False
+    assert usage_cli._look_text(r) == "Waiting to try TEAMCO and second again."
+    memory = switching._read(switching.memory_path(ws))
+    assert (
+        memory["all_at_limit"] is False and memory["last"]["why"] == "could not switch to TEAMCO and second"
+    )
+    assert page.build(usage_cli.gather(ws), ws).get("all_at_limit", False) is False
+    check = "Check that the account switcher works and that TEAMCO and second are still signed in."
+    for cmd in ("status", "list"):
+        _, out, _ = cli(cmd)
+        assert "Warning: Could not switch to TEAMCO" in out and check in out and not _says_full(out)
+    rows = usage_rows(ws)
+    assert [h["what"] for h in rows] == ["could not switch to TEAMCO", "could not switch to second"]
+    assert rows[0]["why"] == (
+        "first: 5 hours 100% of 95%. Check that the account switcher works and that TEAMCO is still signed in."
+    )
+    assert not _says_full(rows) and not _says_full(switching.needs_rows(ws, at(30)))
+
+
+def test_a_failed_switch_while_the_account_in_use_still_has_room(cli, switcher, ws):
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    accounts = store.load(ws)["accounts"]
+    found = switching.cswap.read()
+    ids = {a["label"]: a["id"] for a in accounts}
+    active = next(f for f in found if f.active)
+    active.windows["5h"].pct = 94.0  # under its 95 %, but the pace reaches it
+    ch = switching.choose(accounts, found, {"5h": 1.0}, 10, frozenset({ids["TEAMCO"], ids["second"]}))
+    assert ch.target is ch.active and ch.all_at_limit is False
+    assert ch.why == "could not switch to TEAMCO and second; staying"
+
+
+def test_a_full_house_is_still_said_after_a_failed_switch(cli, switcher, ws):
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    switcher.failing()
+    switching.look(ws, at(0))
+    switcher.use(first=(97.0, 80.0), second=(93.0, 40.0), third=(95.0, 50.0))
+    assert switching.look(ws, at(30))["all_at_limit"] is True
+    assert switching._read(switching.memory_path(ws))["all_at_limit"] is True
+    assert _warn_ids(ws, 30) != []
+
+
+def test_numbers_that_cannot_be_read_end_the_full_warning(cli, switcher, ws, monkeypatch):
+    """ORCH-4917: the warning of an older look is no fact any more once the switcher's answer cannot be read."""
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    switcher.use(first=(97.0, 80.0), second=(93.0, 40.0), third=(95.0, 50.0))
+    switching.look(ws, at(0))
+    assert _says_full(cli("status")[1]) and _warn_ids(ws, 0)
+    read = switching.cswap.read
+
+    def broken(*a, **k):
+        raise switching.cswap.ReaderError("The account switcher's answer could not be read.")
+
+    monkeypatch.setattr(switching.cswap, "read", broken)
+    assert not _says_full(cli("list")[1])  # also before the loop looks again
+    assert switching.look(ws, at(30))["did"] == "nothing"
+    status = cli("status")[1]
+    assert not _says_full(status) and "nothing (The account switcher's answer could not be read.)" in status
+    model = page.build(usage_cli.gather(ws), ws)
+    assert not model.get("all_at_limit") and not _says_full([model["status"], model["warnings"]])
+    assert _warn_ids(ws, 30) == []
+    monkeypatch.setattr(switching.cswap, "read", read)
+    switching.look(ws, at(60))  # read again and still full: the same warning, not a second history line
+    assert _warn_ids(ws, 60) == [f"usage:all-at-limit:{switching._iso(at(0))}"]
+    assert len([h for h in usage_rows(ws) if h["what"].startswith("warning")]) == 1
+    assert "nothing" not in cli("status")[1]
+
+
+def test_a_could_not_switch_line_goes_once_the_account_is_in_use(cli, switcher, ws):
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    switcher.failing()
+    switching.look(ws, at(0))
+    assert "Could not switch to TEAMCO" in cli("status")[1]
+    switcher.use(active=3)  # the person switched by hand
+    switching.look(ws, at(30))
+    out = cli("status")[1]
+    assert "Could not switch to TEAMCO" not in out and "that TEAMCO" not in out
+    assert store.find(store.load(ws)["accounts"], "TEAMCO")["id"] not in (
+        switching._read(switching.memory_path(ws)).get("failed") or {}
+    )
 
 
 def test_a_second_switcher_is_noted_tried_once_more_then_usage_stops_and_asks(cli, switcher, ws):

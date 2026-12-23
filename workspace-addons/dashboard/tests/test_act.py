@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -54,6 +55,7 @@ def acts(act_orch):
         )
         and c[:2] != ["private", "--json"]
         and c[:2] != ["look", "shared-pages"]
+        and c[:2] != ["look", "link-previews"]
         and not (c[1:2] == ["profile"] and c[-1] == "--json")
     ]
 
@@ -797,6 +799,21 @@ def test_adding_an_addon_gets_a_longer_timeout_and_a_plain_message_when_it_runs_
     assert actions._op_timeout("run.start", {}) == 180  # ORCH-2362: outlasts the copies lock wait (150 s)
 
 
+def test_the_plain_switch_never_turns_on_an_addon_made_here(act_orch, ws):
+    """ORCH-4743: its yes needs the card's hash, so the answer is one sentence, never the card; off still works."""
+    act_orch.write_text(
+        act_orch.read_text().replace(
+            'if a[:2] in (["addon", "list"]',
+            'if a[:2] == ["addon", "list"]:\n    print(json.dumps([{"name": "printer", "source": "own", "active": False}]))\n'
+            '    sys.exit(0)\nif a[:2] in (["addon", "list"]',
+        )
+    )
+    with pytest.raises(actions.BadRequest, match="made here. Open it in Settings > Add-ons"):
+        actions.run_op(ws, str(act_orch), "addon.set", {"name": "printer", "on": True})
+    assert not [c for c in calls(act_orch) if c[:2] == ["addon", "add"]]
+    assert actions.run_op(ws, str(act_orch), "addon.set", {"name": "printer", "on": False})[0] == 200
+
+
 def test_settings_ops_argv_and_checks(act_orch, ws):
     import threading
 
@@ -940,6 +957,7 @@ def test_settings_state_has_agents_and_every_addon(ws, act_orch):
             "status": "found 2.1",
             "chosen": True,
             "models": None,  # an orch before ORCH-362 does not say whether the tool takes a model
+            "install_url": None,  # an orch before ORCH-4899 names no install page
         }
     ]
     assert [(a["name"], a["active"]) for a in s["addons"]] == [("alpha", True), ("beta", False)]
@@ -1409,6 +1427,10 @@ def test_link_commands_and_validation():
         *common,
     ]
     assert actions.build_argv("link.stop", {"id": "f_abc123"}) == ["publish", "delete", "f_abc123", *common]
+    argv = actions.build_argv("link.unpreview", {"id": "f_abc123"})
+    assert argv[:3] == ["publish", "preview", "f_abc123"] and "--off" in argv
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("link.unpreview", {"id": "../x"})
     for op, args in [("link.stop", {"id": "app"}), ("link.stop", {"id": "f_a", "extra": 1})] + [
         ("link.extend", {"id": "f_a", "days": n}) for n in (0, 91, True, "7")
     ]:
@@ -2144,14 +2166,28 @@ def test_a_voice_note_is_a_ticket_file_like_a_picture():
         "files": [{"name": "voice-note-0931.webm", "data": base64.b64encode(rec).decode()}],
     }
     assert actions.attachments("ticket.attach", args) == [("voice-note-0931.webm", rec)]
-    # the dashboard's early check names exactly what orch itself accepts
-    core = (
-        set(tickets.ATTACH_TEXT)
-        | set(tickets.ATTACH_IMAGES)
-        | set(tickets.ATTACH_AUDIO)
-        | set(tickets.ATTACH_ORIGINALS)
+    # the dashboard's early check refuses exactly what orch itself refuses (ORCH-3941: any other type is kept)
+    assert actions.ATTACH_REFUSED == tickets.ATTACH_REFUSED
+    pages = Path(actions.__file__).parent / "web" / "pages"  # and so do the two pages (ORCH-4692)
+    runs = re.search(
+        r"TICKET_FILE_RUNS = /\\\.\(([^)]*)\)", (pages / "newticket.js").read_text("utf-8")
+    ).group(1)
+    assert set(runs.split("|")) == tickets.ATTACH_REFUSED
+    talk = re.search(r"TALK_REFUSED = \[([^\]]*)\]", (pages / "ticket.js").read_text("utf-8")).group(1)
+    assert set(re.findall(r"'([^']+)'", talk)) == tickets.ATTACH_REFUSED
+    with pytest.raises(actions.BadRequest, match="type at the end"):
+        actions.attachments(
+            "ticket.attach", {"ticket": "t_abcdef12", "files": [{"name": ".env", "text": "x"}]}
+        )
+    page = b"<!doctype html><p>Report</p>"
+    got = actions.attachments(
+        "ticket.attach", {"ticket": "t_abcdef12", "files": [{"name": "report.html", "text": page.decode()}]}
     )
-    assert set(actions.ATTACH_EXT) == core
+    assert got == [("report.html", page)]
+    with pytest.raises(actions.BadRequest, match="type at the end"):
+        actions.attachments(
+            "ticket.attach", {"ticket": "t_abcdef12", "files": [{"name": "Makefile", "text": "x"}]}
+        )
     # ORCH-2742: New ticket takes a PDF (the wish: "only text files and pictures" refused it)
     pdf = b"%PDF-1.4\n%%EOF\n"
     got = actions.attachments(
@@ -2159,9 +2195,9 @@ def test_a_voice_note_is_a_ticket_file_like_a_picture():
         {"files": [{"name": "orch-sandbox-ueberblick.pdf", "data": base64.b64encode(pdf).decode()}]},
     )
     assert got == [("orch-sandbox-ueberblick.pdf", pdf)]
-    with pytest.raises(actions.BadRequest, match="voice recordings"):
+    with pytest.raises(actions.BadRequest, match="Office file with macros"):
         actions.attachments(
-            "ticket.attach", {"ticket": "t_abcdef12", "files": [{"name": "clip.mov", "text": "x"}]}
+            "ticket.attach", {"ticket": "t_abcdef12", "files": [{"name": "setup.exe", "text": "x"}]}
         )
 
 
