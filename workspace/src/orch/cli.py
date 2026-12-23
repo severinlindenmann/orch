@@ -454,6 +454,12 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             d = refs.describe(ln, kinds, root)
             st = f" ({d['status']})" if d["status"] else ""
             out.append(f"  {n}  {d['type']}: {d['title']}{st}  {refs.one_line(refs.target(ln), 300)}")
+    if root is not None:
+        from orch import relay_view
+
+        if sent := relay_view.sent_lines(root, t["id"]):  # ORCH-4711: nothing without a message sent
+            out.append("\nSent to other workspaces:")
+            out += [f"  {ln}" for ln in sent]
     if shown_lines := history.lines(root, t):
         out.append("\nRecent:")
         out += [
@@ -1663,6 +1669,8 @@ def run(args: argparse.Namespace) -> None:
         try:
             shown()
             agent = init_mod.choose_agent(root, args.yes, asking)
+            # ORCH-4887: then Next: is the sign-in, not a start that is refused
+            args._signin_first = init_mod.picked_signed_out(root)
             more: list[str] = []
             start = None
             if new and (asking if args.starter is None else args.starter):
@@ -1960,8 +1968,8 @@ def run(args: argparse.Namespace) -> None:
         _out(args, {"id": tid, "markdown": md}, md.rstrip("\n"))
     elif cmd == "ticket" and sub == "status":
         if (
-            args.summary is not None
-        ):  # ORCH-3553: summary and finish in one command; a long one changes nothing
+            args.summary is not None and args.summary.strip()
+        ):  # ORCH-3553 (a long one changes nothing); ORCH-4802: an empty one is left out
             tickets.set_summary(root, args.id, args.summary, by())
         who, person = _status_who(root, args, args.id, json.dumps({"status": args.status}), by())
         looked = _looked_at_this(root, args, args.id, args.status, person)
@@ -2252,23 +2260,38 @@ def run(args: argparse.Namespace) -> None:
             getattr(args, "workspace", None),
             getattr(args, "also", False),
         )
+        later = ""  # ORCH-4802: orch alone starts nothing; say what to do when no helper comes
+        from orch import tend
+
+        if (
+            not args.clear
+            and str(args.on or "").startswith(("ticket:", "pr:"))
+            and not tend.wakes_running(root)
+        ):
+            later = (
+                ". If no helper starts it when that is over, `orch needs` lists it; start it with: "
+                f"orch run start {t.get('key') or t['id']}"
+            )
         _out(
             args,
             t,
-            _wait_said(t, args)
-            if args.clear or len(tickets.waits_of(t)) > 1
-            else f"{t['id']} is waiting"
-            + (
-                f" until {net.when(t['waiting_on']['until'])} (local time)"
-                if args.until
-                else f" on {args.on}"
+            (
+                _wait_said(t, args)
+                if args.clear or len(tickets.waits_of(t)) > 1
+                else f"{t['id']} is waiting"
+                + (
+                    f" until {net.when(t['waiting_on']['until'])} (local time)"
+                    if args.until
+                    else f" on {args.on}"
+                )
+                + (f". {t['watch_note']}" if t.get("watch_note") else "")
+                + (
+                    f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
+                    if t.get("replaced_wait")
+                    else ""
+                )
             )
-            + (f". {t['watch_note']}" if t.get("watch_note") else "")
-            + (
-                f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
-                if t.get("replaced_wait")
-                else ""
-            ),
+            + later,
         )
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
