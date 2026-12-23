@@ -158,8 +158,13 @@ def week(root: Path, now: datetime | None = None) -> dict:
             due = _at(q.get("due"))
             if due is None or not (since <= due <= now):
                 continue
-            answered = _at(q.get("at")) if q.get("answer") is not None else None
-            if answered is None or answered > due:
+            # a plain answer sets answered_at only ("at" comes with a card's decision); a question taken
+            # back in time was settled too (ORCH-5067: both counted as missed)
+            took = q.get("taken_back") if isinstance(q.get("taken_back"), dict) else {}
+            settled = _at(took.get("at"))
+            if settled is None and q.get("answer") is not None:
+                settled = _at(q.get("answered_at") or q.get("at"))
+            if settled is None or settled > due:
                 missed += 1
     return {
         "since": since.strftime("%Y-%m-%dT%H:%M:%SZ"),

@@ -116,9 +116,9 @@ def _send_questions(root: Path, held: list) -> list:
             done.append([tid, qid])  # answered, gone, or a card (sync_cards sends those)
             continue
         try:
-            m = relay.send_question(root, t, q)
-            if m.get("sent") is False:
-                raise Refused(m.get("problem") or "not sent")
+            # sent False = it waits in the outbox, which sends it once the relay takes posts again: done
+            # here too, or every pass queues one more copy of the question (ORCH-5067, R3.1)
+            relay.send_question(root, t, q)
             done.append([tid, qid])
         except Exception as exc:  # noqa: BLE001  logged; kept, the next pass tries again
             relay.log_send_failure(root, f"held question {tid}:{qid} not sent yet", exc)

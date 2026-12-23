@@ -5462,7 +5462,10 @@ def ask(
             raise Refused(f"A group is a short name (at most {GROUP_MAX} characters) on a card.")
     if links is not None and card is None:
         raise Refused("Links go with a card.")
-    if recommended is not None and options and recommended not in options:
+    # a run card's one option is its other answer; its suggestion is a verdict (ok = run it, no = the other
+    # answer), as on every card without a choice (ORCH-5067: `orch ask --run ... --suggest ok` was refused)
+    run_verdict = isinstance(card, dict) and card.get("kind") == "run" and recommended in ("ok", "no")
+    if recommended is not None and options and recommended not in options and not run_verdict:
         raise Refused(
             "The recommended answer must be one of the options. "
             "Pick one of the options you gave, or leave it out."
