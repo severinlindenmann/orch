@@ -11,7 +11,8 @@ $ orch status
 $ orch stop
 ```
 
-`orch status` prints the address (usually `http://127.0.0.1:8420`).
+`orch status` says whether the dashboard runs and names `orch login`, which opens it signed in. The address
+(usually `http://127.0.0.1:8420`) and the process number are in `orch status --json`.
 
 **Several workspaces on one computer:** the first one gets port 8420, every other one a port of its own that stays the
 same across restarts. To choose it yourself (for an SSH tunnel or a bookmark), run `orch dashboard start --port 8501`
@@ -121,13 +122,28 @@ token ends (at most 30 days; Sign out in Settings > Sign-in ends it sooner), the
 tokens file is removed once no such browser is left.
 
 - **Home:** what is blocked first ("Blocked now": a sign-in or tool that stopped, a helper that could not start, a
-  merge that waits, a helper that waits for your OK; one line and one button each), then one line that says how many
-  questions and results wait and opens Review, the numbers in one row, the helpers at work and the five newest finished
-  tickets with one short result each. Questions and results are answered on Review, never on Home.
+  merge that waits, a helper that waits for your OK; one line and one button each), then **Needs you** (at most three
+  rows), the helpers at work and one row for the tickets done today. A plain question with up to three short answers
+  (60 letters together) is answered in its row with one click, with Undo for 5 seconds; the suggested answer says
+  "Suggested". Anything that costs money, cannot be undone, is sent out, or has more or longer answers shows "Open to
+  decide" and is answered on Review.
+- **Start here:** while the workspace has no ticket, Home leads with a small card: 1 orch is set up, 2 Sign in your
+  helper (or "Set up a helper" when no helper tool is on this computer), 3 Write your first ticket. Only the next open
+  step is a filled button. The card is gone once the first ticket exists.
+- **Review:** below 721 px wide (a phone) the card comes first. One row stands above it ("Review, 2 of 13 need you",
+  the arrows, Undo); a tap on the row opens the tabs (Waiting, the groups, Answered), Auto Review and the list.
+  **Answered > Done by itself** lists what orch decided without a card, each line with one way back (Undo, or Release
+  anyway for a release that waits for a security fix).
 - **Tickets:** every row ends in one state mark (an icon and one word); a click on the row opens the ticket at its
   question. "Top tickets only" (a switch at the end of the view row, with the number it hides; kept for the person) hides sub-tickets. Beside an open panel the list becomes compact two-line rows.
 - **Ticket page:** tasks with proof, questions, history, owner and due day, and a Continue or Start button for the agent.
   Your clicks count as you; an agent's changes count as the agent.
+  A file of any type can be added (not programs, installers, scripts that run on a double-click, or Office files that
+  can carry macros; at most 25 MB). A Jupyter notebook (`.ipynb`) shows as cells: text, code and its outputs as plain
+  text and pictures, with a Source switch; HTML and script outputs are never run.
+- **Settings:** a workspace that is no software project sees less. Under Safety rules, Protected machines and iPhone
+  app builds sit in one closed line, "For software projects". Working copies shows one sentence and no controls when
+  the folder has no saved earlier versions (no git). A helper tool that is not found has a "How to install" link.
 - **Add-ons:** each add-on you turn on gets its own tab (automation, publish's Shared tab, relay messages).
 
 ![A ticket](images/dashboard-ticket.png)
