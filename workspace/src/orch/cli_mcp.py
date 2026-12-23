@@ -53,7 +53,7 @@ def add_parsers(sub, common) -> None:
         help="the servers set up inside a helper tool; with names: move those into this workspace",
     )
     m.add_argument("name", nargs="*", help="the servers to move; none: only list them")
-    m.add_argument("--from", dest="from_tool", metavar="TOOL", help="take it from this tool")
+    m.add_argument("--from", dest="from_tool", metavar="TOOL", help="take it from this tool (as listed)")
     m.add_argument("--as", dest="rename", metavar="NAME", help="another name for it in this workspace")
     m.add_argument(
         "--signs-in-here",
