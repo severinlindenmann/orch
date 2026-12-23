@@ -3705,14 +3705,14 @@ def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
     line (an answer or message a person wrote, short enough to be shown whole) is marked delivered:
     `orch run input` must not hand the same words over a second time after the run acted on them (ORCH-1775).
     Input that no shown line carries stays queued, also a short one whose words only occur inside a longer
-    line ("no" in "Added the notes"): the helper never saw it as input. A change request is shown with its
-    lead ("Asked for changes: <note>"): that line is the note, so it counts as shown too."""
+    line ("no" in "Added the notes"): the helper never saw it as input. A note sent back from Review is shown
+    with its lead ("Asked for changes: <note>", or the Reviewer's): that line is the note."""
     # exactly what the footer printed (clipped), and who wrote it
     lines = [(str(h.get("by", "")), _words(_clip(h.get("text", ""), SEEN_TEXT_MAX))) for h in shown]
     lines = [(by, line) for by, line in lines if line]
     if not lines:
         return
-    lead = _words(tickets.CHANGES_LINE) + " "
+    leads = ("", *(_words(x) + " " for x in (tickets.CHANGES_LINE, tickets.SENT_BACK_LINE)))
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or rec["run"] != run or rec.get("mode") != "live":
@@ -3724,7 +3724,7 @@ def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
                 i.get("via") not in ("start", "slots")
                 and text
                 and len(text) <= SEEN_TEXT_MAX
-                and any(by == i.get("by") and line in (text, lead + text) for by, line in lines)
+                and any(by == i.get("by") and line in {lead + text for lead in leads} for by, line in lines)
             ):
                 ids.append(i["id"])
         if ids:

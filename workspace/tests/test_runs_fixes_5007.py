@@ -143,6 +143,22 @@ def test_a_change_request_the_helper_saw_in_the_footer_is_not_handed_over_again(
     assert runs.undelivered(proj, tid) == []
 
 
+def test_a_reviewer_send_back_the_helper_saw_in_the_footer_is_not_handed_over_again(
+    proj, new_ticket, monkeypatch
+):
+    """The same for the Reviewer's send-back: History shows "Sent back by the Reviewer: <note>"."""
+    tid = new_ticket()
+    rec = runs.claim(proj, tid, "human:t", "claude", mode="live", pid=os.getpid())
+    tickets.apply_op(proj, tid, lambda t: t.update(status="review"), by="agent:x")
+    tickets.ask_for_changes(proj, tid, "The test is missing", tickets.REVIEWER)
+    assert [i["text"] for i in runs.undelivered(proj, tid)] == ["The test is missing"]
+    monkeypatch.setenv("ORCH_RUN", rec["run"])
+    monkeypatch.setenv("ORCH_TICKET", tid)
+    shown = runs.footer(proj, None)
+    assert shown and "Sent back by the Reviewer: The test is missing" in shown
+    assert runs.undelivered(proj, tid) == []
+
+
 # 3 ---------------------------------------------------------------- an agent that cannot start is tried once
 
 
