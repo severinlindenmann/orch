@@ -220,7 +220,17 @@ def test_blanks_around_an_address_are_not_handed_over(proj, person):
 # -------------------------------------------------------------------------------------- 5. a kept app
 
 
-@pytest.mark.parametrize("content", [b"[]", b'"text"', b'{"html": "<p>hi</p>"}', b"not json"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"[]",
+        b'"text"',
+        b'{"html": "<p>hi</p>"}',
+        b"not json",
+        pytest.param(b"[" * 100_000, id="nested too deep"),
+        b'{"html": "", "server": "s", "tools": {"show": 1}, "ui": {}}',
+    ],
+)
 def test_a_kept_app_file_of_another_shape_is_no_app(tmp_path, content):
     """A file in .orch/local/mcp-apps whose name fits its content but that orch did not write (a helper can
     write there): `load` gave it back or ended in a traceback, and a call of it ended in a TypeError or

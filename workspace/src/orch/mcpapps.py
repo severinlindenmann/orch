@@ -112,11 +112,16 @@ def load(root: Path, app) -> dict | None:
         return None
     try:
         doc = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # no json, or nested too deep to read
         return None
     # only what `keep` writes is an app: a file of another shape with a fitting name is none
     shape = {"html": str, "server": str, "tools": dict, "ui": dict}
     if not isinstance(doc, dict) or not all(isinstance(doc.get(k), t) for k, t in shape.items()):
+        return None
+    if not all(
+        isinstance(t, dict) and isinstance(t.get("title"), str) and isinstance(t.get("read_only"), bool)
+        for t in doc["tools"].values()
+    ):
         return None
     return doc
 
