@@ -134,9 +134,24 @@ function slIosRow(settings) {
   return h('div', {className:'card-row', 'data-key':'set-row-' + key},
     h('div', {className:'grow'}, h('h3', {}, d.n, ' ', settingsSaving('set:' + key)), settingsText('p', {className:'meta'}, d.say), slWho(settings, key)), pick);
 }
+// ORCH-4899 (the owner's pick A): both rules matter only for software work, so they sit in one closed line that names
+// them, with how many machines are protected. The page keeps an open line open when it draws again (app.js, details).
+function slSoftwareFold(settings) {
+  const machines = slMachinesRow(settings), ios = slIosRow(settings), rows = [machines, ios].filter(Boolean);
+  if (!rows.length) return null;
+  const n = machines ? array(slNow(settings, 'workspace.protected_machines')).length : 0;
+  const names = [machines ? (n ? n + ' protected machine' + (n === 1 ? '' : 's') : 'protected machines') : '', ios ? 'iPhone app builds' : ''].filter(Boolean);
+  return h('details', {className:'plan-group space-notes-fold', 'data-key':'settings-card-safety'},
+    h('summary', {className:'plan-group-h', 'data-key':'settings-safety-software'}, h('h2', {}, 'For software projects'),
+      settingsText('span', {className:'meta'}, rows.length + (rows.length === 1 ? ' rule: ' : ' rules: ') + names.join(', ')), h('span', {className:'chev', 'aria-hidden':'true'})),
+    rows);
+}
 function settingsSafetyPage(settings) {
+  // "already ask" is true only while Do risky things says Asks first
+  const asks = settings?.permissions !== 'full';
   return [settingsText('p', {className:'meta'}, 'What no helper may ever touch, whatever else you allow.'),
-    slCard('safety', [slMachinesRow(settings), slIosRow(settings)])];
+    h('p', {'data-key':'settings-safety-say'}, 'Nothing to set here for most workspaces. ', asks ? ['Helpers already ask before anything that cannot be undone (', h('a', {href:'#settings/rules'}, 'What helpers may do'), ').'] : null),
+    slSoftwareFold(settings)];
 }
 
 // ---- Budget for this workspace (Limits): read only, the week as the budget start paces it; set in Usage.

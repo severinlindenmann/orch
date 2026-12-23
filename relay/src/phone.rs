@@ -131,6 +131,7 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
         "UPDATE phones SET token_hash=?2, last_seen=?3, paired_at=?3 WHERE id=?1",
         params![pid, token_hash(&token), now()],
     )?;
+    crate::webapp::remember_device(&tx, &pid)?;
     // A phone names itself; a browser keeps the name the admin gave it (the owner ties devices by that name).
     if let Some(n) = v["name"].as_str().and_then(store::clean_phone_name) {
         tx.execute(
@@ -179,6 +180,12 @@ async fn register_push(State(app): State<AppState>, h: HeaderMap, body: Bytes) -
     }
     let c = app.db.lock().unwrap();
     let (pid, ..) = auth::phone(&c, &h)?;
+    // an address belongs to one install of the app: an older entry that still holds it (the app was paired again
+    // with a new code) gives it up, or one message is two notifications on the same phone
+    c.execute(
+        "UPDATE phones SET apns_token=NULL WHERE apns_token=?2 AND id<>?1",
+        params![pid, t],
+    )?;
     c.execute(
         "UPDATE phones SET apns_token=?2, sandbox=?3 WHERE id=?1",
         params![pid, t, v["sandbox"].as_bool().unwrap_or(false)],
@@ -216,17 +223,32 @@ pub const MESSAGES_SQL: &str = "SELECT seq,id,from_addr,to_addr,type,created_at,
         SELECT m.* FROM json_each(?3) j CROSS JOIN messages m
           WHERE m.type='text' AND m.to_addr='phones' AND m.from_addr=j.value AND m.stored_at>=?4 AND m.seq<?2
         UNION ALL
-        SELECT m.* FROM json_each(?3) j CROSS JOIN messages m
-          WHERE m.type='text' AND m.to_addr=?1 AND m.from_addr=j.value AND m.seq<?2
+        SELECT m.* FROM json_each(?3) j CROSS JOIN json_each(?1) d CROSS JOIN messages m
+          WHERE m.type='text' AND m.to_addr=d.value AND m.from_addr=j.value AND m.seq<?2
         UNION ALL
-        SELECT m.* FROM json_each(?3) j CROSS JOIN messages m
-          WHERE m.type='text' AND m.from_addr=?1 AND m.to_addr=j.value AND m.seq<?2
+        SELECT m.* FROM json_each(?3) j CROSS JOIN json_each(?1) d CROSS JOIN messages m
+          WHERE m.type='text' AND m.from_addr=d.value AND m.to_addr=j.value AND m.seq<?2
      ) ORDER BY seq DESC LIMIT ?5";
+
+/// The person a phone belongs to.
+fn phone_person(c: &rusqlite::Connection, pid: &str) -> rusqlite::Result<Option<String>> {
+    Ok(
+        c.query_row("SELECT person_id FROM phones WHERE id=?1", [pid], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .flatten(),
+    )
+}
 
 async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     let open = open_questions(&c, &pid, &ws)?;
+    let hidden = match phone_person(&c, &pid)? {
+        Some(p) => crate::places::hidden_of(&c, &p)?,
+        None => vec![],
+    };
     let mut items = vec![];
     for w in &ws {
         let card = c
@@ -253,6 +275,7 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
             card["outdated"] = store::phone_outdated(&c, w).into();
             // ORCH-3542: the Start tab: its dashboard address and what it pinned in Publish
             crate::pins::add_to_phone_card(&c, &app.key, &mut card);
+            card["hidden"] = hidden.contains(w).into();
             items.push(card);
         }
     }
@@ -320,16 +343,13 @@ async fn messages(
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     // Filter by sender/peer and time in SQL (indexed); broadcasts only from after this phone paired (L3).
-    let since: i64 = c.query_row(
-        "SELECT COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
-        [&pid],
-        |r| r.get(0),
-    )?;
+    let reads = crate::webapp::reads(&c, &pid)?;
+    let since = reads.since;
     let list = serde_json::to_string(&ws).unwrap_or("[]".into());
     let mut st = c.prepare(MESSAGES_SQL)?;
     let mut rows: Vec<crate::store::Msg> = st
         .query_map(
-            params![pid, after, list, since, limit as i64 + 1],
+            params![reads.ids_json(), after, list, since, limit as i64 + 1],
             msg_from_row,
         )?
         .collect::<Result<_, _>>()?;
@@ -339,7 +359,7 @@ async fn messages(
         .iter()
         .filter_map(|m| {
             let msg = store::deliverable_json(&app.key, m)?; // ORCH-3731: held back when it cannot be opened
-            let own = m.from == pid;
+            let own = reads.ids.contains(&m.from);
             let peer = if own { &m.to } else { &m.from };
             // Receipts exist on the phone's own texts only.
             let client_id = if own {
@@ -365,7 +385,7 @@ async fn messages(
     Ok(Json(json!({"items": items, "next": next})))
 }
 
-/// The v2 items of a phone, oldest first (?1 phone id, ?2 seq cursor, ?3 JSON workspace list, ?4 paired-at,
+/// The v2 items of a phone, oldest first (?1 JSON list of device ids (`webapp::reads`), ?2 seq cursor, ?3 JSON workspace list, ?4 paired-at,
 /// ?5 batch size): what its workspaces sent to it or to `phones`, what it sent to them, and the commands sent to
 /// its workspaces (their cards: the phone's person decides them, §5.4). Each part gives at most one page of
 /// sequence numbers (the earliest of each is enough for the earliest of all), UNION drops a number two parts both
@@ -377,12 +397,12 @@ pub const ITEMS_SQL: &str = "SELECT seq,id,from_addr,to_addr,type,created_at,tic
           WHERE m.type LIKE 'm2:%' AND m.to_addr='phones' AND m.from_addr=j.value AND m.stored_at>=?4 AND m.seq>?2
           ORDER BY m.seq LIMIT ?5)
         UNION
-        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
-          WHERE m.type LIKE 'm2:%' AND m.to_addr=?1 AND m.from_addr=j.value AND m.seq>?2
+        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN json_each(?1) d CROSS JOIN messages m
+          WHERE m.type LIKE 'm2:%' AND m.to_addr=d.value AND m.from_addr=j.value AND m.seq>?2
           ORDER BY m.seq LIMIT ?5)
         UNION
-        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
-          WHERE m.type LIKE 'm2:%' AND m.from_addr=?1 AND m.to_addr=j.value AND m.seq>?2
+        SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN json_each(?1) d CROSS JOIN messages m
+          WHERE m.type LIKE 'm2:%' AND m.from_addr=d.value AND m.to_addr=j.value AND m.seq>?2
           ORDER BY m.seq LIMIT ?5)
         UNION
         SELECT seq FROM (SELECT m.seq FROM json_each(?3) j CROSS JOIN messages m
@@ -413,16 +433,13 @@ async fn items(
     };
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
-    let since: i64 = c.query_row(
-        "SELECT COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
-        [&pid],
-        |r| r.get(0),
-    )?;
+    let reads = crate::webapp::reads(&c, &pid)?;
+    let since = reads.since;
     let list = serde_json::to_string(&ws).unwrap_or("[]".into());
     let mut st = c.prepare(ITEMS_SQL)?;
     let mut rows: Vec<crate::store::Msg> = st
         .query_map(
-            params![pid, after, list, since, limit as i64 + 1],
+            params![reads.ids_json(), after, list, since, limit as i64 + 1],
             msg_from_row,
         )?
         .collect::<Result<_, _>>()?;
@@ -433,7 +450,7 @@ async fn items(
         .filter_map(|m| {
             let msg = store::deliverable_json(&app.key, m)?; // ORCH-3731: held back when it cannot be opened
                                                              // the workspace the item belongs to: the other side, or for a command card its target
-            let peer = if m.from == pid || m.typ.starts_with("m2:command:") {
+            let peer = if crate::fanout::is_device(&m.from) || m.typ.starts_with("m2:command:") {
                 &m.to
             } else {
                 &m.from
@@ -445,7 +462,7 @@ async fn items(
     Ok(Json(json!({"items": items, "next": next, "more": more})))
 }
 
-/// Work-update texts for a phone, newest first (?1 phone id, ?2 JSON workspace list, ?3 paired-at, ?4 ticket or NULL,
+/// Work-update texts for a phone, newest first (?1 JSON list of device ids, ?2 JSON workspace list, ?3 paired-at, ?4 ticket or NULL,
 /// ?5 seq cursor, ?6 batch size). The same messages table as `MESSAGES_SQL`, only what workspaces sent.
 /// Most rows opened (decrypted) for one `/v1/phone/updates` request.
 const MAX_SCAN: usize = 2000;
@@ -456,8 +473,8 @@ const UPDATES_SQL: &str =
           WHERE m.type='text' AND m.to_addr='phones' AND m.from_addr=j.value AND m.stored_at>=?3
             AND (?4 IS NULL OR m.ticket=?4) AND m.seq<?5
         UNION ALL
-        SELECT m.* FROM json_each(?2) j CROSS JOIN messages m
-          WHERE m.type='text' AND m.to_addr=?1 AND m.from_addr=j.value
+        SELECT m.* FROM json_each(?2) j CROSS JOIN json_each(?1) d CROSS JOIN messages m
+          WHERE m.type='text' AND m.to_addr=d.value AND m.from_addr=j.value
             AND (?4 IS NULL OR m.ticket=?4) AND m.seq<?5
      ) ORDER BY seq DESC LIMIT ?6";
 
@@ -495,11 +512,8 @@ async fn updates(
             Ok(Json(json!({"items": [], "next": null})))
         };
     }
-    let since: i64 = c.query_row(
-        "SELECT COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
-        [&pid],
-        |r| r.get(0),
-    )?;
+    let reads = crate::webapp::reads(&c, &pid)?;
+    let since = reads.since;
     let list_json = serde_json::to_string(&list).unwrap_or("[]".into());
     // Walk the filtered view newest first, in batches, and keep the texts with `body.update`.
     let mut cursor = i64::MAX;
@@ -507,8 +521,8 @@ async fn updates(
         // `after` must be an update of this ticket in this phone's view; its seq is the cursor (no walking).
         let m: Option<store::Msg> = c
             .query_row(
-                &format!("SELECT {MSG_COLS} FROM messages WHERE id=?1 AND type='text' AND ticket=?2 AND from_addr=?3 AND ((to_addr='phones' AND stored_at>=?5) OR to_addr=?4)"),
-                params![a, t, w, pid, since],
+                &format!("SELECT {MSG_COLS} FROM messages WHERE id=?1 AND type='text' AND ticket=?2 AND from_addr=?3 AND ((to_addr='phones' AND stored_at>=?5) OR to_addr IN (SELECT value FROM json_each(?4)))"),
+                params![a, t, w, reads.ids_json(), since],
                 msg_from_row,
             )
             .optional()?;
@@ -531,7 +545,7 @@ async fn updates(
         let mut st = c.prepare_cached(UPDATES_SQL)?;
         let rows = st
             .query_map(
-                params![pid, list_json, since, ticket, cursor, 200i64],
+                params![reads.ids_json(), list_json, since, ticket, cursor, 200i64],
                 msg_from_row,
             )?
             .collect::<Result<_, _>>();
@@ -643,21 +657,17 @@ async fn blob(
     {
         let c = app.db.lock().unwrap();
         let (pid, _, ws) = auth::phone(&c, &h)?;
-        let since: i64 = c.query_row(
-            "SELECT COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
-            [&pid],
-            |r| r.get(0),
-        )?;
+        let reads = crate::webapp::reads(&c, &pid)?;
         let ok: bool = c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM blobs WHERE id=?1 AND uploader=?4)
+            "SELECT EXISTS(SELECT 1 FROM blobs WHERE id=?1 AND uploader IN (SELECT value FROM json_each(?4)))
              OR EXISTS(SELECT 1 FROM view_blobs v JOIN messages m ON m.id=v.msg_id JOIN blobs b ON b.id=v.blob_id
                WHERE v.blob_id=?1 AND m.type IN ('text','question') AND b.uploader=m.from_addr
                  AND m.from_addr IN (SELECT value FROM json_each(?2))
-                 AND ((m.to_addr='phones' AND m.stored_at>=?3) OR m.to_addr=?4))
+                 AND ((m.to_addr='phones' AND m.stored_at>=?3) OR m.to_addr IN (SELECT value FROM json_each(?4))))
              OR EXISTS(SELECT 1 FROM view_blobs v JOIN messages m ON m.id=v.msg_id JOIN blobs b ON b.id=v.blob_id
                WHERE v.blob_id=?1 AND m.type LIKE 'm2:%' AND b.uploader=m.from_addr AND m.stored_at>=?3
                  AND m.seq IN (SELECT f.seq FROM fan_rows f JOIN json_each(?2) j ON f.ws=j.value WHERE f.dev=1))",
-            params![id, serde_json::to_string(&ws).unwrap_or("[]".into()), since, pid],
+            params![id, serde_json::to_string(&ws).unwrap_or("[]".into()), reads.since, reads.ids_json()],
             |r| r.get(0),
         )?;
         if !ok {
@@ -1073,15 +1083,12 @@ async fn send(
         let reply_to = v["reply_to"].as_str();
         if let Some(r) = reply_to {
             // Only a text of this phone's own conversation with that workspace (the /v1/phone/messages view).
-            let since: i64 = c.query_row(
-                "SELECT COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
-                [&pid],
-                |r| r.get(0),
-            )?;
+            let reads = crate::webapp::reads(&c, &pid)?;
             let ok: bool = c.query_row(
                 "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1 AND type='text' AND (
-                    (from_addr=?2 AND to_addr=?3) OR (from_addr=?3 AND (to_addr=?2 OR (to_addr='phones' AND stored_at>=?4)))))",
-                params![r, pid, to, since],
+                    (from_addr IN (SELECT value FROM json_each(?2)) AND to_addr=?3)
+                    OR (from_addr=?3 AND (to_addr IN (SELECT value FROM json_each(?2)) OR (to_addr='phones' AND stored_at>=?4)))))",
+                params![r, reads.ids_json(), to, reads.since],
                 |r| r.get(0),
             )?;
             if !ok {
@@ -1534,6 +1541,8 @@ fn valid_group_id(id: &str) -> bool {
 }
 
 /// `PATCH /v1/phone/workspaces/<ws>`: mute or unmute a workspace for this phone (no push while muted).
+/// ORCH-4525: `hidden` hides it from (or shows it in) the lists of the phone's PERSON, on every device. Only the
+/// fields sent change.
 async fn patch_workspace(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -1547,17 +1556,34 @@ async fn patch_workspace(
         return Err(not_found("No such workspace."));
     }
     check("workspace_patch_request", &v)?;
-    let until = mute_until(&v["muted_until"])?;
-    match until {
-        Some(u) => c.execute(
-            "INSERT INTO phone_mutes(phone,ws,until) VALUES(?1,?2,?3) ON CONFLICT(phone,ws) DO UPDATE SET until=?3",
-            params![pid, wsid, u],
-        )?,
-        None => c.execute(
-            "DELETE FROM phone_mutes WHERE phone=?1 AND ws=?2",
-            params![pid, wsid],
-        )?,
+    // both are read before anything is written: a bad field changes nothing
+    let mute = match v.get("muted_until") {
+        Some(m) => Some(mute_until(m)?),
+        None => None,
     };
+    let tx = c.unchecked_transaction()?;
+    if let Some(hidden) = v["hidden"].as_bool() {
+        let person = phone_person(&tx, &pid)?.ok_or_else(|| not_found("No such workspace."))?;
+        if !crate::places::set_hidden(&tx, &person, &wsid, hidden)? {
+            return Err(not_found("No such workspace."));
+        }
+    }
+    match mute {
+        Some(Some(u)) => {
+            tx.execute(
+                "INSERT INTO phone_mutes(phone,ws,until) VALUES(?1,?2,?3) ON CONFLICT(phone,ws) DO UPDATE SET until=?3",
+                params![pid, wsid, u],
+            )?;
+        }
+        Some(None) => {
+            tx.execute(
+                "DELETE FROM phone_mutes WHERE phone=?1 AND ws=?2",
+                params![pid, wsid],
+            )?;
+        }
+        None => {}
+    }
+    tx.commit()?;
     let mut card = c.query_row(
         &format!("SELECT {} FROM workspaces WHERE id=?1", store::WS_CARD_COLS),
         [&wsid],
@@ -1571,6 +1597,11 @@ async fn patch_workspace(
         .into();
     card["muted_until"] = store::muted_until(&c, &pid, &wsid);
     card["can"] = store::phone_can(&c, &pid, &wsid);
+    card["hidden"] = match phone_person(&c, &pid)? {
+        Some(p) => crate::places::hidden_of(&c, &p)?.contains(&wsid),
+        None => false,
+    }
+    .into();
     Ok(Json(card))
 }
 

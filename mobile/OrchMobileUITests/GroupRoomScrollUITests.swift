@@ -3,11 +3,15 @@ import XCTest
 final class GroupRoomScrollUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
+    /// On a slow CI runner one lookup of an element here took 9 s, so a 10 s wait ended before the second look
+    /// (ORCH-5096, run 51214155958). A wait ends as soon as it is true.
+    private static let slow: TimeInterval = 30
+
     @MainActor private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
     }
 
-    @MainActor private func waitUntilHittable(_ element: XCUIElement, timeout: TimeInterval = 10,
+    @MainActor private func waitUntilHittable(_ element: XCUIElement, timeout: TimeInterval = GroupRoomScrollUITests.slow,
                                              file: StaticString = #filePath, line: UInt = #line) {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: element)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed, file: file, line: line)
@@ -18,7 +22,7 @@ final class GroupRoomScrollUITests: XCTestCase {
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES",
                                 "-mockGroups", "YES", "-mockLongGroup", "YES"]
         app.launch()
-        XCTAssertTrue(element(app, "chat-search").waitForExistence(timeout: 15))
+        XCTAssertTrue(element(app, "chat-search").waitForExistence(timeout: Self.slow))
         app.openWorkspace("ws_finance001")   // draft A: a group sits under its workspace
         return app
     }
@@ -33,7 +37,7 @@ final class GroupRoomScrollUITests: XCTestCase {
     @MainActor func testOpensAtNewestMessageAndScrollsAfterSending() {
         let app = launch()
         revealInList(app, "group-13-ws_finance001-grp_t_cartax2027").tap()
-        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: Self.slow))
         // No transcript swipe: a long room opens at its open approval card (P28), whole and above the composer;
         // "Jump to latest" then reaches the newest message.
         let card = element(app, "group-approval")
@@ -56,7 +60,7 @@ final class GroupRoomScrollUITests: XCTestCase {
         waitUntilHittable(send)
         send.tap()
         let sent = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
-        if !sent.waitForExistence(timeout: 10) { XCTFail("sent text missing; field value: \(String(describing: field.value))\n" + app.debugDescription) }
+        if !sent.waitForExistence(timeout: Self.slow) { XCTFail("sent text missing; field value: \(String(describing: field.value))\n" + app.debugDescription) }
         waitUntilHittable(sent)
     }
 
@@ -68,12 +72,12 @@ final class GroupRoomScrollUITests: XCTestCase {
     @MainActor func testJumpRowFollowsTheScrollNotTheLayout() {
         let app = launch()
         revealInList(app, "group-13-ws_finance001-grp_t_cartax2027").tap()
-        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: Self.slow))
         let jump = element(app, "jump-latest")
         waitUntilHittable(jump)
         jump.tap()
         waitUntilHittable(app.staticTexts["Group scroll message 25"])
-        XCTAssertTrue(jump.waitForNonExistence(timeout: 10), "at the end: no jump row")
+        XCTAssertTrue(jump.waitForNonExistence(timeout: Self.slow), "at the end: no jump row")
 
         let field = element(app, "composer-field")
         let send = element(app, "composer-send")
@@ -85,7 +89,7 @@ final class GroupRoomScrollUITests: XCTestCase {
             waitUntilHittable(send)
             send.tap()
             let sent = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
-            XCTAssertTrue(sent.waitForExistence(timeout: 10), "sent message \(n) shows")
+            XCTAssertTrue(sent.waitForExistence(timeout: Self.slow), "sent message \(n) shows")
             waitUntilHittable(sent)
             XCTAssertFalse(jump.exists, "the list grew at its end: it follows, the jump row stays away (message \(n))")
         }
@@ -97,7 +101,7 @@ final class GroupRoomScrollUITests: XCTestCase {
         list.swipeDown()
         waitUntilHittable(jump)
         jump.tap()
-        XCTAssertTrue(jump.waitForNonExistence(timeout: 10), "back at the end: the jump row goes")
+        XCTAssertTrue(jump.waitForNonExistence(timeout: Self.slow), "back at the end: the jump row goes")
         waitUntilHittable(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Group end follow 3")).firstMatch)
     }
 
@@ -107,22 +111,22 @@ final class GroupRoomScrollUITests: XCTestCase {
         let link = element(app, "group-open-topic")
         waitUntilHittable(link)
         link.tap()
-        XCTAssertTrue(element(app, "chat-title").waitForExistence(timeout: 10), "topic opened")
+        XCTAssertTrue(element(app, "chat-title").waitForExistence(timeout: Self.slow), "topic opened")
         element(app, "chat-back").tap()
-        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: 10), "back in the group room")
+        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: Self.slow), "back in the group room")
     }
 
     @MainActor func testOpenTopicFromGroupInfoInChatsAndHistory() {
         let app = launch()
         revealInList(app, "group-13-ws_finance001-grp_t_cartax2027").tap()
-        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: Self.slow))
         openTopicFromInfo(app)
         element(app, "group-back").tap()
         revealInList(app, "group-history").tap()
         let row = element(app, "group-13-ws_finance001-grp_t_cartax2026")
         waitUntilHittable(row)
         row.tap()
-        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: Self.slow))
         openTopicFromInfo(app)
     }
 
@@ -132,7 +136,7 @@ final class GroupRoomScrollUITests: XCTestCase {
         let row = element(app, "group-13-ws_finance001-grp_t_cartax2026")
         waitUntilHittable(row)
         row.tap()
-        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: Self.slow))
         waitUntilHittable(app.staticTexts["Read only"])
         XCTAssertFalse(element(app, "composer").exists)
     }
