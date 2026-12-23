@@ -517,11 +517,7 @@ def say(
     who = tickets.current_actor(by)
     if not who.startswith("human:") or tickets.agent_tool():
         raise Refused("Only a person writes as themselves in Chat.")
-    tickets.no_secret(root, {"text": text}, "Chat text")
-    # R5.2: the file names go into the Chat history and the helper's input like the words: the same scan
-    tickets.no_secret(
-        root, {"name": [str(f or "") for f in list(files or [])[: MAX_SAY_FILES + 1]]}, "Chat file"
-    )
+    # ORCH-4718 (owner, 22 Dec): what is written in a chat is saved with no password check
     from orch import chatlist
 
     if chat and not new:
@@ -618,9 +614,10 @@ def say(
             _set_fields(root, mid, {"mentions": chatpick.act(root, picked, text, mid, who)})
     sent = None
     with contextlib.suppress(Refused, OSError):
+        to, wire = relay.chat_wire(root, "phones", shown)
         sent = relay.send_text(
             root,
-            "phones",
+            to,
             shown,
             None,
             None,
@@ -629,6 +626,7 @@ def say(
             sender="you",
             via=tickets.PERSON_VIA,
             mid=mid,
+            wire=wire,
         )
     return {
         "id": mid,
@@ -740,18 +738,16 @@ def reply(
         for r in refs or []
         if isinstance(r, dict) and r.get("kind") == "proposal"
     ]
-    tickets.no_secret(
-        root,
-        {"text": text, **({"summary": short} if short else {}), "follow": follow, "card": card},
-        "Chat text",
-    )
+    # ORCH-4718: the words are saved with no password check; a proposal becomes a ticket, so its card keeps it
+    tickets.no_secret(root, {"card": card}, "ticket card")
     gid = tickets.general_id(root)
     if not gid or tickets.resolve(root, ticket) != gid:
         raise Refused("A Chat answer belongs to the Chat ticket.")
     if "relay" in addons.active(root):
         try:
             to, asked = _writer_phones(root, reply_to)
-            msg = relay.send_text(root, to[0], text, gid, None, reply_to, general=True, refs=refs)
+            first, wire = relay.chat_wire(root, to[0], text)
+            msg = relay.send_text(root, first, text, gid, None, reply_to, general=True, refs=refs, wire=wire)
             if short or follow:
                 with contextlib.suppress(Exception):  # the answer is saved and sent; the short line is extra
                     _set_summary(root, msg["id"], short, follow)
@@ -807,7 +803,7 @@ def _writer_phones(root: Path, reply_to: str | None) -> tuple[list[str], str]:
     body = asked.get("body") if isinstance(asked.get("body"), dict) else {}
     voice = body.get("voice") if isinstance(body.get("voice"), dict) else {}
     words = " ".join(
-        relay.clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), 300).split()
+        relay.clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), MAX_TEXT).split()
     )
     return [own[0], *[p for p in own[1:] if p in paired]], words
 
@@ -816,12 +812,14 @@ def _copy_to_phones(root: Path, phones: list[str], text: str, asked: str, first:
     """The same person's other phones get the answer too. The question was written on another phone, so it
     comes with it in one line: nobody reads an answer without its question. Never fails the answer itself,
     and never a second line in the Chat history."""
-    said = f'You asked: "{asked[:200]}"\n\n{text}' if asked else text
+    from orch import phone_results
+
+    said = f'You asked: "{phone_results.cut_hidden(root, asked, 200)}"\n\n{text}' if asked else text
     body = {k: v for k, v in first.get("body", {}).items() if k in ("general", "day", "by", "via")}
     for ph in phones:
         try:
-            relay.scan_outgoing(root, {"text": said})
-            relay._message(root, ph, "text", {**body, "text": said[:MAX_TEXT]}, None, reply_to)
+            said_ph = relay.chat_wire(root, ph, said)[1]
+            relay._message(root, ph, "text", {**body, "text": said_ph[:MAX_TEXT]}, None, reply_to)
         except (Refused, OSError, ValueError, KeyError, TypeError) as e:
             relay.log_send_failure(root, "the Chat answer for the person's other phone", e)
 
@@ -846,16 +844,6 @@ def _ticket_text(text: str) -> str:
     return text
 
 
-def _no_secret_but_own_links(root: Path, body: dict) -> None:
-    """R5.2 for a ticket chat message, with one exception (owner, ORCH-3593): a link to an app THIS workspace
-    published may carry its view token (`?token=apv_…`), so the person can open the page from the chat. The
-    scan reads the message without exactly that token in exactly that link (phone_view.mask_own_links, as for
-    a send to the person's own phones); every other token, key or secret is still refused. The ticket file
-    keeps the link without its token (tickets.drop_link_keys) and the person's own dashboard shows it whole
-    (phone_view.whole_links)."""
-    tickets.no_secret(root, phone_view.mask_own_links(root, body), "chat message")
-
-
 def ticket_hint(key: str) -> str:
     """orch's own line before a person's ticket chat message in the helper's input: where to answer."""
     return f'This message was written in the ticket\'s chat. Answer there: orch chat reply --ticket {key} "<your answer>"'
@@ -867,7 +855,6 @@ def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: 
     helper does; orch's hint line before it says where to answer. Nothing works on the ticket: it waits there
     and the next helper reads it first (the dashboard starts one, like Add to this ticket)."""
     text = _ticket_text(text)
-    _no_secret_but_own_links(root, {"text": text})
     who = tickets.current_actor(by)
     if not who.startswith("human:") or tickets.agent_tool():
         raise Refused(
@@ -895,8 +882,9 @@ def reply_ticket(root: Path, ref: str, text: str, summary: str | None = None) ->
     """The helper answers in a ticket's chat (`orch chat reply --ticket <id>` on a ticket that is not the
     workspace Chat): one chat line on the ticket by the helper."""
     text = _ticket_text(text)
-    short = tickets.clean_summary(summary) or msgsummary.require(text, None, "chat answer")  # ORCH-2539
-    _no_secret_but_own_links(root, {"text": text, **({"summary": short} if short else {})})
+    short = tickets.clean_summary(summary) or msgsummary.require(
+        text, None, "chat answer", f"orch chat reply --ticket {ref}"
+    )  # ORCH-2539
     t = _chat_ticket(root, ref)
     who = tickets.current_actor()
     mid = tickets.chat_line_id()
@@ -1017,7 +1005,12 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
         helper = tickets.current_actor(
             "agent:" + (re.sub(r"[^a-z0-9_.@-]+", "-", helper_name(root).lower()).strip("-")[:64] or "helper")
         )
-        note = "\n\n".join("You: " + m.get("text", "") for m in conversation if m.get("by") == "you")
+        from orch import chatlist
+
+        # a line that holds a password stays in the chat: the ticket's note is checked, the click never refused
+        note = "\n\n".join(
+            "You: " + chatlist._kept(root, m.get("text", "")) for m in conversation if m.get("by") == "you"
+        )
         # Ticket notes have a 2000-character schema limit; history keeps every complete text.
         t = (
             tickets.load(root, making["id"])
@@ -1050,7 +1043,7 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                     else relay._by_relay(m["by"])
                     if _from_workspace(m)
                     else helper,
-                    m.get("text", ""),
+                    chatlist._kept(root, m.get("text", "")),
                     via,
                 )
                 ticket["history"][-1]["at"] = m.get("at", ticket["history"][-1]["at"])

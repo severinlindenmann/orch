@@ -7,7 +7,9 @@ const cw = require(path.join(__dirname, '../src/orch_dashboard/web/pages/chatwor
 
 test('a pick says what it will do, and never promises a tell without a phone', () => {
   assert.equal(cw.cwDoes({kind:'person', label:'Anna', can_tell:true}), 'Anna gets told');
-  assert.equal(cw.cwDoes({kind:'person', label:'Anna', can_tell:false}), 'Anna has no phone to tell');
+  assert.equal(cw.cwDoes({kind:'person', label:'Anna', can_tell:false, relay:true}), 'Anna has no phone to tell');
+  assert.equal(cw.cwDoes({kind:'person', label:'Anna', can_tell:false, relay:false}), 'Anna is not told', 'no relay: no word about phones');
+  assert.equal(cw.cwDid({kind:'person', label:'Anna', result:'no_relay'}), 'Anna was not told');
   assert.equal(cw.cwDoes({kind:'helper', label:'Empty helper 2'}), 'Empty helper 2 is asked too');
   assert.equal(cw.cwDoes({kind:'ticket', label:'ORCH-12'}), 'The helper gets the context of ORCH-12');
 });

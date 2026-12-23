@@ -20,7 +20,7 @@
     if (d.choice === 'always') return sc.of === 'workspace' ? 'Always, anywhere in this workspace' : sc.of === 'ticket' ? 'Always, on this ticket' : 'Always, in this chat';
     return d.choice === 'no' ? 'No' : '';
   }
-  const detailsFold = (m) => (m.details ? `<details class="x-details" data-fold="${esc(m.id)}"><summary class="meta">Details</summary><p class="x-pre">${esc(m.details)}</p></details>` : '');
+  const detailsFold = (m) => (m.details ? `<details class="x-details" data-fold="${esc(m.id)}"><summary class="meta">Details</summary><p class="x-pre">${rich(m.details)}</p></details>` : '');
   function cardFoot(m, open) {
     if (!open) return '';
     if (F.busy[m.id]) return `<p class="qstatus pending" role="status"><span class="spinner x-spin" aria-hidden="true"></span> Sending…</p>`;
@@ -31,7 +31,7 @@
     const opts = Array.isArray(rq.options) ? rq.options : [];
     const buttons = open ? `<div class="qoptions x-qoptions">${opts.map((o) => `<button type="button" class="btn qoption${o.recommended ? ' suggested' : ''}" data-v2-answer="${esc(o.id)}" data-item="${esc(m.id)}"${dis}><span>${esc(o.label)}</span>${o.recommended ? '<span class="suggested-label">Suggested</span>' : ''}</button>`).join('')}</div>` : '';
     const waits = RANK[st.value] < 2 && !mayAct(m) ? '<p class="meta">Someone else answers this.</p>' : '';
-    return `<section class="qcard" aria-label="Question" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}Question</p><h3>${esc(m.summary)}</h3>${detailsFold(m)}${buttons}${cardFoot(m, open)}${waits}${settledLine(m)}</section>`;
+    return `<section class="qcard" aria-label="Question" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}Question</p><h3>${rich(m.summary)}</h3>${detailsFold(m)}${buttons}${cardFoot(m, open)}${waits}${settledLine(m)}</section>`;
   }
   const DOES = { start_ticket: 'start a ticket here', make_ticket: 'make a ticket here', open_chat: 'open a chat with you' };
   const DOING = { start_ticket: 'start tickets', make_ticket: 'make tickets', open_chat: 'open chats' };
@@ -53,7 +53,7 @@
     const buttons = open ? `<div class="x-decide"><button type="button" class="btn primary" data-v2-decide="allow_once" data-item="${esc(m.id)}"${dis}>Allow once</button><button type="button" class="btn" data-v2-decide="no" data-item="${esc(m.id)}"${dis}>No</button>
       <details class="x-more" data-more="${esc(m.id)}"${F.moreOpen === m.id ? ' open' : ''}><summary class="btn ghost"${dis ? ' aria-disabled="true"' : ''}>More…</summary><div class="x-more-pop">${scopes.map(([k, w]) => `<button type="button" class="btn" data-v2-decide="always" data-scope="${k}" data-item="${esc(m.id)}"${dis}>${esc(w)}</button>`).join('')}</div></details></div>` : '';
     return `<section class="qcard" aria-label="Command" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}${esc(who)} wants to ${esc(DOES[m.subtype] || 'do something here')}</p>
-      <h3>${esc(c.title || m.summary)}</h3><p class="meta">In ${esc(target)} · ${esc(tkt)}</p>${c.task ? `<p class="x-pre x-task">${esc(c.task)}</p>` : ''}${detailsFold(m)}${buttons}${cardFoot(m, open)}${settledLine(m)}</section>`;
+      <h3>${esc(c.title || m.summary)}</h3><p class="meta">In ${esc(target)} · ${esc(tkt)}</p>${c.task ? `<p class="x-pre x-task">${rich(c.task)}</p>` : ''}${detailsFold(m)}${buttons}${cardFoot(m, open)}${settledLine(m)}</section>`;
   }
   // "Read on the phone" under the last line another reader of this person saw (§12.6: shows the others' marks).
   function othersRead(chat) {

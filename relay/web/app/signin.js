@@ -12,12 +12,21 @@
   const webMark = (on) => { try { if (on) localStorage.setItem(WEBMARK, '1'); else localStorage.removeItem(WEBMARK); } catch (_) { /* private window */ } };
   const hadWeb = () => { try { return localStorage.getItem(WEBMARK) === '1'; } catch (_) { return false; } };
   // signed out or cut: the keys, the kept feed, the pictures and what the page shows all go
+  // the large view of a sent picture keeps nothing once it is closed or the person is signed out
+  function pictureClear() {
+    const dlg = document.getElementById('picture'); if (!dlg) return;
+    const img = dlg.querySelector('img'), get = dlg.querySelector('[data-download]');
+    img.removeAttribute('src'); img.alt = ''; dlg.querySelector('h2').textContent = '';
+    get.dataset.download = ''; delete get.dataset.name;
+  }
   function endSession(state) {
     webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
     DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer);
     Object.assign(D, { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false });
     for (const id of ['b-list', 'b-thread']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
     V.shown = null;
+    for (const d of document.querySelectorAll('dialog[open]')) d.close();
+    pictureClear();
     setState(state);
   }
   function cut() { endSession('cut'); }

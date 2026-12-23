@@ -90,7 +90,7 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
 
   // ORCH-4939 at phone width: the box's hint is readable in full, a text on its way has one mark (the clock)
   await page.setViewportSize({ width: 390, height: 844 });
-  const hintFits = () => page.locator('[data-composer] input[name=text]').evaluate((el) => {
+  const hintFits = () => page.locator('[data-composer] [name=text]').evaluate((el) => {
     const cs = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
     g.font = cs.font;
     return g.measureText(el.placeholder).width <= el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);

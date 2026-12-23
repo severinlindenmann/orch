@@ -4,6 +4,7 @@
   "adapters": {
     "claude": {
       "label": "Claude",
+      "install_url": "https://code.claude.com/docs/en/quickstart",
       "provider": "anthropic",
       "detect": { "binary": "claude", "env_any": ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"] },
       "prompt_via": "arg",
@@ -59,7 +60,7 @@
       "hooks": { "SessionStart": "orch run event --kind session", "Stop": "orch run event --kind idle", "StopFailure": "orch run event --kind idle", "Notification": "orch run event --kind attention", "UserPromptSubmit": "orch run event --kind working" },
       "session": { "id": "chosen-by-orch", "hand_started": "hook:SessionStart", "notices": "task-notification", "missing": "No conversation found with session ID", "transcript": { "dir_env": "CLAUDE_CONFIG_DIR", "home": ".claude", "path": ["projects", "{folder}", "{session}.jsonl"] }, "chat_files": { "dir_env": "CLAUDE_CONFIG_DIR", "home": ".claude", "glob": "projects/*/{session}.jsonl", "lines": "chat" } },
       "dir_args": { "after": "claude", "args": ["--add-dir", "{dir}"] },
-      "mcp_handover": { "format": "servers-json/1", "args": ["--mcp-config", "{mcp_file}"], "strict_args": ["--strict-mcp-config"], "home_env": "CLAUDE_CONFIG_DIR", "own": [{ "file": "{tool_home}/.claude.json", "format": "json", "path": ["mcpServers"] }, { "file": "{tool_home}/.claude.json", "format": "json", "path": ["projects", "{folder}", "mcpServers"] }, { "file": "{folder}/.mcp.json", "format": "json", "path": ["mcpServers"] }] },
+      "mcp_handover": { "format": "servers-json/1", "args": ["--mcp-config", "{mcp_file}"], "strict_args": ["--strict-mcp-config"], "block_args": ["--disallowedTools", "mcp__{server}__{tool_id}"], "home_env": "CLAUDE_CONFIG_DIR", "own": [{ "file": "{tool_home}/.claude.json", "format": "json", "path": ["mcpServers"] }, { "file": "{tool_home}/.claude.json", "format": "json", "path": ["projects", "{folder}", "mcpServers"] }, { "file": "{folder}/.mcp.json", "format": "json", "path": ["mcpServers"] }] },
       "account_connectors": { "label": "claude.ai connectors", "off_env": { "ENABLE_CLAUDEAI_MCP_SERVERS": "false" } },
       "personal_skills": { "folders": ["{home}/.claude/skills"], "each": { "key": "skillOverrides", "off": "off" }, "account_off": { "syncClaudeAiSkills": false, "syncClaudeAiPlugins": false } },
       "capabilities": { "resume": true, "choose_session_id": true, "interactive_tmux": true, "hooks": true, "stream": true, "permission_retry": true, "subagents": true, "usage": true },
@@ -67,6 +68,7 @@
     },
     "codex": {
       "label": "Codex",
+      "install_url": "https://learn.chatgpt.com/docs/codex/cli",
       "provider": "openai",
       "detect": { "binary": "codex", "env_prefix": "CODEX_" },
       "prompt_via": "arg",
@@ -92,6 +94,7 @@
     },
     "copilot": {
       "label": "Copilot",
+      "install_url": "https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli",
       "provider": "github",
       "detect": { "binary": "copilot", "env_any": ["COPILOT_CLI", "COPILOT_AGENT_SESSION_ID"] },
       "prompt_via": "stdin",
@@ -109,7 +112,7 @@
       },
       "permission_choices": [{ "mode": "ask", "label": "Default" }, { "mode": "auto", "label": "Allow all tools" }, { "mode": "full", "label": "Allow all" }],
       "store_args": { "after": "--no-ask-user", "args": ["--add-dir", "{store}"] },
-      "mcp_handover": { "format": "local-json/1", "args": ["--additional-mcp-config", "@{mcp_file}"], "if_help_has": "--additional-mcp-config", "strict_args": [], "own_off": { "if_help_has": "--disable-mcp-server", "args": ["--disable-mcp-server", "{name}"] }, "home_env": "COPILOT_HOME", "home": ".copilot", "own": [{ "file": "{tool_home}/mcp-config.json", "format": "json", "path": ["mcpServers"] }] },
+      "mcp_handover": { "format": "local-json/1", "args": ["--additional-mcp-config", "@{mcp_file}"], "if_help_has": "--additional-mcp-config", "strict_args": [], "block_args": ["--deny-tool={server}({tool})"], "own_off": { "if_help_has": "--disable-mcp-server", "args": ["--disable-mcp-server", "{name}"] }, "home_env": "COPILOT_HOME", "home": ".copilot", "own": [{ "file": "{tool_home}/mcp-config.json", "format": "json", "path": ["mcpServers"] }] },
       "hooks": null,
       "session": { "id": "chosen-by-orch", "missing": "No session, task, or name matched", "transcript": { "dir_env": "COPILOT_HOME", "home": ".copilot", "path": ["session-state", "{session}", "events.jsonl"] } },
       "capabilities": { "resume": true, "choose_session_id": true, "interactive_tmux": false, "hooks": false, "stream": false, "permission_retry": false, "subagents": false, "usage": false },

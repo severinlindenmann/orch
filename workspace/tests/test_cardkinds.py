@@ -169,7 +169,7 @@ def test_a_helpers_question_without_answers_is_refused(proj, run, new_ticket, mo
     monkeypatch.setattr(tickets, "attended", lambda: False)
     for who in (["--by", "agent:x"], []):  # nobody named and no terminal is a helper too
         code, out, err = run("ask", tid, "Which hotel?", *who)
-        assert code != 0 and cardkinds.ASK_NEEDS_ANSWERS in err, out + err
+        assert code != 0 and cardkinds.ASK_NEEDS_ANSWERS.replace("<id>", tid) in err, out + err
         assert "--option" in err and "--recommend" in err
     assert tickets.load(proj, tid)["questions"] == []
     # the more telling refusals come first
@@ -190,7 +190,7 @@ def test_a_persons_own_question_without_answers_keeps_the_hint(proj, run, new_ti
     assert code == 0 and cardkinds.ASK_HINT in out, out + err
     monkeypatch.setenv("ORCH_AGENT", "claude")
     code, _, err = run("ask", tid, "And what else?", "--by", "human:tester")
-    assert code != 0 and cardkinds.ASK_NEEDS_ANSWERS in err
+    assert code != 0 and cardkinds.ASK_NEEDS_ANSWERS.replace("<id>", tid) in err
 
 
 def test_refusals_apply_to_cards_only_by_length():
