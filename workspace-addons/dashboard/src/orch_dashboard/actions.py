@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import people, runfiles
-from .data import forget_static, publish_connected, run_orch
+from .data import forget_static, publish_connected, publish_limit_mb, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
 from .mobile import (
@@ -2653,7 +2653,6 @@ def space_todo(root: Path, orch_bin: str | None, args, session: bool = False) ->
     checked like a ticket's (type, size), written to a folder of its own for this click, handed to
     `orch space todo --file` (orch copies it into the space) and the folder is removed again."""
     import shutil
-    import tempfile
 
     if not isinstance(args, dict):
         raise BadRequest("The arguments must be an object.")
@@ -3267,13 +3266,14 @@ def human_env(root: Path, orch_bin: str) -> dict:
     return child_env(env, orch_bin)
 
 
-SHARE_MAX = (
-    3 * 1024 * 1024
-)  # raw bytes of a file picked in the browser (the request body is capped at 5 MB as base64)
+SHARE_PIECE = 3 * 1024 * 1024  # raw bytes of one piece of a picked file; the page sends a file piece by piece
+SHARE_SECONDS = 960  # the most one upload to the sharing server may take (the server itself gives it 900 s)
+_UPLOAD = re.compile(r"[0-9a-f]{32}")
 
 
-def _sweep_shares(parent: Path, older_than: float = 600.0) -> None:
-    """Remove copies a crashed share left behind (folders s-* older than 10 minutes, inside the share folder)."""
+def _sweep_shares(parent: Path, older_than: float = SHARE_SECONDS + 60) -> None:
+    """Remove copies a crashed share left behind (folders s-* inside the share folder, older than the
+    longest upload to the sharing server: never one that is still being shared)."""
     now = time.time()
     for d in parent.glob("s-*"):
         try:
@@ -3283,52 +3283,149 @@ def _sweep_shares(parent: Path, older_than: float = 600.0) -> None:
             continue
 
 
-def share_file(root: Path, orch_bin: str | None, args, session: bool = False) -> tuple[int, str, dict | None]:
-    """Share a file picked in the browser: `orch publish file` on a private copy under .orch/run/share, removed
-    right after. The link (which holds the key) never goes back to the page: the list shows the new row."""
-    if not isinstance(args, dict) or set(args) - {"name", "data", "days"}:
-        raise BadRequest("That file could not be read. Add it again.")
-    name = args.get("name")
-    if not isinstance(name, str) or not name.strip() or len(name) > 240 or "\x00" in name:
+def _share_name(name, windows: bool = os.name == "nt") -> str:
+    """The picked file's own name, exactly as it is (ORCH-5075): `orch publish file` decides by the name what is
+    a secrets file (.env, *.pem), and the person who opens the link sees it. A name this computer can't keep as
+    it is gets refused, never changed: a changed name could slip past that rule."""
+    if not isinstance(name, str) or not name.strip() or len(name) > 240:
         raise BadRequest("That file name is not allowed.")
-    base = re.sub(r"[^A-Za-z0-9._ -]", "_", name.replace("\\", "/").rsplit("/", 1)[-1]).lstrip(".")[:120]
-    if not base:
-        raise BadRequest("That file name is not allowed.")
-    days = args.get("days", 7)
-    if type(days) is not int or not 1 <= days <= 90:
-        raise BadRequest("Choose a whole number of days from 1 to 90.")
-    try:
-        raw = base64.b64decode(args.get("data") or "", validate=True)
-    except (ValueError, TypeError):
-        raise BadRequest("That file could not be read. Add it again.") from None
-    if not raw:
-        raise BadRequest("That file is empty. Pick a file with something in it.")
-    if len(raw) > SHARE_MAX:
-        raise BadRequest("That file is over 3 MB. Share bigger files with `orch publish file` in a terminal.")
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    if not base.strip() or base in (".", "..") or re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", base):
+        raise BadRequest("That file name is not allowed. Rename the file and share it again.")
+    if len(base.encode("utf-8")) > 255:  # the most a Linux folder keeps
+        raise BadRequest("That file name is too long. Give the file a shorter name and share it again.")
+    if windows and (re.search(r'[<>:"|?*]', base) or base[-1] in ". "):
+        raise BadRequest("Windows can't keep that file name. Rename the file and share it again.")
+    return base
+
+
+def _share_ready(root: Path, orch_bin: str | None, session: bool, connected: bool = True) -> None:
     if not orch_bin:
         raise Unavailable("The orch command is not available here.")
     if orch_bin == SELF and not session:
         raise NeedsPerson(SIGNIN)
-    if not publish_connected(root, orch_bin):
+    if connected and not publish_connected(root, orch_bin):
         raise BadRequest("Sharing is not set up here.")
+
+
+def _share_parent(root: Path) -> Path:
     try:  # no link at any level, 0700; anything else fails closed in plain words
         parent = runfiles.run_dir(root, "share")
         _sweep_shares(parent)
-        folder = Path(tempfile.mkdtemp(prefix="s-", dir=parent))
+        return parent
     except (RuntimeError, OSError):
         raise BadRequest("This folder can't be used to share a file right now.") from None
+
+
+def _share_folder(parent: Path, upload) -> Path:
+    if not isinstance(upload, str) or not _UPLOAD.fullmatch(upload):
+        raise BadRequest("That file could not be read. Add it again.")
+    folder = parent / f"s-{upload}"
+    if runfiles.is_link(folder):
+        raise BadRequest("This folder can't be used to share a file right now.")
+    return folder
+
+
+def share_piece(
+    root: Path, orch_bin: str | None, args, session: bool = False
+) -> tuple[int, str, dict | None]:
+    """One piece of a file picked in the browser (ORCH-5077), kept in a private folder under .orch/run/share until
+    `link.share` names the upload. `at` is where the piece starts; the first one also makes the folder and asks the
+    sharing server how big a file may be, before the rest is sent. `drop`: the person closed the window."""
+    if not isinstance(args, dict) or set(args) - {"upload", "at", "size", "data", "drop"}:
+        raise BadRequest("That file could not be read. Add it again.")
+    # the sharing server is asked once per file (its answer also says how big a file may be), not once per piece
+    _share_ready(root, orch_bin, session, connected=args.get("at") == 0)
+    parent = _share_parent(root)
+    folder = _share_folder(parent, args.get("upload"))
+    if args.get("drop") is True:
+        shutil.rmtree(folder, ignore_errors=True)
+        return 200, "", None
+    at, size = args.get("at"), args.get("size")
+    if type(at) is not int or type(size) is not int or at < 0 or size < 0:
+        raise BadRequest("That file could not be read. Add it again.")
+    if size == 0:
+        raise BadRequest("That file is empty. Pick a file with something in it.")
     try:
-        os.chmod(folder, 0o700)
-        path = folder / base
-        path.write_bytes(raw)
-        os.chmod(path, 0o600)
+        raw = base64.b64decode(args.get("data") or "", validate=True)
+    except (ValueError, TypeError):
+        raise BadRequest("That file could not be read. Add it again.") from None
+    if not raw or len(raw) > SHARE_PIECE or at + len(raw) > size:
+        raise BadRequest("That file could not be read. Add it again.")
+    part = folder / "part"
+    try:
+        if at == 0 and not folder.exists():
+            mb = publish_limit_mb(root)
+            if mb and size > mb * 1024 * 1024:
+                raise BadRequest(
+                    f"That file is over {mb} MB, the most your sharing server takes. Share a smaller file."
+                )
+            if size > shutil.disk_usage(parent).free:
+                raise BadRequest(
+                    "This computer has too little free space for that file. Free some space and try again."
+                )
+            folder.mkdir(mode=0o700)
+            os.chmod(folder, 0o700)
+            (folder / "size").write_text(str(size), encoding="ascii")
+            part.touch(mode=0o600)
+            os.chmod(part, 0o600)
+        if not folder.is_dir() or (folder / "size").read_text(encoding="ascii") != str(size):
+            raise BadRequest("That upload stopped half way. Share the file again.")
+        have = part.stat().st_size
+        if have == at + len(raw):  # sent again after a lost answer: it is there already
+            return 200, "", None
+        if have != at:
+            raise BadRequest("That upload stopped half way. Share the file again.")
+        with open(part, "ab") as f:
+            f.write(raw)
+        os.utime(folder)  # still arriving: not a leftover for _sweep_shares
+    except OSError:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise BadRequest("That file could not be saved here. Share it again.") from None
+    return 200, "", None
+
+
+def share_file(root: Path, orch_bin: str | None, args, session: bool = False) -> tuple[int, str, dict | None]:
+    """Share a file the page sent piece by piece (share_piece): `orch publish file` on that private copy, removed
+    right after. The link (which holds the key) never goes back to the page: the list shows the new row."""
+    if not isinstance(args, dict) or set(args) - {"name", "upload", "days", "note"}:
+        raise BadRequest("That file could not be read. Add it again.")
+    _share_ready(root, orch_bin, session)
+    folder = _share_folder(_share_parent(root), args.get("upload"))
+    try:
+        base = _share_name(args.get("name"))
+        days = args.get("days", 7)
+        if type(days) is not int or not 1 <= days <= 90:
+            raise BadRequest("Choose a whole number of days from 1 to 90.")
+        note = args.get("note") or ""
+        if not isinstance(note, str) or len(note) > 280 or "\x00" in note:
+            raise BadRequest("The note is too long. Keep it to 280 characters.")
+        try:
+            size = (folder / "part").stat().st_size
+            whole = (folder / "size").read_text(encoding="ascii") == str(size)
+        except OSError:
+            whole = False
+        if not whole:
+            raise BadRequest("That upload stopped half way. Share the file again.")
+        path = folder / "f" / base  # a folder of its own: the picked name may be any name
+        try:
+            path.parent.mkdir(mode=0o700)
+            os.replace(folder / "part", path)
+        except OSError:  # a name this folder can't hold
+            raise BadRequest(
+                "That file could not be saved here: give it a shorter name and try again."
+            ) from None
         r = _run(
-            [*argv0(orch_bin), "publish", "file", str(path), "--days", str(days), "--json"],
+            [
+                *(*argv0(orch_bin), "publish", "file", str(path), "--days", str(days)),
+                *([f"--note={note}"] if note.strip() else []),
+                "--json",
+            ],
             check=False,
             cwd=root,
             capture_output=True,
             text=True,
-            timeout=90,
+            timeout=min(SHARE_SECONDS, 90 + size // (100 * 1024)),
             stdin=subprocess.DEVNULL,
             env=human_env(root, orch_bin),
         )
@@ -3504,6 +3601,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(
             owner_only_why(op)
         )  # ORCH-4980: the server refuses it first; this is the second wall
+    if op == "link.upload":
+        return share_piece(root, orch_bin, args, session)
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op == "addon.link":  # an add-on from a git link (ORCH-4320)

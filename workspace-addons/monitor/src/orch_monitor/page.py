@@ -275,8 +275,15 @@ def feed(status: dict[str, Any], cid: str) -> list[dict[str, Any]]:
 
 
 def rules(status: dict[str, Any]) -> dict[str, Any]:
-    rows = []
+    """The Rules card. A rule for another computer shows only when that computer is connected (ORCH-5054); the card
+    says in one line how many wait."""
+    others = {c.get("id") for c in status.get("computers") or []} - {"this"}
+    rows, hidden = [], 0
     for r in status.get("rules") or []:
+        comp = r.get("computer") or "this"
+        if comp != "this" and not (others if comp == "others" else comp in others):
+            hidden += 1
+            continue
         state = r.get("state") or "off"
         pill, tone = STATE_PILL.get(state, STATE_PILL["off"])
         row = {
@@ -290,9 +297,7 @@ def rules(status: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(r.get("when"), str) and isinstance(r.get("then"), str)
                 else str(r.get("describe") or "")
             ),
-            "who": "Built in"
-            if r.get("builtin")
-            else (f"Set up by the helper on {r['made_by']}" if r.get("made_by") else ""),
+            "who": "" if r.get("builtin") or not r.get("made_by") else f"Set up by the helper on {r['made_by']}",
         }
         last = r.get("last")
         if last and last.get("text"):
@@ -307,7 +312,14 @@ def rules(status: dict[str, Any]) -> dict[str, Any]:
     on = sum(1 for r in rows if r["state"] == "on")
     trying = sum(1 for r in rows if r["state"] == "trying")
     meta = f"{on} on" + (f", {trying} trying" if trying else "")
-    return {"rows": rows, "meta": meta, "count": len(rows)}
+    out = {"rows": rows, "meta": meta, "count": len(rows)}
+    if hidden:
+        one = hidden == 1
+        out["more"] = (
+            f"{hidden} more {'rule is' if one else 'rules are'} for another computer. "
+            f"{'It shows' if one else 'They show'} here once one is connected."
+        )
+    return out
 
 
 def overview(status: dict[str, Any]) -> list[dict[str, Any]]:
@@ -564,7 +576,9 @@ def from_api(
                 "title": r.get("title") or r["id"],
                 "builtin": str(r["id"]).startswith("b-"),
                 "state": r.get("state") or "on",
-                "describe": r.get("describe"),
+                # the page never shows the command line's technical line (`rules.describe`) of a real rule
+                "describe": w.rule_sentence(r) if "watch" in r else r.get("describe"),
+                "computer": r.get("computer") or "this",
                 "made_by": r.get("made_by_ticket") or None,
                 "last": last.get(r["id"]),
             }

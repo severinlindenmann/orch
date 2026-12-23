@@ -306,6 +306,11 @@ pub fn remove_phone(c: &Connection, pid: &str) -> rusqlite::Result<Vec<String>> 
         "DELETE FROM read_marks WHERE reader=?1",
         [format!("human:{pid}")],
     )?;
+    // ORCH-4940: the person's next browser still reads what this device could read
+    c.execute(
+        "UPDATE person_devices SET ended_at=?2 WHERE device=?1",
+        rusqlite::params![pid, now()],
+    )?;
     Ok(old)
 }
 
