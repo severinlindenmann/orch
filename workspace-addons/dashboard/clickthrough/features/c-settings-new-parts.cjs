@@ -35,7 +35,7 @@ module.exports = {
     must(!(await small.count()), 'a model list is offered for a helper that takes none');
     await shot('own-model', k('settings-card-models'));
     // a helper that takes a model (its stand-in program): Small bug on the small model, then orch picks again
-    await act('config.agent', () => k('settings-agent-claude').click());
+    await act('config.agent', () => page.locator('input[name="settings-agent"]:not([value="standin"]):not([disabled])').first().click());
     await reload();
     await small.waitFor({ timeout: 20000 });
     await shot('model-list', k('settings-card-models'));
