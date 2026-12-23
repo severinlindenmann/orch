@@ -69,6 +69,21 @@ module.exports = {
     await reload();
     await k('queue-chain-' + after).waitFor({ timeout: 15000 });
     must(!/Queue: check the welcome text/.test(await k('queue-chain-' + first).innerText()), 'after Don’t wait the ticket still hangs under the first one');
+
+    // ORCH-4959: the ticket another one waits for has its title when it is in Backlog, and a chain at a set time shows once
+    const parked = id('ticket', 'new', 'Queue: pick the greeting'), then = id('ticket', 'new', 'Queue: print the greeting');
+    const later = id('ticket', 'new', 'Queue: open the shop'), last = id('ticket', 'new', 'Queue: greet the first guest');
+    orchAsPerson('wait', then, '--on', 'ticket:' + parked, '--event', 'review');
+    orchAsPerson('wait', later, '--until', '2031-03-04T09:00');
+    orchAsPerson('wait', last, '--on', 'ticket:' + later, '--event', 'review');
+    await reload();
+    await k('queue-chain-' + parked).waitFor({ timeout: 15000 });
+    must(/Queue: pick the greeting[\s\S]*Queue: print the greeting/.test(await k('queue-chain-' + parked).innerText()), 'the followed ticket in Backlog has no title');
+    const named = await page.locator('.queue-body .queue-t').allInnerTexts();
+    must(!named.some(n => /^t_/.test(n)), 'the Queue tab shows an internal id: ' + named);
+    must(named.filter(n => n === 'Queue: greet the first guest').length === 1 && named.filter(n => n === 'Queue: open the shop').length === 1, 'the chain at a set time is not listed once: ' + named);
+    await shot('queue-followed', k('queue-card-after'));
+    [then, later, last].forEach(x => orchAsPerson('ticket', 'status', x, 'open'));
     orchAsPerson('ticket', 'status', first, 'open');
     orchAsPerson('ticket', 'status', after, 'open');
   },

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +26,7 @@ from pathlib import Path
 PRIORITIES = ("high", "normal", "low")
 OPEN = ("open", "ready", "active", "waiting", "blocked")  # a ticket nobody finished
 STEP = 5  # minutes: every time is "about", so it is rounded to this
+ID = re.compile(r"t_[a-z0-9]+")  # a ticket's internal id: never shown
 MAX_ROWS = 200  # a page never lists more rows than this in one group
 
 
@@ -126,10 +128,13 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         st = runs_live.line_status(root)
         held_line = st.get("why") if st else None
     shown = {r["id"] for r in running} | {x["id"] for x in line} | {x["id"] for x in picks}
-    rows = []
+    rows, unlisted = [], []
     for t in core.list_all(root):
         # a helper still at work on a ticket in Review holds a place too: its ticket is listed so it is counted
-        if not isinstance(t, dict) or (t.get("status") not in OPEN and t.get("id") not in shown):
+        if not isinstance(t, dict):
+            continue
+        if t.get("status") not in OPEN and t.get("id") not in shown:
+            unlisted.append(t)
             continue
         why = None
         if t["id"] not in shown and t.get("status") in ("ready", "open"):
@@ -151,6 +156,13 @@ def gather(root: Path, now: float | None = None) -> dict | None:
                 "why_not": why,
             }
         )
+    # a ticket in Review, Done or Dropped that a listed one waits for: only its name is needed (ORCH-4959)
+    waited = {str((r["waiting_on"] or {}).get("ref") or "").lower() for r in rows}
+    others = [
+        {"id": t["id"], "key": t.get("key") or t["id"], "title": str(t.get("title") or "")[:300]}
+        for t in unlisted
+        if isinstance(t.get("id"), str) and {t["id"], str(t.get("key")).lower()} & waited
+    ]
     return {
         "now": now,
         "settings": {
@@ -167,6 +179,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         "line": line,
         "picks": picks,
         "tickets": rows,
+        "others": others,
     }
 
 
@@ -309,6 +322,18 @@ def build(f: dict) -> dict:
     for r in run_rows:
         if r["state"] == "quiet":
             need_rows.append({**ref(by_id[r["id"]]), "why": "quiet", "quiet_min": r["quiet_min"]})
+
+    # ---- the name of the ticket each one waits for, also when it is not on this page: never a bare id (ORCH-4959)
+    named = {t["id"]: t for t in [*(f.get("others") or []), *by_id.values()]}
+    id_of = {str(t.get("key")).lower(): i for i, t in named.items()}
+    for a in after_rows:
+        on = a["on_key"]
+        if (by_id[a["id"]].get("waiting_on") or {}).get("workspace"):
+            a["on"] = None  # a ticket of another workspace: the same number here is a different ticket
+        else:
+            a["on"] = on if on in named else id_of.get(on.lower())
+        t = named.get(a["on"]) or {}
+        a["on_title"] = t.get("title") or t.get("key") or ("" if ID.fullmatch(on) else on)
 
     # ---- one schedule for every start
     limit = s.get("live_max") or math.inf

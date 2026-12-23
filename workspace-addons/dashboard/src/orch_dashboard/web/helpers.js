@@ -59,6 +59,8 @@
       const kids = arr(all).filter(o => o && t && o.parent === t.id), done = kids.filter(o => o.status === 'done' || o.status === 'dropped').length;
       return 'Waits for its sub-tickets' + (kids.length ? ' (' + done + ' of ' + kids.length + ' done)' : '');
     }
+    // ORCH-4959: a pull request by its number, never its address
+    if (w.kind === 'pr') { const n = /\/pull\/(\d+)/.exec(ref); return 'Waits for ' + (n ? 'pull request #' + n[1] : 'a pull request'); }
     // ORCH-2523: a wake time that has passed is due now, never "Waits until" a time that is gone
     if (w.kind === 'time' && w.until && Date.parse(w.until) <= Date.now()) return 'Due now, set for ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     if (w.kind === 'time' && w.until) return 'Waits until ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
@@ -959,6 +961,8 @@
     const every = /^\*\/(\d{1,2})$/.exec(mi);
     if (every && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every ' + every[1] + ' minutes';
     if (num(mi) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every hour at :' + String(mi).padStart(2, '0');
+    const hours = /^\*\/(\d{1,2})$/.exec(hr), step = hours ? +hours[1] : 0;
+    if (num(mi) && step && 24 % step === 0 && step < 24 && dom === '*' && mon === '*' && dow === '*') return (step === 1 ? 'Every hour' : 'Every ' + step + ' hours') + ' at :' + String(mi).padStart(2, '0');
     if (!num(mi) || !num(hr) || mon !== '*') return raw;
     if (dom === '*' && dow === '*') return 'Every day at ' + at();
     if (dom === '*' && dow === '1-5') return 'Weekdays at ' + at();

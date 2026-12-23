@@ -71,15 +71,19 @@
   function body() {
     const P = plan(), fol = list => list.reduce((n, x) => n + below(x.key).length, 0);
     const asking = M.skipped.filter(x => x.why === 'answer'), stuck = M.running.filter(r => r.signal === 'quiet');
-    const need = asking.map(x => row(x.key, { st: 'orch has a question', end: `<a class="btn primary sm" href="${QUESTION}" aria-label="Answer: ${esc(name(x.key))}">Answer</a>` }))
+    const need = asking.map(x => chain(x.key, row(x.key, { st: 'orch has a question', end: `<a class="btn primary sm" href="${QUESTION}" aria-label="Answer: ${esc(name(x.key))}">Answer</a>` }), P))
       .concat(stuck.map(r => row(r.key, { st: runSays(r), warn: true, end: `<a class="btn outline sm" href="${TICKET}" aria-label="Open ${esc(name(r.key))}">Open</a>` })));
     const WONT = { hold: ['paused by you', 'back', 'Resume'], stopped: ['stopped by you', 'back', 'Resume'], backlog: ['in Backlog', 'todo', 'Move to To do'] };
-    const wont = M.skipped.filter(x => x.why !== 'answer');
+    const wontRow = x => row(x.key, { st: WONT[x.why][0], end: `<button type="button" class="btn outline sm" data-act="${WONT[x.why][1]}" data-key="${x.key}">${WONT[x.why][2]}</button>` });
+    /* a ticket that others wait for but that is not in line stands with them, once (ORCH-4959) */
+    const heads = M.skipped.filter(x => x.why !== 'answer' && kids(x.key).length);
+    const wont = M.skipped.filter(x => x.why !== 'answer' && !heads.includes(x));
     const timed = M.timed.length ? `<div class="queue-group"><h3 class="eyebrow">At a set time</h3><div role="list">${M.timed.map(t => chain(t.key, row(t.key, { st: timedSays(t), end: t.repeat ? '' : menu(t.key, 'timed') }), P)).join('')}</div></div>` : '';
     return `<div class="queue-body">${need.length ? card('need', 'Needs you', need.length, 0, need.join(''), '', true) : ''}`
       + card('run', 'Working now', M.running.length, fol(M.running), M.running.map(r => chain(r.key, row(r.key, { st: runSays(r), warn: r.signal === 'quiet' }), P)).join(''))
       + card('next', 'Next in line', M.line.length, fol(M.line), M.line.map((x, i) => chain(x.key, row(x.key, { n: i + 1, st: lineSays(x, P), end: menu(x.key, 'line') }), P, true)).join(''), timed)
-      + (wont.length ? `<details class="card queue-wont" data-wont${ui.wont ? ' open' : ''}><summary>Won’t start by itself (${wont.length})<span class="chev" aria-hidden="true"></span></summary><div role="list">${wont.map(x => row(x.key, { st: WONT[x.why][0], end: `<button type="button" class="btn outline sm" data-act="${WONT[x.why][1]}" data-key="${x.key}">${WONT[x.why][2]}</button>` })).join('')}</div></details>` : '')
+      + (heads.length ? card('after', 'Waits for a ticket that is not in line', heads.reduce((n, x) => n + kids(x.key).length, 0), 0, heads.map(x => chain(x.key, wontRow(x), P)).join('')) : '')
+      + (wont.length ? `<details class="card queue-wont" data-wont${ui.wont ? ' open' : ''}><summary>Won’t start by itself (${wont.length})<span class="chev" aria-hidden="true"></span></summary><div role="list">${wont.map(x => wontRow(x)).join('')}</div></details>` : '')
       + '</div>';
   }
   function headline() {

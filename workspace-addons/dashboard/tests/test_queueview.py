@@ -1,5 +1,7 @@
 """ORCH-4520: the Queue tab's data (queueview.build, a pure function of the facts gather reads) and its ops."""
 
+import json
+
 import pytest
 
 from orch_dashboard import queueview
@@ -144,6 +146,43 @@ def test_a_waiting_ticket_joins_when_the_one_it_follows_is_in_review():
     after = out["after"][0]
     assert after["at"] == 30  # its ticket's helper is free then and it goes ahead of the normal picks
     assert out["line"][0].get("at") is None
+
+
+def test_the_ticket_a_waiting_one_follows_has_its_name_never_an_id():
+    """ORCH-4959: it is in Backlog, waits for a pull request, is in Review, is gone, or is in another workspace."""
+
+    def wait(ref, **kw):
+        return {"status": "waiting", "waiting_on": {"kind": "ticket", "ref": ref, "on": "done", **kw}}
+
+    tickets = [
+        tk("t_back1", status="open", why_not="it is in Backlog"),
+        tk("t_pull1", status="waiting", waiting_on={"kind": "pr", "ref": "https://github.com/o/r/pull/7"}),
+        tk("t_a1", **wait("t_back1")),
+        tk("t_a2", **wait("ORCH-pull1")),
+        tk("t_a3", **wait("t_seen1")),
+        tk("t_a4", **wait("t_gone1")),
+        tk("t_a5", **wait("ORCH-back1", workspace="ws_abcdef0123")),
+    ]
+    others = [{"id": "t_seen1", "key": "ORCH-9", "title": "In Review"}]
+    out = queueview.build(facts(tickets=tickets, others=others))
+    assert [(a["on"], a["on_title"]) for a in out["after"]] == [
+        ("t_back1", "Ticket t_back1"),
+        ("t_pull1", "Ticket t_pull1"),
+        ("t_seen1", "In Review"),
+        (None, ""),
+        (None, "ORCH-back1"),
+    ]
+
+
+def test_gather_names_a_ticket_in_review_that_another_one_waits_for(ws):
+    from orch import tickets as core
+
+    first = core.create(ws, "Write the text", by="human:Test")
+    second = core.create(ws, "Send the text", by="human:Test")
+    core.patch(ws, first["id"], first["revision"], json.dumps({"status": "review"}), "human:Test")
+    core.wait(ws, second["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
+    out = queueview.load_queue(ws)
+    assert [(a["on"], a["on_title"]) for a in out["after"]] == [(first["id"], "Write the text")]
 
 
 def test_picks_wait_while_start_by_themselves_is_off_or_held_and_quiet_helpers_need_you():

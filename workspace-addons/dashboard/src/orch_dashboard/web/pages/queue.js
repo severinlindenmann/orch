@@ -87,7 +87,8 @@ function queueSettings(d) {
 }
 
 // ---- rows
-const qLink = x => h('a', {className:'queue-t', href:href(x.id), 'data-key':'queue-open-' + x.id, title:qName(x)}, qName(x));
+// a ticket this workspace cannot open (gone, or in another workspace) has a name but no link
+const qLink = x => x.nolink ? h('span', {className:'queue-t', title:qName(x)}, qName(x)) : h('a', {className:'queue-t', href:href(x.id), 'data-key':'queue-open-' + x.id, title:qName(x)}, qName(x));
 function qRow(x, o = {}) {
   return h('div', {className:'queue-row', 'data-key':'queue-row-' + x.id},
     o.n ? h('span', {className:'queue-n', 'aria-label':'Place ' + o.n + ' in line'}, String(o.n)) : null,
@@ -112,12 +113,16 @@ function qMenu(x, kind, d) {
     h('summary', {className:'btn ghost icon sm', 'aria-label':'More for ' + qName(x), 'data-key':'queue-menu-btn-' + x.id}, iconEl('more')),
     h('div', {className:'menu-pop', role:'menu'}, items));
 }
-const qKids = (d, id) => qArr(d.after).filter(a => a.on === id);
+const qOn = a => a.on || a.on_key;
+const qKids = (d, id) => qArr(d.after).filter(a => qOn(a) === id);
 const qBelow = (d, id, seen = new Set()) => qKids(d, id).reduce((all, a) => { if (seen.has(a.id)) return all; seen.add(a.id); return all.concat(a.id, qBelow(d, a.id, seen)); }, []);
+// The ticket a waiting one follows when it has no row on this page (in Backlog or Review, waits itself): its name comes
+// with the waiting row, never its id (ORCH-4959)
+const qFollowed = a => ({id:qOn(a), title:a.on_title || 'Another ticket', nolink:!a.on});
 function qTree(d, id, depth = 0) {
   const kids = qKids(d, id);
   if (!kids.length || depth > 20) return null;
-  return h('ul', {className:'chain-tree', 'aria-label':'Starts after ' + qName(queueFind(d, id))},
+  return h('ul', {className:'chain-tree', 'aria-label':'Starts after ' + qName(queueFind(d, id) || qFollowed(kids[0]))},
     kids.map(a => h('li', {'data-key':'queue-li-' + a.id},
       h('div', {className:'chain-row'},
         h('div', {className:'chain-main'}, qLink(a),
@@ -146,33 +151,38 @@ function qLineSays(x, d) {
 }
 function qTimedSays(x) {
   const when = x.at ? window.DashHelpers.stamp(x.at, Date.now()) : '';
-  if (x.repeat) { const every = window.DashHelpers.cronHuman(x.repeat); return (every ? every.charAt(0).toLowerCase() + every.slice(1) : 'repeats') + (when ? ' · next ' + when : ''); }
+  // a repeat with no plain words says only that it repeats, never the cron line (ORCH-4959)
+  if (x.repeat) { const every = window.DashHelpers.cronHuman(x.repeat); return (every && every !== x.repeat.trim() ? every.charAt(0).toLowerCase() + every.slice(1) : 'repeats') + (when ? ' · next ' + when : ''); }
   return when ? 'starts by itself ' + when : '';
 }
 const Q_WONT = {stopped:['stopped by you', 'resume', 'Resume'], person:['a person holds it', '', 'Open'], run:['its run is not active', '', 'Open'], schedule:['runs on its own schedule', '', 'Open'], other:['', '', 'Open']};
 
 function queueBody(d) {
   const sum = list => list.reduce((n, x) => n + qBelow(d, x.id).length, 0);
-  const needs = qArr(d.needs).map(x => qRow(x, x.why === 'question'
+  const running = qArr(d.running), line = qArr(d.line), timed = qArr(d.timed);
+  // a helper with no progress keeps its chain under Working now; a ticket with a question has it here
+  const asking = qArr(d.needs).filter(x => !running.some(r => r.id === x.id));
+  const needRow = x => qRow(x, x.why === 'question'
     ? {st:'orch has a question', end:h('a', {className:'btn primary sm', href:href(x.id), 'aria-label':'Answer: ' + qName(x), 'data-key':'queue-answer-' + x.id}, 'Answer')}
-    : {st:'no progress for ' + (x.quiet_min ?? '?') + ' min', warn:true, end:h('a', {className:'btn outline sm', href:href(x.id), 'aria-label':'Open ' + qName(x)}, 'Open')}));
-  const running = qArr(d.running), line = qArr(d.line);
-  const shown = new Set([...running, ...line].flatMap(x => [x.id, ...qBelow(d, x.id)]));
+    : {st:'no progress for ' + (x.quiet_min ?? '?') + ' min', warn:true, end:h('a', {className:'btn outline sm', href:href(x.id), 'aria-label':'Open ' + qName(x)}, 'Open')});
+  const needs = qArr(d.needs).map(x => asking.includes(x) ? qChain(d, x, needRow(x)) : needRow(x));
+  const shown = new Set([...running, ...line, ...timed, ...asking].flatMap(x => [x.id, ...qBelow(d, x.id)]));
   const lost = qArr(d.after).filter(a => !shown.has(a.id) && !qArr(d.after).some(b => b.id === a.on && !shown.has(b.id)));
-  const timed = qArr(d.timed);
+  const heads = [...new Map(lost.map(a => [qOn(a), a])).values()];  // each followed ticket once, all that wait for it under it
   const timedTail = timed.length ? h('div', {className:'queue-group', 'data-key':'queue-timed'}, h('h3', {className:'eyebrow'}, 'At a set time'),
     h('div', {role:'list'}, timed.map(x => qChain(d, x, qRow(x, {st:qTimedSays(x), end:x.repeat ? null : qMenu(x, 'timed', d)}))))) : null;
-  const wont = qArr(d.wont), backlog = d.backlog || 0;
-  const wontRows = wont.map(x => { const w = Q_WONT[x.kind] || Q_WONT.other;
-    return qRow(x, {st:w[0] || x.why, end:w[1] ? h('button', {type:'button', className:'btn outline sm', 'data-action':'queue-act', 'data-act':w[1], 'data-ticket':x.id, 'aria-label':w[2] + ': ' + qName(x), disabled:snapshot}, w[2]) : h('a', {className:'btn ghost sm', href:href(x.id), 'aria-label':'Open ' + qName(x)}, 'Open')}); });
+  const backlog = d.backlog || 0;
+  const wontRow = x => { const w = Q_WONT[x.kind] || Q_WONT.other;
+    return qRow(x, {st:w[0] || x.why, end:w[1] ? h('button', {type:'button', className:'btn outline sm', 'data-action':'queue-act', 'data-act':w[1], 'data-ticket':x.id, 'aria-label':w[2] + ': ' + qName(x), disabled:snapshot}, w[2]) : h('a', {className:'btn ghost sm', href:href(x.id), 'aria-label':'Open ' + qName(x)}, 'Open')}); };
+  // one that others wait for stands with them, not a second time in the fold
+  const wont = qArr(d.wont).filter(x => !heads.some(a => qOn(a) === x.id)), wontRows = wont.map(wontRow);
   return h('div', {className:'queue-body', 'data-key':'queue-body'},
     needs.length ? qCard('need', 'Needs you', needs.length, 0, needs, null, true) : null,
     qCard('run', 'Working now', running.length, sum(running), running.map(r => qChain(d, r, qRow(r, {st:qRunSays(r), warn:r.state === 'quiet'})))),
     qCard('next', 'Next in line', line.length, sum(line), line.map(x => qChain(d, x, qRow(x, {n:x.place, st:qLineSays(x, d), end:qMenu(x, 'line', d)}), true)), timedTail),
-    lost.length ? qCard('after', 'Waits for a ticket that is not in line', lost.length, 0, lost.map(a => {
-      const on = queueFind(d, a.on) || {id:a.on || a.on_key, key:a.on_key, title:a.on_key};
-      return h('div', {className:'chain', role:'listitem', 'data-key':'queue-lost-' + a.id}, qRow(on, {st:''}), h('ul', {className:'chain-tree'}, h('li', {},
-        h('div', {className:'chain-row'}, h('div', {className:'chain-main'}, qLink(a), h('span', {className:'chain-sub'}, h('span', {className:'chip outline'}, a.event === 'done' ? 'when Done' : 'when in Review'))), qMenu(a, 'after', d)), qTree(d, a.id))));
+    lost.length ? qCard('after', 'Waits for a ticket that is not in line', lost.length, 0, heads.map(a => {
+      const own = qArr(d.wont).find(x => x.id === a.on), on = own || qFollowed(a);
+      return qChain(d, on, own ? wontRow(own) : qRow(on));
     })) : null,
     wont.length || backlog ? h('details', {className:'card queue-wont', 'data-key':'queue-wont', open:qUi.wont ? '' : null},
       h('summary', {'data-key':'queue-wont-sum'}, 'Won’t start by itself (' + (wont.length + backlog) + ')', h('span', {className:'chev', 'aria-hidden':'true'})),
