@@ -180,6 +180,10 @@ PERSON_OK = {
         "list_get",
     ): "a session record's picked profile for Settings > Sign-in, not a ticket",
     (
+        "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
+        "_shown_sessions",
+    ): "a session record's person, to show only their own browsers (ORCH-4980), not a ticket",
+    (
         "workspace/src/orch/tickets.py",
         "_reviewer_answer_stored",
     ): "writer guard: does the stored question still hold the Reviewer's answer (ORCH-425 undo)",
