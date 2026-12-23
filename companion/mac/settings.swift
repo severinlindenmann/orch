@@ -220,9 +220,7 @@ final class SettingsWindow: NSObject {
         let t = targets()
         goesTo.target = self
         goesTo.action = #selector(pickGoesTo)
-        goesTo.removeAllItems()
-        goesTo.addItem(withTitle: "Ask on Each Call")
-        goesTo.addItems(withTitles: t.map { shortTitle($0.name, 34) })
+        setPopUpTitles(goesTo, ["Ask on Each Call"] + t.map { shortTitle($0.name, 34) })  // equal titles stay apart
         goesToIds = [""] + t.map(\.id)
         let saved = UserDefaults.standard.string(forKey: defaultWorkspaceKey) ?? ""
         goesTo.selectItem(at: goesToIds.firstIndex(of: saved) ?? 0)
