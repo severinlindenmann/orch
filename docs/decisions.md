@@ -47,7 +47,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   person never waits for one.
 - 2026-12-23 (ORCH-4747, owner): **a whole agent session may run on the owner's spare computers.** The only secret it may
   bring is an Anthropic API key with a spend limit, never a subscription login. Push and pull requests stay on the home
-  computer.
+  computer. The sign-in part is replaced by the next line.
+- 2026-12-23 (ORCH-5245, owner answer on q1): **a session on the owner's own spare computers may use a Claude
+  subscription token.** The account's own limits bound what it spends. The owner accepts that the session's commands can
+  read it there.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with

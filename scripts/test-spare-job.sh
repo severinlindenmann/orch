@@ -50,6 +50,7 @@ prompt=$(cat)
 echo "claude: words: $*"
 echo "claude: in $PWD, scrub=${CLAUDE_CODE_SUBPROCESS_ENV_SCRUB:-off}"
 echo "claude: brief was: $prompt"
+echo "claude: sign-in: api=${ANTHROPIC_API_KEY:+set} token=${CLAUDE_CODE_OAUTH_TOKEN:+set}"
 echo "careless: ${ANTHROPIC_API_KEY:-none} and again ${ANTHROPIC_API_KEY:-none}" >&2
 [ -z "${CLAUDE_LEAK:-}" ] || echo "${ANTHROPIC_API_KEY:-none}" > kept.txt
 echo "$prompt" > done.txt && git add -A && git commit -qm "Do the brief" || exit 90
@@ -129,5 +130,12 @@ grep -q "$KEY" "$S/err" && fail "the warning printed the key"
 rm "$S/bin/bwrap"; git reset -q --hard "$before"; echo "say six" > "$S/brief6.md"
 out=$(ANTHROPIC_API_KEY="$KEY" run --name job6 --brief "$S/brief6.md" 2>"$S/err"); rc=$?
 [ $rc = 0 ] && echo "$out" | grep -q "scrub=0" && echo "$out" | grep -q "bubblewrap is not installed" || fail "no bubblewrap: $rc $out"
+
+# 7. a subscription token reaches Claude Code under its own name only, and is hidden like any key
+git reset -q --hard "$before"; echo "say seven" > "$S/brief7.md"
+tok="sk-ant-oat01-made-up"
+out=$(ANTHROPIC_API_KEY="$tok" run --name job7 --brief "$S/brief7.md" 2>"$S/err"); rc=$?
+[ $rc = 0 ] && echo "$out" | grep -qx "claude: sign-in: api= token=set" || fail "subscription token: $rc $out"
+echo "$out" | grep -q "$tok" && fail "the token was shown"
 
 echo "test-spare-job: PASS"

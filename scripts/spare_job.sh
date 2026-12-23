@@ -9,7 +9,8 @@
 #
 # The session itself is scripts/spare_session.sh (ORCH-4747): a copy of your last commit's files goes there, the
 #   brief is its prompt, its commits come back onto your branch. Push, pull request and ticket steps stay here.
-# The key: an Anthropic API key with a spend limit, the only secret a spare Mac may get (owner, ORCH-4747). It comes
+# The sign-in: an Anthropic API key with a spend limit, or a Claude subscription token (`claude setup-token`); the
+#   only secret a spare Mac may get (owner, ORCH-4747 and ORCH-5245). It comes
 #   from orch's key store: this command starts itself again through `orch secret env <profile>` (default profile:
 #   spare-mac, in the workspace --workspace names, default: this folder's), which records the use on the helper's
 #   run. Started with ANTHROPIC_API_KEY already set (for example by a person's own `orch secret env`), it uses that.
@@ -83,13 +84,15 @@ w=$(mktemp -d); trap 'rm -rf "$w"' EXIT
 echo "spare-job: $job starts (model $model); log: $log" >&2
 
 # What runs as the session. Only on a spare Mac (extra-power's job folders are ~/jobs/<job>): with none on,
-# spare_session.sh would run it here, and a session with every permission and a paid key is not started on this
+# spare_session.sh would run it here, and a session with every permission and a handed-over sign-in is not started on this
 # computer by this command.
 # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: Claude Code keeps the key for its own calls and takes it out of what it starts
 # (shell commands, tool servers), so a job's command cannot print it or write it into the job folder by accident.
 # It needs the bubblewrap program on the spare Mac; where that is missing the session says so and runs without.
 IFS= read -r -d '' AGENT <<'EOT' || true
 case "$PWD" in "$HOME"/jobs/*) ;; *) echo "spare-job: no spare Mac is on, so the job was not started." >&2; exit 75 ;; esac
+# a subscription token goes to Claude Code under its own name; as an API key it is refused
+case "${ANTHROPIC_API_KEY:-}" in sk-ant-oat*) export CLAUDE_CODE_OAUTH_TOKEN="$ANTHROPIC_API_KEY"; unset ANTHROPIC_API_KEY ;; esac
 scrub=1   # needs the bubblewrap program there; without it Claude Code would not start at all
 command -v bwrap >/dev/null 2>&1 || { scrub=0; echo "spare-job: bubblewrap is not installed on this spare Mac, so the session's own commands can read the key. Its output and commits are still checked." >&2; }
 exec env CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=$scrub claude -p --model "$1" --dangerously-skip-permissions --output-format text
