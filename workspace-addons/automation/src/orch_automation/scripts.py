@@ -369,12 +369,13 @@ def missing(root: Path, name: str) -> str:
 
 
 def _attach_log(root: Path, tid: str, name: str, log: Path) -> str | None:
-    """Keep the script's output with the ticket (its files, with an Open button); the file name, or None."""
-    fname = f"{name}-output.txt"
+    """Keep the script's output with the ticket (its files, with an Open button); the name it was stored
+    under, or None. A second file of the same name gets a number, so the name is the one orch answers with, never the
+    one asked for (ORCH-5046)."""
     try:
         with log.open("rb") as f:
             p = subprocess.run(
-                [*_orch_cmd(), "ticket", "attach", tid, "--name", fname],
+                [*_orch_cmd(), "ticket", "attach", tid, "--name", f"{name}-output.txt", "--json"],
                 stdin=f,
                 cwd=root,
                 capture_output=True,
@@ -383,7 +384,14 @@ def _attach_log(root: Path, tid: str, name: str, log: Path) -> str | None:
             )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return fname if p.returncode == 0 else None
+    if p.returncode != 0:
+        return None
+    try:
+        kept = json.loads(p.stdout)
+    except ValueError:
+        return None
+    stored = kept.get("name") if isinstance(kept, dict) else None
+    return stored if isinstance(stored, str) and stored else None
 
 
 # A repeat every 5 minutes writes 288 logs a day: the run folder of one workspace held 7,700 script logs after
@@ -531,9 +539,10 @@ def run(root: Path, tid: str, name: str, at: str, on_fail, member: bool = False)
                     f"the script {name} was still running after {minutes:g} minutes and was stopped. "
                     f"Check what it waits for, or give the repeat a longer time limit.{where}",
                     ran=True,
+                    output=kept,
                 )
             else:
-                on_fail(f"the script {name} stopped with exit code {code}.{where}", ran=True)
+                on_fail(f"the script {name} stopped with exit code {code}.{where}", ran=True, output=kept)
         trim_logs(logs)
         return code
     finally:

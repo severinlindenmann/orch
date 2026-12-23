@@ -121,6 +121,19 @@ def propose(ws, tid, diff=GOOD_DIFF, fix="Set the setting to good"):
     )
 
 
+def test_the_helper_is_told_the_file_this_run_was_stored_under(ws):
+    """ORCH-5046: a second output gets a numbered name; the brief names it, not the first failure's file."""
+    switch_on(ws)
+    tid = setup(ws)
+    files = ws / f".orch/tickets/{tid}/artifacts"
+    files.mkdir(parents=True)
+    (files / "copy-output.txt").write_text("an older failure")
+    assert run_script(ws, tid) == 1
+    (start,) = [c["args"] for c in calls(ws) if c["args"][:2] == ["run", "start"]]
+    assert "Read copy-output (2).txt in this ticket's files" in start[start.index("--text") + 1]
+    assert ".orch/run/logs/" in fixcheck.brief(tid, "copy", None)  # not kept: the log itself
+
+
 def test_switch_off_keeps_todays_card_and_starts_no_helper(ws):
     tid = setup(ws)
     assert run_script(ws, tid) == 1
