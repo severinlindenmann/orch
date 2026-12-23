@@ -63,3 +63,8 @@
 - ORCH-4621: when orch is open at its https address, or has a relay, the browser comes back by itself from any device:
   the window has no box to paste an address into. The page the browser ends on says "Go back to orch" (words picked by
   the owner on 22 Dec), or "This sign-in is not waiting any more" when it was used or is too old.
+
+- ORCH-5057: Edit a skill starts with What it does and Steps, Cancel and Save right under them; the header's other
+  fields follow under "More about this skill" (`.sheet-section`, no toggle). Connected services and Logins offer Ask
+  the helper beside the command (the mockup's `data-chat` sends it to the Chat mockup). An empty Connected services tab
+  says it once, in its empty state.

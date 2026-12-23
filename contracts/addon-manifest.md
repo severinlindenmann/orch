@@ -410,6 +410,8 @@ optional `[offline] text` is used while the fact `connected` is false. `descript
 A skill can declare its own boolean tags in the same file: for example, `[service_facts]` with
 `webhooks = "relay"` makes `webhooks` true when the workspace has a relay connection. The only service
 values are `"relay"` and `"publish"`; each checks the saved connection locally, without contacting the service.
+Keep `SKILL.md` short: rare parts go in `topics/<page>.md` next to it, and `SKILL.md` says when to read which page. Pages
+may hold the same tags; a page that renders empty (its feature is off) is not installed.
 Core renders it (`skillrender`) when an add-on is added or removed and when the relay or publish connection changes;
 it writes only on change and prints "Skills updated; they apply from the next agent session." A skill with no
 `{{` is copied as is. Every skill has the parts "When to use", "Recipes", "Rules"; the AGENTS block is a heading plus at

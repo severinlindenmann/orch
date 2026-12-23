@@ -347,9 +347,10 @@ function stoppedServicesRow() {
   const names = stoppedServices().map(s => { const a = addons().find(x => x.name === s.addon); const n = a?.dashboard?.label || s.addon; return n.charAt(0).toUpperCase() + n.slice(1); });
   if (!names.length) return null;
   const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0];
+  const fresh = stoppedServices().every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran: nothing stopped
   const start = snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'start'}, names.length > 1 ? 'Start them' : 'Start ' + names[0]);
-  return blockedRow('background', 'service', h('strong', {}, list + (names.length > 1 ? ' have stopped.' : ' has stopped.')),
-    (names.length > 1 ? 'Their' : 'Its') + ' work waits. Your tickets and everything else still work.', start);
+  return blockedRow('background', 'service', h('strong', {}, list + (fresh ? (names.length > 1 ? ' are' : ' is') + ' not started yet.' : names.length > 1 ? ' have stopped.' : ' has stopped.')),
+    fresh ? 'Your tickets and everything else work without ' + (names.length > 1 ? 'them.' : 'it.') : (names.length > 1 ? 'Their' : 'Its') + ' work waits. Your tickets and everything else still work.', start);
 }
 // After an automatic update (Settings > About & updates): the new version and what changed, or a plain note that it
 // failed and orch stays on the old version. "Got it" clears it. While an update waits and orch is many changes behind
@@ -525,7 +526,7 @@ function lineBanner() {
 // Home A (ORCH-3902, owner picked A on ORCH-3699, 11 Dec; replaces O-01 D's one Review line): a calm page. The heading
 // says the day and how many things need the person; Blocked now stays first while anything stops work; then Needs you
 // (the core's one list, at most three rows: a plain question answers in one click with 5 s Undo, anything that costs
-// money, cannot be undone or has more than two choices opens first; a result to check closes in one click or takes a
+// money, cannot be undone or has more than three choices or long ones opens first; a result to check closes in one click or takes a
 // comment on Review), Working now (one row per helper at work, its step; it changes only when a step is done) and one
 // row for the tickets done today.
 const NEEDS_SHOWN = 3;
@@ -541,14 +542,16 @@ function needItemRow(id, tone, icon, title, t, side) {
       h('span', {className:'short-fact', title:fullName(t)}, window.DashHelpers.keyTag(t, h), clean(t.title))),
     h('span', {className:'short-side'}, side));
 }
-// A question: the plain ones (the core's one_tap: no money, nothing that cannot be undone, nothing sent out) with one or
-// two choices answer here, in the master question card's compact row (the ticket page's own send, op answer); the
-// others open on Review with what will happen (R2.4, R7.3).
+// A question: the plain ones (the core's one_tap: no money, nothing that cannot be undone, nothing sent out) with up to
+// three short choices answer here (ORCH-4890), in the master question card's compact row (the ticket page's own send, op
+// answer); the others open on Review with what will happen (R2.4, R7.3). Short: together they fit beside the question.
+const HERE_CHOICES = 3, HERE_LETTERS = 60;
+const answersHere = options => options.length >= 1 && options.length <= HERE_CHOICES && options.reduce((n, o) => n + clean(o).length, 0) <= HERE_LETTERS;
 function needQuestionRow(item, fill) {
   const t = ticketOf(item.ticket), q = array(t?.questions).find(x => x.id === item.question);
   if (!t || !q) return null;
   const id = 'core:q:' + t.id + ':' + q.id, card = reviewCardOf(id), options = array(q.options);
-  const here = !snapshot && card?.one_tap === true && options.length >= 1 && options.length <= 2;
+  const here = !snapshot && card?.one_tap === true && answersHere(options);
   const side = here ? h('div', {'data-question':q.id, 'data-ticket':t.id, 'data-compact':'1', 'data-fill':fill ? '1' : null, 'data-key':'need-answer-' + id})
     : snapshot ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':'need-open-' + id}, 'Open')
     : h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-open-' + id}, 'Open to decide');

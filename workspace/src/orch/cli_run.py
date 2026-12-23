@@ -211,6 +211,11 @@ def add_parsers(sub, common) -> None:
                 "stays in Backlog, marked Prepared, and a later start continues that conversation",
             )
             x.add_argument(
+                "--wait-signin",
+                action="store_true",
+                help="when the helper is signed out, start nothing: the ticket waits for the sign-in",
+            )
+            x.add_argument(
                 "--credit-keyname",
                 metavar="NAME",
                 help="run on an API key: the NAME of a key in this workspace's key store (never the key)",
@@ -919,6 +924,16 @@ def dispatch(args, root: Path) -> bool:
                 f"Preparing the ticket ({r['agent']}); it stays in Backlog. Run {r['run']}. Log: {r['log']}",
             )
             return True
+        if args.wait_signin:  # ORCH-4755: a start that can only fail never begins, as an answer's (ORCH-3774)
+            from orch import health
+
+            signed_out = health.signed_out(root, agent)
+            if signed_out and tickets.wait_for_signin(root, tid, signed_out["line"], "orch"):
+                # the saved check may be old: a sign-in since then goes on at once
+                health.soon(root, force=True)
+                r = {"ticket": tid, "started": False, "signin": True, "line": signed_out["line"]}
+                _out(args, r, f"Not started now. {signed_out['line']}; it starts after the sign-in.")
+                return True
         if args.reopen:
             if args.fresh:
                 raise Refused("Pick one: --fresh starts without a conversation, --session continues one.")
@@ -938,6 +953,7 @@ def dispatch(args, root: Path) -> bool:
             agent=agent,
             priority=args.priority or "normal",
             credit=_credit(args),
+            signin_first=True,
         )
         for note in r["notes"]:
             print(note, file=sys.stderr)
