@@ -174,7 +174,7 @@ test('private settings card: move button, allow button, hidden when clear, no sn
   assert.equal(nodes(c.privateCard({git_private:{count:0, lines:[], pending:[unsafe(1), unsafe(2), unsafe(3)]}}), n => n.attrs?.className === 'card').length, 1);
 });
 
-test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a select saved on change', () => {
+test('Helpers at once (Settings > Limits): No limit by default, then 2 to 20, a select saved on change', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
   const start = src.indexOf('const LIVE_MAX_CHOICES'), end = src.indexOf('function shareCard');
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
@@ -185,7 +185,7 @@ test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a 
   const card = vm.runInContext('helpersAtOnceCard', c)({});
   const pick = all(card, n => n.attrs?.['data-key'] === 'settings-live-max')[0];
   assert.equal(pick.tag, 'select'); assert.equal(pick.value, 'none');
-  assert.deepEqual(all(pick, n => n.tag === 'option').map(o => o.children[0]), ['No limit', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+  assert.deepEqual(all(pick, n => n.tag === 'option').map(o => o.children[0]), ['No limit', ...Array.from({length:19}, (_, i) => String(i + 2))]);
   assert.match(text(card), /Helpers at once/); assert.match(text(card), /Any number of helpers/);
   const four = vm.runInContext('helpersAtOnceCard', c)({live_max:4});
   assert.equal(all(four, n => n.attrs?.['data-key'] === 'settings-live-max')[0].value, '4');
