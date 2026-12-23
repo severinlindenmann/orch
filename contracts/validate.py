@@ -2982,7 +2982,7 @@ def rp_card(body, expect):
 
 
 def rp_statement(c):
-    """relay-partners.md section 6: read a hello, accept or state statement; 'ok' or the refusal code."""
+    """relay-partners.md section 6: read a hello, accept, state or link statement; 'ok' or the refusal code."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -2997,7 +2997,9 @@ def rp_statement(c):
         return "bad_field"
     if type(m["created_ms"]) is not int or not 0 <= m["created_ms"] <= 2**53 - 1:
         return "bad_field"
-    if any(not isinstance(v, str) for k, v in m.items() if k not in ("v", "created_ms")):
+    if "ver" in m and (type(m["ver"]) is not int or m["ver"] < 1):
+        return "bad_field"
+    if any(not isinstance(v, str) for k, v in m.items() if k not in ("v", "created_ms", "ver")):
         return "bad_field"
     try:
         Ed25519PublicKey.from_public_bytes(key).verify(sig, b"orch-sig-v1\x00" + c["purpose"].encode() + b"\x00" + b)

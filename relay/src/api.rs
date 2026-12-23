@@ -39,8 +39,21 @@ pub fn router(app: AppState) -> Router {
                     crate::webhooks::MAX_INBOX_FILE + 1024,
                 )),
         )
-        .route("/", get(root_page))
+        .route("/", get(crate::places::login))
         .route(crate::relaycard::CARD_PATH, get(crate::relaycard::serve))
+        .route(
+            "/mcp/client/:workspace/:server",
+            get(crate::mcpclient::serve),
+        )
+        .route(
+            "/mcp/return/:workspace/:server",
+            get(crate::mcpreturn::landing),
+        )
+        .route("/v1/mcp/returns", post(crate::mcpreturn::register))
+        .route(
+            "/v1/mcp/returns/:hash",
+            get(crate::mcpreturn::fetch).delete(crate::mcpreturn::remove),
+        )
         .merge(crate::partners::router(app.clone()))
         .merge(app_routes())
         .route("/app/frame", get(app_frame))
@@ -534,10 +547,6 @@ fn page(status: StatusCode) -> Response {
         .into_response()
 }
 
-async fn root_page() -> Response {
-    page(StatusCode::OK)
-}
-
 /// Unknown paths: the API answers JSON, everything else a friendly dark page.
 pub(crate) async fn not_found_page(uri: axum::http::Uri) -> Response {
     if uri.path().starts_with("/v1/") {
@@ -563,7 +572,7 @@ async fn post_message(
             return Err(forbidden("`from` must be the authenticated workspace."));
         }
         // signed messages (ORCH-1201): the envelope is checked and taken out before the schema check
-        let gate = crate::signgate::check(&c, &me, &mut msg)?;
+        let checked = crate::signgate::check(&c, &me, &mut msg)?;
         rules::validate_schema(&msg).map_err(invalid)?;
         rules::check_update_title(&msg).map_err(invalid)?;
         let id = msg["id"].as_str().unwrap_or("").to_string();
@@ -575,7 +584,7 @@ async fn post_message(
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if matches!(gate, crate::signgate::Gate::Duplicate) {
+        if matches!(checked, crate::signgate::Gate::Duplicate) {
             return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
         }
         if let Some((d, f)) = old {
@@ -586,11 +595,16 @@ async fn post_message(
                 "This message id was already used for another message.",
             ));
         }
+        // ORCH-3386: to a partner's workspace: the link decides, and the text waits in the partner's outbox
+        if let Some(partner) = crate::fedlinks::send(&app, &c, &me, &msg, &checked, &digest)? {
+            crate::fed::wake(&app, &partner);
+            return Ok((StatusCode::CREATED, Json(json!({"id": id}))));
+        }
         let mut stored = rules::authorize(&c, &app.key, &me, msg)?;
         if let crate::signgate::Gate::Signed {
             envelope,
             digest: sd,
-        } = gate
+        } = checked
         {
             // stored as is and handed to the receiver unchanged (an extra field of the payload)
             stored["envelope"] = envelope;
@@ -681,8 +695,10 @@ async fn post_message_v2(
                 app.notify.notify_waiters();
                 return Ok((StatusCode::OK, Json(m)));
             }
-            // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1)
-            match crate::msgv2::push_form(&m) {
+            // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1).
+            // Only a line the sender's devices show: a member's own line in a group chat goes to the host first
+            // (fanout::reach) and is in no feed until the host sends it on.
+            match crate::msgv2::push_form(&m).filter(|_| crate::feed::on_devices_of(&c, &id, &me)) {
                 Some(q) => (q, true),
                 None => (m, false),
             }
@@ -710,6 +726,10 @@ async fn post_message_v2(
                     rules::check_update_title(&v1).map_err(invalid)?;
                     let stored = rules::authorize(&c, &app.key, &me, v1)?;
                     chk.store(&c, &app.key, &stored, &digest)?; // a translation goes on without the envelope
+                    if to_device(&stored) {
+                        // ORCH-3183: to `phones` or one phone, as its v1 translation: the old path too
+                        store::note_phone_path(&c, &me, true);
+                    }
                     let push = pushed(&stored);
                     (stored, push)
                 }

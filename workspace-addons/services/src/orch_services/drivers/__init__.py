@@ -39,6 +39,9 @@ class Spec:
     # entry and never writes, moves or renames it.
     external: str | None = None
     external_path: Path | None = None
+    closes_itself: bool = (
+        False  # a stop tells only its main program, which ends the ones it started (ORCH-4534)
+    )
 
 
 @dataclass
@@ -65,6 +68,11 @@ class Driver:
 
     def install(self, spec: Spec) -> None:
         raise NotImplementedError
+
+    def installed(self, spec: Spec) -> bool:
+        """orch made this service's entry on this computer (its name holds the workspace's local id, which is never
+        shared). False for a record that came with a copied, synced or cloned workspace."""
+        return self.entry_path(spec).exists()
 
     def start(self, spec: Spec) -> None:
         raise NotImplementedError

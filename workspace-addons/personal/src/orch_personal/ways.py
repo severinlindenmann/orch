@@ -483,7 +483,8 @@ def ask(root: Path, slug: str, action: str, values: dict | None = None, secrets:
                 checked=store.now(),
             )
         raise
-    _update(root, slug, status="works", problem=None, reason=None, last_worked=store.now())
+    # fails=0: the fix ticket is for self-checks that failed in a row, and this answer came in between
+    _update(root, slug, status="works", problem=None, reason=None, last_worked=store.now(), fails=0)
     return {"way": slug, "name": w["name"], "action": action, "text": text}
 
 

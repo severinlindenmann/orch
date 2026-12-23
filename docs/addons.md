@@ -19,6 +19,7 @@ publish and relay are built into orch (no separate package) but are also off unt
 | services | Keep background jobs (a web preview, a watcher) running |
 | browse | Helpers read public web pages in a private browser |
 | personal | Your notes, meetings, calendar and mail, shared with helpers only by your rules (Preview) |
+| monitor | Watches this computer and the programs helpers start, with your rules for what is too much ([monitor.md](monitor.md)) |
 | sync | Keeps a copy of tickets and files on this or another computer. Never secrets |
 | publish (built in) | Share a file or a small app by private link ([publish.md](publish.md)) |
 | relay (built in) | Messages and tasks between workspaces and phones ([relay.md](relay.md)) |
@@ -282,7 +283,19 @@ $ orch sync now
 $ orch sync needs                  # choices waiting for you
 ```
 
+**Encrypted copy.** Once a day, tickets, their files and evidence, and chats go to a folder you choose, for example in
+iCloud Drive. Only your recovery code opens it: write it down. The last 14 copies stay. Keys and settings are never copied.
+
+```sh
+$ orch sync copy on "<folder>"
+$ orch sync copy code              # your recovery code, shown in your terminal only
+$ orch sync copy status
+$ orch sync copy restore "<folder>"   # on a new computer, in an empty workspace
+```
+
 ## Write your own add-on
+
+First one? [Write your own add-on](write-an-addon.md) makes one in ten minutes, step by step. This section is the reference.
 
 The core knows no add-on by name. An add-on is a folder with an `orch-addon.toml`
 ([contract](../contracts/addon-manifest.md)). Try it with `orch addon add ./my-addon`.
@@ -302,6 +315,12 @@ The core knows no add-on by name. An add-on is a folder with an `orch-addon.toml
 | `requires` | Add-ons that must be on first |
 | `[dashboard]`, `[[ticket_view]]` | A dashboard tab, and rows on the ticket page |
 | `[page]` | A page of its own on this computer |
+| `recommended = true` | `orch init --recommended` turns it on |
+| `[dashboard]` `stage = "preview"` | Not finished yet: the menu and Settings show a Preview tag |
+| `docs` | A JSON file in the add-on with its pages on the dashboard's Documentation page ([format](../contracts/docs-pages.md)); a bad file refuses the add-on |
+| `gitignore` | Up to 16 paths in the workspace kept out of git (in `.git/info/exclude`, not your `.gitignore`); `orch addon remove` takes them out |
+| `before_start = true` | orch asks it before every helper start which tool, model and account to use, or to wait: `orch <name> before-start --json` |
+| `[about]` | How Settings shows it: `group` (`helper`, `tickets`, `share`, `safe`, `computer`), `can` and `until` (what works while it is on, what is missing while it is off; 90 characters each), `turn_on` (`helpers` or only a `person`) |
 
 **Rows that open.** A list in a dashboard tab can have rows that open to show more: detail lines, tickets, one switch, and up to
 four buttons. A button asks the add-on to do one named thing for a ticket (`orch <name> act <verb> <ticket>`), with an optional "Are you sure?" text. The

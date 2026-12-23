@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -73,6 +74,16 @@ _warned: set[str] = set()
 AGENT_CONTROL_NAMES = frozenset({".claude", ".codex", "claude.md", "claude.local.md"})
 # The guide files agents read in a project, in the order a profile proposal reads them (profile_propose.py).
 GUIDE_FILES = ("AGENTS.md", "CLAUDE.md")
+# Every file name (case-folded) an agent tool reads as its own guide, in any folder it works in.
+GUIDE_NAMES = AGENT_CONTROL_NAMES | {g.lower() for g in GUIDE_FILES} | {"agents.override.md", "gemini.md"}
+
+
+def outside_name(name: str) -> str:
+    """The name a file from outside is saved under: one an agent tool would read as its guide gets
+    `received-` in front (ORCH-4702). Give it the FINAL name, after all cleaning: a name checked before the
+    cleaning can still turn into a guide's. Compared as a file system that ignores case sees it."""
+    seen = unicodedata.normalize("NFKC", name).casefold().strip(" .")
+    return f"received-{name}" if seen in GUIDE_NAMES else name
 
 
 def builtin_names() -> list[str]:
@@ -490,12 +501,12 @@ def check_start_folder(name: str, root: Path) -> None:
 
 
 def permission_line(root: Path) -> str:
-    """One plain line saying what agents may do without asking here."""
+    """One plain line saying what helpers may do without asking here."""
     mode = config.permissions(root)
     words = {
-        "ask": "agents ask before editing files or running commands",
-        "auto": "agents work on their own and the tool checks risky steps",
-        "full": "agents never ask, even for risky steps",
+        "ask": "helpers ask before editing files or running commands",
+        "auto": "helpers work on their own and the tool checks risky steps",
+        "full": "helpers never ask, even for risky steps",
     }
     return f"Permissions {mode}: {words[mode]} (change: orch config set workspace.permissions ask|auto|full)"
 
@@ -689,14 +700,17 @@ def hooks_doc(name: str, run_id: str, root: Path | None = None) -> dict | None:
 def _with_pinned_env(doc: dict | None, adapter: dict, root: Path | None) -> dict | None:
     """The run's --settings blob plus the account-connectors off settings as its `env` (ORCH-4518): settings
     given on the command line outrank the folder's own (.claude/settings*.json), so a helper or a cloned repo
-    writing the variable there cannot turn the account connectors back on; run_env sets it too."""
-    from orch import mcplist
+    writing the variable there cannot turn the account connectors back on; run_env sets it too. Plus the
+    settings that keep the person's own skills out while the workspace has them off (ORCH-4715)."""
+    from orch import mcplist, ownskills
 
     env = mcplist.account_off_env(adapter, root)
-    if not env:
+    own = ownskills.off_settings(adapter, root)
+    if not env and not own:
         return doc
-    out = dict(doc or {})
-    out["env"] = {**(out.get("env") or {}), **env}
+    out = {**(doc or {}), **own}
+    if env:
+        out["env"] = {**(out.get("env") or {}), **env}
     return out
 
 
@@ -706,7 +720,19 @@ def _is_orch_copy(p: Path) -> bool:
     return worktrees.is_orch_copy(p)
 
 
-def trust_folder(name: str, root: Path, environ: Mapping[str, str] | None = None) -> str:
+def _is_copy_folder_of(p: Path, workspace: Path | None) -> bool:
+    """`p` is exactly the ticket copy folder `workspace` has for the ticket `p` is named after."""
+    from orch import worktrees
+
+    if workspace is None:
+        return False
+    group = worktrees.group_for(workspace, p.name)
+    return group is not None and group.resolve() == p.resolve()
+
+
+def trust_folder(
+    name: str, root: Path, environ: Mapping[str, str] | None = None, *, copy_of: Path | None = None
+) -> str:
     """Before a live start: tell the tool this folder is trusted, when its adapter declares how (live.trust).
     Returns "set", "already", "none" (nothing declared) or "skipped" (file missing, unreadable or changing).
 
@@ -716,8 +742,10 @@ def trust_folder(name: str, root: Path, environ: Mapping[str, str] | None = None
     if not t:
         return "none"
     # only the workspace the person set up with `orch init` (its consent), or a separate copy of it that orch
-    # made (it has no .orch/tickets of its own: the copy leaves the tracked .orch out), never any other folder
-    if not (orch_folder(root) or _is_orch_copy(root)):
+    # made (it has no .orch/tickets of its own: the copy leaves the tracked .orch out), never another one.
+    # ORCH-5188: with `copy_of`, the ticket's own copy folder of that several-projects workspace, which is
+    # in no registry while it is still empty (worktrees.group_for checks its place and owner)
+    if not (orch_folder(root) or _is_orch_copy(root) or _is_copy_folder_of(root, copy_of)):
         return "skipped"
     env = os.environ if environ is None else environ
     base = Path(env.get(t.get("dir_env") or "", "") or env.get("HOME") or Path.home())
@@ -1066,7 +1094,7 @@ def describe(name: str, root: Path | None = None) -> str:
 def folder_switches() -> dict[str, dict]:
     """The built-in tools' own per-folder switches (agents/switches.json), for the Skills add-on:
     {name: {"label", "binary", "switches", "connection_check", "skills_link", "skill_dirs",
-    "instruction_files"}}. Only tools that have switches."""
+    "personal_skills", "instruction_files"}}. Only tools that have switches."""
     out = {}
     for name, a in _registry().items():
         fs = a.get("folder_switches")
@@ -1079,6 +1107,7 @@ def folder_switches() -> dict[str, dict]:
             "connection_check": copy.deepcopy(a.get("connection_check")),
             "skills_link": (a.get("files") or {}).get("skills_link"),
             "skill_dirs": list(a.get("skill_dirs", [])),
+            "personal_skills": copy.deepcopy(a.get("personal_skills")),
             "instruction_files": sorted(
                 {*((a.get("files") or {}).get("instructions_link") or {})}
                 | (

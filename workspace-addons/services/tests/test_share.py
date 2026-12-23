@@ -640,3 +640,94 @@ def test_a_folder_that_cannot_be_read_is_not_found(base, folder, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_a_share_without_the_core_serves_nothing_once_there_is_a_mac_list(tmp_path, given, monkeypatch):
+    from orch_services import share_server
+
+    monkeypatch.setitem(__import__("sys").modules, "orch", None)  # import orch fails, as in a bare Python
+    (tmp_path / ".orch" / "local").mkdir(parents=True)
+    f = tmp_path / "ok.txt"
+    f.write_bytes(b"fine")
+    if given:
+        (tmp_path / ".orch" / "local" / "mac-held.json").write_text("{}", encoding="utf-8")
+    assert share_server.from_mac(tmp_path, f) is given
+    assert share_server.from_mac(None, f) is False
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_a_file_from_the_mac_is_not_shared(base, tmp_path, given):
+    """mac.md §2.1: a shared folder answers 404 for it, also as the folder's index page."""
+    import urllib.error
+
+    from orch import macheld
+
+    from orch_services import share_server
+
+    ws = tmp_path / "ws"
+    site = ws / "site"
+    (site / "sub").mkdir(parents=True)
+    (ws / ".orch").mkdir()
+    (site / "shot.png").write_bytes(b"from the mac")
+    (site / "sub" / "index.html").write_bytes(b"<p>from the mac</p>")
+    (site / "ok.txt").write_bytes(b"fine")
+    (site / "two" / "index.html").mkdir(parents=True)  # a folder of that name: the server sends index.htm
+    (site / "two" / "index.htm").write_bytes(b"from the mac")
+    srv = share_server.make(site, base, "m", ws if given else None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        for path in ("shot.png", "sub/", "ok.txt"):
+            assert _get(f"http://127.0.0.1:{base}/{path}")[0] == 200
+        macheld.add(ws, b"from the mac")
+        macheld.add(ws, b"<p>from the mac</p>")
+        for path in ("shot.png", "sub/", "sub/index.html", "two/", "two/index.htm"):
+            with pytest.raises(urllib.error.HTTPError) as e:
+                _get(f"http://127.0.0.1:{base}/{path}")
+            assert e.value.code == 404, path
+        assert _get(f"http://127.0.0.1:{base}/ok.txt")[0] == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_another_website_cannot_read_a_share_by_pointing_its_name_here(tmp_path):
+    """ORCH-4802 (DNS rebinding): only this computer's names are answered."""
+    import http.client
+
+    from orch_services import share_server
+
+    ws, folder = tmp_path / "ws", tmp_path / "ws" / "out"
+    folder.mkdir(parents=True)
+    (ws / ".orch").mkdir()
+    (ws / ".orch" / "config.toml").write_text(
+        '[services]\nshare_name = "develop.nb.severin.io"\n', encoding="utf-8"
+    )
+    (folder / "customers.txt").write_text("secret list", encoding="utf-8")
+    srv = share_server.make(folder, _free_block(1), "mark", ws)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+
+        def ask(host):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+            c.request("GET", "/customers.txt", headers={"Host": host} if host else {})
+            r = c.getresponse()
+            return r.status, r.read()
+
+        for host in ("attacker.example", "attacker.example:8780", "localhost.attacker.example"):
+            status, body = ask(host)
+            assert status == 421 and b"secret list" not in body, host
+        for host in (
+            "127.0.0.1:8780",
+            "localhost",
+            "[::1]:8780",
+            "192.168.64.4:8780",
+            "DEVELOP.nb.severin.io:8780",  # the name in the link orch prints
+            "my-mac.local:8780",
+            "develop:8780",
+            socket.gethostname(),
+        ):
+            assert ask(host) == (200, b"secret list"), host
+    finally:
+        srv.shutdown()
+        srv.server_close()

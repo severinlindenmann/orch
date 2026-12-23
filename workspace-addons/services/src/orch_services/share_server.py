@@ -9,8 +9,11 @@ X-Orch-Share header with this share's mark, so the link check can tell this serv
 from __future__ import annotations
 
 import argparse
+import contextlib
+import functools
 import html
 import io
+import ipaddress
 import os
 import socket
 import sys
@@ -55,9 +58,65 @@ class Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+# names that public DNS cannot point anywhere, so no website can rebind them
+LOCAL_ENDINGS = (".localhost", ".local", ".lan", ".internal", ".home.arpa")
+
+
+@functools.cache
+def own_names() -> set[str]:
+    """This computer's own names. Looked up once: a name lookup can take seconds."""
+    out = set()
+    for get in (socket.gethostname, socket.getfqdn):
+        with contextlib.suppress(OSError):
+            name = get().lower().rstrip(".")
+            out |= {name, name.split(".")[0] + ".local"}
+    return out
+
+
+def set_names(workspace: Path | None) -> set[str]:
+    """[services] share_name and share_check: the name in the link orch prints. Read on each request that needs
+    it, so a share that already runs follows a changed setting."""
+    if workspace is None:
+        return set()
+    try:
+        try:
+            from orch import config
+
+            doc = config.read(workspace)
+        except ImportError:  # this server runs alone (`-I`)
+            import tomllib
+
+            doc = tomllib.loads((workspace / ".orch" / "config.toml").read_text(encoding="utf-8"))
+        t = doc.get("services") or {}
+        return {str(t.get(k) or "").strip().lower().rstrip(".") for k in ("share_name", "share_check")} - {""}
+    except Exception:  # noqa: BLE001 - settings that cannot be read name no other computer
+        return set()
+
+
+def host_allowed(header: str | None, workspace: Path | None) -> bool:
+    """ORCH-4802: the name a browser asked for. Another website can point its own name at this computer (DNS
+    rebinding) and would then read the shared files; so a name must be one no website can own (an address, a
+    name without a dot, a local ending), this computer's own, or the configured one."""
+    if header is None:  # not a browser
+        return True
+    h = header.strip().lower()
+    if h.startswith("["):
+        h = h[1:].split("]")[0]
+    elif h.count(":") == 1:
+        h = h.split(":")[0]
+    h = h.rstrip(".")
+    if not h:
+        return False
+    with contextlib.suppress(ValueError):
+        ipaddress.ip_address(h)
+        return True
+    return "." not in h or h.endswith(LOCAL_ENDINGS) or h in set_names(workspace) or h in own_names()
+
+
 class Handler(SimpleHTTPRequestHandler):
     mark = ""
     root = ""
+    workspace: Path | None = None
 
     def end_headers(self):
         self.send_header(HEADER, self.mark)
@@ -88,15 +147,21 @@ class Handler(SimpleHTTPRequestHandler):
     def send_head(self):
         """Only files that really lie inside the shared folder: a link that leads out of it (to the home folder,
         say), a private folder or name, or an index page that is such a link is answered as not found."""
+        if not host_allowed(self.headers.get("Host"), self.workspace):
+            self.send_error(421, "Unknown name: use the link orch gave you, or set [services] share_name")
+            return None
         asked = super().translate_path(self.path)
         path = os.path.realpath(asked)
         bad = not self._allowed(asked)
+        served = [path]
         if not bad and os.path.isdir(path):
-            for index in self.index_pages:
-                page = os.path.join(path, index)
-                if os.path.lexists(page):
-                    bad = not self._allowed(page)
-                    break
+            # every index page there, not only the first: which one is sent is decided below, by Python's server
+            pages = [os.path.join(path, index) for index in self.index_pages]
+            pages = [page for page in pages if os.path.lexists(page)]
+            bad = not all(self._allowed(page) for page in pages)
+            served = [os.path.realpath(page) for page in pages]
+        if not bad:  # mac.md §2.1: a file from the person's Mac is not shared
+            bad = any(from_mac(self.workspace, Path(p)) for p in served if os.path.isfile(p))
         if bad:
             self.send_error(404)
             return None
@@ -134,11 +199,28 @@ class Handler(SimpleHTTPRequestHandler):
         sys.stderr.write(f"{self.address_string()} {format % args}\n")
 
 
-def make(folder: Path, port: int, mark: str) -> Server:
+def from_mac(workspace: Path | None, path: Path) -> bool:
+    """A file from the person's Mac (mac.md §2.1). This server runs alone (`-I`): where the core cannot be
+    asked, nothing is served once the workspace has a list of such files."""
+    try:
+        from orch import macheld
+    except ImportError:
+        return workspace is not None and os.path.lexists(workspace / ".orch" / "local" / "mac-held.json")
+    return macheld.file_held(workspace, path)
+
+
+def workspace_of(folder: str) -> Path | None:
+    """The workspace a shared folder lies in (a share started before `--workspace` was passed)."""
+    return next((p for p in (Path(folder), *Path(folder).parents) if (p / ".orch").is_dir()), None)
+
+
+def make(folder: Path, port: int, mark: str, workspace: Path | None = None) -> Server:
     root = os.path.realpath(folder)
     if private_path(root):
         raise ValueError(f"{folder} lies in a private folder and is never shared.")
-    handler = type("ShareHandler", (Handler,), {"mark": mark, "root": root})
+    handler = type(
+        "ShareHandler", (Handler,), {"mark": mark, "root": root, "workspace": workspace or workspace_of(root)}
+    )
     return Server((HOST, port), partial(handler, directory=root))
 
 
@@ -147,13 +229,14 @@ def main(argv=None) -> int:
     ap.add_argument("--dir", required=True)
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--mark", required=True)
+    ap.add_argument("--workspace")
     a = ap.parse_args(argv)
     folder = Path(a.dir)
     if not folder.is_dir():
         sys.stderr.write(f"The folder {folder} does not exist.\n")
         return 2
     try:
-        srv = make(folder, a.port, a.mark)
+        srv = make(folder, a.port, a.mark, Path(a.workspace) if a.workspace else None)
     except ValueError as e:
         sys.stderr.write(f"{e}\n")
         return 2
@@ -162,6 +245,7 @@ def main(argv=None) -> int:
         return 3
     sys.stderr.write(f"Sharing {folder} on http://{HOST}:{a.port}/\n")
     try:
+        own_names()  # at the start, so no request waits for the lookup
         srv.serve_forever()
     except KeyboardInterrupt:
         pass

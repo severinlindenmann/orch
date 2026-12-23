@@ -3,12 +3,12 @@
 // sees the waiting number in the menu, picks two tiles of a drop ("2 of 3 selected"), puts all of the drop on the
 // proposed ticket with the one main button and takes it back with the toast's Undo; makes a new ticket from a note
 // and finds it, with what went on tickets by hand before, under Put on tickets (ORCH-4548);
-// deletes a drop (bin) and puts it back from the bin; drops a file onto the page; opens Settings › Inbox, where the
-// phone is unlocked (30 decisions) and the computer is not, turns the phone on and sets its level.
+// deletes a drop (bin) and puts it back from the bin; drops a file onto the page; opens Settings › Inbox, turns the
+// phone on and sets its level, and turns Mail on with no decisions yet (ORCH-4547): its safety note shows once.
 module.exports = {
   name: 'Inbox: put a drop on its proposed ticket, Undo, new ticket, bin and back, drop a file, Settings › Inbox',
-  covers: ['page:inbox', 'page:settings/inbox', 'inbox.put', 'inbox.back', 'inbox.new', 'inbox.delete', 'inbox.restore', 'inbox.drop', 'inbox.sort'],
-  async run({ page, open, reload, act, must, python, shot }) {
+  covers: ['page:inbox', 'page:settings/inbox', 'inbox.put', 'inbox.back', 'inbox.new', 'run.start', 'inbox.delete', 'inbox.restore', 'inbox.drop', 'inbox.sort'],
+  async run({ page, open, reload, act, must, python, shot, orchAsPerson }) {
     const seeded = JSON.parse(python([
       'import json',
       'from pathlib import Path',
@@ -16,7 +16,7 @@ module.exports = {
       'root = Path.cwd()',
       'ME = "human:you"',
       'k = tickets.create(root, "Kitchen offer Meier", ME)',
-      'for i in range(30):  # 30 earlier phone proposals the person accepted: the phone unlocks',
+      'for i in range(30):  # 30 earlier phone proposals the person accepted',
       '    d = inbox_drop.drop(root, text=f"earlier note {i}", source="phone", by=ME)',
       '    e = next(x for x in inbox_sorted.items(root) if x["id"] == d["items"][0]["id"])',
       '    inbox_sorted.guess(root, e, {"id": k["id"], "key": k.get("key")}, 90, "kitchen")',
@@ -27,8 +27,9 @@ module.exports = {
       '    e = next(x for x in inbox_sorted.items(root) if x["id"] == it["id"])',
       '    inbox_sorted.guess(root, e, {"id": k["id"], "key": k.get("key")}, 72, "Same place as the site visit")',
       'n = inbox_drop.drop(root, text="Idea: remind customers two days before", source="phone", by=ME)',
+      's = inbox_drop.drop(root, text="Print the price list", source="mail", frm="Reports", by="agent:tool")',
       'b = inbox_drop.drop(root, text="Old flyer text, not needed", source="computer", by=ME)',
-      'print(json.dumps({"ticket": k["id"], "key": k.get("key"), "group": g["batch"], "items": [x["id"] for x in g["items"]], "note": n["batch"], "bin": b["batch"]}))',
+      'print(json.dumps({"ticket": k["id"], "key": k.get("key"), "group": g["batch"], "items": [x["id"] for x in g["items"]], "note": n["batch"], "go": s["batch"], "bin": b["batch"]}))',
     ].join('\n')).trim().split('\n').pop());
 
     // the menu says how many wait
@@ -37,8 +38,8 @@ module.exports = {
     await page.locator('[data-inbox-page]').waitFor();
     const count = page.locator('.sidebar a[href="#inbox"] .count');
     // the first read of the state can come a moment before the seed shows in it; the menu takes the next one
-    await page.waitForFunction(() => document.querySelector('.sidebar a[href="#inbox"] .count')?.textContent.trim() === '5', null, { timeout: 5000 }).catch(() => {});
-    must(Number((await count.innerText()).trim()) === 5, 'the menu does not show the 5 waiting items beside Inbox: ' + await count.innerText().catch(() => 'no number'));
+    await page.waitForFunction(() => document.querySelector('.sidebar a[href="#inbox"] .count')?.textContent.trim() === '6', null, { timeout: 5000 }).catch(() => {});
+    must(Number((await count.innerText()).trim()) === 6, 'the menu does not show the 6 waiting items beside Inbox: ' + await count.innerText().catch(() => 'no number'));
     const card = page.locator(`article[data-drop="${seeded.group}"]`);
     await card.waitFor();
     must(/Kitchen offer Meier/.test(await card.innerText()) && /72% sure/.test(await card.innerText()), 'the drop shows no proposal with its sureness');
@@ -62,8 +63,23 @@ module.exports = {
     await reload();
     await page.locator(`article[data-drop="${seeded.group}"]`).waitFor();
 
-    // New ticket from the note
-    await act('inbox.new', () => page.locator(`article[data-drop="${seeded.note}"]`).getByRole('button', { name: 'New ticket' }).click());
+    // ORCH-4702: Make ticket and start is one click: the ticket is made and its start is asked for
+    const go = page.locator(`article[data-drop="${seeded.go}"]`);
+    await shot('inbox-make-and-start');
+    const startAsked = page.waitForRequest(r => r.url().endsWith('/api/act') && /"op":"run\.start"/.test(r.postData() || ''));
+    await act('inbox.new', () => go.getByRole('button', { name: 'Make ticket and start' }).click());
+    const asked = JSON.parse((await startAsked).postData()).args.ticket;
+    try {
+      must(/^t_[a-z0-9]+$/.test(asked), 'the start names no ticket: ' + asked);
+      await page.locator('.ui-toast', { hasText: /^\s*Made / }).waitFor();
+      must(/Print the price list/.test(orchAsPerson('ticket', 'show', asked)), 'the started ticket is not the one made from the drop');
+    } finally { try { orchAsPerson('run', 'stop', asked); } catch (e) { /* no helper ran */ } }
+    await reload();
+    must(await go.count() === 0, 'the drop still waits after Make ticket and start');
+
+    // New ticket (… menu) from the note: made, not started
+    await page.locator(`article[data-drop="${seeded.note}"] details.menu summary`).click();
+    await act('inbox.new', () => page.locator(`article[data-drop="${seeded.note}"]`).getByRole('menuitem', { name: 'New ticket' }).click());
     await reload();
     must(await page.locator(`article[data-drop="${seeded.note}"]`).count() === 0, 'the note still waits after New ticket');
 
@@ -103,14 +119,34 @@ module.exports = {
     await page.getByText('prices.txt').first().waitFor();
     await shot('inbox-after');
 
-    // Settings › Inbox: the phone is unlocked, this computer is not
+    // ORCH-4692: a zip another workspace sent goes on a ticket too (before: "That kind of file cannot be attached")
+    const zip = JSON.parse(python([
+      'import json',
+      'from pathlib import Path',
+      'from orch import inbox_drop',
+      'z = inbox_drop.drop(Path.cwd(), [("handover.zip", b"PK\\x03\\x04handover")], source="workspace", frm="Werkhof", by="human:you")',
+      'print(json.dumps({"group": z["batch"]}))',
+    ].join('\n')).trim().split('\n').pop());
+    await reload();
+    const zipCard = page.locator(`article[data-drop="${zip.group}"]`);
+    await zipCard.locator('details.menu summary').click();  // ORCH-4702: New ticket is in the … menu
+    await act('inbox.new', () => zipCard.getByRole('menuitem', { name: 'New ticket' }).click());
+    await zipCard.waitFor({ state: 'detached' });
+    const kept = python(['from pathlib import Path', 'print([p.name for p in Path(".orch/tickets").glob("*/artifacts/handover.zip")])'].join('\n'));
+    must(/handover\.zip/.test(kept), 'the zip is not on the new ticket: ' + kept);
+    await reload();
+    must(await zipCard.count() === 0, 'the zip still waits in the Inbox');
+    await open('#inbox/put');
+    await page.getByText('handover.zip').first().waitFor();
+    await shot('inbox-zip-on-ticket');
+
+    // Settings › Inbox: every source can be turned on, also with no decisions
     await open('#settings/inbox');
     const phone = page.locator('[data-key="source-phone"]');
     await phone.waitFor();
-    must(/You accepted 3[0-3] of 3[0-3] proposals/.test(await phone.innerText()), 'the phone row does not say how many proposals were accepted');
-    const computer = page.locator('[data-key="source-computer"]');
-    must(/Decide 30 more to unlock/.test(await computer.innerText()), 'the computer row is not locked');
-    must(await computer.getByRole('switch').isDisabled(), 'a locked source can be turned on');
+    // our 30 at least: other click-throughs on this server decide phone proposals too
+    const said = /You accepted (\d+) of (\d+) proposals/.exec(await phone.innerText());
+    must(said && +said[1] >= 30 && +said[2] >= +said[1], 'the phone row does not say how many proposals were accepted');
     await act('inbox.sort', () => phone.getByRole('switch').click());
     await reload();
     await page.locator('[data-key="source-phone"]').waitFor();
@@ -119,6 +155,15 @@ module.exports = {
     await reload();
     await page.locator('[data-key="source-phone"]').waitFor();
     must(await page.locator('[data-key="source-phone"]').getByRole('radio', { name: '70%' }).getAttribute('aria-checked') === 'true', 'the level 70% is not kept');
+    const mail = page.locator('[data-key="source-mail"]');
+    must(!/can be faked/.test(await mail.innerText()), 'the safety note shows before Mail is on');
+    await act('inbox.sort', () => mail.getByRole('switch').click());
+    await mail.getByText('A sender can be faked.').waitFor();
+    must(await mail.getByRole('switch').getAttribute('aria-checked') === 'true', 'Mail is not on');
     await shot('settings-inbox');
+    await reload();
+    await mail.waitFor();
+    must(await mail.getByRole('switch').getAttribute('aria-checked') === 'true', 'Mail is not on after a reload');
+    must(!/can be faked/.test(await mail.innerText()), 'the safety note shows a second time');
   },
 };

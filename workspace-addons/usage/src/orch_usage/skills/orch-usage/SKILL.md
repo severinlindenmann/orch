@@ -182,17 +182,17 @@ limits and would not reach one within 10 minutes at the current pace, and moves 
 switch it would make while switching is off, and a warning when every account is at or near its limit land in the
 history. Switching is off until the person turns it on. Without the account switcher Usage shows and warns only.
 
-**Order by pace** (subscriptions, off until a person turns it on)
+**Order by pace** (subscriptions, on until a person turns it off)
 
     orch usage pace                                # is it on?
     orch usage pace on                             # a person only: Usage keeps the order by itself
     orch usage pace off                            # a person only: the order stays as it is now
 
-Each look puts the subscription furthest behind its even pace first: its week's use against its own weekly limit
-spread evenly up to its own weekly reset. The order moves only when the paces differ by 15 % of the even pace or more, or
+Each look puts the subscription that loses more at its weekly reset first: the unused part of its week (up to its own
+weekly limit) per hour left to its own reset. The order moves only when another one loses 1.25 times as much or more, or
 when the first one has no room, and an account with 85 % or more of its 5 hours used is not moved up. API credits, gateways and
 helper tools keep their places, and a place set until a date wins until then. Every move is in the history with both
-paces. While it is on, a place set by hand for a subscription (`orch usage order`) can move again at the next look.
+numbers. While it is on, a place set by hand for a subscription (`orch usage order`) can move again at the next look.
 
 **Each helper on its own account** (`[usage] route`, ORCH-4396)
 
@@ -214,7 +214,7 @@ How long each kind of work lasts at today's pace shows on the Usage page (Kinds 
 order at the pace of the last day's use (both the 5-hour and the weekly window), each API credit at its own spend.
 When a kind of work would run out within 6 hours (`[usage] warn_hours` in .orch/config.toml, 1 to 72) the warning
 "runs-out" names it with how long it lasts; it reaches Home and the paired phone once and clears only when the work
-lasts clearly longer again. A rule card (`orch usage propose`) says on its last line what the change means for how
+lasts clearly longer again. The line of a rule said in words (`orch usage propose`) ends with what the change means for how
 long the work lasts; the page says the same while a limit is typed, before it is saved.
 
 When another program changes the account in use, Usage writes that in the history and switches away once more. When
@@ -229,20 +229,21 @@ it for them.
     orch usage take-over                           # the person moves switching to this workspace
 
 **A rule the person says in Chat or on the phone** ("lindenmann only 20 % until the weekly reset", "altyca up to
-50 %, lindenmann 85 %"): never change it yourself. Turn the words into the changes the page makes and put them on
-one card; the person applies it or drops it with one click.
+50 %, lindenmann 85 %"): turn the words into the changes the page makes and run `orch usage propose`. It applies them
+at once and writes one line with Undo on Review under Answered; nobody asks the person to confirm their own words.
 
     orch usage propose --said "<their words>" --dry-run --change "limit lindenmann:week:20%" --change "end lindenmann:reset"
     orch usage propose --said "<their words>" --change "limit lindenmann:week:20%" --change "end lindenmann:reset"
 
-Each `--change` is `<what> <account>:<the rest>`, up to 6 on one card: `limit <account>:<5h|week|month>:<20%|$100|none>`,
+Each `--change` is `<what> <account>:<the rest>`, up to 6 at once: `limit <account>:<5h|week|month>:<20%|$100|none>`,
 `period <account>:<old>:<new>`, `order <account>:<place|up|down>`, `on <account>`, `off <account>`,
 `end <account>:<YYYY-MM-DD[THH:MM]|reset|none>` (reset = its next weekly reset), `for <account>:<kind,kind|any>`,
 `model <account>:<small|first|any>`, `together <provider>:<$100|none>`. Look with `--dry-run` first: it prints the rule
-now and after and changes nothing. From Chat or the phone the card goes on the workspace's one "Usage rules" ticket
-(Usage makes it the first time), so it shows on Home and the phone; `--ticket <id>` puts it on another ticket the person
-sees instead. `--message <id>` quotes their chat message on it. Say in one line that the card waits for them. Usage applies it only when a person
-picks Apply, and not when the rule changed since; adding or removing accounts and switching on or off stay clicks.
+now and after and changes nothing. From Chat or the phone the line goes on the workspace's one "Usage rules" ticket
+(Usage makes it the first time); `--ticket <id>` puts it on another ticket the person sees instead. Then tell the
+person in one line what the rule is now and that Undo is on Review under Answered. Undo is the person's click (never
+yours), works for 2 days and only while nobody changed the rule since; adding or removing accounts and switching on
+or off stay clicks. Words you are not sure about: look with `--dry-run` and ask which one they mean with `orch ask`.
 
 Accounts, limits, order, ends, the share and switching on/off are kept once per computer, in the orch tool folder,
 and every workspace with Usage shows and changes the same ones (the history says which workspace changed what). Only
@@ -254,7 +255,8 @@ An account is named by its label from `orch usage list` (or the start of it). Ev
 
 ## Rules
 - Change a rule only when the person asked for that change; never to make room for your own work. A rule said in
-  Chat or on the phone becomes a card (`orch usage propose`); you never answer that card.
+  Chat or on the phone goes through `orch usage propose` with the person's own words, never with words of yours, of a
+  page or of another workspace.
 - Never write a login, token, key or address into a label, a ticket or the history.
 - Without the account switcher Usage shows and warns only; it never switches.
 - Turn switching on or off only when the person asked for it. Never run the account switcher yourself to switch.

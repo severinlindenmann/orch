@@ -27,6 +27,9 @@ EXEMPT = {
 HINT_TO_STDERR = {"ticket export"}
 
 
+NOT_SET_UP = "No orch workspace here (no .orch/ folder). Go to your workspace folder, or run: orch init"
+
+
 def remember(args, data) -> None:
     """Each command's result, kept for its hint (the printed shapes are not touched)."""
     args._next_data = data
@@ -140,6 +143,21 @@ def _run_start(data, args) -> str:
     return f"watch it: orch run status {n}"
 
 
+def _run_claim(data, args) -> str:
+    """ORCH-5103: the first step on the ticket, and how the claim ends when the work stops before Review."""
+    return f"{_on_ticket(data, args)}  (stopping before Review? free the ticket: orch run done {_one(args)})"
+
+
+def _run_done(data, args) -> str | None:
+    """Only after a claim made by hand ended; a helper orch started just waits for its next input."""
+    if isinstance(data, dict) and "released" not in data:
+        return None
+    t = _load(args)
+    if t and t.get("status") in ("review", *tickets.CLOSED):
+        return work_on(t)
+    return f"to go on with it later: orch run claim {_one(args)}"
+
+
 def _check_add(data, args) -> str:
     c = (data or {}).get("id", "<task>")
     return f'do the step, then record its evidence: orch check done {_key(args)} {c} --note "<evidence>"'
@@ -158,11 +176,24 @@ def _record(data, args) -> str:
     return f'if that is the evidence, close the task: orch check done {_key(args)} {c} --note "<evidence>"'
 
 
+def _can_open_dashboard(root) -> bool:
+    """The page server people sign in to is on here, and a person runs this (a helper cannot sign in)."""
+    from orch import addons, pagelaunch
+
+    return tickets.agent_tool() is None and pagelaunch.LAUNCH_SERVERS[0] in addons.active(root)
+
+
 def _init(data, args) -> str:
     from orch import config
     from orch import init as init_mod
 
-    # local tickets work after any init; the dashboard is an optional line, never the next step
+    if getattr(args, "_signin_first", False):  # the starter task is named above; its helper cannot start yet
+        from orch import health
+
+        how = health.sign_in_command(config.agent_name(args.orch_root) or "")
+        return f"sign in to your helper first: {how}" if how else "sign in to your helper first"
+    if _can_open_dashboard(args.orch_root):
+        return "open the dashboard: orch login"
     if (data or {}).get("starter") and config.agent_name(args.orch_root):  # dashboard Start, or the helper
         return f"start the starter task to fill in the workspace profile: orch run start {data['starter']}"
     return init_mod.FIRST_TICKET
@@ -178,6 +209,9 @@ def _status(data, args) -> str:
 
 
 def _list(data, args) -> str:
+    root = getattr(args, "orch_root", None)
+    if root is not None and not (root / ".orch").is_dir():
+        return "set this folder up: orch init"
     words = (getattr(args, "search", None) or "").strip().replace('"', "'")
     if words or getattr(args, "waiting", False) or getattr(args, "blocked", False):
         return _list_picked(data, args, words)
@@ -565,6 +599,8 @@ HINTS = {
     "session bind": "the session works on that ticket now; see it: orch session list",
     "session unbind": "bind it again any time: orch session bind <ticket> --session <kind> [number]",
     "run start": _run_start,
+    "run claim": _run_claim,
+    "run done": _run_done,
     "run status": _run_status,
     "run list": "look at one: orch run status <ticket>",
     "run attach": lambda d, a: f"orch run status {_one(a)}",
@@ -590,6 +626,7 @@ HINTS = {
     "diag query": "if you need help, save a report (optional; it stays in this workspace): orch diag report",
     "diag report": "share the report with whoever is helping you, then keep working: orch ticket list",
     "diag delete": "orch ticket list",
+    "diag refusals": "orch ticket list",
     "diag tickets": "orch ticket list",
     "report problem": "carry on with your ticket: orch ticket list",
     "report feature": "carry on with your ticket: orch ticket list",
@@ -673,6 +710,11 @@ HINTS = {
     "ext unset": _on_ticket,
     "needs": _needs,
     "counts": _counts,
+    "lock take": lambda data, args: (
+        f"use it, then give it back at once: orch lock free {(data or {}).get('name')}"
+    ),
+    "lock free": "go on with your ticket",
+    "lock list": "wait for one and use it alone: orch lock take <name>",
     "tokens": "keep working: orch ticket list",
     "changes": "keep working: orch ticket list",
     "triage": _triage,
@@ -710,6 +752,7 @@ HINTS = {
         "orch publish app <path>" if (d or {}).get("kind") == "app" else "orch publish file <path>"
     ),
     "publish file": "orch publish list  (your shared links and when they end)",
+    "publish preview": "orch publish list",
     "publish extend": "orch publish list",
     "publish app": "orch publish list",
     "publish settings": "orch publish list  (the app's link and settings now)",
@@ -753,8 +796,11 @@ HINTS = {
         else "nothing new; carry on with your ticket."
     ),
     "relay done": "orch relay inbox",
+    "relay act": "orch relay inbox",
     "relay update-request": lambda d, a: (
-        "the person answers the card on the ticket; carry on, orch replies to the sender by itself"
+        "run it without --dry-run to hand the request to orch"
+        if (d or {}).get("dry_run")
+        else "the person answers the card on the ticket; carry on, orch replies to the sender by itself"
         if (d or {}).get("state") == "asking"
         else "carry on; orch updates at the next quiet moment and replies to the sender by itself"
     ),
@@ -809,10 +855,16 @@ HINTS = {
     "relay problem back": "orch relay problem list",
     "mcp list": "add a server once for every helper tool: orch mcp add <name> -- <program> [args]",
     "mcp add": "see it and whether it waits for a person's OK: orch mcp list",
+    "mcp import": lambda d, a: (
+        "see what helpers get: orch mcp list"
+        if not isinstance(d, dict) or not any(s.get("state") == "can" for s in d.get("servers") or [])
+        else "a person moves one into orch: orch mcp import <name>"
+    ),
     "mcp remove": "orch mcp list",
     "mcp ok": "helpers get it from their next start: orch mcp list",
-    "mcp signin": "every helper tool gets the sign-in from its next start: orch mcp list",
-    "mcp signout": "helpers get no sign-in for it from their next start: orch mcp list",
+    "mcp signin": "orch uses the sign-in for every helper tool from now on: orch mcp list",
+    "mcp signout": "orch no longer signs in to it for helpers: orch mcp list",
+    "mcp log": "block a tool helpers should not use: orch mcp add <name> --url <address> --block <tool>",
     "skill check": "after you change a skill, run it again: orch skill check",
     "skill list": "orch skill show <name>",
     "skill show": "orch skill check <name>",

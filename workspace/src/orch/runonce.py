@@ -91,6 +91,9 @@ SECRETS = ("security", "pass-cli", "op", "gpg", "keychain", "bw", "vault")
 DEPLOY = re.compile(r"(?i)deploy|publish|release|\bprod(uction)?\b")
 HOST_ARG = re.compile(r"^[\w.-]+@[\w.-]+(:|$)|^[\w-]+(\.[\w-]+)+:\S")  # user@host, host.domain:path
 SCRIPT_REMOTE = re.compile(r"(?m)(^|[\s;|&(`])(ssh|scp|sftp|rsync|sudo|doas)\s")
+ORCH_REFUSAL = (  # ORCH-4903: an orch command never runs by a click alone
+    "An orch command does not run with Run once: use Run in terminal on the card and press Enter there."
+)
 PERSON_REFUSAL = "Only you can do this, with a click in the signed-in dashboard."
 LIST_REFUSAL = (
     "Only you add or remove commands allowed without asking, with a click in the dashboard. "
@@ -412,7 +415,7 @@ def add(root: Path, tid: str, job: str, by: str, *, person: bool, shown: str | N
     command the person saw in the confirm (outside review, 6 Dec): a job edited after the sheet opened is
     refused,
     and so is a script that changed since it ran."""
-    from orch import localrun, tickets
+    from orch import localrun, phone_results, tickets
 
     _person(by, person, LIST_REFUSAL)
     tickets.load(root, tid)
@@ -438,7 +441,8 @@ def add(root: Path, tid: str, job: str, by: str, *, person: bool, shown: str | N
     with _list_lock(root):
         _save(root, [*_load(root), entry])
     with contextlib.suppress(Exception):
-        tickets.note_history(root, tid, by, f"You allowed without asking: {str(rec.get('command'))[:200]}")
+        shown = phone_results.cut_hidden(root, str(rec.get("command")), 200)
+        tickets.note_history(root, tid, by, f"You allowed without asking: {shown}")
     return _public(entry)
 
 
@@ -520,6 +524,8 @@ def verify(root: Path, rec: dict) -> None:
     otherwise."""
     from orch import runcard, tickets
 
+    if runcard.is_orch(rec.get("argv")):
+        raise Refused(ORCH_REFUSAL)
     p = plan(root, rec.get("argv") or [])
     same = ("argv", "exe", "script", "files", "loose")
     if any((p.get(k) or None) != (rec.get(k) or None) for k in same):
@@ -578,6 +584,8 @@ def once(
         spec = runcard.check_spec(root, card.get("run"))
         if spec["class"] != "copy":
             raise Refused("This card has Run it now: use that.")
+        if runcard.is_orch(spec["argv"]):
+            raise Refused(ORCH_REFUSAL)
         if not confirmed:
             raise Refused("orch did not check this command: confirm it first (it runs exactly as shown).")
         p = plan(root, spec["argv"])
@@ -598,9 +606,9 @@ def once(
 def ended(root: Path, tid: str, rec: dict, word: str, tail: list[str]) -> None:
     """The end of a Run once or allowed job (called by the job's watcher): the ticket's line, and for a card
     its answer with the exit code and last lines as proof (exit 0) or the failed try (anything else)."""
-    from orch import runcard, tickets
+    from orch import phone_results, runcard, tickets
 
-    cmd = str(rec.get("command") or "")[:200]
+    cmd = phone_results.cut_hidden(root, str(rec.get("command") or ""), 200)
     if rec.get("kind") == "allowed":
         with contextlib.suppress(Exception):
             tickets.note_history(root, tid, rec["by"], f"Ran without asking (you allowed it): {cmd} · {word}")

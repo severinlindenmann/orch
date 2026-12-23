@@ -2,13 +2,15 @@
 // Dashboard click-throughs: every dashboard feature done like a person in the real page, on a seeded demo workspace.
 //
 //   node workspace-addons/dashboard/clickthrough/run.cjs                  every click-through (CI: page-smoke)
-//   node workspace-addons/dashboard/clickthrough/run.cjs --only home,checks   only these files (features/<name>.cjs)
+//   node workspace-addons/dashboard/clickthrough/run.cjs --only b-run,b-steps   only these files (features/<name>.cjs)
 //   node workspace-addons/dashboard/clickthrough/run.cjs --list           the features and who covers them, no browser
 //   node workspace-addons/dashboard/clickthrough/run.cjs --out DIR        keep a picture of each click-through's end
 //   node workspace-addons/dashboard/clickthrough/run.cjs --size 390x844   another window size (default 1280x900)
 //   node workspace-addons/dashboard/clickthrough/run.cjs --part 1/2       every 2nd click-through from the 1st (CI runs
 //                                                                          the parts as jobs at once, ORCH-1118)
 //   node workspace-addons/dashboard/clickthrough/run.cjs --quarantined    only the QUARANTINED ones (nightly, ORCH-2363)
+//   node workspace-addons/dashboard/clickthrough/run.cjs --spare-mac      with any of the above: on a spare Mac when
+//                                                                          one is on, else here; pictures come back
 //
 // Each click-through (features/*.cjs) does a thing, reloads the page, checks the result is still there, and fails on
 // any console error or uncaught exception. The server is the real dashboard with working actions (server.py): a click
@@ -19,11 +21,11 @@
 // The runner records every action the page really sends and every page it shows. A click-through that claims a
 // feature in `covers` but never did it fails; with no --only, a feature of the catalogue (catalogue.cjs) that no
 // click-through did fails too, by name (with --part: the features its click-throughs claim, and in part 1 also the
-// ones nobody claims). The limit of 3 second tries below counts per part. Exit 0 = all passed.
+// ones nobody claims). The limit of 8 second tries below counts per part. Exit 0 = all passed.
 //
 // A click-through that fails is tried once more at the end, alone, on a fresh throw-away home, server and browser
 // context (ORCH-1132): a pass then counts, and the summary names it ("passed on second try: <file>") so a flaky one
-// stays visible. Failed twice = failed. More than 3 failures at once are not tried again (a real break); a known
+// stays visible. Failed twice = failed. More than 8 failures at once are not tried again (a real break); a known
 // unsteady one is not counted and not tried again. Second tries run on as many fresh servers at once as the first
 // round has lanes and get only the time the job has left. Each
 // click-through has a time limit of 3 minutes, so one hang cannot eat the job. A click-through on the short
@@ -40,6 +42,8 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { spawn, execFileSync } = require('node:child_process');
 const catalogue = require('./catalogue.cjs');
+const spareMac = require('../../../scripts/spare_mac.cjs');
+const spare = require('./spare.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..', '..');
 let SIZE = { width: 1280, height: 900 };
@@ -59,13 +63,15 @@ const AT_TERMINAL = "import os, runpy, sys\ntry:\n    import pty\n    m, s = pty
 const runEnv = dir => ({ HOME: dir, USERPROFILE: dir, ORCH_HOME: path.join(dir, 'orch'), ORCH_HOME_STRICT: '1',
   // the stand-in programs of server.py (agent tools, gh) first, for every orch the run starts, not only the server
   PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, LANG: 'en_US.UTF-8', ORCH_REPO: REPO, ORCH_NO_TOOL_CHECK: '1',
+  ORCH_NO_LOAD_HOLD: '1',   // a busy computer must not make the demo's Start wait in line (run.start 422)
   UV_CACHE_DIR: process.env.UV_CACHE_DIR || path.join(os.homedir(), '.cache', 'uv') });
 const envArgs = env => ['-i', ...Object.entries(env).map(([k, v]) => `${k}=${v}`)];
 
 function args(argv) {
-  const o = { only: null, out: null, list: false, part: null, quarantined: false };
+  const o = { only: null, out: null, list: false, part: null, quarantined: false, spareMac: false, words: [] };
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
+    const a = argv[i], from = i;
+    if (a === '--spare-mac') { o.spareMac = true; continue; }
     if (a === '--list') o.list = true;
     else if (a === '--quarantined') o.quarantined = true;
     else if (a === '--only') o.only = new Set(argv[++i].split(',').map(s => s.replace(/\.cjs$/, '')));
@@ -77,6 +83,7 @@ function args(argv) {
     }
     else if (a === '--size') { const [w, h] = argv[++i].split('x').map(Number); SIZE = { width: w, height: h }; }
     else throw new Error(`unknown option ${a}`);
+    if (a !== '--out') o.words.push(...argv.slice(from, i + 1));   // what --spare-mac passes on
   }
   return o;
 }
@@ -196,7 +203,7 @@ async function stayLoggedIn(ctx, base, again, file = '') {
 
 /** Record what the page does: ops sent (with their answer) and the router kinds it showed. */
 function recorder(page, base) {
-  const rec = { ops: [], pages: new Set(), errors: [], refusedOk: new Set(), failed: [], offAddons: new Set(), offViews404: 0, slowOk: new Set(), slow503: 0, failOk: new Set(), fail5xx: 0, signedOut: false };
+  const rec = { ops: [], pages: new Set(), errors: [], refusedOk: new Set(), failed: [], offAddons: new Set(), offViews404: 0, slowOk: new Set(), slow503: 0, failOk: new Set(), fail5xx: 0, mayRefuse: new Map(), refused422: 0, signedOut: false };
   page.on('response', r => {
     if (r.status() < 400) return;
     const line = `${r.status()} ${r.request().method()} ${r.url().replace(base, '')}`;
@@ -224,24 +231,34 @@ function recorder(page, base) {
     const t = m.text();
     // Chromium logs every 4xx answer as a console error; an action a click-through expects to be refused is fine
     if (/Failed to load resource: the server responded with a status of 4\d\d/.test(t) && rec.ops.some(o => o.status >= 400 && rec.refusedOk.has(o.op))) return;
+    // Save ticket asks for the ticket's preparation; a busy computer answers 422 "is prepared when a helper is free" and
+    // the page says nothing: the ticket is saved, preparing waits (ORCH-4837)
+    if (/status of 422/.test(t) && rec.ops.at(-1)?.prepare && rec.ops.at(-1).status === 422) return;
     // a click-through that logs the browser out on purpose: every read is refused until it logs in again (ORCH-481)
     if (/Failed to load resource: the server responded with a status of 401/.test(t) && rec.signedOut) return;
     // and a wrong token it types on the login screen on purpose is refused (ORCH-1851)
     if (/status of 403/.test(t) && rec.signedOut && rec.failed.at(-1) === '403 POST /session') return;
     if (/Failed to load resource: the server responded with a status of 404/.test(t) && rec.offViews404 > 0) { rec.offViews404--; return; }
+    if (/Failed to load resource: the server responded with a status of 422/.test(t) && rec.refused422 > 0) { rec.refused422--; return; }
     if (/Failed to load resource: the server responded with a status of 503/.test(t) && rec.slow503 > 0) { rec.slow503--; return; }
     if (/Failed to load resource: the server responded with a status of 5\d\d/.test(t) && rec.fail5xx > 0) { rec.fail5xx--; return; }
+    // what the browser itself refused a page that tries to break out on purpose (blockedOk, ORCH-4671)
+    if (rec.blockedOk && /Content Security Policy|sandbox|cross-origin frame|blocked by CORS policy|net::ERR_BLOCKED|status of 403/i.test(t)) return;
     // name the address of a failed load (Chromium's line does not)
     rec.errors.push(`console error: ${t.slice(0, 300)}${/Failed to load resource/.test(t) && rec.failed.length ? ` (${rec.failed.at(-1)})` : ''}`);
   });
   page.on('response', async r => {
     const req = r.request();
     if (req.method() !== 'POST' || !r.url().startsWith(base + '/api/act')) return;
-    let op = req.headers()['x-orch-op'];
-    if (!op) try { op = JSON.parse(req.postData() || '{}').op; } catch (e) { /* not JSON */ }
-    const hit = { op, status: r.status(), text: '' };
+    let body = {};
+    try { body = JSON.parse(req.postData() || '{}'); } catch (e) { /* not JSON */ }
+    const op = req.headers()['x-orch-op'] || body.op;
+    const hit = { op, status: r.status(), text: '', prepare: op === 'run.start' && body.args?.prepare === true };
     rec.ops.push(hit);  // before any await: the console line of a 4xx comes right after the answer
+    const why = r.status() === 422 ? rec.mayRefuse.get(op) : undefined;
+    if (why) { rec.mayRefuse.delete(op); rec.refused422++; }
     if (!ok(r.status())) try { hit.text = (await r.text()).slice(0, 200); } catch (e) { /* gone */ }
+    if (why && !why.test(hit.text)) rec.errors.push(`${op} was refused for another reason: ${hit.text}`);
   });
   return rec;
 }
@@ -336,6 +353,9 @@ function tools(page, srv, rec, shots = null) {
     /** on a ticket's page: wait until the page holds the ticket as its server has it now, before a change that follows
      *  a helper's write at once (see caughtUp above; act() does it itself after every change) */
     caughtUp,
+    /** the server may refuse the next `op` with a reason matching `why`, and the click-through goes on either way:
+     *  that one 422 is no error */
+    mayRefuse(op, why) { rec.mayRefuse.set(op, why); },
     /** run fn and wait for the action `op` it sends; returns {status, text}. `refused: true` = a 4xx is the expected answer */
     async act(op, fn, { refused = false, timeout = 60000 } = {}) {
       if (refused) rec.refusedOk.add(op);
@@ -383,6 +403,21 @@ function tools(page, srv, rec, shots = null) {
       t.orchAsPerson('addon', 'remove', name);
       return t.until(s => !(s.addons || []).some(a => a.name === name), `${name} off again`);
     },
+    /** wait until the server's view of the add-on page `name` lists a row titled `title`. After a change made by a
+     *  command the server still serves its kept view and the open page asks again only every 15 s, so a row can
+     *  come later than a wait on the page allows (ORCH-4802); open the page after this */
+    async viewHas(name, title) {
+      for (let i = 0; i < 60; i++) {
+        const r = await page.request.get(`${srv.base}/api/addon/${name}`).catch(() => null);
+        const got = r && r.ok() ? await r.json().catch(() => null) : null;
+        if ((got?.view?.blocks || []).some(x => (x.items || []).some(it => it.title === title))) return;
+        await page.waitForTimeout(500);
+      }
+      throw new Error(`the ${name} page's view never listed "${title}"`);
+    },
+    /** from here on the browser's own refusals (its policy and sandbox lines, a 403) are no errors: a page of this
+     *  click-through tries on purpose what it must not do */
+    blockedOk() { rec.blockedOk = true; },
     /** the page's own GET at `address` (such as '/addon/factory/api/home') may answer 503 while its first answer is
      *  still being built (the page says Try again); the click-through waits that out, so those 503s are no error.
      *  A RegExp names every address it matches (an order whose id is known only later) */
@@ -395,10 +430,10 @@ function tools(page, srv, rec, shots = null) {
     signedOut(on = true) { rec.signedOut = !!on; },
     /** with --out: keep pictures of the page now at the UX checklist sizes, <file>-<name>-<w>.png (a state worth
      *  showing in a review), with `el` (a locator) scrolled into view; the window goes back to its size after */
-    async shot(name, el = null) {
+    async shot(name, el = null, sizes = [[1280, 800], [1920, 1080], [390, 844]]) {
       if (!shots) return;
       const was = page.viewportSize();
-      for (const [w, h] of [[1280, 800], [1920, 1080], [390, 844]]) {
+      for (const [w, h] of sizes) {
         await page.setViewportSize({ width: w, height: h });
         await page.waitForTimeout(400);
         if (el) await el.scrollIntoViewIfNeeded().catch(() => {});
@@ -452,6 +487,11 @@ function problemLine(e) {
  *  no copy could be made: red in about a second, only when both landed on the same lane) and the copy settings of
  *  this computer (orch home copies.json: when, how many, what runs in a new copy, the debug log switch).
  *  Also the workspace Chat's day files: a message one click-through wrote hides the empty Chat of the next one.
+ *  Also (ORCH-4758, group 5717 red twice) the workspace settings (f-rules-page left Away mode on: Auto Review never said
+ *  Off in p-review-propose), who the person is (c-person left Anna: e-chat-work's ticket of Anna was "mine", so nothing
+ *  was asked) and open Spaces (New ticket on Automatic put b-answer's and new-ticket's ticket into a Space an earlier
+ *  one left open, and the Tickets list hides tickets of a Space). And helpers still running: with three of them Save
+ *  ticket's own helper start is refused (422) in the next one.
  *  seedState reads them right after the server started; restoreSeed puts them back after each click-through of the
  *  first round and names what it put back, so a click-through never depends on which ones ran before it on its lane
  *  (each passes alone on a fresh server: that is the second try). */
@@ -460,7 +500,56 @@ function seedState(srv) {
   const copies = path.join(srv.dir, 'orch', 'copies.json');
   const chat = path.join(srv.dir, 'Pilatus', '.orch', 'chat');
   return { git: fs.existsSync(path.join(srv.dir, 'Pilatus', '.git')), copies, copiesText: read(copies), read,
-    chat, chatDays: chatDays(chat) };
+    chat, chatDays: chatDays(chat), files: SEED_FILES.map(([what, ...at]) => ({ what, file: path.join(srv.dir, ...at), was: read(path.join(srv.dir, ...at)) })),
+    spaces: openSpaces(srv) };
+}
+
+/** small files put back whole after each click-through: [what the log calls it, path in the throw-away home] */
+const SEED_FILES = [
+  ['the workspace settings', 'Pilatus', '.orch', 'config.toml'],
+  ['who the person is', 'orch', 'people.json'],
+  ['the list of names', 'Pilatus', '.orch', 'run', 'dashboard', 'people.json'],
+];
+
+/** the ids of the workspace's open Spaces */
+function openSpaces(srv) {
+  const dir = path.join(srv.dir, 'Pilatus', '.orch', 'spaces');
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  return names.filter(n => /^s_[a-z0-9]+\.json$/.test(n)).filter(n => {
+    try { return !JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')).finished_at; } catch (_) { return false; }
+  }).map(n => n.slice(0, -5));
+}
+
+/** the tickets whose stand-in helper still runs (its record names a live process) */
+function liveHelpers(srv) {
+  const dir = path.join(srv.dir, 'Pilatus', '.orch', 'run', 'tickets');
+  const alive = pid => { try { return Number.isInteger(pid) && pid > 1 && process.kill(pid, 0); } catch (_) { return false; } };
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  return names.filter(n => /^t_[a-z0-9]+\.json$/.test(n)).filter(n => {
+    try { const r = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); return !!r.run && (alive(r.pid) || alive(r.agent_pid)); } catch (_) { return false; }
+  }).map(n => n.slice(0, -5));
+}
+
+/** Stop the helpers left running (a stop lets the next one in line start, so look again), then finish the Spaces. */
+const TIDY = `
+import sys
+from pathlib import Path
+from orch import runs, runs_live, spaces
+root = Path.cwd()
+for _ in range(8):
+    live = [p.stem for p in (runs.run_dir(root) / "tickets").glob("t_*.json") if runs.running(root, p.stem)]
+    if not live:
+        break
+    for tid in live:
+        runs_live.stop(root, tid)
+for sid in sys.argv[1:]:
+    spaces.finish(root, sid, "human:clickthrough")
+`;
+function tidyUp(srv, spaces) {
+  execFileSync('env', [...envArgs(runEnv(srv.dir)), ...UV_RUN, 'python', '-I', '-c', TIDY, ...spaces],
+    { cwd: path.join(srv.dir, 'Pilatus'), stdio: ['ignore', 'ignore', 'pipe'], timeout: 60000 });
 }
 
 /** the workspace Chat's day files (`.orch/chat/<day>.json`, one level): name -> content */
@@ -475,7 +564,7 @@ function chatDays(dir) {
   return out;
 }
 
-function restoreSeed(srv, seed, file, log = console.log) {
+function restoreSeed(srv, seed, file, log = console.log, tidy = tidyUp) {
   const put = [];
   const dotGit = path.join(srv.dir, 'Pilatus', '.git');
   if (!seed.git && fs.existsSync(dotGit)) {
@@ -503,6 +592,24 @@ function restoreSeed(srv, seed, file, log = console.log) {
     }
     if (changed) put.push('put the Chat back as it was');
   }
+  for (const { what, file: f, was } of seed.files) {
+    const is = seed.read(f);
+    if (is === null ? was === null : was !== null && is.equals(was)) continue;
+    if (was === null) fs.rmSync(f, { force: true });
+    else { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, was); }
+    put.push(`put ${what} back`);
+  }
+  const left = openSpaces(srv).filter(id => !seed.spaces.includes(id));
+  const helpers = liveHelpers(srv);
+  if (left.length || helpers.length) {
+    try {
+      tidy(srv, left);
+      if (helpers.length) put.push(`stopped ${helpers.length} helper${helpers.length > 1 ? 's' : ''} it left running`);
+      if (left.length) put.push(`finished ${left.length} Space${left.length > 1 ? 's' : ''} it left open`);
+    } catch (e) {  // said, never thrown: the next click-through still runs
+      log(`        after ${file}: helpers or Spaces it left could not be ended: ${String(e.stderr || e.message).trim().split('\n').pop()}`);
+    }
+  }
   if (put.length) log(`        after ${file}: ${put.join(', ')}`);
   return put;
 }
@@ -511,8 +618,9 @@ function restoreSeed(srv, seed, file, log = console.log) {
  *  eating the whole job. */
 const STEP_LIMIT_MS = 180000;
 /** At most this many failed click-throughs are tried a second time: more failures at once are a real break, and a
- *  fresh server for each would only stretch a red job. */
-const MAX_RETRIES = 3;
+ *  fresh server for each would only stretch a red job. 8 since ORCH-4837: 4 or 5 failed by chance in groups that a
+ *  plain second run made green; the time left (RETRY_DEADLINE_MS, RUN_END_MS) still limits them. */
+const MAX_RETRIES = 8;
 /** Known unsteady click-throughs: each still runs and is printed, but a failure does not make the run red (nor do
  *  the features only it covers). The owner decided click-throughs must not hold up queue groups (20 Nov); this is
  *  the bridge until the named ticket fixes the click-through. Keep it short (a test allows at most 3) and remove an
@@ -669,6 +777,18 @@ async function main() {
   const picked = pick(all, o);
   if (o.only && picked.length !== o.only.size) throw new Error(`no such click-through: ${[...o.only].filter(n => !all.some(c => c.file === n + '.cjs')).join(', ')}`);
   if (o.quarantined && !picked.length) { console.log('No click-through is quarantined.'); return 0; }
+  if (o.spareMac) return spare.send(o.words, o.out);
+  if (!spareMac.onSpareMac()) return browse(all, picked, o, started);
+  o.out = spare.prepare();
+  // also after a crash: its pictures are the ones to look at
+  try { return await browse(all, picked, o, started); } finally {
+    spareMac.sendFiles(o.out);
+    await new Promise(done => process.stdout.write('', done));
+  }
+}
+
+/** The run itself, on this computer: the picked click-throughs in the browser. Resolves the exit code. */
+async function browse(all, picked, o, started) {
   const todo = o.part ? part(picked, o.part) : picked;
   if (o.part) console.log(`part ${o.part.n} of ${o.part.of}: ${todo.length} of ${picked.length} click-throughs`);
   if (o.out) fs.mkdirSync(o.out, { recursive: true });
@@ -694,8 +814,10 @@ async function main() {
       lanes: nLanes,
       first: async (c, k) => {
         const r = await runOne(ctxs[k], servers[k], c, o);
-        restoreSeed(servers[k], seeds[k], c.file);
+        const put = restoreSeed(servers[k], seeds[k], c.file);
         ctxs[k] = await stayLoggedIn(ctxs[k], servers[k].base, () => signIn(browser, servers[k]), c.file);
+        // the server reads what was put back now, not in its next background build under the next click-through
+        if (put.length) await ctxs[k].request.get(`${servers[k].base}/api/state?fresh=1`).catch(() => {});
         return r;
       },
       between: async () => {
@@ -788,6 +910,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });

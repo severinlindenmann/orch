@@ -9,11 +9,12 @@ new ticket from items; Delete moves to a 7-day bin (Undo: restore); outside item
 from __future__ import annotations
 
 import json
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from orch import config, inbox_drop, inbox_place, inbox_sorted, inbox_suggest, runs, tickets
+from orch import config, inbox_drop, inbox_place, inbox_sorted, inbox_suggest, phone_inbox, runs, tickets
 from orch.errors import Refused
 
 # a JPEG with an Exif block holding a place: kept byte for byte (owner 11 Dec, ORCH-3998)
@@ -461,3 +462,50 @@ def test_a_phone_drop_stops_fetching_at_20_files(proj):
     assert len(fetched) == inbox_drop.PARTS_MAX and len(r["items"]) == inbox_drop.PARTS_MAX + 1
     words = next(x["id"] for x in r["items"] if "name" not in x)
     assert "10 more files were not taken" in inbox_drop._message(proj, words)["body"]["text"]
+
+
+# ------------------------------------------------------------------ any type of file (ORCH-4692)
+
+ZIP = b"PK\x03\x04handover"
+
+
+def test_a_person_puts_a_zip_from_another_workspace_on_a_ticket(proj):
+    tid = _ticket(proj, "Handover")
+    r = inbox_drop.drop(proj, [("werkhof.zip", ZIP)], source="workspace", frm="Werkhof", by=ME)
+    res = inbox_drop.put(proj, [r["items"][0]["id"]], tid, how="person", by=ME)
+    assert res["files"] == ["werkhof.zip"] and res["failed"] == []
+    assert (tickets.artifacts_path(proj, tid) / "werkhof.zip").read_bytes() == ZIP
+
+
+def test_an_outside_zip_no_person_put_waits_and_the_persons_own_does_not(proj):
+    tid = _ticket(proj, "Handover")
+    out = inbox_drop.drop(proj, [("a.zip", ZIP)], source="workspace", frm="Werkhof", by=ME)
+    with pytest.raises(Refused, match="cannot be attached"):
+        inbox_drop.put(proj, [out["items"][0]["id"]], tid, how="agent", by="agent:x")
+    assert _row(proj, out["items"][0]["id"])["ticket"] is None
+    own = inbox_drop.drop(proj, [("b.zip", ZIP)], by=ME)
+    res = inbox_drop.put(proj, [own["items"][0]["id"]], tid, how="agent", by="agent:x")
+    assert res["files"] == ["b.zip"]
+
+
+def test_a_program_stays_in_the_inbox_and_the_whole_reason_is_shown(proj):
+    tid = _ticket(proj, "Handover")
+    r = inbox_drop.drop(proj, [("setup.exe", b"MZ")], by=ME)
+    with pytest.raises(Refused, match=r"zip the file\.\)$"):
+        inbox_drop.put(proj, [r["items"][0]["id"]], tid, how="person", by=ME)
+    assert _row(proj, r["items"][0]["id"])["ticket"] is None
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the zone of a running test is set with tzset")
+def test_today_is_the_day_on_this_computer_not_the_utc_day(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    try:
+        # 23:30 UTC on the 22nd is 00:30 on the 23rd in Zurich
+        assert tickets.local_day("2026-12-22T23:30:00Z") == "2026-12-23"
+        monkeypatch.setattr(tickets, "now", lambda: "2026-12-22T23:30:00Z")
+        assert inbox_suggest._today() == "2026-12-23"
+        assert phone_inbox._today("2026-12-22T23:10:00Z") and not phone_inbox._today("2026-12-22T22:00:00Z")
+    finally:
+        monkeypatch.undo()
+        time.tzset()
