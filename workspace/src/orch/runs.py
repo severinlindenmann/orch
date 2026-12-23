@@ -2856,7 +2856,8 @@ def start(
         if not _prepare:
             _credit_allowed(root, tid, by, name, credit)
     # only a new start on the tool's own login: a key or a stored subscription brings its own
-    if signin_first and asks and credit is None and not subscription:
+    # (a start no person made is not refused, it waits in line for the sign-in: _wait_for_tool, ORCH-4729)
+    if signin_first and brake.is_person(by) and asks and credit is None and not subscription:
         health.refuse_signed_out(root, name, f"orch run start {runs_live.ref(root, tid)}")
     one_step = None  # why this credit cannot open a live session (keystart.live_refusal); None: it can
     if credit is not None:

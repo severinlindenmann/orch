@@ -10,7 +10,7 @@ import stat
 
 import pytest
 
-from orch import adapters, config, health, renew, runs, runs_live, tickets
+from orch import adapters, config, health, renew, runs, runs_live, setupcheck, tickets
 
 
 def _logins(proj, state, helper="claude"):
@@ -253,6 +253,8 @@ def test_the_first_run_start_right_after_init_asks_the_login(
     monkeypatch.setenv("PATH", os.pathsep.join([str(bindir), "/usr/bin", "/bin"]))
     monkeypatch.delenv("ORCH_NO_HEALTH_CHECK")
     monkeypatch.setattr(health, "soon", lambda root, **kw: False)
+    # the setup check at the end of init asks the login too (ORCH-4729); here it could not
+    monkeypatch.setattr(setupcheck, "init_lines", lambda root, **kw: [])
     code, out, err = run("init", "--yes")
     assert code == 0 and config.agent_name(proj) == "claude", (out, err)
     assert ("not signed in yet" in out) is not signed_in and health.last(proj) is None
