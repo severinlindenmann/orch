@@ -530,6 +530,9 @@ class _Person:
     def cookie_ok(self, headers, port):
         return "orch_page" in (headers.get("Cookie") or "")
 
+    def record(self, headers, port, need_page=True):
+        return None  # no session record of its own
+
 
 def test_the_dashboard_vouches_for_a_signed_in_person_to_the_addon_page_from_any_computer(stack, monkeypatch):
     """Owner rule (16 Nov): an add-on page behind the dashboard (Focus, Insights) works for the signed-in person
