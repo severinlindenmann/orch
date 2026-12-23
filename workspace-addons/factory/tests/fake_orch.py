@@ -265,6 +265,8 @@ elif args[:2] == ["run", "status"]:
         args[2] in live and args[2] in states
     ):  # a live session and its state (starting, working, idle, attention)
         result["claim"] = {"mode": "live", "live": {"state": states[args[2]]}}
+    if (root / "sent-input").exists():  # your messages to the helper, oldest first
+        result["sent_input"] = [{"text": x} for x in json.loads((root / "sent-input").read_text())]
 # ---- #816 B: hand-over (relay delegate, group share/say/list, outbox, ticket status). Part A appends its own block. ----
 elif args[:2] == ["relay", "delegate"]:
     if (root / "fail-delegate").exists():

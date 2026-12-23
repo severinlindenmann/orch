@@ -364,6 +364,7 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         if latest["q"].get("answer") is None:
             open_ = _open_question(latest)
     stage = "shipped" if phase == "shipped" else (d["stage"] if started_run else None)
+    working, planning = _working(root, ticket, phase)
     out = {
         "id": ticket["id"],
         "title": _text((proposal or {}).get("title") or ticket.get("title") or "Untitled") or "Untitled",
@@ -376,7 +377,8 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         "due": (proposal or {}).get("due"),
         "open": open_,
         "owner_min": ((proposal or {}).get("time") or {}).get("owner_min"),
-        "working": _working(root, ticket, phase),
+        "working": working,
+        "planning": planning,
         "agent_draft": _agent_draft(ticket, d.get("store")),
         "draft_v": _draft_v(ticket),
         "closed": authority.closed(ticket),  # a finished order's draft waits for nobody (as needs())
@@ -396,23 +398,37 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
 IDLE = ("idle", "attention")  # a live session whose turn ended, or that waits for a person
 
 
+# How factory.js draftActions starts your message.
+PLAN_WORDS = "Now plan the run:"
+CHANGE_WORDS = "Change the draft:"
+
+
+def _planning(st):
+    """The newest of your Plan the run / Ask for changes messages on this draft was Plan the run (ORCH-5116)."""
+    rows = st.get("sent_input") if isinstance(st.get("sent_input"), list) else []
+    texts = [x["text"] for x in rows if isinstance(x, dict) and isinstance(x.get("text"), str)]
+    clicks = [t for t in texts if t.startswith((PLAN_WORDS, CHANGE_WORDS))]
+    return bool(clicks) and clicks[-1].startswith(PLAN_WORDS)
+
+
 def _working(root, ticket, phase):
-    """An agent works on the order right now. Core keeps the ticket Working while a run is on it (Ready again when a
-    one-step run ends), but a LIVE session stays open after its turn: idle at the prompt, or asking the person
-    (attention). For a draft that turn's end is what counts, so the draft waits for you: Plan the run / Ask for changes
+    """(working, planning): an agent works on the order right now, and (a draft) you last asked it to plan the run.
+    Core keeps the ticket Working while a run is on it (Ready again when a one-step run ends),
+    but a LIVE session stays open after its turn: idle at the prompt, or asking the person (attention). For a draft that turn's end is what counts, so the draft waits for you: Plan the run / Ask for changes
     (sent into that same session). Asked only for an order in draft that is Working (one `orch run status`)."""
     if ticket.get("status") != "active":
-        return False
+        return False, False
     if phase != "draft" or root is None:
-        return True
+        return True, False
     try:
         st = orchcli.call(root, "run", "status", ticket["id"])
     except Refused:
-        return True  # unreadable: as core says (Working)
+        return True, False  # unreadable: as core says (Working)
     claim = st.get("claim") if isinstance(st.get("claim"), dict) else {}
     if not st.get("running"):
-        return False
-    return not (claim.get("mode") == "live" and (claim.get("live") or {}).get("state") in IDLE)
+        return False, False
+    working = not (claim.get("mode") == "live" and (claim.get("live") or {}).get("state") in IDLE)
+    return working, working and _planning(st)
 
 
 def _agent_draft(ticket, store=None):
@@ -455,6 +471,7 @@ def _broken(ticket, error):
         "open": None,
         "owner_min": None,
         "working": False,
+        "planning": False,
         "agent_draft": False,
         "draft_v": None,
         "closed": authority.closed(ticket),
