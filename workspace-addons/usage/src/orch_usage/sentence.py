@@ -284,16 +284,20 @@ def _pair(now: str, after: str) -> str:
     a_label, a_sep, a_rest = after.partition(": ")
     if not sep or not a_sep or label != a_label:
         return f"{now.rstrip('.')} → {after}"
+    a_rest, back, tail = a_rest.partition("; then back to ")
     old, new = _parts(rest), _parts(a_rest)
+    if back:  # what a temporary rule falls back to: also only the parts it changes (ORCH-4914)
+        same = [x for x in _parts(tail) if x in old and x in new]
+        back += ", ".join([x for x in _parts(tail) if x not in same] or _parts(tail))
     if len(old) == len(new) and old != new:  # the same parts: only the ones that change
         old, new = zip(*[(o, n) for o, n in zip(old, new, strict=True) if o != n], strict=True)
-        return f"{label}: {', '.join(old)} → {', '.join(new)}."
+        return f"{label}: {', '.join(old)} → {', '.join(new)}{back}."
     # the end first: a stop that is new stands right after the other stops, so the line names the stops before and after
     while len(old) > 1 and len(new) > 1 and old[-1] == new[-1]:
         old, new = old[:-1], new[:-1]
     while len(old) > 1 and len(new) > 1 and old[0] == new[0]:
         old, new = old[1:], new[1:]
-    return f"{label}: {', '.join(old)} → {', '.join(new)}."
+    return f"{label}: {', '.join(old)} → {', '.join(new)}{back}."
 
 
 def _facts(now: list[str], after: list[str], then: str | None = None) -> list[str]:

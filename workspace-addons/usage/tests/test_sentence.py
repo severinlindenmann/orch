@@ -100,7 +100,7 @@ def test_a_rule_is_applied_at_once_with_one_line_and_undo(cli, ws, rules, ticket
     (q,) = t["questions"]
     assert q["answer"] == "Apply" and q["answered_by"] == "agent:usage" and q["options"] == ["Apply", "Undo"]
     assert q["text"] == f'Usage rule changed as you said: "{SAID}".' and q["facts"][0].startswith(
-        "Before: first: 85%"
+        "Before: first: stops at 90% (5 hours, default), 85% (week)"
     )
     assert t["status"] == status  # nothing waits for the person
     top = store.history(ws)[0]
@@ -122,10 +122,15 @@ def test_an_old_card_is_still_applied_by_a_person(cli, ws, rules, ticket):
 
 
 def test_undo_gives_back_places_ends_and_shared_limits(cli, ws, rules, ticket):
+    from orch import tickets
+
     before = store.load(ws)["accounts"]
     code, out = jrun(cli, "propose", "--said", "first last until 2027", "--change", "order first:3",
                      "--change", "limit first:week:20%", "--change", "end first:2026-12-31", "--ticket", ticket)  # fmt: skip
     assert code == 0, out
+    # a part that stays the same is not said again after "then back to": the line fits (ORCH-4914)
+    (line,) = [f for f in tickets.load(ws, ticket)["questions"][0]["facts"] if f.startswith("first: ")]
+    assert "85% (week)" in line and line.endswith("; then back to 85% (week), for every kind of work.")
     assert store.load(ws)["accounts"] != before
     _undo(ws, ticket, "q1")
     assert sentence.act_on_answers(ws)[0]["state"] == "undone"
