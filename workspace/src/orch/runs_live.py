@@ -854,9 +854,11 @@ def start_live(
     hands it to the tool's process alone, never to tmux."""
     cur = runs.read(root, tid)
     mine = cur is not None and runs.state(cur) == "alive"
-    # the Manager and an urgent start (red develop, ORCH-699) never wait in line
-    hit = None if mine or over_limit or tickets.is_manager(root, tid) else _full(root)
-    held = None if (mine or hit) else _held(root, by)
+    # the Chat (ORCH-4785), the Manager and an urgent start (red develop, ORCH-699) never wait in line; the
+    # Chat not for a busy computer or a limit either, whoever started it: a person waits there for an answer
+    chat = tickets.is_general(root, tid)
+    hit = None if mine or over_limit or chat or tickets.is_manager(root, tid) else _full(root)
+    held = None if (mine or hit or chat) else _held(root, by)
     slot_text = busy_text or f"{by} asked for more work on this ticket."
     if held:
         _queue_for_slot(root, tid, by, slot_text, priority, start=start)
@@ -873,7 +875,7 @@ def start_live(
     with auto_place(
         root, tid, by,
         lambda why: _queue_for_slot(root, tid, by, slot_text, priority, start=start),
-        skip=mine or over_limit or tickets.is_manager(root, tid) or tickets.is_general(root, tid),
+        skip=mine or over_limit or chat or tickets.is_manager(root, tid),
     ):  # fmt: skip
         rec, copy_notes = runs.claim_routed(
             root, tid, by, name, "live", take_over=take_over, busy_text=busy_text, start_opts=start_opts,
@@ -3242,7 +3244,8 @@ def _start_held_by(root: Path, tid: str) -> str | None:
 def start_waiting(root: Path, quick: bool = False) -> list[str]:
     """Slots opened: start the tickets waiting in line, in priority order, while slots are free.
     quick (the pass of every minute, ORCH-4787): once an add-on holds one start, the other tickets it holds
-    already are not asked about again, except every fifth minute (each question is a program of its own)."""
+    already are not asked about again, except every fifth minute (each question is a program of its own).
+    A Chat an older orch put in line goes first and needs no free slot (ORCH-4785)."""
     started: list[str] = []
     quick = quick and int(time.time() // 60) % 5 != 0
     said_no: set[str] = set()
@@ -3251,17 +3254,18 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
     for tid in closed:  # a place an older orch left for a ticket that is Done: it goes (ORCH-2295)
         with contextlib.suppress(Exception):
             leave_line(root, tid)
-    for tid, _ in line:
-        if _full(root) or _held(root):
+    chats = {tid for tid, _ in line if tickets.is_general(root, tid)}
+    for tid in sorted((tid for tid, _ in line), key=lambda t: t not in chats):
+        if tid not in chats and (_full(root) or _held(root)):
             break
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.held(root, tid):
             continue
-        if auto_hold(root, tid, items[0]["by"]):
+        if tid not in chats and auto_hold(root, tid, items[0]["by"]):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
         if _status(root, tid) in ("done", "dropped"):
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
-        if quick and _start_held_by(root, tid) in said_no:
+        if quick and tid not in chats and _start_held_by(root, tid) in said_no:
             continue
         if holders.holder(root, tid) is not None:
             continue  # ORCH-2510: a live session outside orch works it; it starts once that session ends

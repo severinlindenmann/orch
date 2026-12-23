@@ -133,7 +133,11 @@ def usg1(e):
             check(words in hist, f"history has no line '{words}':\n{hist[:1200]}")
         check("150%" not in hist, f"the refused stop reached the history:\n{hist[:800]}")
 
-        # Switch by itself: maria past her 5-hour limit -> the next account in order (backup); room again -> back
+        # Switch by itself: maria past her 5-hour limit -> the next account in order (backup); room again -> back.
+        # In the person's own order: order by pace (on by itself, ORCH-4831) would put backup first while maria has
+        # no room and leave it there, so nothing would switch back. Its own tests: test_pace_order.py.
+        rc, out, err = e.orch(ws, "usage", "pace", "off")
+        check(rc == 0, f"order by pace was not turned off: {(err or out)[-300:]}")
         state.write_text(json.dumps(_state({1: 96, 2: 8, 3: 0}, active=1)))
         check(wait_for(lambda: "switch 3" in (fake / "calls.log").read_text(), 90),
               f"Usage never switched to backup: {(fake / 'calls.log').read_text()[-300:]}")

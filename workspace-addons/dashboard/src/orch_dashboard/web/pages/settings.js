@@ -302,7 +302,7 @@ function terminalTypingCard(settings) {
   if (typeof on !== 'boolean' || !addons().some(a => a.active !== false && a.page?.live_session === true)) return null;
   return h('div', {className:'stack', 'data-key':'settings-terminal-typing'}, h('h2', {className:'set-sub'}, 'Plain terminal'),
     h('div', {className:'card'}, h('div', {className:'card-row name-row', 'data-key':'settings-terminal-typing-row'},
-      h('div', {className:'grow'}, settingsText('p', {}, 'Let me type into the plain terminal'), settingsText('p', {className:'meta'}, 'A plain terminal is a shell on this computer. When on, anyone signed in to this dashboard can type commands into it. Only the owner can change this.')),
+      h('div', {className:'grow'}, settingsText('p', {}, 'Let me type into the plain terminal'), settingsText('p', {className:'meta'}, 'A plain terminal is a shell on this computer. When on, the owner can type commands into it from this dashboard. Only the owner can change this.')),
       h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
       h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':'Let me type into the plain terminal', 'data-action':'terminal-typing', 'data-key':'settings-terminal-typing-switch', disabled:snapshot || settingsBusy.has('terminal-typing')}, on ? 'On' : 'Off'))));
 }
@@ -1106,11 +1106,12 @@ function settingsPage() {
     h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id))));
   return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab},
     heading('Settings', typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
+    typeof ownerSettingsNote === 'function' ? ownerSettingsNote() : null,
     h('div', {className:'settings-layout set-layout'}, nav, h('div', {className:'settings-content'},
     pageName && !inDetail ? h('h2', {className:'set-page-h', 'data-key':'settings-page-name'}, pageName) : null,
     home && typeof settingsHomePage === 'function' ? panel('home', settingsHomePage(settings)) : null,
     snapshot ? null : panel('signin', settingsTab === 'signin' ? signinPanel() : []),
-    // ORCH-4002: Settings › Inbox (pages/inbox.js): one switch and level per source, locked until 30 decisions
+    // ORCH-4002: Settings › Inbox (pages/inbox.js): one switch and level per source
     snapshot ? null : panel('inbox', settingsTab === 'inbox' && typeof inboxSettingsPanel === 'function' ? inboxSettingsPanel() : []),
     panel('general', [snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Folder'), h('div', {className:'card'},
       // Folder: its name plainly and Copy path; the full path only on hover (ORCH-1693: no raw path at first level).

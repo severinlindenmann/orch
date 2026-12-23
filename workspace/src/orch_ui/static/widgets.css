@@ -15,6 +15,9 @@
 @keyframes orch-spin{to{transform:rotate(360deg)}}
 .pill{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none;padding:2px 10px 2px 6px;border:1px solid var(--border);border-radius:99px;font-size:13px;line-height:18px;background:var(--surface-2);color:var(--text)}
 .pill.needs{color:var(--warning)}.pill.working{color:var(--working)}.pill.done{color:var(--success)}
+/* a pill that opens a menu keeps its look on a phone; the area a finger can hit is 44 px high, more
+   above it than below, where the title begins (ORCH-4755) */
+@media(max-width:720px){:where(html:not([data-window=wide])) summary.pill{position:relative}:where(html:not([data-window=wide])) summary.pill:after{content:"";position:absolute;inset:auto 0 calc(-1 * var(--s1));height:var(--touch)}}
 .dot-ok,.dot-warn,.dot-work,.dot-err,.dot-off{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
 .dot-off{box-sizing:border-box;border:1.5px solid var(--text-faint);background:none}
 .dot-ok{background:var(--success)}.dot-warn{background:var(--warning)}.dot-work{background:var(--working)}.dot-err{background:var(--danger)}
@@ -1023,7 +1026,9 @@ a.short-title{color:var(--text);text-decoration:none}a.short-title:hover{text-de
 .short-ic[data-tone=attn]{background:var(--warning-soft);color:var(--warning)}
 .short-ic[data-tone=info]{background:var(--info-soft);color:var(--info)}
 .short-ic[data-tone=ok]{background:var(--success-soft);color:var(--success)}
-@media(max-width:720px){.short-row.short-wrap{flex-wrap:wrap}.short-row.short-wrap>.short-side{flex-basis:100%;padding-left:calc(28px + var(--s3));flex-wrap:wrap}}
+/* ORCH-4890: three answers never squeeze the question away: on a narrow window they wrap at the row's end */
+.short-row.short-wrap>.short-side{flex:0 1 auto;max-width:65%}
+@media(max-width:720px){.short-row.short-wrap{flex-wrap:wrap}.short-row.short-wrap>.short-side{flex-basis:100%;max-width:none;padding-left:calc(28px + var(--s3));flex-wrap:wrap}}
 /* A switch's own words (an add-on view's toggle `text`) sit just before it. */
 .switch-text{color:var(--text-muted);font-size:var(--fs-meta);margin-right:var(--s2);align-self:center;flex:none;white-space:nowrap}
 /* phone width (ORCH-136): a table block row is a card: first cell is the name line, the other cells show "label: value" below, the buttons sit in one row at the end */
@@ -1704,6 +1709,7 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
   .wall-tiles{grid-template-columns:minmax(0,1fr)}
   .wall-bands[data-many] .wall-lines[data-many]{max-height:none}
   .wall-lopen{flex-wrap:wrap}
+  .wall-bt{min-height:var(--touch)}
   .wall-lnow{flex-basis:100%;white-space:normal}
 }
 @media(prefers-reduced-motion:reduce){.wall-tile,.wall-open{transition:none}.wall-open:active{transform:none}}
@@ -4312,7 +4318,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .item-dialog .drop-decide{margin-top:0}
 .item-view{display:block;max-width:100%;max-height:60vh;margin:0 auto;border-radius:var(--radius);object-fit:contain;background:var(--surface-3)}
 .item-words{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
-/* Settings > Inbox: one row per source; its level choice and switch stay greyed until it unlocks. */
+/* Settings > Inbox: one row per source; a line under it (.source-more) for a note. */
 .source-rows{display:grid;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
 .source-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;gap:var(--s2) var(--s3);align-items:center;padding:var(--s4)}
 .source-row+.source-row{border-top:1px solid var(--border)}
@@ -4324,7 +4330,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .source-row .source-more{grid-column:2/-1;display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);color:var(--text-muted);font-size:var(--fs-meta)}
 .source-row .source-more .ic{width:14px;height:14px}
 .source-row .source-more .progress{width:56px}
-@media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}}
+@media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}.source-row .source-level{flex-wrap:wrap}}
 /* Pulse (ORCH-4232, owner picked C2 on ORCH-3984, 15 Dec): one trace per ticket like the lines of a heart monitor.
    .pulse-row = label | trace | numbers. In the trace (.pulse-tr, UI.pulseTrace) a spike is a helper's step, a small dot
    above it a file written, the thin line under it (.pulse-base) the ticket's state over time, a mark a line that
@@ -4404,7 +4410,7 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .chip-row{display:flex;flex-wrap:wrap;gap:var(--s2);min-width:0}
 @media(max-width:1100px){.pulse{--pulse-l:184px;--pulse-r:184px}}
 @media(max-width:720px){.pulse-tools>.grow{display:none}.pulse-tools>.chip-row{flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:var(--s1)}.pulse-tools>.chip-row .chip-btn{flex:none;min-height:var(--touch)}.pulse-tools>.segmented{flex:1 1 0;min-width:0;flex-wrap:nowrap}.pulse-tools>.segmented .btn{flex:1 1 0;justify-content:center;min-height:var(--touch);padding-inline:var(--s2);white-space:nowrap}.pulse-tools>.btn{min-height:var(--touch)}}
-@media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}.pulse-tr{height:var(--touch);margin-inline:var(--s3)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
+@media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}button.pulse-l,.pulse-go{min-height:var(--touch)}.pulse-tr .pulse-mark{top:0;height:100%;transform:translateX(-50%)}.pulse-tr .pulse-mark::after{top:75%}.pulse-tr .pulse-mark.is-needs::before{bottom:calc(25% + var(--s2))}.pulse-tr{height:var(--touch);margin-inline:var(--s3)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
 /* Activity line (ORCH-4232): time, kind icon, ticket with its short title, one sentence, an end mark. Tiers: a person
    is stronger, a helper plain, orch and small updates step back, needs you in the warning colour. .is-fold = several
    lines of one helper folded into one. Built by UI.actRow; on a phone the sentence goes under time and ticket. */

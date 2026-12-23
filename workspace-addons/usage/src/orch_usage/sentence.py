@@ -1,22 +1,24 @@
-"""Rules said in a sentence (stage 3 of the Usage run): one card with the rule before and after, Apply or Drop.
+"""Rules said in a sentence (stage 3 of the Usage run): applied at once, with one line and Undo (ORCH-4904).
 
 The person says a rule in Chat or on the phone ("lindenmann only 20 % until the weekly reset"). The helper turns the
 words into the same changes a click on the Usage page makes and runs `orch usage propose`:
 
-    orch usage propose --said "<the person's words>" [--ticket <id>] [--message <chat message id>] \\
+    orch usage propose --said "<the person's words>" [--ticket <id>] \\
         --change "limit lindenmann:week:20%" --change "end lindenmann:reset"
 
 Usage checks every change like a click (acts.argv_for), tries them together on a copy of the accounts
-(store.dry: nothing is written), and asks ONE question on the ticket: kind `usage:rule`, options Apply and Drop, the
-rule now and after as its "What matters" lines. The helper never applies a rule itself.
+(store.dry: nothing is written), then applies them: the person wrote the rule, so nobody asks them to confirm it
+(owner, 22 Dec 2026). Each change lands in the history with the words said. One line on the ticket
+(tickets.did_itself, kind `usage:rule`) says so under Answered on Review, with the rule before and after.
 
-When a person answers (any surface: dashboard, Home, phone), the Usage loop acts once (`act_on_answers`, every pass):
-Apply runs the same commands with the person as the one who changed it, each change lands in the history with the
-words said; Drop changes nothing. A rule that changed since the card was made is not applied (the ticket says so).
+Undo is the person's click on that line. The Usage loop acts on it once (`act_on_answers`, every pass): the accounts
+the rule touched get back what they had, only while nothing changed them since; after a change (or UNDO_DAYS) the
+line loses its Undo. A card from before ORCH-4904 (Apply / Drop) is still acted on when the person answers it.
 
 `proposals.json` in the workspace's own Usage folder: {"schema": "orch.usage-proposals/1", "proposals": {<id>: {
 "said", "changes": [[verb, target]], "now": [lines], "after": [lines], "hash", "ticket", "question", "at", "by",
-"state": "asked" | "applied" | "dropped" | "changed" | "refused", "done_at", "done_by"}}}. Never a key or login.
+"state": "applying" | "live" (applied, Undo works) | "applied" | "undone" | "changed" | "refused" | "stopped", from
+before also "asked" | "dropped", "was": what Undo gives back, "done_at", "done_by"}}}. Never a key or login.
 """
 
 from __future__ import annotations
@@ -33,13 +35,14 @@ from . import acts, capture, computer, store, switching, when
 from .store import Refused
 
 KIND = "usage:rule"
-APPLY, DROP = "Apply", "Drop"
+APPLY, DROP, UNDO = "Apply", "Drop", "Undo"
 # the rule changes a sentence may make; adding or removing accounts, keys and switching stay clicks on the page
 VERBS = ("limit", "period", "order", "on", "off", "end", "for", "model", "together")
 MAX_CHANGES = 6
 _FACTS, _FACT_LEN = 4, 200  # orch ask --fact: at most 4 lines of 200 characters
 KEEP = 50
-OPEN = ("asked", "applying")
+OPEN = ("asked", "applying", "live")
+UNDO_DAYS = 2  # how long a rule applied as said can be undone with one click
 STUCK_MINUTES = 10  # an Apply that was cut off (the computer stopped) is said on the ticket, never redone
 SCHEMA = "orch.usage-proposals/1"
 
@@ -68,8 +71,8 @@ def _write(root: Path, props: dict) -> None:
 
 TITLE = "Usage rules"
 NOTE = (
-    "Usage puts a card here for every rule you say in Chat or on the phone: the rule now and after, "
-    "Apply or Drop. Nothing changes until you pick Apply."
+    "Usage writes a line here for every rule you say in Chat or on the phone: the rule before and after. "
+    "It applies at once; Undo is on Review under Answered."
 )
 
 
@@ -186,9 +189,9 @@ def _named(changes: list[tuple[str, str]]) -> list[str]:
     return out
 
 
-def _hash(root: Path, ids: list[str]) -> str:
-    """What the named accounts look like now: Apply goes only while this is unchanged."""
-    doc = store.load(root)
+def _hash(root: Path, ids: list[str], doc: dict | None = None) -> str:
+    """What the named accounts look like now: Undo (and an old card's Apply) goes only while this is unchanged."""
+    doc = store.load(root) if doc is None else doc
     acc = {a["id"]: {k: a.get(k) for k in ("rule", "on", "order", "prev")} for a in doc["accounts"]}
     tog = {f"together:{t['provider']}": t["limit"] for t in doc["together"]}
     part = {i: acc.get(i, tog.get(i)) for i in ids}
@@ -215,7 +218,7 @@ def preview(root: Path, changes: list[tuple[str, str]]) -> dict:
     if not changes:
         raise Refused('Say what to change, e.g. --change "limit lindenmann:week:20%".')
     if len(changes) > MAX_CHANGES:
-        raise Refused(f"One card holds at most {MAX_CHANGES} changes. Make two cards.")
+        raise Refused(f"At most {MAX_CHANGES} changes at once. Say it in two parts.")
     changes = [_by_id(root, verb, target) for verb, target in changes]
     for verb, target in changes:
         acts.argv_for(root, verb, target, None)  # every shape checked before anything is tried
@@ -294,7 +297,7 @@ def _pair(now: str, after: str) -> str:
 
 
 def _facts(now: list[str], after: list[str], then: str | None = None) -> list[str]:
-    """The card's "What matters" lines (at most four of 200 characters). One or two accounts: a Now and an
+    """The card's "What matters" lines (at most four of 200 characters). One or two accounts: a Before and an
     After line each. More: one line per account with now and after; past four accounts, two or more share
     a line, so every account's change stays on the card (ORCH-3055: three accounts hid every After line).
     `then` (ORCH-3065): what it means for how long the work lasts, as the last line; it takes one of the four."""
@@ -302,7 +305,7 @@ def _facts(now: list[str], after: list[str], then: str | None = None) -> list[st
     tail = [_cut(f"Then: {then}", _FACT_LEN)] if then else []
     if len(now) * 2 <= room:
         return (
-            [_cut(f"Now: {x}", _FACT_LEN) for x in now]
+            [_cut(f"Before: {x}", _FACT_LEN) for x in now]
             + [_cut(f"After: {x}", _FACT_LEN) for x in after]
             + tail
         )
@@ -312,14 +315,54 @@ def _facts(now: list[str], after: list[str], then: str | None = None) -> list[st
     if any(len(x) > _FACT_LEN for x in lines):  # a cut line would hide what Apply does
         if then:
             return _facts(now, after)  # the accounts' change comes first; the forecast stays in the history
-        raise Refused("This changes too many accounts to show on one card. Make two cards.")
+        raise Refused("This changes too many accounts to show in one line. Say it in two parts.")
     return lines + tail
 
 
-def _question(said: str, after: list[str]) -> str:
-    short = _cut(said, 80)
-    n = len(after)
-    return f'Change the Usage rule{"s" if n > 1 else ""} as you said ("{short}")?'
+def _words(said: str, after: list[str]) -> str:
+    return f'Usage rule{"s" if len(after) > 1 else ""} changed as you said: "{_cut(said, 80)}".'
+
+
+RULE_KEYS = ("rule", "on", "order", "prev")
+
+
+def _was(root: Path, ids: list[str]) -> dict:
+    """What the touched accounts and provider limits hold now, for Undo."""
+    doc = store.load(root)
+    out: dict = {i: None for i in ids}  # None: a provider limit that is not there yet
+    out.update({a["id"]: {k: a.get(k) for k in RULE_KEYS} for a in doc["accounts"] if a["id"] in out})
+    out.update({k: t["limit"] for t in doc["together"] if (k := f"together:{t['provider']}") in out})
+    return out
+
+
+def _give_back(root: Path, p: dict, who: str, what: str) -> None:
+    """The touched accounts as they were before the rule, in one write; Refused when they changed since."""
+    was = p.get("was") or {}
+    with store.change_all(root) as (doc, rows):
+        if _hash(root, p.get("ids") or [], doc) != p.get("hash"):
+            raise Refused("the rule changed since")
+        for a in doc["accounts"]:
+            if isinstance(was.get(a["id"]), dict):
+                a.update({k: was[a["id"]].get(k) for k in RULE_KEYS})
+        for key in (k for k in was if k.startswith("together:")):
+            prov = key.partition(":")[2]
+            doc["together"][:] = [t for t in doc["together"] if t["provider"] != prov]
+            if was[key] is not None:
+                doc["together"].append({"provider": prov, "limit": was[key]})
+        rows.append(_row(who, what, p.get("said", "")))
+
+
+def _row(who: str, what: str, said: str) -> dict:
+    return {
+        "at": store.now(),
+        "who": who[:70],
+        "what": what,
+        "account": None,
+        "label": "Usage",
+        "before": None,
+        "after": None,
+        "why": said[:200],
+    }
 
 
 def propose(
@@ -328,64 +371,107 @@ def propose(
     changes: list[str],
     by: str,
     ticket: str | None,
-    message: str | None = None,
     at: datetime | None = None,
 ) -> dict:
-    """Check and try the changes, keep the proposal and ask the one Apply / Drop question on the ticket."""
+    """Check and try the changes, apply them together and write the one line with Undo on the ticket. All or
+    nothing: when a change or the line is refused, the accounts are as before."""
     from orch import tickets
 
     said = " ".join(str(said or "").split())
     if not said:
         raise Refused('Give the words the person said: --said "<their words>".')
-    tickets.no_secret(root, said, "sentence")  # before anything: the words are kept with the card (ORCH-3055)
+    tickets.no_secret(root, said, "sentence")  # before anything: the words are kept with the line (ORCH-3055)
     pairs = [_by_id(root, *parse_change(c)) for c in changes]
     for verb, target in pairs:
         pct = re.fullmatch(r"[^:]+:[^:]+:(\d+(?:\.\d+)?)%(?::.*)?", target) if verb == "limit" else None
         if pct and float(pct.group(1)) > 100:
             raise Refused("A stop is at most 100%. Say it again with a number up to 100.")
-    same = [list(x) for x in pairs]
-    for v in _read(root).values():
-        if v.get("state") == "asked" and v.get("changes") == same:
-            raise Refused(f"The same card is already waiting ({v.get('question')} on {v.get('ticket')}).")
     view = preview(root, pairs)
-    t = tickets.load(root, card_ticket(root, ticket))
+    facts = _facts(view["now"], view["after"], view.get("lasts"))
+    tid = card_ticket(root, ticket)
     at = at or datetime.now(UTC)
     pid = "p_" + secrets.token_hex(4)
-    facts = _facts(view["now"], view["after"], view.get("lasts"))
-    _t, q = tickets.ask(
-        root,
-        t["id"],
-        _question(said, view["after"]),
-        [APPLY, DROP],
-        APPLY,
-        by,
-        kind=KIND,
-        action=json.dumps({"proposal": pid, "hash": _hash(root, view["ids"])[:16]}),
-        facts=facts,
-        said=message,
-    )
     with _locked(root):
         props = _read(root)
-        props[pid] = {
+        p = props[pid] = {
             "said": said[:300],
-            "changes": [list(p) for p in pairs],
+            "changes": [list(x) for x in pairs],
             "ids": view["ids"],
             "now": view["now"],
             "after": view["after"],
             "lasts": view.get("lasts"),
-            "hash": _hash(root, view["ids"]),
-            "ticket": t["id"],
-            "question": q["id"],
+            "was": _was(root, view["ids"]),
+            "ticket": tid,
+            "question": None,
             "at": switching._iso(at),
+            "done_at": switching._iso(at),
             "by": by[:70],
-            "state": "asked",
+            "state": "applying",  # saved first: a crash in the middle is said, never applied twice
         }
         _write(root, props)
-    return {"proposal": pid, "ticket": t["id"], "question": q["id"], **view}
+        try:
+            for verb, target in pairs:
+                _run(root, acts.argv_for(root, verb, target, by))
+            p["hash"] = _hash(root, view["ids"])
+            q = tickets.did_itself(
+                root, tid, _words(said, view["after"]), APPLY, UNDO, "agent:usage",
+                kind=KIND, action={"proposal": pid, "hash": p["hash"][:16]}, facts=facts,
+            )  # fmt: skip
+        except Exception:
+            p["hash"], p["state"] = _hash(root, view["ids"]), "refused"
+            try:  # what was applied before the refusal goes back
+                if p["hash"] != _hash_of(p["was"]):
+                    _give_back(root, p, by, "rule not changed: taken back")
+            except Refused:
+                p["state"] = "stopped"
+                _say(
+                    root, p, "Usage stopped while it changed a rule. Look at the Usage page and its history."
+                )
+            _write(root, props)
+            raise
+        p["question"], p["state"] = q["id"], "live"
+        _write(root, props)  # before the history: Undo works whatever comes after
+        store._append_history(root, [_row(by, "rule changed as said", said)])
+    return {"proposal": pid, "ticket": tid, "question": q["id"], **view}
+
+
+def _hash_of(was: dict) -> str:
+    """_hash of accounts as `was` holds them."""
+    return hashlib.sha256(json.dumps(was, sort_keys=True).encode()).hexdigest()
+
+
+def _undo_pass(root: Path, p: dict, at: datetime) -> str | None:
+    """One applied rule whose Undo still works: the person's Undo, or the end of it. The note, or None."""
+    from orch import history, tickets
+
+    raw = tickets.load(root, p["ticket"])
+    q = next((x for x in history.shown_ticket(root, raw)["questions"] if x.get("id") == p["question"]), None)
+    raw_q = next((x for x in raw["questions"] if x.get("id") == p["question"]), None)
+    if q is None or q.get("kind") != KIND:
+        p["state"] = "applied"
+        return None
+    if q.get("answer") == UNDO and q.get("person") is True and history.answer_proven(root, raw, raw_q):
+        who = str(q.get("answered_by") or "")
+        p["done_at"], p["done_by"] = switching._iso(at), who[:70]
+        try:
+            _give_back(root, p, who, "rule said earlier undone")
+        except Refused as e:
+            p["state"] = "changed"
+            return f"Usage did not undo the rule: {e}."
+        p["state"] = "undone"
+        return "Usage rule undone: " + " ".join(p.get("now") or [])[:300]
+    if _hash(root, p.get("ids") or []) != p.get("hash"):
+        p["state"], why = "changed", "the rule changed since"
+    elif switching._iso(at) > _later(str(p.get("at") or ""), UNDO_DAYS * 24 * 60):
+        p["state"], why = "applied", f"Undo works for {UNDO_DAYS} days"
+    else:
+        return None
+    tickets.itself_over(root, p["ticket"], p["question"], why, "agent:usage")
+    return None
 
 
 def act_on_answers(root: Path, at: datetime | None = None) -> list[dict]:
-    """The Usage loop, every pass: a person's answer to a usage:rule card is acted on once. An answer a helper
+    """The Usage loop, every pass: a person's Undo (and their answer to an old card) is acted on once. An answer a helper
     wrote (no `person` mark from the core, whatever answered_by says) is never applied."""
     from orch import history, tickets
 
@@ -405,6 +491,14 @@ def act_on_answers(root: Path, at: datetime | None = None) -> list[dict]:
                     )
                     _say(root, p, note)
                     done.append({"proposal": pid, "state": p["state"], "note": note})
+                continue
+            if p.get("state") == "live":
+                with contextlib.suppress(Refused, OSError, KeyError):  # a ticket that is gone: next pass
+                    note = _undo_pass(root, p, at)
+                    if note:
+                        _write(root, props)
+                        _say(root, p, note)
+                        done.append({"proposal": pid, "state": p["state"], "note": note})
                 continue
             if p.get("state") != "asked":
                 continue
@@ -467,15 +561,5 @@ def _apply(root: Path, p: dict, who: str) -> str:
         left = len(p.get("changes") or []) - applied
         return f"Usage applied {applied} of {applied + left} changes, then stopped: {e}"[:400]
     p["state"] = "applied"
-    row = {
-        "at": store.now(),
-        "who": who[:70],
-        "what": "rule changed as said",
-        "account": None,
-        "label": "Usage",
-        "before": None,
-        "after": None,
-        "why": p.get("said", "")[:200],
-    }
-    store._append_history(root, [row])
+    store._append_history(root, [_row(who, "rule changed as said", p.get("said", ""))])
     return "Usage rule applied as you said: " + " ".join(p.get("after") or [])[:300]
