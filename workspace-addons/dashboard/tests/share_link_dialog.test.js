@@ -27,3 +27,16 @@ test('the viewer shows "Share by link…" only when the caller can share, and it
   assert.match(dialog(), /function shareDialog\(start = null\)/);
   assert.match(dialog(), /act\('link\.share'/);
 });
+
+// ORCH-5075: nothing is left to cancel once the link is there, and the app settings say their words like the rest
+test('after the link is made the bottom button says Close', () => {
+  const body = dialog(), close = body.indexOf("actions.firstChild.textContent = 'Close'");
+  assert.ok(close > body.indexOf('if (!row)'), 'only after a successful share');
+});
+test('app settings keep the date as it is written above and say link, not key', () => {
+  const i = settings.indexOf('function appSettings'), body = settings.slice(i, settings.indexOf('const changes', i));
+  assert.doesNotMatch(body, /ends\.toLowerCase\(\)|without a key/);
+  assert.match(body, /'Opens without the private link'/);
+  assert.match(body, /'As now \(ends ' \+ until \+ '\)'/);
+  assert.match(body, /'Ends ' \+ until/);
+});

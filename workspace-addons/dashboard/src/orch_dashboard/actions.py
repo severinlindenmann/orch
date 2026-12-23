@@ -3131,17 +3131,28 @@ def _sweep_shares(parent: Path, older_than: float = 600.0) -> None:
             continue
 
 
+def _share_name(name, windows: bool = os.name == "nt") -> str:
+    """The picked file's own name, exactly as it is (ORCH-5075): `orch publish file` decides by the name what is
+    a secrets file (.env, *.pem), and the person who opens the link sees it. A name this computer can't keep as
+    it is gets refused, never changed: a changed name could slip past that rule."""
+    if not isinstance(name, str) or not name.strip() or len(name) > 240:
+        raise BadRequest("That file name is not allowed.")
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    if not base.strip() or base in (".", "..") or re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", base):
+        raise BadRequest("That file name is not allowed. Rename the file and share it again.")
+    if len(base.encode("utf-8")) > 255:  # the most a Linux folder keeps
+        raise BadRequest("That file name is too long. Give the file a shorter name and share it again.")
+    if windows and (re.search(r'[<>:"|?*]', base) or base[-1] in ". "):
+        raise BadRequest("Windows can't keep that file name. Rename the file and share it again.")
+    return base
+
+
 def share_file(root: Path, orch_bin: str | None, args, session: bool = False) -> tuple[int, str, dict | None]:
     """Share a file picked in the browser: `orch publish file` on a private copy under .orch/run/share, removed
     right after. The link (which holds the key) never goes back to the page: the list shows the new row."""
     if not isinstance(args, dict) or set(args) - {"name", "data", "days"}:
         raise BadRequest("That file could not be read. Add it again.")
-    name = args.get("name")
-    if not isinstance(name, str) or not name.strip() or len(name) > 240 or "\x00" in name:
-        raise BadRequest("That file name is not allowed.")
-    base = re.sub(r"[^A-Za-z0-9._ -]", "_", name.replace("\\", "/").rsplit("/", 1)[-1]).lstrip(".")[:120]
-    if not base:
-        raise BadRequest("That file name is not allowed.")
+    base = _share_name(args.get("name"))
     days = args.get("days", 7)
     if type(days) is not int or not 1 <= days <= 90:
         raise BadRequest("Choose a whole number of days from 1 to 90.")
@@ -3168,8 +3179,13 @@ def share_file(root: Path, orch_bin: str | None, args, session: bool = False) ->
     try:
         os.chmod(folder, 0o700)
         path = folder / base
-        path.write_bytes(raw)
-        os.chmod(path, 0o600)
+        try:
+            path.write_bytes(raw)
+            os.chmod(path, 0o600)
+        except OSError:  # a full disk, or a name this folder can't hold
+            raise BadRequest(
+                "That file could not be saved here: give it a shorter name and try again."
+            ) from None
         r = _run(
             [*argv0(orch_bin), "publish", "file", str(path), "--days", str(days), "--json"],
             check=False,

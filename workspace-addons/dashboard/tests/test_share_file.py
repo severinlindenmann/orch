@@ -129,3 +129,31 @@ def test_an_unusable_run_folder_fails_closed_in_plain_words(tmp_path, shared, mo
     with pytest.raises(actions.BadRequest, match="can't be used"):
         actions.share_file(tmp_path, "orch", {"name": "a.txt", "data": b64(b"x")})
     assert not shared
+
+
+# over 120 characters: the name was cut there, and the ending the secrets rule looks at with it
+LONG_KEY = "k" * 118 + ".pem"
+
+
+@pytest.mark.parametrize(
+    "name", [".env", ".env.local", ".netrc", LONG_KEY, "Angebot Zürich Größe (Entwurf).md"]
+)
+def test_the_command_gets_exactly_the_picked_name(tmp_path, shared, name):
+    """ORCH-5075: the dot of `.env` was cut off before `orch publish file` could refuse it, and umlauts and
+    brackets became `_`. The rule itself runs in workspace/tests/test_dashboard_share.py (the real command)."""
+    actions.share_file(tmp_path, "orch", {"name": name, "data": b64(b"x")})
+    assert Path(shared["argv"][3]).name == name
+
+
+@pytest.mark.parametrize("name", ["a\nb.txt", "a\x1b[2J.txt", "\ud800.txt", "ü" * 128, ".", "x/ "])
+def test_a_name_that_cannot_be_kept_is_refused_and_never_changed(tmp_path, shared, name):
+    with pytest.raises(actions.BadRequest):
+        actions.share_file(tmp_path, "orch", {"name": name, "data": b64(b"x")})
+    assert not shared
+
+
+@pytest.mark.parametrize("name", ["a:b.txt", "what?.txt", ".env.", "a.txt "])
+def test_windows_refuses_names_it_would_change(name):
+    assert actions._share_name(name, windows=False) == name
+    with pytest.raises(actions.BadRequest, match="Windows"):
+        actions._share_name(name, windows=True)

@@ -2438,15 +2438,16 @@ function appSettings(app) {
   const {d, actions} = dialog(app.name, 'dialog app-settings');
   const sleeping = app.status === 'running' && app.awake === false;
   const state = app.status == null ? 'State unknown right now' : sleeping ? 'Sleeping, starts on the next visit' : {running:'Running', stopped:'Stopped', failed:'Failed'}[app.status] || 'Not running';
-  const ends = app.expires_at ? 'Ends ' + new Date(app.expires_at).toLocaleString([], {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : 'Kept until you delete it';
+  const until = app.expires_at ? new Date(app.expires_at).toLocaleString([], {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+  const ends = until ? 'Ends ' + until : 'Kept until you delete it';
   const list = h('dl', {className:'facts'}, ...[['State', state], ['End', ends]].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
   const opt = (value, label) => h('option', {value}, label);
   const reach = h('select', {className:'input', 'aria-label':'Who can reach it', 'data-key':'app-reach'},
     opt('public', 'Anyone on the internet'), opt('private', 'Only your private network'));
   const auth = h('select', {className:'input', 'aria-label':'Link', 'data-key':'app-auth'},
-    opt('1', 'Needs its private link'), opt('0', 'Opens without a key'));
+    opt('1', 'Needs its private link'), opt('0', 'Opens without the private link'));
   const keep = h('select', {className:'input', 'aria-label':'Keep it', 'data-key':'app-keep'},
-    opt('', app.expires_at ? 'As now (' + ends.toLowerCase() + ')' : 'Until you delete it'),
+    opt('', app.expires_at ? 'As now (ends ' + until + ')' : 'Until you delete it'),
     ...(app.expires_at ? [opt('permanent', 'Until you delete it')] : []),
     opt('7', 'For 7 days from today'), opt('30', 'For 30 days from today'), opt('90', 'For 90 days from today'));
   reach.value = app.reach === 'private' ? 'private' : 'public'; auth.value = app.auth ? '1' : '0'; keep.value = '';
@@ -2749,6 +2750,7 @@ function shareDialog(start = null) {
     result.hidden = false;
     if (picker) picker.closest('label').hidden = true;
     intro.hidden = true; create.hidden = true;
+    actions.firstChild.textContent = 'Close';  // nothing is left to cancel
     note.textContent = copied ? 'Copied' : 'Press Ctrl+C (Cmd+C on a Mac) to copy.';
     if (!copied) { box.focus(); box.select(); }
   });
