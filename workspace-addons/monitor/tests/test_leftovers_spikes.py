@@ -111,7 +111,22 @@ def test_a_load_hold_lifts_at_start_once_the_load_is_down(env):
     st["holds"] = {"k": {"rule": "b-load-busy", "why": "Processor overloaded", "since": T0, "seen": T0}}
     store.save_state(root, st)
     assert cli.before_start(root, now=T0 + 5, load_now=1.4)["go"] is False
-    assert cli.before_start(root, now=T0 + 5, load_now=0.3) == {"go": True}  # under the clear value 0.5
+    assert cli.before_start(root, now=T0 + 5, load_now=0.9)["go"] is False  # not under the clear value yet
+    assert cli.before_start(root, now=T0 + 5, load_now=0.6) == {"go": True}  # ORCH-4787: ten helpers' normal work
+
+
+def test_the_load_hold_clears_at_normal_work_and_does_not_flap(env):
+    """ORCH-4787, 22 Dec: the load was back at 0.6 per core and new helpers still waited over 10 minutes."""
+    from orch_monitor import judge
+
+    rule = store.find_rule(env["root"], "b-load-busy")
+    ep, events = None, []
+    loads = [1.4] * 11 + [0.6] + [1.1] * 5 + [0.6] * 5  # one look every 30 seconds
+    for i, load in enumerate(loads):
+        ev, ep = judge.step(rule, load, ep, T0 + 30 * i)
+        if ev in ("fire", "clear"):
+            events.append((ev, i))
+    assert events == [("fire", 10), ("clear", 11)]  # it ends with the first calm look; 2 busy minutes hold nothing
 
 
 def test_a_dead_loop_holds_nothing_and_is_started_again_at_most_every_ten_minutes(env, monkeypatch):

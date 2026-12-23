@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -129,6 +130,26 @@ def test_a_seed_with_live_records_leaves_no_process_behind(proj, run, capsys):
     assert STARTED == [pid] and pid_alive(pid)
     _end_stand_ins()
     assert not STARTED and not pid_alive(pid)
+
+
+def test_nothing_in_the_seed_falls_due_while_it_is_measured(proj, run, capsys):
+    """ORCH-4593: the perf runs seed with a fixed --now (18 Nov). Its time waits and weekly repeats were weeks
+    overdue on the real clock, so the automation add-on started them one by one during the page times: ticket
+    files changed every few seconds and the dashboard rebuilt its state under the pages."""
+    seed = _seed_module()
+    ws = _ws(proj, run, "quiet")
+    assert seed.main([str(ws), "--tickets", "400", "--live", "0", "--now", NOW]) == 0
+    soon = datetime.now(UTC) + timedelta(minutes=50)  # longer than any perf job (30 minutes)
+    when = lambda s: datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)  # noqa: E731
+    listed = tickets.list_all(ws)
+    waits = [t["waiting_on"]["until"] for t in listed if (t["waiting_on"] or {}).get("kind") == "time"]
+    assert waits and all(when(u) > soon for u in waits)
+    repeats = [t["ext"]["automation"] for t in listed if (t.get("ext") or {}).get("automation")]
+    assert repeats
+    for r in repeats:
+        assert abs(when(r["last_run"]) - datetime.now(UTC)) < timedelta(minutes=10)
+        weekday = int(r["cron"].split()[-1])  # 0 is Sunday
+        assert (weekday - datetime.now(UTC).isoweekday()) % 7 in (2, 3, 4)  # days away in any time zone
 
 
 def test_same_seed_same_workspace(proj, run, capsys):
