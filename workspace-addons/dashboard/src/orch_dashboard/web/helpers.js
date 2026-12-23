@@ -959,6 +959,8 @@
     const every = /^\*\/(\d{1,2})$/.exec(mi);
     if (every && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every ' + every[1] + ' minutes';
     if (num(mi) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every hour at :' + String(mi).padStart(2, '0');
+    const hours = /^\*\/(\d{1,2})$/.exec(hr);
+    if (num(mi) && hours && dom === '*' && mon === '*' && dow === '*') return +hours[1] === 1 ? 'Every hour' : 'Every ' + +hours[1] + ' hours';
     if (!num(mi) || !num(hr) || mon !== '*') return raw;
     if (dom === '*' && dow === '*') return 'Every day at ' + at();
     if (dom === '*' && dow === '1-5') return 'Weekdays at ' + at();
