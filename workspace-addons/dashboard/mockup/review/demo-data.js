@@ -215,6 +215,9 @@ window.SWIPE_ITEMS=[
  {id:'o3',kind:'choice',kindLabel:'Choose',icon:'cards',ticket:'DT-48',ticketId:'DT-48',ticketTitle:'Export button',task:'o3',when:'today 10:40',title:'Which name for the export button?',
   then:'The helper uses the name you pick.',
   preview:{type:'options',options:[{id:'Export',title:'Export',suggested:true},{id:'Download',title:'Download',text:'Says what happens on a phone.'}]}},
+ /* an option of any length (ORCH-4892): the row shows it whole, the button says Use this answer */
+ {id:'o4',kind:'choice',kindLabel:'Choose',icon:'cards',ticket:'DT-51',ticketId:'DT-51',ticketTitle:'Team lunch',when:'today 10:42',title:'Who pays the deposit for the table?',
+  preview:{type:'options',options:[{id:'Ask finance first',title:'Ask finance first',suggested:true},{id:'Pay the deposit of 200 francs now from the team budget, so the restaurant holds the table for Friday at 12:15, and settle the rest on the day with the company card',title:'Pay the deposit of 200 francs now from the team budget, so the restaurant holds the table for Friday at 12:15, and settle the rest on the day with the company card'},{id:'Cancel the booking',title:'Cancel the booking'}]}},
  {id:'d4',kind:'question',kindLabel:'Plan',icon:'note',ticket:'DT-44',ticketId:'DT-44',ticketTitle:'Invoice reminders',when:'today 10:02',need:'7 invoices are overdue',title:'Send invoice reminders every Monday',
   why:'The helper wants to start a schedule.',okLabel:'Start reminders',signs:true,
   then:'Every Monday 08:00 to customers with invoices older than 30 days (7 today). First one Mon 17 Nov. Nothing is sent before.',

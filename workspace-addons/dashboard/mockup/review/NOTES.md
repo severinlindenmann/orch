@@ -274,6 +274,10 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   Merge: the checks chip with its time, the exact version, the change as one Open row, Comment. Plan: the question, up to
   4 points, one "Good to know" line, the whole plan as one Open row. One word Open for every file. Suggested says why.
   Demo cards: c41 (choice with the plan), s1 and d7 (checks), m1 (merge), g3 (plan).
+- 22 Dec (ORCH-4905, owner picked A): on a phone the card comes first. One row stands above it ("Review · 2 of 13 need
+  you", ← →, and Undo while it works); the title, the tabs (Waiting, the groups, Answered) and Auto Review moved into the
+  sheet the row opens, above the list. The row stands in every state: Answered, a group, one card, no card. From 721 px
+  nothing changed. Kit `UI.reviewBar`; open this page at 390 px, also with `?one=1` and `?empty=1`.
 - 17 Dec (ORCH-4328, plan A of ORCH-3588): a finished-work card of visual work shows its before picture first and the
   after picture of the same width right beside it in its files row, captioned "Before: ..." and "After: ...". Work moved on with
   no picture of the result has a red strip "No picture of the result" with the fixed reason (built in CI only / not
@@ -282,3 +286,5 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 17 Dec (ORCH-2408, owner said yes): the decision-first card is the default here and in the product
   (`workflow.decision_first` on by default; `orch config set workflow.decision_first off` brings the old card back).
   `review.html` shows it without a parameter; `?decide=0` shows the old card.
+- 22 Dec (ORCH-4892, owner picked B): an option may be any length and its row shows it whole; the answer button and the
+  Picked line name it only up to 24 characters, else they say "Use this answer" / "Picked this answer". Demo card: o4.

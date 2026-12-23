@@ -279,7 +279,7 @@ def test_card_says_how_many_kids_are_open_and_has_no_plain_close(proj, in_review
     assert wire["ok_label"] == card["ok_label"] and "1 of 2 sub-tickets still open" in wire["then"]
     tickets.set_status(proj, kids[1], "done", ME)
     card = review.check_card(tickets.load(proj, eid), proj)
-    assert card["ok_label"] == "Close it" and "sub-ticket" not in str(card["left"])
+    assert card["ok_label"] == "Close it" and "left" not in card  # nothing is left: no strip (ORCH-4802)
 
 
 def test_card_names_an_open_step_beside_the_open_kids(proj, in_review, run):
@@ -288,7 +288,7 @@ def test_card_names_an_open_step_beside_the_open_kids(proj, in_review, run):
     eid, _ = in_review
     assert run("check", "add", eid, "One more step", "--by", ME)[0] == 0
     left = review.check_card(tickets.load(proj, eid), proj)["left"]
-    assert left["title"] == "1 of 2 sub-tickets still open" and "1 step is left" in left["text"]
+    assert left["title"] == "1 of 2 sub-tickets still open" and "1 task is left" in left["text"]
     assert left["fill"] == "One more step"
 
 

@@ -12,3 +12,5 @@
   a ticket in the last 7 days, by you or by itself, with its ticket ("Put there by you" / "Put there by itself").
   The click-through `g-inbox.cjs` takes its picture (`inbox-put-on-tickets`).
 - ORCH-4802: `inbox.html?inbox=none`: nothing waiting, put or binned is one empty state with Choose files; tabs, search and hint come with the first item.
+- ORCH-4702 (owner picked F, 22 Dec): "Make ticket and start" is the main button of a drop with no ticket proposed and
+  the last button of a drop with one; "New ticket" (made, not started) moved into the "…" menu.

@@ -150,12 +150,11 @@ module.exports = {
       return {head: t('.swipe-head'), preview: t('.swipe-preview'), foot: t('.swipe-foot:not(.empty)'), acts: Math.round(document.querySelector('.swipe-actions').getBoundingClientRect().top + scrollY), cardEnd: Math.round(c.getBoundingClientRect().bottom + scrollY)};
     });
     must(read.head != null && (read.preview == null || read.head < read.preview) && (read.foot == null || (read.foot > read.head && (read.preview == null || read.foot > read.preview))), 'the phone card is not question, evidence, explanation: ' + JSON.stringify(read));
-    // O-06: the phone's own list (Needs you · 1 of N) has no Compare and no ticks either
-    await page.locator('.swipe-jump-all').click();
-    const over = page.locator('.swipe-overview');
+    // O-06: the phone's own list (the row above the card opens it, ORCH-4905) has no Compare and no ticks either
+    await page.locator('.review-bar-list').click();
+    const over = page.locator('dialog[data-review-sheet]');
     await over.locator('.review-row').first().waitFor();
     must(await over.getByRole('button', {name:/Compare/}).count() === 0 && await over.locator('.review-tick-box').count() === 0, 'the phone list has Compare');
-    await shot('phone-list');
     await over.getByRole('button', {name:'Close'}).click();
     await over.waitFor({state:'detached'});
     // the keyboard reaches the card before the list (W-036): the first stops inside the page are the switch (Waiting,

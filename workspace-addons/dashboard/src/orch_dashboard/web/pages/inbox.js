@@ -1,14 +1,15 @@
 'use strict';
 // Inbox (#inbox, ORCH-4002): everything dropped (phone share, this page, `orch inbox drop`, outside ways in) waits here
 // until a person puts it on a ticket. The owner's look M on ORCH-3997 (11 Dec): one card per drop with big tiles, the
-// proposal line (ticket, how sure, one reason), ONE main button that names the ticket, Other ticket and New ticket
-// beside it, Delete in the … menu with Undo; tap a tile to pick it ("3 of 4 selected"); a slim "4 put by themselves
+// proposal line (ticket, how sure, one reason), ONE main button that names the ticket (without a proposal: Make
+// ticket and start, ORCH-4702), Other ticket beside it, New ticket and Delete in the … menu with Undo; tap a tile to pick it ("3 of 4 selected"); a slim "4 put by themselves
 // today · See · Undo" strip; Waiting / Put on tickets / Bin (ORCH-4548, owner picked A: every item put on a ticket in
 // the last 7 days, by you or by itself, with its ticket; before, items put by hand showed nowhere). Only pictures
 // show on the page; every other file is a download (server: /api/inbox/file). Nothing here is read by a helper until it is on a ticket.
 // Data: /api/inbox?view=waiting|put|bin (`orch inbox list --json`); clicks: ops inbox.put/new/delete/restore/back/drop.
 // Settings › Inbox (inboxSettingsPanel, drawn by pages/settings.js): one switch and level per source (op inbox.sort).
 const INBOX_VIEWS = [['waiting', 'Waiting'], ['mine', 'Put on tickets'], ['bin', 'Bin']];
+const INBOX_START = 'Make ticket and start';
 const INBOX_DROP_MAX = 20 * 1024 * 1024;  // one dropped file; the server allows 25 MB (sent as base64)
 const inboxUi = {view:'waiting', data:new Map(), loading:new Set(), failed:new Set(), q:'', picked:new Set(), busy:new Set(), seen:-1, dragging:false, again:new Set()};
 const INBOX_ITEM = /^m_[a-z0-9]{16}$/, INBOX_GROUP = /^b_[a-z0-9]{6,32}$/;
@@ -237,13 +238,14 @@ function inboxDecide(g, items, busy, one) {
   const count = one ? '' : n > 1 ? (all ? 'all ' + n + ' ' : n + ' ') : '';
   const main = p.kind === 'ticket'
     ? h('button', {type:'button', className:'btn primary sm', 'data-inbox-act':'put', 'data-items':ids, 'data-ticket':p.id, 'data-label':p.key, disabled:busy, 'data-key':'put-' + k}, h('span', {}, 'Put ' + count + 'on ' + inboxTicketWords(p)))
-    : p.kind === 'none' ? h('button', {type:'button', className:'btn primary sm', 'data-inbox-act':'new', 'data-items':ids, disabled:busy, 'data-key':'new-' + k}, 'New ticket')
-    : h('button', {type:'button', className:'btn primary sm', 'data-inbox-act':'other', 'data-items':ids, disabled:busy, 'data-key':'other-' + k}, 'Put on…');
-  const other = p.kind === 'empty' ? null : h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'other', 'data-items':ids, disabled:busy, 'data-key':'other-' + k}, 'Other ticket');
-  const fresh = p.kind === 'none' ? null : h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'new', 'data-items':ids, disabled:busy, 'data-key':'new-' + k}, 'New ticket');
+    : null;
+  // ORCH-4702 (owner picked F, 22 Dec): one click makes the ticket and starts it; New ticket (made, not started) is in the … menu
+  const start = h('button', {type:'button', className:'btn ' + (main ? 'outline' : 'primary') + ' sm', 'data-inbox-act':'start', 'data-items':ids, disabled:busy, 'data-key':'start-' + k}, INBOX_START);
+  const other = h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'other', 'data-items':ids, disabled:busy, 'data-key':'other-' + k}, p.kind === 'empty' ? 'Put on…' : 'Other ticket');
+  const fresh = one ? h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'new', 'data-items':ids, disabled:busy, 'data-key':'new-' + k}, 'New ticket') : null;
   return h('div', {className:'drop-decide'},
     h('div', {className:'drop-proposal'}, line, h('p', {className:'drop-why'}, p.why)),
-    h('div', {className:'drop-actions'}, main, other, fresh));
+    h('div', {className:'drop-actions'}, ...(main ? [main, other, start] : [start, other]), fresh));
 }
 function inboxMeter(value, label) {
   const bar = h('span', {className:'progress', role:'img', 'aria-label':label}, h('span'));
@@ -274,6 +276,7 @@ function inboxMenu(g) {
   return h('details', {className:'menu', 'data-key':'menu-' + g.batch},
     h('summary', {className:'btn icon sm ghost', 'aria-label':'More for ' + inboxGroupTitle(g)}, iconEl('more')),
     h('div', {className:'menu-pop', role:'menu'},
+      h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'new', 'data-items':ids, 'data-key':'new-' + g.batch}, 'New ticket'),
       h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'delete', 'data-items':ids, 'data-key':'delete-' + g.batch}, picked.length && picked.length < g.items.length ? 'Delete ' + picked.length + ' selected' : 'Delete')));
 }
 // the bar of picked items (several drops at once): Put N on the first one's proposed ticket, Other ticket, New ticket, Delete
@@ -288,12 +291,14 @@ function inboxBar() {
   const actions = [
     p.kind === 'ticket' ? h('button', {type:'button', className:'btn primary sm', 'data-inbox-act':'put', 'data-items':ids, 'data-ticket':p.id, 'data-label':p.key, 'data-key':'bar-put'}, 'Put ' + n + ' on ' + p.key) : null,
     h('button', {type:'button', className:'btn ' + (p.kind === 'ticket' ? 'outline bar-wide' : 'primary') + ' sm', 'data-inbox-act':'other', 'data-items':ids, 'data-key':'bar-other'}, p.kind === 'ticket' ? 'Other ticket' : 'Put on…'),
+    h('button', {type:'button', className:'btn outline sm bar-wide', 'data-inbox-act':'start', 'data-items':ids, 'data-key':'bar-start'}, INBOX_START),
     h('button', {type:'button', className:'btn outline sm bar-wide', 'data-inbox-act':'new', 'data-items':ids, 'data-key':'bar-new'}, 'New ticket'),
     h('button', {type:'button', className:'btn ghost sm bar-wide', 'data-inbox-act':'delete', 'data-items':ids, 'data-key':'bar-delete'}, 'Delete'),
     // a phone has room for the main button: Other ticket, New ticket and Delete wait in a menu that opens upwards
     h('details', {className:'menu bar-narrow', 'data-key':'bar-more'}, h('summary', {className:'btn icon sm ghost', 'aria-label':'More for the selected items'}, iconEl('more')),
       h('div', {className:'menu-pop', role:'menu'},
         p.kind === 'ticket' ? h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'other', 'data-items':ids, 'data-key':'bar-more-other'}, 'Other ticket') : null,
+        h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'start', 'data-items':ids, 'data-key':'bar-more-start'}, INBOX_START),
         h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'new', 'data-items':ids, 'data-key':'bar-more-new'}, 'New ticket'),
         h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'delete', 'data-items':ids, 'data-key':'bar-more-delete'}, 'Delete')))].filter(Boolean);
   const bar = window.UI.bulkBar({count:n, actions, clear:{label:'Clear', onClick:() => { inboxUi.picked.clear(); render(); }}, label:'Selected items', key:'inbox-bar'});
@@ -303,7 +308,7 @@ function inboxBar() {
 // ---- clicks
 const inboxIds = node => String(node?.dataset?.items || '').split(' ').filter(x => INBOX_ITEM.test(x));
 const inboxBatchOf = id => [...inboxUi.data.values()].flatMap(d => inboxArr(d?.groups)).find(g => inboxArr(g.items).some(it => it.id === id))?.batch;
-async function inboxDo(op, args, ids, said, undo) {
+async function inboxDo(op, args, ids, said, undo, then) {
   const batches = new Set(ids.map(inboxBatchOf).filter(Boolean));
   for (const b of batches) inboxUi.busy.add(b);
   render();
@@ -312,6 +317,7 @@ async function inboxDo(op, args, ids, said, undo) {
   if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); render(); return false; }
   for (const id of ids) inboxUi.picked.delete(id);
   inboxReload();
+  if (then) { await then(r); return true; }
   window.orch.toast(said, 'ok', undo || undefined);
   return true;
 }
@@ -319,6 +325,16 @@ const inboxPut = (ids, ticket, label) => inboxDo('inbox.put', {items:ids, ticket
 // the new ticket stays when its items go back, so the toast offers "Take back", not "Undo"
 const inboxNew = ids => inboxDo('inbox.new', {items:ids}, ids, 'Made a new ticket from ' + (ids.length > 1 ? ids.length + ' items' : 'it'),
   Object.assign(() => inboxDo('inbox.back', {items:ids}, ids, 'Back in the Inbox. The new ticket stays.'), {label:'Take back'}));
+// ORCH-4702: the ticket is made, then its helper starts (the same two ops as New ticket and Start). A start that waits
+// in line is no failure; a start that failed leaves the ticket, and the toast says so
+const inboxStart = ids => inboxDo('inbox.new', {items:ids}, ids, '', null, async r => {
+  const id = r.state?.created?.id;
+  const run = id ? await act('run.start', {ticket:id}, {quiet:true}) : {ok:false, text:''};
+  const key = clean(ticketOf(id)?.key || 'the ticket');
+  if (run.ok) window.orch.toast('Made ' + key + ' and started it', 'ok');
+  else if (run.queued) window.orch.toast('Made ' + key + '. Every helper is busy: it starts when one is free.', 'ok');
+  else window.orch.toast('Made ' + key + ', but it did not start. ' + (run.text || 'Open it and press Start.'), 'error');
+});
 const inboxDelete = ids => inboxDo('inbox.delete', {items:ids}, ids, (ids.length > 1 ? ids.length + ' items' : 'It') + ' moved to the bin for 7 days', () => inboxDo('inbox.restore', {items:ids}, ids, 'Back in the Inbox'));
 // Other ticket / Put on…: the open tickets, the proposed ones first (pages/chat.js chatPickTickets)
 function inboxPick(ids) {
@@ -390,6 +406,7 @@ document.addEventListener('click', e => {
   if (a === 'put') { inboxPut(ids, c.dataset.ticket, c.dataset.label); return; }
   if (a === 'other') { inboxPick(ids); return; }
   if (a === 'new') { inboxNew(ids); return; }
+  if (a === 'start') { inboxStart(ids); return; }
   if (a === 'delete') { inboxDelete(ids); return; }
   if (a === 'restore') { inboxDo('inbox.restore', {items:ids}, ids, 'Back in the Inbox'); return; }
   if (a === 'back') { inboxDo('inbox.back', {items:ids}, ids, 'Back in the Inbox, waiting'); return; }

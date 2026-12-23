@@ -8,6 +8,8 @@ module.exports = {
   async run({ page, open, reload, orchAsPerson, python, must, seen, text }) {
     orchAsPerson('config', 'set', 'workspace.protected_machines', 'prod-box', '--by', 'human:Severin');
     orchAsPerson('config', 'set', 'workflow.away', 'on', '--by', 'human:Anna');
+    // off again at once (the log keeps both): left on, Auto Review stayed On for p-review-propose on this server (ORCH-4837)
+    orchAsPerson('config', 'set', 'workflow.away', 'off', '--by', 'human:Severin');
     python('from orch import rulelog; import sys; from pathlib import Path; r = Path.cwd()\n'
       + 'rulelog.record(r, "review", "Second look on bigger work: on", "agent:standin", before="off", after="on")\n'
       + 'rulelog.record(r, "review", "Switched the Reviewer to unsure", "orch:review", kind="did", before="sure", after="unsure")');

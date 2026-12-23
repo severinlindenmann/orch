@@ -53,17 +53,27 @@ module.exports = {
     await reload();
     must(!(await checked('set-switch-workflow.dispatcher')), 'Start waiting tickets by budget did not go back off');
 
-    // Safety rules: Protected machines as a list, Only you
-    await open('#settings/safety');  // an old link: What helpers may do, at its last card
-    await k('set-row-workspace.protected_machines').waitFor();
+    // Safety rules (ORCH-4899): one closed line For software projects holds both rules; a reload closes it again
+    const unfold = async () => {
+      await k('settings-safety-software').waitFor();
+      must(!(await k('set-row-workspace.protected_machines').isVisible()), 'For software projects is not closed at first');
+      await k('settings-safety-software').click();
+      await k('set-row-workspace.protected_machines').waitFor();
+    };
+    await open('#settings/safety');  // an old link: What helpers may do, at its last card (ORCH-4802)
+    await unfold();
     must((await k('settings-tab-rules').getAttribute('aria-current')) === 'page', 'the old Safety rules link does not open What helpers may do');
     must(!(await k('settings-tab-safety').count()), 'Safety rules is still a tab of its own');
+    // Protected machines as a list, Only you
     must(/Only you/.test(await k('set-who-workspace.protected_machines').innerText()), 'Protected machines does not say Only you');
     must(await k('set-machines-none').isVisible(), 'Protected machines does not start empty');
     await k('set-machines-open').click();
     await k('set-machines-text').fill('shop.example.com\nbooks.example.com');
     await act('setting.set', () => k('set-machines-save').click());
+    must(await k('set-machines-list').isVisible(), 'saving a machine closed For software projects');
     await reload();
+    must(/2 protected machines/.test(await k('settings-safety-software').innerText()), 'the closed line does not say how many machines are protected');
+    await unfold();
     const list = await k('set-machines-list').innerText();
     must(/shop\.example\.com/.test(list) && /books\.example\.com/.test(list), 'the protected machines did not stay after a reload');
     // a helper cannot change them
@@ -74,6 +84,7 @@ module.exports = {
     await k('set-machines-text').fill('');
     await act('setting.set', () => k('set-machines-save').click());
     await reload();
+    await unfold();
     must(await k('set-machines-none').isVisible(), 'the protected machines were not cleared');
 
     // iPhone app builds: Build server only, then back
@@ -82,6 +93,7 @@ module.exports = {
     await act('setting.set', () => ios.selectOption(other));
     await reload();
     must((await ios.inputValue()) === other, 'iPhone app builds did not stay after a reload');
+    await unfold();
     await act('setting.set', () => ios.selectOption(was));
     await reload();
     must((await ios.inputValue()) === was, 'iPhone app builds did not go back');
