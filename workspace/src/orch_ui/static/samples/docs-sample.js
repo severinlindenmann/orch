@@ -2185,7 +2185,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Other computers need a sign-in link; a read-only snapshot can be shared as a private link."
+    "Other computers need a sign-in link; a read-only snapshot can be shared as a private link.",
+    "Someone you invite works on tickets, chat and spaces. Running commands and changing the setup stay with the owner."
    ],
    "related": [
     "addons-plug"

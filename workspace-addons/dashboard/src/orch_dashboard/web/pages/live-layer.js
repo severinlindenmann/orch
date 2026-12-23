@@ -948,6 +948,7 @@ function liveOkFill(box, id, live) {
     yes.addEventListener('click', () => liveOkAnswer(id, p, 'yes'));
     no.addEventListener('click', () => liveOkAnswer(id, p, 'no'));
     btns.push(yes, no);
+    if (window.orchLogin?.may && !window.orchLogin.may('term.confirm')) box.append(h('p', {className:'meta', 'data-key':'live-ok-owner'}, 'Only the owner can allow this. Ask the owner to answer it.'));  // ORCH-4980
   } else if (term) {
     box.append(h('p', {className:'meta', 'data-key':'live-ok-here'}, 'Answer it in the terminal.'));
   }

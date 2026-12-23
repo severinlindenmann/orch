@@ -182,6 +182,7 @@
     try { sessionStorage.removeItem(AGAIN); } catch (_) { /* no storage */ }
     if (kind === 'login') close();  // a refused sign-in link in a browser that is still logged in: nothing to do
     me = await r.json();
+    window.ownerOnlySet?.(me.may);  // ORCH-4980: what only the owner may do is greyed (pages/owneronly.js)
     if (me.own_name) { setPerson(me.person); return; }  // ORCH-3035, ORCH-3033: signed in as themselves (password or relay)
     if (me.login === 'token') setPerson(me.person);  // a retired token's last session: the profile it picked (ORCH-3034)
     else if (notice && !me.login) showLogin(notice);  // an old bookmark in a browser that is not signed in
@@ -197,6 +198,8 @@
     kind: () => (me ? (me.login || null) : undefined),
     // ORCH-4350: the workspace's owner on their own password or relay sign-in (runs "!" lines and command cards)
     owner: () => !!me?.owner,
+    // ORCH-4980: may this person do the op? The owner: always (pages/owneronly.js)
+    may: (op, args) => typeof window.ownerMay !== 'function' || window.ownerMay(me?.may, op, args),
     ownName: () => !!me?.own_name,  // ORCH-3035, ORCH-3033: signed in as themselves (password and code, or the relay)
     // signed in for reading only (the cookie without this page's own part); false until the answer is here
     viewOnly: () => !!me && !me.login,
