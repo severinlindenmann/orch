@@ -1165,6 +1165,26 @@ def test_a_taken_port_names_the_program_and_never_recommends_restart(cli, fake, 
     assert "holder" not in _state(ws)["watch"]
 
 
+def test_a_restart_question_is_asked_again_when_the_port_gets_taken(cli, fake, ws, clock, orch, monkeypatch):
+    """A question from before the other program took the port must not keep recommending Restart."""
+    fake.run_counts["budget"] = 1
+    _add(cli, "--port", "8784")
+    for i in range(3):
+        clock["t"] = T0 + 60 * (i + 1)
+        fake.entries["budget"]["running"] = False
+        _crash(fake)
+        _check(cli)
+    assert orch.ticket()["questions"][0]["recommended"] == "Restart"
+    _port_taken(monkeypatch)
+    for i in range(2):  # asked again once, not on every pass
+        clock["t"] = T0 + 240 + 60 * i
+        fake.entries["budget"]["running"] = False
+        _check(cli)
+    old, new = orch.ticket()["questions"]
+    assert "so Restart cannot help." in old["taken_back"]["reason"]
+    assert new["recommended"] == "Look into it" and "so Restart cannot help." in new["text"]
+
+
 def test_a_taken_port_of_a_share_says_how_to_move_it():
     held = {"port": 8784, "pid": None, "name": None, "service": "Decision page (decision-page)"}
     text = watch.question_text("Share out", 3, None, held, share=True)

@@ -886,6 +886,11 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
         did = did or f"{rec['name']} runs fine again."
 
     _save_watch(root, sid, w, base)  # the counts are kept even when asking is refused below
+    q, held = w["question"], _held(rec, w)
+    if w["failing"] and held and q and q.get("open") and q.get("suggested") == "Restart":
+        # asked before the other program took the port: Restart cannot help now, so ask again
+        _take_back(root, w, f"{rec['name']}: {taken_text(held)}, so Restart cannot help.")
+        w["question"] = None
     if w["failing"] and w["question"] is None and not _ask_paused(w, now):
         try:
             asked = _ask(root, rec, w, now)
