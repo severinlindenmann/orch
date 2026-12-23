@@ -264,6 +264,58 @@ pub async fn read_body(
     Ok(Bytes::from(buf))
 }
 
+/// What one upload of `size` bytes may take in all: `upload_secs` for each 100 MB, so a bigger file gets as much more
+/// time and the slowest line that still gets through stays the same.
+pub fn upload_time(st: &State, size: u64) -> u64 {
+    let per = 100.0 * 1024.0 * 1024.0;
+    (st.cfg.upload_secs as f64 * (size as f64 / per).max(1.0)).ceil() as u64
+}
+
+/// Writes a body to `path` as it comes in, at most `cap` bytes (413); gives the bytes written. `size`: the announced
+/// or largest possible size, for the time it may take.
+pub async fn receive(
+    st: &State,
+    body: Body,
+    path: &std::path::Path,
+    size: u64,
+    cap: u64,
+    too_big: &str,
+) -> ApiResult<u64> {
+    use tokio::io::AsyncWriteExt;
+    let mut paced = Paced::new(st, body, upload_time(st, size));
+    let mut f = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await?;
+    let mut n = 0u64;
+    while let Some(data) = paced.next().await? {
+        n += data.len() as u64;
+        if n > cap {
+            return Err(ApiError::too_large(too_big));
+        }
+        f.write_all(&data).await?;
+    }
+    f.flush().await?;
+    f.sync_all().await?;
+    Ok(n)
+}
+
+/// An encrypted file, straight to the disk (ORCH-5204): a big one needs no memory here.
+async fn receive_file(
+    st: &State,
+    h: &HeaderMap,
+    body: Body,
+    too_big: &str,
+) -> ApiResult<files::Incoming> {
+    let cap = st.cfg.max_blob_bytes() as u64;
+    let announced = content_length(h);
+    let size = if announced > 0 { announced as u64 } else { cap };
+    let part = files::PartFile::new(st);
+    let n = receive(st, body, part.path(), size, cap, too_big).await?;
+    files::Incoming::new(part, n)
+}
+
 /// A request body read piece by piece under the clock of `read_body` (total, idle, slowest pace).
 pub struct Paced {
     body: Body,
@@ -350,9 +402,10 @@ pub async fn files_post(
     files::quota(&st, &st.db.lock().unwrap(), &w.id, "", announced)?;
     let too_big = format!("The file is larger than {} MB.", st.cfg.max_file_mb);
     let turn = upload_turn(&st, &w.id, &h, st.cfg.max_blob_bytes(), &too_big).await?;
-    let bytes = read_body(&st, &turn, body, st.cfg.max_blob_bytes(), &too_big).await?;
+    let blob = receive_file(&st, &h, body, &too_big).await?;
+    drop(turn);
     let size = q.size;
-    let v = off_async(&st, move |st| files::upload(st, &w, bytes, expires, size)).await?;
+    let v = off_async(&st, move |st| files::upload(st, &w, blob, expires, size)).await?;
     Ok((StatusCode::CREATED, Json(v)).into_response())
 }
 
@@ -462,9 +515,10 @@ pub async fn files_put(
     files::quota(&st, &st.db.lock().unwrap(), &w.id, &id, content_length(&h))?;
     let too_big = format!("The file is larger than {} MB.", st.cfg.max_file_mb);
     let turn = upload_turn(&st, &w.id, &h, st.cfg.max_blob_bytes(), &too_big).await?;
-    let bytes = read_body(&st, &turn, body, st.cfg.max_blob_bytes(), &too_big).await?;
+    let blob = receive_file(&st, &h, body, &too_big).await?;
+    drop(turn);
     let size = q.size;
-    let v = off_async(&st, move |st| files::replace(st, &w, &id, bytes, size)).await?;
+    let v = off_async(&st, move |st| files::replace(st, &w, &id, blob, size)).await?;
     Ok(Json(v))
 }
 

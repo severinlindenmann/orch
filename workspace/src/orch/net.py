@@ -149,6 +149,12 @@ def call(
     if isinstance(body, dict):
         data = json.dumps(body).encode("utf-8")
         hdrs.setdefault("Content-Type", "application/json")
+    elif hasattr(
+        body, "size"
+    ):  # sent piece by piece: the time limit counts per piece, not for the whole body
+        data = body
+        hdrs.setdefault("Content-Type", "application/octet-stream")
+        hdrs["Content-Length"] = str(body.size)
     elif body is not None:
         data = body
         hdrs.setdefault("Content-Type", "application/octet-stream")

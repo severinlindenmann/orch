@@ -22,17 +22,18 @@ async function decryptBlob(blob, keyB64, subtle) {
     if (key.length !== 32) throw new Error("key length");
     if (blob.length < 32) throw new Error("short");
     if (String.fromCharCode(blob[0], blob[1], blob[2], blob[3]) !== "OPF1") throw new Error("magic");
-    const iv = blob.slice(4, 16);
-    const aad = blob.slice(0, 4);
+    // views, not copies: a big file must fit a phone's memory (ORCH-5204)
+    const iv = blob.subarray(4, 16);
+    const aad = blob.subarray(0, 4);
     const k = await subtle.importKey("raw", key, { name: "AES-GCM" }, false, ["decrypt"]);
     const plain = new Uint8Array(
-      await subtle.decrypt({ name: "AES-GCM", iv, additionalData: aad, tagLength: 128 }, k, blob.slice(16))
+      await subtle.decrypt({ name: "AES-GCM", iv, additionalData: aad, tagLength: 128 }, k, blob.subarray(16))
     );
     if (plain.length < 4) throw new Error("short plaintext");
     const n = new DataView(plain.buffer, plain.byteOffset, 4).getUint32(0, false);
     if (n < 1 || n > 65536 || 4 + n > plain.length) throw new Error("header length");
     const header = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain.slice(4, 4 + n)));
-    const content = plain.slice(4 + n);
+    const content = plain.subarray(4 + n);
     if (header === null || typeof header !== "object" || header.size !== content.length) throw new Error("size");
     return { header, content };
   } catch (e) {

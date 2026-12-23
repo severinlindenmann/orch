@@ -10,7 +10,8 @@
 //! and given back when the upload ends, however it ends.
 use crate::db::{self, FileRow, Workspace};
 use crate::err::{ApiError, ApiResult};
-use crate::{api, files, util, web, State};
+use crate::files::{self, PartFile};
+use crate::{api, util, web, State};
 use axum::body::Body;
 use axum::extract::{Path, Query, State as St};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -18,8 +19,6 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::PathBuf;
-use tokio::io::AsyncWriteExt;
 
 pub const MAX_HOURS: i64 = 168;
 const DEFAULT_HOURS: i64 = 24;
@@ -29,8 +28,6 @@ pub const AT_ONCE: usize = 4;
 const ID_LEN: usize = 26;
 /// Longest file name in bytes.
 const MAX_NAME: usize = 200;
-/// Ends the name of a file that is still coming in; what a stopped server left is removed at the next start.
-const PART: &str = ".part";
 
 #[derive(Deserialize)]
 pub struct RawQ {
@@ -74,32 +71,6 @@ impl Drop for Claim {
             if e.0 <= 0 {
                 m.remove(&self.ws);
             }
-        }
-    }
-}
-
-/// The file an upload is written to. Dropped before it was kept (refused, too slow, the sender went away): removed.
-struct PartFile {
-    path: PathBuf,
-    kept: bool,
-}
-
-impl Drop for PartFile {
-    fn drop(&mut self) {
-        if !self.kept {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
-}
-
-/// Removes what uploads left that a stop of the server cut off. Runs before the server takes requests.
-pub fn remove_parts(dir: &std::path::Path) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in rd.flatten() {
-        if e.file_name().to_string_lossy().ends_with(PART) {
-            let _ = std::fs::remove_file(e.path());
         }
     }
 }
@@ -203,14 +174,19 @@ pub async fn post(
     let claim = Claim::take(&st, &w.id, size as i64)?;
     // the id is all that protects the file
     let id = format!("f_{}", util::rand_id(ID_LEN));
-    let mut part = PartFile {
-        path: st
-            .cfg
-            .blobs_dir()
-            .join(format!("{}{PART}", util::rand_id(16))),
-        kept: false,
-    };
-    receive(&st, body, &part.path, size).await?;
+    let mut part = PartFile::new(&st);
+    let n = api::receive(
+        &st,
+        body,
+        part.path(),
+        size,
+        size,
+        "More came in than announced.",
+    )
+    .await?;
+    if n != size {
+        return Err(ApiError::invalid("The upload was interrupted."));
+    }
     drop(turn);
     let row = FileRow {
         id,
@@ -240,36 +216,6 @@ pub async fn post(
     Ok((StatusCode::CREATED, Json(v)).into_response())
 }
 
-/// Writes the body to `path` as it comes in; exactly `size` bytes or an error.
-async fn receive(st: &State, body: Body, path: &std::path::Path, size: u64) -> ApiResult<()> {
-    // a bigger file than the normal limit gets as much more time, at the same pace
-    let normal = st.cfg.max_blob_bytes() as u64;
-    let secs = st
-        .cfg
-        .upload_secs
-        .saturating_mul(size.div_ceil(normal.max(1)).max(1));
-    let mut paced = api::Paced::new(st, body, secs);
-    let mut f = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .await?;
-    let mut n = 0u64;
-    while let Some(data) = paced.next().await? {
-        n += data.len() as u64;
-        if n > size {
-            return Err(ApiError::invalid("More came in than announced."));
-        }
-        f.write_all(&data).await?;
-    }
-    if n != size {
-        return Err(ApiError::invalid("The upload was interrupted."));
-    }
-    f.flush().await?;
-    f.sync_all().await?;
-    Ok(())
-}
-
 /// The last step, under the database lock: the claim becomes a row and the part file the stored file, both or none.
 fn store(st: &State, row: &FileRow, part: &mut PartFile, claim: Claim) -> ApiResult<()> {
     let c = st.db.lock().unwrap();
@@ -284,11 +230,10 @@ fn store(st: &State, row: &FileRow, part: &mut PartFile, claim: Claim) -> ApiRes
     }
     // the row first: a server killed in between leaves a row that ends by itself and a part file the next start
     // removes, never a readable file nobody knows
-    if let Err(e) = std::fs::rename(&part.path, st.cfg.blobs_dir().join(&row.id)) {
+    if let Err(e) = part.keep_as(st, &row.id) {
         db::delete_file(&c, &row.id)?;
         return Err(e.into());
     }
-    part.kept = true;
     Ok(())
 }
 

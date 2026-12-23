@@ -11,7 +11,7 @@ import pytest
 from conftest import turn_on
 from fakes import WS
 
-from orch import publish
+from orch import net, publish
 from orch.errors import Refused
 
 VEC_DIR = Path(__file__).resolve().parents[2] / "contracts/vectors"
@@ -43,6 +43,70 @@ def test_encrypt_matches_the_vector_byte_for_byte():
     header, content = publish.decrypt(blob, key)
     again, _ = publish.encrypt(content, header["name"], header["type"], key=key, iv=blob[4:16])
     assert again == blob
+
+
+def test_a_big_file_is_encrypted_piece_by_piece_and_can_be_sent_again():
+    """ORCH-5204: the same blob as in one go, over the piece edges, and the same again for a retry."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    for size in (0, 1, publish.Sealed.PIECE, 2 * publish.Sealed.PIECE + 5):
+        content = os.urandom(size)
+        sealed = publish.Sealed(content, "Büro.bin", "application/octet-stream", note="hi")
+        blob = b"".join(sealed)
+        assert len(blob) == sealed.size and b"".join(sealed) == blob
+        plain = sealed.head + content
+        assert blob == b"OPF1" + sealed.iv + AESGCM(sealed.key).encrypt(sealed.iv, plain, b"OPF1")
+        header, back = publish.decrypt(blob, sealed.key)
+        assert back == content and header["note"] == "hi"
+
+
+def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
+    """ORCH-5204: a slow line that keeps moving gets a big file through; one that stands still does not."""
+    import socket
+    import threading
+    import time
+
+    import pytest
+
+    srv = socket.create_server(("127.0.0.1", 0))
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+    got = []
+
+    def slow(stall):
+        c, _ = srv.accept()
+        with c:
+            n = head = 0
+            data = b""
+            while b"\r\n\r\n" not in data:
+                data += c.recv(4096)
+            head = data.index(b"\r\n\r\n") + 4
+            n = len(data) - head
+            size = int(data.lower().split(b"content-length: ")[1].split(b"\r\n")[0])
+            while n < size and not stall.is_set():
+                n += len(c.recv(1 << 20))
+                time.sleep(0.05)
+            if stall.is_set():
+                stall.wait_done.wait(10)
+                return
+            got.append(n == size)
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+
+    body = publish.Sealed(bytes(24 * 1024 * 1024), "a.bin", "application/octet-stream")
+    url = f"http://127.0.0.1:{srv.getsockname()[1]}/v1/files"
+    ok = threading.Event()
+    t = threading.Thread(target=slow, args=(ok,), daemon=True)
+    t.start()
+    begin = time.monotonic()
+    assert net.call("POST", url, body=body, timeout=0.6, retry=False)[0] == 200
+    assert time.monotonic() - begin > 0.7 and got == [True]  # longer than the limit in all
+    stuck = threading.Event()
+    stuck.wait_done = threading.Event()
+    stuck.set()
+    threading.Thread(target=slow, args=(stuck,), daemon=True).start()
+    with pytest.raises(Refused):
+        net.call("POST", url, body=body, timeout=0.6, retry=False)
+    stuck.wait_done.set()
+    srv.close()
 
 
 def test_connect_saves_token_and_installs_skill(proj, run, pub):
