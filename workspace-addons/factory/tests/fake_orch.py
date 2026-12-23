@@ -267,6 +267,8 @@ elif args[:2] == ["run", "status"]:
     load(args[2])
     live = (root / "live-runs").read_text().split() if (root / "live-runs").exists() else []
     result = {"ticket": args[2], "running": args[2] in live}
+    if (root / "line-runs").exists() and args[2] in (root / "line-runs").read_text().split():
+        result["line"] = {"at": 1, "of": 1, "why": "a place is free now", "watched": True}
     states = json.loads((root / "live-state").read_text()) if (root / "live-state").exists() else {}
     if (
         args[2] in live and args[2] in states
