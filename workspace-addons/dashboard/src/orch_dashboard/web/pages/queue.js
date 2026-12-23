@@ -171,7 +171,7 @@ function qPlaces(d) {
   return {asking, heads, groups, follow:below(cards), waiting:groups.reduce((n, g) => n + g.n, 0)};
 }
 const Q_TROUBLE = {checks:'its pull request has failed checks', conflict:'its pull request has a conflict'};
-const Q_NEED = {gone:'no helper works on it now', start:'its helper could not start', signin:'its account must sign in again'};
+const Q_NEED = {gone:'no helper works on it now', start:'its helper could not start', signin:'its account is logged out'};
 // the first rows of a long list, then one button for the rest
 function qFirst(id, list, n, row) {
   const all = qUi.open[id] || list.length <= n;

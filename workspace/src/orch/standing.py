@@ -45,8 +45,8 @@ def built(ticket: dict) -> bool:
 
 def wait_reason(ticket: dict) -> str | None:
     """What a Waiting ticket waits for: 'computer' (it is too busy for one more helper), 'ticket', 'tickets'
-    (its own sub-tickets), 'pr', 'time', 'start' (its helper could not start), 'signin' (its account must sign
-    in) or 'other'. None when it is not Waiting."""
+    (its own sub-tickets), 'pr', 'time', 'start' (its helper could not start), 'signin' (its account is
+    logged out) or 'other'. None when it is not Waiting."""
     if ticket.get("status") != "waiting":
         return None
     w = ticket.get("waiting_on")
