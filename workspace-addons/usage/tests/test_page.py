@@ -81,7 +81,7 @@ def test_an_account_over_its_own_limit_says_so_where_today_skips_it(cli, fake_sw
     m = page.build(usage_cli.gather(ws), ws)
     teamco = next(a for a in m["accounts"] if a["label"] == "TEAMCO")
     tile = next(s for s in m["spread"]["sources"] if s["label"] == "TEAMCO")
-    assert teamco["state"] == "limit" and tile["skipped"].startswith("Its own limit is")
+    assert teamco["state"] == "limit" and tile["skipped"].startswith("It stops at")
 
 
 def test_the_account_in_use_over_its_own_limit_says_so_too(cli, fake_switcher, ws):
@@ -90,7 +90,7 @@ def test_the_account_in_use_over_its_own_limit_says_so_too(cli, fake_switcher, w
     m = page.build(usage_cli.gather(ws), ws)
     first = m["accounts"][0]  # the account in use, seeded over its own limit
     tile = next(s for s in m["spread"]["sources"] if s["id"] == first["id"])
-    assert first["state"] == "limit" and tile["skipped"].startswith("Its own limit is")
+    assert first["state"] == "limit" and tile["skipped"].startswith("It stops at")
 
 
 def test_every_click_is_a_cli_command_with_a_history_line(cli, fake_switcher, ws):
@@ -115,7 +115,7 @@ def test_every_click_is_a_cli_command_with_a_history_line(cli, fake_switcher, ws
     rows = page.history_rows(ws)
     at = rows[0]["at"]
     assert rows[0] == {"at": at, "who": "You", "text": "Switching turned on", "count": 1, "since": at}
-    assert any(r["text"] == "second: limit 85% (week)" for r in rows)
+    assert any(r["text"] == "second: stops at 85% (week)" for r in rows)
     whos = {r["who"] for r in store.history(ws)}
     assert "human:Some_Person" in whos  # a name with spaces is one word in the history
 

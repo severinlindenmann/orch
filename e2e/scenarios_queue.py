@@ -5,7 +5,8 @@ What a person does and sees: the queue empty, wrong addresses and drafts refused
 four pull requests added, one taken out while it waits, one merged in a group of its own, two checked together
 in a group whose full checks fail, the group split, the good one merged and the bad one dropped with its helper
 woken; the audit; the release keeper's dry run and a security review it starts for a pull request that touches the
-relay, with a wrong commit refused and a "problems" verdict putting a card on the role ticket."""
+relay, with a wrong commit refused and a "problems" verdict written on the pull request's own ticket (it is not
+merged, so no release waits and the person gets no line)."""
 
 from __future__ import annotations
 
@@ -117,6 +118,8 @@ def mq1(e):
     for k, v in (("release_keeper", role), ("release_repo", "acme/app"), ("release_clone", str(e.tmp / "acme-clone"))):
         e.person(ws, "config", "set", f"github.{k}", v)  # only a person sets the keeper (ORCH-2108: at a terminal)
     fg.open_pr(home, 6, "feat/relay-auth", "Relay: check the sign-in token", {"relay/src/auth.rs": "// x\n"})
+    own = e.orchj(ws, "ticket", "new", "Relay sign-in token")["id"]
+    e.orch(ws, "ref", "add", own, f"{REPO}6")
     _, out, _ = e.orch(ws, "github", "release", "--dry-run")
     check("Dry run" in out and "#6: would start a security review" in out, f"the dry run names the review: {out!r}")
     check(not any("Security review" in t["title"] for t in e.orchj(ws, "ticket", "list")), "a dry run writes nothing")
@@ -130,10 +133,12 @@ def mq1(e):
                 check_rc=True)[1].strip()  # fmt: skip
     e.orch(ws, "review", "security", "6", "problems", "the token is compared with ==", "--sha", head)
     e.orch(ws, "github", "release")
-    # ORCH-4904: a "problems" verdict asks nothing; the release waits and one line on the role ticket says so
+    # ORCH-5045: #6 is not merged, so no release waits for it: the finding goes to its own ticket, and the
+    # person gets no line (ORCH-4904 keeps the line for a merged pull request) and no card
+    shown = json.dumps(e.orchj(ws, "ticket", "show", own))
+    check("Security review of pull request #6 found a problem" in shown and "compared with ==" in shown,
+          f"the finding is on the pull request's ticket: {shown[-600:]}")  # fmt: skip
     lines = [q for q in e.orchj(ws, "ticket", "show", role)["questions"] if q.get("itself")]
-    check(len(lines) == 1 and "security review of pull request #6" in lines[0]["text"], f"one line: {lines}")
-    check("Release anyway" in lines[0]["options"], f"the line offers the way back: {lines}")
-    check(any("compared with ==" in f for f in lines[0].get("facts") or []), f"the line has the finding: {lines}")
+    check(not lines, f"no line for a pull request that is not merged: {lines}")
     _, out, _ = e.orch(ws, "review", "list")
     check("Nothing waits for you" in out, f"no card waits for the person: {out!r}")

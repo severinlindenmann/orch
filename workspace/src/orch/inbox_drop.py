@@ -158,6 +158,12 @@ def _rows(root: Path) -> dict[str, dict]:
     return {e["id"]: e for e in inbox_sorted.items(root)}
 
 
+def is_own(e: dict) -> bool:
+    """The item came by a person's own way in. A received message only from their phone's id: what a sender
+    writes about its source is not proof."""
+    return e.get("source") in OWN and (e.get("type") == "drop" or str(e.get("from") or "").startswith("ph_"))
+
+
 def _is_drop(e: dict) -> bool:
     return e.get("type") == "drop" or bool(e.get("batch"))
 
@@ -627,6 +633,8 @@ def put(
         if not new:
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), *new][-50:]
+        if any(not is_own(e) for e in todo):
+            r["outside"] = True  # never started by itself from Backlog (dispatcher.refill)
         tickets.add_history(tk, BY, note, VIA, chat=True)
         senders = {e.get("from") for e in todo if e.get("source") == "workspace"}
         asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
@@ -706,7 +714,9 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         n = sum(1 for e in items if e.get("files"))
         name = (words or f"{n} file{'s' if n != 1 else ''} from the Inbox")[:120]
     _refuse_unsavable(root, items)
-    t = tickets.create(root, name, by)
+    # the mark is in the ticket's first write: no moment where it looks like the person's own words
+    ext = tickets.outside_ext() if any(not is_own(e) for e in items) else None
+    t = tickets.create(root, name, by, ext=ext)
     res = put(root, [e["id"] for e in items], t["id"], how="person", by=by, reason="new")
     asked = [e for e in items if e["id"] in res["put"] and e.get("source") == "workspace"]
     asked = [e for e in asked if isinstance(e.get("relay_message"), str)]
