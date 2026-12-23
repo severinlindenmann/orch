@@ -17,6 +17,7 @@ COMMANDS = [
     ["addon", "add", "relay", "--project-only"],
     ["addon", "remove", "relay"],
     ["dashboard", "stop"],
+    ["uninstall"],  # ORCH-5171: it stops every helper and takes orch out of the folder
 ]
 
 
@@ -61,8 +62,9 @@ def effects(monkeypatch):
     monkeypatch.setattr(addons, "discover", lambda: {"dashboard": {"run": "orch_dashboard"}})
     procs.own_token()  # its one `ps` call per process happens now, not counted below as the dashboard's
     monkeypatch.setattr(addons.subprocess, "run", effect("dashboard", SimpleNamespace(returncode=0)))
-    from orch import runs_live
+    from orch import cli_leave, runs_live
 
+    monkeypatch.setattr(cli_leave, "uninstall", effect("uninstall", {"removed": [], "kept": []}))
     monkeypatch.setattr(runs_live, "stop_hidden", effect("hidden", []))
     return called
 

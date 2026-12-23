@@ -450,6 +450,9 @@ fn owner_state(c: &Connection, key: &crate::crypto::Key, sender: &str, st: &Valu
         return Ok(()); // a v1 question: no relay state for it
     };
     if fanout::owner_of(&item) != sender {
+        if !msgv2::knows_item(c, of, &item, sender)? {
+            return Err(not_found("No such message to update."));
+        }
         return Err(not_allowed(
             "You may not send this state: only the item's owner settles it.",
         ));
@@ -486,13 +489,14 @@ fn owner_state(c: &Connection, key: &crate::crypto::Key, sender: &str, st: &Valu
 
 /// `POST /v1/messages` with `to` = `person` or a chat id (§12.1). Called by api.rs after auth, `from`, the
 /// envelope rule and the duplicate check. Returns the stored message.
-pub fn accept_ws(
+pub(crate) fn accept_ws(
     c: &Connection,
     key: &crate::crypto::Key,
     me: &str,
     mut m: Value,
     digest: &str,
     chk: &crate::signgate::V2Check,
+    taken: &crate::api::IdUse,
 ) -> Res<Value> {
     if fanout::ms_ingress(&m) == "refused_relay_field" {
         return Err(invalid(
@@ -537,7 +541,7 @@ pub fn accept_ws(
     }
     let world = world_for(c, key, &m)?;
     if kind == "state" && sub == "read" {
-        return ws_read(c, key, me, m, digest, chk);
+        return ws_read(c, key, me, m, digest, chk, taken);
     }
     match fanout::reach(&world, &m) {
         Err("unknown_chat") => {
@@ -577,6 +581,7 @@ pub fn accept_ws(
         }
     }
     msgv2::check_attachments(c, me, &m)?;
+    taken.refuse_other()?;
     m["via"] = json!({"by": "workspace"});
     store_checked(c, key, &mut m, digest, chk)?;
     tx.commit()?;
@@ -669,6 +674,7 @@ fn ws_read(
     mut m: Value,
     digest: &str,
     chk: &crate::signgate::V2Check,
+    taken: &crate::api::IdUse,
 ) -> Res<Value> {
     let Some(reader) = fanout::ms_reader(&m) else {
         return Err(not_allowed(
@@ -688,6 +694,7 @@ fn ws_read(
         match move_mark(c, &reader, &chat_id, &inside, upto)? {
             Mark::Kept(n) => Ok(json!({"id": m["id"], "kept": true, "read_up_to": n})),
             Mark::Moved(_) => {
+                taken.refuse_other()?;
                 m["via"] = json!({"by": "workspace"});
                 store_checked(c, key, &mut m, digest, chk)?;
                 Ok(m)
