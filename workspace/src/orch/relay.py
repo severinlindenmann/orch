@@ -5100,6 +5100,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                         continue  # another reader handled it meanwhile
                     try:
                         note = chatstate.apply(root, m)
+                    except LockBusy:
+                        # a phone's Allow or No while a helper holds the ticket: not marked seen, the next
+                        # pull applies it (before, it counted as handled and the person's answer was gone)
+                        continue
                     except (Refused, OSError) as e:
                         note = f"could not use this update: {clean_untrusted(str(e), 200)}"
                     _mark_seen(root, m["id"])  # last
