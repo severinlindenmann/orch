@@ -30,12 +30,14 @@ module.exports = {
       accounts: [acct(1, 'NORTHWIND', false, 74, 61, 48), acct(2, 'HARBOR', true, 12, 38, 22)] }));
     fs.writeFileSync(stub, `#!/bin/sh\n[ "$1 $2" = "list --json" ] && exec cat '${answer}'\nexit 3\n`);
     fs.chmodSync(stub, 0o755);
+    const own = [];  // the accounts that get stops here
     try {
       addonOn('usage');
       slowOk(/\/addon\/usage\//);
       const list = JSON.parse(orchAsPerson('usage', 'list', '--json'));
       const id = label => list.accounts.find(a => a.label === label).id;
       const [north, harbor] = [id('NORTHWIND'), id('HARBOR')];
+      own.push(north, harbor);
       orchAsPerson('usage', 'order', north, '1');
       orchAsPerson('usage', 'limit', north, '70%', '--period', '5h');
       orchAsPerson('usage', 'limit', north, '48%', '--model', 'fable');
@@ -121,6 +123,10 @@ for h, key, title, model, on, why in [
       const text = await frame.locator('[data-key="usage-started-today"]').innerText();
       must(/4 helpers/.test(text) && /DM1-47/.test(text) && /HARBOR is next and had room/.test(text), 'Started today does not list the helpers with why');
     } finally {
+      // the next click-through on this server has accounts of the same names: leave them no stops
+      for (const a of own) for (const which of [['--period', '5h'], ['--period', 'week'], ['--model', 'fable']]) {
+        try { orchAsPerson('usage', 'limit', a, 'none', ...which); } catch (e) { /* it has none */ }
+      }
       await addonOff('usage');
       fs.rmSync(stub, { force: true });
     }
