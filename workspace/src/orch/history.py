@@ -61,7 +61,7 @@ _TID_RE = re.compile(r"t_[a-z0-9]{6,16}")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 KINDS = ("lines", "evidence", "refs", "steps", "answers", "waits", "asked", "status")
 _OPTIONAL_KINDS = ("steps", "answers", "waits", "asked", "status")  # in the store file only once they hold a digest
-_FOLLOW_KINDS = ("waits", "status")  # recorded only while the ticket holds them (register_written)
+_FOLLOW_KINDS = ("waits", "status", "asked")  # recorded only while the ticket holds them (register_written)
 _REF_LOOSE = ("title", "status", "thumb")  # an add-on or a person edits these later; not part of the digest
 # a step's "doing" mark (tickets.check_start), bound to the step's CONTENT (text, covers): a rewritten
 # step is not the one the person started. The rest (done, evidence, ...) changes.
@@ -228,6 +228,11 @@ def _waits_in(ticket: dict) -> list[dict]:
     return [w for w in (ticket.get("waiting_on"), *ws, prep) if isinstance(w, dict)]
 
 
+def _open_questions_in(ticket: dict) -> list[dict]:
+    qs = ticket.get("questions") if isinstance(ticket.get("questions"), list) else []
+    return [q for q in qs if isinstance(q, dict) and q.get("answer") is None]
+
+
 def register_written(root: Path, ticket: dict) -> None:
     """tickets._write, under the ticket lock, after the file is replaced: record the objects core created for
     this ticket in this process (`created`). Only once sync is enabled. Never raises; a failure leaves them
@@ -240,10 +245,11 @@ def register_written(root: Path, ticket: dict) -> None:
             return
         # ORCH-5175: a wait counts as made here only while the ticket holds it; one that fired or was cleared
         # is forgotten, so the same wait written back through sync later is not this computer's. ORCH-5298:
-        # the same for the status this computer put the ticket in
+        # the same for the status this computer put the ticket in and for a question while it is open
         now = {
             "waits": {d for d in (_digest("waits", w) for w in _waits_in(ticket)) if d},
             "status": {_digest("status", ticket)},
+            "asked": {_digest("asked", q) for q in _open_questions_in(ticket)},
         }
         remember(root, ticket.get("id"), found, held_now=now)
     except Exception:  # noqa: BLE001 - recording is best effort; a missed object only shows as not verified
@@ -490,7 +496,7 @@ def remember(root: Path, tid, found: dict[str, list], held_now: dict[str, set] |
     """Record these objects of ticket `tid` (per kind) as made by this core. The caller holds the ticket's
     lock. False when nothing could be recorded (they then show as not verified here: fail closed). A store
     that cannot be trusted is started again (what it held shows as not verified).
-    held_now (the write path gives it): per kind that follows the ticket (waits, status), the digests of what
+    held_now (the write path gives it): per kind that follows the ticket (waits, status, asked), the digests of what
     the ticket holds now; a recorded one that is not among them is forgotten."""
     if not isinstance(tid, str) or not _TID_RE.fullmatch(tid):
         return False
@@ -577,9 +583,7 @@ def adopt_local_objects(root: Path) -> int:
                     "refs": [r for r in doc.get("refs") or [] if isinstance(r, dict)],
                     "steps": [c for c in doc.get("checklist") or [] if isinstance(c, dict) and "by" in c],
                     "waits": _waits_in(doc),
-                    "asked": [
-                        q for q in doc.get("questions") or [] if isinstance(q, dict) and q.get("answer") is None
-                    ],
+                    "asked": _open_questions_in(doc),
                     "status": [doc],
                 }
                 if remember(root, tid, found):
@@ -758,8 +762,9 @@ def wait_here(root: Path, ticket, wait) -> bool:
 
 def asked_here(root: Path, ticket, question) -> bool:
     """Was this question asked on this computer (ORCH-5298)? Sync never enabled: yes, as before. Otherwise
-    only a question core's ask point made here, as it was asked (id, words, options, kind, action): one that
-    arrived or was rewritten through sync is nobody's here, so nothing may start a helper for it by itself.
+    only a question core's ask point made here, as it was asked (id, words, options, kind, action) and not
+    answered or taken back here since: one that arrived, was rewritten or was opened again through sync is
+    nobody's here, so nothing may start a helper for it by itself.
     Never raises (an error is no proof)."""
     return _made_here(root, ticket, "asked", question)
 

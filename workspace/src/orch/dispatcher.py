@@ -317,6 +317,7 @@ def _factory_work(t: dict, root: Path) -> bool:
                 and isinstance(state, dict)
                 and state.get("role") == "order"
                 and state.get("stage") == "running"
+                and history.status_here(root, order)  # ORCH-5298: an order sync moved starts no crew here
             ):
                 return True
     return False
