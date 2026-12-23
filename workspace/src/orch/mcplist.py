@@ -191,6 +191,10 @@ def version(server: dict) -> str:
     return "sha256:" + hashlib.sha256(blob).hexdigest()
 
 
+# JSON allows half a character ("\ud800"); such text cannot be written down, so it has no version
+UNREADABLE = "its text is not readable (half a character)"
+
+
 def oks(root: Path) -> dict[str, str]:
     """{name: version} a person approved. A missing or unreadable record: none."""
     ok = _record(root).get("ok")
@@ -214,15 +218,19 @@ def entries(root: Path) -> list[dict]:
         for name in sorted(table):
             raw = table[name]
             e = {"name": name, "source": source, "state": "on", "why": None, "server": None, "version": None}
-            if isinstance(raw, dict):
-                e["version"] = version(raw)
-                if isinstance(raw.get("label"), str):
-                    e["label"] = raw["label"][:64]
-                if blocked(raw):
-                    e["blocked_tools"] = blocked(raw)
-                if raw.get("signin") == "computer" and raw.get("command"):
-                    e["own_signin"] = True
             got, why = shape(raw)
+            if isinstance(raw, dict):
+                try:
+                    e["version"] = version(raw)
+                except UnicodeEncodeError:  # no version, so no OK: this one waits, the others go on
+                    got, why = None, UNREADABLE
+                else:
+                    if isinstance(raw.get("label"), str):
+                        e["label"] = raw["label"][:64]
+                    if blocked(raw):
+                        e["blocked_tools"] = blocked(raw)
+                    if raw.get("signin") == "computer" and raw.get("command"):
+                        e["own_signin"] = True
             if not NAME_RE.match(name):
                 e.update(state="bad-name", why="a name uses lower-case letters, digits, dash and underscore")
             elif source == "workspace" and name in admin:
@@ -372,7 +380,10 @@ def approve(
         raise Refused(f"There is no workspace server named {name}.")
     if name in admin_servers(root):
         raise Refused(f"The relay admin shares a server named {name}; the admin's is used.")
-    v = version(raw)
+    try:
+        v = version(raw)
+    except UnicodeEncodeError:
+        raise Refused(f"{name} cannot get an OK: {UNREADABLE}. Fix it in .orch/mcp.json.") from None
     digest = v.removeprefix("sha256:")
     if seen is not None and not (
         len(seen) >= SHORT and hmac.compare_digest(digest[: len(seen)], seen.lower()[: len(digest)])

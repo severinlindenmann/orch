@@ -66,7 +66,8 @@ def app_tools(tools) -> dict[str, dict]:
             continue
         meta = t.get("_meta") if isinstance(t.get("_meta"), dict) else {}
         ui = meta.get("ui") if isinstance(meta.get("ui"), dict) else {}
-        if "app" not in ui.get("visibility", ["model", "app"]):
+        who = ui.get("visibility")  # from the server: None is "not said", anything but a list is not offered
+        if "app" not in (["model", "app"] if who is None else who if isinstance(who, list) else []):
             continue
         notes = t.get("annotations") if isinstance(t.get("annotations"), dict) else {}
         title = t.get("title") or notes.get("title") or t["name"]
