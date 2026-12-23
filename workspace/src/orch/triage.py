@@ -235,7 +235,7 @@ def collect(root: Path, at: datetime | None = None, lanes: tuple[str, ...] = DEF
 
 
 def list_text(res: dict) -> str:
-    """The list as plain text: the file the helper reads, and what `orch triage` prints."""
+    """The list as plain text: the file the helper reads, and what `orch triage --list` prints."""
     rows = res.get("rows") or []
     names = ", ".join(LANES.get(x, x) for x in res.get("lanes") or DEFAULT_LANES)
     out = [f"Tickets: {len(rows)} in {names} (read {res.get('at')})"]
