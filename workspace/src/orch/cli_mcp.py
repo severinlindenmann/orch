@@ -1,6 +1,7 @@
-"""`orch mcp list | add | remove | ok | signin | signout`: the workspace's one MCP server list, handed to
-every helper tool (mcplist.py, ORCH-4405), and one sign-in per server kept by orch (mcpsignin.py, mcpoauth.py,
-ORCH-4406). Servers the relay admin shared are listed too; only the admin changes those."""
+"""`orch mcp list | add | import | remove | ok | signin | signout`: the workspace's one MCP server list,
+handed to every helper tool (mcplist.py, ORCH-4405), servers moved in from a tool (mcpimport.py, ORCH-4622),
+and one sign-in per server kept by orch (mcpsignin.py, mcpoauth.py, ORCH-4406). Servers the relay admin shared
+are listed too; only the admin changes those."""
 
 from __future__ import annotations
 
@@ -45,6 +46,19 @@ def add_parsers(sub, common) -> None:
     )
     b.add_argument("--block-none", action="store_true", help="helpers get every tool of this server again")
     a.add_argument("command", nargs="*", help="after --: the program and its arguments")
+    m = s.add_parser(
+        "import",
+        parents=[common],
+        help="the servers set up inside a helper tool; with names: move those into this workspace",
+    )
+    m.add_argument("name", nargs="*", help="the servers to move; none: only list them")
+    m.add_argument("--from", dest="from_tool", metavar="TOOL", help="take it from this tool (as listed)")
+    m.add_argument("--as", dest="rename", metavar="NAME", help="another name for it in this workspace")
+    m.add_argument(
+        "--signs-in-here",
+        action="store_true",
+        help="mark a program that opens its own browser to sign in: signs in on this computer",
+    )
     r = s.add_parser("remove", parents=[common], help="remove a workspace server")
     r.add_argument("name")
     o = s.add_parser("ok", parents=[common], help="a person's OK for a new or changed workspace server")
@@ -100,6 +114,9 @@ SIGNIN_WORDS = {
 }
 
 
+OWN_SIGNIN = "signs in on this computer"
+
+
 def _signin(root: Path, e: dict) -> str | None:
     from orch import mcpsignin
 
@@ -113,6 +130,8 @@ def _line(e: dict, raw: dict | None) -> str:
     head = f"{e['name']}  ({'admin' if e['source'] == 'admin' else 'workspace'}): {STATE_WORDS[e['state']]}"
     if e.get("signin"):
         head += f", {SIGNIN_WORDS[e['signin']]}"
+    elif e.get("own_signin"):
+        head += f", {OWN_SIGNIN}"
     tail = f" - {e['why']}" if e["why"] else ""
     where = _where(e["server"] or raw)
     ver = f"  [version {mcplist.short(e['version'])}]" if e["state"] == "needs-ok" else ""
@@ -170,6 +189,9 @@ def dispatch(args, root: Path) -> bool:
         off = _blocked_text(got["blocked_tools"])
         _out(args, {**got, "ok": approved}, text + (f"\n{off}" if off else ""))
         return True
+    if args.sub == "import":
+        _import_cmd(args, root)
+        return True
     if args.sub == "remove":
         gone = mcplist.remove(root, args.name)
         if not gone:
@@ -199,6 +221,108 @@ def dispatch(args, root: Path) -> bool:
         _out(args, {"name": got["name"], "version": got["version"]}, text)
         return True
     return False
+
+
+# ------------------------------------------------------------------------------------ move from a tool
+
+
+def _import_cmd(args, root: Path) -> None:
+    from orch import mcpimport
+
+    known = {name: label for name, label, _ in mcpimport.tools(root)}
+    tool = (args.from_tool or "").strip().lower() or None
+    if tool and tool not in known:
+        raise Refused(f"--from takes one of: {', '.join(sorted(known))}.")
+    if args.name:
+        got = mcpimport.move(
+            root,
+            args.name,
+            tool=tool,
+            rename=args.rename,
+            own_signin=args.signs_in_here,
+            by=_actor(args),
+        )
+        _out(args, {"moved": got}, "\n".join(_moved(g) for g in got) + "\n" + _still(got))
+        return
+    if args.rename or args.signs_in_here:
+        raise Refused("Name the server too: orch mcp import <name>")
+    rows = [mcpimport.public(r) for r in mcpimport.found(root) if tool in (None, r["tool"])]
+    labels = [known[tool]] if tool else sorted(known.values())
+    text = "\n".join(_import_line(r) for r in rows)
+    if any(r["state"] == "can" for r in rows):
+        text += "\nA person moves the ones they choose: orch mcp import <name> [<name> ...]"
+    _out(args, {"servers": rows}, text or f"No MCP servers are set up inside {', '.join(labels)}.")
+
+
+def _shown(s: str | None) -> str:
+    return "".join(c for c in s or "" if c.isprintable())[:64]
+
+
+def _import_line(r: dict) -> str:
+    facts = []
+    if r["state"] == "there":
+        facts.append(
+            "the relay admin shares one of this name" if r["there"] == "admin" else "already in orch"
+        )
+    elif r["state"] == "cannot":
+        facts.append(f"cannot move: {r['why']}")
+    else:
+        facts.append("can move")
+        if r["as"] != r["name"]:
+            facts.append(f"its name here will be {r['as']}" if r["as"] else "needs a new name (--as)")
+        if r["has_key"]:
+            facts.append("its key goes to orch's key store")
+        if r["needs_key"]:
+            facts.append(f"its key ({_shown(r['needs_key'])}) is not set here")
+        if r["own_signin"]:
+            facts.append(OWN_SIGNIN)
+    if r["from_folder"] and r["state"] == "can":
+        facts.append("from a file in this folder, so it needs your OK after the move")
+    if r["off_in_tool"]:
+        facts.append(f"turned off in {r['label']}")
+    where = r["host"] or r["program"]
+    return f"{_shown(r['name'])}  ({r['label']}{', ' + where if where else ''}): {', '.join(facts)}"
+
+
+def _moved(g: dict) -> str:
+    name = g["name"]
+    out = [f"Moved {name} from {g['label']}: {_where(g['server'])}"]
+    if g["needs_ok"]:
+        out.append(
+            "It comes from a file in this folder. Is it what you want to run? "
+            f"orch mcp ok {name} --seen {g['needs_ok']}"
+        )
+    if g["key"] == "waits":
+        out.append(f"Its key moves after that: orch mcp import {name}")
+    elif g["key"] == "moved":
+        out.append("Its key is in orch's key store, not in the list.")
+    elif g["key"] == "kept":
+        out.append("orch keeps the sign-in it already has for it.")
+    elif g["own_signin"]:
+        out.append(
+            f"It {OWN_SIGNIN}: it opens its own browser, and orch cannot do that for it. "
+            "If the server has an https address, add that instead: orch mcp add <name> --url <address>"
+        )
+    elif g["needs_key"]:
+        # an address: the header it reads the key from; a program: the variable
+        how = f"--env {g['needs_key']}"
+        if g["server"].get("url"):
+            how = "" if g["needs_key"].lower() == "authorization" else f"--header {_shown(g['needs_key'])}"
+        out.append(f"Its key was not set here. Give it once: orch mcp signin {name} --token {how}".rstrip())
+    elif g["server"].get("url"):
+        out.append(f"If it needs a sign-in, sign in once: orch mcp signin {name}")
+    else:
+        out.append(f"If it opens its own browser to sign in, mark it: orch mcp import {name} --signs-in-here")
+    if g["dropped"]:
+        out.append(f"Not kept: {', '.join(g['dropped'])}.")
+    return "\n    ".join(out)
+
+
+def _still(got: list[dict]) -> str:
+    tools = sorted({g["label"] for g in got})
+    return (
+        "" if any(g["needs_ok"] for g in got) else "Every helper tool gets it from its next start. "
+    ) + f"The copy in {' and '.join(tools)} still works outside orch until you remove it there."
 
 
 # ------------------------------------------------------------------------------------------ sign in

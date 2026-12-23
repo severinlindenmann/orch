@@ -437,6 +437,12 @@ function runCardTypedAt(k) {
 // instead of a refusal after the click. Before the sign-in answer is here the server decides (as liveBangRefused).
 const RUN_CARD_LINK_ONLY = 'Run once works only in the dashboard opened with the sign-in link. At the computer orch runs on, run orch login in your own terminal or click Open dashboard in the orch menu, then answer this card there.';
 const RUN_CARD_LINK_ONLY_BOTH = 'Run once and Run in terminal work only in the dashboard opened with the sign-in link. At the computer orch runs on, run orch login in your own terminal or click Open dashboard in the orch menu, then answer this card there.';
+// ORCH-4903: an orch command has no Run once (it never runs by a click alone), so its line does not name it.
+const RUN_CARD_LINK_ONLY_ORCH = RUN_CARD_LINK_ONLY.replace('Run once', 'Run in terminal');
+function runCardRefused(command, typeOk) {
+  if (/^orch(\s|$)/.test(String(command || ''))) return typeOk ? undefined : RUN_CARD_LINK_ONLY_ORCH;
+  return typeOk ? RUN_CARD_LINK_ONLY : RUN_CARD_LINK_ONLY_BOTH;
+}
 function runCardLinkOnly(login = window.orchLogin) {
   const kind = typeof login?.kind === 'function' ? login.kind() : undefined;
   const owner = typeof login?.owner === 'function' && login.owner();  // ORCH-4350: the owner's own sign-in may
@@ -466,7 +472,7 @@ function runCardNode(ticketId, q, o = {}) {
     termRun: runCardTermOk(q) && !linkOnly ? () => runCardTermRun({ticket:ticketId, key, digest:q.digest}) : undefined,
     mount: runCardTermOk(q) && !linkOnly ? runCardMount : undefined,
     ticket: (typeof ticketOf === 'function' && ticketOf(ticketId)?.key) || undefined,
-    refused: linkOnly && q.card.run.class === 'copy' ? (typeOk ? RUN_CARD_LINK_ONLY : RUN_CARD_LINK_ONLY_BOTH) : undefined,
+    refused: linkOnly && q.card.run.class === 'copy' ? runCardRefused(q.card.run.command, typeOk) : undefined,
     once: snapshot || linkOnly ? undefined : async () => {
       const r = await act('card.once', {ticket:ticketId, key, digest:q.digest, confirmed:true}, {quiet:true});
       if (!r.ok) return {ok:false, error:String(r.text || 'It did not start. Try again.').slice(0, 300)};
@@ -1138,6 +1144,8 @@ function reviewTicketFollow(deck) {
   setTimeout(render, 0);
   return true;
 }
+const reviewPhone = () => !snapshot && typeof matchMedia === 'function' && matchMedia('(max-width:720px)').matches;
+let reviewDrawnPhone = false;
 let reviewDrawnNarrow = null;  // how the page was last drawn (the layout watcher below draws again only on a change)
 // ORCH-4412, draft D: the main Review's "In Spaces" block, one row per Space that waits ("World Trip 2027 · 3 waiting ›"),
 // under the Needs you list (wide) or right under the card's answers (narrow); a row opens that Space's Review.
@@ -1151,6 +1159,7 @@ function reviewInSpaces() {
       h('span', {className:'meta in-spaces-go'}, n + ' waiting', iconEl('chevron-right')))));
 }
 function reviewPage(scope = '') {
+  const phone = reviewDrawnPhone = reviewPhone();
   if (reviewScope !== scope) { reviewScope = scope; reviewOddSince = 0; }
   const open = snapshot ? '' : reviewTicketId(), narrow = reviewDrawnNarrow = reviewNarrow(), answered = (reviewView = reviewViewNow()) === 'answered';
   // the page's own list: an aside beside the card (wide), or a card after it in the same scroll (narrow). The kit's
@@ -1174,7 +1183,9 @@ function reviewPage(scope = '') {
     !answered && !reviewExtraFirst() ? reviewExtraCard() : null, answered ? null : next);
   const rail = h('div', {className:'stack review-rail', 'data-key':'review-rail'}, side, narrow ? null : spaces);
   return fragment(
-    scope ? null : heading('Review', reviewSubtitle(), {actions:reviewAutoMenu()}),
+    // ORCH-4905 (owner picked A, 22 Dec): on a phone the card comes first; the title, the tabs and Auto Review stand in
+    // the sheet the row above the card opens (the kit's UI.reviewBar). The heading stays for screen readers.
+    scope ? null : phone ? h('h1', {className:'sr-only', 'data-key':'heading-phone'}, 'Review') : heading('Review', reviewSubtitle(), {actions:reviewAutoMenu()}),
     scope ? null : reviewPausedLine(),
     // The card comes before the list in the page in every layout, so Tab reaches the decision first (W-036). Wide: the
     // master still stands the list on the left; an open ticket takes the list's place (ORCH-1804). Narrow: one column.
@@ -1219,9 +1230,10 @@ function mountReview(main) {
     const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed ' + (reviewExtraFirst() ? 'above.' : 'below.')}
       : !snapshot && reviewNoTickets() ? {step:{label:'New ticket', href:'#new'}} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
-    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
+    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, phoneBar:!snapshot, barText:() => reviewScope ? '' : reviewSubtitle(), barMenu:() => reviewScope ? null : reviewAutoMenu(), compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
     mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
   });
+  main.querySelectorAll('[data-review-host]').forEach(host => mounts.get(host)?.page?.syncBar?.());  // the phone's row and its sheet follow each paint (a switch saved)
   mountReviewPanel(main);
 }
 // W-039: opening or closing the ticket beside the card keeps the page where it is (the shell scrolls a changed address
@@ -1310,8 +1322,11 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     const a = e.target.closest?.('a[href^="#review"]');
     if (a && typeof route === 'function' && reviewOnPage() && (/[?&]ticket=/.test(a.getAttribute('href')) || reviewTicketId())) { reviewKeepY = {y:window.scrollY || 0, at:Date.now()}; reviewMainTake(); }
     if (a && a.closest('[data-key="review-ticket-close"]')) reviewPanelTake();  // W-039: it leaves the way it came
+    // ORCH-4905: the phone's sheet stands outside the page area whose clicks the shell reads, so its switches save here
+    const sw = e.target.closest?.('[data-review-sheet] [data-key^="review-switch-"]');
+    if (sw && !sw.disabled) reviewSwitch(sw.dataset.key.slice('review-switch-'.length));
     // Waiting / Answered (also the empty page's "See answers"): the page's own blocks follow the view on screen
-    if (e.target.closest?.('[data-review-nav],[data-review-host]')) setTimeout(() => { if (reviewViewNow() !== reviewView && typeof route === 'function' && reviewOnPage()) render(); }, 0);
+    if (e.target.closest?.('[data-review-nav],[data-review-host],[data-review-sheet]')) setTimeout(() => { if (reviewViewNow() !== reviewView && typeof route === 'function' && reviewOnPage()) render(); }, 0);
   }, true);
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || e.defaultPrevented || typeof route !== 'function' || !reviewOnPage() || !reviewTicketId()) return;
@@ -1325,7 +1340,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 // again only when the layout really differs from the one on screen, so a paint can never start the next paint.
 function reviewLayoutChanged() {
   if (typeof route !== 'function' || typeof render !== 'function' || !reviewOnPage() || reviewDrawnNarrow == null) return false;
-  if (reviewNarrow() === reviewDrawnNarrow) return false;
+  if (reviewNarrow() === reviewDrawnNarrow && reviewPhone() === reviewDrawnPhone) return false;
   render();
   return true;
 }
