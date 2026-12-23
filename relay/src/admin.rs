@@ -293,6 +293,7 @@ async fn signout_browser(
     if !crate::webapp::admin_signout(&c, &app.key, &id)? {
         return Err(not_found("No such browser."));
     }
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1792,5 +1793,6 @@ async fn del_phone(
     crate::idle::remember_removed(&c, &id, "admin", None);
     let old = crate::idle::remove_phone(&c, &id)?;
     store::bump_and_hint(&c, &app.key, &old)?;
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }

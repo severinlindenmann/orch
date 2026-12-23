@@ -285,6 +285,60 @@ async fn a_device_reads_only_its_own_feed() {
     assert!(ids(&feed(&t, &mine, "").await).is_empty());
 }
 
+/// ORCH-5034: nothing is stored for an unlinked workspace (ORCH-2798), so a device's answer to its request is
+/// refused: not stored, not settled.
+#[tokio::test]
+async fn an_unlinked_workspace_gets_no_answer_from_a_device() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let phone = device(&t, &[&a], "phone", Some(1)).await;
+    let q = request(&a);
+    assert_eq!(post(&t, &a, &q).await.0, 201);
+    // what the idle sweep does to a workspace that stayed silent past its limit
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE workspaces SET token_hash='', unlinked_at=1, idle_warned_at=NULL WHERE id=?1",
+            [&a.id],
+        )
+        .unwrap();
+    let to_a = || -> i64 {
+        let c = t.app.db.lock().unwrap();
+        c.query_row(
+            "SELECT COUNT(*) FROM messages WHERE to_addr=?1",
+            [&a.id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let before = to_a();
+    let (s, v) = dsend(
+        &t,
+        &phone,
+        &answer(
+            &phone,
+            &a,
+            &q,
+            "start",
+            "0b0c3f5e-6f3a-4d2b-9c41-2f0a8e7d6c5b",
+        ),
+    )
+    .await;
+    assert_eq!(s, 403, "{v}");
+    assert!(v.to_string().contains("unlinked"), "{v}");
+    assert_eq!(to_a(), before, "nothing is stored for it");
+    let settled: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM item_state", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(settled, 0, "nothing is settled");
+}
+
 #[tokio::test]
 async fn the_relay_settles_at_once_and_fans_out_first_wins() {
     let t = start().await;

@@ -198,6 +198,14 @@ pub async fn call(
     }
 }
 
+/// ORCH-2798: nothing is stored for an unlinked workspace, also not what the outside sends to its addresses. Said
+/// only to a caller that has the address's token; the workspace is not named to the outside.
+fn unlinked_address() -> ApiError {
+    not_allowed(
+        "The workspace of this address was unlinked from the relay after a long time without contact, so nothing is kept for it. Ask the relay admin to link it again.",
+    )
+}
+
 /// 429 with `Retry-After` for a refused call.
 fn limited(limit: WebhookLimit) -> Response {
     let (err, secs) = match limit {
@@ -269,6 +277,9 @@ fn deliver(
     };
     if !ct_eq(&hash, &token_hash(&token)) {
         return Err(unauthorized());
+    }
+    if crate::idle::unlinked(&c, &ws) {
+        return Err(unlinked_address());
     }
     // a verified webhook takes only calls the service proved, each once (message-standard.md §5.8)
     let mut mark = None;
@@ -431,6 +442,9 @@ async fn inbox_deliver(
         };
         if !ct_eq(&hash, &token_hash(&token)) {
             return Err(unauthorized());
+        }
+        if crate::idle::unlinked(&c, &ws) {
+            return Err(unlinked_address());
         }
         if mode != "permanent" && used {
             return Err(gone("This webhook was already used."));
