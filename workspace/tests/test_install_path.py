@@ -81,8 +81,9 @@ def test_a_yes_in_any_case_is_a_yes(tmp_path, answer):
 
 
 def _install(tmp_path: Path, bin_dir: Path, answer: str, path_extra: str = ""):
-    """The whole install.sh with stand-ins for uv and tmux: uv puts an orch into `bin_dir` and names that folder
-    for `uv tool dir --bin`. HOME is a throwaway folder, so the add-on step is skipped and nothing real is read."""
+    """The whole install.sh with stand-ins for uv and tmux: uv puts an orch into `bin_dir` and names that
+    folder for `uv tool dir --bin`. HOME is a throwaway folder, so the add-on step is skipped and nothing
+    real is read."""
     home, stub, tools = tmp_path / "home", tmp_path / "stub", tmp_path / "tools"
     for d in (home, stub):
         d.mkdir()
@@ -121,7 +122,7 @@ def test_orch_in_another_bin_folder_is_not_called_on_path(tmp_path):
 
 
 def test_the_path_line_names_the_folder_orch_is_really_in(tmp_path):
-    """ORCH-5142: a yes wrote ~/.local/bin into the shell start files also when orch was put somewhere else."""
+    """ORCH-5142: a yes wrote ~/.local/bin into the shell start files also when orch was somewhere else."""
     bin_dir = tmp_path / "my tools" / "bin"
     r, home = _install(tmp_path, bin_dir, "yes")
     assert r.returncode == 0 and "orch is on your PATH" in r.stdout, r.stderr
