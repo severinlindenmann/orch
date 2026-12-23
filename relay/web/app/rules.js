@@ -275,7 +275,8 @@
   // in the relay's order. Each row: its state ('open' with a dashboard address and heard from lately, 'offline', or
   // 'noaddress'), how many things need the person there (`needs`: a number for the workspaces the web app shows,
   // else null = not known here), its pins as Start tiles, and a plain link to its dashboard on its own computer
-  // while it is online and sent its port. `needsOf(id)` gives the count or null.
+  // while it is online and sent its port. `needsOf(id)` gives the count or null. `hidden`: the person hid it (ORCH-4525),
+  // it stands under Hidden (N) and still counts in the summary line, so nothing that waits is lost.
   function placeRows(places, needsOf) {
     const rows = (Array.isArray(places) ? places : []).slice(0, 200).filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string').map((p) => {
       const dash = dashboardUrl(p.dashboard_url), online = p.online === true;
@@ -284,7 +285,7 @@
       return {
         id: p.id, name: [...p.name.split(/[\r\n]+/).join(' ').trim()].slice(0, 80).join(''), icon: p.icon || null, color: p.color || null,
         state: !dash ? 'noaddress' : online ? 'open' : 'offline', dashboard: dash, last_seen: p.last_seen || null,
-        needs: Number.isInteger(n) && n >= 0 ? n : null,
+        needs: Number.isInteger(n) && n >= 0 ? n : null, hidden: p.hidden === true,
         local: online && port ? 'http://127.0.0.1:' + port + '/' : null,
         tiles: startRows([{ id: p.id, name: p.name, dashboard_url: null, pins: p.pins }]).flatMap((r) => r.tiles),
       };

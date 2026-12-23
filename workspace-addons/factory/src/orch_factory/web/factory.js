@@ -352,12 +352,14 @@
     if (d.type === 'orch.idea.done' && validId(d.order)) asked.get(d.id)({order: d.order});
     else if (d.type === 'orch.send.done' && validId(d.ticket)) {
       // "Sent" only when orch says the words were delivered to the agent or queued for it; anything else is an error
-      if (d.delivered === true || d.queued === true) asked.get(d.id)({ticket: d.ticket, delivered: d.delivered === true});
+      if (d.delivered === true || d.queued === true) asked.get(d.id)({ticket: d.ticket, delivered: d.delivered === true, started: d.started === true, busy: d.busy !== false});  // no busy: an older dashboard
       else asked.get(d.id)({error: 'orch did not confirm that your message was saved.'});
     }
     else if (d.type === 'orch.ask.done' && ['delivered', 'queued', 'partial'].includes(d.state)) asked.get(d.id)({state: d.state, said: typeof d.said === 'string' ? d.said.slice(0, 300) : ''});
     else if (d.type === 'orch.looksgood.done') asked.get(d.id)({moved: Number.isInteger(d.moved) ? d.moved : 0});
     else if (d.type === 'orch.start.done' && validQuestion(d.question)) asked.get(d.id)({question: d.question});
+    else if (d.type === 'orch.run.done' && validId(d.ticket)) asked.get(d.id)({ticket: d.ticket, queued: d.queued === true});
+    else if (d.type === 'orch.run.failed') asked.get(d.id)({error: typeof d.error === 'string' ? d.error.slice(0, 300) : ''});
     else if (d.type === 'orch.idea.failed' || d.type === 'orch.send.failed' || d.type === 'orch.ask.failed' || d.type === 'orch.looksgood.failed' || d.type === 'orch.start.failed') asked.get(d.id)({error: typeof d.error === 'string' ? d.error.slice(0, 300) : ''});
   });
   function askDashboard(message, wait = 30000) {
@@ -407,23 +409,59 @@
     const say = value => { status.textContent = value; status.hidden = !value; };
     const writing = on => { note.hidden = send.hidden = cancel.hidden = !on; plan.hidden = change.hidden = on; if (on) note.focus(); };
     const busy = on => { for (const b of [plan, change, send, cancel]) b.disabled = on || (b === send && !note.value.trim()); note.readOnly = on; };
-    async function go(words, sent) {
+    // What happened to your words (ORCH-5116): a helper took them, this click started one, a helper is busy, or none could start.
+    async function go(words, doing) {
       busy(true); say('Sending…');
       const result = await toAgent(order.id, words);
       busy(false);
-      if (result.ticket) { note.value = ''; writing(false); plan.hidden = change.hidden = true; say(result.delivered ? sent : 'Saved. Your helper gets it as soon as it is free.'); if (onSent) setTimeout(onSent, 8000); return; }
+      if (result.ticket) {
+        const stuck = !result.delivered && !result.started && !result.busy;
+        note.value = ''; writing(false); plan.hidden = change.hidden = true;
+        say(result.delivered ? 'Sent. Your helper is ' + doing : result.started ? 'Sent. Your helper has started and is ' + doing
+          : stuck ? 'Saved, but no helper could start. Open the ticket to start one.' : 'Saved. Your helper gets it as soon as it is free.');
+        if (stuck) box.append(tail(ticket(order.id, 'Open the ticket', false)));  // stays until you open it: no redraw takes it away
+        else if (onSent) setTimeout(onSent, 8000);
+        return;
+      }
       say((result.error ? result.error + ' ' : "That didn't work. ") + 'Nothing was sent.');
     }
     note.addEventListener('input', () => { send.disabled = !note.value.trim(); });
-    plan.addEventListener('click', () => go(PLAN_TEXT, 'Sent. Your helper is planning the run; the proposal shows up here.'));
+    plan.addEventListener('click', () => go(PLAN_TEXT, 'planning the run; the proposal shows up here.'));
     change.addEventListener('click', () => { say(''); writing(true); });
     cancel.addEventListener('click', () => { writing(false); say(''); });
-    send.addEventListener('click', () => { const words = note.value.trim(); if (words) go('Change the draft: ' + words, 'Sent. Your helper is changing the draft.'); });
+    send.addEventListener('click', () => { const words = note.value.trim(); if (words) go('Change the draft: ' + words, 'changing the draft.'); });
     box.append(group('actions', plan, change), note, group('actions', send, cancel), status);
     return box;
   }
   // A draft waits for you only once the agent filed its own version (agent_draft) and its turn ended (not working).
-  const draftNote = o => meta(o.working ? 'Your helper is working on the draft.' : 'Waiting for your helper to write the first draft.');
+  // ORCH-4755: signed out, no helper started: the page says so with Sign in; core starts the helper after it.
+  const draftNote = o => {
+    if (!o.signin) return meta(o.planning ? 'Your helper is planning the run.' : o.working ? 'Your helper is working on the draft.' : 'Waiting for your helper to write the first draft.');
+    const el = group('row', meta('Your helper is not signed in yet. It writes the first draft after you sign in.'));
+    if (embedded()) el.append(link('Sign in', '/#sign-in'));
+    return el;
+  };
+  // ORCH-5051: no helper is on the order and the first draft is not written: say so, with the same Start helper as on
+  // the ticket (the dashboard runs it as the person's click).
+  // `more`: the card's own links, in the same row as the button.
+  const draftState = (o, ...more) => o.needs_helper ? [startHelper(o, more)] : [draftNote(o), ...(more.length ? [tail(...more)] : [])];
+  function startHelper(order, more) {
+    const box = group('stack', meta('No helper is working on the first draft. Start your helper to go on.'));
+    if (!validId(order.id)) { if (more.length) box.append(tail(...more)); return box; }
+    if (!embedded()) { box.append(tail(ticket(order.id, 'Open the ticket', false), ...more)); return box; }
+    const go = node('button', 'Start helper', 'btn outline sm'); go.type = 'button';
+    const status = node('p', null, 'meta'); status.setAttribute('role', 'status'); status.hidden = true;
+    const say = words => { status.textContent = words; status.hidden = false; };
+    go.addEventListener('click', async () => {
+      go.disabled = true; say('Starting your helper…');
+      const result = await askDashboard({type: 'orch.run', ticket: order.id}, 120000);
+      if (!result.ticket) { go.disabled = false; say(result.error || 'Your helper did not start. Try again.'); return; }
+      say(result.queued ? 'Your helper waits in line for a free place.' : 'Your helper is starting.');
+      setTimeout(() => { go.disabled = false; render(true); }, 8000);  // the page then says what the record says
+    });
+    box.append(tail(go, ...more), status);
+    return box;
+  }
   const draftWaiting = o => o.phase === 'draft' && o.agent_draft === true && !o.working && !o.closed;
   function ideaBox() {
     const el = card('Start with an idea', meta('Describe something you want built. Factory plans it and builds it step by step.'));
@@ -560,7 +598,7 @@
     section(secondary, 'Shipped', shipped, o => card('✓ ' + text(o.title), badge('Shipped'), tail(orderLink(o))));
     if (shipped.length) secondary.append(meta('Shipped orders are listed from the workspace record; shipment dates are not available yet.'));
     section(secondary, 'Saved ideas', orders.filter(o => (o.phase === 'draft' && !draftWaiting(o)) || ['edit','parked','cancelled','broken'].includes(o.phase)),
-      o => card(o.title, ...(o.phase === 'draft' ? [draftNote(o)] : [badge(capital(o.phase))]), tail(orderLink(o))));
+      o => card(o.title, ...(o.phase === 'draft' ? draftState(o, orderLink(o)) : [badge(capital(o.phase)), tail(orderLink(o))])));
     const filled = [primary, secondary].filter(col => col.childNodes.length);
     if (filled.length === 2) view.append(group('f-grid', primary, secondary));
     else if (filled.length) view.append(filled[0]);
@@ -704,7 +742,7 @@
       const c = draftWaiting(order)
         ? card('Your draft is ready', meta('Read the draft, then plan the run or ask for changes.'),
           tail(orderLink(order, 'Read draft', '/draft')), draftActions(order, render))
-        : card('Draft', draftNote(order));
+        : card('Draft', ...draftState(order));
       if (draftWaiting(order)) c.classList.add('f-attention');
       aside.append(c);
     }
@@ -1062,7 +1100,7 @@
           showNoticesNow(homeData, order, draft);
           // an empty draft says so in words, never an empty box (bug hunt 17 Nov)
           const body = typeof draft.text === 'string' && draft.text.trim() ? node('pre', draft.text, 'card f-draft') : card('This draft is empty', meta('Nothing has been written in this version yet.'));
-          draw = () => view.append(toOrder(heading(order.title, 'Draft · version ' + version, orderLink(order)), order), draftTabs(order, version), ...questionCards(order), body, ...(draft.truncated ? [meta('This draft is too long to show in full here. The end is cut off.')] : []), ...(draftWaiting(order) ? [draftActions(order)] : order.phase === 'draft' ? [draftNote(order)] : []));
+          draw = () => view.append(toOrder(heading(order.title, 'Draft · version ' + version, orderLink(order)), order), draftTabs(order, version), ...questionCards(order), body, ...(draft.truncated ? [meta('This draft is too long to show in full here. The end is cut off.')] : []), ...(draftWaiting(order) ? [draftActions(order)] : order.phase === 'draft' ? draftState(order) : []));
         } else draw = () => orderPage(order);
       }
       if (serial !== request) return;

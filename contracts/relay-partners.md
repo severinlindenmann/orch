@@ -203,6 +203,11 @@ notes only rise (`max(now, last + 1)`), so two clicks in one millisecond still a
 relay's answer only a short code (`a-z` and `_`, at most 40) is kept, never its free text. A state note is checked like an accept and must be **newer** than the last note from that
 partner (`409 stale` otherwise), so a replayed or reordered note changes nothing.
 
+A note or accept that did not arrive is **sent again** about every 10 minutes, for 7 days after the click
+(ORCH-3728, ORCH-5026), each time with a new time and signature: after no connection, no answer, `408`, `429`, any
+`5xx`, `401 clock`, or `409 wrong_state` (a pause that came before our accept). The accept goes first. Only the
+newest of pause and resume is sent again. Any other answer is final. The receiver needs nothing new for this.
+
 The block list keeps the key's hash for good: Remove, a new invite, either side inviting the other, or accepting
 their invite never lift it. A relay with a blocked key can connect again only with **new keys** (a new code),
 compared again on a call.

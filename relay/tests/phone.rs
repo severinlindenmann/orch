@@ -995,6 +995,10 @@ async fn phone_updates_title_rule_is_enforced() {
 #[tokio::test]
 async fn phone_updates_scan_is_capped_per_request() {
     let t = start().await;
+    // more texts than a workspace may send in a minute (ORCH-4843)
+    t.app
+        .sends_per_minute
+        .store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
     let (s, old) = upd(&t, &a, &p.0, "t_aaaaaa", "result", Some("Old"), "old").await;
@@ -1276,7 +1280,8 @@ async fn a_workspace_cannot_answer_a_proposal() {
     let ans = json!({"schema": "orch.msg/1", "id": mid(), "from": b.id, "to": a.id, "type": "answer", "reply_to": id,
         "created_at": "2026-11-09T10:00:00Z", "body": {"question_id": format!("proposal-{id}"), "answer": "make", "answered_by": "human:x"}});
     let (s, v) = t.call(&b, "POST", "/v1/messages", Some(ans)).await;
-    assert_eq!(s, 403, "{v}");
+    // B neither sent nor got it: as an unknown id (ORCH-4843)
+    assert_eq!(s, 404, "{v}");
 }
 
 #[tokio::test]

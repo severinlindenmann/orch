@@ -262,6 +262,9 @@ def add_parsers(sub, common) -> None:
     rel.add_parser(
         "needs", parents=[common], help="Home lines: a new contact your admin connected (no network)"
     )
+    x = rel.add_parser("act", parents=[common], help="what a button of a Home line does")
+    x.add_argument("verb", choices=("done",))
+    x.add_argument("target", help="message id")
     _add_profile(rel)
     _add_contacts(rel, common)
     x = rel.add_parser("inbox", parents=[common], help="pull new messages")
@@ -280,8 +283,9 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--started", metavar="MESSAGE", help="automation: record the run that took this message")
     x.add_argument("--run", help="with --started: the run id")
     x.add_argument("--not-started", help="with --started: why no run could take it (plain words)")
-    t = argparse.ArgumentParser(add_help=False)
-    t.add_argument("--ticket")
+    ticket_only = argparse.ArgumentParser(add_help=False)
+    ticket_only.add_argument("--ticket")
+    t = argparse.ArgumentParser(add_help=False, parents=[ticket_only])  # only for what honours --dry-run
     t.add_argument("--dry-run", action="store_true", help="show what would leave this machine; send nothing")
     x = rel.add_parser("send", parents=[common, t], help="send a message or file to a workspace or phone")
     x.add_argument("workspace")
@@ -360,9 +364,10 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--all", action="store_true", help="list: taken-back ones too")
     x = rel.add_parser(
         "update-request",
-        parents=[common, t],
+        parents=[common, ticket_only],
         help="hand another workspace's update request to orch (it updates itself; never run orch update)",
     )
+    x.add_argument("--dry-run", action="store_true", help="only say what would happen; change nothing")
     x.add_argument("id", help="the message that asks for the update")
     rel.add_parser("refresh", parents=[common], help="update settings and the workspace list")
     x = rel.add_parser("download", parents=[common], help="save the file of a file message")
@@ -397,7 +402,7 @@ def add_parsers(sub, common) -> None:
     w = rel.add_parser("webhook", help="addresses that turn outside calls into messages").add_subparsers(
         dest="wsub", required=True
     )
-    x = w.add_parser("new", parents=[common, t], help="make a webhook address (shown once)")
+    x = w.add_parser("new", parents=[common, ticket_only], help="make a webhook address (shown once)")
     g = x.add_mutually_exclusive_group(required=True)
     g.add_argument("--once", action="store_true")
     g.add_argument("--permanent", action="store_true")
@@ -595,11 +600,19 @@ def run_group(args, root: Path, out) -> None:
         r = cg.ask_to_add(root, tid, ws, by)
         out(args, r, f"Asked the person to add {r['name']} ({r['question']}). Only their Add adds it.")
     elif sub == "remove":
+        if _as_person(args) is None:  # like add: the other workspace loses the chat, a person's step
+            raise Refused(
+                "A helper cannot remove a workspace from a chat. Ask the person to remove it in the chat, "
+                f"or to run: orch relay group remove {args.ticket} {args.workspace}"
+            )
         r = cg.remove_member(root, tid, ws, by)
         out(args, r, "Removed from the group.")
     elif sub == "ask":
         m = cg.ask(root, tid, ws, args.question, by)
-        out(args, m, _sent_line(root, m, "Question sent to {}."))
+        line = "Question sent to {}."
+        if tickets._helper_tool():  # ORCH-5171: the person did not choose this workspace for their question
+            line += " Its answer is kept as a note on the ticket; the question stays open for the person."
+        out(args, m, _sent_line(root, m, line))
     elif sub == "share":
         click, sha = False, None  # the downgraded action: confined to the workspace, no click
         if args.click:  # a person shares a file with the group: the proof binds the file's CONTENT
@@ -1332,9 +1345,17 @@ def _run_relay(args, root: Path, out) -> None:
                 f"{len(waiting)} message(s) wait for the sender's key; the next pull checks them again. "
                 "Next: orch relay refresh"
             )
+        if held := relay.held_back(root):  # ORCH-4802: said in one line, its words are not quoted
+            shown.append(
+                f"{held} message(s) could not be handled yet. orch tries again at the next pull; one that "
+                "keeps failing is set aside and shown on Home. Next: orch relay inbox"
+            )
         if not shown:  # ORCH-4288: a reply another reader passed on to a ticket: say where it went
             shown = _passed_on_lines(root)
         out(args, data, "\n".join(shown) or "No new messages.")
+    elif sub == "act":  # ORCH-4802: OK on the Home line of a message that was set aside
+        r = relay.done(root, args.target)
+        out(args, r, "Done.")
     elif sub == "done":
         r = relay.done(root, args.id)
         txt = "Marked as handled." if r["new"] else "That message was already handled."
@@ -1426,7 +1447,7 @@ def _run_relay(args, root: Path, out) -> None:
     elif sub == "update-request":
         from orch import updaterequest
 
-        r = updaterequest.request(root, args.id, t, getattr(args, "by", None))
+        r = updaterequest.request(root, args.id, t, getattr(args, "by", None), dry)
         out(args, {k: v for k, v in r.items() if k != "text"}, r["text"])
     elif sub == "refresh":
         line = relay.refresh(root)
@@ -1763,6 +1784,7 @@ def _dropped_line(root: Path, d: dict, refused: bool = False) -> str:
 
 def _inbox_line(i: dict, root: Path) -> str:
     m, b = i["message"], i["message"].get("body", {})
+    b = b if isinstance(b, dict) else {}  # ORCH-4802: a message set aside may hold anything
     kind = {
         "text": "Message",
         "file": "File",
@@ -1772,6 +1794,7 @@ def _inbox_line(i: dict, root: Path) -> str:
         "refresh-hint": "Update",
         "webhook": "Webhook",
         "answer": "Answer",
+        "control": "Note",
     }.get(m["type"], m["type"])
     at = f" ({net.when(m['created_at'])})" if m.get("created_at") else ""
     head = f"{kind} from {relay.name_of(root, m['from'])}{at}"

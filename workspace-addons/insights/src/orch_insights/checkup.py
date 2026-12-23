@@ -61,6 +61,7 @@ def _last(value):
     if not (isinstance(at, str) and TIME.fullmatch(at) and isinstance(ticket, str) and TID.fullmatch(ticket)):
         return None
     return {"ticket": ticket, "at": at, "runs": _count(value.get("runs")), "tickets": _count(value.get("tickets")),
+            "answered": value.get("answered") if isinstance(value.get("answered"), bool) else None,
             "found": _count(value.get("found"))}  # fmt: skip
 
 
