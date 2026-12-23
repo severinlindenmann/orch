@@ -790,8 +790,8 @@ def _note(note) -> dict:
             note["words"] = words
         elif not note.get("words"):
             note["words"] = {"text": text}
-        if not note.get("changes"):
-            note["changes"] = [text]
+        if not note.get("changes") and len(text) <= 500:
+            note["changes"] = [text]  # longer words (up to 2000) stay the words: _what_changes reads them
     if len(_canon(note).encode("utf-8")) > MAX_NOTE_BYTES:
         raise BadVerdict("A note is at most 8 KB.")
     changes = note.get("changes") or []
@@ -864,7 +864,8 @@ def summary(decision: dict, card: dict | None = None) -> str:
         word = card.get("no_label") or "Send back for changes"  # a Check card: "Keep working" (ORCH-2593)
         line = f"{word}: {tail}" if tail else word
     elif act == "dont":
-        line = "Don't do"
+        # a run card's other answer in its own words ("Leave it off for now"), never "None of these"
+        line = (card.get("no_label") if card.get("kind") == "run" else None) or "Don't do"
     elif act == "none_of_these":
         line = "None of these"
     else:
@@ -1017,7 +1018,8 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
         return d
     n = _note_bv(note)
     ids = _option_ids(q, card)
-    choose = bool(ids)
+    # a run card's one option is its other answer (no_label), not a choice: No is that answer
+    choose = bool(ids) and card.get("kind") != "run"
     if picked is not None and picked not in ids:
         raise BadVerdict(f"'{picked}' is not one of the options.")
     changes = _what_changes(n)
@@ -2155,7 +2157,7 @@ def change(
     d["replaces"] = qid
     entry = {
         k: old[k]
-        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown")
+        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown", "ideas")
         if old.get(k) is not None or k in ("options", "recommended")
     }
     entry["answer"] = _plain_answer(old, d)
@@ -2446,7 +2448,9 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             "use": f"Use {opt}.",
             "use_with_changes": f"Use {opt} WITH {n} CHANGE{'' if n == 1 else 'S'}.",
             "send_back": f"{card.get('no_label') or 'Sent back for changes'}.",
-            "dont": "Do not do this.",
+            "dont": f"{card.get('no_label')}."
+            if card.get("kind") == "run" and card.get("no_label")
+            else "Do not do this.",
             "none_of_these": "None of the options.",
         }.get(d.get("action"), d.get("summary", ""))
         then = card.get("then")

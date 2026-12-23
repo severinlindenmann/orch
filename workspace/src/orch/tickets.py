@@ -5477,6 +5477,15 @@ def ask(
             raise Refused(f"A group is a short name (at most {GROUP_MAX} characters) on a card.")
     if links is not None and card is None:
         raise Refused("Links go with a card.")
+    # an option is stored as the answer compares it (tickets.answer strips what the person gave): no space
+    # around it, never empty, each once whatever the case ("Yes" and "yes" are one answer)
+    options = [o.strip() if isinstance(o, str) else o for o in options]
+    if isinstance(recommended, str) and options:
+        recommended = recommended.strip()
+    if any(not isinstance(o, str) or not o for o in options):
+        raise Refused("An option needs text. Give each --option its answer, or leave it out.")
+    if len({o.casefold() for o in options}) != len(options):
+        raise Refused("Each option once: two of them say the same.")
     if recommended is not None and options and recommended not in options:
         raise Refused(
             "The recommended answer must be one of the options. "
@@ -5571,6 +5580,17 @@ def ask(
                 and old.get("ideas") == ideas
             ):
                 same.append(old)
+                new = (recommended, because or None)
+                if card is None and "card" not in old and (old.get("recommended"), old.get("because")) != new:
+                    # asked again with another suggestion: the open question shows the new one, not the
+                    # old one for good (its digest changes, so an answer from a page that showed the old
+                    # suggestion is asked to look again)
+                    old["recommended"] = recommended
+                    old.pop("because", None)
+                    if because:
+                        old["because"] = because
+                    add_history(ticket, by, f"Asked {old['id']} again with a new suggestion")
+                    return old
                 return NO_WRITE  # no new revision: no Conflict for a person's open editor (ORCH-3725)
         if check is not None:
             _item(ticket, check)
@@ -6033,8 +6053,8 @@ def answer(
             raise Refused(QUESTION_CHANGED.format(qid=qid))
         ans = text
         for opt in q["options"]:  # an option matches case-insensitively: store its spelling; else free text
-            if opt.casefold() == ans.casefold():
-                ans = opt
+            if isinstance(opt, str) and opt.strip().casefold() == ans.casefold():
+                ans = opt  # also an option stored with a space around it (asked before ask() stripped them)
                 break
         q["answer"], q["answered_by"], q["via"] = ans, by, via
         q["answered_at"] = now()  # when, whatever `via` says (a page shows "Answered on your phone 12:34")
