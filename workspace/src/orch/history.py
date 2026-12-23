@@ -48,8 +48,8 @@ RESERVED_AGENT_LABELS = ("sync",)
 OWN_LINES = (".orch", "run", "own-lines")  # local-only (run/ is never synced); one MAC'd file per ticket
 SYNC_REPO = (".orch", ".git")  # the sync add-on's state repository
 SYNC_RUN = (".orch", "run", "sync")  # the sync add-on's local records
-# written while sync is left off, never shows use: the person's choice, the background process and the encrypted
-# copy (ORCH-4876), which only ever sends out. A step that can fetch writes the enabled record first (enable_sync).
+# written while sync is left off, never shows use: the person's choice, the background process and the
+# encrypted copy (ORCH-4876), which only sends out. A step that can fetch first writes the enabled record.
 SYNC_CHOICE_ONLY = frozenset(
     {"idle", "settings.json", "process.json", "stop", "wake", "wakes", "loop.json", "loop.lock", "loop.log"}
     | {"copy.json", "copy-state.json", "copy-index.json", "copy.lock"}
