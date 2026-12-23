@@ -1212,6 +1212,55 @@ def test_secret_change_by_must_be_a_person_or_reset():
         assert not v.is_valid({**ev, "data": {**ev["data"], "by": by}}), by
 
 
+def test_every_refusal_code_the_secret_commands_write_is_in_the_record_contract(ws):
+    """A refusal is recorded too (secrets.md). The code `get_agent` (a helper asked to print a key) was missing
+    from the record's list, so its line was refused by the record itself and dropped without a word."""
+    import inspect
+    import re
+
+    from orch import record
+
+    src = inspect.getsource(secretrun)
+    codes = set(re.findall(r'\brefuse\(\s*"([a-z_]+)"', src)) | set(
+        re.findall(r'\brecorder\.record\(\s*\w+,\s*"([a-z_]+)"', src)
+    )
+    assert {"get_agent", "get_off", "missing", "agent_command"} <= codes  # the search finds them
+    contract = json.loads(
+        (Path(__file__).resolve().parents[2] / "contracts" / "activity.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    listed = None
+
+    def find(node):
+        nonlocal listed
+        if isinstance(node, dict):
+            if isinstance(node.get("refused"), dict) and "enum" in node["refused"]:
+                listed = set(node["refused"]["enum"])
+            for v in node.values():
+                find(v)
+        elif isinstance(node, list):
+            for v in node:
+                find(v)
+
+    find(contract)
+    assert listed and codes <= listed, sorted(codes - (listed or set()))
+    for code in sorted(codes):
+        ev = {
+            "kind": "key.use",
+            "key": "api-token",
+            "action": "get",
+            "profile": "plain",
+            "command": "",
+            "skill": None,
+            "outcome": {"ok": False},
+            "refused": code,
+        }
+        line = secretrun._record_event(ws, ev)
+        line.update(v=1, seq=1, id=f"{line['run']}:1")
+        record._validate(line)  # raises RecordRefused when the record would not take the line
+
+
 # --------------------------------------------------------------------------- agents need a live run
 
 
