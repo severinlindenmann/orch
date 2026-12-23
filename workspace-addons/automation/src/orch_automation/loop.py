@@ -95,6 +95,15 @@ def start_held(t: dict | None) -> bool:
     )
 
 
+def held_again(root: Path, tid: str, res: str, w: dict) -> bool:
+    """ORCH-4807: the start waits in line because an add-on holds it, and core wrote that new wait on the ticket
+    in place of `w`: it stays, so the ticket says why it waits and is not shown as Working with no helper."""
+    if res != "pending":
+        return False
+    t = orchcli.ticket(root, tid) or {}
+    return t.get("status") == "waiting" and (t.get("waiting_on") or {}) != w
+
+
 GENERAL_NOTE = "General conversation"  # `orch relay inbox` note of a phone text in General
 DOCTOR_EVERY = 60  # seconds between two asks for the scheduled health checks (core runs them every 15 min)
 WATCHDOG_TIMEOUT = 300  # it may start a helper, which alone can wait 150 s (orchcli.RUN_START_TIMEOUT)
@@ -542,12 +551,13 @@ class Scheduler:
                 if (
                     q["answer"] == TRY_AGAIN
                     and t["status"] in OPEN
-                    and self.start_due(t["id"], "you chose Try again", now) != "failed"
+                    and (res := self.start_due(t["id"], "you chose Try again", now)) != "failed"
                 ):
                     started.append(t["id"])
                     w = t.get("waiting_on") or {}
                     until = parse(w.get("until")) if w.get("kind") == "time" else None
-                    if until and until <= now:  # the time wait that stayed after the failed start is over
+                    # the time wait that stayed after the failed start is over
+                    if until and until <= now and not held_again(self.root, t["id"], res, w):
                         orchcli.call(self.root, "wait", t["id"], "--clear", "--until", w["until"])
                         if t["status"] != "active":
                             orchcli.call(self.root, "ticket", "status", t["id"], "active")
@@ -895,7 +905,8 @@ class Scheduler:
                 wake_at=fmt(now),
                 wake_tries=0 if fresh else mine.get("wake_tries", 0) + 1,
             )  # also after a failure: retried WAKE_RETRIES times, then only "Try again"
-            if res != "failed":  # clear the wait only after core took the run (SA-15)
+            # clear the wait only after core took the run (SA-15)
+            if res != "failed" and not held_again(self.root, tid, res, w):
                 # ORCH-4656: only the time wait goes; other waits stay and count again after the run
                 orchcli.call(self.root, "wait", tid, "--clear", "--until", w["until"])
                 if t["status"] != "active" and not script_of(t):  # a script leaves the status alone
