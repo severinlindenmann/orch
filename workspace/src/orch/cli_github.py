@@ -132,13 +132,17 @@ def _release(args, root: Path | None) -> None:
     elif args.sub == "release-exception":
         _exception(args, root, rk)
     elif args.sub == "release-walk":
-        by = tickets.current_actor(getattr(args, "by", None))
+        by = tickets.acting_by(args)  # a helper is recorded as itself, whatever --by says (ORCH-5171)
         e = rk.record_walk(root, args.n, args.walk, args.verdict, args.line, by, args.commit)
         msg = (
             f"Recorded: release {args.n} {args.walk} walk {'passed' if args.verdict == 'pass' else 'FAILED'}."
         )
         print(json.dumps(e) if args.json else msg)
     elif args.sub == "release-hold":
+        if rk.lifts_hold(args.why) and not _person(args):  # setting a hold is open to all, lifting is not
+            raise Refused(
+                "Only a person lifts a release hold. Ask the owner to run: orch github release-hold off"
+            )
         v = rk.set_hold(root, args.why)
         data = {"hold": v}
         msg = (
@@ -180,6 +184,12 @@ def _ci_waiting(args, root: Path | None) -> None:
         raise Refused(cibusy.busy_line(n) + ": start no runs now; try again in a few minutes.")
 
 
+def _person(args) -> str | None:
+    """The person running this (human:<name>, no agent tool or orch run in the environment), else None."""
+    who = tickets.current_actor(getattr(args, "by", None))
+    return None if tickets._helper_tool() or not who.startswith("human:") else who
+
+
 def _exception(args, root: Path, rk) -> None:
     if not args.check:
         rows = rk.list_exceptions(root)
@@ -191,8 +201,8 @@ def _exception(args, root: Path, rk) -> None:
             json.dumps(rows) if args.json else (text or "No exception recorded: every check must be green.")
         )
         return
-    who = tickets.current_actor(getattr(args, "by", None))
-    if tickets.agent_tool() or not who.startswith("human:"):
+    who = _person(args)
+    if not who:
         raise Refused(
             "Only a person records a release exception. Ask the owner to run: "
             f'orch github release-exception "{args.check}" --ticket <key> --until <YYYY-MM-DD>'

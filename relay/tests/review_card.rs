@@ -319,8 +319,17 @@ async fn review_result_is_never_pushed_and_never_uses_the_text_budget() {
             .0,
         201
     );
-    for p in [&f.iphone, &f.ipad] {
-        let (s, v) = f.t.phone(p, "POST", "/v1/phone/push", Some(json!({"apns_token":"abcdef0123000000000000000000000000000000000000000000000000000000", "sandbox":true}))).await;
+    // each device has its own push address (one address belongs to one install)
+    for (i, p) in [&f.iphone, &f.ipad].into_iter().enumerate() {
+        let tok = format!("abcdef012{i}{}", "0".repeat(54));
+        let (s, v) =
+            f.t.phone(
+                p,
+                "POST",
+                "/v1/phone/push",
+                Some(json!({"apns_token": tok, "sandbox":true})),
+            )
+            .await;
         assert_eq!(s, 204, "{v}");
     }
     let res = vec["relay"]["cases"]

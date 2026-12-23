@@ -229,7 +229,8 @@ def test_an_account_with_old_numbers_is_passed_over_for_one_with_fresh_ones(cli,
     fake_switcher.answer(data)
     jrun(cli, "list")
     jrun(cli, "limit", "first", "90%", "--period", "5h")
-    assert routing.decide(ws, req(), switch=lambda slot: False)["account"] == "TEAMCO"
+    ans = routing.decide(ws, req(), switch=lambda slot: False)
+    assert ans["say"].startswith("TEAMCO has room") and ans["account"] == "first"
 
 
 def test_a_switch_is_made_only_with_time_left_to_prove_it(cli, fake_switcher, ws, monkeypatch):
