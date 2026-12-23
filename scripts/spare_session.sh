@@ -41,6 +41,9 @@ git --git-dir="$g" config core.bare false && echo "gitdir: $g" > .git && git rm 
   base=$(git commit-tree "$(git write-tree)" -m "spare-session: where the session started") &&
   git update-ref refs/heads/spare-session "$base" && git symbolic-ref HEAD refs/heads/spare-session ||
   { echo "spare-session: could not prepare the copy on the spare Mac" >&2; exit 70; }
+# the pushed copy still holds the prompt and the code in its git folder: drop it before the session can read them
+git for-each-ref --format='delete %(refname)' | grep -vx 'delete refs/heads/spare-session' | git update-ref --stdin && git reflog expire --expire=now --all && git -c gc.autoDetach=false gc -q --prune=now ||
+  { echo "spare-session: could not remove the prompt from the copy on the spare Mac" >&2; exit 70; }
 # the agent tool keeps its own files (conversation, settings) in a folder that is deleted when the session ends
 export SPARE_SESSION_TMP="$t" CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$t/claude}"
 "$@"; rc=$?
@@ -62,7 +65,7 @@ EOT
 shift; job=""; key=()
 while :; do
   case "${1:-}" in
-    --name) job=${2:-}; shift 2 ;;
+    --name) [ $# -ge 2 ] || break; job=$2; shift 2 ;;
     --anthropic-key) key=(--with-anthropic-key); shift ;;
     --) shift; break ;;
     *) die "usage: spare_session.sh run --name <job> [--anthropic-key] -- <agent command...>" ;;

@@ -37,6 +37,9 @@ cat > "$S/agent.sh" <<'EOF'
 #!/bin/bash
 prompt=$(cat)
 echo "agent: working in $PWD"
+case "$PWD" in */mac/jobs/*)
+  git cat-file --batch-all-objects --batch | grep -q "$prompt" && echo "LEAK: the prompt is still in the git folder" ;;
+esac
 { echo "prompt=$prompt"; echo "key=${ANTHROPIC_API_KEY:-none}"; echo "tmp=${SPARE_SESSION_TMP:-none}"; echo "config=${CLAUDE_CONFIG_DIR:-none}"; } > "$1"
 mkdir -p "${CLAUDE_CONFIG_DIR:-/nonexistent}" 2>/dev/null
 echo "$prompt" > answer.txt && git add answer.txt && git commit -qm "Answer the prompt" || exit 90
@@ -59,6 +62,7 @@ out=$(echo "do the thing" | run --name job1 --anthropic-key -- bash "$S/agent.sh
 [ $rc = 7 ] || fail "exit code $rc, expected the agent's 7: $out $(cat "$S/err")"
 echo "$out" | grep -q "agent: working in $S/mac/jobs/job1" || fail "the session did not run in the spare Mac's job folder: $out"
 [ "$(echo "$out" | grep -c "@@spare-session")" = 2 ] || fail "only the agent's own two look-alike lines may show: $out"
+echo "$out" | grep -q LEAK && fail "the prompt can be read from the copy's git folder"
 grep -qx "prompt=do the thing" "$S/seen" || fail "the prompt did not arrive: $(cat "$S/seen")"
 grep -qx "key=made-up-value-123" "$S/seen" || fail "the key did not arrive: $(cat "$S/seen")"
 [ ! -e "$S/repo/.spare-session" ] && [ ! -e "$S/mac/jobs/job1/.spare-session" ] || fail "the prompt folder was left behind"
@@ -108,6 +112,8 @@ git checkout -q file.txt
 unset ANTHROPIC_API_KEY
 out=$(run --name job3 --anthropic-key -- true 2>&1 </dev/null); rc=$?
 [ $rc = 2 ] && echo "$out" | grep -q "ANTHROPIC_API_KEY is not set" || fail "a missing key was not refused: $rc $out"
+out=$(run --name 2>&1 </dev/null); rc=$?
+[ $rc = 2 ] || fail "--name without a value: $rc $out"
 [ -s "$S/words.log" ] && fail "a refused start still reached extra-power"
 
 echo "test-spare-session: PASS"
