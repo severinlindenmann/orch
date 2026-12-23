@@ -560,7 +560,7 @@
     const budget = b.limit ?? 100, over = b.used >= budget;
     const fill = h('span');
     fill.style.setProperty('--value', Math.max(0, Math.min(100, 100 * b.used / budget)) + '%');
-    const words = ['of ' + num(budget) + '%', b.limit == null && b.early != null ? 'switches at ' + num(b.early) + '% (default)' : '', resetWords(b.resets_at, b.used)];
+    const words = ['of ' + num(budget) + '%', b.limit == null && b.early != null ? 'stops at ' + num(b.early) + '% (default)' : '', resetWords(b.resets_at, b.used)];
     return h('div', {className: 'usage-week' + (over ? ' is-over' : '')},
       h('div', {className: 'usage-week-t'}, h('span', {text: 'This week'}), h('span', {}, h('strong', {text: num(b.used) + '%'}), ' ', h('span', {className: 'meta', text: words.filter(Boolean).join(' · ')}))),
       h('div', {className: 'progress', role: 'progressbar', 'aria-label': a.label + ': this week against its budget', 'aria-valuemin': '0', 'aria-valuemax': String(budget), 'aria-valuenow': String(Math.min(b.used, budget))}, fill));
