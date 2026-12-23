@@ -491,3 +491,22 @@ def test_needs_rows_survive_a_pause_without_a_readable_start_time(root, since):
     (root / ".orch/run/sync/state.json").write_text(json.dumps({"paused": paused}))
     rows = needs.rows(root)
     assert rows and all(isinstance(r.get("since"), str) and r["since"].endswith("Z") for r in rows)
+
+
+def test_now_and_needs_speak_plain_words_without_json(root, monkeypatch, capsys):
+    """docs/addons.md names `orch sync now` and `orch sync needs` for a person: they printed a Python dict and []."""
+    from orch_sync import needs, step
+
+    def say(*args):
+        capsys.readouterr()
+        code = cli.main(["--dir", str(root), *args])
+        return code, capsys.readouterr().out.strip()
+
+    assert say("now") == (0, "Sync is off.")
+    assert say("needs") == (0, "Nothing waits for you in sync.")
+    monkeypatch.setattr(step, "run_once", lambda root, reason: {"last_error": "the folder is gone"})
+    code, text = say("now")
+    assert code == 2 and text.startswith("Not synced: ") and "{" not in text
+    one = needs.row("history", "state", "Choose a copy.", None, "orch sync send-mine", ["Send my copy"])
+    monkeypatch.setattr(needs, "rows", lambda root: [one])
+    assert say("needs") == (0, "Sync needs you: Choose a copy.\n  orch sync send-mine")

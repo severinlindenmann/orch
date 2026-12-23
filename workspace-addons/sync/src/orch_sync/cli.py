@@ -230,6 +230,20 @@ def status_line(s):
     )
 
 
+def now_line(root, settings, result):
+    """What `orch sync now` says to a person: why the pass failed, else the line of `orch sync status`."""
+    if error := result.get("last_error"):
+        return f"Not synced: {problems.status_line(error) or error}"
+    return status_line(status_result(root, settings))
+
+
+def needs_text(rows):
+    """What `orch sync needs` says to a person: one line per choice, with the command that answers it."""
+    if not rows:
+        return "Nothing waits for you in sync."
+    return "\n".join(f"{r['title']}: {r['text']}\n  {r['cli']}" for r in rows)
+
+
 def save_settings(root, settings):
     target = repo.safe(root, "run/sync/settings.json")
     # Windows: a reader holding the file open is waited out
@@ -721,7 +735,7 @@ def main(argv=None):
                         result = read(root, "state")
                         if info.get("last_error"):  # the pass itself failed (the loop's own catch-all)
                             result["last_error"] = info["last_error"]
-                        print(json.dumps(result) if args.json else str(result))
+                        print(json.dumps(result) if args.json else now_line(root, settings, result))
                         return 2 if result.get("last_error") else 0
                     time.sleep(NOW_POLL)
                 if service.running_pid(root):
@@ -733,7 +747,7 @@ def main(argv=None):
             # status shows the loop's own error first: an old one must not outlive this pass (its error, if any,
             # is in state.json now)
             loop.note(root, last_error=None)
-            print(json.dumps(result) if args.json else str(result))
+            print(json.dumps(result) if args.json else now_line(root, settings, result))
             return 2 if result.get("last_error") else 0
         elif args.cmd == "look-again":  # ORCH-3868: drop a pause (or a fixed storage problem) and check again
             from .act import look_again
@@ -782,6 +796,9 @@ def main(argv=None):
             from .needs import rows
 
             result = rows(root)
+            if not args.json:
+                print(needs_text(result))
+                return 0
         elif args.cmd == "view":
             from .view import build
 
