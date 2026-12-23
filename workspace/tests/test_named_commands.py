@@ -145,13 +145,12 @@ def test_the_commands_in_the_readme_and_the_docs_exist(monkeypatch):
         for said in re.findall(r"`orch ([^`]+)`", doc.read_text(encoding="utf-8")):
             first, *rest = said.split()
             if not re.fullmatch(r"[a-z][a-z-]*", first):
-                continue  # `orch --help`, `orch <name>`, `orch scheduler|dashboard`
+                continue  # `orch --help`, `orch <name>`, `orch automation|dashboard`
             if first in addon_names and first != "browse":
                 if first not in addons:
                     addons[first] = _addon_parser(first, monkeypatch)
                 parser = addons[first]
-                if parser is None:
-                    continue
+                assert parser, f"no parser caught for the add-on {first}: its docs lines went unchecked"
                 choices = _subcommands(parser)
             elif first == "browse":
                 choices = dict.fromkeys([*BROWSER_CMDS, "setup", "view"])
@@ -178,4 +177,5 @@ def test_the_next_line_of_a_ticket_that_waits_for_its_sub_tickets(proj, run, new
     run("ticket", "new", "Part", "--parent", parent)
     code, out, err = run("ticket", "status", parent, "review", "--by", "agent:helper")
     assert code == 0 and "Waiting, not Review" in out, out + err
-    assert "ticket status" not in out.split("Next:")[1]
+    (args,) = _parse(out.split("Next:")[1].strip())
+    assert (args.cmd, args.sub) == ("ticket", "tree")
