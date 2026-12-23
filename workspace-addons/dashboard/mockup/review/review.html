@@ -16,6 +16,11 @@
 <div class="review-layout">
 <!-- W-036 (28 Nov): the card comes before the list in the page in every layout (Tab reaches the decision first); wide, the master still stands the list on the left (review-rail has order -1), narrow is one column with the card first -->
  <div class="review-main stack"><nav class="segmented" aria-label="Show"><button class="btn sm" type="button" data-show="deck" aria-pressed="true">Waiting <span class="meta">20</span></button><button class="btn sm" type="button" data-show="answered" aria-pressed="false">Answered <span class="meta"></span></button></nav>
+ <!-- ORCH-4904: what orch did itself instead of asking, one line each with its way back -->
+ <section class="card" id="review-itself" aria-label="Done by itself" hidden><div class="card-h"><h2>Done by itself</h2></div>
+  <div class="card-row"><div class="grow"><p><strong>Releases wait:</strong> the security review of pull request #12 found a problem. They go out when it is fixed.</p><p class="meta">Medium: a sign-in link works a second time after it was used.</p><p class="meta">Pull request: https://github.com/acme/app/pull/12</p><p class="meta"><a href="../ticket/ticket.html">ORCH-120</a></p></div><button class="btn ghost sm" type="button">Release anyway</button></div>
+  <div class="card-row"><div class="grow"><p><strong>Usage rule changed as you said:</strong> "the team account only 20 % until the weekly reset".</p><p class="meta">Before: team: 85% per week, on, place 1.</p><p class="meta">After: team: 20% per week, on, place 1.</p><p class="meta"><a href="../ticket/ticket.html">ORCH-90</a></p></div><button class="btn ghost sm" type="button">Undo</button></div>
+ </section>
  <!-- W-036 / O-04: what the Reviewer did is the first block of Answered (each entry with its reason, Send back and Undo), no longer a column under the list -->
  <section class="card" id="review-accepted" aria-label="What the Reviewer did" hidden><div class="card-h"><h2>What the Reviewer did</h2></div>
   <div><div class="card-row"><div class="grow"><a href="../ticket/ticket.html">ORCH-74 &middot; Speed up the run tests</a><p class="meta">Auto Reviewer &middot; Accepted</p><p class="meta">code work, all 4 points shown.</p><div class="row"><button class="btn outline sm" type="button">Send back</button><button class="btn ghost sm" type="button">Undo</button></div></div></div></div>
@@ -121,7 +126,7 @@ function roundEnd(){const d=document.createElement('div'),h=document.createEleme
  if(nx)row.append(mkB('btn primary','Next: '+GN[nx[0]],()=>startRound(nx[0])));row.append(mkB('btn outline','All waiting',toStart));d.append(row);
  drawAttn();setTimeout(()=>{if(window.orch&&window.orch.enter)window.orch.enter(d)});return d}
 function mkDeck(list){deckHost.replaceChildren();deck=UI.swipeDeck(deckHost,list,{...deckOpts,...(round?{endView:roundEnd,onEscape:toStart}:{})});drawAttn();setTimeout(()=>{drawSide();drawTicket()});deckHost.focus({preventScroll:true})}
-function showDeck(){document.getElementById('deck').hidden=false;document.getElementById('answered').hidden=true;['review-accepted','review-closed'].forEach(id=>{document.getElementById(id).hidden=true})}
+function showDeck(){document.getElementById('deck').hidden=false;document.getElementById('answered').hidden=true;['review-itself','review-accepted','review-closed'].forEach(id=>{document.getElementById(id).hidden=true})}
 function startRound(g){round={group:g,decided:[]};showDeck();mkDeck(left().filter(i=>gOf(i)===g))}
 function toStart(){round=null;mkDeck(left())}
 const decided=(it,v,note)=>{doneIds.add(it.id);setTimeout(drawAttn);if(round)round.decided.push({title:it.title,word:v==='ok'?(note&&note.ideas?UI.ideasWord(note.ideas,it.ideas.length):UI.review.liveWord(it.okLabel||'Looks good',it.cardKind==='put_live')):v==='no'?(it.noLabel||(it.kind==='check'?'Send back':"Don't do")):'Comment'})};
@@ -136,7 +141,7 @@ const ans=document.getElementById('answered'),fu=(e,r)=>'assets/'+String(r).spli
 ].forEach(e=>ans.append(UI.answerRecord(e,{fileUrl:fu,ticketHref:tk})));
 [bWait,bAns].forEach(b=>b.onclick=()=>{const v=b.dataset.show;if(round){round=null;mkDeck(left())}document.getElementById('deck').hidden=v!=='deck';ans.hidden=v!=='answered';drawAttn();
  /* W-036: Answered starts with what the Reviewer did, then what closed by itself (W-043), then your own answers */
- ['review-accepted','review-closed'].forEach(id=>{document.getElementById(id).hidden=v!=='answered'});drawSide()});
+ ['review-itself','review-accepted','review-closed'].forEach(id=>{document.getElementById(id).hidden=v!=='answered'});drawSide()});
 /* ORCH-1804 draft (?ticket=<id>): "Open ticket" on a card shows its ticket beside the deck, in place of All cards. The product
    draws the ticket page itself (dashboard detail()) in the panel; the mockup shows its top lines. It follows the card on screen. */
 const tp=new URLSearchParams(location.search).get('ticket'),lay=document.querySelector('.review-layout');let tpanel=null;

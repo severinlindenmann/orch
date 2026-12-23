@@ -2156,6 +2156,8 @@ def change(
     tickets.refuse_if_taken_back(old)
     if old.get("answer") is None:
         raise Refused(f"{qid} is not answered yet. Answer it first.")
+    if isinstance(old.get("itself"), dict):  # ORCH-4904: its one way back is the button on its line
+        raise Refused(f"Change it on Review under Answered, or run: orch review undo {tid} {qid}")
     if (old.get("card") or {}).get("kind") == "check":
         raise Refused("A Test results card is final. Reopen the ticket to look at it again.")
     if digest is not None and tickets.question_digest(old) != digest:
