@@ -150,8 +150,27 @@ class _HTMLText(HTMLParser):
     SKIP = frozenset({"script", "style", "noscript", "template"})
     # a new line before and after each of these, so the words of two blocks are never glued into one
     BLOCKS = frozenset(
-        "p div br li ul ol dl dt dd tr table h1 h2 h3 h4 h5 h6 section article header footer main nav aside "
-        "blockquote pre figure figcaption".split()
+        {
+            "p",
+            "div",
+            "br",
+            "li",
+            "ul",
+            "ol",
+            "dl",
+            "dt",
+            "dd",
+            "tr",
+            "table",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+        }
+        | {"section", "article", "header", "footer", "main", "nav", "aside", "blockquote", "pre", "figure"}
+        | {"figcaption"}
     )
     CELLS = frozenset({"td", "th"})
 
