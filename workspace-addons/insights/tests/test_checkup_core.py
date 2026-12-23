@@ -612,7 +612,7 @@ def test_ORCH_3806_an_old_claim_runs_out(ws, fake):
 
 
 def as_run(monkeypatch, on=True):
-    for k, v in (("ORCH_TICKET", CHK), ("ORCH_RUN", "r_run00001")):
+    for k, v in (("ORCH_TICKET", CHK), ("ORCH_RUN", "r_xxxxxx1")):  # the run `start` got back
         monkeypatch.setenv(k, v) if on else monkeypatch.delenv(k, raising=False)
 
 
@@ -650,12 +650,22 @@ def test_ORCH_5050_an_earlier_answer_and_its_proposals_are_not_the_next_checks(w
     monkeypatch.setattr(cc, "_now", lambda: clock["now"])
     cc.start(ws)
     as_run(monkeypatch)
-    proposed(ws)
+    cc.propose(ws, draft())
     cc.done(ws)
     assert cc.listing(ws)["last"]["found"] == 1
     clock["now"] = "2026-12-23T01:00:00Z"
+    real = cc.orchcall
+    monkeypatch.setattr(
+        cc,
+        "orchcall",
+        lambda root, *a, **kw: {"run": "r_xxxxxx2"} if a[:2] == ("run", "start") else real(root, *a, **kw),
+    )
     cc.start(ws)
     assert cc.listing(ws)["last"]["answered"] is False
+    monkeypatch.setenv("ORCH_RUN", "r_weekly01")  # the weekly run, on the same ticket, later
+    cc.done(ws)
+    assert cc.listing(ws)["last"]["answered"] is False
+    monkeypatch.setenv("ORCH_RUN", "r_xxxxxx2")
     cc.done(ws)
     assert cc.listing(ws)["last"]["found"] == 0
 

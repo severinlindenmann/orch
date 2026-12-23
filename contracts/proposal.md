@@ -17,7 +17,7 @@ exit 2; codes: `not_checkup`, `not_found`, `invalid`, `conflict`, `not_tested`, 
 
 ## Files (plain, gitignored runtime state)
 
-`.orch/insights/checkups.json` (the check-up tickets, the weekly one, the last check-up, the last one that said it is done),
+`.orch/insights/checkups.json` (the check-up tickets, the weekly one, the last check-up, the runs that said they are done),
 `.orch/insights/proposals/<id>.json` (one proposal), `.orch/insights/proposals/<id>/before/` (files Accept replaced).
 
 ## The check-up run
@@ -34,7 +34,7 @@ Read-only is an instruction in the skill text (no tool fence) ("read and propose
 When it has looked at everything, also with nothing to propose, the run says so: `orch insights propose --done` (only from
 a run on a check-up ticket, else `not_checkup`). `list` answers `last.answered`: `true` = that line came, `false` = the run
 ended without it, `null` = not known (it still runs, or it is from before this line existed). `last.found` (the proposals
-of that check-up) is a number only when `answered` is `true`; nothing may show "nothing to propose" otherwise.
+of that check-up's own run) is a number only when `answered` is `true`; nothing may show "nothing to propose" otherwise.
 
 ## Proposals
 

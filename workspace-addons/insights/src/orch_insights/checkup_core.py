@@ -515,13 +515,18 @@ def propose(root: Path, draft) -> dict:
     return {"id": pid, "status": "proposed"}
 
 
+def _answered_runs(st: dict) -> list:
+    return st["answered"] if isinstance(st.get("answered"), list) else []
+
+
 def done(root: Path) -> dict:
     """The check-up run says it has looked at everything, also with nothing to propose. Without this line a run that
     stopped half way reads the same as one that found nothing (ORCH-5050)."""
     tid, run = caller_ticket(root)
     with _lock(root):
         st = _state(root)
-        st["answered"] = {"ticket": tid, "run": run, "at": _now()}
+        # a few, not one: a weekly run that finishes later must not take a manual check's answer away
+        st["answered"] = [*(r for r in _answered_runs(st) if r != run), run][-KEEP_TICKETS:]
         _save_state(root, st)
     return {"ticket": tid, "result": "done"}
 
@@ -859,12 +864,9 @@ def listing(root: Path, light: bool = False) -> dict:
     running = False if light else _running(root, st, seen)
     if isinstance(last, dict):
         answered = None if light or running else _answered(st, last, seen.get(last.get("ticket")))
-        since = str(last.get("at"))  # one ticket holds many check-ups: only this one's proposals count
-        found = sum(
-            1
-            for d in docs
-            if d["checkup"]["ticket"] == last.get("ticket") and str(d.get("created_at")) >= since
-        )
+        # one ticket holds many check-ups (the weekly one too): only this run's proposals count
+        this = {"ticket": last.get("ticket"), "run": last.get("run")}
+        found = sum(1 for d in docs if d["checkup"] == this)
         last = {**{k: last.get(k) for k in ("ticket", "at", "runs", "tickets")},
                 "answered": answered, "found": found if answered else None}  # fmt: skip
     return {
@@ -907,12 +909,13 @@ def _running(root: Path, st: dict, seen: dict | None = None) -> bool:
 
 
 def _answered(st: dict, last: dict, status) -> bool | None:
-    """Did the last check-up answer (`propose --done`)? None = not known: a check-up from before that line existed
-    (no `run` kept), or its run cannot be read right now."""
-    said = st.get("answered") if isinstance(st.get("answered"), dict) else {}
-    if said and said.get("ticket") == last.get("ticket") and str(said.get("at")) >= str(last.get("at")):
+    """Did the last check-up's own run answer (`propose --done`)? None = not known: a check-up from before that line
+    existed (no `run` kept), or its run cannot be read right now."""
+    if not last.get("run"):
+        return None
+    if last["run"] in _answered_runs(st):
         return True
-    if not last.get("run") or not isinstance(status, dict) or status.get("state") == "maybe-stale":
+    if not isinstance(status, dict) or status.get("state") == "maybe-stale":
         return None
     return False
 
