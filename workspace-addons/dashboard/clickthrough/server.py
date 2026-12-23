@@ -447,7 +447,8 @@ def standin_mcp() -> str:
     web = ThreadingHTTPServer(("127.0.0.1", 0), H)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(pem, key)
-    web.socket = tls.wrap_socket(web.socket, server_side=True)
+    # the handshake runs in the thread of its connection: an idle one of the browser never holds up the others
+    web.socket = tls.wrap_socket(web.socket, server_side=True, do_handshake_on_connect=False)
     base = f"https://127.0.0.1:{web.server_address[1]}"
     threading.Thread(target=web.serve_forever, daemon=True).start()
     os.environ["SSL_CERT_FILE"] = str(pem)  # nothing else in this demo speaks https
