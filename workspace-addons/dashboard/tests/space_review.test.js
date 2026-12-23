@@ -110,3 +110,9 @@ test('the router: a #review link to a Space card opens it in that Space\'s Revie
   assert.match(sp, /'Finish anyway'/);
   assert.doesNotMatch(sp, /plan-needs/, 'the Work tab has no Needs you list any more');
 });
+
+test('the Review tab of a Space has a page heading for a screen reader (ORCH-5422)', () => {
+  const fold = /className:'space-fold'[\s\S]*?space-fold-prog/.exec(read('pages/spaces.js'))[0];
+  assert.equal(fold.match(/h\('h1'/g)?.length, 1);
+  assert.match(fold, /h\('h1', \{className:'sr-only'\}, clean\(d\.name\)/);
+});

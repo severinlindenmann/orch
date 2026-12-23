@@ -83,3 +83,13 @@ test('the page and the command say the same safety note', () => {
   const said = /OUTSIDE_NOTE = \(([\s\S]*?)\n\)/.exec(py)[1].match(/"[^"]*"/g).map(s => s.slice(1, -1)).join('');
   assert.equal(vm.runInContext('INBOX_OUTSIDE_NOTE', ctx()), said);
 });
+
+test('each note has its own name for a screen reader: its first words, not only "Note" (ORCH-5422)', () => {
+  const c = ctx();
+  c.iconEl = () => null;
+  const g = {batch:'b_say111', items:[{id:'m_1', text:'Counter three\nmetres twenty', files:[]}, {id:'m_2', text:'Print the price list ' + 'and more '.repeat(20), files:[]}, {id:'m_3', files:[{name:'counter.txt'}], text:'def'}]};
+  const labels = i => (c.inboxTile(g, g.items[i], 'waiting').children || []).map(n => n.attrs['aria-label']);
+  assert.deepEqual(labels(0), ['Select Note: Counter three metres twenty', 'Open Note: Counter three metres twenty']);
+  assert.match(labels(1)[0], /^Select Note: Print the price list .{10,50}…$/, 'a long note is cut');
+  assert.deepEqual(labels(2), ['Select counter.txt', 'Open counter.txt'], 'a file keeps its name');
+});
