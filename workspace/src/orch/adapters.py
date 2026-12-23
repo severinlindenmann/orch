@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -73,6 +74,16 @@ _warned: set[str] = set()
 AGENT_CONTROL_NAMES = frozenset({".claude", ".codex", "claude.md", "claude.local.md"})
 # The guide files agents read in a project, in the order a profile proposal reads them (profile_propose.py).
 GUIDE_FILES = ("AGENTS.md", "CLAUDE.md")
+# Every file name (case-folded) an agent tool reads as its own guide, in any folder it works in.
+GUIDE_NAMES = AGENT_CONTROL_NAMES | {g.lower() for g in GUIDE_FILES} | {"agents.override.md", "gemini.md"}
+
+
+def outside_name(name: str) -> str:
+    """The name a file from outside is saved under: one an agent tool would read as its guide gets
+    `received-` in front (ORCH-4702). Give it the FINAL name, after all cleaning: a name checked before the
+    cleaning can still turn into a guide's. Compared as a file system that ignores case sees it."""
+    seen = unicodedata.normalize("NFKC", name).casefold().strip(" .")
+    return f"received-{name}" if seen in GUIDE_NAMES else name
 
 
 def builtin_names() -> list[str]:

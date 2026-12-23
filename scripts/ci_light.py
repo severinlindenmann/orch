@@ -15,6 +15,7 @@ Which workspace tests: every changed test file, and every test file that imports
 workspace/src/orch (`orch.<module>` or `from orch import ..., <module>`). A change to what all tests share
 (conftest, fakes, pyproject, uv.lock), a changed module no test imports, or test files bigger than one part runs
 one hash part of the suite (--part 1/BROAD_PARTS) instead: a sample in about 4 minutes; the queue group runs all.
+The changed test files run by name next to that sample (ORCH-4834), unless they alone are bigger than one part.
 
 The group set (--group, ORCH-1177): the before-merge checks of a merge queue group, run on this computer in a clean
 copy of the group commit (the queue's local check, ORCH-1123/1124). Every text check, brand wording, contracts,
@@ -81,6 +82,7 @@ RULE_TESTS = (
     "test_core_names_no_addon.py",
     "test_no_ui_import.py",
     "test_record_io.py",
+    "test_addon_power_limit.py",  # every detached start of an add-on is known (reads workspace-addons/, ORCH-4834)
 )
 # Every rule test by its name, so a new one runs on each pull request by itself (owner 19 Nov: of 20 red queue
 # groups, 7 were tool names and others history lint, core names, skills lint and spawn argv): a file named
@@ -92,6 +94,9 @@ RULE_NODES = (
     "test_cli_status_start.py::test_no_function_reimports_a_module_level_orch_name",
     # core text names no add-on: both red queue groups of 21 Nov that ORCH-1180 measured (61ada1974, c4bc60751)
     "test_addons.py::test_core_text_names_no_addon",
+    # they list everything through the parser or a helper, which tree_walk_nodes does not follow (ORCH-4834)
+    "test_cli_help_text.py::test_every_listed_screen_has_examples_and_a_next_step",
+    "test_power_limit.py::test_every_detached_orch_start_is_known_and_orchs_own_go_through_the_budget",
 )
 # A rule test inside any other file is found by itself (ORCH-1124: the queue's local check passed group 2402 of 21 Nov,
 # GitHub failed it on test_pagesession_remote.py::test_no_same_computer_limit_is_left_in_the_product): a top-level
@@ -299,6 +304,15 @@ def pick_tests(files: list[str], texts: dict[str, str]) -> tuple[list[str], bool
     return sorted(picked), False
 
 
+def own_tests(files: list[str], texts: dict[str, str]) -> list[str]:
+    """The changed test files themselves, which run next to the sample of a broad change: the sample is always the
+    same part, so it misses most of them (ORCH-4834). Bigger than one part together (a sweep over the suite): none,
+    it would cost another 4 minutes or more; of 464 pull requests merged 8-22 Dec the most was 7.5 % of the suite."""
+    own = sorted({m.group(1) for f in files if (m := TEST_FILE.match(f)) and m.group(1) in texts})
+    total = sum(len(x) for x in texts.values()) or 1
+    return own if sum(len(texts[n]) for n in own) / total <= MAX_SHARE else []
+
+
 GENERATED = {
     "name": "generated files are current (shipped_addons.json)",
     "cwd": "workspace",
@@ -343,21 +357,24 @@ def plan(
         )
     if any(f.startswith("workspace/") for f in files):
         tests, broad = pick_tests(files, texts)
+        if broad:
+            tests = own_tests(files, texts)
         tests = [t for t in tests if t not in rule_tests(texts)]  # they ran in the step above
+        if tests:
+            what = "this pull request changed" if broad else "that read the changed code"
+            steps.append(
+                {
+                    "name": f"workspace: {'the ' if broad else ''}{len(tests)} test file(s) {what}",
+                    "cwd": "workspace",
+                    "cmd": "uv run pytest -q -n auto --budget 90 " + " ".join(shlex.quote(f"tests/{t}") for t in tests),
+                }
+            )
         if broad:
             steps.append(
                 {
                     "name": f"workspace: test sample (part 1/{BROAD_PARTS}; the queue group runs all)",
                     "cwd": "workspace",
                     "cmd": f"uv run pytest -q -n auto --part 1/{BROAD_PARTS} --budget 90",
-                }
-            )
-        elif tests:
-            steps.append(
-                {
-                    "name": f"workspace: {len(tests)} test file(s) that read the changed code",
-                    "cwd": "workspace",
-                    "cmd": "uv run pytest -q -n auto --budget 90 " + " ".join(shlex.quote(f"tests/{t}") for t in tests),
                 }
             )
     if docs:
