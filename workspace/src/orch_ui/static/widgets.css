@@ -4157,11 +4157,11 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .settings-wide{width:100%}
 .settings .settings-layout.set-layout{grid-template-columns:200px minmax(0,1fr);gap:32px}
 .set-layout>.settings-content{display:grid;gap:16px;max-width:1080px}
-.settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:16px;max-height:calc(100vh - 32px);border-bottom:0;overflow:hidden auto;scrollbar-width:thin}
+.settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:12px;max-height:calc(100vh - 32px);border-bottom:0;overflow:hidden auto;scrollbar-width:thin}
 .set-rail-g{display:grid;gap:4px}
 .set-rail-l{display:grid;gap:2px}
 .set-rail-h{margin:0;padding:0 12px;font-size:12px;line-height:16px;font-weight:500;color:var(--text-muted)}
-.settings .set-rail a{display:flex;align-items:center;min-height:40px;padding:8px 12px;font-size:14px;font-weight:500;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
+.settings .set-rail a{display:flex;align-items:center;min-height:36px;padding:6px 12px;font-size:14px;font-weight:500;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
 .set-rail-s,.set-rail-pick,.set-rail .chev,.settings .set-back{display:none}
 .settings .set-rail a:hover{color:var(--text);background:var(--surface-2)}
 .settings .set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
@@ -4195,7 +4195,7 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
   /* ORCH-5016: a phone opens Settings as the list of its pages (the rail, each row with one line); a page hides the
      list and has a way back to it */
   .settings[data-at=list] .settings-content,.settings[data-at=page] .set-rail{display:none}
-  .settings .settings-nav.set-rail{position:static;max-height:none;overflow:visible}
+  .settings .settings-nav.set-rail{position:static;gap:16px;max-height:none;overflow:visible}
   .set-rail-pick{display:block;margin:0}
   .set-rail-g{gap:8px}
   .set-rail-h{padding:0;font-size:14px;line-height:20px;font-weight:600;color:var(--text)}

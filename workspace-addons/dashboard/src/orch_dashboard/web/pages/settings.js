@@ -1164,7 +1164,7 @@ function settingsPage() {
   const nav = h('nav', {className:'settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs-' + current},
     settingsText('p', {className:'meta set-rail-pick'}, 'Pick what you want to change.'),
     groups.map(([name, ids], i) => h('div', {className:'set-rail-g', role:'group', 'aria-labelledby':name ? 'settings-group-' + i : null, 'data-key':'settings-group-' + i},
-      name ? h('h3', {className:'set-rail-h', id:'settings-group-' + i}, name) : null,
+      name ? h('p', {className:'set-rail-h', id:'settings-group-' + i}, name) : null,  // a label, not a heading: the page has its own
       h('div', {className:'set-rail-l'}, ids.map(id =>
         h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id},
           h('span', {className:'set-rail-n'}, tabLabel(id)), settingsText('span', {className:'meta set-rail-s'}, tabLine(id)), h('span', {className:'chev', 'aria-hidden':'true'})))))));
