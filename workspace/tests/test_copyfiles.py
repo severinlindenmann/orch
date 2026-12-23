@@ -157,7 +157,7 @@ def test_one_list_names_every_file_of_the_ticket(proj, run, tid, copy, monkeypat
     (d / "files" / "voice.m4a").write_bytes(b"x")
     code, out, err = run("ticket", "artifacts", tid)
     assert code == 0, err
-    assert "report.md" in out and "proof of a task" in out and "shot.png" in out
+    assert "report.md" in out and "evidence of a task" in out and "shot.png" in out
     assert "from the phone" in out and "voice.m4a" in out
     rows = json.loads(run("ticket", "artifacts", tid, "--json")[1])
     assert [r["name"] for r in rows] == ["report.md"]  # the pages read this: unchanged
