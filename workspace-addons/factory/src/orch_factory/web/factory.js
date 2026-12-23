@@ -636,7 +636,7 @@
     return list(rows);
   }
   const mayDecide = {routine: 'Routine improvements', taste: 'Taste decisions within your house rules'};
-  const alwaysAsks = ['Shipping: the final Ship stop.', 'Anything that cannot be undone.', 'Scope changes and budget beyond the limits.', 'New connections or credentials.', 'Anything touching another workspace.', 'Creating, renewing or widening Autopilot.'];
+  const alwaysAsks = ['Shipping: the final Ship stop.', 'Anything that cannot be undone.', 'Scope changes and budget beyond the limits.', 'New logins, connections or keys.', 'Anything touching another workspace.', 'Creating, renewing or widening Autopilot.'];
   // The proposal's Time + budget card: only the rows that have a value (never "$—" or "Ready around —"). Your time is
   // in the summary line above, so the card does not say it again (report r-1119-2059, ORCH-965).
   function timeBudget(time, b) {
@@ -946,10 +946,10 @@
   }
   function autopilot(data) {
     view.append(inner(heading('Autopilot', 'What your helper may decide on its own. Putting it live still asks you.'), 'Factory', '#/'));
-    const grants = card('Grants');
+    const grants = card('What you allowed');
     for (const grant of array(data.grants)) grants.append(group('f-record', node('h3', (grant.live ? 'Active until ' : 'Ended ') + when(grant.until)),
       node('h3', 'May decide'), list(array(grant.may).map(x => mayDecide[x] || capital(x))), node('h3', 'Limits'), limits(grant.limits), group('actions', ticket(grant.order, 'Open order ticket', false))));
-    if (!array(data.grants).length) grants.append(meta('No grants recorded.'));
+    if (!array(data.grants).length) grants.append(meta('Nothing yet. Your helper asks you at every pause.'));
     const decisions = card('What it decided');
     for (const d of array(data.decisions)) decisions.append(group('f-record', node('h3', d.answer), p('Decided by your helper · ' + noIso(d.why)), meta(when(d.at)), group('actions', ticket(d.order, 'Open order ticket', false))));
     if (!array(data.decisions).length) decisions.append(meta('Your helper has not decided anything on its own yet.'));

@@ -10,16 +10,9 @@
  },
  "workspace-addons/automation/src/orch_automation/cli.py": {
   "Scheduler": 3,
-  "agent": 7,
   "agents": 2
  },
- "workspace-addons/automation/src/orch_automation/loop.py": {
-  "agent": 5
- },
  "workspace-addons/automation/src/orch_automation/orchcli.py": {
-  "agent": 1
- },
- "workspace-addons/automation/src/orch_automation/scripts.py": {
   "agent": 1
  },
  "workspace-addons/dashboard/src/orch_dashboard/actions.py": {
@@ -40,16 +33,6 @@
  "workspace-addons/dashboard/src/orch_dashboard/web/pages/home.js": {
   "agent": 1
  },
- "workspace-addons/factory/src/orch_factory/ask.py": {
-  "Agents": 1
- },
- "workspace-addons/factory/src/orch_factory/commands.py": {
-  "Agents": 1,
-  "agent": 1
- },
- "workspace-addons/factory/src/orch_factory/flow.py": {
-  "agent": 2
- },
  "workspace-addons/insights/src/orch_insights/collector.py": {
   "Agent": 1
  },
@@ -67,9 +50,6 @@
  },
  "workspace-addons/skills/src/orch_skills/cli.py": {
   "agent": 1
- },
- "workspace-addons/sync/src/orch_sync/step.py": {
-  "Artifact": 1
  },
  "workspace-addons/sync/src/orch_sync/visibility.py": {
   "Agent": 1

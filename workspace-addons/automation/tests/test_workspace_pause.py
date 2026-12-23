@@ -158,9 +158,9 @@ def test_w043_a_start_refused_by_the_pause_asks_nothing(ws):
         "t_p0000001", "Automation is paused in this workspace. Turn it back on with: orch resume."
     )
     assert [c for c in calls(ws) if c["args"][:1] == ["ask"]] == []
-    Scheduler(ws).fail("t_p0000001", "the agent stopped within 10 seconds without doing anything")
+    Scheduler(ws).fail("t_p0000001", "the helper stopped within 10 seconds without doing anything")
     assert [c["args"][2] for c in calls(ws) if c["args"][:1] == ["ask"]] == [
-        "The helper could not start: the agent stopped within 10 seconds without doing anything."
+        "The helper could not start: the helper stopped within 10 seconds without doing anything."
     ]
 
 

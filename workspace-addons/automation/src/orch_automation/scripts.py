@@ -196,7 +196,7 @@ def allow(root: Path, name: str, given_key: str, by: str | None = None, runs: st
     """A person's yes for exactly ONE entry, and only if it is still what was shown (the key matches now).
     `runs`: the command the person read on a run card; another one is refused."""
     if an_agent(by):
-        raise ScriptError("Only a person can allow a script, not an agent.")
+        raise ScriptError("Only a person can allow a script, not a helper.")
     argv = load(root).get(name) if isinstance(name, str) else None
     if argv is None:
         raise ScriptError(f"There is no script named {name} on this computer.")
