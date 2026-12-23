@@ -1127,7 +1127,7 @@ function phonePanel(phoneAddon, settings) {
   return h('div', {className:'stack', 'data-key':'settings-phone'}, relay, pair, allowed, own,
     h('div', {className:'row'}, h('a', {className:'btn outline sm', href:'#addon/' + encodeURIComponent(phoneAddon.name), 'data-key':'phone-open-messages'}, 'Open Relay →')));
 }
-// Not connected: the line from the phone link's admin page is pasted here and Connect runs it (ORCH-1693).
+// Not connected: the line from the relay's admin page is pasted here and Connect runs it (ORCH-1693).
 const relayUi = {line:'', busy:false, error:''};
 function relayPaste() {
   const input = h('textarea', {rows:4, className:'input', 'data-key':'phone-relay-line', 'aria-label':'Text from your admin', placeholder:'Paste the whole text here. It starts with “Connect this workspace…”', autocomplete:'off', spellcheck:'false', disabled:relayUi.busy});
@@ -2876,7 +2876,7 @@ function shareDialog(start = null) {
     const up = await shareUpload(file, () => d.isConnected && d.open, done => { note.textContent = done < 100 ? 'Uploading… ' + done + ' %' : 'Creating the link…'; });
     if (!up.ok) { note.textContent = up.text; free(); return; }
     const before = new Set((sharedLinks || []).map(l => String(l.id)));
-    const out = await act('link.share', {name:file.name, upload:up.upload, days, note:words.value.trim()});
+    const out = await act('link.share', {name:file.name, upload:up.upload, days, note:words.value.trim()}, {long:true}); // a big file on a slow line takes longer than some browsers wait
     free();
     if (!out.ok) { note.textContent = out.text || 'That did not work. Try again.'; return; }
     await loadSharedLinks();

@@ -80,6 +80,8 @@
   while Usage reports the accounts, else "Each account has its own stop or limit."; "Change in Usage" when Usage is on.
 - Your helper: **Model for each kind of work**, one row per kind (orch picks, or Small / Big / Biggest / Design
   model with the model's name). Only you. A model picked on a ticket still comes first.
+  When the chosen helper takes no model (Codex, your own command) the list is replaced by the one line "This tool uses
+  its own model." (ORCH-4891).
 - What helpers may do: **When helpers ask you**, the list helpers read before they ask (`.orch/ask-when.md`);
   orch's default list until you edit it; Edit (one rule per line), Save / Cancel, Back to orch's default list
   (asks once, keeps a copy). Only you; a helper may only propose a line.

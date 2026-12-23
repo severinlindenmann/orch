@@ -393,6 +393,8 @@ def login_checks(root: Path) -> list[dict]:
         st, kind = it.get("state"), it.get("kind") or "login"
         if st not in ("renew", "unreachable") or (st == "unreachable" and kind == "connection"):
             continue
+        if it.get("helper") and not it.get("chosen"):
+            continue  # ORCH-4891: as dashboard Home, only the helper chosen here; nobody misses the others
         label = it.get("label") or it.get("name")
         if st == "renew" and health.never_signed_in(it):  # ORCH-4159: it never worked here, nothing "stopped"
             fact = f"{label} is not signed in yet, so helpers on it cannot start."
@@ -419,7 +421,8 @@ def _login_fix(root: Path, it: dict) -> str:
         return f"Open a terminal and run: {it['sign_in']}"
     sp = renew.spec(root, it["name"]) if it.get("helper") else None
     if sp:
-        return f"Press Renew on dashboard Home, or open a terminal and run: {shlex.join(sp['argv'])}"
+        button = "Sign in" if health.never_signed_in(it) else "Renew"  # the button's own words (renew.js)
+        return f"Press {button} on dashboard Home, or open a terminal and run: {shlex.join(sp['argv'])}"
     if it.get("key"):
         return f"Replace the key {it['key']} on dashboard Home."
     return "Renew it, then run: orch logins"

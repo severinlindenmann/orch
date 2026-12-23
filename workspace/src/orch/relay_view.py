@@ -100,7 +100,8 @@ def is_update(type_: str, line: str, kind) -> bool:
     if kind or any(line == t or (t.endswith(":") and line.startswith(t)) for t in AUTO_TEXTS):
         return True
     # the stuck alert and the "Taken back" note are the workspace's own, whatever an old log line says
-    return line.startswith("Taken back:") or re.match(r"\S+ is stuck\. ", line) is not None
+    # (sent as "is stuck." before ORCH-4857: those stay recognised)
+    return line.startswith("Taken back:") or re.match(r"\S+ is (?:blocked|stuck)\. ", line) is not None
 
 
 SHOWN_UPDATES = ("note", "result", "failure")

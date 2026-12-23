@@ -169,6 +169,11 @@ const SL_MODEL_KEYS = ['small_bug', 'bug', 'small_feature', 'feature', 'draft', 
 function modelKindsCard(settings) {
   const keys = SL_MODEL_KEYS.filter(k => slRule(settings, k));
   if (!keys.length) return null;
+  // ORCH-4891: the helper chosen here takes no model (a person's own command, or a tool without a model choice): one line, the start panel's words
+  if (array(settings?.agents).some(a => a?.chosen === true && a.models === false)) {
+    return namedSection('models', 'Model for each kind of work', h('div', {className:'card', 'data-key':'settings-card-models'},
+      h('div', {className:'card-row'}, settingsText('p', {className:'meta', 'data-key':'set-models-own'}, 'This tool uses its own model.'))));
+  }
   return namedSection('models', 'Model for each kind of work', h('div', {className:'card', 'data-key':'settings-card-models'},
     h('div', {className:'card-row'}, h('div', {className:'grow'},
       settingsText('p', {className:'meta'}, 'A model you pick on a ticket comes first, then this list, then orch’s guess from the ticket. A helper may still move its own ticket up, with a reason.'),
