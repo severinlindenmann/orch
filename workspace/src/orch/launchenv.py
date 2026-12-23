@@ -215,13 +215,38 @@ def without_terminal(env: dict[str, str]) -> dict[str, str]:
     return out
 
 
+def npm_dirs(home: Path) -> tuple[Path, ...]:
+    """Where `npm install -g` puts programs when it was set to a folder in the person's home (no admin
+    rights): the folder npm itself is set to (NPM_CONFIG_PREFIX, else `prefix` in ~/.npmrc), then the usual
+    ones. A folder of the shell's setup only (~/.local/npm/bin) is not on a service's PATH (ORCH-4460)."""
+    out = []
+    prefix = os.environ.get("NPM_CONFIG_PREFIX") or os.environ.get("npm_config_prefix") or ""
+    if not prefix:
+        try:
+            text = (home / ".npmrc").read_text(encoding="utf-8", errors="replace")[:65536]
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "prefix":
+                prefix = value.strip().strip("\"'")
+    for name in ("${HOME}", "$HOME", "~"):
+        if prefix == name or prefix.startswith(name + "/"):
+            prefix = str(home) + prefix[len(name) :]
+    if prefix and os.path.isabs(prefix):
+        out.append(Path(prefix) / "bin")
+    out += [home / ".npm-global" / "bin", home / ".local" / "npm" / "bin", home / ".npm-packages" / "bin"]
+    return tuple(dict.fromkeys(out))
+
+
 def own_dirs(orch_bin: str) -> tuple[str, ...]:
-    """Folders a helper needs on PATH whatever started the add-on: orch's own, the person's ~/.local/bin."""
+    """Folders a helper needs on PATH whatever started the add-on: orch's own, the person's ~/.local/bin and
+    their npm folders."""
     out = []
     if orch_bin and os.path.isabs(orch_bin):
         out.append(os.path.dirname(orch_bin))
     if home := user_home():
-        out.append(str(home / ".local" / "bin"))
+        out += [str(home / ".local" / "bin"), *map(str, npm_dirs(home))]
     return tuple(out)
 
 

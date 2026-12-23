@@ -290,7 +290,7 @@ def find_binary(binary: str | None) -> str | None:
     if found or os.path.basename(binary) != binary:
         return found
     home = Path.home()
-    folders = [home / ".local" / "bin", home / ".npm-global" / "bin", home / ".bun" / "bin"]
+    folders = [home / ".local" / "bin", *launchenv.npm_dirs(home), home / ".bun" / "bin"]
     nvm = Path(os.environ.get("NVM_DIR") or home / ".nvm") / "versions" / "node"
     with contextlib.suppress(OSError):
         folders += [d / "bin" for d in sorted(nvm.iterdir(), reverse=True) if d.is_dir()]

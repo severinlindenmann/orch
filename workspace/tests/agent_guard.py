@@ -25,6 +25,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from orch import launchenv
+
 _BASE_JSON = Path(__file__).resolve().parents[1] / "src" / "orch" / "agents" / "base.json"
 _EXTS = [e.lower() for e in os.environ.get("PATHEXT", ".EXE;.CMD;.BAT").split(";") if e]
 FOOTPRINTS = (("Library", "Caches", "copilot"), (".cache", "copilot"))
@@ -73,7 +75,7 @@ def real_agent_paths(path: str | None = None) -> set[str]:
     home = _real_home()
     path = path if path is not None else os.environ.get("PATH", "")
     folders = [Path(p) for p in path.split(os.pathsep) if p]
-    folders += [home / ".local" / "bin", home / ".npm-global" / "bin", home / ".bun" / "bin"]
+    folders += [home / ".local" / "bin", *launchenv.npm_dirs(home), home / ".bun" / "bin"]
     for nvm in {Path(os.environ.get("NVM_DIR") or home / ".nvm"), home / ".nvm"}:
         with contextlib.suppress(OSError):
             folders += [d / "bin" for d in (nvm / "versions" / "node").iterdir()]

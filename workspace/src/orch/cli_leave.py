@@ -753,6 +753,10 @@ def uninstall(root: Path) -> dict:
                 removed.append(f"Stopped the background process of {row['addon']}")
     except (Refused, OSError):
         pass
+    from orch import autostart
+
+    if autostart.remove(root):  # orch start --install-service (Linux)
+        removed.append("The service that started orch here after a restart")
     for name in reversed(list(addons.listed(root))):
         addons.remove(root, name)
         removed.append(f"Add-on {name}")
