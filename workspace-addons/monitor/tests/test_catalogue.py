@@ -16,6 +16,7 @@ def tree(tmp_path, monkeypatch):
     tmp.mkdir()
     monkeypatch.setattr(catalogue, "_tmp", lambda: tmp)
     monkeypatch.setattr(catalogue, "_user", lambda: "me")
+    monkeypatch.setattr(catalogue, "_walked", {})
     # no running program works in these folders; not the runner's own lsof (missing on slim Linux = unknown = in use)
     monkeypatch.setattr(catalogue, "process_dirs", list)
     test = home / ".orch-test"
@@ -159,6 +160,24 @@ def test_big_helper_copies_are_estimated_too(tree, tmp_path, monkeypatch):
     monkeypatch.setattr(catalogue, "SIZE_MAX_ENTRIES", 120)
     m = catalogue.measure("helper-worktrees", tmp_path)
     assert m["count"] == 300 and 0.8 * real < m["size_gb"] * 1000 < 1.2 * real
+
+
+def test_the_next_looks_make_the_estimate_better(tree, monkeypatch):
+    """Few packages hold most of a cache: one look can miss them, the looks together can not."""
+    home, _, _ = tree
+    base = home / ".cache" / "uv"
+    real = _many(base / "archive-v0", 200, 10)
+    for i in range(4):
+        (base / "archive-v0" / f"p{i}" / "lib" / "big.bin").write_bytes(b"x" * 50_000)
+    real += 200_000
+    monkeypatch.setattr(catalogue, "SIZE_MAX_ENTRIES", 70)
+    for _ in range(12):
+        size = catalogue._size(base, remember=True)
+        if len(catalogue._walked[str(base)]) == 200:
+            break
+    assert size == real  # every folder walked once: exact
+    catalogue._size(base, remember=True)
+    assert len(catalogue._walked[str(base)]) < 200  # then it starts again: folders change
 
 
 def test_a_folder_seen_whole_is_exact(tree):
