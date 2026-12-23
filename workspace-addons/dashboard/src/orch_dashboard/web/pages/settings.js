@@ -1110,7 +1110,7 @@ function settingsPage() {
     pageName && !inDetail ? h('h2', {className:'set-page-h', 'data-key':'settings-page-name'}, pageName) : null,
     home && typeof settingsHomePage === 'function' ? panel('home', settingsHomePage(settings)) : null,
     snapshot ? null : panel('signin', settingsTab === 'signin' ? signinPanel() : []),
-    // ORCH-4002: Settings › Inbox (pages/inbox.js): one switch and level per source, locked until 30 decisions
+    // ORCH-4002: Settings › Inbox (pages/inbox.js): one switch and level per source
     snapshot ? null : panel('inbox', settingsTab === 'inbox' && typeof inboxSettingsPanel === 'function' ? inboxSettingsPanel() : []),
     panel('general', [snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Folder'), h('div', {className:'card'},
       // Folder: its name plainly and Copy path; the full path only on hover (ORCH-1693: no raw path at first level).

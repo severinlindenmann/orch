@@ -394,6 +394,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the `make_ticket` Always for the whole workspace). Files sent within 2 minutes of a request's first message join that
   ticket. Only a file with no words and no request waits in the Inbox (narrows ORCH-4006). Everything else in the
   dashboard's Inbox gets one button, "Make ticket and start"; a guess or a helper still never starts anything.
+- 2026-12-22 (ORCH-4890, owner pick A on q1; changes "one or two choices" of ORCH-3902): **up to three short answers on
+  Home.** A plain question (the core's one tap) with up to three answers of 60 letters together is answered in its
+  Needs you row, the suggested one marked Suggested, with the same 5 s Undo and the ticket page's send. More or longer
+  answers, cards and anything the one-tap rule keeps (money, sending, deleting, keys, starting) keep "Open to decide".
 - 2026-12-22 (ORCH-4718, owner picked "Full version" on q1): **no password check on what is written in a chat or a
   question.** Chat texts, chat names, chat cards, commands typed in a chat, questions with their options and answers
   and Run cards are saved as written, also with a publish link, a token or a password in them. A ticket made from
@@ -417,6 +421,16 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   subscription is a stop ("stops at 90%", "no stop"), dollars of an API credit stay a limit. The stop is set in Change
   rules on the Usage page; Settings, Your helper only links there. "How work is spread" is not shown until helper
   starts use it. The command keeps its name (`orch usage limit`).
+- 2026-12-22 (ORCH-4499, owner pick A on q1): **outside Inbox items get a proposed ticket; only a clear booking code
+  goes by itself.** A mail, webhook or tool item may be proposed any open ticket. With sorting on for its source, it
+  goes there by itself only when a clear code (6 or more capital letters and digits, really mixed) stands on exactly
+  one open ticket: a note, never a start. A ticket key, a plain number and the model's guess stay proposals at any
+  level, because a sender can be faked. This replaces "mail gets no guess" and "only linked tickets" of ORCH-4006.
+- 2026-12-22 (ORCH-4547, the owner on q1): **a person turns sorting on for any source at once.** The lock of about 30
+  decided proposals per source (ORCH-3997 challenge) is gone from Settings > Inbox and `orch inbox sort`; "You
+  accepted 41 of 44 proposals" stays as information. Off stays the default and only a person turns a source on. A
+  source from outside says once, when it is turned on, that a sender can be faked and a helper may read the note.
+  Mail and website forms have no sureness level: only a clear booking code goes by itself (pick A on ORCH-4499).
 - 2026-12-22 (ORCH-4787, owner: what the Manager does by hand becomes a fix in orch): **a free helper place is
   filled within a minute.** The automation add-on's pass (every minute, no AI call) also moves the line for a free
   place, not only a full `orch run tend`. While others wait in line, the session of a finished ticket ends after 2
