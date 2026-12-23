@@ -378,6 +378,7 @@ THROUGH_THE_BUDGET = {
     ("doctorpass.py", "soon"): ["doctor", "pass", "--json"],
     ("worktrees.py", "_spawn_clean"): ["copy", "clean"],
     ("renew.py", "start"): ["logins", "renew"],
+    ("mcpweb.py", "start"): ["mcp", "signin", "docs", "--page", "work"],
 }
 OWN_RULE = {
     ("runs.py", "start"): "a helper's run on a ticket: the run lock, the brake's cap per ticket, live_max",
@@ -446,6 +447,7 @@ def _spawners(ws, monkeypatch):
         ("doctorpass.py", "soon"): lambda: _doctorpass_soon(ws),
         ("worktrees.py", "_spawn_clean"): lambda: worktrees._spawn_clean(ws, "--trash"),
         ("renew.py", "start"): lambda: _renew_start(ws, monkeypatch),
+        ("mcpweb.py", "start"): lambda: _mcp_signin_start(ws, monkeypatch),
     }
 
 
@@ -465,6 +467,21 @@ def _renew_start(ws, monkeypatch):
     )  # a person pressed it
     try:
         renew.start(ws, "claude")
+    except Refused:
+        return False
+    return True
+
+
+def _mcp_signin_start(ws, monkeypatch):
+    from orch import mcpsignin, mcpweb, renew
+    from orch.errors import Refused
+
+    on_the_list = {"name": "docs", "server": {"url": "https://mcp.example.com"}}
+    monkeypatch.setattr(mcpsignin, "target", lambda root, name: on_the_list)
+    monkeypatch.setattr(renew, "person_only", lambda *a, **k: None)  # a person pressed it
+    monkeypatch.setattr(mcpweb, "LINK_WAIT", 0)  # no worker runs here, so no link comes
+    try:
+        mcpweb.start(ws, "docs")
     except Refused:
         return False
     return True

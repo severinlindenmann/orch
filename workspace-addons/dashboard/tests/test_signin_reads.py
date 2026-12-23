@@ -374,15 +374,20 @@ def _act(port, op, args, cookie=None):
     return call(port, "POST", "/api/act", h, {"op": op, "args": args})
 
 
-@pytest.mark.parametrize("op", sorted(actions.FREE_OPS))
-def test_no_free_action_on_this_computer_without_the_sign_in(live, op):
+TICKET_OPS = ("ticket.new", "ticket.edit", "ticket.patch", "log", "check.add", "ref.add", "config.agent.test")
+
+
+@pytest.mark.parametrize("op", TICKET_OPS)
+def test_no_ticket_action_on_this_computer_without_the_sign_in(live, op):
     """ORCH-1518: a script that sets a browser's headers is no more a person than a plain request."""
     root, port = live
     st, _, body = _act(port, op, {"ticket": "t_abcdef", "title": "x", "text": "x"})
     assert st == 403 and body.decode().startswith("Sign in to ")
     assert not any((root / ".orch" / "tickets").iterdir())
-    ck = sign_in(root, port)
-    assert _act(port, op, {"ticket": "t_abcdef", "title": "x", "text": "x"}, ck)[0] != 403
+    ck = sign_in(root, port)  # ORCH-4978: nor is the cookie alone, which every local server receives
+    st, _, body = _act(port, op, {"ticket": "t_abcdef", "title": "x", "text": "x"}, ck)
+    assert st == 403 and body.decode().startswith("Sign in to ")
+    assert not any((root / ".orch" / "tickets").iterdir())
 
 
 def test_the_helper_screen_needs_the_sign_in(live):

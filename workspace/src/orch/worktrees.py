@@ -99,6 +99,34 @@ def _git(
     return safegit.run(args, cwd, timeout, data=data, strip=strip, root=getattr(_ctx, "root", None), **kw)
 
 
+def _head_and_branch(cwd: Path, *refs: str, **kw) -> list[str] | None:
+    """[the commit of each of `refs`, HEAD's commit, HEAD's branch ("" when detached)] in ONE git call. None
+    when git does not answer all of it plainly: the caller then asks one by one, so what a missing or
+    unreadable branch means is decided there."""
+    rc, out, _ = _git(["rev-parse", *refs, "HEAD", "--symbolic-full-name", "HEAD"], cwd, read_only=True, **kw)
+    got = out.splitlines()
+    if rc or len(got) != len(refs) + 2 or not all(_SHA.fullmatch(c) for c in got[:-1]):
+        return None
+    if got[-1] == "HEAD":
+        got[-1] = ""
+    elif not got[-1].startswith("refs/heads/"):
+        return None
+    return got
+
+
+@contextlib.contextmanager
+def _one_look():
+    """Where the project's git folder is does not change while the copies lock is held: it is read once
+    (_top_of, _common_dir). Never what a commit, a branch or a file holds: that is read again each time."""
+    before = getattr(_ctx, "places", None)
+    if before is None:
+        _ctx.places = {}
+    try:
+        yield
+    finally:
+        _ctx.places = before
+
+
 # ---------------------------------------------------------------- where copies live
 
 
@@ -659,6 +687,16 @@ def _move_legacy(root: Path, ticket: str) -> str | None:
         return str(e) or "unknown"
 
 
+def _git_lists(top: Path, path: Path) -> bool:
+    """git's list of worktrees of `top` names `path`, whether the folder is there or not."""
+    rc, out, _ = _git(["worktree", "list", "--porcelain"], top, read_only=True, filters=False)
+    want = os.path.normcase(os.path.realpath(path))
+    return rc == 0 and any(
+        line.startswith("worktree ") and os.path.normcase(os.path.realpath(line[9:])) == want
+        for line in out.splitlines()
+    )
+
+
 def _git_has_worktree(top: Path, path: Path, branch: str) -> bool:
     """git's own list has a worktree at exactly `path` on `branch`."""
     rc, out, _ = _git(["worktree", "list", "--porcelain"], top, read_only=True, filters=False)
@@ -693,16 +731,14 @@ def _sweep_legacy(root: Path, top, deadline: float, notes: list[str]) -> None:
 def _repo(root: Path) -> tuple[Path, str, str] | None:
     """(git top folder, the workspace's path below it, HEAD commit) or None: no git, no commit, or git
     unhappy."""
-    rc, out, _ = _git(["rev-parse", "--show-toplevel"], root, read_only=True, filters=False)
-    if rc != 0 or not out:
+    rc, out, _ = _git(["rev-parse", "--show-toplevel", "HEAD^{commit}"], root, read_only=True, filters=False)
+    folder, _, head = out.rpartition("\n")
+    if rc != 0 or not folder or not _SHA.fullmatch(head):
         return None
-    top = Path(out).resolve()  # git prints forward slashes, also on Windows
+    top = Path(folder.rstrip("\r")).resolve()  # git prints forward slashes, also on Windows
     try:
         rel = root.resolve().relative_to(top).as_posix()
     except ValueError:
-        return None
-    rc, head, _ = _git(["rev-parse", "--verify", "HEAD^{commit}"], root, read_only=True, filters=False)
-    if rc != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", head):
         return None
     return top, ("" if rel == "." else rel), head
 
@@ -761,12 +797,13 @@ def _create_inner(root: Path, ticket: str) -> tuple[dict | None, str]:
     why = _copies_folder(root, dest)
     if why:
         return None, why
+    # A copy somebody deleted by hand is still on git's list, and git then refuses to make it again ("a
+    # missing but already registered worktree"): git forgets its missing folders first, folder there or not.
+    # Only when this copy is on the list: a prune also forgets a person's own worktree on an unplugged drive.
+    if _git_lists(top, dest):
+        _git(["worktree", "prune"], top, filters=False)
     if dest.exists() or dest.is_symlink():
-        _git(
-            ["worktree", "prune"], top, filters=False
-        )  # a copy somebody deleted by hand is still on git's list
-        if dest.exists() or dest.is_symlink():
-            return None, "That copy folder is already there."
+        return None, "That copy folder is already there."
     entry, why = _add_copy(root, ticket, top, rel, head, dest, bring_back=True)
     if entry is None:
         return None, why
@@ -1033,6 +1070,16 @@ def copies_possible(root: Path) -> bool:
         return False
 
 
+def _had_project_copy(root: Path, ticket: str) -> bool:
+    """ORCH-5252: the ticket's record names a project copy made before. The record is for people and an agent
+    can write it: it only decides whether the ticket's own, empty copy folder is made again."""
+    try:
+        folders = (tickets.load(root, ticket).get("work") or {}).get("folders") or []
+        return any(isinstance(f, dict) and f.get("project") for f in folders)
+    except (OSError, ValueError, AttributeError, TypeError, Refused):
+        return False
+
+
 def _group(root: Path, ticket: str) -> tuple[Path | None, str]:
     """The copy folder of `ticket` in a several-projects workspace, made empty when it is not there (lock held
     by the caller): (folder, "") or (None, why)."""
@@ -1089,7 +1136,17 @@ def make_project_copy(root: Path, ticket: str, project: str) -> tuple[Path, bool
         group = group_for(root, ticket)
         if group is None and config.copies_mode(root) == "off":
             raise Refused("Separate copies are turned off here: change the project in its own folder.")
+        if group is None and _had_project_copy(root, ticket):  # ORCH-5252: reopened, the helper kept running
+            _, why = _group(root, ticket)
+            group = group_for(root, ticket)
+            if group is None:
+                raise Refused(why or f"orch cannot use the copy folder of ticket {ticket}.")
         if group is None:
+            if config.copies_mode(root) == "together" and not sharedfolder.alive_in(root, root, ticket):
+                raise Refused(
+                    "No other helper works in this workspace, so no copy is made: change the project in "
+                    "its own folder."
+                )
             raise Refused(
                 f"Ticket {ticket} has no copy folder yet: it is made when its helper starts. Start the "
                 "helper again, then run this once more."
@@ -1504,60 +1561,108 @@ def _reason_code(reason: str) -> str:
     return next((k for k, v in BRING_BACK_REASONS.items() if v == reason), "waiting")
 
 
+OPERATIONS = ("rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD")
+
+
+def _operation_running(top: Path, markers: tuple[str, ...]) -> bool:
+    """A git operation is in progress in `top`: one of its marker files is there (one git call for all)."""
+    paths = _bb_read(top, ["rev-parse", *(w for m in markers for w in ("--git-path", m))]).splitlines()
+    if len(paths) != len(markers):  # a folder name with a line break: one by one
+        paths = [_bb_read(top, ["rev-parse", "--git-path", m]) for m in markers]
+    return any((top / path).exists() for path in paths)
+
+
 def _copy_conflict(want: Path) -> bool:
-    for marker in ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
-        path = _bb_read(want, ["rev-parse", "--git-path", marker])
-        if (want / path).exists():
-            return True
+    if _operation_running(want, ("MERGE_HEAD", *OPERATIONS)):
+        return True
     return bool(_bb_read(want, ["ls-files", "--unmerged", "-z"], strip=False))
 
 
-def _preview(top: Path, tip: str) -> tuple[str | None, bool]:
+def _known(key: tuple, read):
+    """read(), kept for the rest of this bring-back (_ctx.preview). Only for answers that full commit ids
+    decide by themselves (what two commits have in common, what differs between them)."""
+    cache = getattr(_ctx, "preview", None)
+    if cache is None or not all(_SHA.fullmatch(c) for c in key[2:]):
+        return read()
+    if key not in cache:
+        cache[key] = read()
+    return cache[key]
+
+
+def _bases(top: Path, head: str, tip: str) -> list[str]:
+    """The best common commits of `head` and `tip`: [] when they share none, [tip] when `tip` is in `head`."""
+
+    def read():
+        rc, out, err = _git(["merge-base", "--all", head, tip], top, read_only=True)
+        if rc and err == safegit.HISTORY_REFUSAL:
+            raise Refused(HISTORY_NOTE)
+        if rc not in (0, 1):
+            raise Refused("git could not read your folder" + (": " + err if err else ""))
+        return out.splitlines() if rc == 0 else []
+
+    return _known(("bases", str(top), head, tip), read)
+
+
+def _preview(top: Path, tip: str, head: str | None = None) -> tuple[str | None, bool]:
     """(tree, clean): the tree a merge of `tip` into HEAD would write, from `merge-tree --write-tree`
     (git >= 2.38; nothing is written to the folder or the index). (None, False) when this git cannot tell.
     Criss-cross history (more than one merge base) is refused: the virtual base could revert files no
-    single-base diff shows. Inside one bring-back the answer is computed once (_ctx.preview)."""
-    head = _bb_read(top, ["rev-parse", "HEAD"])
-    cache = getattr(_ctx, "preview", None)
-    key = (str(top), head, tip)
-    if cache is not None and key in cache:
-        return cache[key]
-    bases = _bb_read(top, ["merge-base", "--all", head, tip]).splitlines()
-    if len(bases) > 1:
-        raise Refused(CRISS_CROSS)
-    rc, out, _ = _git(["merge-tree", "--write-tree", head, tip], top, read_only=True)
-    if rc in (0, 1) and out:
-        tree = out.splitlines()[0]
-        if not re.fullmatch(r"[0-9a-f]{40,64}", tree):
-            raise Refused(UNREADABLE)
-        result = (tree, rc == 0)
-    elif rc in (125, 129):  # an older git without --write-tree: the criss-cross refusal above stands
-        result = (None, False)
-    else:
+    single-base diff shows. Inside one bring-back the answer is computed once (_ctx.preview). `head`: the
+    project's commit when the caller has read it."""
+    head = head or _bb_read(top, ["rev-parse", "HEAD"])
+
+    def read():
+        bases = _bases(top, head, tip)
+        if not bases:
+            raise Refused("git could not read your folder")
+        if len(bases) > 1:
+            raise Refused(CRISS_CROSS)
+        rc, out, _ = _git(["merge-tree", "--write-tree", head, tip], top, read_only=True)
+        if rc in (0, 1) and out:
+            tree = out.splitlines()[0]
+            if not _SHA.fullmatch(tree):
+                raise Refused(UNREADABLE)
+            return tree, rc == 0
+        if rc in (125, 129):  # an older git without --write-tree: the criss-cross refusal above stands
+            return None, False
         raise Refused(UNREADABLE)
-    if cache is not None:
-        cache[key] = result
-    return result
+
+    return _known(("preview", str(top), head, tip), read)
 
 
-def _safety_ranges(top: Path, tip: str) -> list[tuple[list[str], bool]]:
+def _safety_ranges(top: Path, tip: str, head: str | None = None) -> list[tuple[list[str], bool]]:
     """What the merge would really change, as diff ranges: `HEAD...tip` and HEAD against the tree the merge
     would write. Every safety check reads ALL ranges. Each range carries whether its added lines are real
-    content (a conflicted merge-tree result contains markers git generated itself: only its paths count)."""
-    tree, clean = _preview(top, tip)
-    ranges = [([f"HEAD...{tip}"], True)]
+    content (a conflicted merge-tree result contains markers git generated itself: only its paths count).
+    None at all when `tip` is in the project already: a merge would change nothing."""
+    head = head or _bb_read(top, ["rev-parse", "HEAD"])
+    if _bases(top, head, tip) == [tip]:
+        return []
+    tree, clean = _preview(top, tip, head)
+    ranges = [([f"{head}...{tip}"], True)]
     if tree:
-        ranges.append((["HEAD", tree], clean))
+        ranges.append(([head, tree], clean))
     return ranges
 
 
-def _touched(top: Path, tip: str) -> list[str]:
-    """Every path the merge would change, from all ranges."""
-    names: set[str] = set()
-    for revs, _ in _safety_ranges(top, tip):
-        out = _bb_read(top, ["diff", "--name-only", "--no-renames", "-z", *revs], strip=False)
-        names.update(p for p in out.split("\0") if p)
-    return sorted(names)
+def _changes(top: Path, tip: str, head: str | None = None) -> list[tuple[list[str], str]]:
+    """(modes before and after, path) of everything the merge would change, from all ranges."""
+    head = head or _bb_read(top, ["rev-parse", "HEAD"])
+
+    def read():
+        found = []
+        for revs, _ in _safety_ranges(top, tip, head):
+            fields = _bb_read(top, ["diff", "--raw", "--no-renames", "-z", *revs], strip=False).split("\0")
+            for meta, path in zip(fields[0::2], fields[1::2], strict=False):
+                found.append(([m.lstrip(":") for m in meta.split()[:2]], path))
+        return found
+
+    return _known(("changes", str(top), head, tip), read)
+
+
+def _touched(top: Path, tip: str, head: str | None = None) -> list[str]:
+    """Every path the merge would change."""
+    return sorted({path for _, path in _changes(top, tip, head)})
 
 
 def _norm(p: str) -> str:
@@ -1677,14 +1782,15 @@ def _index_mismatch(top: Path, touched: list[str]) -> bool:
     on disk hash to the recorded blob. A forged index or stat cache that hides a person's edit is caught."""
     crlf = _crlf_checkout(top)
     for chunk in _chunks(touched):
-        tags = _bb_read(top, ["--literal-pathspecs", "ls-files", "-v", "-z", "--", *chunk], strip=False)
-        if any(f and not f.startswith("H ") for f in tags.split("\0")):
+        # "<tag> <mode> <blob> <stage>\t<path>"
+        staged = _bb_read(
+            top, ["--literal-pathspecs", "ls-files", "-v", "-s", "-z", "--", *chunk], strip=False
+        )
+        entries = [rec for rec in staged.split("\0") if rec]
+        if any(not rec.startswith("H ") for rec in entries):
             return True
-        staged = _bb_read(top, ["--literal-pathspecs", "ls-files", "-s", "-z", "--", *chunk], strip=False)
-        for rec in staged.split("\0"):
-            if not rec:
-                continue
-            meta, _, path = rec.partition("\t")
+        for rec in entries:
+            meta, _, path = rec[2:].partition("\t")
             fields = meta.split()
             if len(fields) != 3 or fields[2] != "0":
                 return True
@@ -1750,7 +1856,7 @@ def _paths_differ(top: Path, base: str | None, tip: str) -> bool:
     return _index_mismatch(top, names)
 
 
-def _control_paths(top: Path, tip: str) -> list[str]:
+def _control_paths(top: Path, tip: str, head: str | None = None) -> list[str]:
     controls = {
         ".orch",
         ".git",
@@ -1776,7 +1882,6 @@ def _control_paths(top: Path, tip: str) -> list[str]:
         ".roo",
         ".continue",
         ".gemini",
-        "gemini.md",
         ".idea",
         ".pre-commit-config.yaml",
         "lefthook.yml",
@@ -1784,30 +1889,31 @@ def _control_paths(top: Path, tip: str) -> list[str]:
         ".npmrc",
         "mise.toml",
         ".tool-versions",
-        *adapters.AGENT_CONTROL_NAMES,
+        *adapters.GUIDE_NAMES,
     }
     found = set()
-    for revs, _ in _safety_ranges(top, tip):
-        raw = _bb_read(top, ["diff", "--raw", "--no-renames", "-z", *revs], strip=False)
-        fields = raw.split("\0")
-        for meta, path in zip(fields[0::2], fields[1::2], strict=False):
-            parts, odd = _fold(path)
-            modes = meta.split()[:2]
-            if (
-                odd
-                or controls.intersection(parts)
-                or any(p.startswith((".aider", ".env")) for p in parts)
-                or any(m.lstrip(":") in ("120000", "160000") for m in modes)
-            ):
-                found.add(path)
+    for modes, path in _changes(top, tip, head):
+        parts, odd = _fold(path)
+        if (
+            odd
+            or controls.intersection(parts)
+            or any(p.startswith((".aider", ".env")) for p in parts)
+            or any(m in ("120000", "160000") for m in modes)
+        ):
+            found.add(path)
     return sorted(found)
 
 
-def _committed_conflict(top: Path, tip: str) -> bool:
+def _committed_conflict(top: Path, tip: str, head: str | None = None) -> bool:
     """Committed conflict markers: a `<<<<<<< ` line, a `=======` line and a `>>>>>>> ` line, in that order,
     among one file's added lines (a bare `=======` is a Markdown underline, not a conflict). git itself
     picks the few files with a `<<<<<<< ` line (-G); only their diffs are read, one file at a time."""
-    for revs, content in _safety_ranges(top, tip):
+    head = head or _bb_read(top, ["rev-parse", "HEAD"])
+    return _known(("conflict", str(top), head, tip), lambda: _conflict_markers(top, tip, head))
+
+
+def _conflict_markers(top: Path, tip: str, head: str) -> bool:
+    for revs, content in _safety_ranges(top, tip, head):
         if not content:
             continue
         found = _bb_read(
@@ -1989,14 +2095,27 @@ def _copy_holds_tip(root: Path, top: Path, ticket: str, tip: str) -> bool:
         return True
     if _is_link(want) or not _owned(root, want) or not _is_our_worktree(top, want) or _copy_conflict(want):
         return False
-    rc, cur, _ = _git(["symbolic-ref", "-q", "HEAD"], want, read_only=True, filters=False)
-    rc2, head, _ = _git(["rev-parse", "--verify", "-q", "HEAD"], want, read_only=True, filters=False)
+    ref = f"refs/heads/orch/{ticket}"
+    branch, head, _ = _copy_at(want, ref)
+    return branch == ref and head == tip and _clean_status(want) is True
+
+
+def _copy_at(want: Path, ref: str) -> tuple[str, str, str]:
+    """(the copy's branch, its HEAD commit, the commit of `ref`); "" for what git does not say (a detached
+    HEAD has no branch)."""
+    known = _head_and_branch(want, ref, filters=False)
+    if known:
+        tip, head, branch = known
+        return branch, head, tip
+
+    def ask(*args: str) -> str:
+        rc, out, _ = _git(list(args), want, read_only=True, filters=False)
+        return out if rc == 0 else ""
+
     return (
-        rc == 0
-        and cur == f"refs/heads/orch/{ticket}"
-        and rc2 == 0
-        and head == tip
-        and (_clean_status(want) is True)
+        ask("symbolic-ref", "-q", "HEAD"),
+        ask("rev-parse", "--verify", "-q", "HEAD"),
+        ask("rev-parse", "--verify", "-q", ref),
     )
 
 
@@ -2228,28 +2347,29 @@ def _unmerged_done_work(root: Path, ticket: str) -> bool:
         if top is None:
             return True
         ref = f"refs/heads/orch/{ticket}"
-        rc, _, _ = _git(["show-ref", "--verify", "--quiet", ref], top, read_only=True)
-        if rc == 1:
-            return False  # no branch: nothing on it can be lost
-        rc, tip, _ = _git(["rev-parse", "--verify", ref], top, read_only=True)
-        if rc:
-            return True
-        # A signed tip (approved, or of a merge attempt) that is not in the project keeps the branch, even
-        # when the ref itself was moved back onto something already merged.
-        journal = authority.get("journal") if isinstance(authority.get("journal"), dict) else {}
-        for signed in (authority.get("reviewed_tip"), journal.get("tip")):
-            if isinstance(signed, str) and signed:
-                if _git(["merge-base", "--is-ancestor", signed, "HEAD"], top, read_only=True)[0] != 0:
-                    return True
+        known = _head_and_branch(top, ref)
+        if known:
+            tip, head, current = known
+        else:
+            if _git(["show-ref", "--verify", "--quiet", ref], top, read_only=True)[0] == 1:
+                return False  # no branch: nothing on it can be lost
+            return True  # a branch git cannot read (or a project without a commit): kept
         # Merged means: in the project's own branch, with the project ON that branch (a person looking at
         # the work on a detached HEAD or a branch of their own has not brought it back). Without a recorded
         # branch (unreadable store, a copy from before it was recorded) the project must at least be on a
         # branch: a detached HEAD never counts.
         origin = authority.get("origin_branch")
-        rc, current, _ = _git(["symbolic-ref", "-q", "HEAD"], top, read_only=True)
-        if rc or (origin and current != origin):
+        if not current or (origin and current != origin):
             return True
-        return _git(["merge-base", "--is-ancestor", tip, "HEAD"], top, read_only=True)[0] != 0
+        # A signed tip (approved, or of a merge attempt) that is not in the project keeps the branch, even
+        # when the ref itself was moved back onto something already merged.
+        journal = authority.get("journal") if isinstance(authority.get("journal"), dict) else {}
+        signed = {c for c in (authority.get("reviewed_tip"), journal.get("tip")) if isinstance(c, str) and c}
+        return any(
+            _git(["merge-base", "--is-ancestor", commit, "HEAD"], top, read_only=True)[0] != 0
+            for commit in sorted(signed | {tip})
+            if commit != head
+        )
     except Exception:  # noqa: BLE001 - destruction must fail closed
         return True
 
@@ -2327,6 +2447,14 @@ def _outside(status: str, prep) -> str:
     return hashlib.sha256(json.dumps(keep).encode("utf-8", "surrogateescape")).hexdigest()
 
 
+def _bb_here(top: Path) -> tuple[str, str]:
+    """(the project's commit, its branch); refused on a detached HEAD."""
+    known = _head_and_branch(top)
+    if known and known[1]:
+        return known[0], known[1]
+    return _bb_read(top, ["rev-parse", "HEAD"]), _bb_read(top, ["symbolic-ref", "-q", "HEAD"])
+
+
 def _bb_snapshot(top: Path) -> dict:
     status = _bb_status(top)
     hashes = {}
@@ -2367,9 +2495,10 @@ def _bb_snapshot(top: Path) -> dict:
                     raise Refused(OVERLAP)
                 raw = f"other:{st.st_mode}:{st.st_mtime_ns}".encode()
         hashes[name] = hashlib.sha256(raw).hexdigest()
+    head, branch = _bb_here(top)
     data = {
-        "head": _bb_read(top, ["rev-parse", "HEAD"]),
-        "branch": _bb_read(top, ["symbolic-ref", "-q", "HEAD"]),
+        "head": head,
+        "branch": branch,
         "status": status,
         "files": hashes,
     }
@@ -2402,6 +2531,18 @@ def _fsck(top: Path, *ids: str) -> int:
         _ctx.deadline = before
 
 
+def _blob_ids(top: Path, commit: str, names: list[str]) -> dict[str, str]:
+    """{name: blob id in `commit`}, many names per git call. A name git does not answer plainly (not in that
+    commit, or read as something else) is left out: the caller asks for it alone."""
+    ids: dict[str, str] = {}
+    for chunk in _chunks([f"{commit}:{name}" for name in names]):
+        rc, out, _ = _git(["rev-parse", *chunk], top, read_only=True)
+        got = out.splitlines()
+        if rc == 0 and len(got) == len(chunk) and all(_SHA.fullmatch(g) for g in got):
+            ids.update(zip((spec[len(commit) + 1 :] for spec in chunk), got, strict=True))
+    return ids
+
+
 def _files_match(top: Path, touched, commit: str, also: tuple = ()) -> bool:
     """Every touched file in the folder hashes (in Python: git's stat shortcut is not trusted) to the blob id
     of `commit` (mode 100644/100755 only; a missing file, link or gitlink is skipped: refused before the
@@ -2417,12 +2558,14 @@ def _files_match(top: Path, touched, commit: str, also: tuple = ()) -> bool:
         if name and len(parts) == 3 and parts[2] == "0":
             index[name] = (parts[0], parts[1])
     crlf = _crlf_checkout(top)
-    for name in touched:
-        mode, blob = index.get(name, (None, None))
-        if mode not in ("100644", "100755"):
-            continue
+    plain = [n for n in touched if index.get(n, ("",))[0] in ("100644", "100755")]
+    known = _blob_ids(top, commit, plain) if commit != "HEAD" and len(plain) > 1 else {}
+    for name in plain:
+        blob = index[name][1]
         if commit != "HEAD":
-            rc, there, _ = _git(["rev-parse", "--verify", "-q", f"{commit}:{name}"], top, read_only=True)
+            rc, there = 0, known.get(name)
+            if there is None:
+                rc, there, _ = _git(["rev-parse", "--verify", "-q", f"{commit}:{name}"], top, read_only=True)
             if rc or there != blob:
                 return False  # changed since (or unreadable): never passed unchecked, a person looks
         path = top / name
@@ -2560,11 +2703,7 @@ def _roll_back(top: Path, prep, touched, pre: dict, merge_commit: str, written: 
         for f in now.split("\0")
         if f
     )
-    if not (
-        clean
-        and _bb_read(top, ["rev-parse", "HEAD"]) == merge_commit
-        and _bb_read(top, ["symbolic-ref", "-q", "HEAD"]) == pre["branch"]
-    ):
+    if not (clean and _bb_here(top) == (merge_commit, pre["branch"])):
         return "kept"
     if _git(["reset", "--keep", pre["head"]], top)[0] != 0:
         if (
@@ -2655,6 +2794,8 @@ def _recover(root: Path, top: Path, ticket: str, journal) -> str | None:
     merge only ever started with a clean index, so the abort cannot drop a person's staged change)."""
     journal = journal if isinstance(journal, dict) else None
     rc, merge_head, _ = _git(["rev-parse", "--verify", "-q", "MERGE_HEAD"], top, read_only=True)
+    if rc != 0 and journal is None:
+        return None
     head = _bb_read(top, ["rev-parse", "HEAD"])
     if rc == 0:
         if journal is None or merge_head != journal.get("tip") or head != journal.get("pre_head"):
@@ -2697,8 +2838,6 @@ def _recover(root: Path, top: Path, ticket: str, journal) -> str | None:
         if _bb_snapshot(top)["hash"] != journal.get("pre_hash"):
             return CHANGED
         _set_journal(root, ticket, None)
-        return None
-    if journal is None:
         return None
     if head != journal.get("pre_head"):
         # Is orch's own merge commit M (parents [pre_head, tip]) in the history since? Then it never counts as
@@ -2785,7 +2924,7 @@ def _bring_back_locked(root: Path, ticket: str) -> dict | None:
     """Bring the work of a Done ticket back, with the copies lock held. One unit: once it has started, every
     git call in it runs with its own limit, never with what is left of a sweep's time box (ORCH-3072: after a
     long object check or merge the roll-back's `git reset` got 1 s and was killed in the person's project)."""
-    with _no_deadline():
+    with _no_deadline(), _one_look():
         return _bring_back_whole(root, ticket)
 
 
@@ -2822,9 +2961,11 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
         except (OSError, ValueError, Refused):
             return wait(APPROVAL_NEEDED)
         ref = f"refs/heads/orch/{ticket}"
-        if _git(["show-ref", "--verify", "--quiet", ref], top, read_only=True)[0] == 1 and not copy_there:
-            return _bb_state(root, ticket, "none")  # no branch, no copy: nothing is left to bring back
-        tip = _bb_read(top, ["rev-parse", "--verify", ref])
+        rc, tip, _ = _git(["rev-parse", "--verify", ref], top, read_only=True)
+        if rc:
+            if not copy_there and _git(["show-ref", "--verify", "--quiet", ref], top, read_only=True)[0] == 1:
+                return _bb_state(root, ticket, "none")  # no branch, no copy: nothing is left to bring back
+            tip = _bb_read(top, ["rev-parse", "--verify", ref])  # says why it cannot be read
         why = _recover(root, top, ticket, authority.get("journal"))
         if why:
             return wait(why)
@@ -2833,16 +2974,19 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
         origin = authority.get("origin_branch")
         if not origin:
             return wait("The original project branch was not recorded. A person needs to check it.")
-        if _bb_read(top, ["symbolic-ref", "-q", "HEAD"]) != origin:
+        # The project's commit, read once: every check below is about THIS commit, and the snapshot right
+        # before the merge must still find the project on it.
+        head, branch = _bb_here(top)
+        if branch != origin:
             return wait("your project is on another branch")
         base = authority.get("base")
 
         def ancestor(a: str, b: str) -> bool:
             return _git(["merge-base", "--is-ancestor", a, b], top, read_only=True)[0] == 0
 
-        if ancestor(tip, "HEAD"):
+        bases = _bases(top, head, tip)
+        if tip in bases:
             # Nothing to bring back (the saved tip is already in the project): no merge, no approval needed.
-            head = _bb_read(top, ["rev-parse", "HEAD"])
             if bool(base) and _bb_read(top, ["rev-list", "--count", f"{base}..{tip}"]) == "0":
                 return _finished(root, ticket, "none", head)
             # "Merged" is certified only for orch's own merge commit, or for the tip a person approved with
@@ -2858,14 +3002,12 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
             return wait(FOREIGN)  # this round was brought back; the branch moved on without orch
         # The project still holds the commit the copy started from, and the branch grew from it: a dropped
         # or rewritten commit (a secret taken out again) would come back with the branch's history.
-        if not base or not ancestor(base, "HEAD") or not ancestor(base, tip):
+        # (In a commit both sides have = in both sides.)
+        if not base or not bases or (base != bases[0] and not ancestor(base, bases[0])):
             return wait(BASE_CHANGED)
-        rc, fork, _ = _git(["merge-base", "HEAD", tip], top, read_only=True)
-        if rc or not ancestor(base, fork):
-            return wait(BASE_CHANGED)
-        if _committed_conflict(top, tip):
+        if _committed_conflict(top, tip, head):
             return wait(CONFLICT_PENDING)
-        control = _control_paths(top, tip)
+        control = _control_paths(top, tip, head)
         hard = _hard_refusal(root, top, control)
         if hard:
             return wait(hard)
@@ -2879,33 +3021,34 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
             )
         # The real merge only runs when git already computed it as clean: a conflict never reaches the
         # project folder, so a failure never needs an abort.
-        tree, clean = _preview(top, tip)
+        tree, clean = _preview(top, tip, head)
         if tree is None:
             return wait(CRISS_CROSS)
         if not clean:
             return wait(UPDATE)
-        for marker in ("rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
-            path = _bb_read(top, ["rev-parse", "--git-path", marker])
-            if (top / path).exists():
-                return wait("a merge or another git operation is in progress in your folder")
+        if _operation_running(top, OPERATIONS):
+            return wait("a merge or another git operation is in progress in your folder")
         # The same folder however it is spelled (a link in the workspace path, case on Windows).
         if helpers_in_folder(root, top):
             return wait("an agent is still working in your folder")
         # A repository setting can change what `git merge` does (branch.<b>.mergeOptions: --squash,
         # --no-commit, -s ours). It is not something orch can switch off here: refuse it.
-        name = origin.removeprefix("refs/heads/")
-        rc, opts, _ = _git(["config", "--get-all", f"branch.{name}.mergeOptions"], top, read_only=True)
-        if rc == 0 and opts.strip():
-            return wait(CRISS_CROSS)
-        if rc not in (0, 1):
-            return wait(UNREADABLE)
+        own = f"branch.{origin.removeprefix('refs/heads/')}.mergeoptions"
         # Settings that make the real merge (or its checkout) write something else than merge-tree computed:
         # only their defaults are accepted (safegit cannot pin them per call).
-        rc, found, _ = _git(["config", "--null", "--get-regexp", MERGE_SETTINGS], top, read_only=True)
+        rc, found, _ = _git(
+            ["config", "--null", "--get-regexp", MERGE_SETTINGS + r"|^branch\..*\.mergeoptions$"],
+            top,
+            read_only=True,
+        )
         if rc not in (0, 1):
             return wait(UNREADABLE)
-        for rec in filter(None, found.split("\0") if rc == 0 else []):
-            key, _, value = rec.partition("\n")
+        settings = [rec.partition("\n")[::2] for rec in found.split("\0") if rec] if rc == 0 else []
+        if any(key == own and value.strip() for key, value in settings):
+            return wait(CRISS_CROSS)
+        for key, value in settings:
+            if key.endswith(".mergeoptions"):
+                continue  # another branch's
             if value.strip().lower() not in MERGE_DEFAULTS.get(key.lower(), ()):
                 return wait(SETTINGS)
         # git merge refuses with staged changes anyway; checking first means the merge only ever starts
@@ -2915,12 +3058,14 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
             return wait(STAGED)
         if rc:
             return wait(UNREADABLE)
-        touched = _touched(top, tip)
+        touched = _touched(top, tip, head)
         if any("\ufffd" in p for p in touched):
             return wait("git could not read a changed filename")
         prep = _prep(touched)
         _ctx.snapshot_touched = prep
         pre = _bb_snapshot(top)
+        if (pre["head"], pre["branch"]) != (head, origin):
+            return wait(CHANGED)  # the project moved on while it was checked
         if any(_hits(prep, b) for b in _bb_paths(pre["status"])):
             return wait(OVERLAP)
         tracked = _bb_read(top, ["ls-files", "-z"], strip=False).split("\0")
@@ -2993,10 +3138,8 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
         if rc:
             # Never a blind abort: only a merge the signed journal proves is orch's own is undone.
             return wait(_recover(root, top, ticket, journal) or UPDATE)
-        parents = _bb_read(top, ["rev-list", "--parents", "-n", "1", "HEAD"]).split()
-        if len(parents) != 3 or parents[1:] != [pre["head"], tip]:
-            return wait(CHANGED)
-        if _bb_read(top, ["rev-parse", "HEAD^{tree}"]) != tree:
+        made, *rest = _bb_read(top, ["rev-parse", "HEAD", "HEAD^{tree}", "HEAD^@"]).split()
+        if rest != [tree, pre["head"], tip]:  # its files, its two parents
             return wait(CHANGED)  # the journal stays: this merge commit is not what was checked
         done_round = round_at_start
         written = _written_hashes(
@@ -3004,23 +3147,23 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
         )  # in memory, right after the merge
         # Recorded in the signed journal BEFORE the check (it can take minutes and orch may be stopped in it):
         # ancestry alone never certifies this merge; _recover re-runs the check for "pending" and keeps "bad".
-        _set_journal(root, ticket, {**journal, "post_check": "pending", "merge_commit": parents[0]})
+        _set_journal(root, ticket, {**journal, "post_check": "pending", "merge_commit": made})
         if not _still_approved(root, ticket, tip, done_round, bool(control)):
             # reopened while the merge ran (the reopen waits for this lock only briefly): the Done that
             # approved it is withdrawn, orch's own fresh merge goes back
-            if _roll_back(top, prep, touched, pre, parents[0], written) == "verified":
+            if _roll_back(top, prep, touched, pre, made, written) == "verified":
                 _set_journal(root, ticket, None)
                 return None
             return wait(UNVERIFIED)
-        problem = _after_merge(top, touched, parents[0])
+        problem = _after_merge(top, touched, made)
         if not problem and not _still_approved(root, ticket, tip, done_round, bool(control)):
             problem = "reopened"  # the check takes minutes: a reopen during it withdraws the Done as well
         if problem == "bad":
-            _set_journal(root, ticket, {**journal, "post_check": "bad", "merge_commit": parents[0]})
+            _set_journal(root, ticket, {**journal, "post_check": "bad", "merge_commit": made})
         if problem == "later":
             return wait(VERIFY_TIME)  # the merge is in; the next sweep checks again
         if problem:
-            outcome = _roll_back(top, prep, touched, pre, parents[0], written)
+            outcome = _roll_back(top, prep, touched, pre, made, written)
             if outcome == "verified" and problem == "reopened":
                 _set_journal(root, ticket, None)
                 return None
@@ -3035,15 +3178,15 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
             compare = ("branch", "status", "files")
         except (MemoryError, OSError):
             after = {"branch": _bb_read(top, ["symbolic-ref", "-q", "HEAD"]), "status": _bb_status(top)}
-            if _bb_read(top, ["rev-parse", "HEAD"]) != parents[0]:
+            if _bb_read(top, ["rev-parse", "HEAD"]) != made:
                 return wait(CHANGED)
             compare = ("branch", "status")
         if any(after[k] != pre[k] for k in compare):
             return wait(CHANGED)
-        _copy_authority(root, ticket, lambda r: r.update(merged=parents[0]))  # orch's own merge commit
+        _copy_authority(root, ticket, lambda r: r.update(merged=made))  # orch's own merge commit
         if _unmerged_done_work(root, ticket):
             return wait("the agent added more changes while saving; nothing was removed")
-        result = _finished(root, ticket, "merged", parents[0])
+        result = _finished(root, ticket, "merged", made)
         _set_journal(root, ticket, None)
         return result
     except (OSError, MemoryError, ValueError, Refused) as e:
@@ -3194,6 +3337,13 @@ def _route(root: Path, ticket: str) -> tuple[Path, list[str], list]:
         # registered but gone from the disk: make it again below (same path, same branch)
     mode = config.copies_mode(root)
     if mode == "off" and not reg:
+        return root, [], []
+    if not reg and _had_project_copy(root, ticket) and several_projects(root):
+        # ORCH-5252: its copies were taken back (Done) and it is open again: the folder comes back with the
+        # start, also for a helper that is alone here, so the tool may write it and orch copy make works
+        group, why = _group(root, ticket)
+        if group is None:
+            _note(root, ticket, why)
         return root, [], []
     if not reg and mode == "together" and not sharedfolder.alive_in(root, root, ticket):
         return root, [], []
@@ -3515,6 +3665,24 @@ def _ticket_closed(root: Path, tid: str) -> bool:
     return isinstance(t, dict) and t.get("status") in _DONE
 
 
+_COMMON_DIR = ("rev-parse", "--path-format=absolute", "--git-common-dir")
+
+
+def _common_dir(top: Path) -> Path | None:
+    """The project's git folder, which all its copies share (read once in _one_look)."""
+    places = getattr(_ctx, "places", None)
+    key = ("common", str(top))
+    if places is not None and key in places:
+        return places[key]
+    rc, out, _ = _git([*_COMMON_DIR], top, read_only=True, filters=False)
+    if rc != 0 or not out:
+        return None
+    common = Path(out).resolve()
+    if places is not None:
+        places[key] = common
+    return common
+
+
 def _is_our_worktree(top: Path, want: Path) -> bool:
     """`want` is a git worktree of THE repository at `top` (its .git is a file, and its common git folder is
     top's): only then is git asked anything inside it. Without this, a folder below an orch home that sits
@@ -3522,18 +3690,12 @@ def _is_our_worktree(top: Path, want: Path) -> bool:
     try:
         if not (want / ".git").is_file() or (want / ".git").is_symlink():
             return False
-        args = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
-        rc, a, _ = _git(args, want, read_only=True, filters=False)
-        rc2, b, _ = _git(args, top, read_only=True, filters=False)
-        rc3, tl, _ = _git(["rev-parse", "--show-toplevel"], want, read_only=True, filters=False)
-        return (
-            rc == 0
-            and rc2 == 0
-            and rc3 == 0
-            and bool(a)
-            and Path(a).resolve() == Path(b).resolve()
-            and Path(tl).resolve() == want
-        )
+        rc, out, _ = _git([*_COMMON_DIR, "--show-toplevel"], want, read_only=True, filters=False)
+        got = out.splitlines()
+        if rc != 0 or len(got) != 2 or not got[0]:
+            return False
+        common = _common_dir(top)
+        return common is not None and Path(got[0]).resolve() == common and Path(got[1]).resolve() == want
     except (OSError, RuntimeError):
         return False
 
@@ -3615,16 +3777,18 @@ def _save_leftovers_inner(want: Path, ticket: str, main_top: Path | None) -> tup
     if _copy_conflict(want):
         return False, CONFLICT_PENDING
     ref = f"refs/heads/orch/{ticket}"
+    cur, head, tip = _copy_at(want, ref)
     top = main_top if main_top is not None and _is_our_worktree(main_top, want) else None
-    if top is not None and _committed_conflict(top, ref):
-        return False, CONFLICT_PENDING
-    rc, cur, _ = _git(["symbolic-ref", "-q", "HEAD"], want, read_only=True, filters=False)
+    project = _bb_read(top, ["rev-parse", "HEAD"]) if top is not None else None
+    looked_at = tip
+    if top is not None:
+        looked_at = tip or _bb_read(top, ["rev-parse", "--verify", ref])
+        if _committed_conflict(top, looked_at, project):
+            return False, CONFLICT_PENDING
     if cur != ref:
-        if rc == 0:
+        if cur:
             return False, f"the copy is on branch {cur.removeprefix('refs/heads/')}, not orch/{ticket}"
-        rc1, head, _ = _git(["rev-parse", "--verify", "-q", "HEAD"], want, read_only=True, filters=False)
-        rc2, tip, _ = _git(["rev-parse", "--verify", "-q", ref], want, read_only=True, filters=False)
-        if not (rc1 == 0 and rc2 == 0 and head and head == tip):
+        if not (head and head == tip):
             return False, f"the copy is not on branch orch/{ticket} (detached somewhere else)"
         rc, _, _ = _git(["symbolic-ref", "HEAD", ref], want, filters=False)
         if rc != 0:
@@ -3656,11 +3820,13 @@ def _save_leftovers_inner(want: Path, ticket: str, main_top: Path | None) -> tup
             if _stale_index_lock(want):
                 return False, interrupted
             return False, f"git could not save the copy's changes ({err.splitlines()[-1] if err else rc})"
-    rc1, head, _ = _git(["rev-parse", "--verify", "-q", "HEAD"], want, read_only=True, filters=False)
-    rc2, tip, _ = _git(["rev-parse", "--verify", "-q", ref], want, read_only=True, filters=False)
-    if not (rc1 == 0 and rc2 == 0 and head and head == tip) or _clean_status(want) is not True:
+        _, head, tip = _copy_at(want, ref)
+        clean = _clean_status(want)
+        if top is not None:  # saving can take a while: the project may have moved on
+            project = _bb_read(top, ["rev-parse", "HEAD"])
+    if not (head and head == tip) or clean is not True:
         return False, f"the saved changes are not on branch orch/{ticket}"
-    if top is not None and _committed_conflict(top, head):
+    if top is not None and head != looked_at and _committed_conflict(top, head, project):
         return False, CONFLICT_PENDING
     return True, ""
 
@@ -3783,8 +3949,16 @@ def _delete_copy_inner(root: Path, ticket: str, top: Path | None, entry: dict) -
 
 
 def _top_of(root: Path) -> Path | None:
+    places = getattr(_ctx, "places", None)
+    key = ("top", str(root))
+    if places is not None and key in places:
+        return places[key]
     repo = _repo(root)
-    return repo[0] if repo else None
+    if repo is None:
+        return None  # never remembered: git may answer the next time
+    if places is not None:
+        places[key] = repo[0]
+    return repo[0]
 
 
 def _drop_entry(root: Path, ticket: str, keep: list[dict]) -> None:
@@ -3807,6 +3981,9 @@ def _remove_locked(
     paths = (ent or {}).get("paths") or []
     if not paths:
         return []
+    from orch import copyfiles
+
+    copyfiles.gather(root, ticket)  # ORCH-4726: ticket files made in the copy stay on the ticket
     if _is_multi(paths):
         return _remove_multi(root, ticket, paths, reason)
     if top is False:
@@ -4022,10 +4199,40 @@ def on_closed(root: Path, ticket: str) -> None:
         pass
 
 
+def _withdraw_waiting(root: Path, ticket: str) -> None:
+    """A Done ticket was opened again: "its work waits to be brought back" was the answer to that Done, and
+    the ticket no longer says it (Home showed "Apply the changes?" for a ticket in work, and the click was
+    refused: only a Done ticket's work is brought back). The next Done is judged anew. What keeps the copy
+    and its branch does not change: the local note that this work waits stays (_unmerged_done_work)."""
+    back = (tickets.load(root, ticket).get("work") or {}).get("bring_back") or {}
+    if back.get("state") != "waiting":
+        return
+    _mark(  # written first: the work is never without a record that it waits
+        root,
+        "kept",
+        ticket,
+        reason=str(back.get("reason") or ""),
+        reason_code=str(back.get("reason_code") or "waiting"),
+        bring_back=True,
+    )
+
+    def fn(t: dict):
+        work = t.get("work")
+        now = work.get("bring_back") if isinstance(work, dict) else None
+        if not isinstance(now, dict) or now.get("state") != "waiting" or t.get("status") in _DONE:
+            return tickets.NO_WRITE
+        del work["bring_back"]
+
+    tickets.apply_op(root, ticket, fn, by=tickets.SYSTEM)
+
+
 def on_status(root: Path, ticket: str, before: str | None, after: str | None) -> None:
     """A status change that starts or ends a review round (tickets.apply_op calls it after the ticket lock is
     released; never raises). Any change forgets the tip recorded for an earlier review; entering Review
     records the one shown now; leaving Done (reopened for more work) forgets the whole finished round."""
+    if before == "done" and after not in _DONE:
+        with contextlib.suppress(Exception):
+            _withdraw_waiting(root, ticket)
     try:
         if not _has_work(root, ticket) or _multi_ticket(root, ticket):
             return
@@ -4056,6 +4263,9 @@ def on_status(root: Path, ticket: str, before: str | None, after: str | None) ->
 def on_run_ended(root: Path, tid: str) -> None:
     # A run that ends while its ticket is in Review: what is in the copy now is what the person reviews,
     # unless a tip was recorded in this round already (that one is kept, or forgotten when the branch moved).
+    from orch import copyfiles
+
+    copyfiles.gather(root, tid)  # ORCH-4726: ticket files made in the copy show on the ticket
     with contextlib.suppress(Exception):
         if (
             tickets.load(root, tid).get("status") == "review"
@@ -4098,6 +4308,20 @@ def _changed_since(top: Path, since: float, cap: int = 100_000) -> bool:
     return False
 
 
+def _forget_trash_notes(root: Path, trash: Path) -> None:
+    """Drop orch's notes about trash folders that are not there any more (a person looked at a folder that
+    "changed after being saved" and deleted it by hand): the note would be counted for ever. A note is
+    written only after its folder was moved in, so one without a folder is never a move in progress."""
+    with contextlib.suppress(OSError, Refused):
+        doc = _pending(root)
+        there = [
+            i for i in doc["trash"] if _TRASH_NAME.fullmatch(i["name"]) and os.path.lexists(trash / i["name"])
+        ]
+        if len(there) != len(doc["trash"]):
+            doc["trash"] = there
+            _save_pending(root, doc)
+
+
 def _empty_trash_in(root: Path, wsdir: Path, deadline: float, grace: bool = True) -> bool:
     """Delete what is in <wsdir>/.trash (renamed copies whose work is saved on its branch). Only direct
     children named <ticket>-<8 hex>, never a link. With `grace` (every automatic run): an entry is
@@ -4108,6 +4332,9 @@ def _empty_trash_in(root: Path, wsdir: Path, deadline: float, grace: bool = True
     when the trash is empty."""
     trash = wsdir / TRASH
     if not trash.exists():
+        if grace:
+            if grace:  # this workspace's own trash: another one's says nothing about the notes kept here
+                _forget_trash_notes(root, trash)
         return True
     if _is_link(trash) or not trash.is_dir():
         return False
@@ -4116,6 +4343,8 @@ def _empty_trash_in(root: Path, wsdir: Path, deadline: float, grace: bool = True
         names = sorted(e.name for e in os.scandir(trash))
     except OSError:
         return False
+    if grace:
+        _forget_trash_notes(root, trash)
     doc = _pending(root) if grace else None
     notes = {i["name"]: i for i in doc["trash"]} if doc else {}
     dirty = False
@@ -4198,13 +4427,27 @@ def spawn_trash_clean(root: Path) -> None:
         pass
 
 
+def _holds_copies(d: Path) -> bool:
+    """The copies folder `d` holds something a cleanup could take: anything but orch's own `.owner` file and
+    an empty trash (both stay for as long as the workspace uses copies)."""
+    for e in os.scandir(d):
+        if e.name == ".owner":
+            continue
+        if e.name == TRASH and e.is_dir(follow_symlinks=False) and not any(True for _ in os.scandir(e.path)):
+            continue
+        return True
+    return False
+
+
 def schedule_sweep(root: Path) -> None:
     """Schedule cleanup without holding up starts, including branches whose copies vanished."""
     try:
         d = copies_dir(root)
-        pending = (d is not None and d.is_dir() and any(True for _ in os.scandir(d))) or (
-            root / REGISTRY_PENDING
-        ).exists()
+        pending = (
+            (d is not None and d.is_dir() and _holds_copies(d))
+            or any(_pending(root).values())
+            or bool(registry(root))  # a listed copy whose folder is somewhere else (the old place) or gone
+        )
         if not pending:
             with _scoped(root):
                 rc, refs, _ = _git(
@@ -4508,6 +4751,22 @@ def leave(root: Path) -> dict:
     except Exception:  # noqa: BLE001 - leaving never fails on the copies; what is there stays
         pass
     with contextlib.suppress(Exception):
+        # Copies taken back in the last day wait in the trash (files git ignores are only there). Nothing
+        # empties it once orch is gone from this folder, so it is named like everything else that stays.
+        d = copies_dir(root)
+        trash = d / TRASH if d is not None else None
+        waits = trash is not None and not _is_link(trash) and trash.is_dir()
+        if waits and any(True for _ in os.scandir(trash)):
+            out["kept"].append(
+                {
+                    "ticket": None,
+                    "path": str(trash),
+                    "why": "copies of finished tickets that orch took back in the last day wait in a folder "
+                    "of their own",
+                    "command": "",
+                }
+            )
+    with contextlib.suppress(Exception):
         d = copies_dir(root)
         if d is not None and not out["kept"] and d.is_dir() and not _is_link(d):
             left = [e.name for e in os.scandir(d)]
@@ -4677,7 +4936,7 @@ def sweep(root: Path, budget: float = SWEEP_BUDGET) -> list[str]:
         deadline = time.monotonic() + budget
         with _scoped(root):
             try:
-                with runs.locked(root, LOCK_ID, wait=SWEEP_WAIT):
+                with runs.locked(root, LOCK_ID, wait=SWEEP_WAIT), _one_look():
                     before = getattr(_ctx, "deadline", None)
                     _ctx.deadline = deadline
                     try:

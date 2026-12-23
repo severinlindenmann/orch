@@ -39,6 +39,8 @@ because the page never sends it.
   Start an add-on's page server from the page (its Start button), not with `orch(...)`: a server started by a
   short-lived orch would call an orch that is already gone;
 - an `orch` program first on PATH that is this checkout's orch (an add-on page such as Factory's calls orch by name);
+- an MCP server that wants a sign-in, with its own sign-in server (https on 127.0.0.1, a key pair only this run
+  trusts; address in `standins.mcp`): the click-through plays its sign-in page in the browser;
 - `ORCH_REPO` is this checkout, so "the newest orch" is read from here. An update or an uninstall then stops with
   a plain reason (this demo runs orch from its source folder, not from an installed tool folder).
 
@@ -48,6 +50,13 @@ because the page never sends it.
     node workspace-addons/dashboard/clickthrough/run.cjs --only new-ticket   one file
     node workspace-addons/dashboard/clickthrough/run.cjs --out /tmp/ct       plus a picture of each end state
     node workspace-addons/dashboard/clickthrough/run.cjs --list              who covers what, no browser
+    node workspace-addons/dashboard/clickthrough/run.cjs --spare-mac --only b-run,b-steps --out /tmp/ct
+
+`--spare-mac` goes with any of the others: the run happens on one of the owner's spare Macs when one is on, else here,
+and the pictures come back into `--out` (without it, into a new temporary folder; the last line names it). It installs the
+Playwright version CI pins by itself. It uses the skill extra-power of the orch development workspace; on a computer
+without it the run simply happens here. Python tests: `node scripts/spare_mac.cjs pytest workspace tests/test_x.py` runs
+them in a throw-away home, here, or on a spare Mac when this computer is busy (`--spare-mac` after `pytest`: always).
 
 Needs Node, uv and Playwright with Chromium (`PW_DIR=<folder with node_modules/playwright>` if it is not global).
 Everything runs in a throw-away home under `~/.orch-test` with `env -i`; the orch of this computer is never touched.
@@ -84,6 +93,8 @@ module.exports = {
   `orchAsPerson(...)` is the same as the person at the computer, `orchIn(dir, ...)` in another folder of the home,
   `git(dir, ...)` git with no settings of this computer, `python(code, ...args)` a short snippet with orch importable.
 - `until(check, what)`: after a change made outside the page, wait until the page's state passes `check(state)`.
+- `viewHas(addon, words)`: after a command changed what an add-on's page lists, wait for it before `open` (the
+  server keeps the view and an open page asks again only every 15 s).
 - `addonOff(name)`: turn an add-on off again at the end (as the person) and wait until the state no longer lists it; the one 404 the page may still get for that add-on's view (its own state lags a poll) is not an error.
 - `home` is the throw-away home, `standins` where the stand-ins listen.
 - `open(hash)` goes to a dashboard address and waits until it is drawn; `reload()` reloads and waits.
@@ -93,6 +104,10 @@ module.exports = {
   again) is no error; a RegExp names every address it matches.
 - A click-through that leaves the browser logged out (a failed login step) does not spoil the lane: after each
   one the runner checks the browser still reads the state and holds the page secret, else logs in again.
+- After each click-through the runner also puts back what would change a later one: the workspace settings
+  (`config.toml`), the chosen person, the Chat, the copy settings, a git folder; it stops helpers
+  left running and finishes Spaces left open.
+  Tickets stay, so never read "the first two rows" or an exact total of a list others add to.
 - `act(op, fn)` runs `fn` (your click) and waits for the page to send `op`; it fails when the server refuses it.
   `act(op, fn, {refused: true})` is for an action that is meant to be refused here (it needs an outside service
   this demo has not got): then check that the page shows the plain refusal.
