@@ -467,6 +467,30 @@ def test_numbers_that_cannot_be_read_end_the_full_warning(cli, switcher, ws, mon
     assert "nothing" not in cli("status")[1]
 
 
+def test_no_account_yet_is_not_a_full_house(cli, switcher, ws):
+    """ORCH-5289: a new workspace knows no account; nothing is full, so Home and the history say nothing."""
+    ch = switching.choose([], [], {}, 10)
+    assert ch.target is None and ch.all_at_limit is False
+    switcher.no_accounts()
+    r = switching.look(ws, at(0))
+    assert r["did"] == "stay" and r["all_at_limit"] is False
+    assert _warn_ids(ws, 0) == [] and usage_rows(ws) == []
+    for words in ("list", "status"):
+        assert not _says_full(cli(words)[1])
+    out = cli("run", "--once")[1]
+    assert "No account is in use." in out and "None" not in out and not _says_full(out)
+
+
+def test_a_full_warning_goes_when_no_account_is_left(cli, switcher, ws):
+    """ORCH-5289: a warning an older look left ends at the next look; accounts that are full are still said."""
+    seed(cli)
+    switcher.use(first=(97.0, 80.0), second=(93.0, 40.0), third=(95.0, 50.0))
+    assert switching.look(ws, at(0))["all_at_limit"] is True and _warn_ids(ws, 0)
+    switcher.no_accounts()
+    switching.look(ws, at(30))
+    assert _warn_ids(ws, 30) == [] and not _says_full(cli("list")[1])
+
+
 def test_a_could_not_switch_line_goes_once_the_account_is_in_use(cli, switcher, ws):
     seed(cli)
     jrun(cli, "switching", "on", "--by", "human:owner")

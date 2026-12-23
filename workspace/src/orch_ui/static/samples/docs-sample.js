@@ -1247,7 +1247,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "you",
      "text": "You sign in once, if the server needs it",
-     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool."
+     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool. From another device it finishes by itself when orch has an https address or a relay."
     },
     {
      "who": "orch",
@@ -3015,7 +3015,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A copy on another computer is a preview; sharing with a team is not there yet."
+    "A copy on another computer is a preview; sharing with a team is not there yet.",
+    "Encrypted copy: once a day into a folder you choose, with evidence and chats; only your recovery code opens it."
    ],
    "related": [],
    "tech": {
@@ -3027,6 +3028,10 @@ window.DOCS_SAMPLE = {
      [
       "orch sync now --json",
       "sync once now"
+     ],
+     [
+      "orch sync copy status",
+      "when was the last encrypted copy?"
      ]
     ],
     "files": [

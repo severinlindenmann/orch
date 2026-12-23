@@ -275,11 +275,15 @@ def start_model(root: Path, tid: str) -> str | None:
 
 
 def listing(root: Path) -> list[dict]:
-    """Every session without a ticket that was made, in the New menu's order, numbered ones by number."""
+    """Every session without a ticket that was made, in the New menu's order, numbered ones by number.
+    One read-only pass: the ticket files are looked at once, not once per kind and per id (ORCH-5299)."""
+    from orch import ticketindex
+
     out = []
-    for k in KINDS:
-        nums = [tickets.session_number(t) for t in tickets.sessions_of(root, k)] if k in NUMBERED else [1]
-        out += [s for n in nums if (s := one(root, k, n)) is not None]
+    with ticketindex.reuse():
+        for k in KINDS:
+            nums = [tickets.session_number(t) for t in tickets.sessions_of(root, k)] if k in NUMBERED else [1]
+            out += [s for n in nums if (s := one(root, k, n)) is not None]
     return out
 
 
