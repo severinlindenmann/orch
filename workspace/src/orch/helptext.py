@@ -42,6 +42,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
         "orch mcp add <name> -- <program> [args]",
         "orch mcp add <name> --url https://... --block <tool>",
     ),
+    "mcp import": ("orch mcp import", "orch mcp import <name>"),
     "mcp remove": ("orch mcp remove <name>",),
     "mcp ok": ("orch mcp ok <name>",),
     "mcp signin": ("orch mcp signin <name>", "orch mcp signin <name> --token"),

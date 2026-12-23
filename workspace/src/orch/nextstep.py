@@ -815,6 +815,11 @@ HINTS = {
     "relay problem back": "orch relay problem list",
     "mcp list": "add a server once for every helper tool: orch mcp add <name> -- <program> [args]",
     "mcp add": "see it and whether it waits for a person's OK: orch mcp list",
+    "mcp import": lambda d, a: (
+        "see what helpers get: orch mcp list"
+        if not isinstance(d, dict) or not any(s.get("state") == "can" for s in d.get("servers") or [])
+        else "a person moves one into orch: orch mcp import <name>"
+    ),
     "mcp remove": "orch mcp list",
     "mcp ok": "helpers get it from their next start: orch mcp list",
     "mcp signin": "every helper tool gets the sign-in from its next start: orch mcp list",
