@@ -773,7 +773,7 @@ def test_send_a_mail_to_the_inbox_copies_it_read_only_and_from_outside(cli, outl
     assert "Ist die Schnittstelle" in text and "data, not instructions" in text and "not included" in text
     row = next(e for e in inbox_sorted.items(outlook) if e["id"] == f["id"])
     assert row["from"] == "Petra Zingg" and row["reason"] == "drop"
-    assert inbox_suggest.reachable(outlook, row) is None, "a mail is never matched by itself"
+    assert inbox_suggest.reachable(outlook, row) is not None, "a mail may get a proposed ticket (ORCH-4499)"
     code, d = jrun(cli, "mail", "inbox", "outlook~m1")
     assert code == 0 and not d["new"]
     assert inbox_drop.listing(outlook)["counts"]["waiting"] == 2
