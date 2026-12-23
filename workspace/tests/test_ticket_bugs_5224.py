@@ -242,3 +242,12 @@ def test_a_search_for_a_digit_that_is_no_number_finds_nothing(proj, run, new_tic
     assert code == 0 and "No tickets match" in out, out + err
     code, out, err = run("ticket", "list", "--search", "1")
     assert code == 0 and "Do the thing" in out, out + err  # its number still finds it
+
+
+def test_no_file_is_copied_when_what_it_proves_holds_a_secret(proj, run, new_ticket):
+    tid = new_ticket()
+    _step(run, tid)
+    (proj / "result.txt").write_text("what came out", encoding="utf-8")
+    argv = ("check", "done", tid, "c1", "--file", "result.txt", "--proves", f"saw {TOKEN}", "--by", HELPER)
+    _refused_as_secret(proj, run, tid, *argv)
+    assert _evidence_files(proj, tid) == []

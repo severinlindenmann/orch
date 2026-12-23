@@ -4979,10 +4979,14 @@ def check_exists(root: Path, tid: str, cid: str) -> None:
     _item(load(root, tid), cid)
 
 
-def check_takes_evidence(root: Path, tid: str, cid: str, evidence: list[str]) -> None:
-    """Before `orch check done` copies a file: the step exists, no person set it aside, and every other
-    evidence of the call is well-formed. A refusal after the copy left the file in evidence/ with no step."""
+def check_takes_evidence(
+    root: Path, tid: str, cid: str, evidence: list[str], proves: list[str] | None = None
+) -> None:
+    """Before `orch check done` copies a file: the step exists, no person set it aside, every other evidence
+    of the call is well-formed and `proves` holds no secret. A refusal after the copy left the file in
+    evidence/ with no step."""
     _refuse_if_wont_do(_item(load(root, tid), cid), tid, cid)
+    no_secret(root, {"proves": "\n".join(proves or [])}, "task")
     for e in evidence:
         parse_evidence(e)
 
