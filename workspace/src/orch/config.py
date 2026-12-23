@@ -404,7 +404,7 @@ def live_idle_minutes(root: Path | None) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else DEFAULT_LIVE_IDLE_MINUTES
 
 
-LIVE_MAX_CHOICES = range(2, 11)  # Settings > Helper > Helpers at once: No limit, or 2 to 10
+LIVE_MAX_CHOICES = range(2, 11)  # Settings > Limits > Never more than: No limit, or 2 to 10
 
 
 def live_max(root: Path | None) -> int | None:

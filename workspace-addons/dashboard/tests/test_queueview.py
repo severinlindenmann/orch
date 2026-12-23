@@ -68,7 +68,7 @@ def test_schedule_never_goes_above_the_limits_and_unknown_times_free_nobody():
     ]
     at = queueview.schedule(running, pend, all_max=3, auto_max=3)
     assert at == {"x": 15, "y": 30}  # z: every later helper's time is unknown
-    # a person's own start goes up to the helper limit, past Helpers at once
+    # a person's own start goes up to the helper limit, past Helpers working at once
     at = queueview.schedule(running, [{"id": "p", "ready": 0, "auto": False}], all_max=4, auto_max=3)
     assert at == {"p": 0}
     # the budget start's own target holds orch's picks lower

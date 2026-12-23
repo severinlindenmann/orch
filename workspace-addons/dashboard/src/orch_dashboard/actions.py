@@ -831,7 +831,7 @@ def _release_merge_set(a):
 
 
 def _prepare_set(a):
-    """Settings > Prepare tickets when I save: `orch config set workflow.prepare_on_save` (ORCH-741)."""
+    """Settings > Limits > Prepare new tickets when I save: `orch config set workflow.prepare_on_save` (ORCH-741)."""
     _only(a, ("on",))
     if type(a.get("on")) is not bool:
         raise BadRequest("Say on or off.")
@@ -839,7 +839,7 @@ def _prepare_set(a):
 
 
 def _live_set(a):
-    """Settings > Helper > Helpers at once: null = no limit, else 2 to 10; `orch config set workspace.live_max`."""
+    """Settings > Limits > Never more than: null = no limit, else 2 to 10; `orch config set workspace.live_max`."""
     _only(a, ("max",))
     if "max" not in a:
         raise BadRequest("Pick No limit or a number from 2 to 10.")

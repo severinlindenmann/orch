@@ -3,7 +3,7 @@
 // the demo's stand-in helper is the default again at the end (later click-throughs start helpers that must keep running).
 // Never tests a built-in agent tool (the page would run the real program). Full ("never asks") is not chosen.
 module.exports = {
-  name: 'Settings Helper: add, test, permissions, helpers at once, prepare on save',
+  name: 'Settings Helper: add, test, permissions, never more than, prepare on save',
   covers: ['page:settings/agent', 'config.agent.add', 'config.agent', 'config.agent.test', 'config.permissions', 'live.set', 'prepare.set'],
   async run({ page, open, reload, act, must, orchAsPerson }) {
     await open('#settings/agent');
@@ -39,30 +39,29 @@ module.exports = {
     must((await perm()) === was, 'the permission choice did not go back');
     await open('#settings/limits');
 
-    // helpers at once (on Limits since ORCH-4150): shown only while a hard limit is set (ORCH-4530), so it can be
-    // taken off; set one at the terminal, change it on the page, then back to No limit and the card goes
+    // Never more than (on Limits since ORCH-4150, always there since ORCH-5017): No limit at first; a limit set at
+    // the terminal shows, is changed on the page, then goes back to No limit
     const sel = k('settings-live-max');
-    must(!(await sel.count()), 'Helpers at once shows although no hard limit is set');
+    must((await sel.inputValue()) === 'none', 'Never more than does not start at No limit');
     orchAsPerson('config', 'set', 'workspace.live_max', '4');
     await reload();
-    must((await sel.inputValue()) === '4', 'Helpers at once does not show the limit set at the terminal');
+    must((await sel.inputValue()) === '4', 'Never more than does not show the limit set at the terminal');
     await act('live.set', () => sel.selectOption('3'));
     await reload();
-    must((await sel.inputValue()) === '3', 'Helpers at once did not stay at 3 after a reload');
+    must((await sel.inputValue()) === '3', 'Never more than did not stay at 3 after a reload');
     await act('live.set', () => sel.selectOption('none'));
     await reload();
-    must(!(await sel.count()), 'Helpers at once did not go back to No limit');
-    await open('#settings/helper');
+    must((await sel.inputValue()) === 'none', 'Never more than did not go back to No limit');
 
-    // Prepare tickets when I save (ORCH-741): on by default; off, reload, back on
+    // Prepare new tickets when I save (ORCH-741; on Limits since ORCH-5017): on by default; off, reload, back on
     const prep = k('settings-switch-prepare');
-    must((await prep.getAttribute('aria-checked')) === 'true', 'Prepare tickets when I save is not on by default');
+    must((await prep.getAttribute('aria-checked')) === 'true', 'Prepare new tickets when I save is not on by default');
     await act('prepare.set', () => prep.click());
     await reload();
-    must((await prep.getAttribute('aria-checked')) === 'false', 'Prepare tickets when I save did not stay off');
+    must((await prep.getAttribute('aria-checked')) === 'false', 'Prepare new tickets when I save did not stay off');
     await act('prepare.set', () => prep.click());
     await reload();
-    must((await prep.getAttribute('aria-checked')) === 'true', 'Prepare tickets when I save did not go back on');
+    must((await prep.getAttribute('aria-checked')) === 'true', 'Prepare new tickets when I save did not go back on');
 
     // the stand-in helper is the default again: echo ends at once, so a later Empty helper would be gone before its pane
     orchAsPerson('config', 'agent', 'standin');

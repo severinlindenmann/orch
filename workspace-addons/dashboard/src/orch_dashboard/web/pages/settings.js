@@ -216,21 +216,20 @@ function helperNeedsCard() {
     rows);
 }
 // Share with team: off by default; on writes one short entry into the team's AGENTS.md (the orch files stay local).
-// Helpers at once (ORCH-16): no limit by default; a number makes the next helper wait in line until one is
-// finished. Saved on change, like the copies cap (a select, no typed words).
+// Never more than (ORCH-16; one name with Tickets > Queue since ORCH-5017): no limit by default; a number makes the
+// next helper wait in line until one is finished, a person's own Start too. A row of the Helpers card on Limits
+// (pages/settings-limits.js), saved on change like the copies cap (a select, no typed words).
 const LIVE_MAX_CHOICES = [2, 3, 4, 5, 6, 7, 8, 9, 10];
-function helpersAtOnceCard(settings) {
+function neverMoreRow(settings) {
   const want = settingsPending.has('live') ? settingsPending.get('live') : settings.live_max;
   const n = LIVE_MAX_CHOICES.includes(want) ? want : null;
-  const pick = h('select', {className:'input copies-max', 'aria-label':'Helpers at once', 'data-key':'settings-live-max', disabled:snapshot},
+  const pick = h('select', {className:'input copies-max', 'aria-label':'Never more than', 'data-key':'settings-live-max', disabled:snapshot},
     h('option', {value:'none'}, 'No limit'), LIVE_MAX_CHOICES.map(v => h('option', {value:String(v)}, String(v))));
   pick.value = n ? String(n) : 'none';
-  return h('div', {className:'stack', 'data-key':'settings-live'}, h('div', {className:'card'}, h('div', {className:'card-row'},
-    h('div', {className:'grow'}, h('h3', {}, 'Helpers at once', ' ', settingsSaving('live')),
-      settingsText('p', {}, n ? 'When ' + n + ' helpers are working, the next one waits in line and starts when one is finished.' : 'Any number of helpers can work at the same time.'),
-      settingsText('p', {className:'meta'}, 'Pick a number if your computer gets slow with many helpers.'),
-      typeof slWho === 'function' ? slWho(settings, 'workspace.live_max') : null),
-    pick)));
+  return h('div', {className:'card-row', 'data-key':'settings-live'},
+    h('div', {className:'grow'}, h('h3', {}, 'Never more than', ' ', settingsSaving('live')),
+      settingsText('p', {className:'meta'}, n ? 'When ' + n + ' helpers are working, the next one waits in line and starts when one is finished, your own Start too.' : 'A hard stop for your own Start too. Pick a number if this computer gets slow.')),
+    pick);
 }
 // A named section of a tab (W-059, owner 28 Nov): the fields that stay in Settings sit under a heading that says what
 // they are, never under a generic "More settings".
@@ -528,14 +527,15 @@ function releaseMergeRow(item, settings) {
   return item('Put new versions live without my click', RELEASE_MERGE_WORDS,
     fragment(h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.release_merge_on ? 'On' : 'Off'), releaseMergeButton(settings, 'addon-detail-release-merge')), 'addon-detail-release-merge-row');
 }
-// Prepare tickets when I save (ORCH-741, draft ORCH-730 section 4): on by default; off = Save without starting
-// keeps the ticket as written until Start. Only a person turns it on (it starts helpers).
-function prepareCard(settings) {
-  return h('div', {className:'stack', 'data-key':'settings-prepare'},
-    h('div', {className:'card'}, h('div', {className:'card-row'},
-      h('div', {className:'grow'}, settingsText('h3', {}, 'Prepare tickets when I save'),
-        settingsText('p', {className:'meta'}, 'When you save a ticket without starting it, a helper writes the title, description, done-when, estimate and first steps. It does no work until you press Start. At most ' + (settings.prepare_daily_limit ?? 30) + ' tickets a day.' + (settings.prepare_cost ? ' Each one costs ' + settings.prepare_cost + '.' : ''))),
-      h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.prepare_on_save !== false ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Prepare tickets when I save', 'aria-checked':settings.prepare_on_save !== false, 'data-key':'settings-switch-prepare', 'data-action':'prepare-set', disabled:snapshot || settingsBusy.has('prepare')}))));
+// Prepare new tickets when I save (ORCH-741, draft ORCH-730 section 4; on Limits beside its daily cap and with the
+// name Tickets > Queue uses since ORCH-5017): on by default; off = Save without starting keeps the ticket as written
+// until Start. Only a person turns it on (it starts helpers).
+function prepareRow(settings) {
+  const on = settings.prepare_on_save !== false;
+  return h('div', {className:'card-row', 'data-key':'settings-prepare'},
+    h('div', {className:'grow'}, settingsText('h3', {}, 'Prepare new tickets when I save'),
+      settingsText('p', {className:'meta'}, 'When you save a ticket without starting it, a helper writes the title, description, done-when, estimate and first steps. It does no work until you press Start.' + (settings.prepare_cost ? ' Each one costs ' + settings.prepare_cost + '.' : ''))),
+    h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Prepare new tickets when I save', 'aria-checked':on, 'data-key':'settings-switch-prepare', 'data-action':'prepare-set', disabled:snapshot || settingsBusy.has('prepare')}));
 }
 async function prepareSwitch() {
   await settingsSend('prepare.set', {on:state.settings?.prepare_on_save === false}, 'prepare');
@@ -1171,7 +1171,7 @@ function settingsPage() {
         settingsText('strong', {title:String(settings.folder || ''), 'data-key':'settings-folder-name'}, folderName(settings.folder) || state.workspace)),
         snapshot || !settings.folder ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-copy':String(settings.folder), 'data-key':'settings-copy-path'}, 'Copy path'))))]),
     panel('rules', settingsTab === 'rules' && typeof settingsRulesPage === 'function' ? settingsRulesPage(settings) : []),
-    // ORCH-4150: Limits and Safety rules (pages/settings-limits.js); Helpers at once moved from Your helper to Limits
+    // ORCH-4150: Limits and Safety rules (pages/settings-limits.js); ORCH-5017: every cap sits on Limits
     panel('limits', settingsTab === 'limits' && typeof settingsLimitsPage === 'function' ? settingsLimitsPage(settings) : []),
     panel('safety', settingsTab === 'safety' && typeof settingsSafetyPage === 'function' ? settingsSafetyPage(settings) : []),
     panel('notify', settingsTab === 'notify' && typeof settingsNotifyPage === 'function' ? settingsNotifyPage(settings) : []),
@@ -1181,10 +1181,9 @@ function settingsPage() {
     panel('agent', [h('p', {className:'meta'}, 'Pick the helper tool to use. It is saved right away.'), h('div', {className:'stack'}, h('div', {className:'agent-cards', role:'radiogroup', 'aria-label':'Helper tool'}, agents),
       snapshot ? null : h('div', {className:'agent-foot', 'data-key':'settings-add-slot'}, h('button', {type:'button', className:'btn ghost sm', 'data-key':'settings-add-agent', 'data-action':'agent-add'}, '+ Add your own helper'))),
       helperNeedsCard(), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
-      subscriptionStops(settings),
       typeof modelKindsCard === 'function' ? modelKindsCard(settings) : null,
-      namedSection('prepare', 'New tickets', prepareCard(settings)),
-      h('p', {className:'meta', 'data-key':'settings-agent-limits'}, 'How many helpers work at once: ', h('a', {href:'#settings/limits'}, 'Limits'))]),
+      // ORCH-5017: the stops of each account and preparing new tickets are caps too, so they sit on Limits
+      h('p', {className:'meta', 'data-key':'settings-agent-limits'}, 'How many helpers work at once, where each account stops and preparing new tickets: ', h('a', {href:'#settings/limits'}, 'Limits'))]),
     phoneAddon ? panel('phone', phonePanel(phoneAddon, settings)) : null,
     panel('addons', detailAddon ? addonDetailPage(detailAddon) : []),
     panel('about', aboutPanel())))

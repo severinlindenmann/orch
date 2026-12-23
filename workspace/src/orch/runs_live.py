@@ -57,7 +57,7 @@ STORM_AT = 20  # this many copies of one command at once are named in the reason
 DISK_STOP_GB = 5.0  # ... or while less than this much disk is free
 PACE_SECONDS = 30  # with no limit set: at most one new helper in this time, the rest wait in line
 HARD_EXTRA = 4  # most sessions over a set limit that finished tickets or check waiters may keep open
-WHERE_TO_CHANGE = "Settings > Helper > Helpers at once"
+WHERE_TO_CHANGE = "Settings > Limits > Never more than"
 FINISHED = ("review", "done", "dropped")
 PASTE_DELAY = 0.3
 # Windows: a tool loading MCP servers, plugins and a long resumed session, with every process start scanned,

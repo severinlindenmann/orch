@@ -754,8 +754,8 @@
         h('span', {className: 'meta', text: 'of ' + p.limit + (p.free_at
           ? ' · full until ' + window.UI.clock(p.free_at) + ': new tickets stay as saved, Start still works'
           : ' in the last 24 hours')})];
-    // the switch and the limit live in dashboard Settings, Helper tab; outside the dashboard nothing looks clickable
-    const change = embedded ? h('a', {className: 'btn ghost sm', href: '/#settings/helper', target: '_top', text: 'Change in Settings'}) : null;
+    // the switch and the limit live in dashboard Settings, Limits (ORCH-5017); outside the dashboard nothing looks clickable
+    const change = embedded ? h('a', {className: 'btn ghost sm', href: '/#settings/limits', target: '_top', text: 'Change in Settings'}) : null;
     return h('section', {className: 'card', 'data-key': 'usage-prepare'},
       h('div', {className: 'list-row'}, h('span', {className: 'grow'}, 'Preparing new tickets: ', ...words), change));
   }
@@ -915,8 +915,8 @@
     // ORCH-3740: a kind of account with nothing in it is only an Add button at the end of the page
     const later = (b) => { if (b) adds.push(b); return b; };
     // W-053 (owner 28 Nov): the accounts with their use come first (what is used, when it starts again)
-    // ORCH-4397: the stops are set in dashboard Settings, Your helper; outside the dashboard nothing looks clickable
-    const stopsLink = embedded ? [h('p', {className: 'meta'}, h('a', {href: '/#settings/helper', target: '_top', 'data-key': 'usage-stops-link', text: 'Change where each one stops: Settings › Your helper'}))] : [];
+    // ORCH-4397: the stops are set in dashboard Settings, Limits (ORCH-5017); outside the dashboard nothing looks clickable
+    const stopsLink = embedded ? [h('p', {className: 'meta'}, h('a', {href: '/#settings/limits', target: '_top', 'data-key': 'usage-stops-link', text: 'Change where each one stops: Settings › Limits'}))] : [];
     if (G.sub.length) left.push(group('Subscriptions', subsNote, G.sub.map((a, i) => tile(a, G.sub.length > 1 ? i + 1 : 0)), stopsLink));
     const tool = addButton('Add a helper tool', 'data-add', close => addForm(m.providers || [], close));
     const toolGone = gone.filter(r => r.type === 'helper-tool');

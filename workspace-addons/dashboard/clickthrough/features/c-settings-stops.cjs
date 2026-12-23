@@ -1,4 +1,4 @@
-// ORCH-4397 (owner picked draft D): Settings > Your helper shows every subscription with a Stop at row per window and
+// ORCH-4397 (owner picked draft D): Settings > Limits (Money card, Change; ORCH-5017) shows every subscription with a Stop at row per window and
 // per model week the account switcher reports; a stop typed there is saved when the field is left and stays after a
 // reload; empty is no stop, or for the 5 hours the default 90 % (ORCH-4848). The Usage page lists which account each helper started on today, and why. The account
 // switcher is a stand-in (made-up accounts, no login); the Usage add-on is off again at the end.
@@ -57,14 +57,16 @@ for h, key, title, model, on, why in [
     picker.routed(ws, {"ticket": "t_" + key.lower().replace("-", ""), "key": key, "title": title}, acc[on], "helpers", model, why, day.replace(hour=max(0, day.hour - h)))
 `);
 
-      await open('#settings/helper');
-      await k('settings-section-stops').waitFor({ timeout: 30000 });
+      // ORCH-5017: the stops sit on Limits, in the Money card: Change opens them under it
+      const stopsOpen = async () => { await k('set-stops-open').waitFor({ timeout: 30000 }); if ((await k('set-stops-open').getAttribute('aria-expanded')) !== 'true') await k('set-stops-open').click(); await k('settings-section-stops').waitFor({ timeout: 30000 }); };
+      await open('#settings/limits');
+      await stopsOpen();
       // the page server may hold Settings as it was before the stops above: a settings file change makes it read again
       for (let i = 0; i < 20 && (await k(`settings-stop-${north}-fable`).inputValue().catch(() => '')) !== '48'; i++) {
         const now = new Date(); fs.utimesSync(path.join(workspace, '.orch', 'config.toml'), now, now);
         await page.waitForTimeout(500);
         await reload();
-        await k('settings-section-stops').waitFor({ timeout: 30000 });
+        await stopsOpen();
       }
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `settings-${page.viewportSize().width}.png`), fullPage: true });
       const field = k(`settings-stop-${north}-week`);
@@ -76,11 +78,11 @@ for h, key, title, model, on, why in [
       await field.fill('80');
       await act('addon.act', () => field.press('Tab'));
       await page.getByText('✓ Saved').first().waitFor();
-      await reload();
+      await reload(); await stopsOpen();
       must((await k(`settings-stop-${north}-week`).inputValue()) === '80', 'the week stop did not stay at 80 after a reload');
       await k(`settings-stop-${north}-week`).fill('');
       await act('addon.act', () => k(`settings-stop-${north}-week`).press('Tab'));
-      await reload();
+      await reload(); await stopsOpen();
       must((await k(`settings-stop-${north}-week`).inputValue()) === '', 'the week stop did not go back to no stop');
 
       // an emptied 5 hours stop goes back to the default Usage applies, shown in the field and marked
@@ -93,7 +95,7 @@ for h, key, title, model, on, why in [
       must(await fiveRow.locator('.stop-box').evaluate(b => [...b.children].every(c => c.getBoundingClientRect().left >= b.getBoundingClientRect().left - 1
         && c.getBoundingClientRect().right <= b.getBoundingClientRect().right + 1)), 'Saved and default do not fit beside the 5 hours field');
       if (process.env.SHOTS) await fiveRow.screenshot({ path: path.join(process.env.SHOTS, `row-saved-${page.viewportSize().width}.png`) });
-      await reload();
+      await reload(); await stopsOpen();
       must((await five.inputValue()) === '' && (await five.getAttribute('placeholder')) === '90', 'the empty 5 hours stop does not show 90');
       must(/default/.test(await fiveRow.innerText()), 'the empty 5 hours stop is not marked as the default');
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `settings-default-${page.viewportSize().width}.png`), fullPage: true });

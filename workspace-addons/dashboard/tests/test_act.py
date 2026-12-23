@@ -1225,7 +1225,7 @@ def test_release_merge_switch_is_one_config_set_by_a_human():
 
 
 def test_prepare_switch_is_one_config_set_by_a_human():
-    """Settings > Prepare tickets when I save (ORCH-741)."""
+    """Settings > Limits > Prepare new tickets when I save (ORCH-741)."""
     from orch_dashboard.actions import build_argv
 
     for on in (True, False):
@@ -1826,7 +1826,7 @@ def test_copies_set_builds_one_config_set_argv_and_refuses_odd_values():
 
 
 def test_live_set_builds_the_helpers_at_once_argv_and_refuses_odd_values():
-    """ORCH-16: Settings > Helper > Helpers at once: null = no limit, 2 to 10 a number."""
+    """ORCH-16: Settings > Limits > Never more than: null = no limit, 2 to 10 a number."""
     from orch_dashboard.actions import BadRequest, build_argv
 
     assert build_argv("live.set", {"max": None})[:4] == ["config", "set", "workspace.live_max", "none"]

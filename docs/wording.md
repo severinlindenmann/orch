@@ -62,6 +62,11 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | the place a key is typed in | Key entry | - | Safe key entry, Vault |
 | private network | private network (VPN) | - | NetBird (any product name) |
 | the card for a ticket's result to look at (owner, 26 Nov, ORCH-2178) | Test results | `test_results` | Check result |
+| how many helpers work before orch starts no more by itself; a person's own Start still goes (owner pick A, ORCH-4530; one name on Settings and Queue, ORCH-5017) | Helpers working at once (Settings > Limits, Tickets > Queue) | `workspace.auto_max` | Helpers at once (it named this number on Queue and the hard limit on Settings) |
+| the hard limit for every start, a person's own too (ORCH-16, ORCH-5017) | Never more than (Settings > Limits, Queue > More settings); in a sentence "the helper limit" | `workspace.live_max` | Helpers at once |
+| orch starts To do tickets on its own (ORCH-5017) | Start tickets by themselves (Settings > Limits, Tickets > Queue) | `workflow.dispatcher` | Start waiting tickets by budget |
+| a helper writes title, description and first steps when a ticket is saved without starting it (ORCH-741, ORCH-5017) | Prepare new tickets when I save (Settings > Limits, Queue > More settings); its cap: Tickets prepared per day | `workflow.prepare_on_save`, `workflow.prepare_daily_limit` | Prepare tickets when I save, Prepare new tickets right away |
+| how much of the week's budget orch uses before it starts no new ticket by itself (ORCH-4520, ORCH-5017) | Use of the weekly budget ("up to 80 %"; Settings > Limits, Queue > More settings) | `workflow.budget_cap_percent` | Budget cap, Budget for this workspace |
 
 Rules
 - Words are the same in sentences: "Needs you (2)", "Answered Yes · Marco · phone", "Evidence on this task".

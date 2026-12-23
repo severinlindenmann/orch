@@ -174,7 +174,7 @@ test('private settings card: move button, allow button, hidden when clear, no sn
   assert.equal(nodes(c.privateCard({git_private:{count:0, lines:[], pending:[unsafe(1), unsafe(2), unsafe(3)]}}), n => n.attrs?.className === 'card').length, 1);
 });
 
-test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a select saved on change', () => {
+test('Never more than (Settings > Limits): No limit by default, then 2 to 10, a select saved on change', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
   const start = src.indexOf('const LIVE_MAX_CHOICES'), end = src.indexOf('function shareCard');
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
@@ -182,18 +182,19 @@ test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a 
   vm.runInContext(src.slice(start, end), c);
   const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
   const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join(' ');
-  const card = vm.runInContext('helpersAtOnceCard', c)({});
+  const card = vm.runInContext('neverMoreRow', c)({});
   const pick = all(card, n => n.attrs?.['data-key'] === 'settings-live-max')[0];
   assert.equal(pick.tag, 'select'); assert.equal(pick.value, 'none');
   assert.deepEqual(all(pick, n => n.tag === 'option').map(o => o.children[0]), ['No limit', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
-  assert.match(text(card), /Helpers at once/); assert.match(text(card), /Any number of helpers/);
-  const four = vm.runInContext('helpersAtOnceCard', c)({live_max:4});
+  assert.match(text(card), /Never more than/); assert.doesNotMatch(text(card), /Helpers at once/); assert.match(text(card), /A hard stop for your own Start too/);
+  assert.equal(pick.attrs['aria-label'], 'Never more than');
+  const four = vm.runInContext('neverMoreRow', c)({live_max:4});
   assert.equal(all(four, n => n.attrs?.['data-key'] === 'settings-live-max')[0].value, '4');
   assert.match(text(four), /When 4 helpers are working, the next one waits in line/);
-  assert.equal(all(vm.runInContext('helpersAtOnceCard', c)({live_max:99}), n => n.tag === 'select')[0].value, 'none');
+  assert.equal(all(vm.runInContext('neverMoreRow', c)({live_max:99}), n => n.tag === 'select')[0].value, 'none');
   const limits = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
-  assert.ok(limits.includes('? helpersAtOnceCard(settings) : null'), 'on Limits only while a hard limit is set (ORCH-4530)');
-  assert.ok(src.includes("h('a', {href:'#settings/limits'}, 'Limits')"), 'Your helper points to Limits');
+  assert.ok(limits.includes("slLimitRow(settings, 'workspace.auto_max', line), neverMoreRow(settings)"), 'always on Limits, in the Helpers card (ORCH-5017)');
+  assert.ok(src.includes("h('a', {href:'#settings/limits'}, 'Limits'))"), 'Your helper points to Limits');
 });
 
 test('ORCH-227: a Settings choice shows at once with Saving…, a second click while it saves is sent after it', async () => {
@@ -230,10 +231,10 @@ test('ORCH-227: a Settings choice shows at once with Saving…, a second click w
   // a failed save falls back to what the server says
   const failed = choose('live', 4, () => Promise.resolve({ok:false}));
   await failed;
-  assert.equal(all(vm.runInContext('helpersAtOnceCard', c)({live_max:null}), n => n.tag === 'select')[0].value, 'none');
-  // Helpers at once shows the picked number at once too
+  assert.equal(all(vm.runInContext('neverMoreRow', c)({live_max:null}), n => n.tag === 'select')[0].value, 'none');
+  // Never more than shows the picked number at once too
   choose('live', 6, () => new Promise(() => {}));
-  const live = vm.runInContext('helpersAtOnceCard', c)({live_max:null});
+  const live = vm.runInContext('neverMoreRow', c)({live_max:null});
   assert.equal(all(live, n => n.tag === 'select')[0].value, '6'); assert.equal(saving(live, 'live'), 1);
   assert.ok(renders > 0);
 });
@@ -656,7 +657,7 @@ test('Settings: the kinds accepted for me are checkboxes under the switch; Draft
   assert.deepEqual(calls, [JSON.stringify(['reviewer.kinds', {kinds:['bug', 'small_bug', 'small_feature']}])]);
 });
 
-test('Settings: "Prepare tickets when I save" is on by default and saves at once through prepare.set (ORCH-741)', async () => {
+test('Settings: "Prepare new tickets when I save" is on by default and saves at once through prepare.set (ORCH-741)', async () => {
   const calls = [];
   const c = context([], {snapshot:false, addons:() => [], render:() => {}, document:{querySelector:() => null},
     act:async (op, args) => { calls.push(JSON.stringify([op, args])); return {ok:true}; }});
@@ -664,16 +665,16 @@ test('Settings: "Prepare tickets when I save" is on by default and saves at once
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8'), c);
   c.state.settings = {prepare_daily_limit:30};  // no value yet = on (the default)
   const text = n => typeof n === 'string' ? n : n.textContent != null ? String(n.textContent) : (n.children || []).map(text).join(' ');
-  const card = c.prepareCard(c.state.settings), sw = nodes(card, n => n.attrs?.role === 'switch')[0];
-  assert.equal(sw.attrs['aria-label'], 'Prepare tickets when I save'); assert.equal(sw.attrs['aria-checked'], true);
+  const card = c.prepareRow(c.state.settings), sw = nodes(card, n => n.attrs?.role === 'switch')[0];
+  assert.equal(sw.attrs['aria-label'], 'Prepare new tickets when I save'); assert.equal(sw.attrs['aria-checked'], true);
   assert.equal(sw.attrs['data-action'], 'prepare-set');
-  assert.match(text(card), /It does no work until you press Start\. At most 30 tickets a day\./);
+  assert.match(text(card), /It does no work until you press Start\./); assert.doesNotMatch(text(card), /At most/, 'the daily cap is the row under it (ORCH-5017)');
   assert.doesNotMatch(text(card), /costs/, 'an older core without a cost: no cost line');
-  assert.match(text(c.prepareCard({prepare_daily_limit:30, prepare_cost:'about $0.50'})), /At most 30 tickets a day\. Each one costs about \$0\.50\./, 'ORCH-3411: the cost next to the switch');
+  assert.match(text(c.prepareRow({prepare_daily_limit:30, prepare_cost:'about $0.50'})), /until you press Start\. Each one costs about \$0\.50\./, 'ORCH-3411: the cost next to the switch');
   await c.prepareSwitch();
   assert.deepEqual(calls, [JSON.stringify(['prepare.set', {on:false}])]);
   c.state.settings.prepare_on_save = false;
-  assert.equal(nodes(c.prepareCard(c.state.settings), n => n.attrs?.role === 'switch')[0].attrs['aria-checked'], false);
+  assert.equal(nodes(c.prepareRow(c.state.settings), n => n.attrs?.role === 'switch')[0].attrs['aria-checked'], false);
   await c.prepareSwitch();
   assert.equal(calls[1], JSON.stringify(['prepare.set', {on:true}]));
 });
