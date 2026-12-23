@@ -196,7 +196,7 @@ pub async fn call(
 /// only to a caller that has the address's token; the workspace is not named to the outside.
 fn unlinked_address() -> ApiError {
     not_allowed(
-        "The workspace of this address was unlinked from the relay after a long time without contact, so nothing is kept for it.",
+        "The workspace of this address was unlinked from the relay after a long time without contact, so nothing is kept for it. Ask the relay admin to link it again.",
     )
 }
 
