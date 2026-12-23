@@ -104,6 +104,18 @@ def test_a_text_box_in_word_is_read_once():
     assert extract.office_text(data, "docx").splitlines() == ["Around", "In the box", "After"]
 
 
+def test_a_text_box_word_saved_twice_for_old_programs_is_read_once():
+    """Word writes a drawn text box twice: for itself (Choice) and for old programs (Fallback)."""
+    mc = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+    box = "<w:txbxContent><w:p><w:r><w:t>In the box</w:t></w:r></w:p></w:txbxContent>"
+    data = word(
+        f'<w:p><w:r><w:t>Around</w:t></w:r><w:r><mc:AlternateContent xmlns:mc="{mc}">'
+        f"<mc:Choice>{box}</mc:Choice><mc:Fallback>{box}</mc:Fallback>"
+        "</mc:AlternateContent></w:r></w:p>"
+    )
+    assert extract.office_text(data, "docx").splitlines() == ["Around", "In the box"]
+
+
 # 6 ---- a short word on another line than the long one hid the file
 def test_a_short_word_may_be_on_another_line_than_the_long_one(tmp_path):
     root = workspace(tmp_path, {"notes.md": "the invoice is paid\nwe meet at 9 pm\n"})

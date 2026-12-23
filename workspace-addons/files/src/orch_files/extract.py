@@ -221,6 +221,10 @@ def _xml_texts(data: bytes, tag: str | None, para: str | tuple[str, ...]) -> lis
                 cur.append(node)
             continue
         name = node.tag.rsplit("}", 1)[-1] if isinstance(node.tag, str) else ""
+        if (
+            name == "Fallback"
+        ):  # Word and PowerPoint keep a second copy of a drawing (a text box) for old programs
+            continue
         if name in paras:
             cur = []
             out.append(cur)
