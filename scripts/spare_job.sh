@@ -17,7 +17,8 @@
 #   commands (shell, tool servers) do not get it, and wherever it still shows in the output it is replaced before
 #   the output is shown or logged.
 # The log: everything the session printed, in <git folder>/spare-job-<job>.log (or --log), also shown as it runs.
-# Exit code: the session's. No spare Mac on: the session runs here, as spare_session.sh says.
+# Exit code: the session's. No spare Mac on: nothing is started here and the code is 75, so the caller can run
+#   the job its usual way. Commits that hold the key: code 72.
 # A bridge script (R4.6): its job moves into orch with ORCH-4747 (step 3), then it is deleted.
 #
 # One time, by a person (orch refuses a helper), in the workspace that keeps the key:
@@ -29,7 +30,7 @@ die() { echo "spare-job: $*" >&2; exit 2; }
 USAGE="usage: spare_job.sh run --name <job> --brief <file> [--model <model>] [--key <profile>] [--workspace <folder>] [--log <file>]"
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 
-[ "${1:-}" = run ] || { sed -n '2,26p' "$0"; exit 2; }
+[ "${1:-}" = run ] || { sed -n '2,27p' "$0"; exit 2; }
 shift; job=""; brief=""; model=sonnet; profile=spare-mac; ws=""; log=""; inside=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -77,10 +78,17 @@ case "$(cat "$brief")" in *"$key"*) false ;; esac ||
 w=$(mktemp -d); trap 'rm -rf "$w"' EXIT
 echo "spare-job: $job starts (model $model); log: $log" >&2
 
+# What runs as the session. Only on a spare Mac (extra-power's job folders are ~/jobs/<job>): with none on,
+# spare_session.sh would run it here, and a session with every permission and a paid key is not started on this
+# computer by this command.
 # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: Claude Code keeps the key for its own calls and takes it out of what it starts
 # (shell commands, tool servers), so a job's command cannot print it or write it into the job folder by accident.
-{ bash "$(dirname "$SELF")/spare_session.sh" run --name "$job" --anthropic-key -- \
-    env CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 claude -p --model "$model" --dangerously-skip-permissions --output-format text \
+IFS= read -r -d '' AGENT <<'EOT' || true
+case "$PWD" in "$HOME"/jobs/*) ;; *) echo "spare-job: no spare Mac is on, so the job was not started." >&2; exit 75 ;; esac
+exec env CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 claude -p --model "$1" --dangerously-skip-permissions --output-format text
+EOT
+start=$(git rev-parse HEAD)
+{ bash "$(dirname "$SELF")/spare_session.sh" run --name "$job" --anthropic-key -- bash -c "$AGENT" spare-job "$model" \
     < "$brief" 2>&1; echo $? > "$w/rc"; } |
   while IFS= read -r line || [ -n "$line" ]; do
     printf '%s\n' "${line//"$key"/[key hidden]}"
@@ -88,8 +96,16 @@ echo "spare-job: $job starts (model $model); log: $log" >&2
 rc=$(cat "$w/rc" 2>/dev/null || echo 70)
 
 echo "spare-job: $job ended with code $rc. Its log: $log" >&2
+# the commits are the session's work: one that holds the key must not be pushed
+case "$(git log -p --format=%B "$start"..HEAD 2>/dev/null; cat "$(git rev-parse --absolute-git-dir)/spare-session-$job.patch" 2>/dev/null)" in
+  *"$key"*)
+    echo "spare-job: the session's commits hold the key. Do not push them. Next: git reset --hard ${start:0:12}, replace the key (it left this computer in a file), then start the job again." >&2
+    exit 72 ;;
+esac
 if [ "$rc" = 0 ]; then
-  echo "spare-job: next: look at what came back (git log -p), then push and open the pull request from here." >&2
+  echo "spare-job: next: look at what came back (git log -p ${start:0:12}..), then push and open the pull request from here." >&2
+elif [ "$rc" = 75 ]; then
+  echo "spare-job: next: start the job on this computer the usual way, or again when a spare Mac is on (extra-power status)." >&2
 else
   echo "spare-job: next: read the end of the log (tail -30 \"$log\") to see why, then start the job again." >&2
 fi

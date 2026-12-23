@@ -4,7 +4,8 @@
 #   - the key comes from `orch secret env <profile>` in the named workspace and is never a command word or in a file;
 #   - the brief is the session's prompt, the session's output is shown and kept in the log, with the key replaced;
 #   - the session's commits come back and the command ends with the session's exit code;
-#   - a key already in the environment is used as it is; a missing brief or a brief holding the key refuses the start.
+#   - a key already in the environment is used as it is; a missing brief or a brief holding the key refuses the start;
+#   - with no spare Mac on nothing runs on this computer; commits that hold the key are named and not to be pushed.
 # Run: scripts/test-spare-job.sh
 set -u
 D=$(cd "$(dirname "$0")" && pwd); C="$D/spare_job.sh"
@@ -33,6 +34,7 @@ printf '%s\n' "$@" >> "$S/words.log"
 [ "$1" = --with-anthropic-key ] || exit 98
 shift 2
 [ -n "${ANTHROPIC_API_KEY:-}" ] || exit 2
+[ "${EP_MODE:-on}" = off ] && exec "$@"
 top=$(git rev-parse --show-toplevel); m="$S/mac/jobs"; mkdir -p "$m/$job"
 snap=$(cd "$top" && export GIT_INDEX_FILE="$S/idx" && git read-tree HEAD && git add -A . && git commit-tree "$(git write-tree)" -m snapshot)
 git init -q --bare "$m/$job.git" 2>/dev/null
@@ -49,7 +51,8 @@ echo "claude: words: $*"
 echo "claude: in $PWD, scrub=${CLAUDE_CODE_SUBPROCESS_ENV_SCRUB:-off}"
 echo "claude: brief was: $prompt"
 echo "careless: ${ANTHROPIC_API_KEY:-none} and again ${ANTHROPIC_API_KEY:-none}" >&2
-echo "$prompt" > done.txt && git add done.txt && git commit -qm "Do the brief" || exit 90
+[ -z "${CLAUDE_LEAK:-}" ] || echo "${ANTHROPIC_API_KEY:-none}" > kept.txt
+echo "$prompt" > done.txt && git add -A && git commit -qm "Do the brief" || exit 90
 exit "${CLAUDE_EXIT:-0}"
 EOF
 chmod +x "$S/bin/orch" "$S/bin/claude"
@@ -105,5 +108,20 @@ out=$(run --name job3 --brief 2>&1); rc=$?
 out=$(run --name job3 --brief "$S/brief.md" --key other 2>&1); rc=$?
 [ $rc = 1 ] && echo "$out" | grep -q "no profile named other" || fail "a missing profile: $rc $out"
 [ -s "$S/words.log" ] && fail "a missing profile still reached extra-power"
+
+
+# 4. no spare Mac on: nothing is started on this computer, code 75
+before=$(git rev-parse HEAD)
+out=$(EP_MODE=off ANTHROPIC_API_KEY="$KEY" run --name job4 --brief "$S/brief.md" 2>"$S/err"); rc=$?
+[ $rc = 75 ] && echo "$out" | grep -q "no spare Mac is on" || fail "no spare Mac: $rc $out $(cat "$S/err")"
+echo "$out" | grep -q "claude:" && fail "the session ran on this computer"
+grep -q "next: start the job on this computer the usual way" "$S/err" || fail "no spare Mac: no next step: $(cat "$S/err")"
+[ "$(git rev-parse HEAD)" = "$before" ] || fail "no spare Mac: the branch changed"
+
+# 5. a session that commits the key: the command says so and ends with 72 (the env scrub is what prevents it)
+echo "say three" > "$S/brief3.md"
+out=$(CLAUDE_LEAK=1 ANTHROPIC_API_KEY="$KEY" run --name job5 --brief "$S/brief3.md" 2>"$S/err"); rc=$?
+[ $rc = 72 ] && grep -q "hold the key. Do not push" "$S/err" || fail "commits with the key: $rc $(cat "$S/err")"
+grep -q "$KEY" "$S/err" && fail "the warning printed the key"
 
 echo "test-spare-job: PASS"
