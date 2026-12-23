@@ -456,6 +456,7 @@
       banner.scrollIntoView?.({block: 'nearest'});
     });
     // a skill's form ends lower down, so its buttons stand under the steps; a long one-text file keeps them at the foot
+    if (more) cancel.className = 'btn outline';
     box.replaceChildren(banner, unsaved, ...main, ...(more
       ? [h('div', {className: 'actions'}, cancel, save), h('section', {className: 'stack sheet-section', 'aria-label': 'More about this skill'}, more)]
       : [h('div', {className: 'sheet-actions'}, save, cancel)]));
