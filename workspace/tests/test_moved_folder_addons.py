@@ -52,7 +52,7 @@ def test_a_no_counts_under_every_spelling_of_the_folder(on):
     if not other.exists():
         other.symlink_to(
             on, target_is_directory=True
-        )  # a case-sensitive disk: another name for the same folder
+        )  # case-sensitive disk: a second name for it
     items[0]["workspace"] = str(other)
     addons._write_consents(items)
     addons.drop_consent(on, "sync")
