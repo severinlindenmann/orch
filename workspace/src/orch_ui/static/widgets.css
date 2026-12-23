@@ -2969,6 +2969,13 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-start-grid>.x-start.is-off{border-style:dashed;background:transparent}
 .device-app .x-start-name{display:grid;min-width:0;gap:2px;min-height:2.5rem;align-content:center}
 .device-app .x-start-busy{color:var(--needs-you)}
+.device-app .x-start-more{flex:none;margin-left:auto}
+.device-app .x-start:has(.x-start-more[open]){overflow:visible}
+.device-app .x-away{margin-top:var(--s3)}
+.device-app .x-away>summary{min-height:var(--touch);color:var(--text-muted)}
+.device-app .x-away>.card{margin-top:var(--s1)}
+.device-app .x-away-row{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) var(--s4)}
+.device-app .x-away-row+.x-away-row{border-top:1px solid var(--border)}
 .device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
 .device-app .x-start-body>.meta{margin:0}
 .device-app .x-start-open{justify-content:center;width:100%}

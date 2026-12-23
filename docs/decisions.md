@@ -37,6 +37,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   rule that a workspace in another network is never listed. Places from a link are kept only after a tap; local
   addresses stay in their browser. Owner picked option A and draft A and approved "Saved places", "Add place",
   "Share my places".
+- 2026-12-22 (ORCH-4525, owner): **a person hides workspaces from their own lists**, kept on the relay per person ("Hide
+  per person", ORCH-4249 q4), so the dashboard switcher, Your workspaces and the phone show the same list. Words
+  approved with the look (ORCH-4810 q1): Hide, Hidden (N), Show. Only the list changes: rights, chats, notifications and
+  the count of what needs the person stay, and a hidden workspace still opens.
 - 2026-11-21 (ORCH-1121, owner): The orch monorepo is licensed under the Apache License 2.0 (was PolyForm
   Noncommercial 1.0.0). The copyright line lives in `NOTICE`.
 - 2026-11-19 (ORCH-853): A moved workspace folder keeps its saved keys only through `orch workspace move-here`, run by
