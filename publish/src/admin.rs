@@ -249,6 +249,23 @@ struct PatchWs {
     rights: Option<Rights>,
 }
 
+/// The workspace's rights with those the body's `rights` names set to their new value.
+fn named_rights(raw: &Value, now: &Rights) -> Rights {
+    let named = |k: &str, old: bool| raw["rights"][k].as_bool().unwrap_or(old);
+    Rights {
+        files: named("files", now.files),
+        apps: named("apps", now.apps),
+        permanent: named("permanent", now.permanent),
+        public: named("public", now.public),
+    }
+}
+
+/// The JSON body of an admin call. Read by the handler after `check`, never by an extractor: a call without the
+/// admin key is answered 401 whatever its body, and a wrong body gets a refusal in the API's own form.
+fn body_json<T: serde::de::DeserializeOwned>(body: &Bytes, form: &str) -> ApiResult<T> {
+    serde_json::from_slice(body).map_err(|_| ApiError::invalid(format!("Send {form}.")))
+}
+
 fn get_ws(st: &State, id: &str) -> ApiResult<Workspace> {
     db::get_workspace(&st.db.lock().unwrap(), id)?
         .ok_or_else(|| ApiError::not_found("No such workspace."))
@@ -270,6 +287,11 @@ async fn ws_patch(
     let tx = c.transaction()?;
     let mut w =
         db::get_workspace(&tx, &id)?.ok_or_else(|| ApiError::not_found("No such workspace."))?;
+    // a right the body does not name stays as it is: `{"rights": {"public": true}}` takes no other right away
+    let b = PatchWs {
+        rights: b.rights.map(|_| named_rights(&raw, &w.rights)),
+        ..b
+    };
     if lk.has_look() {
         crate::look::admin_allowed(&w.look_by)?;
     }
@@ -302,6 +324,7 @@ async fn ws_patch(
 struct Rev {
     rev: String,
 }
+const REV_FORM: &str = "{\"rev\": \"<rev of the change you looked at>\"}";
 
 fn stale_or_none(st: &State, id: &str) -> ApiError {
     match db::get_workspace(&st.db.lock().unwrap(), id) {
@@ -317,9 +340,10 @@ async fn profile_approve(
     St(st): St<State>,
     h: HeaderMap,
     Path(id): Path<String>,
-    Json(b): Json<Rev>,
+    body: Bytes,
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
+    let b: Rev = body_json(&body, REV_FORM)?;
     if db::approve_pending(&st.db.lock().unwrap(), &id, &b.rev)? == 0 {
         return Err(stale_or_none(&st, &id));
     }
@@ -331,9 +355,10 @@ async fn profile_reject(
     St(st): St<State>,
     h: HeaderMap,
     Path(id): Path<String>,
-    Json(b): Json<Rev>,
+    body: Bytes,
 ) -> ApiResult<StatusCode> {
     check(&st, &h)?;
+    let b: Rev = body_json(&body, REV_FORM)?;
     if db::reject_pending(&st.db.lock().unwrap(), &id, &b.rev)? == 0 {
         return Err(stale_or_none(&st, &id));
     }
@@ -526,16 +551,24 @@ struct MoveTo {
     to: String,
 }
 
+#[derive(Deserialize)]
+struct MoveQ {
+    to: Option<String>,
+}
+
 /// What moving an app to another workspace would do. A separate GET route, so an older server answers 404
 /// instead of moving.
 async fn app_move_preview(
     St(st): St<State>,
     h: HeaderMap,
     Path(n): Path<String>,
-    Query(q): Query<MoveTo>,
+    Query(q): Query<MoveQ>,
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
-    apps::move_to(&st, &n, &q.to, false).await.map(Json)
+    let to = q.to.ok_or_else(|| {
+        ApiError::invalid("Name the workspace to move the app to: ?to=<workspace id>.")
+    })?;
+    apps::move_to(&st, &n, &to, false).await.map(Json)
 }
 
 /// Move an app to another workspace: name, code, data and variables kept (ORCH-2844).
@@ -543,8 +576,9 @@ async fn app_move(
     St(st): St<State>,
     h: HeaderMap,
     Path(n): Path<String>,
-    Json(b): Json<MoveTo>,
+    body: Bytes,
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
+    let b: MoveTo = body_json(&body, "{\"to\": \"<workspace id>\"}")?;
     apps::move_to(&st, &n, &b.to, true).await.map(Json)
 }
