@@ -200,7 +200,7 @@ def test_crash_between_make_and_record_resends_made_with_same_id(proj, run, conn
 
 
 class _Died(BaseException):
-    """The process is gone: nothing catches it (an ordinary error only holds the message for the next pull)."""
+    """The process is gone: nothing catches it (an ordinary error only holds the message back)."""
 
 
 def _crash_on_results(orig):
