@@ -63,13 +63,18 @@ def clean_reason(reason: str | None) -> str | None:
 
 
 def pause(root: Path, by: str, reason: str | None = None) -> dict:
-    """Pause automation. Pausing again keeps the first record (who paused it, when and why)."""
+    """Pause automation. Pausing again keeps the first record (who paused it, when and why); only a person
+    pausing over a pause no person set puts their name on it, so no helper lifts it afterwards (ORCH-5171)."""
     rec = paused(root)
+    stamp = {"by": by, "at": datetime.now(UTC).isoformat(timespec="seconds")}
     if rec is None:
-        rec = {"by": by, "at": datetime.now(UTC).isoformat(timespec="seconds")}
+        rec = stamp
         why = clean_reason(reason)
         if why:
             rec["reason"] = why
+        _write(_paused_path(root), rec)
+    elif by.startswith("human:") and not str(rec.get("by") or "").startswith("human:"):
+        rec = {**rec, **stamp}
         _write(_paused_path(root), rec)
     return rec
 

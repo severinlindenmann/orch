@@ -109,7 +109,8 @@ or close anything.
     orch relay group send-file <host> <group id> <file> --click  # the human's click shares a file with the group
     orch relay group leave <host> <group id>
 
-The human removes a member with `orch relay group remove <ticket> <workspace>` (never run it yourself).
+The human removes a member with `orch relay group remove <ticket> <workspace>` (refused to a helper). A question you
+send on with `group ask` stays open for the human: the member's answer is kept as a note on the ticket.
 You never add a workspace yourself: `ask-add` puts an Add / Not now card to the human, and only their Add adds it.
 @ asks one helper: a group text answers only when it names your workspace (`--to`); without a name every helper
 stays quiet. Name the helper you ask with `--to`, never in the text alone.

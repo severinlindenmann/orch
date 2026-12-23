@@ -67,11 +67,15 @@ def test_a_helper_never_lifts_a_persons_pause(proj, run, monkeypatch):
     assert run("resume", "--by", "human:t")[0] == 0 and brake.paused(proj) is None
 
 
-def test_a_helper_lifts_its_own_pause(proj, run, monkeypatch):
+def test_a_helper_lifts_its_own_pause_until_a_person_pauses_too(proj, run, monkeypatch):
     _new(proj)
     monkeypatch.setenv("ORCH_AGENT", "claude-code")
-    assert run("pause")[0] == 0 and brake.paused(proj)["by"] == "agent:claude-code"
+    assert run("pause", "--reason", "too many runs")[0] == 0 and brake.paused(proj)["by"] == "agent:claude-code"
     assert run("resume")[0] == 0 and brake.paused(proj) is None
+    run("pause", "--reason", "too many runs")
+    brake.pause(proj, "human:t")  # the person pauses as well: the pause is theirs now, the reason stays
+    assert brake.paused(proj)["by"] == "human:t" and brake.paused(proj)["reason"] == "too many runs"
+    assert run("resume")[0] == 2 and brake.paused(proj) is not None
 
 
 # every identity orch's own automation starts a helper as (the add-ons start through `orch run start --by`)
