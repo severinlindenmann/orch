@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import when
+from . import store, when
 
 NEAR_PCT = 80.0  # more than this share of a limit used: warn
 LIMIT_WORDS = {"5h": "5-hour", "week": "weekly", "month": "monthly"}
@@ -49,7 +49,7 @@ def _pick(accounts: list[dict], root: Path) -> tuple[str, str, dict | None] | No
     label = row["label"]
     word = LIMIT_WORDS.get(name)
     if name == "until" and lim and lim.get("until"):
-        what = f"its limit until {str(lim['until'])[:10]}"
+        what = f"its limit until {store.last_day(lim['until'], when.zone(root))}"
     else:
         what = f"its {word} limit" if word else "its limit"
     used = share * cap / 100.0

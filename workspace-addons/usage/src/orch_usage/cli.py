@@ -162,27 +162,6 @@ def parse_period(text: str | None) -> str | None:
     return p
 
 
-def parse_time(text: str, now: datetime | None = None) -> str:
-    """YYYY-MM-DD (to the end of that day, this computer's time), YYYY-MM-DDTHH:MM (this computer's time), or
-    a full time with Z or an offset. Must be in the future. Returns UTC 'YYYY-MM-DDTHH:MM:SSZ'."""
-    now = now or datetime.now(UTC)
-    t = (text or "").strip()
-    try:
-        if re.fullmatch(r"\d{4}-\d\d-\d\d", t):
-            d = datetime.strptime(t, "%Y-%m-%d") + timedelta(days=1)
-            when = d.astimezone()  # naive -> this computer's zone
-        else:
-            when = datetime.fromisoformat(t)
-            if when.tzinfo is None:
-                when = when.astimezone()
-    except ValueError:
-        raise Refused(f"'{text}' is not a date. Write it like 2026-11-20 or 2026-11-20T18:00.") from None
-    when = when.astimezone(UTC).replace(microsecond=0)
-    if when <= now:
-        raise Refused(f"{text} has already passed. Pick a time in the future.")
-    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 # ---------------------------------------------------------------- share words (ORCH-657)
 
 _KIND_IN = {
@@ -526,7 +505,7 @@ def _rule_text(rule: dict, tz=None) -> str:
     for lim in rule["limits"]:
         p = PERIOD_WORDS[lim["period"]]
         if lim["period"] == "until":
-            p = f"until {lim['until'][:10]}"
+            p = f"until {store.last_day(lim['until'], tz)}"
         parts.append(
             f"{store.fmt_value(lim['value'], lim['unit'])} per {p}"
             if lim["period"] != "until"
@@ -883,7 +862,7 @@ def run(args) -> int:
             store.set_model_stop(a, rows, who, args.model.strip().lower(), value, end)
         elif cmd == "limit":
             value, unit = parse_value(args.value)
-            until = parse_time(args.until) if args.until else None
+            until = when.parse_end(args.until, at, tz) if args.until else None
             store.set_limit(a, rows, who, value, unit, parse_period(args.period), until, end)
             if args.resets:
                 store.set_resets(a, rows, who, parse_resets_day(args.resets))
@@ -892,7 +871,7 @@ def run(args) -> int:
                     if lim["period"] == "until" and "since" not in lim:
                         lim["since"] = store.now()
         elif cmd == "period":
-            until = parse_time(args.until) if args.until else None
+            until = when.parse_end(args.until, at, tz) if args.until else None
             store.set_period(a, rows, who, parse_period(args.new), parse_period(args.of), until, end)
             for lim in a["rule"]["limits"]:
                 if lim["period"] == "until" and "since" not in lim:
