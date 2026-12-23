@@ -242,13 +242,36 @@ BROKEN_FIX = "fix the JSON by hand, or delete the file to drop the ticket"
 
 
 def broken_file(name: str) -> str:
-    """The one sentence for a ticket file that holds no valid JSON (ORCH-2019): list, show and doctor."""
+    """The one sentence for a ticket file that holds no valid JSON (ORCH-2019): list, show, doctor, counts,
+    needs and the dashboard (ORCH-5108)."""
     return f"The ticket file .orch/tickets/{name} is broken (not valid JSON): {BROKEN_FIX}."
 
 
-def _broken_with_key(root: Path, want: str) -> Refused | None:
-    """Why a key was not found when some ticket files are broken: the file that still names the key, else
-    the broken files it may be in. Only the broken files are read, and only on this miss."""
+def broken_files(root: Path) -> list[dict]:
+    """[{file, text}] of every ticket file that holds no valid JSON, text = broken_file: what a listing
+    leaves out and has to say (ORCH-5108)."""
+    from orch import ticketindex
+
+    return [{"file": name, "text": broken_file(name)} for name in ticketindex.broken(root)]
+
+
+def broken_ticket(root: Path, ref: str) -> dict | None:
+    """Why the ticket a page asked for (an id or a key) was not found, when a broken ticket file is the
+    reason: {text, sure}, the words of `orch ticket show`. sure is False when no broken file names the key, so
+    it may also be a key that never existed. None when no ticket file is broken (ORCH-5108)."""
+    from orch import ticketindex
+
+    if _KEY_RE.match(ref):
+        found = _broken_with_key(root, ref.upper())
+        return {"text": str(found[0]), "sure": found[1]} if found else None
+    if f"{ref}.json" in ticketindex.broken(root):
+        return {"text": f"Ticket {ref} can't be read. " + broken_file(f"{ref}.json"), "sure": True}
+    return None
+
+
+def _broken_with_key(root: Path, want: str) -> tuple[Refused, bool] | None:
+    """Why a key was not found when some ticket files are broken: the file that still names the key (True),
+    else the broken files it may be in (False). Only the broken files are read, and only on this miss."""
     from orch import ticketindex
 
     bad = ticketindex.broken(root)
@@ -261,11 +284,11 @@ def _broken_with_key(root: Path, want: str) -> Refused | None:
         except OSError:
             continue
         if rx.search(text):
-            return Refused(f"Ticket {want} can't be read. " + broken_file(name))
+            return Refused(f"Ticket {want} can't be read. " + broken_file(name)), True
     files = ", ".join(bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
     return Refused(
         f"Ticket {want} doesn't exist here, or it is in a broken ticket file ({files}): {BROKEN_FIX}."
-    )
+    ), False
 
 
 def resolve(root: Path, ref, *, follow_moved: bool = False, notice=None):
@@ -287,7 +310,7 @@ def resolve(root: Path, ref, *, follow_moved: bool = False, notice=None):
             return t["id"]
     broken = _broken_with_key(root, want)
     if broken is not None:
-        raise broken
+        raise broken[0]
     raise Refused(f"Ticket {ref} doesn't exist. Run `orch ticket list` to see your tickets.")
 
 

@@ -193,3 +193,28 @@ def test_save_refuses_over_a_broken_file_and_keeps_it(broken, proj, text):
         tickets.save(proj, ticket)
     assert FIX in str(e.value) and p.name in str(e.value)
     assert p.read_bytes() == before
+
+
+def test_counts_and_needs_name_the_broken_file(broken, run):
+    """ORCH-5108: the numbers leave the ticket out, so they say which file is missing from them."""
+    tid, _, p = broken(lambda good: good[:200])
+    line = f"The ticket file .orch/tickets/{tid}.json is broken (not valid JSON): {FIX}."
+    assert run("counts")[1].count(line) == 1
+    assert run("needs")[1].count(line) == 1
+    assert json.loads(run("counts", "--json")[1])["broken_files"] == [{"file": f"{tid}.json", "text": line}]
+    p.unlink()
+    assert "is broken" not in run("counts")[1] + run("needs")[1]
+    assert json.loads(run("counts", "--json")[1])["broken_files"] == []
+
+
+def test_broken_ticket_tells_why_a_page_finds_nothing(broken, proj):
+    """ORCH-5108: the dashboard's ticket page, asked by key (any case) or id."""
+    tid, key, p = broken(lambda good: good.replace('"title"', "title", 1))
+    for ref in (key, key.lower(), tid):
+        why = tickets.broken_ticket(proj, ref)
+        assert why["sure"] is True and tickets.broken_file(f"{tid}.json") in why["text"]
+    other = tickets.broken_ticket(proj, key.split("-")[0] + "-999")
+    assert other["sure"] is False and f"{tid}.json" in other["text"]
+    assert tickets.broken_ticket(proj, "t_nosuch1") is None
+    p.unlink()
+    assert tickets.broken_ticket(proj, key) is None

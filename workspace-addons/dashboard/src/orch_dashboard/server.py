@@ -1778,7 +1778,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if (
             m_ticket
         ):  # one whole ticket (ORCH-522): a cut-short live row or a finished ticket not in the live state
-            from .data import read_ticket, ticket_id
+            from .data import broken_ticket, read_ticket, ticket_id
 
             ref = m_ticket.group(1)
             held = getattr(self.server, "state_cache", None)
@@ -1798,7 +1798,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if t is None:
                 # 200 with no ticket, not 404: a 404 is a console error in the page, and a bad address on the
                 # ticket page is an ordinary "not found" there, not a failure
-                return self._send(200, b'{"ticket":null}', "application/json", {"Cache-Control": "no-store"})
+                # (ORCH-5108: with the reason when its file is broken)
+                why = broken_ticket(self.root, ref)
+                gone = json.dumps({"ticket": None, **({"broken": why} if why else {})}).encode()
+                return self._send(200, gone, "application/json", {"Cache-Control": "no-store"})
             body = json.dumps({"ticket": t}).encode()
             hdr = {"Cache-Control": "no-store"}
             if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
