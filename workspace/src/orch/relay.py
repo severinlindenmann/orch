@@ -3311,6 +3311,12 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
         return _apply_verdict(root, msg, asked, final)
     if (card := _card_plain(root, msg, asked)) is not None:
         return card
+    if asked.get("group") and asked.get("for_person") is True:
+        # ORCH-5171: a helper handed this question on; only the person's answer closes it
+        from orch import chat_groups
+
+        chat_groups.note_answer_for_person(root, asked, msg)
+        return f"kept as a note on {asked['ticket']}: only the person answers {asked['question_id']}", None
     by, via = _answer_by(msg, asked, root)
     try:
         digest = asked.get("question_digest")
