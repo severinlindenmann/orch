@@ -1415,6 +1415,9 @@ def env_via() -> str:
     return v if re.fullmatch(r"[a-z][a-z0-9-]{1,23}", v) else "cli"
 
 
+_env_via = env_via  # the old name, for ORCH-4904 (written before the rename): gone once that is merged
+
+
 _ADDON_NAME_RE = re.compile(r"[a-z][a-z0-9-]{1,31}")
 
 
