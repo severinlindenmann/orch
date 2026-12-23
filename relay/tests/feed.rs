@@ -304,6 +304,16 @@ async fn an_unlinked_workspace_gets_no_answer_from_a_device() {
             [&a.id],
         )
         .unwrap();
+    let to_a = || -> i64 {
+        let c = t.app.db.lock().unwrap();
+        c.query_row(
+            "SELECT COUNT(*) FROM messages WHERE to_addr=?1",
+            [&a.id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let before = to_a();
     let (s, v) = dsend(
         &t,
         &phone,
@@ -318,18 +328,15 @@ async fn an_unlinked_workspace_gets_no_answer_from_a_device() {
     .await;
     assert_eq!(s, 403, "{v}");
     assert!(v.to_string().contains("unlinked"), "{v}");
-    let c = t.app.db.lock().unwrap();
-    let n = |sql: &str| -> i64 { c.query_row(sql, [&a.id], |r| r.get(0)).unwrap() };
-    assert_eq!(
-        n("SELECT COUNT(*) FROM messages WHERE to_addr=?1"),
-        0,
-        "nothing is stored for it"
-    );
-    assert_eq!(
-        n("SELECT COUNT(*) FROM item_state WHERE ?1<>''"),
-        0,
-        "nothing is settled"
-    );
+    assert_eq!(to_a(), before, "nothing is stored for it");
+    let settled: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM item_state", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(settled, 0, "nothing is settled");
 }
 
 #[tokio::test]
