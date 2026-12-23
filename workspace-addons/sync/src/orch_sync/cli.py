@@ -176,9 +176,35 @@ def _copy(root, args):
             text += f" Damaged or not possible here: {', '.join(r['failed'][:5])}" + (
                 f" and {len(r['failed']) - 5} more." if len(r["failed"]) > 5 else "."
             )
-        return r, text + " See them: orch ticket list"
+        if r["starter_removed"]:
+            text += " The unused starter task made way for them."
+        return r, f"{text}\n{set_again(root, r)}\nSee them: orch ticket list"
     result = safecopy.status(root)
     return result, copy_line(result)
+
+
+def set_again(root, r):
+    """What a restore can't bring back, said after it (ORCH-5202)."""
+    from orch import config
+
+    lines = [
+        "Set again on this computer (the copy does not hold them):",
+        "- settings: your AI tool, the workspace name, the add-ons and their choices",
+    ]
+    if r["code"] and r["code"] != config.workspace_code(root):
+        lines.append(
+            f"- the ticket code, so new tickets go on as {r['code']}: orch config set workspace.code {r['code']}"
+        )
+    lines += [
+        "- logins and keys",
+        "- the encrypted copy: orch sync copy on <folder>. It gets a new recovery code, write that one down.",
+        "Spaces and your private notes are not in the copy either.",
+    ]
+    if r["synced"]:
+        lines.append(
+            'History: this workspace was synced before. Lines orch can\'t prove are your own stay "not verified here".'
+        )
+    return "\n".join(lines)
 
 
 def status_line(s):

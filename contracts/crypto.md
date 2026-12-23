@@ -147,5 +147,8 @@ and the workspace's folder name. Code: `workspace-addons/sync/src/orch_sync/safe
   "synced", "files": [[path in .orch, size, [part names]], ...]}`, written last. The newest 14 stay; parts no day needs are removed.
 - `synced`: sync was on once in this workspace, so it may hold another computer's history lines; a restore then shows them
   as unverified, as before (history.md). Missing counts as true.
+- A restore needs a workspace with no tickets; the unused starter task of `orch init` does not count and makes way. It then
+  says what is not in the copy and must be set again (settings, logins and keys, a new encrypted copy) and, for a
+  `synced` copy, that unproven history lines stay "not verified here".
 - In the copy: `ticket-counter.json`, `tickets/` (with files and evidence), `evidence/`, `chat/`, `run/own-lines/`. Never: `secrets/`,
   settings, links, files and folders named like a key (`.env`, `*.pem`, ...).
