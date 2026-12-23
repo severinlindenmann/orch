@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from orch import adapters, harness, net, reminder_settings, skills
@@ -307,22 +308,22 @@ def recommended(root: Path, yes: bool = False, interactive: bool = False) -> lis
 def _login_works(name: str) -> tuple[bool | None, str | None]:
     """(signed in?, its sign-in command) for a built-in helper tool, by its own status command (health
     recipe). None: the tool has no login check or gave no readable answer."""
-    import shutil
-
     from orch import health
 
     for r in health.helper_recipes():
         if r["name"] != name:
             continue
-        binary = shutil.which(r["command"][0])
+        binary = adapters.find_binary(r["command"][0])  # as detect() found it, also outside the PATH
         if not binary:
             return None, None
-        works, _ = health.ask(binary, {**r, "timeout": 5})
+        env = adapters.with_binary_dir(dict(os.environ), [binary])
+        works, _ = health.ask(binary, {**r, "timeout": 5}, env=env)
         return works, health.sign_in_command(name)
     return None, None
 
 
 _SIGNED_OUT: set[str] = set()  # roots where init picked a helper that is not signed in
+_PASSED_OVER: dict[str, str] = {}  # root -> the line about a helper init passed over (not signed in)
 
 
 def picked_signed_out(root: Path) -> bool:
@@ -335,14 +336,36 @@ def picked_signed_out(root: Path) -> bool:
 def _signed_in_first(found: list[dict]) -> tuple[dict, str | None]:
     """init --yes: the first found helper that is signed in (e2e r12: it took a signed-out helper and the
     first Home was blocked). The first found one stays when it is signed in or cannot tell; when none is
-    signed in it stays too, with the words init puts after its name."""
+    signed in it stays too, with the words init puts after its name. When another one is picked, the second
+    value is the line init ends with: which helper was passed over and how to use it (ORCH-4460)."""
     works, how = _login_works(found[0]["name"])
     if works is not False:
         return found[0], None
     for r in found[1:]:
         if _login_works(r["name"])[0] is True:
-            return r, None
+            label = found[0]["label"]
+            run = f"run {how}" if how else "sign in to it"
+            return r, (
+                f"{label} is installed too but not signed in, so orch picked {r['label']}. To use {label}: "
+                f"{run}, then run orch config set workspace.agent {found[0]['name']}"
+            )
     return found[0], f"not signed in yet: run {how}" if how else "not signed in yet"
+
+
+def reach_note(root: Path) -> str | None:
+    """What the chosen helper can not reach at this workspace's permission level (no network), or None."""
+    from orch import config
+
+    name = config.agent_name(root)
+    try:
+        return adapters.permission_note(name, root) if name else None
+    except Refused:
+        return None  # a name whose settings are gone: orch agents says so
+
+
+def passed_over_note(root: Path) -> str | None:
+    """The line init ends with when it passed over a helper that is not signed in, once."""
+    return _PASSED_OVER.pop(str(root), None)
 
 
 def _helper_line(label: str, more: str | None = None) -> str:
@@ -372,6 +395,9 @@ def choose_agent(root: Path, yes: bool = False, interactive: bool = False) -> st
     if yes or not interactive:
         pick, why = _signed_in_first(found)
         _save(root, pick["name"])
+        if why and pick is not found[0]:  # the pick itself is signed in: the line is about the other one
+            _PASSED_OVER[str(root)] = why
+            why = None
         if why:
             _SIGNED_OUT.add(str(root))
         return _helper_line(pick["label"], why)

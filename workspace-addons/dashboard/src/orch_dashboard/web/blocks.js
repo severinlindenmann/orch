@@ -102,11 +102,13 @@ const OrchBlocks = (() => {
   const hm = d => typeof window !== 'undefined' && window.UI?.clock ? window.UI.clock(d) : d.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit', hour12: false});
   const dayLabel = d => typeof window !== 'undefined' && window.UI?.stamp ? window.UI.stamp(d, {time: false}) : d.toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'});
   function duration(sec) {
-    const n = Number(sec);
-    if (!Number.isFinite(n)) return '';
-    if (n < 60) return Math.round(n) + ' s';
-    if (n < 3600) return Math.floor(n / 60) + ' min' + (Math.round(n % 60) ? ' ' + Math.round(n % 60) + ' s' : '');
-    return Math.floor(n / 3600) + ' h ' + Math.round((n % 3600) / 60) + ' min';
+    if (!Number.isFinite(Number(sec))) return '';
+    // rounded first, to the unit shown last: rounding the rest alone read "59 min 60 s" and "1 h 60 min"
+    const n = Math.round(Number(sec));
+    if (n < 60) return n + ' s';
+    if (n < 3600) return Math.floor(n / 60) + ' min' + (n % 60 ? ' ' + n % 60 + ' s' : '');
+    const m = Math.round(n / 60);
+    return Math.floor(m / 60) + ' h ' + m % 60 + ' min';
   }
   function cell(col, v) {
     const td = el('td');

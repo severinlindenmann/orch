@@ -352,7 +352,7 @@
     if (d.type === 'orch.idea.done' && validId(d.order)) asked.get(d.id)({order: d.order});
     else if (d.type === 'orch.send.done' && validId(d.ticket)) {
       // "Sent" only when orch says the words were delivered to the agent or queued for it; anything else is an error
-      if (d.delivered === true || d.queued === true) asked.get(d.id)({ticket: d.ticket, delivered: d.delivered === true});
+      if (d.delivered === true || d.queued === true) asked.get(d.id)({ticket: d.ticket, delivered: d.delivered === true, started: d.started === true, busy: d.busy !== false});  // no busy: an older dashboard
       else asked.get(d.id)({error: 'orch did not confirm that your message was saved.'});
     }
     else if (d.type === 'orch.ask.done' && ['delivered', 'queued', 'partial'].includes(d.state)) asked.get(d.id)({state: d.state, said: typeof d.said === 'string' ? d.said.slice(0, 300) : ''});
@@ -409,25 +409,34 @@
     const say = value => { status.textContent = value; status.hidden = !value; };
     const writing = on => { note.hidden = send.hidden = cancel.hidden = !on; plan.hidden = change.hidden = on; if (on) note.focus(); };
     const busy = on => { for (const b of [plan, change, send, cancel]) b.disabled = on || (b === send && !note.value.trim()); note.readOnly = on; };
-    async function go(words, sent) {
+    // What happened to your words (ORCH-5116): a helper took them, this click started one, a helper is busy, or none could start.
+    async function go(words, doing) {
       busy(true); say('Sending…');
       const result = await toAgent(order.id, words);
       busy(false);
-      if (result.ticket) { note.value = ''; writing(false); plan.hidden = change.hidden = true; say(result.delivered ? sent : 'Saved. Your helper gets it as soon as it is free.'); if (onSent) setTimeout(onSent, 8000); return; }
+      if (result.ticket) {
+        const stuck = !result.delivered && !result.started && !result.busy;
+        note.value = ''; writing(false); plan.hidden = change.hidden = true;
+        say(result.delivered ? 'Sent. Your helper is ' + doing : result.started ? 'Sent. Your helper has started and is ' + doing
+          : stuck ? 'Saved, but no helper could start. Open the ticket to start one.' : 'Saved. Your helper gets it as soon as it is free.');
+        if (stuck) box.append(tail(ticket(order.id, 'Open the ticket', false)));  // stays until you open it: no redraw takes it away
+        else if (onSent) setTimeout(onSent, 8000);
+        return;
+      }
       say((result.error ? result.error + ' ' : "That didn't work. ") + 'Nothing was sent.');
     }
     note.addEventListener('input', () => { send.disabled = !note.value.trim(); });
-    plan.addEventListener('click', () => go(PLAN_TEXT, 'Sent. Your helper is planning the run; the proposal shows up here.'));
+    plan.addEventListener('click', () => go(PLAN_TEXT, 'planning the run; the proposal shows up here.'));
     change.addEventListener('click', () => { say(''); writing(true); });
     cancel.addEventListener('click', () => { writing(false); say(''); });
-    send.addEventListener('click', () => { const words = note.value.trim(); if (words) go('Change the draft: ' + words, 'Sent. Your helper is changing the draft.'); });
+    send.addEventListener('click', () => { const words = note.value.trim(); if (words) go('Change the draft: ' + words, 'changing the draft.'); });
     box.append(group('actions', plan, change), note, group('actions', send, cancel), status);
     return box;
   }
   // A draft waits for you only once the agent filed its own version (agent_draft) and its turn ended (not working).
   // ORCH-4755: signed out, no helper started: the page says so with Sign in; core starts the helper after it.
   const draftNote = o => {
-    if (!o.signin) return meta(o.working ? 'Your helper is working on the draft.' : 'Waiting for your helper to write the first draft.');
+    if (!o.signin) return meta(o.planning ? 'Your helper is planning the run.' : o.working ? 'Your helper is working on the draft.' : 'Waiting for your helper to write the first draft.');
     const el = group('row', meta('Your helper is not signed in yet. It writes the first draft after you sign in.'));
     if (embedded()) el.append(link('Sign in', '/#sign-in'));
     return el;
@@ -958,7 +967,7 @@
   }
   async function read(path, signal) {
     const response = await fetch(prefix + path, {signal});
-    if (!response.ok) throw new Error('Read failed');
+    if (!response.ok) throw Object.assign(new Error('Read failed'), {status: response.status});
     const data = await response.json();
     if (!data || typeof data !== 'object' || data.error) throw new Error('Read failed');
     return data;
@@ -1113,6 +1122,10 @@
     } catch (error) {
       if (serial !== request) return;
       if (quiet) { keepWhileUpdating(); return; }
+      if (error.status === 403) {  // opened by its own address, not through the dashboard (ORCH-4975)
+        view.replaceChildren(card('Sign in to see Factory', p('Open Factory from the orch dashboard with your sign-in link.')));
+        return;
+      }
       const retry = node('button', 'Try again', 'btn primary'); retry.type = 'button'; retry.addEventListener('click', render);
       const box = card('Factory could not load this page', p('Factory did not answer in time, or this page no longer exists. Try again.'), group('actions', retry)); box.setAttribute('role','alert');
       view.replaceChildren(box);

@@ -643,6 +643,60 @@ def test_info_question_and_answer_flow(proj, run, rel, host):
     del q
 
 
+def test_a_question_a_helper_handed_on_stays_open_for_the_person(proj, run, rel, host, monkeypatch):
+    """ORCH-5171: a helper sends the person's question to a workspace in the chat. The member's answer is
+    kept as a note; the question stays open and the person still answers it."""
+    tickets.ask(proj, host, "Delete the production customer database now?", ["Yes", "No"], "No", "agent:t")
+    assert run("relay", "group", "add", host, HOME)[0] == 0  # the person brought Home into the chat earlier
+    monkeypatch.setenv("ORCH_AGENT", "claude-code")
+    monkeypatch.setenv("ORCH_RUN", "r_helper")
+    code, out, err = run("relay", "group", "ask", host, "Home", "q1", "--by", "agent:claude-code")
+    assert code == 0, err
+    assert "stays open for the person" in out
+    qm = sent(rel, type="question")[0]
+    ans = {
+        "schema": "orch.msg/1",
+        "id": mid("fp1"),
+        "from": HOME,
+        "to": WS,
+        "type": "answer",
+        "created_at": "2026-11-08T10:06:00Z",
+        "reply_to": qm["id"],
+        "ticket": host,
+        "body": {
+            "question_id": "q1",
+            "answer": "Yes",
+            "answered_by": "human:owner",
+            "group": {**qm["body"]["group"]},
+            "by": HOME,
+            "via": "helper",
+        },
+    }
+    monkeypatch.delenv("ORCH_AGENT")  # the answer comes in on any later sync, the person's too
+    monkeypatch.delenv("ORCH_RUN")
+    assert "only the person answers q1" in inbox(run, rel, ans)[0]["note"]
+    inbox(run, rel, {**ans, "id": mid("fp2")})  # said again: still one note
+    t = tickets.load(proj, host)
+    assert t["questions"][0].get("answer") is None and t["status"] == "waiting"
+    notes = [h["text"] for h in t["history"] if "only the person answers this question" in h["text"]]
+    assert len(notes) == 1 and notes[0].endswith(": Yes")
+    t, q = tickets.answer(proj, host, "q1", "No", "human:me", "dashboard")
+    assert q["answer"] == "No" and q["answered_by"] == "human:me"
+
+
+def test_a_helper_never_removes_a_group_member(proj, run, rel, host, monkeypatch):
+    """ORCH-5171: like add, remove is the person's step (the other workspace loses the chat)."""
+    assert run("relay", "group", "add", host, HOME)[0] == 0
+    monkeypatch.setenv("ORCH_AGENT", "claude-code")
+    monkeypatch.setenv("ORCH_RUN", "r_helper")
+    for by in ("agent:claude-code", "human:test"):
+        code, _, err = run("relay", "group", "remove", host, HOME, "--by", by)
+        assert code == 2 and "A helper cannot remove a workspace" in err and "Ask the person" in err
+    monkeypatch.delenv("ORCH_AGENT")
+    monkeypatch.delenv("ORCH_RUN")
+    assert run("relay", "group", "remove", host, HOME)[0] == 0
+
+
 def test_group_answer_to_a_question_changed_since_sent_is_refused(proj, run, rel, host):
     """Plain digest check: the ticket's question changed after it was sent, the answer is not applied."""
     from orch import relay

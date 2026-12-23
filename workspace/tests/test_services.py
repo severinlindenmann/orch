@@ -695,7 +695,7 @@ def test_restart_hint_only_on_a_linux_server():
 def test_start_prints_the_restart_hint(svc, proj, run, monkeypatch):
     from orch import cli_status
 
-    monkeypatch.setattr(cli_status, "restart_hint", lambda: "After a restart of this server ...")
+    monkeypatch.setattr(cli_status, "restart_hint", lambda root=None: "After a restart of this server ...")
     code, out, err = run("start")
     assert code == 0, err
     assert out.index("Stop: orch stop") < out.index("After a restart of this server")
