@@ -196,6 +196,8 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   const why = await refused.innerText();
   must(why === 'Phones and browsers are off for you. Ask your relay admin.', 'her sign-in is refused with the reason and what to do: ' + why);
   await shots(p3, 'webapp-devices-off');
+  must((await admin('PATCH', '/admin/api/people/' + anna.id, { devices: true })).s === 200, 'her switch is on again');
+  await ctx3.close();
   const h = await admin('GET', '/admin/api/history');
   const kinds = new Set(h.j.items.map((i) => i.kind));
   must(['web_app', 'web_app_workspace', 'web_signin', 'web_key', 'web_signout'].every((k) => kinds.has(k)), 'the relay history has the switch, the workspace off, sign-ins, the key and sign-outs');
