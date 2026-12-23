@@ -1,4 +1,4 @@
-// Earlier chats and tickets after signing in again (ORCH-4940), like a person on a local test relay; run it with run.sh
+// Earlier chats and tickets after a new sign-in (ORCH-4940), like a person on a local test relay; run it with run.sh
 // (ONLY=history). Anna writes and reads, signs out and signs in again in the same browser and in another one: the same
 // chat lines and tickets. Ben has a right on the same workspace: never Anna's own lines. Cleo has no right on it: nothing.
 // Pictures before and after at 1280, 1920 and 390 go to OUT.

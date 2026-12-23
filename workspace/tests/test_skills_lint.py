@@ -22,6 +22,7 @@ HUMAN_ONLY = {
     "review signin",  # ORCH-865: only the terminal window a sign-in card's Run it now opened runs it
     "review termrun",  # ORCH-3600: only the terminal window a card's Run in terminal opened runs it
     "tools update",  # a person updates a tool (Settings > About & updates; agents are refused)
+    "look link-previews",  # a person's switch in the dashboard (agents are refused)
     "look shared-pages",  # a person's switch in the dashboard (agents are refused)
     "review answer",  # a person decides a card (agents are refused: needs_person)
     "review challenge",  # a person replays the evidence challenger (spends their credit; agents refused)

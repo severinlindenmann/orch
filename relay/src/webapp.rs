@@ -688,6 +688,7 @@ pub fn continue_of(c: &Connection, h: &HeaderMap) -> rusqlite::Result<Option<(St
         && used + SESSION_IDLE > t
         && pgen == Some(gen)
         && store::phone_exists(c, &dev)
+        && devices_on(c, &person)?
         && code_at.is_some_and(|a| t - a <= CONTINUE_SECS);
     Ok(live.then_some((person, dev)))
 }
@@ -696,7 +697,7 @@ pub fn continue_of(c: &Connection, h: &HeaderMap) -> rusqlite::Result<Option<(St
 type SessionRow = (String, String, i64, bool, i64, i64, Option<i64>);
 
 /// A live session: (device id, person, session hash). Ends it when its time, its person or the person's
-/// generation (an admin Reset) is over.
+/// generation (an admin Reset) is over, or their "Phones and browsers" switch is off (ORCH-4842).
 pub fn session_of(c: &Connection, h: &HeaderMap) -> Res<Option<(String, String, String)>> {
     let Some(v) = cookie_named(h, SESSION_COOKIE) else {
         return Ok(None);
@@ -728,7 +729,8 @@ pub fn session_of(c: &Connection, h: &HeaderMap) -> Res<Option<(String, String, 
         || used + SESSION_IDLE <= t
         || (shared && created + SHARED_MAX <= t)
         || pgen != Some(gen)
-        || !store::phone_exists(c, &dev);
+        || !store::phone_exists(c, &dev)
+        || !devices_on(c, &person)?;
     if over {
         end_device(c, &dev, None)?;
         return Ok(None);

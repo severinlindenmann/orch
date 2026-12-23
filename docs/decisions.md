@@ -3,7 +3,10 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
-- 2026-12-22 (ORCH-4940, owner): Signing in to the relay web app again shows the person's earlier chats and tickets: a
+- 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
+  cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
+  Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.
+- 2026-12-22 (ORCH-4940, owner): After a new sign-in the relay web app shows the person's earlier chats and tickets: a
   browser reads what the person's earlier browsers and phone could read, for the workspaces the person still has a
   right on. Phones keep their rule (what came after they paired). Owner picked A over an empty chat with a line (q1).
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
@@ -373,6 +376,14 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4718, owner picked "Full version" on q1): **no password check on what is written in a chat or a
+  question.** Chat texts, chat names, chat cards, commands typed in a chat, questions with their options and answers
+  and Run cards are saved as written, also with a publish link, a token or a password in them. A ticket made from
+  such a chat leaves that line out. A chat text to the phones is never refused: a password leaves this computer only
+  as [hidden]. This narrows R5.2 for these texts only: ticket texts, evidence, files, relay sends to other
+  workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
+  Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
+  computer that wrote it stays as written, and sync does not pause for it.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
