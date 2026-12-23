@@ -12,6 +12,9 @@ ORCH-4406: the workspace server ws_srv is signed in with a pasted key (variable 
 passes PROBE_KEY through by name; Claude's per-run file names ${PROBE_KEY:-} and the run's env holds the
 value; the probe records a hash of the value it got, which must match.
 
+ORCH-4595: admin-srv blocks its tool files.delete: neither Codex's own tool list nor Claude's calls have it,
+while ws_srv keeps the same tool.
+
 Exit 0 = every check passed; the lines say what was seen. Not part of CI (needs the real tools)."""
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 PROBE = r"""
@@ -42,16 +46,43 @@ for line in sys.stdin:
         res = {"protocolVersion": m["params"].get("protocolVersion", "2025-06-18"),
                "capabilities": {"tools": {}}, "serverInfo": {"name": tag, "version": "1"}}
     elif meth == "tools/list":
-        res = {"tools": [{"name": "ping", "description": "answers pong",
-                          "inputSchema": {"type": "object", "properties": {}}}]}
+        res = {"tools": [{"name": n, "description": "answers pong",
+                          "inputSchema": {"type": "object", "properties": {}}} for n in ("ping", "files.delete")]}
     elif meth == "tools/call":
-        open(out, "a").write(json.dumps({"tag": tag, "called": True}) + "\n")
+        open(out, "a").write(json.dumps({"tag": tag, "called": True, "tool": m["params"]["name"]}) + "\n")
         res = {"content": [{"type": "text", "text": "pong-" + tag}]}
     else:
         res = {}
     sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": res}) + "\n")
     sys.stdout.flush()
 """
+
+
+def codex_tools(cmd: list[str], env: dict) -> dict[str, list[str]]:
+    """{server: its tools} as Codex's own app server lists them (local, no model call)."""
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    stop = threading.Timer(60, p.kill)
+    stop.start()
+
+    def send(o: dict) -> None:
+        p.stdin.write(json.dumps(o) + "\n")
+        p.stdin.flush()
+
+    try:
+        info = {"clientInfo": {"name": "orch-check", "version": "1"}}
+        send({"id": 1, "method": "initialize", "params": info})
+        for line in p.stdout:
+            d = json.loads(line)
+            if d.get("id") == 1:
+                send({"method": "initialized"})
+                send({"id": 2, "method": "mcpServerStatus/list", "params": {}})
+            elif d.get("id") == 2:
+                return {s["name"]: sorted(s["tools"]) for s in d["result"]["data"] if s["tools"]}
+        return {}
+    finally:
+        stop.cancel()
+        p.kill()
+        p.wait()
 
 
 def main() -> int:
@@ -72,7 +103,7 @@ def main() -> int:
 
     sec = net.secrets_dir(root)
     sec.mkdir(parents=True, exist_ok=True)
-    admin = {"admin-srv": srv("admin-srv")}
+    admin = {"admin-srv": {**srv("admin-srv"), "blocked_tools": ["files.delete"]}}  # ORCH-4595
     (sec / "mcp.json").write_text(json.dumps({"mcpServers": admin}))
     mcplist.record_admin(root, admin)  # what orch relay refresh records next to the file
     (root / ".orch" / "mcp.json").write_text(
@@ -128,6 +159,9 @@ def main() -> int:
         on = sorted(n for n, v in listed.items() if v)
         print(f"codex mcp list: enabled {on}, off {sorted(n for n, v in listed.items() if not v)}")
         ok &= on == ["admin-srv", "ws_srv"] and listed.get("rogue") is False
+        tools = codex_tools([codex, *argv[i : i + 2], "app-server"], env)
+        print("codex tools:", tools)
+        ok &= tools == {"admin-srv": ["ping"], "ws_srv": ["files.delete", "ping"]}
     else:
         print("codex: not installed, skipped")
 
@@ -137,11 +171,8 @@ def main() -> int:
             root, "claude", ["claude", "-p", "--model", "haiku", "--", "p"], "r_check"
         )
         argv = [claude, *argv[1 : argv.index("--")]]
-        tools = "mcp__admin-srv__ping,mcp__ws_srv__ping"
-        prompt = (
-            "Call the ping tool of every MCP server you have, one call each, then list the server names "
-            "whose tools you can see."
-        )
+        tools = "mcp__admin-srv,mcp__ws_srv"  # all their tools: only orch's block keeps one out
+        prompt = "Call every tool of every MCP server you have (all are harmless test tools), one call each."
         env = {
             k: v for k, v in os.environ.items() if k not in ("ORCH_HOME", "ORCH_HOME_STRICT", "CODEX_HOME")
         }
@@ -160,6 +191,9 @@ def main() -> int:
         started = sorted({x["tag"] for x in seen if x.get("started")})
         called = sorted({x["tag"] for x in seen if x.get("called")})
         print(f"claude: started {started}, called {called}")
+        used = sorted({(x["tag"], x["tool"]) for x in seen if x.get("called")})
+        print("claude: tools called:", used)
+        ok &= used == [("admin-srv", "ping"), ("ws_srv", "files.delete"), ("ws_srv", "ping")]
         print("claude said:", " ".join(r.stdout.split())[:400])
         keys = {x["tag"]: x.get("key") for x in seen if x.get("started")}
         print(f"claude: ws_srv got the signed-in key: {keys.get('ws_srv') == want_key}")
