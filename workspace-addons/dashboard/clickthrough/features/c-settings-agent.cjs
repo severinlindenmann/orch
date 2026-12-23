@@ -45,6 +45,8 @@ module.exports = {
     must((await sel.inputValue()) === 'none', 'Never more than does not start at No limit');
     orchAsPerson('config', 'set', 'workspace.live_max', '4');
     await reload();
+    // the row is always there now, so wait for the value itself: the page server reads a terminal change with its next look
+    for (let i = 0; i < 20 && (await sel.inputValue()) !== '4'; i++) { await page.waitForTimeout(500); await reload(); }
     must((await sel.inputValue()) === '4', 'Never more than does not show the limit set at the terminal');
     await act('live.set', () => sel.selectOption('3'));
     await reload();

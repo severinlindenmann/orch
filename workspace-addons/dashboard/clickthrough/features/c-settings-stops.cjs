@@ -19,8 +19,8 @@ const acct = (n, org, active, five, week, fable) => ({
 });
 
 module.exports = {
-  name: 'Settings Your helper: stop per subscription and model; Usage: started today',
-  covers: ['page:settings/agent', 'addon.act'],
+  name: 'Settings Limits: stop per subscription and model; Usage: started today',
+  covers: ['page:settings/limits', 'addon.act'],
   async run({ page, open, reload, act, must, home, workspace, orchAsPerson, python, addonOn, addonOff, slowOk }) {
     const k = key => page.locator(`[data-key="${key}"]`);
     const stub = path.join(home, 'bin', 'cswap');
