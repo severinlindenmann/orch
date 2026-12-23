@@ -11,6 +11,11 @@ screen, so the terminal pane says so). The pane split, picker and report card ar
 
 Not here yet (later Spaces tickets): the lead helper card and its first plan, "+ Helper", a space-level "Add a file".
 
+## Head and empty states (ORCH-5056, owner picked option A, 23 Dec 2026)
+- The head of a Space: the name is the headline (`h1.space-name`), the goal the line under it (`p.space-goal`), at every width.
+- A Spaces list with no open space has no dashed card: "New space" on top is the one way to make one.
+- An empty plan says "Write the first task above, or make a new ticket in this space."
+
 ## Space Review (ORCH-4412, owner picked option A and draft D on ORCH-4410, 17 Dec 2026)
 - `space-review.html`: a Space's Review tab, the same review page (list and card) under the head folded to one line
   (`.space-fold`); the tab carries the Space's number.
@@ -19,6 +24,18 @@ Not here yet (later Spaces tickets): the lead helper card and its first plan, "+
 - `review-in-spaces.html`: the main Review with only the questions outside Spaces and the "In Spaces" block under
   the Needs you list (a phone: right under the answers).
 - `space-review.js` and `space-review-data.js` draw the cards with the master's review deck; nothing is saved.
+
+## Run now (ORCH-4502, owner picked draft D on 18 Dec 2026)
+- `space.html` shows the Work tab with the Run now box filled: two tasks that start right away, one that starts after
+  another, one that waits for a free helper ("Run after..." menu per row, x "Take it out of Run now", "Model: Let orch
+  pick", Clear and the one Start, "Start 2 now, 2 later"), and under "Waiting" a ticket that was started earlier and
+  waits for a free helper (with its x). The rows in the box say "In Run now" in their Who cell and have no tick box;
+  other open rows nobody works on have "+ Run now". A click on "+ Run now" only adds a row to the box; Start is the
+  one click that sends them. On a phone the box's Start sits in a bar (`.run-now-bar`) above the tab bar.
+- The looks are the master kit's (`widgets.css`, "Run now"; gallery entry "Run now"). The draft folder stays on the
+  draft branch. The words never say line, queue or slot: "starts right away", "starts after ...", "waits for a free
+  helper".
+
 
 ## Files and Links (ORCH-4511, owner picked draft C on ORCH-4511, 18 Dec 2026)
 - `files.html` and `links.html`: the Files tab and the new Links tab as the dashboard draws them (captured from the real

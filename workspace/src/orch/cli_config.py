@@ -16,6 +16,7 @@ from pathlib import Path
 
 from orch import (
     adapters,
+    addons,
     autoupdate,
     challenger,
     config,
@@ -26,6 +27,7 @@ from orch import (
     history,
     mcplist,
     nextstep,
+    ownskills,
     procs,
     releasekeeper,
     report_tickets,
@@ -45,6 +47,7 @@ KEYS = (
     "workspace.ios_builds",
     "workspace.tool_mcp",
     "workspace.account_connectors",
+    "workspace.personal_skills",
     "workspace.permissions",
     "workspace.live_idle_minutes",
     "workspace.live_max",
@@ -201,6 +204,7 @@ def agents_rows(root: Path) -> list[dict]:
                 "can": adapters.describe(name, root) if status != "not found" else "",
                 "status": status,
                 "chosen": name == chosen,
+                "install_url": a.get("install_url"),  # the tool's own install page, None = not known
                 "models": bool(a.get("model_args")),  # orch passes the ticket's model to this tool
             }
         )
@@ -470,6 +474,7 @@ def _config_rest(args, root: Path) -> None:
             "workspace.ios_builds": lambda: config.ios_builds(root),
             "workspace.tool_mcp": lambda: mcplist.tool_mcp(root),
             "workspace.account_connectors": lambda: mcplist.account_connectors(root),
+            "workspace.personal_skills": lambda: ownskills.value(root),
             "workspace.permissions": lambda: config.permissions(root),
             "workspace.live_idle_minutes": lambda: config.live_idle_minutes(root),
             "workspace.live_max": lambda: config.live_max(root) or "none",
@@ -760,6 +765,8 @@ def _config_rest(args, root: Path) -> None:
         # ORCH-3063: sure guesses go on the ticket by themselves for these sources. Only a person adds a
         # source (it moves items); anyone may take one away (back to suggest only).
         who = _actor(args)
+        from orch import inbox_drop
+
         want = config._parse_sort_on(args.value)
         if set(want) - set(config.sort_on(root)) and not who.startswith("human:"):
             raise Refused("Only a person turns sorting on: orch config set in their own terminal.")
@@ -773,6 +780,8 @@ def _config_rest(args, root: Path) -> None:
             )
             if config.sort_mode(root) != "suggest":
                 text += " It works once guessing is on: orch config set workflow.sort suggest"
+            if set(value) & set(inbox_drop.OUTSIDE):  # ORCH-4547: the same note as Settings > Inbox
+                text += "\n" + inbox_drop.OUTSIDE_NOTE
         _out(args, {"workflow.sort_on": value}, text)
     elif args.sub == "set" and args.key == "workflow.sort_sure":
         # ORCH-4001: how sure a guess must be to go on its ticket by itself, per source (default 80). Only a
@@ -1055,7 +1064,8 @@ def _config_rest(args, root: Path) -> None:
         text = (
             "Saved: helpers get the workspace's MCP servers and the tools' own servers too."
             if v == "on"
-            else "Saved: helpers get only the workspace's MCP servers and the ones the relay admin shared."
+            else "Saved: helpers get only the workspace's MCP servers"
+            + (" and the ones the relay admin shared." if "relay" in addons.active(root) else ".")
         )
         _out(args, {args.key: v}, text)
     elif args.sub == "set" and args.key == "workspace.account_connectors":
@@ -1066,6 +1076,16 @@ def _config_rest(args, root: Path) -> None:
             "Saved: helpers here get the connectors of the tool's account too."
             if v == "on"
             else "Saved: helpers here get no connectors of the tool's account."
+        )
+        _out(args, {args.key: v}, text)
+    elif args.sub == "set" and args.key == "workspace.personal_skills":
+        if _actor(args).startswith("agent:"):
+            raise Refused("Only a person turns personal skills on or off here.")
+        v = ownskills.set_value(root, args.value)
+        text = (
+            "Saved: helpers here get your personal skills too."
+            if v == "on"
+            else "Saved: helpers here get no personal skills, only the ones you turn on."
         )
         _out(args, {args.key: v}, text)
     elif args.sub == "set" and args.key == "workspace.code":

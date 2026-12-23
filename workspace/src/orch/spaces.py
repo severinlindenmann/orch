@@ -37,6 +37,7 @@ STAGE_WORDS = {"now": "Now", "next": "Next", "later": "Later", "idea": "Ideas"}
 DEFAULT_STAGE = "next"
 ID_RE = re.compile(r"^s_[a-z0-9]{6,16}$")
 TODO_RE = re.compile(r"^d[1-9][0-9]{0,5}$")
+TID_RE = re.compile(r"^t_[a-z0-9]{6,16}$")
 MAX_NAME = 80
 MAX_GOAL = 300
 MAX_NOTES = 20_000
@@ -45,6 +46,7 @@ MAX_TODOS = 1000
 MAX_TODO_FILES = 20
 MAX_TODO_NOTE = 2000
 MAX_LOG = 300
+MAX_LINE = 200  # tickets waiting for a free helper of one space (ORCH-4502)
 MAX_ICON = 8  # one emoji (a flag or a family is several code points)
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 _BUSY = "Another change to this space is being saved. Try again in a moment."
@@ -229,6 +231,23 @@ def problems(doc) -> list[str]:
         out.append("stage is not a map of ticket ids to stages")
     if not isinstance(doc.get("order"), list):
         out.append("order is not a list")
+    line = doc.get("line", [])
+    if (
+        not isinstance(line, list)
+        or len(line) > MAX_LINE
+        or not all(
+            isinstance(x, dict)
+            and set(x) <= {"ticket", "by", "model", "at"}
+            and isinstance(x.get("ticket"), str)
+            and TID_RE.match(x["ticket"])
+            and isinstance(x.get("by"), str)
+            and 0 < len(x["by"]) <= 200
+            and (x.get("model") is None or (isinstance(x["model"], str) and len(x["model"]) <= 40))
+            and (x.get("at") is None or isinstance(x["at"], str))
+            for x in line
+        )
+    ):
+        out.append("line is not a list of tickets waiting for a free helper")
     if not isinstance(doc.get("log"), list):
         out.append("log is not a list")
     return out
@@ -478,6 +497,7 @@ def finish(root: Path, ref, by: str) -> dict:
         if late:  # a helper started since the first look
             raise Refused(f"A helper works on {_key(late[0])} in this space. Let it finish first.")
         s["finished_at"] = tickets.now()
+        s.pop("line", None)  # ORCH-4502: nothing waits for a free helper of a finished space
 
     with spaces_work.send_lock(root, sp["id"]):  # no send or hold between the look and the finish
         sp = update(root, sp["id"], fn, by, "Finished the space")
@@ -1064,12 +1084,38 @@ def drop(root: Path, ref, items: list[str] | None, by: str) -> tuple[dict, list[
 # ---- one view for show and the pages ----------------------------------------------------------------------
 
 
+def ticket_waits(t: dict) -> list[dict]:
+    """The tickets of this workspace it waits for now; a ticket can wait on other things too (ORCH-4656)."""
+    return [w for w in tickets.active_waits(t) if w.get("kind") == "ticket" and not w.get("workspace")]
+
+
+def _run_now_fields(root: Path, t: dict, line: list[str]) -> dict:
+    """ORCH-4502: a ticket that waits to be started by Run now: on the space's line (waits for a free helper,
+    its place from 1) or waiting for another ticket to be finished (that one's key and title)."""
+    out: dict = {}
+    if t["id"] in line:
+        out["in_line"] = line.index(t["id"]) + 1
+    if waits := ticket_waits(t):
+        from orch import startwhen
+
+        w = waits[0]
+        other = startwhen._load(root, str(w.get("ref") or ""))
+        out["after"] = {
+            "id": (other or {}).get("id"),
+            "key": (other or {}).get("key") or w.get("ref"),
+            "title": (other or {}).get("title") or "",
+            "status": (other or {}).get("status"),
+        }
+    return out
+
+
 def view(root: Path, sp: dict) -> dict:
     """The space with its rows: tickets (top ones, with their sub-tickets), to-dos, by stage and order."""
     members = tickets_of(root, sp["id"])
     ids = {t["id"] for t in members}
     top = [t for t in members if t.get("parent") not in ids]
     rank = {x: i for i, x in enumerate(sp["order"])}
+    line = [x["ticket"] for x in sp.get("line") or []]
 
     def row_t(t):
         done_n, total = tickets.checks_done(t)
@@ -1082,6 +1128,7 @@ def view(root: Path, sp: dict) -> dict:
             "stage": sp["stage"].get(t["id"], DEFAULT_STAGE),
             "steps": {"done": done_n, "total": total},
             "questions_open": sum(1 for q in t.get("questions") or [] if q.get("answer") is None),
+            **_run_now_fields(root, t, line),
             "sub": [row_t(k) for k in members if k.get("parent") == t["id"]],
         }
 

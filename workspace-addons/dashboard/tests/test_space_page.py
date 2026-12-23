@@ -201,6 +201,51 @@ def test_text_that_starts_with_a_dash_is_never_a_flag():
     assert argv[-3:] == ["s_abc123", "--", "- buy bus tickets"]
 
 
+def test_run_now_sends_the_items_after_links_and_model():
+    argv = actions.build_argv(
+        "space.run",
+        {
+            "space": "s_abc123",
+            "items": [{"item": "d1"}, {"item": "d2", "after": "d1"}, {"item": "t_abcdef"}],
+            "model": "sonnet",
+        },
+    )
+    assert argv[:3] == ["space", "run", "s_abc123"]
+    # the flags first, then --by <person> and --json (who is the person's own), then the items after "--"
+    assert argv[:5] == ["space", "run", "s_abc123", "--after=d2=d1", "--model=sonnet"]
+    assert argv[argv.index("--by") + 2 :] == ["--json", "--", "d1", "d2", "t_abcdef"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"space": "s_abc123", "items": []},
+        {"space": "s_abc123", "items": [{"item": f"d{i}"} for i in range(1, 22)]},
+        {"space": "s_abc123", "items": [{"item": "d1"}, {"item": "d1"}]},
+        {"space": "s_abc123", "items": [{"item": "d1", "after": "d1"}]},
+        {"space": "s_abc123", "items": [{"item": "d1", "after": "d2"}]},
+        {"space": "s_abc123", "items": [{"item": "d1; rm"}]},
+        {"space": "s_abc123", "items": [{"item": "d1", "x": 1}]},
+        {"space": "s_abc123", "items": [{"item": "d1"}], "model": "gpt"},
+        {"space": "../x", "items": [{"item": "d1"}]},
+    ],
+)
+def test_run_now_bad_values_are_refused(args):
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("space.run", args)
+
+
+def test_take_out_of_run_now():
+    argv = actions.build_argv("space.unrun", {"space": "s_abc123", "item": "t_abcdef"})
+    assert argv[:4] == ["space", "unrun", "s_abc123", "t_abcdef"]
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("space.unrun", {"space": "s_abc123", "item": "x y"})
+
+
+def test_run_now_has_the_start_timeout():
+    assert actions._op_timeout("space.run", {}) == 180
+
+
 # --- ORCH-4511: the Links tab ----------------------------------------------------------------------------------
 
 

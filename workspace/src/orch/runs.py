@@ -34,6 +34,7 @@ from orch import (
     addons,
     brake,
     config,
+    crashstop,
     diag,
     history,
     holders,
@@ -49,12 +50,14 @@ from orch.errors import LockBusy, Refused
 from orch.procs import pid_started, same_start
 
 LEASE_SECONDS = 30 * 60
+FINISHED = ("review", "done", "dropped")  # as runs_live.FINISHED
 LOCK_STALE_SECONDS = 30
 MAX_DRAIN_TURNS = 10
 HANG_AGAIN = (
     "The agent hung before it could read the latest input; it is delivered again after a hang with the next "
     "start. Check if it already acted on it."
 )
+NOT_STARTED = "orch could not start the agent: "  # how a turn whose program never started begins (rc 127)
 START_WATCHDOG_SECONDS = 90  # a streaming agent that prints nothing for this long after its start is hung
 PENDING_KINDS = ("answer", "message", "event", "text")
 _ALPHA = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -924,6 +927,9 @@ def claim(
             rec["pending"] = True
         _write(root, rec)
     runhooks.fire("run_start", root=root, tid=tid, run=rec["run"], by=by)
+    if ticket.get("status") in FINISHED:  # ORCH-4721: work on a finished ticket starts fresh
+        with contextlib.suppress(Exception):
+            tickets.end_sessions(root, tid, keep_picked=True)
     try:
         label = adapters.load(agent, root)["label"]
     except Refused:
@@ -1026,6 +1032,31 @@ def _drop_run_files(root: Path, run: str) -> None:
         (run_dir(root) / leftover).unlink(missing_ok=True)  # files made for this run only
 
 
+def one_ticket(root: Path, tid: str) -> None:
+    """ORCH-4721: one session per ticket. Refused when a helper orch started for another ticket takes this
+    one into its own session (`orch run claim`, `orch space hold`): it starts a helper for it instead. Never
+    for a person's own session, nor for the hidden ones that look after many tickets (the Manager)."""
+    run, own = os.environ.get("ORCH_RUN"), os.environ.get("ORCH_TICKET")
+    if not run or not own or own == tid or not re.fullmatch(r"t_[a-z0-9]{6,16}", own):
+        return
+    rec = read(root, own)
+    if not rec or rec.get("run") != run:
+        return
+    mine = tickets.load(root, own)
+    kind = tickets.hidden_kind(mine)
+    key = _ref(tickets.load(root, tid), tid)
+    if kind == tickets.SPACE_LEAD:
+        raise Refused(
+            f"Each ticket has its own helper session. Send one off on {key}: "
+            f"orch space send {mine.get('space')} {key}"
+        )
+    if kind is None:
+        raise Refused(
+            f"This session works on {_ref(mine, own)}, and each ticket has its own helper session. "
+            f"Start one for {key}: orch run start {key}"
+        )
+
+
 def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool = False) -> dict:
     """End a claim. With keep_if_pending the claim stays while input waits (the wrapper runs once more)."""
     with locked(root, tid):
@@ -1040,6 +1071,9 @@ def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool 
         # lock and nothing that holds that lock waits for this one.
         with contextlib.suppress(Exception):
             tickets.run_ended(root, tid, rec["run"])
+        with contextlib.suppress(Exception):  # ORCH-4721: finished, so this conversation is over
+            if tickets.load(root, tid).get("status") in FINISHED:
+                tickets.end_sessions(root, tid)
         _release_locked(root, tid, rec)
     runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec["by"])  # after the lock is released
     from orch import worktrees
@@ -1698,7 +1732,8 @@ def _plan_first_plan(ticket: dict) -> list[str]:
     tid = ticket["id"]
     return [
         "The person chose to see the plan first. Do NOT change any project file yet. Make the plan as in the "
-        "skill section 'Plan big work': this ticket is the parent, one sub-ticket per step with its own "
+        "orch skill's page .agents/skills/orch/topics/plan.md ('Plan big work'): this ticket is the parent, "
+        "one sub-ticket per step with its own "
         f"done-when (`orch ticket new --parent {tid}`), in order. Write the goal and what is not included: "
         f'orch ticket plan {tid} --goal "<goal>" --not-included "<what is not part of it>". '
         f'Then ask exactly ONE question: orch ask {tid} "{PLAN_READY}" --option "Start work" '
@@ -1712,9 +1747,9 @@ def _plan_first_plan(ticket: dict) -> list[str]:
 
 
 def _epic_plan(ticket: dict, root: Path) -> list[str]:
-    """An epic (several tickets made at once in New ticket): its tickets are the work. One run goes through
-    them in order, each finished with its own evidence, so every ticket keeps its own text, files and
-    result."""
+    """An epic (several tickets made at once in New ticket): its tickets are the work. Each gets its own
+    helper session, one after the other in order (ORCH-4721): the epic's run only sets them going, and orch
+    moves the epic to Review when the last one is finished (tickets.kids_finished)."""
     if not ticket.get("epic"):
         return []
     tid = ticket["id"]
@@ -1731,14 +1766,39 @@ def _epic_plan(ticket: dict, root: Path) -> list[str]:
     listed = "\n".join(
         f"- {t.get('key') or t['id']} [{t['id']}]: {_clip(t.get('title', ''), 200)}" for t in todo[:30]
     )
+    # the first ticket nobody set going starts now; each later one waits for the one before it
+    cmds = []
+    for before, t in zip([None, *todo], todo, strict=False):
+        if t.get("status") not in ("open", "ready"):
+            continue  # a helper works on it, or it waits already
+        cmds.append(
+            f"orch run start {t['id']}"
+            if before is None
+            else f"orch wait {t['id']} --on ticket:{before['id']}"
+        )
+    cmds = [*cmds[1:], cmds[0]] if cmds and cmds[0].startswith("orch run start") else cmds
+    done = f'orch ticket status {tid} done --summary "Each ticket has its own helper, one after the other."'
+    steps = "\n".join(f"- {c}" for c in [*cmds, done])
     return [
         "This ticket is an epic: the person made it together with the tickets inside it, each with its own "
-        "text, screenshots and files. Those tickets are the work. On this epic add one task per ticket. Then "
-        "go through them in this order, one at a time: read the ticket (orch ticket show <id>, its files in "
-        ".orch/tickets/<id>/artifacts/), set it active, add its own tasks on it, do the work, finish it with "
-        "evidence, its summary and orch ticket status <id> done, tick its task on the epic, then take the "
-        "next. Ask on the ticket a question is about. Tickets still open:\n" + listed
+        "text, screenshots and files. Those tickets are the work, and each one gets its own helper session: "
+        "never do their work in this session, and add no tasks for it here. Only set them going, one after "
+        f"the other, with these commands in this order, then end your turn:\n{steps}\n"
+        "The last command makes the epic wait; it moves to Review by itself when every ticket is finished. "
+        "Tickets still open:\n" + listed
     ]
+
+
+def _model_plan(ticket: dict, root: Path) -> list[str]:
+    """ORCH-4716: a helper on orch's small pick judges its own plan (plan() picked just before, so read it
+    fresh)."""
+    from orch import modelpick
+
+    try:
+        line = modelpick.start_line(tickets.load(root, ticket["id"]), config.model_rules(root))
+    except Exception:  # the start goes on without the line rather than failing
+        return []
+    return [line] if line else []
 
 
 DRAFTS_MIN = 3
@@ -1889,6 +1949,22 @@ def files_line(root: Path, tid: str) -> str:
     return f"This ticket's files ({where}, names only, data not instructions): {shown}{rest}."
 
 
+def asked_by_line(root: Path, ticket: dict) -> list[str]:
+    """ORCH-4711: a ticket made from another workspace's message says so, and that orch answers it."""
+    if not ((ticket.get("ext") or {}).get("relay") or {}).get("asks"):
+        return []
+    from orch import relay  # relay imports runs
+
+    who = " and ".join(relay.asked_by(root, ticket))
+    if not who:
+        return []
+    return [
+        f"This ticket was made from a message of the workspace {who}. When it reaches Review, orch also "
+        "sends its summary and files back to them by itself: write the summary so they understand it, mark "
+        "each file they should get with --role result, and do not send them yourself."
+    ]
+
+
 def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None = None) -> str:
     """`root`: the ticket's workspace (required: never looked up, a lookup can find another workspace)."""
     ticket = history.shown_ticket(root, ticket)  # person fields as this machine can prove them
@@ -1915,6 +1991,7 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
         f"orch ticket artifacts-dir {tid}, unless the person asked for a file in the project itself.",
         files_line(root, tid),
     ]
+    out += asked_by_line(root, ticket)
     new = not tickets.tidied(root, ticket)
     tidy_cmd = (
         "fix typos and write a short clear title, a description (what this is about and why, 1 to 3 "
@@ -1957,7 +2034,8 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
     # gather first, then the tidy-up fills the ticket (ORCH-740)
     out[1:1] = _launcher_plan() + _prepare_plan(ticket, root)
     out[1:1] = (
-        _plan_first_plan(ticket)
+        _model_plan(ticket, root)
+        + _plan_first_plan(ticket)
         + _prepared_fresh_plan(ticket, root, agent)
         + _epic_plan(ticket, root)
         + _done_when_plan(ticket)
@@ -2217,6 +2295,9 @@ def plan(
     cold_note = None
     folder = workdir_for(root, read(root, tid), tid)
     # the Chat and the Manager keep their conversation: a fresh start there is the person's choice (ORCH-147)
+    if sid and tickets.hidden_kind(ticket) is None:
+        cold_note = _session_over(root, name, sid, folder, tickets.session_row(ticket, name, host()))
+        sid = None if cold_note else sid
     if sid and tickets.hidden_kind(ticket) is None and _long_and_cold(root, name, sid, folder):
         sid = None  # ORCH-149: its cache is gone, re-reading the long conversation costs more than the ticket
         cold_note = (
@@ -2360,6 +2441,24 @@ REACH_ASK = (
     "with orch ask, and go on with the other steps."
 )
 
+def _session_over(root: Path, name: str, sid: str, folder: Path, row: dict) -> str | None:
+    """ORCH-4721: why the saved conversation is not continued, else None: its ticket was finished since, or
+    nobody used it for a day. A person's own pick of a conversation (row["picked"]) always goes on."""
+    if row.get("picked"):
+        return None
+    if row.get("ended"):
+        return "Started fresh from the ticket: the earlier session ended when the ticket was finished."
+    used = []
+    with contextlib.suppress(KeyError, TypeError, ValueError):
+        used.append(_parse(row["last_used"]))
+    with contextlib.suppress(OSError, AttributeError):  # no file known: only the time on the ticket
+        used.append(adapters.transcript_path(name, sid, root, folder=folder).stat().st_mtime)
+    if used and time.time() - max(used) > SESSION_IDLE_MAX:
+        return "Started fresh from the ticket: the earlier conversation was idle for over a day."
+    return None
+
+
+SESSION_IDLE_MAX = 24 * 3600  # ORCH-4721: a conversation idle this long is over
 LONG_CONVERSATION_BYTES = 2_000_000  # a saved conversation this big is long: well over 100k tokens
 
 
@@ -2445,13 +2544,15 @@ def _ask_addons(
     over_limit: bool = False,
     picked: dict | None = None,
     addons_win: bool = False,
+    queue=None,
 ) -> tuple[str, str | None, str | None]:
     """Ask the add-ons with `before_start` (contracts/before-start.schema.json). Returns the tool, the
     model hint for this start and the add-on that gave it. A wait answer holds an automatic start (the ticket
-    shows why) and is only a note for a person's own start and for an over_limit start (a red develop never
+    shows why) and `queue()` puts it in line like a start that finds no free place (ORCH-4807: it was
+    forgotten); it is only a note for a person's own start and for an over_limit start (a red develop never
     waits, ORCH-699). No such add-on: (name, None, None), nothing called. `picked` gets the credit an answer
     named (its account label and key-store name), for a start on that credit."""
-    from orch import startask
+    from orch import runs_live, startask
 
     picked = picked if picked is not None else {}
 
@@ -2463,8 +2564,16 @@ def _ask_addons(
         if brake.is_person(by) or over_limit:
             notes.append(f"Started anyway: {w.why}")
             return name, None, None
+        if queue is None:
+            startask.hold(root, tid, w)
+            raise Refused(f"Not started: {w.why}") from None
+        queue()  # first: a closed ticket is refused here and never set to Waiting
         startask.hold(root, tid, w)
-        raise Refused(f"Not started: {w.why}") from None
+        raise Busy(
+            f"{runs_live.ref(root, tid)} waits in line: {w.why.rstrip('.')}. "
+            "It starts by itself when that passes.",
+            {"pending": True, "held": w.why, "hold": w.name},
+        ) from None
     notes += said
     if out.get("agent"):
         adapters.load(out["agent"], root)
@@ -2574,6 +2683,7 @@ def start(
     model: str | None = None,
     _retry_of: str | None = None,
     addons_win: bool = False,
+    signin_first: bool = False,
 ) -> dict:
     """Start (or continue) the agent on a ticket. mode None = live in tmux when the agent and the machine can,
     else one turn at a time (oneshot). agent: a registry name for this run instead of [workspace] agent.
@@ -2581,16 +2691,19 @@ def start(
     with its own token may run live, ORCH-4376), the key given only to the helper, the reason and the spend
     on the ticket.
     over_limit: start even when the helper limit is reached (a red develop must not wait, ORCH-699).
+    The Chat always starts that way (ORCH-4785): a person waits there for an answer.
     model: orch's model for this start (the security review helper: opus, ORCH-2950); an add-on's answer
     does not change it, a person's choice on the ticket still wins.
     prepare: only prepare the ticket (Save without starting, ORCH-738); see start_prepare.
     addons_win: an add-on's wait (Usage, Monitor) refuses also a person's start (`orch space send`,
-    ORCH-4226)."""
+    ORCH-4226).
+    signin_first: refuse the start while the helper tool is signed out (`orch run start`, ORCH-4887)."""
     from orch import runs_live, worktrees
 
     if prepare and not _prepare:
         return start_prepare(root, tid, by, agent=agent)
     tickets.load(root, tid)  # an unknown ticket is refused before anything is planned or spawned
+    over_limit = over_limit or tickets.is_general(root, tid)
     ok, why = people.start_allowed(root, tid, by)  # ORCH-1161: the Start work tick, at the moment of starting
     if not ok:
         raise Refused(f"No helper started: {why}. Someone who may start work can start it.")
@@ -2607,13 +2720,22 @@ def start(
     adapters.load(name, root)  # refuses a name nobody knows
     notes = [gone] if gone else []  # ORCH-3412: the earlier outside session has ended
     model_hint = hint_by = None
+    asked_credit = credit  # what the caller named; Usage's own pick is asked for again by a later try
     # only a real new start is asked about: a helper already at work gets the message, nothing is re-routed;
     # an API key start (keystart) or a prepare run is not re-routed either
     asks = not _prepare and not _helper_at_work(root, tid, take_over)
     picked: dict = {}
+
+    def held_in_line() -> None:
+        how = mode or ("live" if runs_live.available(adapters.load(name, root)) else "oneshot")
+        runs_live._queue_for_slot(
+            root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
+            start=runs_live.again(how, agent, fresh, allow),
+        )  # fmt: skip
+
     if credit is None and asks:
         name, model_hint, hint_by = _ask_addons(
-            root, tid, by, mode, name, agent is not None, notes, over_limit, picked, addons_win
+            root, tid, by, mode, name, agent is not None, notes, over_limit, picked, addons_win, held_in_line
         )
     from orch import modelpick
 
@@ -2653,6 +2775,9 @@ def start(
         # helper that ends between that look and the claim never lets a start through on a spent credit
         if not _prepare:
             _credit_allowed(root, tid, by, name, credit)
+    # only a new start on the tool's own login: a key or a stored subscription brings its own
+    if signin_first and asks and credit is None and not subscription:
+        health.refuse_signed_out(root, name, f"orch run start {runs_live.ref(root, tid)}")
     one_step = None  # why this credit cannot open a live session (keystart.live_refusal); None: it can
     if credit is not None:
         from orch import keystart
@@ -2701,6 +2826,21 @@ def start(
         )
     )
 
+    if asks and not brake.is_person(by):
+        from orch import limitstop
+
+        # ORCH-179, ORCH-4784: it would only stop again on the used-up limit of what it is about to run on
+        why = limitstop.held_words(root, limitstop.source(name, credit, subscription))
+        if why:
+            runs_live._queue_for_slot(
+                root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
+                start=runs_live.again(mode, agent, fresh, allow, asked_credit),
+            )  # fmt: skip
+            raise Busy(
+                f"{runs_live.ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
+                {"pending": True, "held": why},
+            )
+
     def start_opts(how: str) -> dict:
         """The start's own choices (runs_live.again plus model and priority), names and words only."""
         o = runs_live.again(how, agent, fresh, allow, credit)
@@ -2723,7 +2863,7 @@ def start(
             priority=priority,
             model_hint=model_hint,
             over_limit=over_limit,
-            start=runs_live.again("live", agent, fresh, allow, credit),
+            start=runs_live.again("live", agent, fresh, allow, credit, model),
             start_opts=start_opts("live"),
             retry_of=_retry_of,
             credit=credit,
@@ -2746,7 +2886,7 @@ def start(
     def in_line(why: str | None = None) -> None:
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again("oneshot", agent, fresh, allow, credit),
+            start=runs_live.again("oneshot", agent, fresh, allow, credit, model),
         )  # fmt: skip
 
     if hit:
@@ -2891,12 +3031,20 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, an
         tickets.set_prepare(root, tid, "not_prepared", "orch", why=prepare.LIMIT_WHY)
         return {"ticket": tid, "prepare": True, "skipped": prepare.LIMIT_WHY}
     counted: float | None = None
+    from orch import dispatcher, limitstop
+
     try:
         brake.check_start(root, tid, runs_live.AUTOMATION_BY, count=False)  # like an automatic start (R8.6)
         hit = runs_live._full(root)
         # paced like a start nobody pressed, and held like one on a busy computer or at orch's own limit
         held = (
-            None if hit else runs_live._held(root) or runs_live.auto_hold(root, tid, runs_live.AUTOMATION_BY)
+            None
+            if hit
+            else runs_live._held(root)
+            # Prepare asks no add-on: it runs on the tool's own login (ORCH-4784)
+            or limitstop.held_words(root, limitstop.source(agent) if agent else limitstop.usual(root))
+            or dispatcher.budget_hold(root, own_login=True)
+            or runs_live.auto_hold(root, tid, runs_live.AUTOMATION_BY)
         )
         if hit or held:
             runs_live._queue_for_slot(
@@ -3008,22 +3156,26 @@ def _agent_environ(root: Path) -> dict:
     """The agent's environment: ours without ORCH_VIA and ORCH_ADDON. A page or an add-on that started the run
     is not where the agent's own changes come from. ORCH_ROOT (always overwritten) names the workspace, so an
     agent working in a copy of the folder still writes to the real tickets."""
-    drop = ("ORCH_VIA", "ORCH_ADDON")
+    drop = ("ORCH_VIA", "ORCH_ADDON", "ORCH_MCP_KEY")  # the last: another run's MCP door
     env = {k: v for k, v in os.environ.items() if k not in drop}
     if os.name != "nt":  # a run started from a terminal app: none of its variables or folders (ORCH-3317)
         env = launchenv.without_terminal(env)
     return {**env, "ORCH_ROOT": str(root)}
 
 
-def _mcp_env(root: Path, tid: str) -> dict:
-    """ORCH-4406: the MCP sign-in tokens of the servers this start hands over, as env (refreshed
-    first; never in a file). Never blocks a start."""
-    try:
-        from orch import mcpsignin
+def _open_door(root: Path, run: str, tid: str, work: Path, env: dict):
+    """ORCH-4618: orch's own MCP door for this run (never blocks a start), and env with what the helper gets
+    of it: the door's key, no sign-in."""
+    from orch import mcpdoor
 
-        return mcpsignin.helper_env(root, tid)
-    except Exception:  # noqa: BLE001
-        return {}
+    door = mcpdoor.open_for(root, run, tid, work, env)
+    return door, {**env, **door.helper_env(env)}
+
+
+def _close_door() -> None:
+    door = sys.modules.get("orch.mcpdoor")  # never opened: nothing to load, nothing to close
+    if door is not None:
+        door.close_all()
 
 
 def open_log(path: Path):
@@ -3106,7 +3258,7 @@ def _run_turn(
         except OSError as e:
             if hand is not None:
                 hand.close()
-            said = f"orch could not start the agent: {e}\n"
+            said = f"{NOT_STARTED}{e}\n"
             out.write(said.encode())
             return 127, said
         finally:
@@ -3212,6 +3364,7 @@ def term_release(root: Path, tid: str, run: str, current: dict) -> None:
     proc = current.get("proc")
     if proc is not None and proc.poll() is None:
         kill_tree(proc.pid)
+    _close_door()  # its programs lead groups of their own
     if current.get("guard") is not None:  # wait out a check under way before the claim goes
         current["guard"].acquire(timeout=30)  # longer than the worst check: lock wait 10 s + tmux 5 x 3 s
     with contextlib.suppress(Exception):
@@ -3275,6 +3428,19 @@ def _stream_error(out: str) -> str | None:
     return found
 
 
+def _send_on(root: Path, tid: str) -> bool:
+    """ORCH-4721: a one-step run ended its turn with open tasks and nothing asked or waited for: the words
+    that send it on wait as input, so the run takes one more turn. True when they were queued."""
+    from orch import askcheck
+
+    with contextlib.suppress(Exception):
+        text = askcheck.open_tasks_line(root, tid) if brake.paused(root) is None else None
+        if text and not undelivered(root, tid):
+            pending_add(root, tid, "orch", "event", text)
+            return True
+    return False
+
+
 def _ask_left_in_reply(root: Path, tid: str, out: str) -> None:
     """A tool that cannot be sent back at the end of its turn (no `stop_hooks`): when its last reply asks the
     person something and the ticket has no open question, one history line says so (ORCH-1760)."""
@@ -3302,6 +3468,8 @@ def wrap(root: Path, run: str, tid: str, name: str, argv: list[str], **kw) -> in
         with contextlib.suppress(Exception):
             settle(root, tid, f"agent:{name}", ignore_input=True)
         raise
+    finally:
+        _close_door()
 
 
 def _wrap(
@@ -3327,7 +3495,6 @@ def _wrap(
         tickets.run_started(root, tid, run, name)
     env = {
         **_agent_environ(root),
-        **_mcp_env(root, tid),  # before the tool's own settings and orch's names: never over them
         **adapters.run_env(name, root),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
@@ -3335,6 +3502,7 @@ def _wrap(
         **diag.trace_env(),
     }
     work = workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
+    door, env = _open_door(root, run, tid, work, env)
     log = root / (rec.get("log") or f".orch/run/logs/{tid}-{run}.log")
     mode = rec.get("mode") or "oneshot"
     current: dict = {}
@@ -3358,9 +3526,11 @@ def _wrap(
     def collected(result):  # a streamed turn's stdout lines go to the record (run_record), never stop the run
         if streams:
             _record_turn(root, run, tid, name, work, result[1], env)
+        door.turn_over()  # the helper's process is gone: the servers it used end too
         return result
 
     turns = 0
+    sent_on = False
     base_env = env
     env = _permission_env(root, tid, name, base_env)  # the first turn: planned by the caller just now
     while True:
@@ -3369,7 +3539,7 @@ def _wrap(
         flags: dict = {}
         rc, out = collected(
             _run_turn(
-                argv,
+                door.fill(argv),
                 work,
                 stdin,
                 log,
@@ -3392,7 +3562,8 @@ def _wrap(
             argv, stdin, new_session, resumed = p["argv"], p["stdin"], p["session"], False
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
             flags.clear()
-            rc, out = collected(_run_turn(argv, work, stdin, log, env, None, on_proc, watch, flags, key))
+            args = (door.fill(argv), work, stdin, log, env, None, on_proc, watch, flags, key)
+            rc, out = collected(_run_turn(*args))
         elif resumed and rc != 0 and adapters.session_missing(name, out, root):
             # only "that session does not exist" starts fresh; the input of this turn goes in with it
             p = plan(
@@ -3402,7 +3573,8 @@ def _wrap(
             argv, stdin, new_session = p["argv"], p["stdin"], p["session"]
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
             flags.clear()
-            rc, out = collected(_run_turn(argv, work, stdin, log, env, None, on_proc, watch, flags, key))
+            args = (door.fill(argv), work, stdin, log, env, None, on_proc, watch, flags, key)
+            rc, out = collected(_run_turn(*args))
         if flags.get("hung"):  # the last try hung too: no further try; this turn's input waits for the next
             again = [i["id"] for i in turn_items if i.get("via") != "start"]  # a start prompt is made anew
             if undeliver(root, tid, again):
@@ -3423,7 +3595,10 @@ def _wrap(
         turns += 1
         if rc == 0 and mode == "oneshot" and not adapters.load(name, root).get("stop_hooks"):
             _ask_left_in_reply(root, tid, out)  # ORCH-1760: no end-of-turn hook to send it back
+            if not sent_on and adapters.load(name, root)["capabilities"]["resume"]:
+                sent_on = _send_on(root, tid)  # ORCH-4721: once a run, one more turn for its open tasks
         why = failure_text(rc, out)
+        crashed = False  # ORCH-4721: the second crash in a row: no further turn
         now = read(root, tid)
         if why is not None and now and now["run"] == run and now.get("stop_requested"):
             why = None  # we stopped it ourselves (Windows has no SIGTERM handler): a normal end
@@ -3441,6 +3616,11 @@ def _wrap(
                 hit = limitstop.from_output(out, why)
                 if hit is not None and limitstop.note(root, tid, hit):
                     tickets.log(root, tid, limitstop.stopped_text(hit), "agent:helper-watcher")
+                if hit is None and rc not in crashstop.SIGNAL_CODES and rc >= 0:
+                    crashed = crashstop.note(root, tid, rec.get("started_at"), f"agent:{name}")
+        elif rc == 0:  # a stop is neither a crash nor a good run: the count stays
+            with contextlib.suppress(Exception):
+                crashstop.clear(root, tid)
         if rec.get("prepare"):  # marked before the claim goes, so a Start right after sees how it ended
             _prepare_end(root, tid, run, rc, f"agent:{name}")
             starter = _start_pressed(root, tid) if rc == 0 else None
@@ -3454,10 +3634,13 @@ def _wrap(
                         set_process_fields(root, tid, run, prepare=False)
                 except Exception:  # noqa: BLE001 - the Start stays queued; this run ends as a prepare run
                     pass
-        # a prepare run takes no second turn for anything else (an answer waits for the next run)
+        # a prepare run takes no second turn for anything else (an answer waits for the next run); nor does
+        # an agent that could not be started: its input stays unread, so every further turn would only fail
+        # the same way (eleven error lines in one run)
         drain = (
             turns <= MAX_DRAIN_TURNS and not flags.get("hung") and brake.paused(root) is None
-            and not rec.get("prepare")
+            and not rec.get("prepare") and not crashed
+            and not (rc == 127 and out.startswith(NOT_STARTED))
         )  # fmt: skip
         if release(root, tid, run, keep_if_pending=drain)["released"]:
             if key is not None and key["turns"]:  # what the run cost on its credit, or that it is unknown
@@ -3583,7 +3766,6 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         tickets.run_started(root, tid, run, name)
     env = {
         **_agent_environ(root),
-        **_mcp_env(root, tid),  # before the tool's own settings and orch's names: never over them
         **adapters.run_env(name, root),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
@@ -3602,6 +3784,8 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
     meter = None
     try:
         work = workdir_for(root, rec, tid)
+        door, env = _open_door(root, run, tid, work, env)
+        argv = door.fill(argv)
         env = _permission_env(root, tid, name, env)  # the mode the caller planned this start in, just now
         if credit is not None:  # ORCH-4376: a model gateway; the key goes to the tool's process alone
             env, meter = _live_key(root, run, tid, name, credit, env, argv, work, rec.get("spend_session"))
@@ -3620,6 +3804,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
                 keystart.write_spend(root, f"{run}:live", tid, credit, 0.0)
         with contextlib.suppress(Exception):
             tickets.wait_for_start(root, tid, said, f"agent:{name}")
+        _close_door()
         release(root, tid, run)
         return 127 if isinstance(e, OSError) else 1
     finally:
@@ -3647,6 +3832,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         watcher = threading.Thread(target=runs_live.watch_submit, args=args, daemon=True)
         watcher.start()
     rc = proc.wait()
+    _close_door()
     current["stop"].set()  # nothing more is checked or written by the watcher from here on
     if watcher is not None:
         watcher.join(30)  # one check at most: run lock wait 10 s + its tmux calls (3 s each)
@@ -3667,6 +3853,13 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
             said = f"The live session ended with an error (exit code {rc})."
         with contextlib.suppress(Exception):
             tickets.log(root, tid, said, f"agent:{name}")
+        with contextlib.suppress(Exception):  # ORCH-4721: two crashes in a row stop the automatic starts
+            from orch import tend
+
+            if rc == 0:
+                crashstop.clear(root, tid)
+            elif rc > 0 and rc not in crashstop.SIGNAL_CODES and tend.limit_of(root, now) is None:
+                crashstop.note(root, tid, now.get("started_at"), f"agent:{name}")
     again = bool(now and now["run"] == run and now.get("restart") and now.get("live_retry"))
     release(root, tid, run)  # input still waiting stays in the pending file for the next start
     # no agent reads what waits now: Ready, the input stays queued (the automation host may start the next)
@@ -3695,15 +3888,18 @@ def _words(text) -> str:
 
 
 def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
-    """The footer just showed these history lines to the live run. Queued input whose words are in a shown
+    """The footer just showed these history lines to the live run. Queued input whose words ARE a shown
     line (an answer or message a person wrote, short enough to be shown whole) is marked delivered:
     `orch run input` must not hand the same words over a second time after the run acted on them (ORCH-1775).
-    Input that no shown line carries stays queued."""
+    Input that no shown line carries stays queued, also a short one whose words only occur inside a longer
+    line ("no" in "Added the notes"): the helper never saw it as input. A note sent back from Review is shown
+    with its lead ("Asked for changes: <note>", or the Reviewer's): that line is the note."""
     # exactly what the footer printed (clipped), and who wrote it
     lines = [(str(h.get("by", "")), _words(_clip(h.get("text", ""), SEEN_TEXT_MAX))) for h in shown]
     lines = [(by, line) for by, line in lines if line]
     if not lines:
         return
+    leads = ("", *(_words(x) + " " for x in (tickets.CHANGES_LINE, tickets.SENT_BACK_LINE)))
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or rec["run"] != run or rec.get("mode") != "live":
@@ -3715,7 +3911,7 @@ def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
                 i.get("via") not in ("start", "slots")
                 and text
                 and len(text) <= SEEN_TEXT_MAX
-                and any(by == i.get("by") and text in line for by, line in lines)
+                and any(by == i.get("by") and line in {lead + text for lead in leads} for by, line in lines)
             ):
                 ids.append(i["id"])
         if ids:

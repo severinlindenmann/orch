@@ -583,11 +583,23 @@ def test_app_restart_stop_delete(proj, run, pub):
 
 
 def test_file_too_big_is_refused_locally(proj, run, pub, monkeypatch):
+    pub.me = {k: v for k, v in pub.me.items() if k != "max_file_mb"}  # a server that names no limit
     connect(run, pub)
     monkeypatch.setattr(publish, "MAX_FILE", 5)
     (proj / "a.txt").write_text("123456")
-    assert "100 MB" in run("publish", "file", "a.txt")[2]
+    assert "is bigger than" in run("publish", "file", "a.txt")[2]
     assert not pub.files
+
+
+def test_the_file_limit_follows_the_server(proj, run, pub):
+    """ORCH-5077: a limit raised or lowered on the server counts for the next share, with no new orch."""
+    connect(run, pub)
+    (proj / "big.bin").write_bytes(b"x" * (3 * 1024 * 1024))
+    pub.me = {**pub.me, "max_file_mb": 2}
+    run("publish", "whoami")
+    assert "bigger than 2 MB" in run("publish", "file", "big.bin")[2] and not pub.files
+    pub.me = {**pub.me, "max_file_mb": 500}
+    assert run("publish", "file", "big.bin")[0] == 0 and len(pub.files) == 1
 
 
 def test_pack_skips_dot_entries_and_refuses_workspace_root(tmp_path):
@@ -877,6 +889,7 @@ def test_view_json_lists_files_without_any_key(proj, run, pub):
         ("Copy link", "link.copy"),
         ("Extend", "link.extend"),
         ("Pin", "link.pin"),
+        ("Remove preview", "link.unpreview"),
         ("Stop sharing", "link.stop"),
     ]
     assert row["actions"][-1]["tone"] == "bad"

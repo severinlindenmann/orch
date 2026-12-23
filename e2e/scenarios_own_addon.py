@@ -195,6 +195,7 @@ def own_addon_dash(e):
         e.orch(ws, "start", "--no-open")
         url = next(a["url"] for r in e.orchj(ws, "status") for a in r["addons"] if a["addon"] == "dashboard")
         got = _browser(e, "on", url, _launch(e, ws), str(shots), "{}", timeout=10 * 60)
+        check(got.get("elsewhere"), f"Turn on from the other pages: {got}")
         check(got.get("banner") and got.get("card") and got.get("on"), f"turn on by click: {got}")
         check(got.get("home") and got.get("page"), f"Home card / page: {got}")
         rc, out, err = e.orch(ws, "printer", "status", ok=False)
