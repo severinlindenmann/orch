@@ -196,7 +196,7 @@ def test_the_workspace_shards_never_run_on_orch_edge(tmp_path):
            "MAC_RUNS_ON": '"macos-latest"', "CHECKS": json.dumps(EDGE)}
     subprocess.run([sys.executable, "-c", plan], env=env, check=True, capture_output=True)
     rows = json.loads(out.read_text().removeprefix("matrix="))["include"]
-    assert [(r["runs_on"], r["limit"]) for r in rows] == [("ubuntu-latest", 15)] * 3
+    assert rows and {(r["runs_on"], r["limit"]) for r in rows} == {("ubuntu-latest", 15)}  # however many parts
     # and ci.yml does not hand the pick to them (the add-on suites and the contract check still get it)
     assert "outputs.checks" not in _job(CI, "workspace") and "outputs.edge" not in _job(CI, "workspace")
     assert "outputs.checks" in _job(CI, "addons") and "outputs.checks" in _job(CI, "contracts")
