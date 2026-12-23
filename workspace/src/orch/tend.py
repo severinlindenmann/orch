@@ -1041,7 +1041,9 @@ def _nudge(root: Path, row: dict, state: dict, now: float) -> str:
             up = _move_up(root, tid, n)
     text = nudge_text(root, row["t"], row["idle_seconds"], row.get("since"), early)
     runs_live.send(root, tid, BY, text)
-    state[tid] = {"run": row["run"], "nudged_at": _iso(now), **({"early": True} if early else {})}
+    # the time of the last fresh start stays: one fresh start per RESTART_EVERY, also for the run it started
+    kept = {k: v for k, v in (state.get(tid) or {}).items() if k == "restarted_at"}
+    state[tid] = {**kept, "run": row["run"], "nudged_at": _iso(now), **({"early": True} if early else {})}
     if row.get("open"):
         return f"Sent the helper on: it stopped with open tasks (idle for {quiet}, stop {n})." + up
     return f"Reminded the helper: idle for {quiet} with nothing running" + (
