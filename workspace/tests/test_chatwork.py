@@ -189,6 +189,24 @@ def test_a_closed_ticket_cannot_be_worked_on_and_a_new_chat_binds_with_its_first
     assert f'this chat works on ticket "{other["key"]}"' in _told(proj)
 
 
+def test_say_takes_a_ticket_by_its_key_for_on_and_mention(proj, run):
+    """ORCH-4839: the help says a ticket; its key works as its id does, a wrong key or a closed ticket is refused."""
+    t = _ticket(proj, "Plan the lunch")
+    for ref in (t["key"], "ticket:" + t["key"].lower()):
+        r = _say(run, "go", "--new", "--on", ref, "--mention", ref)
+        row = next(c for c in chatlist.chats(proj, by=ME) if c["id"] == r["chat"])
+        assert row["on"]["id"] == t["id"]
+        msg = next(m for m in chat.status(proj)["messages"] if m["id"] == r["id"])
+        assert [m["id"] for m in msg["mentions"]] == [t["id"]]
+    gone = t["key"].split("-")[0] + "-999"
+    code, _o, err = run("chat", "say", "--by", ME, "--new", "--on", gone, "--", "go")
+    assert code == 2 and "orch ticket list" in err
+    tickets.apply_op(proj, t["id"], lambda x: x.__setitem__("status", "done"), by=ME)
+    n = len(chat.status(proj)["messages"])
+    code, _o, err = run("chat", "say", "--by", ME, "--new", "--on", t["key"], "--", "go")
+    assert code == 2 and "is closed" in err and len(chat.status(proj)["messages"]) == n
+
+
 def test_a_bound_ticket_that_is_gone_shows_gone_and_tells_the_helper_nothing(proj, run, monkeypatch):
     t = _ticket(proj, "Soon gone")
     first = _say(run, "hi", "--new")

@@ -39,6 +39,8 @@ because the page never sends it.
   Start an add-on's page server from the page (its Start button), not with `orch(...)`: a server started by a
   short-lived orch would call an orch that is already gone;
 - an `orch` program first on PATH that is this checkout's orch (an add-on page such as Factory's calls orch by name);
+- an MCP server that wants a sign-in, with its own sign-in server (https on 127.0.0.1, a key pair only this run
+  trusts; address in `standins.mcp`): the click-through plays its sign-in page in the browser;
 - `ORCH_REPO` is this checkout, so "the newest orch" is read from here. An update or an uninstall then stops with
   a plain reason (this demo runs orch from its source folder, not from an installed tool folder).
 
@@ -91,6 +93,8 @@ module.exports = {
   `orchAsPerson(...)` is the same as the person at the computer, `orchIn(dir, ...)` in another folder of the home,
   `git(dir, ...)` git with no settings of this computer, `python(code, ...args)` a short snippet with orch importable.
 - `until(check, what)`: after a change made outside the page, wait until the page's state passes `check(state)`.
+- `viewHas(addon, words)`: after a command changed what an add-on's page lists, wait for it before `open` (the
+  server keeps the view and an open page asks again only every 15 s).
 - `addonOff(name)`: turn an add-on off again at the end (as the person) and wait until the state no longer lists it; the one 404 the page may still get for that add-on's view (its own state lags a poll) is not an error.
 - `home` is the throw-away home, `standins` where the stand-ins listen.
 - `open(hash)` goes to a dashboard address and waits until it is drawn; `reload()` reloads and waits.

@@ -95,15 +95,15 @@ fn a_taken_port_stops_the_start_before_the_data_folder() {
 fn a_data_folder_in_use_stops_the_start_before_any_token_is_written() {
     let d = tempfile::tempdir().unwrap();
     let _held = cli::lock_data_dir(&d.path().join("data"), "orch-publish").unwrap();
+    // Port 0: the system picks both ports at the bind itself. `free_port` lets its port go first, and a parallel
+    // test took it twice on 22 and 23 Dec ("cannot listen on ... Address already in use", ORCH-4837): the start
+    // then stopped at the port, not at the data folder this test is about.
     let o = run(
         d.path(),
         &["--allow-root"],
         &[
-            ("ORCH_PUBLISH_LISTEN", &format!("127.0.0.1:{}", free_port())),
-            (
-                "ORCH_PUBLISH_ADMIN_LISTEN",
-                &format!("127.0.0.1:{}", free_port()),
-            ),
+            ("ORCH_PUBLISH_LISTEN", "127.0.0.1:0"),
+            ("ORCH_PUBLISH_ADMIN_LISTEN", "127.0.0.1:0"),
         ],
     );
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));

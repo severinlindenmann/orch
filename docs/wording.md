@@ -30,6 +30,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | the panel beside a Review card (owner, 26 Nov, ORCH-2185) | Ticket / Chat / What the helper does (tabs; "Terminal" only when the plain terminal's typing setting is on); in the card's More: Ask about this, Watch the helper | `#review?ticket=<id>&tab=chat\|helper` | Session, Open the session, Remind me |
 | ask a stopped or idle helper to go on (Home, Review, Helpers; ORCH-2521) | Remind (the button; then "Message sent") | `picked: 'nudge'`, `nudgeHelper` | Nudge, Ping, Poke |
 | put a Review card off (owner, 26 Nov; ORCH-3005) | Later (one button; the choices under it are times only: Later today, and for a ticket's question Tomorrow, Next Monday, In a week, which park the ticket); a Review card has no "Not now" | `swipeDeck` `laterDays` | Remind me |
+| close several finished tickets at once on Review (owner, 22 Dec, ORCH-4902) | Results (the card's name); "N results are ready to close"; Close all N / One by one; Look on a row | `closes_in_list` (`orch review list`), card kind `results` | Batch, Bundle, Bulk close, Accept all |
 | sort a list of ideas on Review (owner, 26 Nov, ORCH-2186) | Keep / Later / No per idea; Save (Save, N left for later) | `orch ask --idea`, `ideas`, `left_from` | Approve, Reject, Maybe, Remind me |
 | related item on a ticket (owner W-012 A, 28 Nov) | Link / Links; Add link | `ref`, `refs` | Reference, References, Add reference |
 | evidence on a task | Evidence | `evidence` | Proof, Artifact |
@@ -65,12 +66,16 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | a full account whose work another one took over (owner, ORCH-4912) | in the top line only: "anna is full until today 22:19 and comes back by itself" | `status.full` | a warning box |
 | Home warning when several stopped | <n> things stopped working · See what to fix | - | <n> problems |
 | the place a key is typed in | Key entry | - | Safe key entry, Vault |
+| the percent of a subscription's 5 hours, week or model week at which it takes no new helper (owner, ORCH-4914); set in one place, Change rules on the Usage page | Stop ("Stops at 90%", "90% (default)", "No stop", "Stop reached", "Full until <time>" when all of it is used) | `orch usage limit <account> 90%`, `orch usage stops` | Limit, Switches at, At its stop, Its own limit (for a subscription) |
+| the most dollars an API credit or helper tool may spend | Limit ("Limit $100 a month", "No limit") | `orch usage limit <account> '$100'` | Stop |
 | private network | private network (VPN) | - | NetBird (any product name) |
 | the card for a ticket's result to look at (owner, 26 Nov, ORCH-2178) | Test results | `test_results` | Check result |
 | the card for a finished ticket no check ran on (owner, 22 Dec, ORCH-4896) | Result; asks "You decide: Is <ticket> done?"; "All N steps are done, each with evidence." ("tested" only when a check ran) | `result` | Document (for a finished ticket) |
 | the card with ideas to sort (owner, 22 Dec, ORCH-4896) | Ideas | `ideas` (`orch ask --idea`) | Document (for ideas) |
 | the click that puts something live on Review (owner, 22 Dec, ORCH-4896) | Put it live (button, the strip after the click, Answered) | `put_live`, stored answer `Merge` | Merge (on a Review card that puts something live) |
 | an answered Review card that showed a file or a picture (owner, 22 Dec, ORCH-4896) | Kept exactly as you saw it. (nothing on a plain question) | `shown` | - |
+| Backup's daily copy that only the person can open, in a folder they choose (owner, ORCH-4876) | Encrypted copy | `orch sync copy` | - |
+| what opens the encrypted copy; the person writes it down (owner, ORCH-4876) | Recovery code | `orch sync copy code` | - |
 
 Rules
 - Words are the same in sentences: "Needs you (2)", "Answered Yes · Marco · phone", "Evidence on this task".
