@@ -6317,9 +6317,9 @@ def waiting_value(kind: str, ref: str | None = None, until: str | None = None) -
 
 
 def _no_secret_in_wait(root: Path, w: dict | None) -> None:
-    """R5.2: the words of a wait a person or helper typed (what it waits for outside, the reason of a time)
-    are ticket text. A ticket key and a pull request address have a fixed shape and are not scanned."""
-    if isinstance(w, dict) and w.get("kind") in ("external", "time") and isinstance(w.get("ref"), str):
+    """R5.2: what a wait names is ticket text, whatever its kind: the outside thing and the reason of a time
+    are free words, and a patch takes any words as a ticket or a question too."""
+    if isinstance(w, dict) and isinstance(w.get("ref"), str):
         no_secret(root, {"reason": w["ref"]}, "wait")
 
 

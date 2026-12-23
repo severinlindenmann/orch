@@ -126,6 +126,10 @@ def test_the_words_of_a_wait_are_checked_for_secrets(proj, run, new_ticket):
     wait = {"kind": "time", "until": "2099-01-05T08:00:00Z", "ref": f"the key {TOKEN} is valid"}
     data = json.dumps({"status": "waiting", "waiting_on": wait})
     _refused_as_secret(proj, run, tid, "ticket", "patch", tid, "--if-revision", rev, data, "--by", ME)
+    _refused_as_secret(proj, run, tid, "wait", tid, "--on", f"question:{TOKEN}", "--by", HELPER)
+    for kind in ("ticket", "question", "external"):
+        data = json.dumps({"status": "waiting", "waiting_on": {"kind": kind, "ref": TOKEN}})
+        _refused_as_secret(proj, run, tid, "ticket", "patch", tid, "--if-revision", rev, data, "--by", ME)
     assert run("wait", tid, "--on", "external:the delivery", "--by", HELPER)[0] == 0
     assert tickets.load(proj, tid)["waiting_on"] == {"kind": "external", "ref": "the delivery"}
 
