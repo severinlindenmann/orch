@@ -420,6 +420,9 @@ def test_gather_reads_where_a_ticket_stands_from_core(ws):
     seen = new("Look at this", status="review")
     gone = new("Its helper is gone", status="active")
     out = queueview.load_queue(ws)
-    assert {x["id"]: x["reason"] for x in out["waits"] if x["id"] in (shop, seen)} == {shop: "other", seen: "review"}
+    assert {x["id"]: x["reason"] for x in out["waits"] if x["id"] in (shop, seen)} == {
+        shop: "other",
+        seen: "review",
+    }
     assert [x["why"] for x in out["needs"] if x["id"] == gone] == ["gone"]
     assert out["merge_queue"] is False

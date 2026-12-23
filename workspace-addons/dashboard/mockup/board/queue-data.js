@@ -85,7 +85,7 @@ window.QMOCK = {
   waits: [
     { key: 'ORCH-4413', reason: 'computer' }, { key: 'ORCH-4414', reason: 'computer' }, { key: 'ORCH-4415', reason: 'computer' },
     { key: 'ORCH-4417', reason: 'tickets' },
-    { key: 'ORCH-4418', reason: 'pr', says: 'pull request #512' },
+    { key: 'ORCH-4418', reason: 'pr', says: 'pull request #87' },
     { key: 'ORCH-4416', reason: 'review' }
   ],
   timed: [
