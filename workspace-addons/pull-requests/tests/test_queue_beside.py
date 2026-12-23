@@ -112,3 +112,61 @@ def test_a_fresh_group_still_gets_the_next_one_on_top(ws, world):
     assert not any(x.startswith("Next group beside") for x in logs)
     first, second = world.groups.values()
     assert first["head"] in out(world.bare, "rev-list", second["head"]).split()
+
+
+def test_a_group_beside_a_part_whose_wait_broke_is_not_merged(ws, world):
+    """Nothing is known about the part (its wait broke, it may have merged): the group beside it is never
+    merged past it. It goes back in line and merges in a round of its own."""
+    world.bad = {1}
+    seen: dict = {}
+    logs: list[str] = []
+    add(ws, 1, 2, 3, 4)
+    inner = side_by_side(world, seen)
+    broke = []
+
+    def waiter(u, before_merge, merge=True, stop=None):
+        if world.groups[u]["members"] == [1] and not broke:  # the part with #1: its wait breaks once
+            broke.append(u)
+            inner(u, None, False, stop)  # the group beside it is built meanwhile
+            raise RuntimeError("a test hiccup")
+        return inner(u, before_merge, merge, stop)
+
+    make(ws, world, waiter=waiter, logs=logs).run()
+    assert broke and any("beside it broke" in x for x in logs), logs
+    beside = next(g for g in _groups_with(world, 3)[1:2])
+    assert beside["state"] == "CLOSED", world.groups  # checked beside the part, not merged
+    assert states(ws)[3] == states(ws)[4] == "merged" and not world.landed(1)
+    nothing_left_behind(ws, world)
+
+
+def test_a_group_beside_a_part_is_not_merged_when_the_base_branch_moved(ws, world, tmp_path):
+    """The part ended red, but the base branch got a commit meanwhile (a merge nobody confirmed, a push): the
+    group beside it was not checked on that commit and is not merged; it runs again from the new base."""
+    world.bad = {1}
+    seen: dict = {}
+    logs: list[str] = []
+    add(ws, 1, 2, 3, 4)
+    inner = side_by_side(world, seen)
+    pushed = []
+
+    def waiter(u, before_merge, merge=True, stop=None):
+        part = next(
+            (x for x, g in world.groups.items() if g["members"] == [1] and g["state"] == "OPEN"), None
+        )
+        if stop is not None and part and not pushed:  # the group beside the part: the base moves under it
+            work = tmp_path / "push"
+            qs.git(tmp_path, "clone", "-q", "--branch", "develop", str(world.bare), str(work))
+            (work / "other.txt").write_text("x\n", encoding="utf-8")
+            qs.git(work, "add", "other.txt")
+            qs.git(work, "commit", "-q", "-m", "somebody else")
+            qs.git(work, "push", "-q", "origin", "develop")
+            pushed.append(out(world.bare, "rev-parse", "develop"))
+        return inner(u, before_merge, merge, stop)
+
+    make(ws, world, waiter=waiter, logs=logs).run()
+    assert pushed and any("develop moved while it was checked beside" in x for x in logs), logs
+    assert states(ws) == {1: "out", 2: "merged", 3: "merged", 4: "merged"}
+    for g in world.groups.values():  # whatever merged was built on the commit that was pushed
+        if g["state"] == "MERGED":
+            assert pushed[0] in out(world.bare, "rev-list", g["head"]).split(), world.groups
+    nothing_left_behind(ws, world)

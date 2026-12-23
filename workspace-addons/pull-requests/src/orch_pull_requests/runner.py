@@ -159,13 +159,19 @@ class Lead:
     merged: bool = False
     # the next group is built on the base branch, beside this one, not on top of it (ORCH-5336)
     beside: bool = False
+    on: str = ""  # beside: the base branch commit that next group was built on
+    settled: bool = False  # its wait ended with a verdict (a wait that broke says nothing about a merge)
 
     def failed(self) -> str | None:
         """For the follower's waiter: a reason to stop once the group before it ended without a merge. Beside
         it, the other way round: a reason once this group merged, as the base branch moved under the follower."""
         if self.beside:
-            moved = self.done.is_set() and self.merged
-            return f"the group {self.url} beside it merged first" if moved else None
+            if not self.done.is_set():
+                return None
+            if self.merged:
+                return f"the group {self.url} beside it merged first"
+            # not known to have ended without a merge: never merged past it
+            return None if self.settled else f"the wait for the group {self.url} beside it broke"
         return (
             f"the group {self.url} before it was not merged"
             if self.done.is_set() and not self.merged
@@ -1139,6 +1145,8 @@ class Runner:
             return self.group([e for e in batch if e not in moved], alone)
         # on top of the running group's commit; beside a part of a red group: on the base branch itself
         start = ahead.sha if ahead is not None and not ahead.beside else heads["base"]
+        if ahead is not None and ahead.beside:
+            ahead.on = start  # it merges only while the base branch still stands on this commit (_after_lead)
         try:
             sha, included, conflicted = git.build(start, [(n, heads[str(n)]) for n in nums])
         except Refused as e:
@@ -1491,6 +1499,7 @@ class Runner:
                 try:
                     got.append(self.wait_checks(repo, url, before, inside))
                     me.merged = bool(got[0].ok and got[0].status == "merged")
+                    me.settled = True
                 except Exception as e:  # noqa: BLE001 - told to the caller as trouble, never as merged
                     got.append(_Trouble(url, e))
                 finally:
@@ -1616,7 +1625,19 @@ class Runner:
         """Right before the merge of a group on top of another: that one must have ended merged."""
         if not lead.done.wait(LEAD_WAIT_SECS):
             return f"the group {lead.url} before it did not end in time"
-        return lead.failed()
+        return lead.failed() or (self.base_moved(lead) if lead.beside else None)
+
+    def base_moved(self, lead: Lead) -> str | None:
+        """Right before the merge of a group checked beside another: the base branch must still stand on the
+        commit the group was built on, whatever the other group's wait said (a merge GitHub did but never
+        confirmed moves it too). Moved, or not readable: a reason, and it is not merged."""
+        try:
+            now = self.make_git(lead.repo).fetch(lead.base, [])["base"]
+        except Exception:  # noqa: BLE001 - not known to stand still: not merged
+            return f"{lead.base} could not be read before the merge beside the group {lead.url}"
+        if not lead.on or now != lead.on:
+            return f"{lead.base} moved while it was checked beside the group {lead.url}"
+        return None
 
     def _not_followed(self, url: str, base: str, inside: list[dict], o) -> list[dict]:
         """A group on top of another that did not merge (the one before it failed, or it was red or held while
