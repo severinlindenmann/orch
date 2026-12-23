@@ -1,4 +1,4 @@
-"""Signing in to an MCP server from the dashboard's window (ORCH-4619): held until the person confirms."""
+"""Sign in to an MCP server from the dashboard's window (ORCH-4619): held until the person confirms."""
 
 import base64
 import json

@@ -48,7 +48,7 @@ from orch.errors import Refused
 
 SCHEMA = "orch.mcp-web/1"
 FINAL = ("done", "failed", "stopped")
-BEAT = 15  # seconds without a sign of life: the worker is gone
+BEAT = 15  # seconds without a word from the worker: it is gone
 TOKEN_ENV = "ORCH_MCP_WEB_TOKEN"  # the one-time token a person's start hands its worker
 OPS = ("start", "status", "paste", "keep", "cancel")
 PASTE_MAX = 8192
@@ -444,7 +444,7 @@ def _guard(d: Path, sid: str) -> None:
 
 
 def held(root: Path) -> list[dict]:
-    """The held sign-ins of this workspace, for hiding them in output (mcpsignin.needles). One whose worker
+    """Every held sign-in of this workspace, to hide it in output (mcpsignin.needles). One whose worker
     was killed and that is too old is removed here."""
     from orch import home as orch_home
 

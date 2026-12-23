@@ -3751,7 +3751,7 @@ PERSON_GRANT_OPS = frozenset(
     {
         "logins.renew",
         "logins.status",
-        "mcp.signin.start",  # ORCH-4619: signing in to an MCP server, and saying whose account it is
+        "mcp.signin.start",  # ORCH-4619: sign in to an MCP server, and say whose account it is
         "mcp.signin.status",
         "mcp.signin.paste",
         "mcp.signin.keep",

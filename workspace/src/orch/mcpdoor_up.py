@@ -141,7 +141,7 @@ class Upstream:
     def wait_signin(self, beat) -> dict | None:
         """The sign-in ran out and only a person can sign in again: hold this call until they did, at most
         mcpwaits.WAIT seconds, and show it on Home, the ticket, Chat and the phone. The new sign-in, or None
-        when nobody did. Calls of one run wait together. beat: a sign of life to the helper's tool."""
+        when nobody did. Calls of one run wait together. beat: tells the helper's tool to wait on."""
         from orch import mcpwaits
 
         door, who = self.door, (self.door.root, self.door.run, self.name, self.door.tid)

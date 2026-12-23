@@ -30,7 +30,7 @@ def workspace_base(root: Path) -> str | None:
     """`https://<name>` of the gateway in front of this workspace's dashboard, or None."""
     from orch import pagelaunch
 
-    base = pagelaunch.remote_base(root, "dashboard")
+    base = pagelaunch.remote_base(root, pagelaunch.LAUNCH_SERVERS[0])
     return base if base and base.startswith("https://") else None
 
 

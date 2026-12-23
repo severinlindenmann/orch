@@ -646,8 +646,9 @@ def _account(claims) -> str | None:
 
 
 def _id_account(token) -> str | None:
-    """The account an ID token names. It came straight from the token endpoint over https, so its signature is
-    not checked (OpenID Connect Core 3.1.3.7); it is only shown to the person, never used as proof."""
+    """The account an ID token names. It came straight from the token endpoint over https, so the
+    token is not checked again (OpenID Connect Core 3.1.3.7); the name is only shown to the person, never
+    trusted for anything."""
     try:
         part = token.split(".")[1]
         return _account(json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))))

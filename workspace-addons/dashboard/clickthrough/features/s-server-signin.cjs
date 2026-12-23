@@ -1,7 +1,7 @@
 // ORCH-4619: sign in to an MCP server from the Skills page, against the stand-in server of server.py. The browser comes
 // back by itself, or (another computer) the person pastes the address of the last page. Nothing is kept before the person
 // says whose account it is. Then the sign-in runs out while a helper waits: one Sign in again button on Home and on the
-// ticket, and signing in takes both away. The service's sign-in page is played here: it is never a real one.
+// ticket, and a new sign-in takes both away. The service's sign-in page is played here: it is never a real one.
 const fs = require('fs');
 const path = require('path');
 

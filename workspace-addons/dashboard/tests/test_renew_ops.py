@@ -189,7 +189,7 @@ def test_a_card_answer_carries_a_person_grant_only_with_a_session(ws, monkeypatc
     assert seen["env"].get(renew.GRANT_ENV + "_FD") or seen["env"].get(renew.GRANT_ENV)
 
 
-# ---- ORCH-4619: signing in to an MCP server ------------------------------------------------------------------
+# ---- ORCH-4619: sign in to an MCP server ---------------------------------------------------------------------
 
 SID = "0123456789abcdef"
 
