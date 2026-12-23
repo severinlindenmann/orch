@@ -186,11 +186,11 @@ def test_the_start_prompt_and_skill_point_at_the_folder(proj, run):
     assert "orch ticket artifacts-dir" in text and "unless the person" in text
 
 
-def test_init_prints_the_permission_mode_in_one_line(proj, run):
-    code, out, _ = run("init", "--yes")
+def test_init_json_says_the_permission_mode_in_one_line(proj, run):
+    code, out, _ = run("init", "--yes", "--json")  # people read it in orch doctor (ORCH-4900)
     assert code == 0
-    assert [ln for ln in out.splitlines() if ln.startswith("Permissions")] == [
-        "Permissions auto: agents work on their own and the tool checks risky steps "
+    assert [ln for ln in json.loads(out)["details"] if ln.startswith("Permissions")] == [
+        "Permissions auto: helpers work on their own and the tool checks risky steps "
         "(change: orch config set workspace.permissions ask|auto|full)"
     ]
 
