@@ -698,17 +698,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         self._one_request()
         while not self.close_connection:
             with contextlib.suppress(OSError):
-                self.connection.settimeout(self.keep_idle if self._waits_long() else self.timeout)
+                self.connection.settimeout(self.keep_idle)
             self._one_request()
-
-    def _waits_long(self) -> bool:
-        """ORCH-4981: only a connection that carried a signed-in request (or an add-on page's pass) is kept for
-        keep_idle; one that never did holds its thread for the short `timeout`, so a few hundred idle connections
-        of a stranger do not hold a few hundred threads. A server where nobody signs in keeps every one. Asks no
-        sign-in store itself (that look is slow on Windows, ORCH-3631): it uses what the requests found out."""
-        if getattr(self, "_frame", None):
-            self._known = True
-        return getattr(self, "session", None) is None or getattr(self, "_known", False)
 
     def _one_request(self):
         self._answered = None  # None: no request came; False (parse_request): one came, not answered yet
@@ -1038,14 +1029,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         computer's own name too; without it no data is read (ORCH-481). Or the
         cookie of a token login (ORCH-1035), on any server, whoever started it."""
         if tokenlogin.current(self, need_page=False):
-            self._known = True  # this connection may be kept longer (_waits_long)
             return True
         if getattr(self, "session", None) is None:  # a server without a page session: nobody signs in
             return False
-        ok = self.session.cookie_ok(self.headers, self._page_port())
-        if ok:
-            self._known = True
-        return ok
+        return self.session.cookie_ok(self.headers, self._page_port())
 
     def _can_act(self) -> bool:
         """The person's session (cookie + page secret), wherever the browser is; or a frame pass that may act,

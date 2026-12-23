@@ -598,38 +598,6 @@ def test_run_op_lets_the_owner_sign_in_through_only_with_the_owner_mark(tmp_path
         actions.REQUEST_PERSON.reset(tok)
 
 
-def test_only_a_signed_in_browsers_connection_is_kept_long(live, monkeypatch):
-    """ORCH-4981: a connection that never carried a signed-in request holds its thread for the short wait only."""
-    from orch_dashboard import server as server_mod
-
-    if server_mod.Handler.protocol_version != "HTTP/1.1":
-        pytest.skip("a core without ReadsWholeBody draining keeps HTTP/1.0")
-    root, start, _ = live
-    port = start()
-    s = legacy(root, "Anna")
-    monkeypatch.setattr(server_mod.Handler, "timeout", 0.5)
-    monkeypatch.setattr(server_mod.Handler, "keep_idle", 20)
-
-    def kept(headers) -> bool:
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        try:
-            c.request("GET", "/session/me", headers={"Host": GATEWAY, **headers})
-            r = c.getresponse()
-            r.read()
-            assert not r.will_close
-            c.sock.settimeout(2)
-            try:
-                return c.sock.recv(1) != b""  # b"": the server ended it
-            except TimeoutError:
-                return True
-        finally:
-            c.close()
-
-    assert kept({"Cookie": s["cookie"]}) is True
-    assert kept({}) is False
-    assert kept({"Cookie": s["cookie"][:-4] + "xxxx"}) is False  # a made-up cookie is no sign-in
-
-
 def test_opening_a_file_is_noted_by_a_post_of_a_signed_in_browser_only(live):
     """ORCH-4981: a read request (a link preview, a prefetch) never counts as opened."""
     root, start, _ = live
