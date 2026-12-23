@@ -342,6 +342,15 @@ def test_a_direct_pass_that_could_not_save_its_state_shows_in_status(root, monke
     assert json.loads(capsys.readouterr().out)["last_error"] == "[Errno 13] Permission denied"
 
 
+def test_the_pages_sync_now_never_says_synced_for_a_failed_pass(root, monkeypatch):
+    from orch_sync import act, step
+
+    assert run(root, "set", "--mode", "local") == 0
+    monkeypatch.setattr(step, "run_once", lambda root, reason: {"last_error": "[Errno 13] Permission denied"})
+    result = act.now(root, {"mode": "local"})
+    assert result["text"] == "Not synced: [Errno 13] Permission denied"
+
+
 def test_direct_now_clears_an_old_loop_error(root, monkeypatch, capsys):
     from orch_sync import step
 
