@@ -2661,6 +2661,7 @@ def start(
     with its own token may run live, ORCH-4376), the key given only to the helper, the reason and the spend
     on the ticket.
     over_limit: start even when the helper limit is reached (a red develop must not wait, ORCH-699).
+    The Chat always starts that way (ORCH-4785): a person waits there for an answer.
     model: orch's model for this start (the security review helper: opus, ORCH-2950); an add-on's answer
     does not change it, a person's choice on the ticket still wins.
     prepare: only prepare the ticket (Save without starting, ORCH-738); see start_prepare.
@@ -2671,6 +2672,7 @@ def start(
     if prepare and not _prepare:
         return start_prepare(root, tid, by, agent=agent)
     tickets.load(root, tid)  # an unknown ticket is refused before anything is planned or spawned
+    over_limit = over_limit or tickets.is_general(root, tid)
     ok, why = people.start_allowed(root, tid, by)  # ORCH-1161: the Start work tick, at the moment of starting
     if not ok:
         raise Refused(f"No helper started: {why}. Someone who may start work can start it.")
