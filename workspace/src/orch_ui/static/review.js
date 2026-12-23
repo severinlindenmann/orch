@@ -77,15 +77,16 @@ const CARD_ICON={question:'comment',choice:'cards',before_after:'compare',pictur
 const LANES={holds_up:'Holds up work now',click:'Put it live',help:'Try it yourself',look:'Look at the result',proposed:'Checked by the Reviewer'};
 const LANE_ORDER=Object.keys(LANES);
 const WAITS={work:'Work waits',result:'Look at the result',can_wait:'Can wait'};
+const waitsRank=it=>Math.max(0,Object.keys(WAITS).indexOf(it.waits));
 /* ORCH-5059: the line under each of the three numbers names what waits, from the same facts: cards = [{holds, key}] of one group */
 const andList=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
 const waitsLine=(group,cards)=>{const keys=[...new Set((cards||[]).map(c=>c.key).filter(Boolean))];
  if(group==='result')return !cards.length?'No result waits.':!keys.length?'Finished work, ready for your check.':(keys.length>3?keys.slice(0,3).join(', ')+' and '+(keys.length-3)+' more':andList(keys))+'.';
  if(group==='can_wait')return cards.length?'Nothing else waits on these.':'Nothing is put off.';
  if(!cards.length)return 'Nothing holds up work.';
- const prs=new Set(),tickets=new Set(),tasks=new Set(),parts=[];let release=false,many=0,stopped=0;
- cards.forEach((c,i)=>{const h=String(c.holds||''),w=h.replace(/^holds /,'');if(h==='holds a release')release=true;else if(h==='work stopped')stopped++;else if(h==='holds a task')tasks.add(c.key||i);else if(/^#[0-9]+$/.test(w))prs.add(w);else if(/^[0-9]+ tickets$/.test(w))many+=parseInt(w,10);else if(h.startsWith('holds '))tickets.add(w)});
- const nt=tickets.size+many;
+ const prs=new Set(),tickets=new Set(),tasks=new Set(),parts=[];const many=new Map();let release=false,stopped=0;
+ cards.forEach((c,i)=>{const h=String(c.holds||''),w=h.replace(/^holds /,'');if(h==='holds a release')release=true;else if(h==='work stopped')stopped++;else if(h==='holds a task')tasks.add(c.key||i);else if(/^#[0-9]+$/.test(w))prs.add(w);else if(/^[0-9]+ tickets$/.test(w))many.set(c.key||i,parseInt(w,10));else if(h.startsWith('holds '))tickets.add(w)});
+ const nt=tickets.size+[...many.values()].reduce((a,b)=>a+b,0);
  if(release)parts.push('releases');
  if(prs.size)parts.push(prs.size===1?'pull request '+[...prs][0]:prs.size+' pull requests');
  if(nt)parts.push(nt===1&&tickets.size?[...tickets][0]:nt+' waiting tickets');
@@ -392,7 +393,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   dfDrawn=dfNow();deck=UI.swipeDeck(deckEl,items,{mode:'desk',voice:false,listTitle:'Needs you',compare:o.compare,decisionFirst:o.decisionFirst,...(round?{endView:roundEnd,onEscape:toStart}:{}),start,later,pins,picking:was.picking,ticked:was.ticked,onDecide:send,canDiscard:typeof api.discard==='function'?(it=>!api.canDiscard||!!api.canDiscard(it)):undefined,onRun:(it,x)=>api.run?api.run({id:it.id,digest:it.digest,confirmed:!!x.confirmed}):Promise.resolve({ok:false,error:'This page cannot run it.'}),onShowTerminal:api.showTerminal?id=>api.showTerminal(id):undefined,onTermRun:api.termRun?it=>api.termRun({id:it.id,digest:it.digest}):undefined,onMountTerminal:api.mountTerminal?(h,id)=>api.mountTerminal(h,id):undefined,onTypeIn:api.typeIn?c=>api.typeIn(c):undefined,moreItems:typeof o.moreItems==='function'?o.moreItems:undefined,ticketLink:typeof o.ticketPanel==='function'?it=>it.ticketId?o.ticketPanel(it.ticketId):'':undefined,laterDays:typeof o.laterDays==='function'?o.laterDays:undefined,runTyping:api.typing?it=>api.typing(it.raw):undefined,onNote:api.note?(it,text,files)=>api.note({id:it.id,ticket:it.ticketId,text,files:files||[]}):undefined,...(api.attach&&api.box?{attach:api.box}:{}),canUndo:it=>held.has(it.id),onUndo:it=>{unhold(it)},onChange:()=>{if(deck){waitCount(deck.items.length-Object.keys(deck.answers).length,true);if(o.onChange)o.onChange(deck)}}});
   waitCount(items.length-Object.keys(deck.answers).length,true);if(o.onChange)o.onChange(deck);
   const ae=document.activeElement;if(view==='deck'&&(!ae||ae===document.body)){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
- const apply=(cards,force)=>{loaded=true;lastCards=cards;const all=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it))).map((it,i)=>[it,i]).sort((a,b)=>laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]);/* R2 A: the list's groups in order, the stack's own order inside */
+ const apply=(cards,force)=>{loaded=true;lastCards=cards;const all=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it))).map((it,i)=>[it,i]).sort((a,b)=>waitsRank(a[0])-waitsRank(b[0])||laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]);/* ORCH-5059: what waits first; R2 A: the list's groups in order, the stack's own order inside */
   lastItems=all;const items=round?all.filter(i=>groupOf(i)===round.group):all;syncGroups();
   if(!items.length&&!(deck&&Object.keys(deck.answers).length)){deck=null;/* D4: the one empty page; its step is See answers (ORCH-2094). The heading already says "Nothing waits for you." */
    /* o.empty() may bring its own step (ORCH-3780: a workspace with no tickets has no answers yet: New ticket) */
@@ -400,7 +401,8 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
    deckEl.replaceChildren(UI.pageEmpty?UI.pageEmpty({...e,step:see}):UI.state({kind:'empty',...e,action:see}));waitCount(0);if(o.onChange)o.onChange(null);return}
   if(!items.length)return;/* everything answered here: keep the summary */
   const df=dfNow(),dfFlip=df!==dfDrawn;/* ORCH-2182: the switch changed (or the settings came after the first draw): draw again */
-  if(deck){const have=deck.items.filter(i=>!deck.answers[i.id]).map(sig).sort().join('|');if(!force&&!dfFlip&&have===items.map(sig).sort().join('|'))return;
+  const shape=i=>sig(i)+'@'+(i.waits||'')+'@'+(i.holds||'');
+  if(deck){const have=deck.items.filter(i=>!deck.answers[i.id]).map(shape).sort().join('|');if(!force&&!dfFlip&&have===items.map(shape).sort().join('|'))return;
    if(deck.busy){dirty=true;return}/* a sheet or a move is open: try again on the next poll */}
   dirty=false;const cur=deck&&deck.items[deck.index],at=cur?items.findIndex(i=>i.id===cur.id):-1;
   const keep=new Set(deck?deck.items.map(sig):[]),pins={};if(deck)Object.keys(deck.pins).forEach(id=>{const n=items.find(i=>i.id===id);if(n&&keep.has(sig(n)))pins[id]=deck.pins[id]});

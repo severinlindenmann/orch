@@ -273,3 +273,20 @@ def test_review_list_orders_by_what_waits(proj, run, new_ticket):
     assert run("wait", busy, "--on", f"ticket:{idle}", "--by", "agent:x")[0] == 0
     waits = {c["ticket"]: c["waits"] for c in review.stack(proj)}
     assert waits[idle]["group"] == "work" and waits[idle]["holds"].startswith("holds ")
+
+
+def test_every_wait_of_a_ticket_counts_and_a_wont_do_task_is_not_open():
+    rows = [
+        {
+            "id": "t_a",
+            "key": "DEM-1",
+            "status": "waiting",
+            "waiting_on": {"kind": "time", "ref": "2027-01-01"},
+            "waits": [{"kind": "ticket", "ref": "DEM-2"}, {"kind": "time", "ref": "2027-01-01"}],
+        },
+        {"id": "t_b", "key": "DEM-2", "status": "active"},
+    ]
+    assert attention.waited_on(rows) == {"t_b": ["DEM-1"]}
+    ask = {"card_kind": {"kind": "question", "lane": "holds_up"}}
+    wont = {"checklist": [{"id": "c1", "done": True}, {"id": "c2", "done": False, "wont_do": True}]}
+    assert attention.waits_of(ask, wont)["group"] == "can_wait"

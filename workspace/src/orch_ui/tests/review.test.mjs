@@ -842,6 +842,7 @@ test('ORCH-5059: the line under each number names what waits', () => {
   assert.equal(waitsLine('work', [c('holds a release', 'A-1'), c('holds a release', 'A-1'), c('holds #59', 'A-2'), c('holds 3 tickets', 'A-3'), c('holds a task', 'A-4')]),
     'Releases, pull request #59, 3 waiting tickets and open tasks on 1 ticket.');
   assert.equal(waitsLine('work', [c('holds A-9', 'A-1'), c('work stopped', 'A-2')]), 'A-9 and stopped work.');
+  assert.equal(waitsLine('work', [c('holds 2 tickets', 'A-1'), c('holds 2 tickets', 'A-1')]), '2 waiting tickets.', 'two cards of one ticket count its waiting tickets once');
   assert.equal(waitsLine('work', []), 'Nothing holds up work.');
   assert.equal(waitsLine('result', ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'].map(k => c('', k))), 'A-1, A-2, A-3 and 2 more.');
   assert.equal(waitsLine('result', []), 'No result waits.');

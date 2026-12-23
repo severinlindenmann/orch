@@ -133,7 +133,7 @@ def waits_of(item: dict, ticket: dict | None = None, waited_by: list[str] | None
     if others:
         return out("work", f"holds {others[0]}" if len(others) == 1 else f"holds {len(others)} tickets")
     steps = [c for c in ticket.get("checklist") or [] if isinstance(c, dict)]
-    if any(not c.get("done") for c in steps):
+    if any(not c.get("done") and not c.get("wont_do") for c in steps):
         pr = _open_pr(ticket)
         return out("work", f"holds {pr}" if pr else "holds a task")
     return out("can_wait")
@@ -164,13 +164,17 @@ def waited_on(rows: list[dict]) -> dict[str, list[str]]:
                 by_ref[str(r["key"]).upper()] = r["id"]
     out: dict[str, list[str]] = {}
     for r in rows:
-        w = r.get("waiting_on") if isinstance(r, dict) else None
-        if not isinstance(w, dict) or w.get("kind") != "ticket" or r.get("status") in ("done", "dropped"):
+        if not isinstance(r, dict) or r.get("status") in ("done", "dropped"):
             continue
-        ref = str(w.get("ref") or "")
-        other = by_ref.get(ref) or by_ref.get(ref.upper())
-        if other and other != r.get("id"):
-            out.setdefault(other, []).append(str(r.get("key") or r.get("id")))
+        key = str(r.get("key") or r.get("id"))
+        more = r.get("waits") if isinstance(r.get("waits"), list) else []
+        for w in [r.get("waiting_on"), *more]:  # several waits: `orch wait --also`
+            if not isinstance(w, dict) or w.get("kind") != "ticket":
+                continue
+            ref = str(w.get("ref") or "")
+            other = by_ref.get(ref) or by_ref.get(ref.upper())
+            if other and other != r.get("id") and key not in out.get(other, []):
+                out.setdefault(other, []).append(key)
     return out
 
 
