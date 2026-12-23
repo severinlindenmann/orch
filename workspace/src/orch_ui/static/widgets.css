@@ -702,6 +702,7 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .place-body{display:grid;gap:12px;min-width:0}.place-body .blk-title{font-size:14px;line-height:20px;padding-left:0;padding-right:0}
 @media(min-width:1600px){.blk-pair{grid-template-columns:minmax(0,1fr) 320px}}
 .share-dialog .field{margin-top:16px}.share-dialog>.meta:not(:empty){margin-top:12px}
+@media(max-width:720px){:where(html:not([data-window=wide])) .share-dialog .ui-select-trigger{height:var(--touch)}}
 .blk-pair>.blk{min-width:0}
 /* The quiet text stays on the heading's line, right-aligned, and wraps there: wrapped under the title it sat on the card's
    left edge at 390 px (report r-1130-1253-ws-6). */
