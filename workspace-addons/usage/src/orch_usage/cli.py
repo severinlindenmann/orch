@@ -908,7 +908,7 @@ def run(args) -> int:
         elif cmd == "order":
             if not re.fullmatch(r"\d+", args.place.strip()):
                 raise Refused(f"'{args.place}' is not a place. Write a number such as 1 or 2.")
-            store.set_order(accounts, a, rows, who, int(args.place), end)
+            store.set_order(accounts, a, rows, who, int(args.place), end, tz)
         elif cmd == "model":
             word = args.model.strip().lower()
             store.set_model(a, rows, who, None if word in store.ANY else word, end)
@@ -929,7 +929,7 @@ def run(args) -> int:
             ):  # an API credit or helper tool itself ends (asking refuses it then)
                 store.set_credit_end(a, rows, who, ends)
             else:
-                store.set_end(a, rows, who, ends, when.words(ends, tz) if ends else "")
+                store.set_end(a, rows, who, ends, when.words(ends, tz) if ends else "", tz)
         elif cmd == "restore":
             store.restore_account(a, rows, who)
         else:
@@ -954,7 +954,7 @@ def run(args) -> int:
     credit_end = cmd == "end" and result["type"] in store.MONEY_TYPES
     rule_cmd = cmd in ("limit", "period", "end", "for", "model", "order")
     if changed and rule_cmd and not credit_end and result["rule"].get("ends"):
-        nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result)}."
+        nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result, tz)}."
     if cmd == "order" and changed and result["type"] == "subscription" and not result["rule"].get("ends"):
         from . import evenpace
 
