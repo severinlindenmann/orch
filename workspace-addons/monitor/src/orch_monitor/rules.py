@@ -121,6 +121,20 @@ REMOTE_KINDS = ("computer", "disk")
 REMOTE_DO = ("tell", "suggest")
 
 
+def _real_day(text: str) -> bool:
+    """A day that exists, written YYYY-MM-DD at the start (31 Feb or month 13 is none: a rule with such an end
+    date ended on some other day, or not that year)."""
+    from datetime import date
+
+    if not re.match(r"^\d{4}-\d{2}-\d{2}", text):
+        return False
+    try:
+        date.fromisoformat(text[:10])
+    except ValueError:
+        return False
+    return True
+
+
 class RuleError(ValueError):
     """A rule that cannot be used; the text is plain words that say what to fix (R8.4)."""
 
@@ -297,7 +311,7 @@ def _validate(raw: object) -> dict:
     if r.get("ticket") is not None and not TID_RE.match(str(r["ticket"])):
         raise RuleError("ticket is the id of the ticket the rule belongs to (t_...).")
     ends = r.get("ends", "ticket_done" if r.get("ticket") else "never")
-    if ends not in ("ticket_done", "never") and not re.match(r"^\d{4}-\d{2}-\d{2}", str(ends)):
+    if ends not in ("ticket_done", "never") and not _real_day(str(ends)):
         raise RuleError('ends is "ticket_done", "never" or a date (YYYY-MM-DD).')
     r["ends"] = ends
     r["wide"] = bool(r.get("wide", False))

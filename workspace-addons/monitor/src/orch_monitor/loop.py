@@ -55,7 +55,9 @@ def _ended(root: Path, rule: dict, now: float) -> bool:
             return tickets.load(root, tid).get("status") in ("done", "dropped")
         except Exception:  # noqa: BLE001 - a ticket that can not be read ends nothing
             return False
-    return time.strftime("%Y-%m-%d", time.gmtime(now)) > str(ends)[:10]
+    # the day where this computer is: on the UTC calendar a rule lived into the next morning east of UTC and
+    # was removed in the afternoon of its last day west of it
+    return time.strftime("%Y-%m-%d", time.localtime(now)) > str(ends)[:10]
 
 
 ADDON = "monitor"  # the name in orch-addon.toml: the core's start holds carry it (startask.hold)
