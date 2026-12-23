@@ -83,6 +83,11 @@ def test_a_dummy_digit_is_no_secret(line):
         "Cookie: sid=1; priority=" + PW,
         "Cookie: kept=1; path=correct-horse-battery",
         "document.cookie='kept=1', '" + PW + "'",
+        "password=1;kP9x=vQ",
+        "password: 7,Tr4(x!vQ",
+        'password="1;kP9x=vQ"',
+        "password=1; " + PW + "(",
+        "token=1;kP9x=vQ",
     ],
 )
 def test_a_real_value_is_still_found(line):

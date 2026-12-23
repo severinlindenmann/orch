@@ -930,11 +930,11 @@ def _value_shape(value: str) -> bool:
 # a cookie setting (path, max-age, ...) with a value of that setting's own shape; the names inside it are
 # still judged one by one.
 _SMALL_NUMBER = re.compile(r"[\"'`]?+\d[\"'`]?+")
-# the line's end, closing brackets, or `,`/`;` with the next `name=`, call or cookie flag: never a next item
-# of a list (`pin: 4, 8, 1`) or a bare value (`token=1, <key>`)
+# the line's end, closing brackets, or `,`/`;` and a space with the next `name=`, call or
+# cookie flag: never a next item of a list (`pin: 4, 8, 1`) or a bare value (`token=1, <key>`)
 _AFTER_DUMMY = re.compile(
     r"\s*+(?:[)\]}]\s*+)*+"
-    r"(?:\Z|[,;]\s*+(?:\Z|[\w.-]++\s*+[=(]|(?i:secure|httponly|partitioned)(?![^\s;\"'`])))"
+    r"(?:\Z|[,;](?:\s*+\Z|\s++(?:[\w.-]++\s*+[=(]|(?i:secure|httponly|partitioned)(?![^\s;\"'`]))))"
 )
 _COOKIE_SETTINGS = {
     name: re.compile(shape, re.I)
@@ -1028,7 +1028,7 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         # Only quoted code (backticks, a fenced block) and a literal of plain letters (a key or state name);
         # prose, a bare word, or a literal with digits or other marks keeps the text rule.
         return _literal(t[start:], name=name, test=test, lenient=True)
-    if _dummy_digit(t[start:]):
+    if not _password_name(name) and _dummy_digit(t[start:]):
         return False  # session=1, token=0: a flag or a count (ORCH-5205)
     if words[-1] in ("cookie", "cookies") and _dummy_cookie(t[start:]):
         return False  # document.cookie='kept=1; path=/': a cookie text with no value in it (ORCH-5205)
