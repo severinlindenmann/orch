@@ -720,7 +720,7 @@ def test_a_helper_cannot_say_it_looked_at_the_pictures(proj, run, srv, helper, m
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     made = make(proj, files=[("shot.png", SHOT)])
     code, _, err = run("relay", "problem", "share", made["ref"], "--with-pictures")
-    assert code == 2 and "Only a human can do this" in err
+    assert code == 2 and "Only a person can do this" in err
     assert not srv.problems and not srv.blobs
 
 

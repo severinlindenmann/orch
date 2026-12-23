@@ -434,7 +434,7 @@ def test_refill_moves_backlog_to_ready_when_ready_is_low(proj, calm, starts):
     back = _ticket(proj, "Next work")
     res = dispatcher.run(proj, now=NOW)
     assert [c["ticket"] for c in res["promoted"]] == [back] and _status(proj, back) == "ready"
-    assert "moved to Ready: " + tickets.load(proj, back)["key"] in dispatcher.text(res)
+    assert "moved to To do: " + tickets.load(proj, back)["key"] in dispatcher.text(res)
     lines = [h for h in tickets.load(proj, back)["history"] if h.get("by") == dispatcher.BY]
     assert any("fewer than 3" in h["text"] for h in lines)
     assert [s[0] for s in starts] == ready[:1]  # the start follows the usual order
@@ -590,7 +590,7 @@ def test_refill_dry_run_only_says_it(proj, calm, starts):
     tid = _ticket(proj, "Work")
     res = dispatcher.run(proj, dry_run=True, now=NOW)
     assert [c["ticket"] for c in res["promoted"]] == [tid] and _status(proj, tid) == "open"
-    assert "would move to Ready: " in dispatcher.text(res, True)
+    assert "would move to To do: " in dispatcher.text(res, True)
 
 
 def test_refill_settings(proj, run):

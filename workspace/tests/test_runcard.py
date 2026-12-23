@@ -200,7 +200,7 @@ def test_the_owner_turns_the_dispatcher_on_from_a_card(tk, run, person_grant):
     q = _card(run, tid, "orch config set workflow.dispatcher on", "--option", "Leave it off for now")
     spec = q["card"]["run"]
     assert spec["op"] == {"verb": "config.set", "key": "workflow.dispatcher", "value": "on"}
-    assert spec["changes"].startswith("orch starts Ready tickets by itself")
+    assert spec["changes"].startswith("orch starts To do tickets by itself")
     assert spec["undo"] == "orch config set workflow.dispatcher off"
     person_grant(root)
     code, out, err = _run_card(run, root, tid, q["id"])

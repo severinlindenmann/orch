@@ -44,7 +44,7 @@ function liveChatEvent(e) {
   if (/^The agent stopped before the work was finished/i.test(text)) return 'The helper stopped before the work was finished';
   if (/^Sent the helper on\b/i.test(text)) return 'The helper was sent on: it had stopped with open steps';
   // ORCH-3273: a pull request or link the helper put on the ticket, and a pull request merged, in their place in the talk
-  const ref = /^Added reference (https?:\/\/\S+)$/.exec(text);
+  const ref = /^Added (?:link|reference) (https?:\/\/\S+)$/.exec(text);
   if (ref) { const pr = /\/pull\/(\d+)/.exec(ref[1]); return pr ? 'Pull request ' + pr[1] + ' is on the ticket' : 'A link was added to the ticket'; }
   const merged = /^Merged https:\/\/github\.com\/\S+?\/pull\/(\d+) with the group/.exec(text);
   if (merged) return 'Pull request ' + merged[1] + ' was merged';

@@ -448,7 +448,7 @@ Web references keep `{kind, url, title?, status?, seen_at?, thumb?, at, by}`. Th
 address pattern, or is `url`. `workspace/src/orch/refs.py` chooses the display:
 1. An active add-on kind supplies its label and icon.
 2. Otherwise the known-sites table supplies the site's name and icon.
-3. Otherwise it shows "Reference" and the short address.
+3. Otherwise it shows "Link" and the short address.
 
 A stored `status` is shown for every web reference (first letter upper case), after the site's name (`GitHub · Open`),
 not only for an add-on kind.

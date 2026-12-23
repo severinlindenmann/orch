@@ -931,11 +931,11 @@ def _config_rest(args, root: Path) -> None:
             {args.key: n},
             (
                 f"Saved: with fewer than {low} tickets ready to start, the dispatcher moves up to {fill} "
-                "from Backlog to Ready in each pass."
+                "from Backlog to To do in each pass."
                 + ("" if config.dispatcher_on(root) else " It does nothing while the dispatcher is off.")
             )
             if low
-            else "Saved: filling Ready from Backlog is off (workflow.ready_low is 0).",
+            else "Saved: filling To do from Backlog is off (workflow.ready_low is 0).",
         )
     elif args.sub == "set" and args.key == "workflow.away":
         if args.value not in ("on", "off"):

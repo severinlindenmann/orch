@@ -127,7 +127,7 @@ Accept does; "send back" works like Ask for changes.
 
 ```sh
 $ orch ref add DM1-12 https://github.com/acme/billing/pull/418
-Added reference to DM1-12: https://github.com/acme/billing/pull/418
+Added link to DM1-12: https://github.com/acme/billing/pull/418
 $ orch ref add DM1-12 https://www.figma.com/design/k2Lq9/Billing --title "Export button states"
 $ orch ref list DM1-12
   1  Pull request  github.com/acme/billing/pull/418  open

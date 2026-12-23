@@ -208,7 +208,13 @@ def _ticket(history, **extra):
         ),
         (
             "agent:copilot",
-            "Added reference https://github.com/o/r/pull/4615",
+            "Added reference https://github.com/o/r/pull/4615",  # written before 24 Dec 2026
+            "pull_request",
+            "Copilot linked pull request #4615",
+        ),
+        (
+            "agent:copilot",
+            "Added link https://github.com/o/r/pull/4615",
             "pull_request",
             "Copilot linked pull request #4615",
         ),
@@ -230,6 +236,7 @@ def test_history_lines_in_plain_words(by, text, kind, words):
         "Reference GitHub #2799: status blocked -> merged",
         "Sent via orch relay send Management as reply to m_ab12cd34.",
         "Added reference https://example.com/some/page",
+        "Added link https://example.com/some/page",
         "anything someone logged by hand with t_abc123 in it",
     ],
 )

@@ -195,7 +195,7 @@ def require_human(question: str, what: str, by: str | None = None) -> None:
         if sys.stdin.readline().strip().lower() in ("y", "yes"):
             return
         raise Refused(f"Not confirmed. {what} was not done.")
-    raise Refused(f"Only a human can do this ({what}). Ask the human to run it themselves.")
+    raise Refused(f"Only a person can do this ({what}). Ask the person to run it themselves.")
 
 
 def current_actor(explicit: str | None = None) -> str:
@@ -2352,7 +2352,7 @@ def answer_for_owner(root: Path, tid: str, qid: str, digest: str, why: str, away
                 raise Refused(f"{qid} waits for the owner: the words it quotes changed since.")
         rec = q.get("recommended")
         if not rec or rec not in q["options"]:
-            raise Refused(f"{qid} has no recommended answer.")
+            raise Refused(f"{qid} has no suggested answer.")
         answer = rec
         # Away mode, a choice card: the same decision a person's pick records
         if isinstance(q.get("card"), dict):
@@ -5235,12 +5235,12 @@ def ref_add(
             if all(result.get(k) == v for k, v in value.items()):
                 return NO_WRITE
             result.update(value)
-            verb = "Changed reference"
+            verb = "Changed link"
         else:
             result = {**value, "at": now(), "by": by}
             values.append(result)
             history.created("refs", result)  # the ref-add point: this exact object is core's
-            verb = "Added reference"
+            verb = "Added link"
         if value.get("local"):
             refs.write_local(root, ticket["id"], values)
             return NO_WRITE
@@ -5286,14 +5286,14 @@ def ref_remove(root: Path, tid: str, target: str, by: str) -> tuple[dict, dict]:
             None,
         )
         if result is None:
-            raise Refused(f"{ticket.get('key') or ticket['id']} has no reference {target}.")
+            raise Refused(f"{ticket.get('key') or ticket['id']} has no link {target}.")
         if result.get("local"):
             local = refs.local_refs_to_write(root, ticket["id"])
             local.remove(result)
             refs.write_local(root, ticket["id"], local)
             return NO_WRITE
         ticket["refs"].remove(result)
-        add_history(ticket, by, f"Removed reference {refs.target(result)}")
+        add_history(ticket, by, f"Removed link {refs.target(result)}")
         return result
 
     t, _ = apply_op(root, t["id"], op, by=by)
@@ -5336,9 +5336,9 @@ def ref_set(root: Path, tid: str, target: str, status: str, by: str) -> tuple[di
             None,
         )
         if result is None:
-            raise Refused(f"{key} has no reference {target}. See them: orch ref list {key}")
+            raise Refused(f"{key} has no link {target}. See them: orch ref list {key}")
         if "url" not in result or result.get("local"):
-            raise Refused("That reference is not a web address. Only web references have a state.")
+            raise Refused("That link is not a web address. Only web links have a state.")
         old = result.get("status") or ""
         if old == status:
             return NO_WRITE
@@ -5349,7 +5349,7 @@ def ref_set(root: Path, tid: str, target: str, status: str, by: str) -> tuple[di
             result.pop("status", None)
         result["seen_at"] = now()
         name = refs.ref_name(result, root)
-        add_history(ticket, by, f"Reference {name}: status {old or 'none'} -> {status or 'none'}")
+        add_history(ticket, by, f"Link {name}: status {old or 'none'} -> {status or 'none'}")
         return result
 
     t, _ = apply_op(root, t["id"], op, by=by)
@@ -5703,7 +5703,7 @@ def ask(
         raise Refused("Links go with a card.")
     if recommended is not None and options and recommended not in options:
         raise Refused(
-            "The recommended answer must be one of the options. "
+            "The suggested answer must be one of the options. "
             "Pick one of the options you gave, or leave it out."
         )
     if because is not None:

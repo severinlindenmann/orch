@@ -398,7 +398,7 @@ def _held_line(w, tid: str | None) -> str | None:
         return None
 
 
-BACKLOG_LINE = "sits in Backlog, where nothing starts it: set it to Ready"
+BACKLOG_LINE = "sits in Backlog, where nothing starts it: set it to To do"
 
 
 def _unpark(w, n: int, e: dict) -> list[str]:
@@ -424,11 +424,11 @@ def _unpark(w, n: int, e: dict) -> list[str]:
 
     r = w.act(f"review-ready:#{n} {tid}", go)
     if not r:  # dry run
-        return [f"#{n}: would move the security review {key} from Backlog to Ready"]
+        return [f"#{n}: would move the security review {key} from Backlog to To do"]
     if r.get("err"):
         w.did[-1] = f"review-ready:#{n} {tid} failed"
         return [f"#{n}: the security review {key} {BACKLOG_LINE} ({r['err']})"]
-    return [f"#{n}: the security review {key} was in Backlog; moved to Ready so it starts by itself"]
+    return [f"#{n}: the security review {key} was in Backlog; moved to To do so it starts by itself"]
 
 
 def _open(w, tid: str | None) -> bool:

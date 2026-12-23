@@ -254,3 +254,27 @@ def test_ready_status_is_to_do_in_the_cli_and_the_table():
     assert '"ready": "To do",' in source and '"ready": "Ready"' not in source
     table = (ROOT / "docs" / "wording.md").read_text(encoding="utf-8")
     assert re.search(r"\| status of a ticket[^|]*\| To do [^|]*\| `ready`", table)
+
+
+# Old names in the CLI's sentences that the word list above cannot ban alone ("Ready to merge" is fine).
+OLD_CLI = re.compile(
+    r"\b(?:in|to|from) Ready\b|\bReady tickets\b|\b(?:when|filling) Ready\b"
+    r"|\b(?:[Oo]nly a|[Aa]sk the) human\b"
+    r"|\b(?:[Aa]dded|[Rr]emoved|[Cc]hanged|no|web|a|invalid) references?\b|\brecommended answer\b"
+)
+OLD_HISTORY = {"Moved to Ready by the dispatcher:"}  # read, never written: lines saved before 24 Dec 2026
+
+
+def old_cli_words(source: str) -> list[str]:
+    return [m for s in py_strings(source) if s not in OLD_HISTORY for m in OLD_CLI.findall(s)]
+
+
+def test_the_cli_says_to_do_link_person_and_suggested():
+    found = [
+        f"{p.relative_to(ROOT).as_posix()}: {m}"
+        for p in sorted((ROOT / "workspace" / "src" / "orch").rglob("*.py"))
+        for m in old_cli_words(p.read_text(encoding="utf-8"))
+    ]
+    assert not found, "say To do, link, person, suggested (docs/wording.md):\n" + "\n".join(found)
+    assert sorted(old_cli_words('x = f"{n} in Ready"; y = "Ask the human to run it"')) == ["Ask the human", "in Ready"]
+    assert old_cli_words('x = "Ready to merge"; y = "Added link https://a.b"') == []
