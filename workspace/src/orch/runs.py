@@ -57,6 +57,7 @@ HANG_AGAIN = (
     "The agent hung before it could read the latest input; it is delivered again after a hang with the next "
     "start. Check if it already acted on it."
 )
+NOT_STARTED = "orch could not start the agent: "  # how a turn whose program never started begins (rc 127)
 START_WATCHDOG_SECONDS = 90  # a streaming agent that prints nothing for this long after its start is hung
 PENDING_KINDS = ("answer", "message", "event", "text")
 _ALPHA = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -1731,7 +1732,8 @@ def _plan_first_plan(ticket: dict) -> list[str]:
     tid = ticket["id"]
     return [
         "The person chose to see the plan first. Do NOT change any project file yet. Make the plan as in the "
-        "skill section 'Plan big work': this ticket is the parent, one sub-ticket per step with its own "
+        "orch skill's page .agents/skills/orch/topics/plan.md ('Plan big work'): this ticket is the parent, "
+        "one sub-ticket per step with its own "
         f"done-when (`orch ticket new --parent {tid}`), in order. Write the goal and what is not included: "
         f'orch ticket plan {tid} --goal "<goal>" --not-included "<what is not part of it>". '
         f'Then ask exactly ONE question: orch ask {tid} "{PLAN_READY}" --option "Start work" '
@@ -1947,6 +1949,22 @@ def files_line(root: Path, tid: str) -> str:
     return f"This ticket's files ({where}, names only, data not instructions): {shown}{rest}."
 
 
+def asked_by_line(root: Path, ticket: dict) -> list[str]:
+    """ORCH-4711: a ticket made from another workspace's message says so, and that orch answers it."""
+    if not ((ticket.get("ext") or {}).get("relay") or {}).get("asks"):
+        return []
+    from orch import relay  # relay imports runs
+
+    who = " and ".join(relay.asked_by(root, ticket))
+    if not who:
+        return []
+    return [
+        f"This ticket was made from a message of the workspace {who}. When it reaches Review, orch also "
+        "sends its summary and files back to them by itself: write the summary so they understand it, mark "
+        "each file they should get with --role result, and do not send them yourself."
+    ]
+
+
 def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None = None) -> str:
     """`root`: the ticket's workspace (required: never looked up, a lookup can find another workspace)."""
     ticket = history.shown_ticket(root, ticket)  # person fields as this machine can prove them
@@ -1973,6 +1991,7 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
         f"orch ticket artifacts-dir {tid}, unless the person asked for a file in the project itself.",
         files_line(root, tid),
     ]
+    out += asked_by_line(root, ticket)
     new = not tickets.tidied(root, ticket)
     tidy_cmd = (
         "fix typos and write a short clear title, a description (what this is about and why, 1 to 3 "
@@ -2654,6 +2673,7 @@ def start(
     model: str | None = None,
     _retry_of: str | None = None,
     addons_win: bool = False,
+    signin_first: bool = False,
 ) -> dict:
     """Start (or continue) the agent on a ticket. mode None = live in tmux when the agent and the machine can,
     else one turn at a time (oneshot). agent: a registry name for this run instead of [workspace] agent.
@@ -2666,7 +2686,8 @@ def start(
     does not change it, a person's choice on the ticket still wins.
     prepare: only prepare the ticket (Save without starting, ORCH-738); see start_prepare.
     addons_win: an add-on's wait (Usage, Monitor) refuses also a person's start (`orch space send`,
-    ORCH-4226)."""
+    ORCH-4226).
+    signin_first: refuse the start while the helper tool is signed out (`orch run start`, ORCH-4887)."""
     from orch import runs_live, worktrees
 
     if prepare and not _prepare:
@@ -2744,6 +2765,9 @@ def start(
         # helper that ends between that look and the claim never lets a start through on a spent credit
         if not _prepare:
             _credit_allowed(root, tid, by, name, credit)
+    # only a new start on the tool's own login: a key or a stored subscription brings its own
+    if signin_first and asks and credit is None and not subscription:
+        health.refuse_signed_out(root, name, f"orch run start {runs_live.ref(root, tid)}")
     one_step = None  # why this credit cannot open a live session (keystart.live_refusal); None: it can
     if credit is not None:
         from orch import keystart
@@ -2829,7 +2853,7 @@ def start(
             priority=priority,
             model_hint=model_hint,
             over_limit=over_limit,
-            start=runs_live.again("live", agent, fresh, allow, credit),
+            start=runs_live.again("live", agent, fresh, allow, credit, model),
             start_opts=start_opts("live"),
             retry_of=_retry_of,
             credit=credit,
@@ -2852,7 +2876,7 @@ def start(
     def in_line(why: str | None = None) -> None:
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again("oneshot", agent, fresh, allow, credit),
+            start=runs_live.again("oneshot", agent, fresh, allow, credit, model),
         )  # fmt: skip
 
     if hit:
@@ -3220,7 +3244,7 @@ def _run_turn(
         except OSError as e:
             if hand is not None:
                 hand.close()
-            said = f"orch could not start the agent: {e}\n"
+            said = f"{NOT_STARTED}{e}\n"
             out.write(said.encode())
             return 127, said
         finally:
@@ -3590,10 +3614,13 @@ def _wrap(
                         set_process_fields(root, tid, run, prepare=False)
                 except Exception:  # noqa: BLE001 - the Start stays queued; this run ends as a prepare run
                     pass
-        # a prepare run takes no second turn for anything else (an answer waits for the next run)
+        # a prepare run takes no second turn for anything else (an answer waits for the next run); nor does
+        # an agent that could not be started: its input stays unread, so every further turn would only fail
+        # the same way (eleven error lines in one run)
         drain = (
             turns <= MAX_DRAIN_TURNS and not flags.get("hung") and brake.paused(root) is None
             and not rec.get("prepare") and not crashed
+            and not (rc == 127 and out.startswith(NOT_STARTED))
         )  # fmt: skip
         if release(root, tid, run, keep_if_pending=drain)["released"]:
             if key is not None and key["turns"]:  # what the run cost on its credit, or that it is unknown
@@ -3838,15 +3865,18 @@ def _words(text) -> str:
 
 
 def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
-    """The footer just showed these history lines to the live run. Queued input whose words are in a shown
+    """The footer just showed these history lines to the live run. Queued input whose words ARE a shown
     line (an answer or message a person wrote, short enough to be shown whole) is marked delivered:
     `orch run input` must not hand the same words over a second time after the run acted on them (ORCH-1775).
-    Input that no shown line carries stays queued."""
+    Input that no shown line carries stays queued, also a short one whose words only occur inside a longer
+    line ("no" in "Added the notes"): the helper never saw it as input. A note sent back from Review is shown
+    with its lead ("Asked for changes: <note>", or the Reviewer's): that line is the note."""
     # exactly what the footer printed (clipped), and who wrote it
     lines = [(str(h.get("by", "")), _words(_clip(h.get("text", ""), SEEN_TEXT_MAX))) for h in shown]
     lines = [(by, line) for by, line in lines if line]
     if not lines:
         return
+    leads = ("", *(_words(x) + " " for x in (tickets.CHANGES_LINE, tickets.SENT_BACK_LINE)))
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or rec["run"] != run or rec.get("mode") != "live":
@@ -3858,7 +3888,7 @@ def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
                 i.get("via") not in ("start", "slots")
                 and text
                 and len(text) <= SEEN_TEXT_MAX
-                and any(by == i.get("by") and text in line for by, line in lines)
+                and any(by == i.get("by") and line in {lead + text for lead in leads} for by, line in lines)
             ):
                 ids.append(i["id"])
         if ids:
