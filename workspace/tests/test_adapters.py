@@ -778,7 +778,6 @@ CODEX_SETTINGS = {  # what Codex documents for a person's own shell
     "CODEX_SQLITE_HOME": "/any/folder",
     "CODEX_API_KEY": "x",
     "CODEX_ACCESS_TOKEN": "x",
-    "CODEX_CA_CERTIFICATE": "/any/ca.pem",
     "CODEX_INSTALL_DIR": "/any/bin",
     "CODEX_NON_INTERACTIVE": "1",
 }

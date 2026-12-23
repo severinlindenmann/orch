@@ -93,7 +93,7 @@
       "label": "Codex",
       "install_url": "https://learn.chatgpt.com/docs/codex/cli",
       "provider": "openai",
-      "detect": { "binary": "codex", "env_prefix": "CODEX_", "env_settings": ["CODEX_HOME", "CODEX_SQLITE_HOME", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_CA_CERTIFICATE", "CODEX_INSTALL_DIR", "CODEX_NON_INTERACTIVE"] },
+      "detect": { "binary": "codex", "env_prefix": "CODEX_", "env_settings": ["CODEX_HOME", "CODEX_SQLITE_HOME", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_INSTALL_DIR", "CODEX_NON_INTERACTIVE"] },
       "prompt_via": "arg",
       "api_key": { "env": "CODEX_API_KEY", "drop": ["OPENAI_API_KEY"], "spend": "turn-tokens" },
       "gateway": { "openai": { "url_env": "OPENAI_BASE_URL", "token_env": "CODEX_API_KEY", "drop": ["OPENAI_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"] } },
