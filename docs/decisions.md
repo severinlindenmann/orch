@@ -17,6 +17,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   for one file (`--raw`), as an exception to R5.1 "publish files are end-to-end encrypted": off until the admin allows
   it per workspace, 200 MB, at most 168 hours, always a download, only after the person's yes. No S3 presigned links,
   no own host name, no cap on downloads.
+- 2026-12-23 (ORCH-5021): **no page is written for a test that reads the commands named in README and docs/.** It
+  is a check, not a feature a person uses; ORCH-4855 adds the parser test it would extend.
+- 2026-12-23 (ORCH-5021, owner on q1): the docs say proof once, as "proof, called Evidence in orch", then Evidence.
 - 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
   person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
   release shows.
@@ -50,6 +53,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   rule that a workspace in another network is never listed. Places from a link are kept only after a tap; local
   addresses stay in their browser. Owner picked option A and draft A and approved "Saved places", "Add place",
   "Share my places".
+- 2026-12-23 (ORCH-4876, owner pick A on q1, then "Start work"): **Backup keeps an encrypted copy in a folder the
+  person chooses, opened by a recovery code they write down.** The code also stays in `.orch/secrets/` (R4.1). Tickets,
+  files, evidence and chats are in the copy; keys and settings never. It extends the Backup add-on, not restic (R8.5).
 - 2026-12-22 (ORCH-4525, owner): **a person hides workspaces from their own lists**, kept on the relay per person ("Hide
   per person", ORCH-4249 q4), so the dashboard switcher, Your workspaces and the phone show the same list. Words
   approved with the look (ORCH-4810 q1): Hide, Hidden (N), Show. Only the list changes: rights, chats, notifications and
@@ -469,6 +475,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
+- 2026-12-22 (ORCH-4618, owner pick C on ORCH-4617): **a helper never gets an MCP server or its sign-in, only orch's own
+  door.** One local address per server for each run; orch starts programs, signs in, renews, blocks tools and logs calls
+  in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.
+  Known limit: a helper runs as the same user, so it could swap the files of a local server program and get that one
+  program's key.
 - 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was

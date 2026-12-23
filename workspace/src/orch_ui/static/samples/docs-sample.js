@@ -1251,13 +1251,13 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "At every helper start, hands the list and a fresh sign-in to the tool",
-     "detail": "Each tool that can take them gets both; the Skills page names a tool that cannot.",
+     "text": "Opens its own local address for each helper run and stands between the helper and the servers",
+     "detail": "It adds the sign-in to each call, renews it during the run and refuses blocked tools. The helper never gets the sign-in.",
      "decision": true,
      "branch": [
       {
        "if": "The sign-in ran out and cannot be renewed",
-       "then": "The start writes on the ticket to sign in again"
+       "then": "The ticket and the helper are told that a person signs in again"
       },
       {
        "if": "The tool has servers of its own or of your account",
@@ -1267,7 +1267,7 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "helper",
-     "text": "Uses the servers it got, with the one sign-in",
+     "text": "Uses the servers; orch notes each call without its contents",
      "end": true
     }
    ],
@@ -1286,11 +1286,7 @@ window.DOCS_SAMPLE = {
     "cmds": [
      [
       "orch mcp add <name> --url <address>",
-      "add a server once; a program goes after two dashes"
-     ],
-     [
-      "orch mcp add <name> --url <address> --block <tool>",
-      "leave single tools out, for example to keep a drive read-only"
+      "add a server once (a program goes after two dashes); --block leaves out single tools"
      ],
      [
       "orch mcp import <name>",
@@ -1307,6 +1303,10 @@ window.DOCS_SAMPLE = {
      [
       "orch mcp list",
       "what helpers get, with each sign-in state"
+     ],
+     [
+      "orch mcp log --ticket <id>",
+      "which helper used which tool, and what was refused"
      ]
     ],
     "files": [
@@ -1317,6 +1317,10 @@ window.DOCS_SAMPLE = {
      [
       "<orch home>/keys/<workspace>/",
       "each sign-in and the admin's servers, outside the folder"
+     ],
+     [
+      ".orch/run/mcp-calls/",
+      "one line per tool call, kept 30 days; never contents"
      ]
     ]
    },

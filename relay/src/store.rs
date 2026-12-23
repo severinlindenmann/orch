@@ -874,11 +874,12 @@ pub fn related(c: &Connection, me: &str) -> Vec<String> {
 }
 
 /// Raise `version` by 1 and send one refresh-hint to each existing workspace in `ws` (replacing an unread one).
+/// None for an unlinked workspace (ORCH-2798: nothing is stored for it; linking it again starts with a refresh).
 pub fn bump_and_hint(c: &Connection, key: &Key, ws: &[String]) -> rusqlite::Result<i64> {
     let v = bump_version(c)?;
     let mut seen = std::collections::HashSet::new();
     for w in ws {
-        if !seen.insert(w.clone()) || !ws_exists(c, w) {
+        if !seen.insert(w.clone()) || !ws_exists(c, w) || crate::idle::unlinked(c, w) {
             continue;
         }
         c.execute(

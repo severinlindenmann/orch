@@ -77,6 +77,8 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     sync/                         the sync add-on's records: every decision entry (choices, approved, ignored, checked-files,
                                   allow-delete) is a signed action record, held/* and the pause in state.json carry a local1 MAC
                                   (human-proof.md "Action records"); an entry that does not verify counts for nothing
+                                  copy.json {folder, since}, copy-state.json, copy-index.json: the encrypted copy (crypto.md
+                                  §5); its recovery code is in .orch/secrets/sync-copy.json
     resident/                     ORCH-4725: the workspace's one permanent process (orch.resident), which answers the commands
                                   the long-running add-ons ask again and again: run.lock (held as long as it lives, one per
                                   workspace), resident.json {pid, started} (used only while that process started then) and
@@ -514,10 +516,15 @@ and marked `local: true`. `.orch/local/` is in `.orch/.gitignore` (the team's `.
 
 MCP apps (the small app a connected MCP server offers with a tool answer) are kept as
 `.orch/local/mcp-apps/<id>.json`: `html`, `server`, `tools` (name to `title` and `read_only`: the tools the app may
-call) and `ui` (the page's `_meta.ui`). `<id>` is the sha256 of the file's bytes; a reader refuses a file that does
+call), `ui` (the page's `_meta.ui`) and `at` (the server's source and address). `<id>` is the sha256 of the file's bytes; a reader refuses a file that does
 not match its name. `.orch/local/mcp-calls.jsonl` says what became of every call an app made, one line per step: `time`, `from` (`app`),
 `server`, `tool`, `outcome` (`sent` before the call, then `ok` or `failed`; `asked`, `refused`), `why`, `yes_by` (who said yes, when the call needed a yes) and `arguments_sha256`, never the contents;
 past 1 MB it starts over and the full one stays as `mcp-calls.1.jsonl`. orch.mcpapps is the only writer.
+A tool answer that has an app belongs to its chat (the ticket it was given in):
+`.orch/local/mcp-answers/<ticket id>/<time>-<random>.json`, the newest 100 per chat: `at`, `run`, `server`, `tool`,
+`title`, `call` (the helper tool's own id of the call, when it sent one) and either `app` (the id above), `input` and
+`result` (each at most 64 KB, secret scan first), or `problem` instead of them: `page` (no usable app page),
+`too-large` or `secret`. orch's MCP door writes them (ORCH-4670); `mcpapps.answers` reads them, oldest first.
 
 The people list (several people in one workspace) lives in `.orch/local/people.json` (`orch.people/1`: `revision`,
 `people` with a fixed `pr_` id, name, rights `write`/`decide`/`start`, `owner`, `removed_at`; `devices` with `id`, `person`,

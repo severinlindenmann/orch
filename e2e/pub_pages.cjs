@@ -1,7 +1,7 @@
 // P10 browser half: opens shared-link and app pages of the local publish server like a person, at 1440 and 390 wide.
 // usage: PW_DIR=<node_modules folder with playwright> node pub_pages.cjs <pages.json> <shots dir or ''>
-// pages.json: [{"name": "viewer", "url": "http://127.0.0.1:N/f/<id>#k=<key>", "expect": ["text", ...], "status": 404?}, ...]
-// Prints one JSON line: [{name, width, found: [texts seen], missing: [...], hscroll, errors: [...]}]. Exit 1 when the
+// pages.json: [{"name": "viewer", "url": "http://127.0.0.1:N/f/<id>#k=<key>", "expect": ["text", ...], "status": 404?, "card": true?}, ...]
+// Prints one JSON line: [{name, width, found: [texts seen], missing: [...], hscroll, layout: [...], errors: [...]}]. Exit 1 when the
 // browser itself could not start; the checks are the Python half's.
 const { chromium } = require(require('path').join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
@@ -27,8 +27,21 @@ const pages = JSON.parse(fs.readFileSync(specFile, 'utf8'));
         if (await p.getByText(t, { exact: false }).first().waitFor({ timeout: 15000 }).then(() => true, () => false)) found.push(t);
       }
       const hscroll = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      // the file page (ORCH-5076): the name never runs under the top bar's buttons, every button stays inside the window,
+      // the download card's button has a normal height and a 16 px icon, and no player is left next to the card
+      const layout = await p.evaluate(() => {
+        const bad = [], box = s => { const e = document.querySelector(s); return e && e.getBoundingClientRect(); };
+        const name = box('.pf-title h1'), acts = box('.pf-actions');
+        if (name && acts && name.right > acts.left) bad.push(`the name ends at ${Math.round(name.right)}, the buttons start at ${Math.round(acts.left)}`);
+        if (acts && acts.right > window.innerWidth) bad.push(`the buttons end at ${Math.round(acts.right)} of ${window.innerWidth}`);
+        const big = box('.other-card .primary'), icon = box('.other-card .primary svg');
+        if (big && (big.height > 48 || !icon || icon.width !== 16 || icon.height !== 16)) bad.push(`Download file is ${Math.round(big.height)} px high, its icon ${icon && Math.round(icon.width)} px`);
+        if (big && document.querySelector('video,audio,#fullscreen')) bad.push('a player or its Full screen button is still there');
+        return bad;
+      });
+      if (pg.card && !(await p.locator('.other-card').getByRole('button', { name: 'Download file' }).isVisible())) layout.push('no Download file button');
       if (shots) await p.screenshot({ path: `${shots}/p10-${pg.name}-${w}.png`, fullPage: true });
-      out.push({ name: pg.name, width: w, found, missing: pg.expect.filter(t => !found.includes(t)), hscroll, errors });
+      out.push({ name: pg.name, width: w, found, missing: pg.expect.filter(t => !found.includes(t)), hscroll, layout, errors });
       await p.close();
     }
     await ctx.close();
