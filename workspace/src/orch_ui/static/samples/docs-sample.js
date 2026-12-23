@@ -506,7 +506,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "A ticket with a draft, mockup or design always waits for you.",
-    "An epic whose sub-tickets are still open waits for them and comes to Check by itself when the last one is finished."
+    "Each ticket of an epic has its own helper, one after the other. The epic waits for them and comes to Check by itself when the last one is finished."
    ],
    "related": [
     "ticket-life",
@@ -730,8 +730,8 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "helper",
-     "text": "The space's lead helper may hold several tickets at once",
-     "detail": "It takes each one the same way every helper takes a ticket, so no ticket ever has two helpers. Its own session and every ticket it holds count as one helper.",
+     "text": "A lead you started by hand may hold several tickets at once",
+     "detail": "A lead that orch started takes none: it sends a helper off, so each ticket has its own session. No ticket ever has two helpers. The lead and every ticket it holds count as one helper.",
      "branch": [
       {
        "if": "The lead stops",
@@ -816,7 +816,7 @@ window.DOCS_SAMPLE = {
      ],
      [
       "orch space hold \"<space>\" <ticket>",
-      "the lead holds a ticket (release: lets it go)"
+      "a lead started by hand holds a ticket (release: lets it go)"
      ],
      [
       "orch space run \"<space>\" d1 d2 d3 --after d2=d1",
@@ -917,8 +917,22 @@ window.DOCS_SAMPLE = {
      "text": "A ticket is finished or only waits",
      "branch": [
       {
-       "if": "Its helper is idle",
-       "then": "The helper is closed so another can start"
+       "if": "Finished, quiet for 10 minutes",
+       "then": "It ends; the next starts fresh"
+      },
+      {
+       "if": "It only waits",
+       "then": "Closed after an hour; fresh after a day"
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "A helper crashed twice in a row",
+     "branch": [
+      {
+       "if": "Until you start it or write",
+       "then": "No start by itself that day"
       }
      ]
     },
@@ -1260,6 +1274,7 @@ window.DOCS_SAMPLE = {
    "good": [
     "A helper can add a server, but only a person gives the OK and signs in.",
     "A tool's own account connectors (from its web account) are off in helper runs until you turn them on on the Skills page.",
+    "A server set up inside a helper tool can move in with its key. The tool's own copy still works outside orch until you remove it there.",
     "The Skills page shows each server's source, its one sign-in state and which tools get it."
    ],
    "related": [
@@ -1272,6 +1287,14 @@ window.DOCS_SAMPLE = {
      [
       "orch mcp add <name> --url <address>",
       "add a server once; a program goes after two dashes"
+     ],
+     [
+      "orch mcp add <name> --url <address> --block <tool>",
+      "leave single tools out, for example to keep a drive read-only"
+     ],
+     [
+      "orch mcp import <name>",
+      "move a server set up inside a helper tool into this workspace"
      ],
      [
       "orch mcp ok <name> --seen <version>",
@@ -1366,7 +1389,8 @@ window.DOCS_SAMPLE = {
       },
       {
        "who": "server",
-       "text": "Relay checks the two may talk"
+       "text": "Relay checks the two may talk",
+       "detail": "Another company's workspace too, texts only, while the admins of both relays have the link on."
       },
       {
        "who": "other",
@@ -1579,7 +1603,8 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "server",
-     "text": "You see only workspaces with Web app on where you have a right"
+     "text": "You see only workspaces with Web app on where you have a right",
+     "detail": "Start lists every workspace you have a right on. Hide one you do not need: it moves under Hidden, on every dashboard and phone of yours too, and you can still open it."
     },
     {
      "who": "helper",
@@ -2161,7 +2186,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Other computers need a sign-in link; a read-only snapshot can be shared as a private link."
+    "Other computers need a sign-in link; a read-only snapshot can be shared as a private link.",
+    "Someone you invite works on tickets, chat and spaces. Running commands and changing the setup stay with the owner."
    ],
    "related": [
     "addons-plug"
@@ -3054,6 +3080,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+    "With one account per helper the computer's login is never switched: each helper starts on the first account with room, and the page names the one the next helper starts on.",
     "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
    ],
    "related": [
@@ -3074,8 +3101,8 @@ window.DOCS_SAMPLE = {
       "only when you ask"
      ],
      [
-      "orch usage pace on",
-      "use the subscription furthest behind its even weekly pace first"
+      "orch usage pace off",
+      "keep your own order of the subscriptions"
      ],
      [
       "orch usage show copilot on",

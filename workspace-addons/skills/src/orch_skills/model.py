@@ -553,11 +553,13 @@ def instructions(root: Path, account_home: Path | None = None) -> list[dict]:
 
 
 def _first_line(text: str) -> str:
-    for line in text.splitlines():
-        line = line.strip().lstrip("#").strip()
-        if line and not line.startswith(("@", "<!--")):
-            return line[:160]
-    return next((x.strip() for x in text.splitlines() if x.strip()), "")[:160]
+    """The first line a person can read, never a marker (<!-- ... -->) or an @ line (ORCH-5052)."""
+    lines = [x.strip() for x in re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL).splitlines()]
+    for line in lines:
+        words = line.lstrip("#").strip()
+        if words and not words.startswith("@"):
+            return words[:160]
+    return "Points your helpers to other instruction files." if any(x.startswith("@") for x in lines) else ""
 
 
 # ---- connected services and logins --------------------------------------------------------------------------
@@ -700,6 +702,8 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
             look = _look(it["signin"], "Its sign-in needs renewing.", f"In your terminal: orch mcp signin {name}.")
             it["problems"].append(look["detail"])
             it["looks"].append(look)
+    elif e.get("own_signin"):
+        it["signin"], it["signin_state"] = "Signs in on this computer", "own"
     else:
         it["signin"] = f"No sign-in kept by orch. If it needs one, sign in once: orch mcp signin {name}"
     if e.get("state") == "needs-ok":

@@ -1,5 +1,13 @@
 # settings redesign notes
 
+## Only what applies (ORCH-4899, the owner's pick A)
+
+- Safety rules (`settings-safety.html`): one plain sentence, then the closed line **For software projects** with
+  Protected machines and iPhone app builds; its small text names the rules and how many machines are protected.
+- Working copies: a folder with no saved earlier versions shows one sentence and no controls
+  (`settings-copies-none.html`); every other folder keeps the choices (`settings-copies.html`).
+- Your helper (`settings-helper.html`): a helper tool that is not found has a **How to install** link to its own page.
+
 ## The Marketplace (ORCH-4319, the owner's pick B on ORCH-3575)
 
 - The Add-ons tab (`settings.html`) is ONE list of every add-on, a card per tier from orch's marketplace index
@@ -370,9 +378,9 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 
 ## A check file that waits for the person (#1549)
 
-- `settings-helper.html` › What helpers need: "Databricks dev" says `Not approved yet` (warning tone) with one
-  `Approve` button; the window (`dialog-approve`) shows what the check runs with Copy, one line on what happens next,
-  `[Cancel] [Approve]`. Same window from the Home banner (`home.html?login=approve`).
+- `settings-helper.html` › What helpers need: "Databricks dev" says `Not allowed yet` (warning tone) with one
+  `Allow` button; the window (`dialog-approve`) shows what the check runs with Copy, one line on what happens next,
+  `[Cancel] [Allow]`. Same window from the Home banner (`home.html?login=approve`).
 
 ## Plain terminal switch in People, description once (ORCH-1684, 25 Nov)
 
@@ -468,8 +476,8 @@ the page is new work, not a move, and was not built here.
 
 ## Inbox (ORCH-4002)
 
-- `settings-inbox.html`: Settings > Inbox, one switch and level per source, locked until 30 decisions, with the
-  accepted count. Made from the running dashboard on sample data.
+- `settings-inbox.html`: Settings > Inbox, one switch and level per source, open from the start (ORCH-4547),
+  with the accepted count. Mail is shown just turned on: a source from outside says its safety note once. Made from the running dashboard on sample data.
 
 ## Made here (ORCH-4321)
 

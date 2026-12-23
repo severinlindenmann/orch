@@ -5,7 +5,7 @@
 // the line on its own). Pictures at 1280, 1920 and 390 with --out.
 module.exports = {
   name: 'Tickets: the Queue tab shows the line and its chains, changes start settings and waits',
-  covers: ['page:tickets', 'setting.set', 'prepare.set', 'ticket.edit', 'ticket.wait'],
+  covers: ['page:tickets', 'setting.set', 'prepare.set', 'ticket.edit', 'ticket.wait', 'ticket.patch'],
   async run({ page, open, reload, act, must, orchAsPerson, shot }) {
     const id = (...w) => { const out = orchAsPerson(...w, '--json'); try { return JSON.parse(out).id; } catch (e) { return (out.match(/t_[a-z0-9]+/) || [])[0]; } };
     const k = key => page.locator(`[data-key="${key}"]`);
@@ -84,6 +84,27 @@ module.exports = {
     must(named.filter(n => n === 'Queue: greet the first guest').length === 1 && named.filter(n => n === 'Queue: open the shop').length === 1, 'the chain at a set time is not listed once: ' + named);
     await shot('queue-followed', k('queue-card-after'));
     [then, later, last].forEach(x => orchAsPerson('ticket', 'status', x, 'open'));
+
+    // ORCH-4846: Don't start by itself, then Undo, on a ticket that waits for a time and for another ticket: both are back
+    const timed = id('ticket', 'new', 'Queue: send the welcome text');
+    orchAsPerson('wait', timed, '--on', 'ticket:' + first, '--event', 'done');
+    orchAsPerson('wait', timed, '--until', '2031-03-04T09:00', '--also');
+    const waits = () => { const t = JSON.parse(orchAsPerson('ticket', 'show', timed, '--json')); return {status:t.status, on:t.waiting_on, all:(t.waits || []).map(w => [w.kind, w.until || w.ref, w.on || ''].join(' ')).sort()}; };
+    const before = waits();
+    must(before.status === 'waiting' && before.on.kind === 'time' && before.all.length === 2, 'the ticket does not wait for both at first: ' + JSON.stringify(before));
+    await reload();
+    await k('queue-row-' + timed).waitFor({ timeout: 15000 });
+    m = await menu(timed);
+    await act('ticket.patch', () => m.getByRole('menuitem', { name: 'Don’t start by itself' }).click());
+    const undo = page.getByRole('button', { name: 'Undo' }).last();
+    await undo.waitFor({ timeout: 10000 });
+    must(waits().status === 'open', 'Don’t start by itself did not move it to Backlog');
+    await act('ticket.wait', () => undo.click());
+    must(JSON.stringify(waits()) === JSON.stringify(before), 'Undo did not put both waits back: ' + JSON.stringify(waits()));
+    await reload();
+    await k('queue-row-' + timed).waitFor({ timeout: 15000 });
+    await shot('queue-undo', k('queue-timed'));
+    orchAsPerson('ticket', 'status', timed, 'open');
     orchAsPerson('ticket', 'status', first, 'open');
     orchAsPerson('ticket', 'status', after, 'open');
   },
