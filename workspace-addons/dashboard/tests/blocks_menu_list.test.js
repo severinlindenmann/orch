@@ -21,6 +21,7 @@ class El {
   all() { return this.kids.flatMap(k => [k, ...k.all()]); }
   cls(c) { return this.all().filter(n => n.className.split(' ').includes(c)); }
   querySelectorAll() { return this.all(); }
+  querySelector() { return null; }
 }
 global.document = {createElement: t => new El(t), createElementNS: (_, t) => new El(t), createDocumentFragment: () => new El('#frag')};
 global.location = {hash: '#addon/publish'};
@@ -206,4 +207,21 @@ test('a pin click shows the new state at once, before the page refreshes (ORCH-3
 test('a chip in the quiet line shortens with an ellipsis instead of being cut off (ORCH-3530)', () => {
   const css = require('node:fs').readFileSync(require.resolve('../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
   assert.match(css, /\.mrow-sub \.chip\{[^}]*text-overflow:ellipsis/);
+});
+
+test('a row kept on screen by a refresh opens the panel of the file it shows now (ORCH-5074)', () => {
+  const only = items => rows(draw([list('Shared', items)]));
+  const shown = only([file(1), file(2), file(3)]);
+  assert.equal(new Set(shown.map(r => r.dataset.key)).size, 3, 'each row has its own key');
+  const fresh = only([file(1), file(3, {title: 'renamed.pdf'})]);
+  assert.equal(fresh[1].dataset.key, shown[2].dataset.key, 'a file keeps its key when a row above it goes');
+  const twins = only([{title: 'same'}, {title: 'same'}]);
+  assert.notEqual(twins[0].dataset.key, twins[1].dataset.key, 'two rows without an id are still two rows');
+  shown[1].dataset.key = fresh[1].dataset.key;   // the page's merge: a kept row takes the newer row's attributes only
+  const made = [];
+  global.document.body = {append: d => made.push(d)};
+  try {
+    for (const r of [shown[1], shown[2]]) click(r.cls('mrow-more')[0]);
+  } finally { delete global.document.body; }
+  assert.deepEqual(made.map(d => d.attrs['aria-label']), ['renamed.pdf', 'renamed.pdf']);
 });

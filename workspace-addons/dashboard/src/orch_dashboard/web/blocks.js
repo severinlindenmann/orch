@@ -1133,9 +1133,22 @@ const OrchBlocks = (() => {
     });
     return b;
   }
-  function menuRow(it, menuFor) {
+  // ORCH-5074: the page merges a new draw into the rows on screen and keeps their click handlers. So a row says which
+  // file or app it is (`data-key`: the merge matches rows by it, never by place), and a click looks up what that row
+  // shows now (`rowItem`, filled by the newest draw), never the item the handler was made with.
+  const rowItem = new Map();
+  function rowKey(it, taken) {
+    const a = arr(it.actions).map(x => x && x.action).find(x => x && x.args && (x.args.id || x.args.name));
+    const base = 'mrow:' + (a ? String(a.op).split('.')[0] + ':' + (a.args.id || a.args.name) : 'title:' + it.title);
+    let key = base; for (let n = 2; taken.has(key); n++) key = base + '#' + n;
+    taken.add(key);
+    return key;
+  }
+  function menuRow(it, menuFor, key) {
     const acts = arr(it.actions), pinA = acts.find(isPin), first = acts.find(a => !isPin(a));
     const li = el('li', 'mrow' + (pinA && /unpin$/.test(pinA.action.op) ? ' is-pinned' : ''));
+    li.dataset.key = key; rowItem.set(key, it);
+    const openMenu = () => menuFor(rowItem.get(li.dataset.key) || it, more);
     const pin = pinA ? pinButton(pinA, String(it.title)) : null;
     li.append(pin || el('span', 'mrow-pin-none'));
     li.append(iconNode(it.icon, 'mrow-ico') || el('span', 'mrow-ico'));
@@ -1159,10 +1172,10 @@ const OrchBlocks = (() => {
     const mi = iconNode('more'); if (mi) more.append(mi); else more.textContent = '…';
     more.setAttribute('aria-haspopup', 'dialog'); more.setAttribute('aria-label', 'More for ' + it.title); more.title = 'More';
     more.dataset.fkey = 'more:' + (pin ? pin.dataset.fkey.slice(4) : String(it.title));
-    more.onclick = () => menuFor(it, more);
+    more.onclick = openMenu;
     box.append(more); li.append(box);
     // a narrow page: a tap on the row (not on a button) opens its menu, the thumb's way in
-    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) menuFor(it, more); };
+    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) openMenu(); };
     return li;
   }
   // The row menu: a modal dialog (focus goes in, Esc and a click beside it close, focus goes back to "…").
@@ -1221,6 +1234,7 @@ const OrchBlocks = (() => {
   // One list of a `menu`/`fold` list's joined pages.
   function menuList(b, items, isFound) {
     const s = el('section', 'blk blk-compact blk-menu card'), title = String(b.title || '');
+    s.dataset.key = 'mlist:' + title;   // its fold and sort handlers are for this list, also when a list above it goes
     const head = el('div', 'blk-head');
     const h = el('h2', 'blk-title', b.title); head.append(h);
     head.append(el('span', 'blk-count meta', String(Number.isInteger(b.count) && !isFound ? b.count : items.length)));
@@ -1249,7 +1263,8 @@ const OrchBlocks = (() => {
     const shown = open ? sorted(items, sortOf.get(title) || 'new') : items.slice(0, b.fold);
     if (shown.length) {
       const ul = el('ul', 'blk-list mrows');
-      for (const it of shown) ul.append(menuRow(it, openRowMenu));
+      const taken = new Set();
+      for (const it of shown) ul.append(menuRow(it, openRowMenu, rowKey(it, taken)));
       s.append(ul);
     }
     if (b.more > 0 && open) s.append(el('p', 'blk-more', `+${b.more} more`));
