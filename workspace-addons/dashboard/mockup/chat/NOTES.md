@@ -138,6 +138,8 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   manager (no browser does that from a page for all), and clearing the clipboard after a minute (a page cannot).
 - `chat-error.html`: your last message got no answer: "The helper did not answer." with Try again.
 - `chat-offline.html`: offline: the line above the box; the message waits with Not sent yet, Edit and Remove.
+- `chat-refused.html` (ORCH-4839): a message that waited was refused: the reason above it, Not sent, Edit and Remove. The
+  messages behind it still go out.
 - `chat-voice.html` (ORCH-4587, draft E round 6 `e-voice.html`): speak instead of typing. The microphone sits in the
   box next to Send. While you speak the box is the recording: "Speak now. Your words show up when you press Done.",
   the sound as bars, the time, Listening, Cancel and Done. Done sends the sound to our own speech service through the
@@ -172,8 +174,9 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   Key files (what the helper changed or made first, then what it read and the files of the chat's messages; a plain
   name from the file name, the folder in grey with "Changed · +1 −1", "Made · 9 lines" or "Read"; See change on a
   changed file), Pages (a page it wrote, shown as itself in a frame that runs no script and loads nothing from
-  outside; a page on another address of this computer is a card with Open in a new tab, the dashboard frames only its
-  own pages) and Links (the pages it read first, then its pull requests, links orch made and the links of its answers;
+  outside; a page it serves on the workspace's computer is a card, the dashboard frames only its own pages: Open in
+  a new tab when the dashboard is open on that same computer, elsewhere its address as plain text with "Runs on the
+  workspace's computer", ORCH-4849) and Links (the pages it read first, then its pull requests, links orch made and the links of its answers;
   title, the real site, one line). Each opens big: See change and files in the master result overlay or the file
   viewer, a link in a small dialog with Copy link and Open in a new tab. Over the chat below 1600 px, beside it from
   1600 px, a sheet from below on a phone; it and the terminal take turns; Escape closes only the top layer. Empty: "No

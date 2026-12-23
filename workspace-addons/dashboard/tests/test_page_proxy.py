@@ -1,5 +1,6 @@
 """An add-on's [page] is shown under /addon/<name>/ of the dashboard; both fences stay on."""
 
+import gzip
 import json
 import re
 import sys
@@ -1066,6 +1067,29 @@ def test_a_relay_sign_in_vouches_to_an_addon_page_only_for_the_owner(stack, monk
     assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER)
 
 
+def test_a_click_of_anyone_who_may_act_is_vouched_for_to_files_only(stack, monkeypatch):
+    """ORCH-4975: Files takes a star or its switch only with the act vouch. Someone signed in with a password or
+    through the relay who may act here (do_POST checked it) keeps those clicks; their reads stay read vouches."""
+    from orch import pagesession
+
+    base, _ = stack
+    key = "workspace-vouch-key-" + "k" * 30
+    monkeypatch.setattr(pagesession, "vouch_key", lambda root, create=False: key)
+    who = _relay_session(monkeypatch, "member")
+    j = {**who, "Content-Type": "application/json", "Origin": base}
+    act = (base + "/addon/focus/api/act", "POST", j, b"{}")
+    assert call(*act)[0] == 200 and not SEEN[-1][2].get(pagesession.VOUCH_HEADER)
+    # the stack's shipped add-on stands in for Files; "viewer" is not shipped with orch and never gets the word
+    monkeypatch.setattr(server_mod, "ACT_VOUCH", ("focus", "viewer"))
+    assert call(*act)[0] == 200 and SEEN[-1][2].get(pagesession.VOUCH_HEADER) == key
+    assert call(base + "/addon/focus/api/x", headers=who)[0] == 200
+    assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER) and SEEN[-1][2].get(pagesession.READ_VOUCH_HEADER)
+    assert call(base + "/addon/viewer/api/act", "POST", j, b"{}")[0] == 200
+    assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER)
+    n = len(SEEN)
+    assert call(act[0], "POST", {**j, "X-Orch-Page": ""}, b"{}")[0] == 403 and len(SEEN) == n
+
+
 @pytest.mark.parametrize(
     ("tok", "owner_flag", "label", "want"),
     [
@@ -1106,3 +1130,124 @@ def test_is_owner_fails_closed_when_the_sign_in_file_cannot_be_read(monkeypatch)
     monkeypatch.setattr(signin, "person", broken)
     h = type("H", (), {"root": None})()
     assert tokenlogin.is_owner(h, {"door": "password", "person": "p_sev01"}) is False
+
+
+BIG = b"/* a shared stylesheet */\n" + b".card { display: block; }\n" * 400
+
+
+def _upstream(monkeypatch, ctype, body=BIG, extra=()):
+    def do_GET(self):
+        self.send_response(200)
+        for k, v in (("Content-Type", ctype), ("Content-Length", str(len(body))), *extra):
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    monkeypatch.setattr(Up, "do_GET", do_GET)
+
+
+@pytest.mark.parametrize(
+    "path,ctype",
+    [
+        ("kit/widgets.css", "text/css; charset=utf-8"),
+        ("web/app.js", "application/javascript"),
+        ("web/app.js", "text/javascript"),
+        ("api/state.json", "application/json"),
+        ("kit/icon.svg", "image/svg+xml"),
+    ],
+)
+def test_orch_4802_an_addon_pages_text_is_sent_compressed(stack, monkeypatch, path, ctype):
+    base, _ = stack
+    _upstream(monkeypatch, ctype)
+    plain_code, plain, plain_h = call(base + "/addon/focus/" + path)
+    code, body, h = call(base + "/addon/focus/" + path, headers={"Accept-Encoding": "gzip"})
+    assert plain_code == code == 200 and plain == BIG and plain_h["Content-Encoding"] is None
+    assert h["Content-Encoding"] == "gzip" and gzip.decompress(body) == BIG and len(body) < len(BIG) / 4
+    assert h["Content-Type"] == ctype and h["Vary"] == "Accept-Encoding"
+    assert int(h["Content-Length"]) == len(body)
+    # the frame's security headers are the same, packed or not
+    for k in ("Content-Security-Policy", "Referrer-Policy", "X-Content-Type-Options", "Cache-Control"):
+        assert h[k] == plain_h[k], k
+
+
+def test_orch_4802_an_unchanged_addon_file_is_not_sent_again(stack, monkeypatch):
+    base, _ = stack
+    url, gz = base + "/addon/focus/kit/widgets.css", {"Accept-Encoding": "gzip"}
+    _upstream(monkeypatch, "text/css")
+    _c, _b, first = call(url, headers=gz)
+    code, body, h = call(url, headers={**gz, "If-None-Match": first["ETag"]})
+    assert code == 304 and body == b""
+    assert (
+        h["Content-Security-Policy"] == first["Content-Security-Policy"]
+        and h["Cache-Control"] == first["Cache-Control"]
+    )
+    # a plain ask never gets "unchanged" for the compressed copy
+    assert call(url, headers={"If-None-Match": first["ETag"]})[0] == 200
+    _upstream(monkeypatch, "text/css", BIG + b".new {}")
+    code, body, h = call(url, headers={**gz, "If-None-Match": first["ETag"]})
+    assert code == 200 and gzip.decompress(body).endswith(b".new {}") and h["ETag"] != first["ETag"]
+    # an answer that is no file has no tag
+    _c, _b, h = call(base + "/addon/focus/api/state.json", headers=gz)
+    assert h["ETag"] is None
+
+
+@pytest.mark.parametrize(
+    "ctype,extra,ask",
+    [
+        ("image/png", (), {}),
+        ("font/woff2", (), {}),
+        ("application/zip", (), {}),
+        ("text/event-stream", (), {}),
+        ("text/plain", (), {"Range": "bytes=0-99"}),
+    ],
+)
+def test_orch_4802_packed_files_streams_and_parts_are_left_as_they_are(stack, monkeypatch, ctype, extra, ask):
+    base, _ = stack
+    _upstream(monkeypatch, ctype, extra=extra)
+    code, body, h = call(base + "/addon/focus/api/file", headers={"Accept-Encoding": "gzip", **ask})
+    assert code == 200 and body == BIG and h["Content-Encoding"] is None and h["Content-Type"] == ctype
+
+
+@pytest.mark.parametrize("path", ["api/file/shot.png", "api/x.js", "page/t_abcdef/x.css"])
+def test_orch_4802_an_answer_that_depends_on_the_person_is_never_tagged_or_unchanged(
+    stack, monkeypatch, path
+):
+    base, _ = stack
+    _upstream(monkeypatch, "text/css")
+    for ask in ({}, {"If-None-Match": "*"}):
+        code, body, h = call(base + "/addon/focus/" + path, headers=ask)
+        assert code == 200 and body == BIG and h["ETag"] is None, ask
+
+
+def test_orch_4802_tags_are_compared_exactly(stack, monkeypatch):
+    base, _ = stack
+    url = base + "/addon/focus/kit/widgets.css"
+    _upstream(monkeypatch, "text/css")
+    tag = call(url)[2]["ETag"]
+    assert call(url, headers={"If-None-Match": tag})[0] == 304
+    assert call(url, headers={"If-None-Match": f'"other", {tag}'})[0] == 304
+    assert call(url, headers={"If-None-Match": "*"})[0] == 304
+    for wrong in ("W/" + tag, tag[:-2] + '"', tag.strip('"')):
+        assert call(url, headers={"If-None-Match": wrong})[0] == 200, wrong
+
+
+def test_orch_4802_text_names_the_encoding_choice_also_when_sent_plain(stack, monkeypatch):
+    base, _ = stack
+    _upstream(monkeypatch, "text/css", b"a{}")
+    assert (
+        call(base + "/addon/focus/kit/small.css", headers={"Accept-Encoding": "gzip"})[2]["Vary"]
+        == "Accept-Encoding"
+    )
+    _upstream(monkeypatch, "text/css")
+    for ask in ({}, {"Accept-Encoding": "gzip", "Range": "bytes=0-9"}):
+        h = call(base + "/addon/focus/kit/widgets.css", headers=ask)[2]
+        assert h["Vary"] == "Accept-Encoding" and h["Content-Encoding"] is None, ask
+
+
+@pytest.mark.parametrize("path", ["kit/widgets.css", "api/state.json"])
+def test_orch_4802_an_answer_the_addon_packed_keeps_its_name(stack, monkeypatch, path):
+    base, _ = stack
+    packed = gzip.compress(BIG)
+    _upstream(monkeypatch, "text/css", packed, extra=(("Content-Encoding", "gzip"),))
+    code, body, h = call(base + "/addon/focus/" + path, headers={"Accept-Encoding": "gzip"})
+    assert code == 200 and body == packed and h["Content-Encoding"] == "gzip"

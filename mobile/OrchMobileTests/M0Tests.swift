@@ -16,13 +16,21 @@ private func vectors() throws -> [String: Any] {
     let url = Bundle(for: BundleToken.self).url(forResource: "phone-v3-v1", withExtension: "json")!
     return try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
 }
+/// The send cases this phone can build. One accepted case has no client_id: the relay still takes that from
+/// apps before v3, and this phone always sends one, so the case is the relay's alone.
+private func phoneSendCases(_ v: [String: Any]) -> [[String: Any]] {
+    let all = v["send"] as! [[String: Any]]
+    let own = all.filter { !(($0["ok"] as! Bool) && ($0["request"] as! [String: Any])["client_id"] == nil) }
+    XCTAssertEqual(all.count - own.count, 1, "one accepted case without client_id (for apps before v3)")
+    return own
+}
 
 // MARK: Contract vectors and fixtures
 
 final class V3ContractTests: XCTestCase {
     func testSendVectorsDecodeAndValidate() throws {
         let v = try vectors()
-        for c in v["send"] as! [[String: Any]] {
+        for c in phoneSendCases(v) {
             let name = c["name"] as! String, ok = c["ok"] as! Bool
             let data = try JSONSerialization.data(withJSONObject: c["request"]!)
             guard let r = try? JSONCoding.decoder.decode(SendRequest.self, from: data) else { XCTAssertFalse(ok, "\(name) must decode"); continue }
@@ -32,7 +40,7 @@ final class V3ContractTests: XCTestCase {
     func testSendRequestEncodesLikeTheVectorBuiltBody() throws {
         let v = try vectors()
         var older = 0
-        for c in (v["send"] as! [[String: Any]]) where (c["ok"] as! Bool) {
+        for c in phoneSendCases(v) where (c["ok"] as! Bool) {
             let r = try JSONCoding.decoder.decode(SendRequest.self, from: JSONSerialization.data(withJSONObject: c["request"]!))
             let enc = try JSONSerialization.jsonObject(with: JSONCoding.encoder.encode(r)) as! NSDictionary
             // The older form (degrees, fractions 0..1) is still read; this phone writes whole numbers
@@ -51,7 +59,7 @@ final class V3ContractTests: XCTestCase {
     }
     func testBuiltMessagesDecodeAsTexts() throws {
         let v = try vectors()
-        for c in (v["send"] as! [[String: Any]]) where (c["ok"] as! Bool) {
+        for c in phoneSendCases(v) where (c["ok"] as! Bool) {
             var m = c["built"] as! [String: Any]
             m["id"] = "m_abcdefghij012345"; m["created_at"] = "2026-11-06T10:00:00Z"
             let tm = try JSONCoding.decoder.decode(TextMessage.self, from: JSONSerialization.data(withJSONObject: m))
@@ -139,6 +147,9 @@ final class V3ClientTests: XCTestCase {
         _ = try await c.setMute(workspace: "ws_pilatus001", mute: .off)
         let mb = try JSONSerialization.jsonObject(with: StubProtocol.seenBodies.last!) as! [String: Any]
         XCTAssertTrue(mb.keys.contains("muted_until")); XCTAssertTrue(mb["muted_until"] is NSNull, "null is sent to unmute")
+        _ = try await c.setHidden(workspace: "ws_pilatus001", hidden: true)
+        let hb = try JSONSerialization.jsonObject(with: StubProtocol.seenBodies.last!) as! [String: Any]
+        XCTAssertEqual(hb["hidden"] as? Bool, true); XCTAssertEqual(hb.count, 1, "the mute is not touched")
         StubProtocol.handler = { _ in (410, Data(#"{"error":"gone","message":"used"}"#.utf8)) }
         do { _ = try await c.redeem(code: "pc_x"); XCTFail() } catch let RelayError.api(st, code, _) { XCTAssertEqual(st, 410); XCTAssertEqual(code, "gone") }
     }

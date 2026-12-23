@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from orch import chat, chatlist, chatmeter, chatpick, runs, spaces, tickets
+from orch import addons, chat, chatlist, chatmeter, chatpick, people, runs, spaces, tickets
 from orch.errors import Refused
 
 ME = "human:marco"
@@ -72,9 +72,9 @@ def test_someone_elses_ticket_says_whose(proj):
 
 
 def test_a_person_without_a_phone_is_not_promised_a_tell():
-    assert (
-        chatpick.does({"kind": "person", "label": "Anna", "can_tell": False}) == "Anna has no phone to tell"
-    )
+    anna = {"kind": "person", "label": "Anna", "can_tell": False}
+    assert chatpick.does({**anna, "relay": True}) == "Anna has no phone to tell"
+    assert chatpick.does({**anna, "relay": False}) == "Anna is not told"  # ORCH-4849: no word about phones
     assert chatpick.does({"kind": "person", "label": "Anna", "can_tell": True}) == "Anna gets told"
     assert chatpick.does({"kind": "helper", "label": "Empty helper 2"}) == "Empty helper 2 is asked too"
 
@@ -134,17 +134,21 @@ def test_a_mentioned_helper_gets_the_words(proj, run, monkeypatch):
     assert msg["mentions"][0]["result"] == "asked"
 
 
-def test_a_person_without_phone_is_not_told(proj, run, monkeypatch):
-    monkeypatch.setattr(
-        chatpick,
-        "_people",
-        lambda root, by: [
-            {"kind": "person", "id": "pr_anna000001", "label": "Anna", "sub": "x", "can_tell": False}
-        ],
-    )
+@pytest.mark.parametrize(
+    ("on", "does", "result"),
+    [
+        ({"relay": {}}, "Anna has no phone to tell", "no_phone"),
+        ({}, "Anna is not told", "no_relay"),  # ORCH-4849: no relay, no word of phones
+    ],
+)
+def test_a_person_without_phone_is_not_told(proj, run, monkeypatch, on, does, result):
+    monkeypatch.setattr(addons, "active", lambda root: on)
+    monkeypatch.setattr(people, "load", lambda root: {"people": [{"id": "pr_anna000001", "name": "Anna"}]})
+    groups = chatpick.candidates(proj, "anna", by=ME)["groups"]
+    assert [i["does"] for g in groups for i in g["items"] if g["kind"] == "person"] == [does]
     r = _say(run, "Tell @Anna", "--new", "--mention", "person:pr_anna000001")
     msg = next(m for m in chat.status(proj)["messages"] if m["id"] == r["id"])
-    assert msg["mentions"][0]["result"] == "no_phone"
+    assert msg["mentions"][0]["result"] == result
 
 
 # ---------------------------------------------------------------- a chat works on a ticket
@@ -183,6 +187,24 @@ def test_a_closed_ticket_cannot_be_worked_on_and_a_new_chat_binds_with_its_first
     row = next(c for c in chatlist.chats(proj, by=ME) if c["id"] == r["chat"])
     assert row["on"]["id"] == other["id"] and row["model"] == "best"
     assert f'this chat works on ticket "{other["key"]}"' in _told(proj)
+
+
+def test_say_takes_a_ticket_by_its_key_for_on_and_mention(proj, run):
+    """ORCH-4839: the help says a ticket; its key works as its id does, a wrong key or a closed ticket is refused."""
+    t = _ticket(proj, "Plan the lunch")
+    for ref in (t["key"], "ticket:" + t["key"].lower()):
+        r = _say(run, "go", "--new", "--on", ref, "--mention", ref)
+        row = next(c for c in chatlist.chats(proj, by=ME) if c["id"] == r["chat"])
+        assert row["on"]["id"] == t["id"]
+        msg = next(m for m in chat.status(proj)["messages"] if m["id"] == r["id"])
+        assert [m["id"] for m in msg["mentions"]] == [t["id"]]
+    gone = t["key"].split("-")[0] + "-999"
+    code, _o, err = run("chat", "say", "--by", ME, "--new", "--on", gone, "--", "go")
+    assert code == 2 and "orch ticket list" in err
+    tickets.apply_op(proj, t["id"], lambda x: x.__setitem__("status", "done"), by=ME)
+    n = len(chat.status(proj)["messages"])
+    code, _o, err = run("chat", "say", "--by", ME, "--new", "--on", t["key"], "--", "go")
+    assert code == 2 and "is closed" in err and len(chat.status(proj)["messages"]) == n
 
 
 def test_a_bound_ticket_that_is_gone_shows_gone_and_tells_the_helper_nothing(proj, run, monkeypatch):

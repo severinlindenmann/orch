@@ -348,3 +348,29 @@ def places_get(h) -> None:
         except Exception:  # noqa: BLE001  a list that cannot be made: the switcher looks as before
             out["relay"] = None
     h._send(200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"})
+
+
+def places_hide_post(h) -> None:
+    """POST /api/places/hidden {id, hidden} (ORCH-4525): Hide and Show in the switcher, for the person of THIS relay
+    session (the fence ran; the cookie and the page key are needed, so no add-on page and no other site can)."""
+    tok = tokenlogin.current(h, need_page=True)
+    if not tok or tok.get("door") != "relay":
+        from orch.pagesession import SIGNIN_MSG
+
+        return tokenlogin._text(h, 403, SIGNIN_MSG)
+    body = tokenlogin._read_json(h) or {}
+    wid, hidden = body.get("id"), body.get("hidden")
+    if (
+        not isinstance(wid, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", wid)
+        or not isinstance(hidden, bool)
+    ):
+        return tokenlogin._text(h, 400, "That request could not be read.")
+    from orch import signin_relay as sr
+    from orch.errors import Refused
+
+    try:
+        out = sr.hide_place(h.root, tok, wid, hidden)
+    except Refused as e:
+        return tokenlogin._text(h, 409, str(e))
+    h._send(200, json.dumps(out).encode(), "application/json", {"Cache-Control": "no-store"})
