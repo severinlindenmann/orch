@@ -30,6 +30,9 @@ IFS= read -r code   # this run's one-time code: not exported, so the session can
 while IFS= read -r l && [ -n "$l" ]; do export "${l%%=*}=$(printf %s "${l#*=}" | base64 --decode)"; done
 case "$PWD" in "$HOME"/jobs/*) ;; *) echo "spare-session: no spare Mac took it, the session runs here" >&2; exec "$@" ;; esac
 g="$PWD.git"; t=$(mktemp -d)
+# a spare Mac may have no git identity of its own, and without one no commit can be made
+export GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-spare-session}" GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-spare-session}"
+export GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-spare-session@localhost}" GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-spare-session@localhost}"
 trap 'rm -rf "$t" .git; git --git-dir="$g" config core.bare true' EXIT
 # the job folder becomes a normal working tree for the session (extra-power keeps its git folder beside it)
 git --git-dir="$g" config core.bare false && echo "gitdir: $g" > .git &&
@@ -39,7 +42,15 @@ git --git-dir="$g" config core.bare false && echo "gitdir: $g" > .git &&
 # the agent tool keeps its own files (conversation, settings) in a folder that is deleted when the session ends
 export SPARE_SESSION_TMP="$t" CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$t/claude}"
 "$@"; rc=$?
-[ -n "$(git status --porcelain)" ] && git add -A && git commit -qm "spare-session: work the session left uncommitted"
+# programs the session left running still hold its values and could write into the job folder: stop this run's only
+for e in /proc/[0-9]*/environ; do
+  p=${e#/proc/}; p=${p%/environ}
+  [ "$p" != $$ ] && grep -qzxF "SPARE_SESSION_TMP=$t" "$e" 2>/dev/null && kill "$p" 2>/dev/null
+done
+if [ -n "$(git status --porcelain)" ]; then
+  git add -A && git commit -qm "spare-session: work the session left uncommitted" ||
+    echo "spare-session: the work the session left uncommitted could not be committed and is lost" >&2
+fi
 [ "$(git rev-parse HEAD)" != "$base" ] &&
   printf '\n@@spare-session patch %s %s\n' "$code" "$(git format-patch --stdout --binary "$base"..HEAD | gzip -c | base64 | tr -d '\n')"
 exit $rc
@@ -97,7 +108,9 @@ rc=$(cat "$w/rc" 2>/dev/null || echo 70)
 if [ -s "$w/patch" ]; then
   before=$(git rev-parse --short HEAD)
   if base64 --decode < "$w/patch" | gunzip -c | git am -q 2>"$w/am.err"; then
-    echo "spare-session: $(git rev-list --count "$before"..HEAD) commit(s) came back onto $(git rev-parse --abbrev-ref HEAD). Next: look at them (git log $before..), then push." >&2
+    echo "spare-session: $(git rev-list --count "$before"..HEAD) commit(s) came back onto $(git rev-parse --abbrev-ref HEAD). Files they change:" >&2
+    git --no-pager diff --stat "$before"..HEAD >&2
+    echo "spare-session: next: look at them (git log -p $before..) before you run or push anything: hooks, scripts and CI files among them would run with your sign-ins." >&2
   else
     git am --abort 2>/dev/null
     keep="$(git rev-parse --absolute-git-dir)/spare-session-$job.patch"

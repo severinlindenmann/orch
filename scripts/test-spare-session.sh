@@ -67,6 +67,7 @@ grep -q "do the thing" "$S/words.log" && fail "the prompt was a command word"
 [ "$(cat answer.txt)" = "do the thing" ] && [ "$(cat loose.txt)" = more ] || fail "the files did not come back"
 [ -z "$(git status --porcelain)" ] || fail "the working tree is not clean after the commits came back"
 grep -q "2 commit(s) came back onto develop" "$S/err" || fail "no closing line: $(cat "$S/err")"
+grep -q "answer.txt" "$S/err" || fail "the changed files are not listed: $(cat "$S/err")"
 [ ! -e "$S/mac/jobs/job1/.git" ] || fail "the job folder kept its .git file"
 [ "$(git --git-dir="$S/mac/jobs/job1.git" config core.bare)" = true ] || fail "the spare Mac's git folder was not put back"
 tmp=$(sed -n 's/^tmp=//p' "$S/seen"); [ "$tmp" != none ] && [ ! -e "$tmp" ] || fail "the session's own folder is still there: $tmp"
@@ -76,6 +77,14 @@ grep -qx "config=$tmp/claude" "$S/seen" || fail "the agent tool's folder is not 
 out=$(run --name job1 -- true 2>"$S/err" </dev/null); rc=$?
 [ $rc = 0 ] && grep -q "sent no commits back" "$S/err" || fail "an idle session: code $rc, $(cat "$S/err")"
 [ "$(git rev-list --count HEAD)" = 3 ] || fail "an idle session changed the branch"
+
+# 2b. a spare Mac with no git identity still sends the work back (a repository here without user.name and user.email)
+git config --unset user.name; git config --unset user.email
+out=$(GIT_CONFIG_GLOBAL=/dev/null run --name job4 -- bash -c 'echo x > noident.txt' 2>"$S/err" </dev/null); rc=$?
+[ $rc = 0 ] || fail "no identity: code $rc, $(cat "$S/err")"
+git config user.name "Test Person"; git config user.email person@example.invalid
+[ -f noident.txt ] || fail "no identity: the work did not come back: $(cat "$S/err")"
+git reset -q --hard HEAD~1
 
 # 3. no spare Mac on: the session runs here
 : > "$S/words.log"
