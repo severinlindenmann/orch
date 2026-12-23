@@ -79,10 +79,39 @@ function liveChatMine(run, local) {
 }
 // Commands in a helper's words (ORCH-2203, draft D a): a ``` block of one line, a line that is only `code`, and a line
 // starting with "!" (the helper's own way to say "run this in a shell"). Each gets "Run in terminal" in the chat. A
-// block of several lines stays plain text: typing it would press Enter in the middle.
+// ```bash block of several plain commands, one per line, is one command (ORCH-5216, liveCmdRow); any other block of
+// several lines stays plain text: typing it would press Enter in the middle.
 const LIVE_CMD_MAX = 1000;
 const liveCmdOk = c => c.length > 0 && c.length <= LIVE_CMD_MAX && !/[\x00-\x1f\x7f]/.test(c);
-// [{t:'text', text} | {t:'cmd', text}] in order; a message with no command is one text part.
+// ORCH-5216: several commands in a row run as one line, each only when the one before it ended well ("a && b"). Only
+// lines where that holds count: whole commands, with no ";", "||", "&", comment, here-document, open quote, line that
+// goes on, or part of a loop or an if. Else '' and the block stays words. A block needs its shell name (```bash): one
+// without may be what a command printed.
+const LIVE_CMD_SHELL = /^```\s*(?:bash|sh|zsh|shell)\s*$/i;
+const LIVE_CMD_PART = /^(?:[!$#%>{}()|&]|(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function)(?:\s|$)|[\w-]+\s*\(\))/;
+function liveCmdWhole(line) {
+  if (!liveCmdOk(line) || LIVE_CMD_PART.test(line)) return false;
+  let quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote === "'") { if (c === "'") quote = ''; continue; }
+    if (c === '\\') { if (++i >= line.length) return false; continue; }
+    if (quote) { if (c === quote) quote = ''; continue; }
+    if (c === '"' || c === "'" || c === '`') { quote = c; continue; }
+    if (c === ';' || (c === '#' && /\s/.test(line[i - 1] || ' ')) || line.startsWith('||', i) || line.startsWith('<<', i)) return false;
+    if (c === '&') {
+      if (line[i + 1] === '&') { i++; continue; }
+      if (line[i - 1] !== '>' && line[i - 1] !== '<' && line[i + 1] !== '>') return false;  // 2>&1 and &> are fine
+    }
+  }
+  return !quote && !/(?:&&|\|)$/.test(line);
+}
+function liveCmdRow(lines) {
+  const row = lines.join(' && ');
+  return lines.length > 1 && lines.every(liveCmdWhole) && liveCmdOk(row) ? row : '';
+}
+// [{t:'text', text} | {t:'cmd', text, lines?}] in order (lines: the commands of a row); a message with no command is
+// one text part.
 function liveChatParts(text) {
   const out = [], buf = [];
   const flush = () => { const t = buf.join('\n').trim(); buf.length = 0; if (t) out.push({t:'text', text:t}); };
@@ -95,7 +124,9 @@ function liveChatParts(text) {
       if (end < 0) { buf.push(ln); continue; }
       const inner = lines.slice(i + 1, end).map(x => x.trim()).filter(Boolean);
       flush();
+      const row = LIVE_CMD_SHELL.test(line) ? liveCmdRow(inner) : '';
       if (inner.length === 1 && liveCmdOk(inner[0])) out.push({t:'cmd', text:inner[0]});
+      else if (row) out.push({t:'cmd', text:row, lines:inner});
       else if (inner.length) out.push({t:'text', text:lines.slice(i, end + 1).join('\n')});
       i = end;
       continue;
@@ -254,8 +285,11 @@ function liveCmdParts(text) {
 }
 // The one plain line above the terminal: what the command changes, read before Enter (orch did not check it).
 const LIVE_HERE_PASSWORD = /(^|[\s;&|(])(sudo|doas|su|ssh|passwd)(\s|$)/;
-function liveHereSay(cmd, running = false) {
+// count: how many commands run in a row (ORCH-5216)
+function liveHereSay(cmd, running = false, count = 1) {
   return LIVE_HERE_PASSWORD.test(String(cmd)) ? 'It may change this computer and ask for your password. Type it only in the terminal line below: orch does not keep it and the helper does not see it.'
+    : count > 1 ? (running ? 'orch did not check these commands. They run in the terminal below: Stop ends them.'
+      : 'orch did not check these commands: read them, then press Enter once in the terminal below.')
     : running ? 'orch did not check this command. It runs in the terminal below: Stop ends it.'
     : 'orch did not check this command: read it, then press Enter in the terminal below.';
 }
@@ -273,15 +307,16 @@ function liveHereMatch(blocks, jobs) {
   }
   return out;
 }
-// How a Run here ended, in plain words: {st: done|failed|stopped, line, why?}. hm(iso) gives the time of day.
-function liveHereEnd(job, hm) {
+// How a Run here ended, in plain words: {st: done|failed|stopped, line, why?}. hm(iso) gives the time of day; count: how
+// many commands ran in a row (ORCH-5216).
+function liveHereEnd(job, hm, count = 1) {
   const at = hm(job.ended || job.at), lines = (Array.isArray(job.lines) ? job.lines : []).map(String).filter(x => x.trim());
   if (job.state === 'done') return {st:'done', line:'Ran at ' + at + ' \u00b7 exit 0'};
   if (job.state === 'stopped') return /^Not run/.test(job.why || '') ? {st:'stopped', line:'Not run: the terminal closed before Enter'}
     : {st:'stopped', line:'Stopped at ' + at, note:'Stopped before it finished. The helper is told how it ended.'};
   const last = lines.length ? lines[lines.length - 1].slice(0, 160) : '';
   return {st:'failed', line:'Ran at ' + at + (job.exit != null ? ' \u00b7 exit ' + job.exit : ''),
-    why:'It did not work' + (last ? ': ' + last : '.') + (last && !/[.!?]$/.test(last) ? '.' : '') + ' The helper is told how it ended and answers here.'};
+    why:(count > 1 ? 'One of them did not work, so the ones after it did not run' : 'It did not work') + (last ? ': ' + last : '.') + (last && !/[.!?]$/.test(last) ? '.' : '') + ' The helper is told how it ended and answers here.'};
 }
 // --- the page ---
 let liveViews = null;
@@ -418,12 +453,15 @@ function liveChatFiles(tid, names) {
 // the person presses Enter there; the menu keeps Type into the side terminal. What it shows is exactly what runs (a
 // helper's "!" is its own shell mark: never shown, never run). at: when the message came (which runs are its own);
 // fallback: the helper offers it only if the one before did not work.
-function liveCmdBlock(cmd, tid, old = false, at = '', fallback = false) {
+// lines: the commands of a row (ORCH-5216): shown one per line with the "&&" that joins them, run as one.
+const liveCmdCode = (cmd, lines) => { const s = lines?.length > 1 ? lines.join(' &&\n') : cmd; return window.FileViewer?.linkText ? window.FileViewer.linkText(s) : s; };
+function liveCmdBlock(cmd, tid, old = false, at = '', fallback = false, lines = null) {
   const shown = liveCmdTyped(cmd, true);
   // ORCH-3272: from before the stop: greyed, nothing to run it with (the helper it belonged to is gone)
-  if (old) return h('div', {className:'live-cmd is-old', 'data-key':'live-cmd-old'}, h('code', {}, shown), h('span', {className:'meta'}, 'From before the stop'));
+  if (old) return h('div', {className:'live-cmd is-old', 'data-key':'live-cmd-old'}, h('code', {}, lines?.length > 1 ? lines.join(' &&\n') : shown), h('span', {className:'meta'}, 'From before the stop'));
   const wrap = h('div', {className:'live-here', 'data-live-here':tid + '\u0001' + (at || '') + '\u0001' + shown, 'data-ticket':tid, 'data-cmd':shown, 'data-at':at || '',
     ...(fallback ? {'data-fallback':'1'} : {})});
+  if (lines?.length > 1) wrap.liveLines = lines;
   liveHereDraw(wrap);
   return wrap;
 }
@@ -484,6 +522,8 @@ function liveHereDraw(wrap) {
   wrap.dataset.state = opening ? 'opening' : live ? job.state : ended ? job.state : 'idle';
   const kids = [];
   if (fallback) kids.push(h('span', {className:'meta live-here-if'}, 'Only if needed: read the line above first'));
+  const count = wrap.liveLines?.length || 1;
+  if (count > 1) kids.push(h('span', {className:'meta live-here-if', 'data-live-row':String(count)}, count + ' commands, one after the other. It stops at the first that fails.'));
   const side = h('button', {type:'button', className:'btn ghost sm', role:'menuitem', 'data-live-run':'plain', 'data-ticket':tid, 'data-cmd':cmd, 'data-key':'live-run-plain'}, 'Type into the side terminal');
   let acts = null;
   if (!live && !opening) {
@@ -495,13 +535,13 @@ function liveHereDraw(wrap) {
       : h('details', {className:'menu live-run'}, h('summary', {className:'btn primary sm', 'data-key':'live-run'}, 'Run in terminal \u25be'),
         h('div', {className:'menu-pop', role:'menu', 'aria-label':'Where to type it'}, side));
   }
-  kids.push(h('div', {className:'live-cmd'}, h('code', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(cmd) : cmd), acts));
+  kids.push(h('div', {className:'live-cmd'}, h('code', {}, liveCmdCode(cmd, wrap.liveLines)), acts));
   if (live || opening) {
-    kids.push(h('p', {className:'live-here-say'}, liveHereIcon(LIVE_HERE_PASSWORD.test(cmd) ? 'lock' : 'shield'), h('span', {}, liveHereSay(cmd, job?.state === 'running'))));
+    kids.push(h('p', {className:'live-here-say'}, liveHereIcon(LIVE_HERE_PASSWORD.test(cmd) ? 'lock' : 'shield'), h('span', {}, liveHereSay(cmd, job?.state === 'running', count))));
     const running = job?.state === 'running', right = h('span', {className:'run-right', role:'status'});
     if (opening) right.append(h('span', {className:'spinner'}), h('span', {}, 'Opening\u2026'));
     else right.append(h('span', {}, running ? 'Running' : 'Waiting for your Enter'),
-      h('button', {type:'button', className:'btn ghost xs', 'data-live-here-stop':job.id, 'data-key':'live-here-stop', 'aria-label':'Stop this command'}, 'Stop'));
+      h('button', {type:'button', className:'btn ghost xs', 'data-live-here-stop':job.id, 'data-key':'live-here-stop', 'aria-label':count > 1 ? 'Stop these commands' : 'Stop this command'}, 'Stop'));
     const folder = job?.folder || '';
     kids.push(h('div', {className:'term run-out run-term' + (running ? '' : ' is-waiting'), role:'group', 'aria-label':'Terminal in this chat'},
       h('div', {className:'term-h'}, h('span', {className:'live-here-where'}, 'Terminal in this chat' + (folder ? ' \u00b7 ' + folder : '')), right),
@@ -509,7 +549,7 @@ function liveHereDraw(wrap) {
     if (!running && !opening) kids.push(h('p', {className:'meta live-here-help'}, 'Typed, not run yet. Click into the terminal and press Enter to run it.'));
   }
   if (ended) {
-    const end = liveHereEnd(job, liveHereHm), line = h('p', {className:'live-here-ran', 'data-st':end.st, role:'status'},
+    const end = liveHereEnd(job, liveHereHm, count), line = h('p', {className:'live-here-ran', 'data-st':end.st, role:'status'},
       liveHereIcon(end.st === 'done' ? 'check' : end.st === 'failed' ? 'x' : 'minus'), h('span', {}, end.line));
     if ((job.lines || []).length) line.append(h('button', {type:'button', className:'btn ghost sm', 'data-live-here-out':'1', 'aria-expanded':String(open), 'data-key':'live-here-out'}, open ? 'Hide output' : 'Show output'));
     kids.push(line);
@@ -567,7 +607,7 @@ const liveShown = new Map();       // '<ticket> <turn or time>' -> the whole tex
 const liveChatOpen = new Map();    // session id -> keys of the details the person opened in its chat
 const liveTalkKey = (tid, r) => tid + ' ' + (r.turn || r.at);
 function liveTalkMd(text, tid, old = false, at = '') {
-  return liveCmdParts(text).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, old, at, p.fallback)
+  return liveCmdParts(text).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, old, at, p.fallback, p.lines)
     : window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text));
 }
 function liveTalkWords(r, tid) {

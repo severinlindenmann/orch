@@ -179,6 +179,37 @@ test('ORCH-2203: a !command loses its ! in a plain terminal and keeps it for the
   assert.equal(C.liveCmdTyped('ls -la', true), 'ls -la');
 });
 
+// ORCH-5216: several commands in a row are one command that stops at the first that fails
+test('a bash block with one command per line is one command, joined so a failure stops the rest', () => {
+  const p = x => plain(C.liveChatParts(x));
+  assert.deepEqual(p('Run these:\n```bash\nbrew upgrade --cask codex\n\ncodex --version\n```\nThen I go on.'),
+    [{t: 'text', text: 'Run these:'}, {t: 'cmd', text: 'brew upgrade --cask codex && codex --version', lines: ['brew upgrade --cask codex', 'codex --version']},
+      {t: 'text', text: 'Then I go on.'}]);
+  const row = lines => p('```sh\n' + lines.join('\n') + '\n```')[0];
+  for (const ok of ['cd "My Folder" && ls', 'make 2>&1 | tail -5', 'make &> out.log', "echo 'a; b || c & d # e'", 'echo a\\;b', 'open http://x.ch/#top', 'sudo ls'])
+    assert.equal(row([ok, 'ls']).text, ok + ' && ls', ok);
+});
+
+test('a block that would not stop at the first failure, or is no list of commands, stays words', () => {
+  const kind = (lines, lang = 'bash') => C.liveChatParts('```' + lang + '\n' + lines.join('\n') + '\n```')[0].t;
+  for (const no of ['a; b', 'a || b', 'a &', '# first', 'a # why', 'cat <<EOF', 'a \\', 'a &&', 'a |', "echo 'open", 'echo "open', 'if true', 'for x in 1 2',
+    'done', '{', 'f() {', '$ ls', '!ls'])
+    assert.equal(kind(['ls', no]), 'text', no);
+  assert.equal(kind(['ls', 'pwd'], ''), 'text', 'no shell name: it may be what a command printed');
+  assert.equal(kind(['a: 1', 'b: 2'], 'yaml'), 'text');
+  assert.equal(kind(['echo ' + 'x'.repeat(600), 'echo ' + 'y'.repeat(600)]), 'text', 'longer than one run takes');
+});
+
+test('the lines around a row of commands speak of several, a failure says the rest did not run', () => {
+  const row = C.liveCmdParts('If it fails:\n```bash\nls\npwd\n```').find(x => x.t === 'cmd');
+  assert.equal(row.fallback, true);
+  assert.match(C.liveHereSay('a && b', false, 2), /these commands: read them, then press Enter once/);
+  assert.match(C.liveHereSay('a && b', true, 2), /They run .* Stop ends them/);
+  assert.match(C.liveHereSay('a && sudo b', false, 2), /ask for your password/);
+  assert.equal(C.liveHereEnd({state:'failed', exit:1, lines:['Not found']}, () => '11:42', 2).why,
+    'One of them did not work, so the ones after it did not run: Not found. The helper is told how it ended and answers here.');
+});
+
 // ORCH-2204: the helper's real conversation, where orch can read it, gives the helper's words
 test('with the real conversation the helper speaks in its own words; the step summary goes, its links stay', () => {
   const talk = {available: true, turns: [
