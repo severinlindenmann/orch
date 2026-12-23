@@ -10,7 +10,7 @@ Off until the owner turns it on (`orch config set workflow.dispatcher on`). Each
    at each reset (ORCH-4211): ahead of pace the target falls below N; the active account's week used up to
    the cap makes it 0, and so do every account's 5-hour window full or every account at a limit (helpers
    may switch to any account, so these look at all rows at their own caps). Unknown budget: N. Never more
-   than N, the helper limit (`workspace.live_max`) or 10.
+   than N, the helper limit (`workspace.live_max`) or 20 (config.HELPERS_MOST).
 2. Holds every new start while automation is paused, a usage-limit stop is noted, the computer is busy
    (load above LOAD_PER_CORE per core, or runs_live's own load and disk check) or the disk is almost full.
 3. Starts tickets while fewer helpers work than the target: the ticket's priority first (high, normal,
@@ -67,7 +67,7 @@ BUDGET_FRESH_SECONDS = 15 * 60
 BUDGET_MAX_BYTES = 64 * 1024
 LOAD_PER_CORE = 1.25  # no new helper above this 1-minute load per core (runs_live holds every start at 2.5)
 MAX_STARTS = 2  # at most this many new helpers per pass: the load of a new helper shows a little later
-HARD_MAX = 10
+HARD_MAX = config.HELPERS_MOST
 PICKABLE = ("ready", "open")  # Ready; Backlog only for the work of a started Factory run (candidates)
 
 

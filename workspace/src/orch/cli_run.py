@@ -524,7 +524,7 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
     elif st == "maybe-stale":
         text = (
             f"{_holder_line(rec, tid, root)} Nobody has written to the ticket for a while, "
-            "so it may be stuck. "
+            "so it may be blocked. "
             f"Take it over: orch run start {n} --take-over"
         )
     else:

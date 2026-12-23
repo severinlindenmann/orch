@@ -721,8 +721,14 @@ def line_hold(root: Path, tid: str) -> str | None:
     free now"."""
     with contextlib.suppress(Exception):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        by = str(items[0].get("by") or "") if items else ""
-        if not items or brake.is_person(by):
+        if not items:
+            return None
+        from orch import toolhold
+
+        if tool := toolhold.item_why(root, items[0]):  # ORCH-4729
+            return tool
+        by = str(items[0].get("by") or "")
+        if brake.is_person(by):
             return None
         why = auto_hold(root, tid, by)
         if why is None and _start_held_by(root, tid):

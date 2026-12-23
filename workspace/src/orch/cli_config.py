@@ -877,7 +877,7 @@ def _config_rest(args, root: Path) -> None:
     elif args.sub == "set" and args.key == "workflow.dispatcher_helpers":
         v = args.value.strip()
         if not (v.isascii() and v.isdigit()):
-            raise Refused("Give a number of helpers from 1 to 10.")
+            raise Refused(f"Give a number of helpers from 1 to {config.HELPERS_MOST}.")
         # more helpers spend more: raising is the owner's choice
         if int(v) > config.dispatcher_helpers(root) and not _actor(args).startswith("human:"):
             raise Refused(

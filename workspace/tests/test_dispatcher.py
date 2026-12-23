@@ -307,6 +307,8 @@ def test_the_budget_start_follows_the_one_number(proj, calm, starts):
     config.set_auto_max(proj, "4")  # saving the one number takes the old one away
     assert "dispatcher_helpers" not in (config.read(proj).get("workflow") or {})
     assert config.auto_max(proj) == 4 == dispatcher.target(proj, NOW)["target"]
+    config.set_auto_max(proj, "20")  # ORCH-4737: the top a person can choose reaches the budget start
+    assert dispatcher.target(proj, NOW)["target"] == 20
 
 
 def test_starts_up_to_the_target_and_logs_why(proj, calm, starts):
@@ -384,7 +386,7 @@ def test_config_keys(proj, run):
     code, out, _ = run("config", "set", "workflow.dispatcher", "on", "--by", "human:owner")
     assert code == 0 and "dispatcher keeps up to 3 helpers" in out
     assert config.dispatcher_on(proj)
-    code, _, err = run("config", "set", "workflow.dispatcher_helpers", "12")
+    code, _, err = run("config", "set", "workflow.dispatcher_helpers", "21")
     assert code == 2
     assert run("config", "set", "workflow.dispatcher_helpers", "\u0664", "--by", "agent:helper")[0] == 2
     code, _, err = run("config", "set", "workflow.dispatcher_helpers", "4", "--by", "agent:helper")

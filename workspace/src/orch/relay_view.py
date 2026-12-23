@@ -12,7 +12,7 @@ import json
 import re
 from pathlib import Path
 
-from orch import net, relay, tickets
+from orch import net, relay, thanks, tickets
 from orch.errors import Refused
 from orch.text import at_word, clean_untrusted
 
@@ -100,7 +100,8 @@ def is_update(type_: str, line: str, kind) -> bool:
     if kind or any(line == t or (t.endswith(":") and line.startswith(t)) for t in AUTO_TEXTS):
         return True
     # the stuck alert and the "Taken back" note are the workspace's own, whatever an old log line says
-    return line.startswith("Taken back:") or re.match(r"\S+ is stuck\. ", line) is not None
+    # (sent as "is stuck." before ORCH-4857: those stay recognised)
+    return line.startswith("Taken back:") or re.match(r"\S+ is (?:blocked|stuck)\. ", line) is not None
 
 
 SHOWN_UPDATES = ("note", "result", "failure")
@@ -170,6 +171,7 @@ def record_sent(root: Path, msg: dict) -> None:
         and str(msg["to"]).startswith("ws_")
         and "ticket" in entry
         and not {"update", "group"} & set(body)
+        and not thanks.only_thanks(body.get("text"))  # ORCH-4720: nobody answers a thank-you
     ):
         # ORCH-2348: a text or file of ours to one workspace about a ticket: an answer is looked for (and the
         # person asked when none comes). Never a group copy or a status note, and no line from before this.

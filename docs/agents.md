@@ -58,14 +58,14 @@ tests of the iOS app run in CI only (only in a workspace that holds an iPhone ap
 `.xcworkspace` folder, or a CI workflow that runs `xcodebuild`, up to three folders deep), and orch refuses a helper's command that starts an iOS Simulator or an Xcode
 build (`xcodebuild`, `xcrun simctl boot`, the Simulator app) with the name of the CI workflow to use instead. Only
 a person changes the setting. It reads the command as text: a script that runs `xcodebuild` is not seen.
-Any number of helpers may work at once. To allow fewer, pick a number in Settings > Helper > Helpers at
-once (or `orch config set workspace.live_max 3`; `none` is no limit again): the next start waits in line
+Any number of helpers may work at once. To allow fewer, pick a number in Settings > Limits > Helpers at
+once (2 to 20, or `orch config set workspace.live_max 3`; `none` is no limit again): the next start waits in line
 until one is finished.
-Of the helpers orch starts by itself (a repeat, a wait that is over, a problem report) at most 2 work at once, and
+Of the helpers orch starts by itself (a repeat, a wait that is over, a problem report) at most 3 work at once, and
 none starts while the computer is busy (or Monitor or Usage says new helpers wait); the next waits in line. A free place is filled within a minute while
 automation is on. A helper whose ticket is finished, or that only waits for GitHub, the merge queue or a review,
 takes none of these places. Your own starts never wait for this. Change the
-number: `orch config set workspace.auto_max 4` (1 to 10). `orch doctor` shows it and how many work now.
+number: `orch config set workspace.auto_max 4` (1 to 20). `orch doctor` shows it and how many work now.
 
 ## Which model a ticket starts on
 
