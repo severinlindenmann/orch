@@ -23,6 +23,8 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .actions import TICKET_REF
+
 PRIORITIES = ("high", "normal", "low")
 OPEN = ("open", "ready", "active", "waiting", "blocked")  # a ticket nobody finished
 STEP = 5  # minutes: every time is "about", so it is rounded to this
@@ -69,6 +71,34 @@ def _repeat(t: dict) -> dict | None:
                 k: b[k] for k in ("cron", "next_run", "tz") if isinstance(b.get(k), str) and len(b[k]) <= 100
             }
     return None
+
+
+def _put_back(t: dict) -> list[dict] | None:
+    """What sets every wait of this Waiting ticket again, for the Undo of Don't start by itself (ORCH-4846): the
+    time first ({until, ref?}: ticket.patch), then each ticket ({on, event, workspace?}: ticket.wait). None when one
+    of them cannot be set again from the page (a pull request, something outside, a field not known here); the
+    page then offers no Undo."""
+    head = t.get("waiting_on")
+    waits = t.get("waits") if isinstance(t.get("waits"), list) and t.get("waits") else [head]
+    times, others = [], []
+    for w in waits:
+        if not isinstance(w, dict):
+            return None
+        if w.get("kind") == "time" and set(w) <= {"kind", "until", "ref"} and isinstance(w.get("until"), str):
+            times.append({k: w[k] for k in ("until", "ref") if w.get(k)})
+        elif (
+            w.get("kind") == "ticket"
+            and set(w) <= {"kind", "ref", "on", "at", "workspace"}
+            and w.get("on") in ("review", "done")
+            and TICKET_REF.fullmatch(str(w.get("ref") or ""))
+        ):
+            others.append(
+                {"on": w["ref"], "event": w["on"]}
+                | ({"workspace": w["workspace"]} if w.get("workspace") else {})
+            )
+        else:
+            return None
+    return times + others if len(times) <= 1 else None
 
 
 # ---------------------------------------------------------------- reading
@@ -150,6 +180,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
                 "revision": t.get("revision"),
                 "due": t.get("due") if isinstance(t.get("due"), str) else None,
                 "waiting_on": t.get("waiting_on") if isinstance(t.get("waiting_on"), dict) else None,
+                "waits": t.get("waits") if isinstance(t.get("waits"), list) else None,
                 "question": _open_q(t),
                 "estimate": _estimate(t),
                 "repeat": _repeat(t),
@@ -304,10 +335,18 @@ def build(f: dict) -> dict:
         if t.get("status") == "waiting" and w.get("kind") == "ticket":
             on = str(w.get("ref") or "")
             on_id = on if on in by_id else by_key.get(on.lower())
-            after_rows.append({**ref(t), "on": on_id, "on_key": on, "event": w.get("on") or "review"})
+            after_rows.append(
+                {
+                    **ref(t),
+                    "on": on_id,
+                    "on_key": on,
+                    "event": w.get("on") or "review",
+                    "put_back": _put_back(t),
+                }
+            )
             continue
         if t.get("status") == "waiting" and w.get("kind") == "time":
-            timed_rows.append({**ref(t), "at": w.get("until"), "repeat": None})
+            timed_rows.append({**ref(t), "at": w.get("until"), "repeat": None, "put_back": _put_back(t)})
             continue
         if t.get("repeat") is not None:
             timed_rows.append(
@@ -321,7 +360,8 @@ def build(f: dict) -> dict:
             wont_rows.append({**ref(t), "why": why, "kind": _wont_kind(why)})
     for r in run_rows:
         if r["state"] == "quiet":
-            need_rows.append({**ref(by_id[r["id"]]), "why": "quiet", "quiet_min": r["quiet_min"]})
+            # the row itself, not by_id: the ticket may be one the list cannot read (ORCH-4846)
+            need_rows.append({**ref(r), "why": "quiet", "quiet_min": r["quiet_min"]})
 
     # ---- the name of the ticket each one waits for, also when it is not on this page: never a bare id (ORCH-4959)
     named = {t["id"]: t for t in [*(f.get("others") or []), *by_id.values()]}

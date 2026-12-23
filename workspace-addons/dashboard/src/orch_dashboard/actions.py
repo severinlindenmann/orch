@@ -109,6 +109,7 @@ PATCH_KEYS = (
 )
 STATUSES = ("open", "ready", "active", "waiting", "review", "done", "dropped")
 TICKET_REF = re.compile(r"t_[a-z0-9]{6,16}|[A-Za-z][A-Za-z0-9]{0,15}-[0-9]{1,9}")
+WORKSPACE_ID = re.compile(r"ws_[a-z0-9]{10}")
 
 
 class BadRequest(Exception):
@@ -1625,11 +1626,12 @@ def _run_start(a):
 def _ticket_wait(a):
     """ORCH-4520, the Queue tab: start this ticket after another one (`orch wait <id> --on ticket:<ref> --event
     review|done`), or no longer wait (`--clear`: it is back in To do). The core refuses a loop, itself, a Dropped
-    ticket and an event that already happened."""
-    _only(a, ("ticket", "on", "event", "clear"))
+    ticket and an event that already happened. workspace (its id) and also (keep the waits it has): Undo sets
+    every wait again as it was (ORCH-4846)."""
+    _only(a, ("ticket", "on", "event", "clear", "workspace", "also"))
     tid = _tid(a.get("ticket"))
     if _flag(a.get("clear")):
-        if a.get("on") is not None or a.get("event") is not None:
+        if any(a.get(k) is not None for k in ("on", "event", "workspace", "also")):
             raise BadRequest("Clear goes alone.")
         return ["wait", tid], ["--clear"], []
     on, event = a.get("on"), a.get("event", "review")
@@ -1637,7 +1639,15 @@ def _ticket_wait(a):
         raise BadRequest("Pick the ticket it starts after.")
     if event not in START_WHEN_EVENTS:
         raise BadRequest("It starts when the other ticket is in Review or Done.")
-    return ["wait", tid], [f"--on=ticket:{on}", f"--event={event}"], []
+    flags = [f"--on=ticket:{on}", f"--event={event}"]
+    ws = a.get("workspace")
+    if ws is not None:
+        if not (isinstance(ws, str) and WORKSPACE_ID.fullmatch(ws)):
+            raise BadRequest("That is not a workspace.")
+        flags.append(f"--workspace={ws}")
+    if _flag(a.get("also")):
+        flags.append("--also")
+    return ["wait", tid], flags, []
 
 
 def _session_reopen(a):
