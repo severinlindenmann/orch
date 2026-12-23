@@ -125,6 +125,8 @@ async function screens() {
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/toast_room.cjs')]) !== 0) return false;
   at('More below on the page (ORCH-3527): the pill never lies on a Review card action, at 1280, 1440, 1920 and 390');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/more_below_page.cjs')]) !== 0) return false;
+  at('Review by keyboard (ORCH-5119): focus ring, focus after an answer, nothing focused under the answer bar, at 1280, 640x400 and 360');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/review_keyboard.cjs')]) !== 0) return false;
   at('Split card head (ORCH-3092): the title breaks no word beside wide controls, at 320, 390, 617, 1280 and 1920');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/card_head_split.cjs')]) !== 0) return false;
   at('Add-on menu icons (ORCH-2463): every allowed icon name draws');
