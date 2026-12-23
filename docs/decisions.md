@@ -398,6 +398,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
   Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
   computer that wrote it stays as written, and sync does not pause for it.
+- 2026-12-22 (ORCH-3386, relay partners step 4): **a link between two workspaces is live only while both admins have
+  it on, per direction, and passes plain texts only.** Workspaces keep their real ids across relays, so a message
+  travels byte for byte and no message format changes (this replaces the stand-in ids and the `fed` field
+  of the 9 Dec plan). Each relay decides with its own row; the partner's workspace key is pinned on the link and
+  vouched for by the partner's relay only. What our ticket is about (title, ticket line) never goes to a partner. A
+  text that ends undelivered is told to its sender. Contract `contracts/relay-partners.md` section 10.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard

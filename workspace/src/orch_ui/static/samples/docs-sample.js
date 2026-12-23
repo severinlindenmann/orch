@@ -1389,7 +1389,8 @@ window.DOCS_SAMPLE = {
       },
       {
        "who": "server",
-       "text": "Relay checks the two may talk"
+       "text": "Relay checks the two may talk",
+       "detail": "Another company's workspace too, texts only, while the admins of both relays have the link on."
       },
       {
        "who": "other",

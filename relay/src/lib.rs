@@ -6,6 +6,7 @@ pub mod crypto;
 pub mod error;
 pub mod fanout;
 pub mod fed;
+pub mod fedlinks;
 pub mod fedwire;
 pub mod feed;
 pub mod gateways;
