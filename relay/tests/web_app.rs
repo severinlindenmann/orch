@@ -774,8 +774,8 @@ async fn a_right_fresh_code_starts_the_count_of_wrong_codes_again() {
         200,
         "a right code after one typo is taken"
     );
-    // five wrong codes in a row still mean a wait
-    for _ in 0..4 {
+    // five wrong codes in a row still mean a wait, also for the right code
+    for _ in 0..5 {
         assert_eq!(step_up("000000".into()).await, 403);
     }
     assert_eq!(step_up(fresh_code(&t, &p)).await, 429);
