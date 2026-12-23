@@ -97,7 +97,7 @@ rc=$(cat "$w/rc" 2>/dev/null || echo 70)
 
 echo "spare-job: $job ended with code $rc. Its log: $log" >&2
 # the commits are the session's work: one that holds the key must not be pushed
-case "$(git log -p --format=%B "$start"..HEAD 2>/dev/null; cat "$(git rev-parse --absolute-git-dir)/spare-session-$job.patch" 2>/dev/null)" in
+case "$(git log -p --text --no-textconv --no-ext-diff --format="%an %ae %cn %ce %B" "$start"..HEAD 2>/dev/null; cat "$(git rev-parse --absolute-git-dir)/spare-session-$job.patch" 2>/dev/null)" in
   *"$key"*)
     echo "spare-job: the session's commits hold the key. Do not push them. Next: git reset --hard ${start:0:12}, replace the key (it left this computer in a file), then start the job again." >&2
     exit 72 ;;
