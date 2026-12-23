@@ -138,6 +138,9 @@ def test_plain_usage_errors(proj, run, capsys):
     code, err = _exit(run, capsys, "check")  # a missing command names the commands, not argparse's "sub"
     assert code == 2 and "Say what to do: orch check <command>, one of: add, " in err and "sub" not in err
     assert ", done." in err
+    code, err = _exit(run, capsys)  # orch alone: four commands to start with, not all fifty (ORCH-4900)
+    assert code == 2 and err.startswith("orch keeps your work in tickets.") and len(err.splitlines()) == 6
+    assert "orch login" in err and err.endswith("All commands: orch --help\n") and "triage" not in err
 
 
 def test_wrong_status_filter_is_a_value_not_a_command(proj, run, capsys, new_ticket):

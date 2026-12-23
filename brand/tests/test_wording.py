@@ -22,7 +22,7 @@ NEVER = [
     "Request", "Requests", "Job", "Issue", "Todo", "Subtask", "Over to you", "Approval",
     "Sign-off", "Recommended", "Proof", "Artifact", "Scheduler", "Cron", "Schedule", "Bot", "NetBird",
     "Peer", "Node", "Sign", "Signed", "Signature", "signed", "signature", "Agent", "Agents", "Projects", "Nudge",
-    "Stuck",
+    "Stuck", "On hold",
 ]  # fmt: skip
 # "Inbox" is the drop place's word since the owner approved draft M (ORCH-3997 q7, ORCH-4001); "Needs you" stays
 # the word for what waits for the person.
@@ -42,6 +42,19 @@ WORD = re.compile(
 LOWER = re.compile(r"(?<![A-Za-z_.-])(proofs?|agents?)(?![A-Za-z_:-]|\.\w)")
 # a string with no space made of lowercase key characters is a data key, flag, class or pattern, not text
 KEYLIKE = re.compile(r"[a-z0-9_.:/|\\-]*")
+
+# Where a subscription stops is a "stop" (owner, ORCH-4914; docs/wording.md). The old names of the same thing, in the
+# files that show it; a money limit of an API credit keeps its word, so "limit" alone is fine.
+STOP_NEVER = re.compile(
+    r"(?i)switche[sd] (?:early )?at \d|switches (?:early )?at '|at its stop'|its own (?:\S+ )?limit\b"
+    r"|every (?:account|subscription) is at (?:or near )?(?:its|a) limit|usage's limits win"
+)
+STOP_FILES = [
+    "workspace-addons/usage/src/orch_usage/web/usage.js",
+    "workspace-addons/usage/src/orch_usage/web/index.html",
+    "workspace-addons/dashboard/src/orch_dashboard/web/pages/settings.js",
+    "workspace-addons/dashboard/src/orch_dashboard/web/pages/settings-limits.js",
+]
 
 UI_GLOBS = [
     "workspace-addons/*/src/**/web/*.js",
@@ -125,6 +138,26 @@ def py_strings(source: str) -> list[str]:
         for n in ast.walk(tree)
         if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs
     ]
+
+
+def stop_words() -> list[str]:
+    """Old names of a subscription's stop in the files that show it (comments and docstrings left out)."""
+    out = []
+    for rel in STOP_FILES:
+        for line in (ROOT / rel).read_text(encoding="utf-8").splitlines():
+            code = line.split("  // ")[0]
+            if not code.lstrip().startswith(("//", "/*", "*", "<!--")):
+                out += [f"{rel}: {m}" for m in STOP_NEVER.findall(code)]
+    for p in sorted((ROOT / "workspace-addons/usage/src/orch_usage").glob("*.py")):
+        for s in py_strings(p.read_text(encoding="utf-8")):
+            out += [f"{p.name}: {m}" for m in STOP_NEVER.findall(s)]
+    return out
+
+
+def test_where_a_subscription_stops_has_one_word():
+    assert stop_words() == []
+    table = (ROOT / "docs" / "wording.md").read_text(encoding="utf-8")
+    assert re.search(r"\| the percent of a subscription[^|]*\| Stop [^|]*\| `orch usage limit", table)
 
 
 def hits() -> dict[str, Counter]:

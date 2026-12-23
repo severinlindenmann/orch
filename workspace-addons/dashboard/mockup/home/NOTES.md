@@ -83,10 +83,10 @@ Home: the question is body text; answering moves the card out, the next one in, 
   ticket (Start now greyed, the sentence under it), Live (Start a helper, a chat and the manager greyed; Open a terminal
   stays) and Usage (its banner; `Sign in` opens the dashboard at `#sign-in`).
 - `?login=approve` (#1549): a workspace check file that is new or changed waits for the person: the red banner says
-  "The <name> waits for you to approve it" and its one button is `Approve`. The window shows what the check runs in
-  full (with Copy) and Approve sends the CLI's own `orch checks approve <name> --hash <h>` with the content the page
+  "The <name> waits for you to allow it" and its one button is `Allow`. The window shows what the check runs in
+  full (with Copy) and Allow sends the CLI's own `orch checks approve <name> --hash <h>` with the content the page
   showed; `?renew=approve&step=approve-done` is the success line, `?renew=approve&step=approve-changed` the file that
-  changed after the page showed it (nothing approved, the rows are read again). No terminal command on the row.
+  changed after the page showed it (nothing allowed, the rows are read again). No terminal command on the row.
 - The `Renew` button is the renew step (ORCH-46). Until it is in the product, the same place shows `Check again`
   (word list #8; it runs every check once more and a toast says the new state), and `Try again` for a connection that
   cannot be reached; both outlined (one filled button per view).
@@ -130,7 +130,7 @@ Home: the question is body text; answering moves the card out, the next one in, 
 
 - `home.html`: blocked work first ("Blocked now": one line and one action per row: a sign-in that stopped, a service work depends on, a helper that could not start, a merge that waits, a helper that waits for an OK). Questions and results are one line that opens Review ("8 questions and 18 results wait in Review"); no question or result card on Home. The numbers are one row. Finished is the five newest titles with one short result each. No "What changed", "In progress" or "Not started" card.
 - Helpers (CX-01): a finished ticket with nothing running reads "Finished" with Open ticket; one whose process still runs says "Ticket finished; helper still running" and keeps Stop; a run that cannot be read says "Not known".
-- Preview controls: Loaded, Loading, Day one (W-017: "Write your first ticket", one filled New ticket), Blocked, Nothing blocked. `?paused` shows the calm line of a paused automation, `?line` the full start line, `?login=soon` a login that runs out soon (quiet row at the foot).
+- Preview controls: Loaded, Loading, Day one (the Start here card, ORCH-4898), Blocked, Nothing blocked. `?paused` shows the calm line of a paused automation, `?line` the full start line, `?login=soon` a login that runs out soon (quiet row at the foot).
 - The rows use the product's own page sheet (`pages/home.css`), linked like `chat.html` links its page sheet.
 
 ## 1 Dec 2026 (ORCH-2660, orch far behind)
@@ -139,3 +139,15 @@ Home: the question is body text; answering moves the card out, the next one in, 
   update has waited six hours): how many changes, that it updates itself at the next quiet moment, why not now, and one
   "Update now" that opens Settings > About & updates. Same banner as the note after an update; it has no "Got it" and
   goes away when the update ran.
+
+## Up to three short answers in a Needs you row (22 Dec, ORCH-4890, owner pick A)
+
+- The first Needs you row is a plain question with three short answers: one click answers it (5 s Undo), the suggested one
+  says Suggested. Long answers, more than three, cards and anything about money keep "Open to decide" (second row).
+
+## 22 Dec 2026 (ORCH-4898, Start here on the first day; owner picked A)
+
+- "Day one" (`?state=empty`): the Start here card with three steps (orch is set up, Sign in your helper, Write your first
+  ticket) until the first ticket exists; `&helper=ready` shows it with the helper signed in. The next open step has the
+  one filled button. The sign-in is a step here, so Blocked now does not repeat it. No setting; the card goes by itself.
+- Not drawn here: "Set up a helper" (no helper on this computer) and "orch is checking the sign-in." (no button yet).

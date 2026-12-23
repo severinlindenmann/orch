@@ -53,8 +53,11 @@ $ orch publish list  # server
 $ orch publish view --json  # server
 ```
 
+- **Without a terminal:** the dashboard's Publish page has Share a file: pick a file (as big as the publish server takes, 100 MB unless
+  its owner changed it), choose Keep it for 7, 30 or 90 days and add a note. Extend in the row's menu has the same three choices.
 - **Extend:** `orch publish extend <file id> --days 30` keeps the file longer under the same link. It is never shorter than now,
-  and a permanent file stays permanent.
+  and a permanent file stays permanent. You can extend again and again, also without the permanent right: a link lives as long
+  as its workspace keeps extending it.
 - **Replace:** `orch publish file report.csv --replace <file id>` puts new content under the same link and the same end date.
 - **Note:** `--note "..."` (up to 280 characters) is shown to the person who opens the link.
 - **Publish tab:** `orch publish view --json` is what the dashboard shows under Publish: your files and apps, no keys.
@@ -355,6 +358,16 @@ below a shared domain can set a cookie for that domain with JavaScript.
 
 ## Sandbox (`ORCH_PUBLISH_SANDBOX`)
 - unset: plain child process (development and tests). `systemd`: one transient unit per app (static, python, node).
+- `systemd` mode is only for a server with one workspace that has apps (ORCH-4841). Its apps, and their build and test
+  steps, use the server's own network: an app can open the port of every other app without that app's link, and reach
+  the admin port and the private network. So the server refuses the apps right for a second workspace (`409`; a new
+  workspace made without naming rights gets no apps right). A workspace counts as long as it has the right or still
+  owns a python or node app: to hand apps to another workspace, turn the right off and delete those apps first. On a
+  server that already has several such workspaces, only one keeps running apps: the oldest that owns a python or node
+  app (when none does, the oldest with the right). For the others deploy and move answer `403`, and an app that is not
+  started says why in its log. Their files and the static apps they already have stay online. Give this
+  mode only to a workspace you trust with the whole server; for several workspaces use `container`, the mode
+  `install.sh` sets.
 - Stopping an app (stop, redeploy, delete, sleep): it gets 5 s to end on SIGTERM, then it is killed (unit
   `TimeoutStopSec=5`, `docker stop -t 5`); a stop command that hangs longer than 15 s is followed by a kill
   (`systemctl kill --signal=SIGKILL`, `docker kill`), so `orch publish stop` always answers (ORCH-3189).
@@ -448,7 +461,7 @@ links stay the same. All settings empty = everything stays on this disk (today's
 
 | Setting | |
 |---|---|
-| `ORCH_PUBLISH_S3_ENDPOINT` | S3 address publish talks to, no path (`https://s3.internal.example`) |
+| `ORCH_PUBLISH_S3_ENDPOINT` | S3 address publish talks to, no path (`https://s3.internal.example`). `http://` only for this computer or a private address (`http://10.0.0.5:3900`, a container name); any other `http://` address stops the start |
 | `ORCH_PUBLISH_S3_BUCKET` | bucket; the key needs read, write, list and delete on it |
 | `ORCH_PUBLISH_S3_KEY_ID`, `ORCH_PUBLISH_S3_SECRET_FILE` | access key id, and a file (mode 600) that holds its secret; never the secret inline |
 | `ORCH_PUBLISH_S3_REGION` | default `garage` |
@@ -476,8 +489,11 @@ version gets new names, so a queued delete never hits a live object. A request r
 pointer: shared files and everything of private apps stream through publish (Range passed on).
 
 Delete, replace, expiry, app removal and a new app version delete the old objects (a queue, retried while the store is
-off). While the store cannot be reached, big uploads stay on the disk and move later; files already in S3 answer
-`503` "This file is temporarily unavailable. Try again in a few minutes." with `Retry-After`, and the file page says so.
+off). An upload to the store may take as long as it needs: it fails only after 60 seconds without progress, and is
+tried again on the next pass. A failed upload alone does not make files in S3 unavailable; one small call to the store
+then decides whether it is down. While the store cannot be reached, big uploads stay on the disk and move later; files
+already in S3 answer `503` "This file is temporarily unavailable. Try again in a few minutes." with `Retry-After`, and
+the file page says so.
 Once a day the mover lists the store and counts objects older than a day that publish no longer knows (leftovers):
 logged and shown in `GET /admin/api/storage`, never deleted by itself. `orch publish list` shows "in S3" per file
 and how many files of each app are on publish and in S3.

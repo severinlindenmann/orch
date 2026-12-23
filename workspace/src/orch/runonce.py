@@ -91,6 +91,9 @@ SECRETS = ("security", "pass-cli", "op", "gpg", "keychain", "bw", "vault")
 DEPLOY = re.compile(r"(?i)deploy|publish|release|\bprod(uction)?\b")
 HOST_ARG = re.compile(r"^[\w.-]+@[\w.-]+(:|$)|^[\w-]+(\.[\w-]+)+:\S")  # user@host, host.domain:path
 SCRIPT_REMOTE = re.compile(r"(?m)(^|[\s;|&(`])(ssh|scp|sftp|rsync|sudo|doas)\s")
+ORCH_REFUSAL = (  # ORCH-4903: an orch command never runs by a click alone
+    "An orch command does not run with Run once: use Run in terminal on the card and press Enter there."
+)
 PERSON_REFUSAL = "Only you can do this, with a click in the signed-in dashboard."
 LIST_REFUSAL = (
     "Only you add or remove commands allowed without asking, with a click in the dashboard. "
@@ -521,6 +524,8 @@ def verify(root: Path, rec: dict) -> None:
     otherwise."""
     from orch import runcard, tickets
 
+    if runcard.is_orch(rec.get("argv")):
+        raise Refused(ORCH_REFUSAL)
     p = plan(root, rec.get("argv") or [])
     same = ("argv", "exe", "script", "files", "loose")
     if any((p.get(k) or None) != (rec.get(k) or None) for k in same):
@@ -579,6 +584,8 @@ def once(
         spec = runcard.check_spec(root, card.get("run"))
         if spec["class"] != "copy":
             raise Refused("This card has Run it now: use that.")
+        if runcard.is_orch(spec["argv"]):
+            raise Refused(ORCH_REFUSAL)
         if not confirmed:
             raise Refused("orch did not check this command: confirm it first (it runs exactly as shown).")
         p = plan(root, spec["argv"])

@@ -1,6 +1,7 @@
 """ORCH-4231: orch.feed, the workspace's activity as one stream (`orch activity`, contracts/feed.md)."""
 
 import json
+import os
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -507,3 +508,31 @@ def test_the_command_follows_with_one_json_item_per_line(ws, capsys, monkeypatch
     assert [json.loads(x) for x in capsys.readouterr().out.splitlines()] == items
     assert cli.main(["activity", "--follow"]) == 0
     assert capsys.readouterr().out.strip().endswith("orch sent a notice to the phone")  # no ping line
+
+
+@pytest.mark.parametrize("many", [1, 10_000])
+def test_only_changed_runs_are_read_and_pending_is_listed_once(ws, monkeypatch, many):
+    """ORCH-4755: 6,000 runs took 14 s (two file looks per run, one after another). The runs picked are the
+    same with a few runs and with many (looked at side by side): a changed run file, or changed pending
+    writes."""
+    from orch import cli_record, record
+
+    root, _ = ws
+    base = record.record_dir(root)
+    (base / "runs").mkdir(parents=True, exist_ok=True)
+    (base / "pending" / "r_old00002").mkdir(parents=True)
+    names = [f"r_old{n:05d}" for n in range(6)] + ["r_new00001"]
+    for n in names:
+        p = base / "runs" / f"{n}.jsonl"
+        p.write_text("")
+        if n.startswith("r_old"):
+            os.utime(p, (1_700_000_000, 1_700_000_000))
+    looks, picked = [], []
+    real = os.lstat
+    monkeypatch.setattr(cli_record, "_LOOK_MANY", many)
+    monkeypatch.setattr(cli_record, "_known", lambda root: names)
+    monkeypatch.setattr(cli_record.os, "lstat", lambda p, **k: (looks.append(str(p)), real(p, **k))[1])
+    monkeypatch.setattr(cli_record, "_events", lambda root, runs, t, **k: (picked.extend(runs), ({}, []))[1])
+    cli_record.events_since(root, datetime.now(UTC) - timedelta(hours=1))
+    assert picked == ["r_old00002", "r_new00001"]
+    assert len(looks) == len(names) + 1  # one per run, and one for the only run with pending writes

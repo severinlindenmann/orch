@@ -23,7 +23,9 @@ def _limit(lim: dict) -> str:
         v = store.fmt_value(lim["value"], lim["unit"])
         p = lim["period"]
         return (
-            f"{v} until {str(lim.get('until') or '')[:10]}" if p == "until" else f"{v} per {PERIOD.get(p, p)}"
+            f"{v} until {store.last_day(lim.get('until') or '')}"
+            if p == "until"
+            else f"{v} per {PERIOD.get(p, p)}"
         )
     except (KeyError, TypeError, ValueError):
         return "a limit"
@@ -39,7 +41,7 @@ def plain(v) -> str | None:
         return "off"
     if isinstance(v, dict):
         if "limits" in v:
-            return ", ".join(_limit(x) for x in v["limits"] if isinstance(x, dict)) or "no limit"
+            return ", ".join(_limit(x) for x in v["limits"] if isinstance(x, dict)) or "none set"
         if "value" in v and "period" in v:
             return _limit(v)
         if "label" in v:
@@ -105,10 +107,10 @@ def now_line(root: Path) -> str:
     with_limit = [a for a in accounts if (a.get("rule") or {}).get("limits")]
     free = [a["label"] for a in accounts if a not in with_limit]
     n = len(with_limit)
-    head = f"{n} account{'s' if n != 1 else ''} stop{'s' if n == 1 else ''} at {'its' if n == 1 else 'their'} limit"
+    head = f"{n} account{'s' if n != 1 else ''} {'has' if n == 1 else 'have'} a stop or limit"
     if n == 0:
-        head = "No account has a limit"
+        head = "No account has a stop or limit of its own"
     if not free or n == 0:
         return head + "."
     names = ", ".join(free[:2]) + (f" and {len(free) - 2} more" if len(free) > 2 else "")
-    return f"{head}; {names} {'has' if len(free) == 1 else 'have'} no limit."
+    return f"{head}; {names} {'has' if len(free) == 1 else 'have'} none."

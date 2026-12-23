@@ -195,3 +195,34 @@ fn admin_command_resolves_the_interface_form_from_its_env_file() {
     let e = target("no-such-if9:8412").unwrap_err();
     assert!(e.contains("no private IPv4 address"), "{e}");
 }
+
+/// ORCH-4843: nothing may frame the admin page, and only its own files and its own inline script run.
+#[tokio::test]
+async fn admin_page_is_shut_in() {
+    let t = common::start().await;
+    let get = |p: &str| t.http.get(format!("{}{p}", t.admin)).send();
+    let r = get("/admin").await.unwrap();
+    assert_eq!(r.status(), 200);
+    let csp = r.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(csp.contains("frame-ancestors 'none'") && csp.contains("default-src 'none'"));
+    assert!(!csp.contains("unsafe"), "{csp}");
+    let page = r.text().await.unwrap();
+    // every inline script is named in the policy; a <script> with other attributes would not be
+    assert_eq!(
+        page.matches("<script>").count(),
+        csp.matches("'sha256-").count()
+    );
+    assert_eq!(
+        page.matches("<script").count(),
+        page.matches("<script>").count() + page.matches("<script src=").count()
+    );
+    for p in ["/admin", "/admin/kit.js", "/admin/api/workspaces", "/nope"] {
+        let r = get(p).await.unwrap();
+        assert_eq!(r.headers()["x-frame-options"], "DENY", "{p}");
+        assert_eq!(r.headers()["x-content-type-options"], "nosniff", "{p}");
+        assert_eq!(r.headers()["referrer-policy"], "no-referrer", "{p}");
+    }
+}
