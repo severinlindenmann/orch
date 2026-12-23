@@ -893,16 +893,6 @@ def test_a_program_that_does_not_name_its_runs_commit_is_not_prepared(tmp_path, 
 
 
 # ORCH-5166: which ci run's program is the release's. A real git clone, GitHub's answers scripted.
-def _git(clone, *args):
-    r = subprocess.run(
-        ["git", "-C", str(clone), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return r.stdout.strip()
-
-
 def _commit(clone, files: dict, msg="c"):
     for name, text in files.items():
         f = clone / name
@@ -948,6 +938,8 @@ def clone(tmp_path):
     c = tmp_path / "clone"
     c.mkdir()
     _git(c, "init", "-q", "-b", "develop")
+    _git(c, "config", "user.email", "t@example.com")
+    _git(c, "config", "user.name", "t")
     _commit(c, {"relay/src/main.rs": "fn main() {}\n", "contracts/message.schema.json": "{}\n"})
     return c
 
