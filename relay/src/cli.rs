@@ -43,6 +43,12 @@ Admin commands:
   partners remove <id>               end the partnership (connect again only with a new invite)
   partners block <id>                remove it and refuse its code for good
   partners retry <id>                send the texts waiting for a partner now
+  partners links <id>                the links between your workspaces and theirs, and their offers
+  partners link <id> <workspace id> both|send|receive
+                                     share one of your workspaces with a partner (texts only)
+  partners link <id> <link id> <your workspace id> both|send|receive
+                                     answer an offer of theirs, or change what may pass on a link
+  partners unlink <id> <link id>     switch a link off (or say no to an offer)
   partners log                       the partner log as CSV (no content)
 
 Admin options:
@@ -97,6 +103,16 @@ pub enum Partners {
     /// (partner id, action): confirm, pause, resume, remove, block
     Act(String, String),
     Log,
+    /// the links with a partner
+    Links(String),
+    /// share a workspace, answer an offer, change a link, or switch it off (both false)
+    Link {
+        id: String,
+        link: Option<String>,
+        workspace: String,
+        send: bool,
+        receive: bool,
+    },
 }
 
 fn unknown(a: &str) -> String {
@@ -165,6 +181,32 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
         ["partners", "invite", name @ ..] => AdminWhat::Partners(Partners::Invite(Some(name.join(" ")))),
         ["partners", "accept", text @ ..] if !text.is_empty() => {
             AdminWhat::Partners(Partners::Accept(text.join("")))
+        }
+        ["partners", "links", id] => AdminWhat::Partners(Partners::Links(id.to_string())),
+        ["partners", "link", id, rest @ .., dir @ ("both" | "send" | "receive")]
+            if matches!(rest.len(), 1 | 2) =>
+        {
+            AdminWhat::Partners(Partners::Link {
+                id: id.to_string(),
+                link: (rest.len() == 2).then(|| rest[0].to_string()),
+                workspace: rest[rest.len() - 1].to_string(),
+                send: *dir != "receive",
+                receive: *dir != "send",
+            })
+        }
+        ["partners", "unlink", id, link] => AdminWhat::Partners(Partners::Link {
+            id: id.to_string(),
+            link: Some(link.to_string()),
+            workspace: String::new(),
+            send: false,
+            receive: false,
+        }),
+        ["partners", "links"] => return Err("links needs a partner id (see partners list).".into()),
+        ["partners", "link", ..] => {
+            return Err("link needs a partner id, your workspace id and both, send or receive (for an offer of theirs: the link id before your workspace id).".into())
+        }
+        ["partners", "unlink", ..] => {
+            return Err("unlink needs a partner id and a link id (see partners links <id>).".into())
         }
         ["partners", act @ ("confirm" | "pause" | "resume" | "remove" | "block" | "retry"), id] => {
             AdminWhat::Partners(Partners::Act(id.to_string(), act.to_string()))
@@ -597,6 +639,42 @@ fn partner_line(p: &Value) -> String {
     )
 }
 
+/// One link in the terminal: what passes, and its state.
+fn link_line(l: &Value) -> String {
+    let who = |k: &str| match &l[k] {
+        Value::Null => "-".to_string(),
+        w => format!(
+            "{} ({})",
+            w["name"].as_str().unwrap_or(""),
+            w["id"].as_str().unwrap_or("")
+        ),
+    };
+    let arrow = match (l["passes_out"] == true, l["passes_in"] == true) {
+        (true, true) => "<->",
+        (true, false) => "->",
+        (false, true) => "<-",
+        _ => "--",
+    };
+    let state = match l["state"].as_str().unwrap_or("") {
+        "live" => "live",
+        "offer" => "their offer: answer it",
+        "waiting_them" => "waits for their admin",
+        "waiting" => "waits: a pause, or their relay does not know your choice yet",
+        "off" => "off here",
+        "off_them" => "off on their side",
+        "declined" => "declined",
+        "refused" => "their relay refused it",
+        "key_changed" => "your workspace has a new key: switch it off and share it again",
+        _ => "nothing passes: the directions do not match",
+    };
+    format!(
+        "{}  {} {arrow} {}  {state}\n",
+        l["id"].as_str().unwrap_or(""),
+        who("ours"),
+        who("theirs")
+    )
+}
+
 async fn partners_cmd(c: &Client, p: Partners) -> Result<String, String> {
     use reqwest::Method;
     let mut out = String::new();
@@ -669,6 +747,40 @@ async fn partners_cmd(c: &Client, p: Partners) -> Result<String, String> {
                     "Done on this relay. Their relay could not be told now ({}).\n",
                     v["last_fail"].as_str().unwrap_or("no answer")
                 ));
+            }
+        }
+        Partners::Links(id) => {
+            let (_, v) = c
+                .call(Method::GET, &format!("/admin/api/partners/{}", enc(&id)))
+                .await?;
+            let links = v["links"].as_array().cloned().unwrap_or_default();
+            out.push_str(&format!(
+                "{}\n",
+                plural(links.len() as i64, "link", "links")
+            ));
+            for l in &links {
+                out.push_str(&link_line(l));
+            }
+        }
+        Partners::Link {
+            id,
+            link,
+            workspace,
+            send,
+            receive,
+        } => {
+            let path = match &link {
+                None => format!("/admin/api/partners/{}/links", enc(&id)),
+                Some(l) => format!("/admin/api/partners/{}/links/{}", enc(&id), enc(l)),
+            };
+            let mut b = serde_json::json!({"send": send, "receive": receive});
+            if !workspace.is_empty() {
+                b["workspace"] = workspace.into();
+            }
+            let (_, v) = c.call_with(Method::POST, &path, Some(b)).await?;
+            out.push_str(&link_line(&v));
+            if v["told"] == Value::Bool(false) {
+                out.push_str("Done on this relay. Their relay did not take it now; see partners links and partners log.\n");
             }
         }
         Partners::Log => {
@@ -794,6 +906,35 @@ mod tests {
             a(&["admin", "partners", "invite", "Acme", "AG"]).what,
             AdminWhat::Partners(Partners::Invite(Some("Acme AG".into())))
         );
+        let link = |link: Option<&str>, ws: &str, send, receive| {
+            AdminWhat::Partners(Partners::Link {
+                id: "pt_1".into(),
+                link: link.map(String::from),
+                workspace: ws.into(),
+                send,
+                receive,
+            })
+        };
+        assert_eq!(
+            a(&["admin", "partners", "link", "pt_1", "ws_1", "both"]).what,
+            link(None, "ws_1", true, true)
+        );
+        assert_eq!(
+            a(&["admin", "partners", "link", "pt_1", "fl_1", "ws_1", "receive"]).what,
+            link(Some("fl_1"), "ws_1", false, true)
+        );
+        assert_eq!(
+            a(&["admin", "partners", "unlink", "pt_1", "fl_1"]).what,
+            link(Some("fl_1"), "", false, false)
+        );
+        for bad in [
+            &["admin", "partners", "links"][..],
+            &["admin", "partners", "link", "pt_1", "ws_1"],
+            &["admin", "partners", "link", "pt_1", "both"],
+            &["admin", "partners", "unlink", "pt_1"],
+        ] {
+            assert!(p(bad).is_err(), "{bad:?}");
+        }
         let c = a(&["admin", "--env-file", "/x/env", "cleanup", "--dry-run"]);
         assert_eq!(
             (c.what, c.dry_run, c.env_file),

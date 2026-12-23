@@ -855,7 +855,7 @@ def _role_cmd(args, root: Path, out) -> int:
 
 
 def _role_schedule(root: Path, t: dict) -> dict:
-    """The Schedule tab in words: how it repeats, the next three times (none while paused), quick check, time limit."""
+    """The Repeats tab in words: how it repeats, the next three times (none while paused), quick check, time limit."""
     from .loop import script_of, time_limit
 
     sched = (t.get("ext") or {}).get("automation") or {}
