@@ -16,9 +16,13 @@ LIMITS: dict[str, tuple[str, ...]] = {
     "ask": (
         f"The question is one short sentence of at most {cardkinds.QUESTION_WORDS_MAX} words; the rest goes"
         " in --fact, --because or a card.",
+        "A question has answers to pick: two or more --option, and --recommend one of them.",
         "A card (--draft, --link, --plan or --choose) needs --then; it takes --option only with --choose, and"
         ' --choose needs at least two --option "ID=Title[:file]".',
         "--before and --after go together (with --choose: --before alone).",
+    ),
+    "ticket summary": (
+        "At most 200 characters, one or two plain sentences; details go in a step note or a file.",
     ),
     "ticket found": (
         f"At most {tickets.FOUND_MAX_SOURCES} sources and {tickets.FOUND_MAX_FACTS} facts. Characters at"
@@ -42,9 +46,13 @@ LIMITS: dict[str, tuple[str, ...]] = {
 }
 
 
+# Help only: the relay is off until a person turns it on, so the orch skill never names it (R1.1).
+HELP_ONLY: dict[str, tuple[str, ...]] = {"relay send": LIMITS["chat reply"]}
+
+
 def block(path: str) -> str | None:
     """The "Limits:" part of a command's --help, or None when the command has no listed limit."""
-    lines = LIMITS.get(path)
+    lines = LIMITS.get(path) or HELP_ONLY.get(path)
     if not lines:
         return None
     wrap = {"width": 78, "initial_indent": "  - ", "subsequent_indent": "    ", "break_long_words": False}

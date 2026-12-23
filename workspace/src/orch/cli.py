@@ -31,6 +31,7 @@ onesend = lazy("orch.onesend")
 ownerpick = lazy("orch.ownerpick")
 people = lazy("orch.people")
 refs = lazy("orch.refs")
+refusals = lazy("orch.refusals")
 relay = lazy("orch.relay")
 review = lazy("orch.review")
 runs_live = lazy("orch.runs_live")
@@ -2396,10 +2397,15 @@ def run(args: argparse.Namespace) -> None:
         card = cli_review.has_card_flags(args)
         if card and args.because is not None:
             raise Refused(
-                "A card says why with --why and suggests with --suggest; --because is for a plain question."
+                "A card says why with --why and suggests with --suggest; --because is for a plain question.",
+                hint=refusals.again(rename={"--because": "--why"}) if args.why is None else "",
             )
         if card and (args.phone or args.kind or args.action or args.check):
-            raise Refused("A card does not go with --phone, --kind, --action or --check.")
+            flags = {"--phone": False, "--kind": True, "--action": True, "--check": True}
+            raise Refused(
+                "A card does not go with --phone, --kind, --action or --check.",
+                hint=refusals.again(drop=flags),
+            )
         if card and args.idea:
             raise Refused("--idea goes with a plain question, not a card: each idea gets Keep, Later or No.")
         if (args.group is not None or args.ref or args.describe) and not card:
@@ -3046,13 +3052,21 @@ def _main(argv: list[str] | None, watchdog) -> int:
     show_all = "--help-all" in argv
     argv = ["--help" if a == "--help-all" else a for a in argv]
     want_json = "--json" in argv
+    root, typed = None, argparse.Namespace()
 
     def refuse(e: Refused) -> int:
+        words = (getattr(typed, "cmd", None) or (argv[0] if argv else ""), getattr(typed, "sub", None))
+        refusals.count(root, " ".join(str(w) for w in words if w), e)
+        known = refusals.names(typed)
+        said, hint = refusals.fill(str(e), known), refusals.fill(e.hint, known)
         # a confirmation that could not be asked (no terminal) is a question: no "Refused:" in front
         plain = getattr(e, "confirm", False) or str(e).startswith("Refused:")  # many messages carry their own
-        print(f"{e}" if plain else f"Refused: {e}", file=sys.stderr)
+        print(said if plain else f"Refused: {said}", file=sys.stderr)
+        if hint:
+            print(f"Next: {hint}", file=sys.stderr)
         if want_json:
-            print(json.dumps({"error": str(e), **getattr(e, "extra", {})}, ensure_ascii=False))
+            more = {"hint": hint} if hint else {}
+            print(json.dumps({"error": said, **more, **getattr(e, "extra", {})}, ensure_ascii=False))
         return 2
 
     try:
@@ -3085,7 +3099,10 @@ def _main(argv: list[str] | None, watchdog) -> int:
             and argv[0] not in parser._subparsers._group_actions[0].choices
         ):
             if argv[0] in addons.active(root) or argv[0] in addons.discover():
-                return addons.dispatch(root, argv[0], argv[1:])
+                code = addons.dispatch(root, argv[0], argv[1:])
+                if code == 2:  # refused by the add-on's own program, which printed why
+                    refusals.count(root, argv[0], None)  # its next word may be the person's
+                return code
             if argv[0] in addons.SHIPPED_ADDONS:  # a shipped add-on that is off here: say how to turn it on
                 raise Refused(addons.not_on_message(root, argv[0]))
             from orch import addonown
@@ -3093,6 +3110,8 @@ def _main(argv: list[str] | None, watchdog) -> int:
             if addonown.is_own(root, argv[0]):  # made here, not on (or changed): say how (ORCH-4321)
                 raise Refused(addons.not_on_message(root, argv[0]))
         args = parser.parse_args(argv)
+        refusals.typed(argv)
+        typed = argparse.Namespace(**vars(args))  # as typed, before a key becomes an id
         _resolve_keys(args, root)
         with diag.span(
             "cli.command", "info", root=root, command=argv[0] if argv else "", sub=_sub_word(argv)
