@@ -168,10 +168,10 @@ def _is_drop(e: dict) -> bool:
 def _check_limit(root: Path, rows: dict[str, dict], source: str, frm: str, n: int, size: int) -> None:
     """Per sender and day, and per source in total (SOURCE_TIMES the sender's cap: a new sender name
     gets no new room)."""
-    day = tickets.now()[:10]
+    day = tickets.local_day()
     items, nbytes, all_n, all_b = 0, 0, 0, 0
     for e in rows.values():
-        if not (_is_drop(e) and e.get("source") == source and e["came_at"][:10] == day):
+        if not (_is_drop(e) and e.get("source") == source and tickets.local_day(e["came_at"]) == day):
             continue
         size_e = sum(int(f.get("size") or 0) for f in e.get("files") or [])
         all_n, all_b = all_n + 1, all_b + size_e
@@ -959,7 +959,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             tidy(root)
     now = _now()
     rows = [e for e in inbox_sorted.items(root) if _is_drop(e)]
-    day = tickets.now()[:10]
+    day = tickets.local_day()
     counts = {"waiting": 0, "bin": 0, "put_today": 0, "put_by_itself_today": 0}
     keep = []
     for e in rows:
@@ -969,7 +969,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             counts["waiting"] += 1
         elif in_bin:
             counts["bin"] += 1
-        elif on and str(e.get("at", ""))[:10] == day:
+        elif on and tickets.local_day(str(e.get("at", ""))) == day:
             counts["put_today"] += 1
             if e.get("reason") == "guess":
                 counts["put_by_itself_today"] += 1
