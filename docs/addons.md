@@ -294,6 +294,8 @@ $ orch sync copy restore "<folder>"   # on a new computer, in an empty workspace
 
 ## Write your own add-on
 
+First one? [Write your own add-on](write-an-addon.md) makes one in ten minutes, step by step. This section is the reference.
+
 The core knows no add-on by name. An add-on is a folder with an `orch-addon.toml`
 ([contract](../contracts/addon-manifest.md)). Try it with `orch addon add ./my-addon`.
 `orch addon check ./my-addon` first lists anything that does not follow the contract, in plain words.
