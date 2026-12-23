@@ -39,6 +39,8 @@
 
 - ORCH-4845: a password or key kept for a Chat card whose time is over leaves the key store (chatkeys.settle),
   also while automation is paused.
+- ORCH-4860: the record of a helper that was killed (a restart, kill -9) is taken away a day after it was
+  last seen; until then `orch run list` shows it as ended.
 
 Every action is a line in the ticket's history. Nothing else happens while automation is paused
 (`orch pause`). No daemon: a repeating script runs the pass. A session with input still waiting to go in, a
@@ -863,6 +865,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
         done += _computer_switch(root, state, now)
         done += _lift_holds(root, now)
         done += _free_stale_claims(root, now)
+        done += _clear_dead(root, now)
     rows = plan(root, now)
     for row in rows:
         tid, action = row["ticket"], row["action"]
@@ -1007,6 +1010,22 @@ def _free_stale_claims(root: Path, now: float) -> list[dict]:
             tickets.log(root, tid, line, BY)
         key = runs_live.ref(root, tid)
         out.append({"ticket": tid, "key": key, "action": "free", "done": True, "text": line})
+    return out
+
+
+def _clear_dead(root: Path, now: float) -> list[dict]:
+    """ORCH-4860: the records of helpers killed more than a day ago go (runs.clear_dead)."""
+    out = []
+    for rec in runs_live.records(root):
+        tid = rec["ticket"]
+        try:
+            if not runs.clear_dead(root, tid, BY, now):
+                continue
+        except Exception:  # noqa: BLE001 - one broken record never stops the watcher's own pass
+            continue
+        key = runs_live.ref(root, tid)
+        line = "Took a helper that ended more than a day ago off the list."
+        out.append({"ticket": tid, "key": key, "action": "clear", "done": True, "text": line})
     return out
 
 

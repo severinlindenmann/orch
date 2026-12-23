@@ -1164,6 +1164,8 @@ ORPHAN_GRACE_SECONDS = 120
 # for UNKNOWN_CLAIM_SECONDS.
 STALE_CLAIM_SECONDS = 2 * 3600
 UNKNOWN_CLAIM_SECONDS = 24 * 3600
+# ORCH-4860: a helper killed together with its wrapper leaves its record; it stays listed as ended this long
+DEAD_RECORD_SECONDS = 24 * 3600
 _LAUNCHERS = frozenset(
     ("sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh")
     + ("env", "uv", "uvx", "timeout", "nohup", "orch", "xargs", "make", "sudo", "su", "script")
@@ -1271,6 +1273,41 @@ def stale_hand_claim(root: Path, tid: str, at: float | None = None) -> str | Non
     runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec.get("by"))
     by = str(rec.get("by") or "someone")
     return f"Freed the ticket from the claim of {by} (started {rec.get('started_at') or '?'}): {why}."
+
+
+def _last_seen(rec: dict) -> float | None:
+    """The latest time the record of a run says anything happened in it, or None."""
+    times = (rec.get("started_at"), rec.get("renewed_at"), (rec.get("live") or {}).get("since"))
+    return max((ts for ts in map(_ts, times) if ts is not None), default=None)
+
+
+def clear_dead(root: Path, tid: str, by: str, at: float | None = None) -> bool:
+    """ORCH-4860, run tend: the record of a helper that was killed with its wrapper (a restart, kill -9) goes
+    with its run files DEAD_RECORD_SECONDS after it was last seen. The ticket is settled first, so a pass cut
+    off in between does the rest next time. Input that waits stays queued."""
+    at = time.time() if at is None else at
+
+    def old(rec: dict | None) -> bool:
+        if not rec or rec.get("host") != host() or state(rec, at) != "dead":
+            return False
+        last = _last_seen(rec)
+        return last is not None and at - last > DEAD_RECORD_SECONDS
+
+    rec = read(root, tid)
+    if not old(rec):
+        return False
+    if not holders.working(root, tid, at):  # a session of its own works on it right now: it stays Working
+        settle(root, tid, by, ignore_input=True)
+    with locked(root, tid):
+        cur = read(root, tid)
+        if not old(cur) or cur["run"] != rec["run"]:
+            return False  # started again meanwhile
+        with contextlib.suppress(Exception):  # it ended when it was last seen, not now
+            tickets.run_ended(root, tid, cur["run"], _iso(_last_seen(cur)))
+        _delete(root, tid)
+        _drop_run_files(root, cur["run"])
+    runhooks.fire("run_end", root=root, tid=tid, run=cur["run"], by=cur.get("by"))
+    return True
 
 
 def running(root: Path, tid: str) -> bool:
