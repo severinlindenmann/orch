@@ -379,6 +379,7 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         "owner_min": ((proposal or {}).get("time") or {}).get("owner_min"),
         "working": working,
         "planning": planning,
+        "signin": _waits_for_signin(ticket),
         "agent_draft": _agent_draft(ticket, d.get("store")),
         "draft_v": _draft_v(ticket),
         "closed": authority.closed(ticket),  # a finished order's draft waits for nobody (as needs())
@@ -429,6 +430,12 @@ def _working(root, ticket, phase):
         return False, False
     working = not (claim.get("mode") == "live" and (claim.get("live") or {}).get("state") in IDLE)
     return working, working and _planning(st)
+
+
+def _waits_for_signin(ticket):
+    """No helper started because the helper tool is signed out; core starts it after the sign-in (ORCH-4755)."""
+    w = ticket.get("waiting_on")
+    return ticket.get("status") == "waiting" and isinstance(w, dict) and w.get("signin") is True
 
 
 def _agent_draft(ticket, store=None):
