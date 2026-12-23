@@ -286,6 +286,62 @@ def test_now_wakes_a_running_loop(root, monkeypatch, capsys):
     assert len(list((root / ".orch/run/sync/wakes").iterdir())) == 1  # the token the loop answers with
 
 
+def test_status_names_the_loop_so_an_update_can_restart_it(root, monkeypatch, capsys):
+    """ORCH-5340: the update restarts a running service only when the add-on's own status names its process.
+    Sync said "running" and no pid: every update left the old loop running ("not restarted (can't verify)")."""
+    import os
+
+    from orch import addons, services
+
+    from orch_sync import service
+
+    assert run(root, "set", "--mode", "local") == 0
+    capsys.readouterr()
+    assert run(root, "status") == 0
+    assert json.loads(capsys.readouterr().out)["pid"] is None  # no loop
+    monkeypatch.setattr(service, "running_pid", lambda r: os.getpid())
+    assert run(root, "status") == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["running"] is True and answer["pid"] == os.getpid()
+
+    class Services:  # the core's own check (addons._unverified), fed with this status
+        pid_alive = staticmethod(services.pid_alive)
+        _services = staticmethod(lambda r: {"sync": {}})
+        _call = staticmethod(lambda r, name, m, cmd: answer)
+
+    assert addons._unverified(Services, root, "sync", os.getpid()) is None
+
+
+def test_now_says_one_plain_sentence_and_the_next_step(root, monkeypatch, capsys):
+    """ORCH-5340: `orch sync now` printed a raw Python dict and no Next line."""
+    from orch_sync import service, step
+
+    def now():
+        capsys.readouterr()
+        code = cli.main(["--dir", str(root), "now"])
+        return code, capsys.readouterr().out
+
+    assert run(root, "set", "--mode", "local") == 0
+    assert now() == (0, "Synced.\nNext: orch sync status\n")
+    monkeypatch.setattr(step, "run_once", lambda root, reason: {"last_error": "Sync stopped: KeyError"})
+    assert now() == (2, "Not synced: Sync stopped: KeyError\nNext: orch sync status\n")
+    monkeypatch.setattr(service, "running_pid", lambda r: 4242)  # a loop that does not end its pass in time
+    monkeypatch.setattr(cli, "NOW_WAIT", 0.05)
+    assert now() == (0, "Sync runs now in the background.\nNext: orch sync status\n")
+
+
+def test_a_direct_pass_that_could_not_save_its_state_shows_in_status(root, monkeypatch, capsys):
+    """ORCH-5340: the pass ended before it could write state.json; status still said all was well."""
+    from orch_sync import step
+
+    assert run(root, "set", "--mode", "local") == 0
+    monkeypatch.setattr(step, "run_once", lambda root, reason: {"last_error": "[Errno 13] Permission denied"})
+    assert run(root, "now") == 2
+    capsys.readouterr()
+    assert run(root, "status") == 0
+    assert json.loads(capsys.readouterr().out)["last_error"] == "[Errno 13] Permission denied"
+
+
 def test_direct_now_clears_an_old_loop_error(root, monkeypatch, capsys):
     from orch_sync import step
 

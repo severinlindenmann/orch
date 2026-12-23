@@ -308,7 +308,7 @@ def now(root, settings):
 
     loop.note(root, last_try=loop.iso(time.time()))
     result = run_once(root, "manual")
-    loop.note(root, last_error=None)
+    loop.note(root, last_error=loop.unsaved_error(root, result))
     return {"last_error": result.get("last_error"), "last_ok": result.get("last_ok"), "text": "Synced."}
 
 

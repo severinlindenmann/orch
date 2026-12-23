@@ -8,7 +8,7 @@ import time
 import pytest
 from orch import procs, services
 
-from orch_sync import cli, loop, orchcli, pause, service, step
+from orch_sync import cli, loop, orchcli, pause, repo, service, step
 
 
 class Stop(Exception):
@@ -175,6 +175,51 @@ def test_tick_exception_keeps_the_loop_and_records_it(on, monkeypatch):
         lp.run_forever(wait=wait)
     assert calls == ["timer", "timer"]
     assert seen == ["Sync stopped: RuntimeError", None]
+
+
+def test_a_pass_that_could_not_save_its_state_shows_its_reason(on, monkeypatch, capsys):
+    """ORCH-5340: step.run_once returns such an error and leaves state.json alone. The loop dropped it: status
+    and `orch sync now` went on showing the last good pass, with no problem."""
+    settings(on, mode="local")
+    monkeypatch.setattr(service, "running_pid", lambda r: 4242)
+    failed = {"last_error": "[Errno 2] No such file or directory", "skipped": [], "reason": "timer"}
+    results(monkeypatch, failed, {"last_error": step.BUSY, "skipped": [], "reason": "timer"})
+    lp = loop.Loop(on)
+    assert lp.run_forever(once=True) == "one pass done"
+    assert info(on)["last_error"] == failed["last_error"]
+    assert "sync: this pass failed: [Errno 2] No such file or directory" in capsys.readouterr().out
+    status = cli.status_result(on, cli.DEFAULTS | cli.read(on, "settings"))
+    assert status["last_error"] == failed["last_error"]
+    assert "Problem: [Errno 2] No such file or directory" in cli.status_line(status)
+    lp.run_forever(once=True)  # another pass held the step lock: no problem of this one, and the old one is gone
+    assert info(on)["last_error"] is None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows never removes a folder a process sits in")
+def test_a_loop_left_in_a_rebuilt_folder_goes_on_syncing(on, tmp_path, monkeypatch):
+    """ORCH-5340: an update deletes the add-on's folder, the loop's working folder, and builds it again. The
+    loop left running then failed every pass (it could not name its own folder) and said nothing."""
+    from test_step import configure, save, ticket
+
+    home = tmp_path / "addon"
+    home.mkdir()
+    monkeypatch.setattr(orchcli, "HOME", home)
+    monkeypatch.chdir(home)
+    save(on)
+    configure(on)
+    lp = loop.Loop(on)
+    lp.run_forever(once=True)
+    first = cli.read(on, "state")
+    assert first["last_ok"] and not first["last_error"]
+    home.rmdir()  # the update
+    home.mkdir()
+    save(on, value=ticket() | {"title": "Changed after the update"})
+    lp.run_forever(once=True)
+    state = cli.read(on, "state")
+    assert not state["last_error"] and not info(on)["last_error"]
+    assert state["last_ok"] != first["last_ok"]
+    assert repo.git(on, "status", "--porcelain").stdout.strip() in ("", b"")  # the change is committed
+    assert "Changed after the update" in str(repo.git(on, "show", "HEAD:tickets/t_abc123.json").stdout)
 
 
 def test_turned_off_or_sync_off_ends_the_loop(root, monkeypatch):
