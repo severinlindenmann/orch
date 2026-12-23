@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import runfiles
 
+_run = subprocess.run  # tests replace this one, never the global
 FILE = "problems.json"
 WAIT = 4  # seconds for every look at who holds a port together: the start waits for it (15 s at most)
 IN_USE = (errno.EADDRINUSE, 10048, 10013)  # Windows: 10048, or 10013 when the holder keeps it to itself
@@ -40,7 +41,7 @@ def _out(argv: list[str], end: float) -> str:
     if not exe:
         return ""
     try:
-        return subprocess.run(
+        return _run(
             [exe, *argv[1:]],
             cwd=Path(exe).parent,
             capture_output=True,

@@ -64,7 +64,7 @@ def test_an_unknown_holder_and_a_missing_address_say_so(monkeypatch):
 
 def test_all_looks_share_one_time_limit(monkeypatch):
     monkeypatch.setattr(sockets, "WAIT", 0)
-    monkeypatch.setattr(sockets.subprocess, "run", lambda *a, **k: pytest.fail("no time left"))
+    monkeypatch.setattr(sockets, "_run", lambda *a, **k: pytest.fail("no time left"))
     (p,) = sockets.failed_all([("127.0.0.1", 8791, _busy(8791))])
     assert p["holder"] is None
 
