@@ -23,7 +23,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 10  # a row or entry changed shape: an index of another version is rebuilt (10: changes_asked)
+VERSION = 11  # a changed row or entry shape rebuilds the index (11: changes_asked)
 NOTE_HEAD = 200
 _STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # as orch writes times
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
@@ -187,6 +187,9 @@ def _row(t: dict) -> dict:
         "hidden": _hidden(t),
         "questions_open": sum(
             1 for q in t.get("questions") or [] if isinstance(q, dict) and q.get("answer") is None
+        ),
+        "itself_stays": any(  # ORCH-4904: a line about what orch did that is listed until it is over
+            tickets.itself_open(q) and q["itself"].get("stays") for q in t.get("questions") or []
         ),
         "answers": len(decided),
         "answered_at": max((q["at"] for q in decided if isinstance(q.get("at"), str)), default=None),

@@ -27,6 +27,9 @@ EXEMPT = {
 HINT_TO_STDERR = {"ticket export"}
 
 
+NOT_SET_UP = "No orch workspace here (no .orch/ folder). Go to your workspace folder, or run: orch init"
+
+
 def remember(args, data) -> None:
     """Each command's result, kept for its hint (the printed shapes are not touched)."""
     args._next_data = data
@@ -187,11 +190,19 @@ def _record(data, args) -> str:
     return f'if that is the evidence, close the task: orch check done {_key(args)} {c} --note "<evidence>"'
 
 
+def _can_open_dashboard(root) -> bool:
+    """The page server people sign in to is on here, and a person runs this (a helper cannot sign in)."""
+    from orch import addons, pagelaunch
+
+    return tickets.agent_tool() is None and pagelaunch.LAUNCH_SERVERS[0] in addons.active(root)
+
+
 def _init(data, args) -> str:
     from orch import config
     from orch import init as init_mod
 
-    # local tickets work after any init; the dashboard is an optional line, never the next step
+    if _can_open_dashboard(args.orch_root):
+        return "open the dashboard: orch login"
     if (data or {}).get("starter") and config.agent_name(args.orch_root):  # dashboard Start, or the helper
         return f"start the starter task to fill in the workspace profile: orch run start {data['starter']}"
     return init_mod.FIRST_TICKET
@@ -209,6 +220,9 @@ def _status(data, args) -> str:
 
 
 def _list(data, args) -> str:
+    root = getattr(args, "orch_root", None)
+    if root is not None and not (root / ".orch").is_dir():
+        return "set this folder up: orch init"
     words = (getattr(args, "search", None) or "").strip().replace('"', "'")
     if words or getattr(args, "waiting", False) or getattr(args, "blocked", False):
         return _list_picked(data, args, words)
@@ -626,6 +640,7 @@ HINTS = {
     "diag query": "if you need help, save a report (optional; it stays in this workspace): orch diag report",
     "diag report": "share the report with whoever is helping you, then keep working: orch ticket list",
     "diag delete": "orch ticket list",
+    "diag refusals": "orch ticket list",
     "diag tickets": "orch ticket list",
     "report problem": "carry on with your ticket: orch ticket list",
     "report feature": "carry on with your ticket: orch ticket list",
@@ -795,6 +810,7 @@ HINTS = {
         else "nothing new; carry on with your ticket."
     ),
     "relay done": "orch relay inbox",
+    "relay act": "orch relay inbox",
     "relay update-request": lambda d, a: (
         "the person answers the card on the ticket; carry on, orch replies to the sender by itself"
         if (d or {}).get("state") == "asking"

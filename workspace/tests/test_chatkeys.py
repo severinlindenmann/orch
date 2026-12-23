@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from orch import chat, chatkeys, keystore, secretscan, tickets
+from orch import brake, chat, chatkeys, chatlist, keystore, secretscan, tend, tickets
 from orch.errors import Refused
 
 PW = "not-a-real-password-4590"
@@ -181,3 +181,48 @@ def test_a_card_read_back_keeps_only_its_own_fields(proj, run, monkeypatch):
     cid = _keep(run, monkeypatch)["id"]
     got = chatkeys.live(proj, {"kind": "connection", "id": cid, "title": "T", "value": PW, "extra": "x"})
     assert "value" not in got and "extra" not in got and got["state"] == "ready"
+
+
+def test_an_older_chat_says_how_its_card_is_now(proj, run, monkeypatch):
+    """ORCH-4845: one chat read alone (any chat not started today) has the card's state."""
+    _helper(proj, monkeypatch)
+    cid = _keep(run, monkeypatch)["id"]
+    ref = [{"kind": "connection", "id": cid}]
+    at = "2026-01-05T10:00:00Z"
+    first = chat.record(
+        proj, "m_" + "a" * 16, "you", "dashboard", "A screen, please", at=at, convo_start=True
+    )
+    chat.record(proj, "m_" + "b" * 16, "helper", "helper", "Here", at=at, reply_to=first["id"], refs=ref)
+
+    def card():
+        return chatlist.messages(proj, first["chat"])["messages"][-1]["refs"][0]
+
+    today = chat.live_cards(proj, chat._read_day(proj, first["day"])["messages"])[-1]["refs"][0]
+    assert card() == today and card()["state"] == "ready" and "value" not in card()
+    chatkeys.end(proj, cid, "agent:helper")
+    assert card()["state"] == "ended"
+
+
+def _file(proj, cid):
+    return (chatkeys._dir(proj, create=False) / f"{cid}.json").read_text()
+
+
+def test_the_watcher_drops_values_whose_time_is_over(proj, run, monkeypatch):
+    """ORCH-4845: nobody opens the chat again; the next watcher pass still takes the value out of the store,
+    also while automation is paused."""
+    _helper(proj, monkeypatch)
+    ended = _keep(run, monkeypatch, PW + "-1", "--until", "2099-01-01T18:00")["id"]
+    deleted = _keep(run, monkeypatch, PW + "-2")["id"]
+    kept = _keep(run, monkeypatch, PW + "-3")["id"]
+    _person(monkeypatch)
+    chatkeys.delete(proj, deleted, "human:marco")
+    brake.pause(proj, "human:marco")
+    tend.run(proj)  # within the minute for Undo: nothing goes
+    assert PW in _file(proj, deleted) and PW in _file(proj, ended)
+    later = time.time() + chatkeys.UNDO_S + 1
+    tend.run(proj, dry_run=True, now=later)
+    assert PW in _file(proj, deleted)  # a dry run changes nothing
+    tend.run(proj, now=later)
+    assert PW not in _file(proj, deleted) and PW in _file(proj, ended)
+    tend.run(proj, now=4100000000.0)
+    assert PW not in _file(proj, ended) and PW in _file(proj, kept)
