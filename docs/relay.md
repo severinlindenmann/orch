@@ -75,9 +75,9 @@ While an agent works, it can send short updates for a ticket: `orch relay send p
 
 The phone shows one line per ticket (the newest update) and the whole list when you open it.
 
-## Other systems that listen (subscribers)
+## Other systems that listen (message feeds)
 
-In the relay admin, **Subscribers** lets another system follow your workspaces: a team chat bot, a script, a monitoring
+On the relay admin page, **Message feeds** lets another system follow your workspaces: a team chat bot, a script, a monitoring
 tool or a helper. You pick what it can see (groups and/or single workspaces), what it receives (Updates, Questions,
 Results, Files) and whether it may answer questions (off by default: read-only). It sees what your phones would see from
 those workspaces, nothing else. You get a link with a secret token once; **Rotate link** replaces it, **Remove** stops it.
@@ -461,7 +461,9 @@ Each workspace is in one group (Private, Work, ...). A group's defaults say whic
 every member, including items you took away from one of them before; turning it off takes nothing away. A new version of
 an item you took away from a workspace does not give it back. Details: `contracts/relay-api.md` (Groups).
 
-## Subscribers (reference)
+## Message feeds (reference)
+The code and the interface call a message feed a subscriber.
+
 Tables `subscribers` (token as SHA-256 hash, push secret encrypted with the master key, push state and cursor) and
 `sub_log` (newest 200 per subscriber, 30 days). Events are a read view over `messages` (texts and questions to `phones`
 from workspaces in scope, plus their answers), worked out per call (`src/subs.rs`); the stream waits on the relay's new-message
