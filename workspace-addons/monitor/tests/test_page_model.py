@@ -338,3 +338,33 @@ def test_a_stop_rule_says_which_ones_go():
     assert words.rule_sentence(rule) == (
         "When more than 4 node programs run for 10 minutes, Monitor stops the oldest until 2 are left."
     )
+
+
+@pytest.mark.parametrize(
+    ("watch", "when", "then", "says"),
+    [
+        ({"programs": "node"}, {"metric": "count", "under": 1}, {"do": "tell"}, "When fewer than 1 node programs run,"),
+        ({"computer": "this"}, {"metric": "memory_pct", "under": 20}, {"do": "tell"}, "When memory is under 20 %,"),
+        ({"disk": "orch"}, {"metric": "free_gb", "over": 50}, {"do": "tell"}, "When more than 50 GB is free"),
+        (
+            {"folders": "test-homes"},
+            {"metric": "count", "over": 0},
+            {"do": "clean", "entry": "pytest-temp"},
+            "Monitor removes old test temp folders.",
+        ),
+        (
+            {"programs": "node|python|ruby"},
+            {"metric": "count", "over": 2},
+            {"do": "stop"},
+            "more than 2 node, python or ruby programs run,",
+        ),
+        (
+            {"programs": "no.*de", "started_by": "anyone"},
+            {"metric": "count", "over": 2},
+            {"do": "stop"},
+            'programs matching "no.*de" (also ones helpers did not start) run,',
+        ),
+    ],
+)
+def test_a_sentence_never_says_something_else_than_the_rule_does(watch, when, then, says):
+    assert says in words.rule_sentence({"id": "r_abc123", "watch": watch, "when": when, "then": then})

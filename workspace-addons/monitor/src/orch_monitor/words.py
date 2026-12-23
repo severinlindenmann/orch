@@ -441,14 +441,22 @@ def _span(value: Any) -> str:
     return ""
 
 
-def _programs(pattern: str) -> str:
-    """'node' -> 'node programs'; a search pattern is never shown."""
+def _programs(rule_id: str, watch: dict[str, Any]) -> str:
+    """What the rule matches, in full: a person turns a stop rule on by reading this. Only orch's own long list of
+    test and build programs gets a short word."""
+    pattern = str(watch["programs"])
     names = pattern.split("|")
     if pattern == ".":
-        return "programs"
-    if len(names) <= 2 and all(re.fullmatch(r"[A-Za-z0-9 _-]+", n) for n in names):
-        return " or ".join(names) + " programs"
-    return "heavy programs"
+        what = "programs"
+    elif rule_id == "b-heavy-programs":
+        what = "heavy programs"
+    elif all(re.fullmatch(r"[A-Za-z0-9 _-]+", n) for n in names):
+        what = (", ".join(names[:-1]) + " or " if len(names) > 1 else "") + names[-1] + " programs"
+    else:
+        what = f'programs matching "{pattern}"'
+    if watch.get("started_by") == "anyone":
+        what += " (also ones helpers did not start)"
+    return what
 
 
 def rule_sentence(rule: dict[str, Any]) -> str:
@@ -466,6 +474,7 @@ def rule_sentence(rule: dict[str, Any]) -> str:
     num = f"{n:g}"
     comp = rule.get("computer") or "this"
     place = "" if comp == "this" else " on another computer" if comp == "others" else f" on {comp}"
+    above, more = ("over", "more than") if over else ("under", "fewer than")  # never turn a rule's direction around
     held = _span(when.get("for"))
     tail = f" for {held}" if held else ""
     target = str(watch[kind])
@@ -473,40 +482,40 @@ def rule_sentence(rule: dict[str, Any]) -> str:
     if kind == "computer":
         who = "another computer" if comp == "others" else comp if comp != "this" else "the computer"
         cond = {
-            "cpu_pct": f"the processor{place} is over {num} % busy",
-            "memory_pct": f"memory{place} is over {num} %",
-            "load_per_core": f"processor load{place} is over {n * 100:g} %",
-            "helpers": f"more than {num} helpers run{place}",
-            "swap_gb": f"over {num} GB of swap is in use{place}",
+            "cpu_pct": f"the processor{place} is {above} {num} % busy",
+            "memory_pct": f"memory{place} is {above} {num} %",
+            "load_per_core": f"processor load{place} is {above} {n * 100:g} %",
+            "helpers": f"{more} {num} helpers run{place}",
+            "swap_gb": f"{above} {num} GB of swap is in use{place}",
             "down": f"{who} does not answer",
         }.get(metric, "")
     elif kind == "disk":
         disk = ("a disk" if target == "*" else "the disk" if target == "orch" else f"the disk {target}") + place
         tail = "" if metric == "days_to_full" else tail  # "full within 2 days for 30 minutes" reads wrong
         cond = {
-            "free_gb": f"less than {num} GB is free on {disk}",
-            "free_pct": f"less than {num} % of {disk} is free",
-            "days_to_full": f"{disk} will be full within {num} {'day' if n == 1 else 'days'}",
+            "free_gb": f"{'more' if over else 'less'} than {num} GB is free on {disk}",
+            "free_pct": f"{'more' if over else 'less'} than {num} % of {disk} is free",
+            "days_to_full": f"{disk} will {'not ' if over else ''}be full within {num} {'day' if n == 1 else 'days'}",
         }.get(metric, "")
     elif kind == "folders":
         what = _FOLDERS.get(target, "these folders")
         one = what.startswith(("the ", "orch's "))
         cond = {
-            "size_gb": f"{what} {'is' if one else 'are'} over {num} GB",
-            "count": f"there are {what}" if n == 0 else f"there are more than {num} {what}",
-            "can_go_gb": f"over {num} GB of {what} can go",
+            "size_gb": f"{what} {'is' if one else 'are'} {above} {num} GB",
+            "count": f"there are {what}" if over and n == 0 else f"there are {more} {num} {what}",
+            "can_go_gb": f"{above} {num} GB of {what} can go",
         }.get(metric, "")
     elif kind == "programs":
-        what = _programs(target)
-        if metric == "leftover":
+        what = _programs(str(rule.get("id") or ""), watch)
+        if metric == "leftover" and over:
             cond = f"{what} a finished helper left behind still run" + (f" after {held}" if held else "")
             tail = ""
         else:
             cond = {
-                "count": f"more than {num} {what} run",
-                "memory_gb": f"{what} use over {num} GB of memory",
-                "cpu_pct": f"{what} use over {num} % of a processor core",
-                "oldest_min": f"{what} run longer than {num} minutes",
+                "count": f"{more} {num} {what} run",
+                "memory_gb": f"{what} use {above} {num} GB of memory",
+                "cpu_pct": f"{what} use {above} {num} % of a processor core",
+                "oldest_min": f"{what} run {'longer' if over else 'shorter'} than {num} minutes",
             }.get(metric, "")
     elif metric == "down":
         cond = f"the service {target} does not answer"
@@ -517,7 +526,10 @@ def rule_sentence(rule: dict[str, Any]) -> str:
         if keep:
             act = f"Monitor stops the {first} until {keep} are left" if first else f"Monitor stops all but {keep}"
     elif do == "clean":
-        act = _CLEANS.get(then.get("entry"), "Monitor removes them")
+        entry = then.get("entry")
+        # "them" only when the rule removes what it watches; else say what goes
+        other = "Monitor removes them" if entry == target else f"Monitor removes {_FOLDERS.get(entry, 'orch folders')}"
+        act = _CLEANS.get(entry, other)
     else:
         act = {
             "tell": "Monitor tells you",
