@@ -10,7 +10,7 @@ label shows as written only when this core can prove it here:
       (tickets.add_evidence), the ref-add point and the step-start point (tickets.check_start: the step's id,
       state, by and at) mark the object they create (`created`); tickets._write, the one write path, records
       the canonical digest of every marked object that is in the ticket it writes (`register_written`) in a
-      local store, .orch/run/own-lines/<ticket id>.json (never synced), carrying this core's local1 MAC. The
+      local store, .orch/run/own-lines/<ticket id>.json (never synced; plain digests, no key). The
       old file is never diffed against the new one: a line core did not create in this process is never
       recorded. A store that cannot be written leaves the object unverified (fail closed); or
   (b) a question's answered_by when a line of that actor records exactly that answer.

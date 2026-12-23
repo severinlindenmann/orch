@@ -25,11 +25,11 @@ proof. Every other value is shown as written only when this core proves it **her
    (sha256 of canonical JSON of `[kind, object]`; a ref without `title`, `status`, `thumb`; a step only as
    `{id, state, by, at}`) of every marked object that is in the ticket it writes, in
    `.orch/run/own-lines/<ticket id>.json`
-   (`{"schema": "orch.own-lines/2", "ticket", "lines", "evidence", "refs", "steps", "mac"}`, `steps` only once it
-   holds a digest, `mac` = the core's local1 MAC over the file but `schema` and `mac`, human-proof.md "Local
-   records"). The old file is NEVER diffed against the new one: an object core did not create
-   in this process is never recorded, whatever the file's encoding or form. A store that cannot be written, read or
-   verified proves nothing (fail closed).
+   (`{"schema": "orch.own-lines/2", "ticket", "lines", "evidence", "refs", "steps"}`, `steps` only once it
+   holds a digest). The file holds plain digests, no key of one computer, so lines restored from the encrypted copy
+   (crypto.md §5) are still proven on a new computer. The old file is NEVER diffed against the new one: an object
+   core did not create in this process is never recorded, whatever the file's encoding or form. A store that cannot
+   be written, read or parsed proves nothing (fail closed).
 2. **Decisions.** A current verdict (`verdicts[].person`, its line) and a Won't do this core's ledger vouches for
    (`wont_by`, the step's `by` only when it is that same value, its line) prove their own person fields. The history line a decision was signed with
    (`person`, `line` = digest of `{text, via}`, `at`) is matched ONCE: the one line by that person with exactly that
