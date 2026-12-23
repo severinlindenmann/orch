@@ -367,8 +367,10 @@ extension AppModel {
     /// Send a command; when it did not reach the relay, keep the exact message (same id, same bytes) and send it again
     /// with the next refresh, so a retry is the same command (§6.4) and the tagged workspace still gets it.
     private func sendKept(_ msg: JSONValue, workspace ws: String) async {
+        let generation = dataGeneration
         do { try await sendDevice(msg); dropKept(msg) }
         catch {
+            guard generation == dataGeneration else { return }   // signed out meanwhile: nothing of the old pairing is kept
             if Self.isRetryable(error) { keep(msg) } else { dropKept(msg) }
             showProblem(Self.v2Problem(error, workspace: senderName(ws)))
         }
@@ -397,7 +399,9 @@ extension AppModel {
     private func dropKept(_ m: JSONValue) { kept = kept.filter { $0["id"] != m["id"] } }
     /// The kept commands, once per refresh; a refusal (not a lost connection) drops it.
     func flushKept() async {
+        let generation = dataGeneration
         for m in kept {
+            guard generation == dataGeneration else { return }   // signed out meanwhile: never sent under the next pairing
             do { try await sendDevice(m); dropKept(m) }
             catch { if !Self.isRetryable(error) { dropKept(m) } else { break } }
         }

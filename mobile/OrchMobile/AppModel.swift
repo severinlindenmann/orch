@@ -200,7 +200,7 @@ final class AppModel {
     let outboxDirectory: URL
     /// Commands waiting to be sent again, read from their file once (AppModel+V2 `kept`).
     @ObservationIgnored var keptCommands: [JSONValue]?
-    /// Forgets the sign-ins and pages of the in-app browser (Safari view); tests put their own in.
+    /// Forgets the logins and pages of the in-app browser (Safari view); tests put their own in.
     static var clearBrowser: () -> Void = { SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil) }
     private let defaults: UserDefaults
     private let credentialStore: any CredentialStore
@@ -269,7 +269,7 @@ final class AppModel {
             credentialsUnavailable = true; message = AppModel.credentialsUnavailableMessage
             if !owner.isEmpty { phase = .ready; restoreSnapshot(phoneId: owner) }
         case .missing:
-            box.wipe()
+            box.wipe(); KeptCommands.wipe(besideOutbox: outboxDirectory)
             if defaults.object(forKey: "pairedPhoneId") != nil {
                 Self.forgetOpened()
                 message = AppModel.pairAgainMessage
@@ -713,7 +713,7 @@ final class AppModel {
             credentials = c; credentialsUnavailable = false
             if !useMock { TrustStore.savePhoneId(c.phoneId) }   // the notification extension checks "for this phone"
             defaults.set(c.phoneId, forKey: "pairedPhoneId")
-            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
+            if outbox.phone != c.phoneId { LocalSnapshotStore.delete(at: snapshotURL); outbox.wipe(); keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil); outbox = Outbox(directory: outboxDirectory, phone: c.phoneId) }
             pairedWorkspaces = r.workspaces
             inviteState = .none
             phase = .notifyStep
@@ -1792,7 +1792,7 @@ final class AppModel {
         if pendingSignOut.load() == old { pendingSignOut.delete() }
     }
 
-    /// What opening things left on the phone: the in-app browser's sign-ins to dashboards, the small previews of shared
+    /// What opening things left on the phone: the in-app browser's logins to dashboards, the small previews of shared
     /// pictures, and opened files (ORCH-5174).
     static func forgetOpened() {
         clearBrowser()
@@ -1813,8 +1813,7 @@ final class AppModel {
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
-        UserDefaults.standard.removeObject(forKey: KeptCommands.oldDefaultsKey); keptCommands = []
-        KeptCommands.save([], to: KeptCommands.url(besideOutbox: outboxDirectory))
+        keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory)
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")
         readState = ReadState(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)

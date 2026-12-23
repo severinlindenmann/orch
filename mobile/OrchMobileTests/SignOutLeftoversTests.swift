@@ -45,10 +45,21 @@ final class SignOutLeftoversTests: XCTestCase {
 
         await m.signOut()
 
-        XCTAssertEqual(cleared, 1, "the in-app browser forgets its sign-ins")
+        XCTAssertEqual(cleared, 1, "the in-app browser forgets its logins")
         for left in [thumb, opened, video, KeptCommands.url(besideOutbox: outbox)] {
             XCTAssertFalse(fm.fileExists(atPath: left.path), left.lastPathComponent)
         }
+    }
+
+    /// The keychain lost the pairing, without a sign-out: a start command waiting from it never goes out under the next one.
+    func testAStartWithoutAPairingDropsTheWaitingCommands() throws {
+        let url = KeptCommands.url(besideOutbox: outbox), command = JSONValue.object(["id": .string("m_1")])
+        KeptCommands.save([command], to: url)
+        UserDefaults.standard.set(try JSONEncoder().encode([command]), forKey: KeptCommands.oldDefaultsKey)
+        _ = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: outbox, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false,
+                     credentialStore: FakeCredentialStore())
+        XCTAssertFalse(fm.fileExists(atPath: url.path))
+        XCTAssertNil(UserDefaults.standard.data(forKey: KeptCommands.oldDefaultsKey))
     }
 
     func testOnlyOpenedFilesAreRemovedFromTheTemporaryFolder() throws {

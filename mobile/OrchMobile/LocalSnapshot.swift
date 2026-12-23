@@ -129,6 +129,12 @@ enum KeptCommands {
         return (try? JSONDecoder().decode([JSONValue].self, from: data)) ?? []
     }
 
+    /// The pairing is gone: nothing waiting is ever sent under the next one.
+    static func wipe(besideOutbox directory: URL, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: oldDefaultsKey)
+        try? FileManager.default.removeItem(at: url(besideOutbox: directory))
+    }
+
     @discardableResult
     static func save(_ list: [JSONValue], to url: URL) -> Bool {
         if list.isEmpty { try? FileManager.default.removeItem(at: url); return true }
