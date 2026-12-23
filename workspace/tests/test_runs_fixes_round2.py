@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from orch import modelpick, runs, runs_live, runwatch, tend, tickets
+from orch import addons, modelpick, runs, runs_live, runwatch, tend, tickets
 
 
 def _since(seconds_ago):
@@ -234,3 +234,22 @@ def test_a_screen_that_shows_the_tail_mark_stays_whole_and_its_own(proj, new_tic
     got = runwatch.tails(proj, [b, a], 10)
     assert got[b]["lines"] == ["the screen of b"]
     assert got[a]["lines"] == ["one", f"@@orch-tail {b}", "three of a"]
+
+
+# ---------------------------------------------------------------- a hint that names what is there
+
+
+def test_attach_on_a_one_step_run_names_focus_only_where_focus_is_on(proj, new_ticket, monkeypatch):
+    """`orch run attach` on a helper that works one step at a time said "Watch it in Focus: orch focus open
+    <ticket>" in every workspace. Where the Focus add-on is not on, that command is refused."""
+    tid = new_ticket()
+    _claim(proj, tid, log=f".orch/run/logs/{tid}-r_round2001.log")
+    assert "focus" not in addons.active(proj)
+    with pytest.raises(tickets.Refused) as e:
+        runs_live.attach(proj, tid, watch=True)
+    said = str(e.value)
+    assert "one step at a time" in said and "tail -f" in said
+    assert "focus" not in said.lower() and f"orch run status {tid}" in said
+    monkeypatch.setattr(addons, "active", lambda root: {"focus": {}})
+    with pytest.raises(tickets.Refused, match=f"orch focus open {tid}"):
+        runs_live.attach(proj, tid, watch=True)
