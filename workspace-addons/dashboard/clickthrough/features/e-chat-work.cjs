@@ -22,8 +22,9 @@ module.exports = {
     await box.press('End');
     await box.type('lunch');
     const pick = page.locator('.chat-page [data-key="cw-pick"]');
-    await pick.locator('[role=option]').first().waitFor();
-    must((await pick.innerText()).includes('Plan the team lunch'), 'the @ list does not show the lunch ticket');
+    // the list of the bare "@" (the two newest tickets) shows first; the one for "lunch" takes its place
+    await pick.locator('[role=option]', { hasText: 'Plan the team lunch' }).waitFor({ timeout: 15000 })
+      .catch(() => { throw new Error('the @ list does not show the lunch ticket'); });
     await box.press('Enter');
     must((await page.locator('.chat-page [data-key="cw-ment"]').innerText()).includes('The helper gets the context of'), 'the pick does not say what it does');
     await box.press('End');
@@ -38,7 +39,7 @@ module.exports = {
     must(await page.locator('.chat-page .msg-bubble .chat-mchip').count() === 1, 'the sent message shows no chip for the mention');
 
     await box.fill('#table');
-    await pick.locator('[role=option]').first().waitFor();
+    await pick.locator('[role=option][aria-selected=true]', { hasText: 'Book a table for Friday' }).waitFor();
     await box.press('Enter');
     const ask = page.locator('.chat-page [data-key="cw-ask-own"]');
     must((await ask.innerText()).includes('This is Anna\u2019s ticket. Work on it anyway?'), 'someone else\u2019s ticket was not asked about');

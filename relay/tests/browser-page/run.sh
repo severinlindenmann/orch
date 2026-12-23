@@ -3,7 +3,8 @@
 # temp data folder, browsers signed in at /app with a relay account (signin.mjs) with Playwright: webapp.mjs (sign-in,
 # Web app switch, sign-out), clickthrough.mjs (the page itself), screens.mjs, install.mjs and more.mjs (step 4: read
 # aloud, groups, team chat, Start, the viewer with comment pins, location) walk.mjs (the release walk: an Android
-# phone, a desktop, a shared computer; ORCH-4144) and places.mjs (Your workspaces, ORCH-4249). ONLY=webapp runs one of them.
+# phone, a desktop, a shared computer; ORCH-4144) places.mjs (Your workspaces, ORCH-4249) and chat.mjs (links, sent files, the message
+# box; ORCH-4941). ONLY=webapp runs one of them.
 #
 #   relay/tests/browser-page/run.sh [path/to/orch-relay]     default: relay/target/debug/orch-relay
 #
@@ -47,4 +48,4 @@ node --test "$here/../../web/app/rules.test.js"
 node --test "$here/../../web/sw.test.js"
 # the setup page's script: what it keeps and says when the relay refuses (no browser)
 node --test "$here/../signin-setup.test.cjs"
-for s in ${ONLY:-webapp clickthrough screens install more walk places continue}; do node "$here/$s.mjs"; done
+for s in ${ONLY:-webapp clickthrough screens install more walk places continue chat}; do node "$here/$s.mjs"; done

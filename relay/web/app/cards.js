@@ -21,7 +21,7 @@
     const picked = V.answered[id];
     if (picked) {
       const waits = !reachable(wsById(m.from));
-      return `<article class="qcard" data-phase="${waits ? 'pending' : 'sent'}" data-qcard="${esc(id)}"><p class="qmeta meta">${esc(qHead(q, where))}</p><h3>${esc(qb.title || qb.text)}</h3>
+      return `<article class="qcard" data-phase="${waits ? 'pending' : 'sent'}" data-qcard="${esc(id)}"><p class="qmeta meta">${esc(qHead(q, where))}</p><h3>${rich(qb.title || qb.text)}</h3>
         <p class="x-chosen">${ic('check', 14)} ${esc(picked)}</p><p class="qstatus ${waits ? 'notsent' : 'sent'}" role="status">${waits ? 'Your answer waits and goes out when the workspace is back.' : 'Answered from this browser.'}</p></article>`;
     }
     const opts = Array.isArray(qb.options) ? qb.options : [];
@@ -29,7 +29,7 @@
     const dis = V.answering[id] ? ' disabled' : '';
     const t = qTicket(q);
     // the ticket's title is said once (in the top line, or by the ticket page itself)
-    const title = qb.title && qb.title !== qb.text && !(t && qb.title === t.title) ? `<h3>${esc(qb.title)}</h3><p class="muted">${esc(qb.text)}</p>` : `<h3>${esc(qb.text)}</h3>`;
+    const title = qb.title && qb.title !== qb.text && !(t && qb.title === t.title) ? `<h3>${rich(qb.title)}</h3><p class="muted">${rich(qb.text)}</p>` : `<h3>${rich(qb.text)}</h3>`;
     const link = where !== 'ticket' && t ? `<button type="button" class="btn ghost sm x-open-t" data-open-ticket="${esc(t.id)}">Open ticket</button>` : '';
     let body;
     if (V.own[id]) {
@@ -52,10 +52,15 @@
   function blobImg(f, alt) {
     if (!f || !f.blob_id) return '';
     if (!IMG_MIME.has(f.mime)) return `<span class="file-chip"><span class="file-type">${esc((f.name.split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span><strong>${esc(f.name)}</strong><br><span class="meta">Open on the computer</span></span></span>`;
-    const u = blobUrls.get(f.blob_id);
-    if (u && u !== 'loading' && u !== 'failed') return `<img class="x-pic" src="${esc(u)}" alt="${esc(alt || f.name)}">`;
-    if (!u) loadBlob(f.blob_id);
-    return `<span class="x-pic x-pic-wait" role="img" aria-label="${esc(alt || f.name)}">${u === 'failed' ? esc(f.name) : '<span class="skeleton"></span>'}</span>`;
+    const u = blobUrl(f.blob_id);
+    if (u) return `<img class="x-pic" src="${esc(u)}" alt="${esc(alt || f.name)}">`;
+    return `<span class="x-pic x-pic-wait" role="img" aria-label="${esc(alt || f.name)}">${u === null ? esc(f.name) : '<span class="skeleton"></span>'}</span>`;
+  }
+  // the address to show a fetched file from: '' while it is fetched (this starts it), null when that failed
+  function blobUrl(id) {
+    const u = blobUrls.get(id);
+    if (!u) { loadBlob(id); return ''; }
+    return u === 'loading' ? '' : u === 'failed' ? null : u;
   }
   async function loadBlob(id) {
     blobUrls.set(id, 'loading');
@@ -100,7 +105,7 @@
     const link = where !== 'ticket' && t ? `<button type="button" class="btn ghost sm" data-open-ticket="${esc(t.id)}">Open ticket</button>` : '';
     return `<section class="card pad attention x-review" aria-labelledby="rv-${esc(id)}" data-qcard="${esc(id)}">
       <p class="eyebrow">${esc(eyebrow)}</p><h2 class="x-h2" id="rv-${esc(id)}">${esc(title)}</h2>${top}
-      ${why.map((x) => `<p class="muted">${esc(x)}</p>`).join('')}
+      ${why.map((x) => `<p class="muted">${rich(x)}</p>`).join('')}
       ${card ? previewHtml(card, files, id) : ''}
       <div class="field"><label for="rvc-${esc(id)}">Comment (optional)</label><textarea class="input x-comment" id="rvc-${esc(id)}" data-comment="${esc(id)}" placeholder="What should change?" maxlength="2000"></textarea></div>
       <div class="actions">${btns.map((b) => `<button type="button" class="btn ${b.primary ? 'primary' : 'outline'}" data-q="${esc(id)}" ${b.verdict ? `data-verdict="${esc(b.verdict)}"` : `data-answer="${esc(b.answer)}"`}${dis}>${esc(b.label)}</button>`).join('')}${open}${link}</div>

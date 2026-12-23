@@ -14,8 +14,12 @@ Wire format (the worker's own stdin and stdout, one JSON object per line):
 The command itself never sees these pipes: the worker keeps private copies of them and points its own stdin
 and stdout (the file descriptors, so a child process the command starts inherits them too) at the null device.
 
-Only reads go here (the caller's choice: a write keeps its own process, so its `--by` and its caller's
-environment stay what they were). A worker that does not answer in time is ended and the next read starts a
+Since ORCH-4725 the workers belong to the workspace's one permanent process (orch.resident) and every caller
+shares them; a caller keeps workers of its own only while that process does not answer.
+
+Only reads go here, and the few commands orch.resident names in POLLS (the caller's choice: any other write
+keeps its own process, so its `--by` and its caller's environment stay what they were).
+A worker that does not answer in time is ended and the next read starts a
 new one; a worker retires after RETIRE_AFTER answers or RETIRE_SECONDS, so no state of one command can live
 long."""
 
@@ -33,6 +37,8 @@ import threading
 import time
 from pathlib import Path
 
+from orch import procs
+
 RETIRE_AFTER = 2000  # answers per worker
 RETIRE_SECONDS = 1800  # seconds a worker lives at most
 IDLE_SECONDS = 600  # an idle worker (of any environment) is ended after this long without a read
@@ -41,6 +47,7 @@ STARTS = {
     "answers": 0,
     "failed": 0,
 }  # per process: workers started, reads answered, reads not answered
+IN_WORKER = False  # this process is a worker: it lives on after a command, so a small refresh can run in it
 
 
 class _Worker:
@@ -57,7 +64,10 @@ class _Worker:
             encoding="utf-8",
             bufsize=1,
         )
+        procs.die_with_me(self.proc)  # Windows: never left behind by a caller that was killed
         STARTS["worker"] += 1
+        with _COND:
+            _ALL.add(self)
         self.lines: queue.Queue = queue.Queue()
         threading.Thread(target=self._pump, daemon=True, name="orch-readworker").start()
 
@@ -79,11 +89,24 @@ class _Worker:
             and time.monotonic() - self.started < RETIRE_SECONDS
         )
 
-    def ask(self, root: Path, argv: list[str], timeout: float) -> tuple[int, str] | None:
+    def _line(self, timeout: float, gone) -> str | None:
+        """The answer's line; queue.Empty when it did not come in time or the asker is `gone()`."""
+        if gone is None:
+            return self.lines.get(timeout=timeout)
+        end = time.monotonic() + timeout
+        while True:
+            left = end - time.monotonic()
+            try:
+                return self.lines.get(timeout=max(0.0, min(left, GONE_EVERY)))
+            except queue.Empty:
+                if left <= GONE_EVERY or gone():
+                    raise
+
+    def ask(self, root: Path, argv: list[str], timeout: float, gone=None) -> tuple[int, str] | None:
         try:
             self.proc.stdin.write(json.dumps({"argv": list(argv), "root": str(root)}) + "\n")
             self.proc.stdin.flush()
-            line = self.lines.get(timeout=timeout)
+            line = self._line(timeout, gone)
         except (OSError, ValueError, queue.Empty):
             self.stop()
             return None
@@ -103,6 +126,8 @@ class _Worker:
         return code, out
 
     def stop(self) -> None:
+        with _COND:
+            _ALL.discard(self)
         with contextlib.suppress(Exception):
             self.proc.stdin.close()
         with contextlib.suppress(Exception):
@@ -112,7 +137,9 @@ class _Worker:
 
 
 MAX_WORKERS = 3  # per environment: a slow read (a look at the network) does not hold up the others
-_COND = threading.Condition()
+GONE_EVERY = 0.5  # seconds between two looks whether the asker is still there
+_COND = threading.Condition()  # its lock is one a thread may take again (RLock): stop() under _take
+_ALL: set[_Worker] = set()  # every worker of this process that was not stopped yet, busy ones too
 _IDLE: dict[tuple, list[_Worker]] = {}  # environment -> workers waiting for a read
 _BUSY: dict[tuple, int] = {}  # environment -> workers answering a read now
 
@@ -132,15 +159,20 @@ def worker_env(environ=None) -> dict:
     return out
 
 
-def _take(key: tuple, env: dict, timeout: float) -> _Worker | None:
-    """An idle live worker for this environment, a new one while fewer than MAX_WORKERS are busy, else
-    wait."""
-    end = time.monotonic() + timeout
+def end_idle() -> None:
+    """End the workers of any environment that retired or sat idle too long."""
     with _COND:
-        for ws in _IDLE.values():  # workers of any environment that retired or sat idle too long
+        for ws in _IDLE.values():
             for w in [w for w in ws if w.idle_too_long() or not w.alive()]:
                 ws.remove(w)
                 w.stop()
+
+
+def _take(key: tuple, env: dict, timeout: float, most: int = MAX_WORKERS) -> _Worker | None:
+    """An idle live worker for this environment, a new one while fewer than `most` are busy, else wait."""
+    end = time.monotonic() + timeout
+    with _COND:
+        end_idle()
         while True:
             idle = _IDLE.setdefault(key, [])
             while idle:
@@ -149,7 +181,7 @@ def _take(key: tuple, env: dict, timeout: float) -> _Worker | None:
                     _BUSY[key] = _BUSY.get(key, 0) + 1
                     return w
                 w.stop()
-            if _BUSY.get(key, 0) < MAX_WORKERS:
+            if _BUSY.get(key, 0) < most:
                 _BUSY[key] = _BUSY.get(key, 0) + 1
                 break
             left = end - time.monotonic()
@@ -176,17 +208,41 @@ def _give_back(key: tuple, w: _Worker, ok: bool) -> None:
 
 
 def run(root: Path, argv: list[str], *, timeout: float = 10.0, environ=None) -> tuple[int, str] | None:
-    """(exit code, stdout) of `orch <argv>` in `root`, answered by one of this process's workers; None when no
-    worker could answer in time (the caller starts the command as before)."""
+    """(exit code, stdout) of `orch <argv>` in `root`, answered by the workspace's permanent process
+    (orch.resident), else by one of this process's own workers; None when no worker could answer in time (the
+    caller starts the command as before)."""
+    from orch import resident
+
+    got = resident.ask(root, argv, timeout=timeout, environ=environ)
+    if got is not None:
+        return got
+    return run_here(root, argv, timeout=timeout, environ=environ)
+
+
+def run_here(
+    root: Path,
+    argv: list[str],
+    *,
+    timeout: float = 10.0,
+    environ=None,
+    wait: bool = False,
+    gone=None,
+    busy=None,
+) -> tuple[int, str] | None:
+    """`run` with this process's own workers. `wait`: a command that waits for something to arrive (the relay
+    long poll): one at a time, in a worker beside the others, so it never holds up a read. `gone()` true: the
+    asker left, the command is ended. `busy()` is called when no worker was free: the command never ran."""
     env = worker_env(environ)
-    key = _env_key(env)
-    w = _take(key, env, timeout)
+    key = (*_env_key(env), "wait") if wait else _env_key(env)
+    w = _take(key, env, 1.0, 1) if wait else _take(key, env, timeout)
     if w is None:
         STARTS["failed"] += 1
+        if busy is not None:
+            busy()
         return None
     got = None
     try:
-        got = w.ask(root, argv, timeout)
+        got = w.ask(root, argv, timeout, gone)
     except Exception:  # noqa: BLE001 - whatever went wrong, the worker is ended and its place given back
         got = None
     finally:
@@ -204,10 +260,10 @@ def workers() -> list[_Worker]:
 
 
 def stop_all() -> None:
+    """End every worker of this process; one that is answering ends too (its asker gets no answer)."""
     with _COND:
-        for ws in _IDLE.values():
-            for w in ws:
-                w.stop()
+        for w in list(_ALL):
+            w.stop()
         _IDLE.clear()
 
 
@@ -254,6 +310,8 @@ def _answer(request: dict) -> dict:
 
 def serve() -> int:
     """The worker: read one request per line until stdin closes."""
+    global IN_WORKER
+    IN_WORKER = True
     proto_in = os.fdopen(os.dup(0), "r", encoding="utf-8")
     proto_out = os.fdopen(os.dup(1), "w", encoding="utf-8")
     null = os.open(os.devnull, os.O_RDWR)
