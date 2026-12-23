@@ -8,7 +8,7 @@ const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 module.exports = {
   name: 'Tickets list: pick several, set status and priority',
   covers: ['page:tickets', 'ticket.patch', 'ticket.edit'],
-  async run({ page, open, reload, act, must, orch, until }) {
+  async run({ page, open, reload, act, must, orch, until, shot }) {
     const a = idOf(orch('ticket', 'new', 'Order the bulk napkins'));
     const b = idOf(orch('ticket', 'new', 'Order the bulk plates'));
     must(a && b, 'the seed tickets were not made');
@@ -43,16 +43,17 @@ module.exports = {
       must(t.priority === 'high', `${t.title} has priority ${t.priority}, not High`);
     }
 
-    // Keyboard, with 40 more tickets in the page's own copy of the state (none is written to the workspace)
+    // Keyboard, with 40 more tickets in the page's own copy of the state (none is written to the workspace); over three
+    // statuses, because a group draws its first 20 rows only. Always the whole state, never only what changed.
     await page.route(STATE, async route => {
-      const res = await route.fetch();
+      const res = await route.fetch({ url: route.request().url().split('?')[0] });
       if (res.status() !== 200) return route.fulfill({ response: res });
       const s = await res.json(), one = (s.tickets || []).find(t => t.id === a);
-      if (one) s.tickets.push(...Array.from({ length: 40 }, (_, i) => ({ ...one, id: 't_bulkpad' + i, key: 'PAD-' + (i + 1), title: 'Bulk filler ' + (i + 1) })));
+      if (one) s.tickets.push(...Array.from({ length: 40 }, (_, i) => ({ ...one, id: 't_bulkpad' + i, key: 'PAD-' + (i + 1), title: 'Bulk filler ' + (i + 1), status: ['ready', 'open', 'active'][i % 3] })));
       return route.fulfill({ response: res, json: s });
     });
     await reload();
-    await page.waitForFunction(() => document.querySelectorAll('tr.ticket-row').length >= 40, null, { timeout: 30000 });
+    await page.waitForFunction(() => document.querySelectorAll('tr.ticket-row').length >= 40, null, { timeout: 10000 });
     const box = page.getByRole('checkbox', { name: 'Select Order the bulk napkins' });
     const inBar = () => page.evaluate(() => !!document.activeElement.closest('[data-key="ticket-bulk"]'));
     const onRow = () => box.evaluate(n => n === document.activeElement);
@@ -62,7 +63,7 @@ module.exports = {
     let tabs = 0;
     while (!(await inBar()) && tabs < 3) {
       await page.keyboard.press('Tab'); tabs++;
-      if ((await page.evaluate(() => document.activeElement.textContent)) === 'Change 1 ticket') await page.keyboard.press('Enter');
+      if ((await page.evaluate(() => document.activeElement.textContent)) === 'Change 1 ticket') { await shot('row-go', null, [[1280, 800]]); await page.keyboard.press('Enter'); }
     }
     must(await inBar(), 'the bar is more than 3 Tab presses away from the ticked row');
 

@@ -113,3 +113,16 @@ test('a top-layer menu fits the content viewport beside a reserved desktop scrol
   assert.equal(pop.style.left, '937px');
   assert.equal(Number.parseFloat(pop.style.left) + pop.offsetWidth, 1257);
 });
+
+test('Escape closes an open menu and stops there; a closed menu leaves Escape to the page (ORCH-5117)', () => {
+  const {body, redraw} = load();
+  const d = details(pop('menu-pop', {}, 'Stop', 'Move'));
+  body.append(d);
+  redraw();
+  d.children[0].focus = () => {};
+  const press = () => { let taken = false; d.listeners.keydown.forEach(f => f({key: 'Escape', preventDefault() { taken = true; }, stopImmediatePropagation() {}})); return taken; };
+  d.open = true;
+  assert.equal(press(), true);
+  assert.equal(d.open, false);
+  assert.equal(press(), false);
+});
