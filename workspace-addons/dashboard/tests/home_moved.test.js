@@ -50,3 +50,10 @@ test('Not now puts the row away for good, and a refusal is said', async () => {
   assert.deepEqual(no.said, [['Not possible.', 'error']]);
   assert.equal(no.c.locks.size, 0);
 });
+
+test('for a person who is not the owner both buttons are greyed (ORCH-4980)', () => {
+  const {OWNER_CONTROLS} = require(path.join(WEB, 'pages/owneronly.js'));
+  const [sel] = OWNER_CONTROLS.find(([, op]) => op === 'addon.dismiss');
+  assert.equal(sel, '[data-key^="need-core:moved:"] button');
+  assert.ok(page().row.attrs['data-key'].startsWith('need-core:moved:'), 'the row carries the key the rule looks for');
+});

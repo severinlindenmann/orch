@@ -501,12 +501,12 @@ def check_start_folder(name: str, root: Path) -> None:
 
 
 def permission_line(root: Path) -> str:
-    """One plain line saying what agents may do without asking here."""
+    """One plain line saying what helpers may do without asking here."""
     mode = config.permissions(root)
     words = {
-        "ask": "agents ask before editing files or running commands",
-        "auto": "agents work on their own and the tool checks risky steps",
-        "full": "agents never ask, even for risky steps",
+        "ask": "helpers ask before editing files or running commands",
+        "auto": "helpers work on their own and the tool checks risky steps",
+        "full": "helpers never ask, even for risky steps",
     }
     return f"Permissions {mode}: {words[mode]} (change: orch config set workspace.permissions ask|auto|full)"
 

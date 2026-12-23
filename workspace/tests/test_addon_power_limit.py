@@ -24,6 +24,8 @@ THROUGH_THE_DOOR = {
     ("automation/src/orch_automation/service.py", "start"),
     ("dashboard/src/orch_dashboard/service.py", "start"),
     ("factory/src/orch_factory/service.py", "_spawn"),
+    # background_start: ends by itself (ORCH-4755)
+    ("files/src/orch_files/service.py", "refresh_in_background"),
     ("files/src/orch_files/service.py", "start"),
     ("monitor/src/orch_monitor/service.py", "start"),
     ("personal/src/orch_personal/service.py", "start"),

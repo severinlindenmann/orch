@@ -182,6 +182,8 @@ Windows (PowerShell): `irm https://raw.githubusercontent.com/severinlindenmann/o
 No admin rights and no git needed. orch is a plain Python tool: it never installs or needs an `.exe` or a Mac app.
 Then just tell your agent what you want: it makes the ticket itself.
 
+**New here?** [orch in 5 minutes with Claude Code](docs/setup-guide.md) shows every step with a picture.
+
 <p align="center"><img src="docs/images/readme/orch-terminal.svg" alt="A terminal: orch init, a new ticket, a task, a question for a person, and orch needs listing what waits for you" width="760"></p>
 
 <details>
@@ -388,7 +390,8 @@ More: [tickets](docs/workspace.md) · [agents](docs/agents.md) · [add-ons](docs
 ### Build your own add-on
 
 An add-on is a small Python package with a manifest: it brings a command, a skill for your agent and, if you like, a
-dashboard page. Try yours with `orch addon add ./my-addon`.
+dashboard page. Try yours with `orch addon add ./my-addon`. Start with the simplest kind, one Python file:
+[write your own add-on](docs/write-an-addon.md).
 
 <details>
 <summary><b>Show the add-on guide</b></summary>

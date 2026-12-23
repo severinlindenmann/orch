@@ -562,6 +562,17 @@ _EXAMPLES = {
 }
 
 
+# `orch` alone: the four commands to start with (ORCH-4900); the full list is in --help
+START_WORDS = """\
+orch keeps your work in tickets. Start with one of these:
+  orch init                 set up this folder
+  orch ticket new "<title>" write a ticket
+  orch needs                what waits for you
+  orch login                open the dashboard
+All commands: orch --help
+"""
+
+
 class _Parser(argparse.ArgumentParser):
     """Plain-words usage errors instead of argparse's own text. No abbreviated options (`--tok` for
     `--token`): a hand-off must see every secret option by its full name (H1)."""
@@ -600,6 +611,8 @@ class _Parser(argparse.ArgumentParser):
         m = re.search(r"required: (.*)", message)
         sp = next((a for a in self._actions if isinstance(a, argparse._SubParsersAction)), None)
         if m and sp is not None and m.group(1) in (sp.dest, sp.metavar):  # a command is missing, not a value
+            if self.prog == "orch":
+                self.exit(2, START_WORDS)
             seen: set[int] = set()  # an alias names the same command once
             hidden = getattr(sp, "_hidden", set())
             names = ", ".join(
@@ -1638,8 +1651,9 @@ def run(args: argparse.Namespace) -> None:
         _init_guard(root)
         asking = term.is_terminal(sys.stdin) and not args.json
         new = init_mod.is_new(root)  # before anything is written
-        lines = [*init_mod.init(root, args.code, new), init_mod.CONSENT]  # local tickets work from here on
-        text = [init_mod.READY, *lines]
+        warns: list[str] = []
+        lines = init_mod.init(root, args.code, new, warns)  # local tickets work from here on
+        text = [init_mod.READY, *warns]  # the other facts: --json and orch doctor
 
         def shown() -> None:  # a person in a terminal reads what is in place before the next question
             if asking and text:
@@ -1649,9 +1663,7 @@ def run(args: argparse.Namespace) -> None:
         try:
             shown()
             agent = init_mod.choose_agent(root, args.yes, asking)
-            from orch import config
-
-            more = [init_mod.CAN_USE] if config.agent_name(root) else []
+            more: list[str] = []
             start = None
             if new and (asking if args.starter is None else args.starter):
                 t = init_mod.starter(root, by())
@@ -1659,7 +1671,7 @@ def run(args: argparse.Namespace) -> None:
                 more.append(
                     f'Starter task {start} "{t["title"]}": your helper fills in the workspace profile'
                 )
-            text += [agent, *more]
+            text += [agent, init_mod.tickets_line(root), *more]
             on = []
             if args.recommended:
                 shown()
@@ -1667,18 +1679,11 @@ def run(args: argparse.Namespace) -> None:
                 if you := init_mod.ask_name(root, asking and not args.yes):  # the name is for the dashboard
                     more.append(you)
                     text.append(you)
-                text.append(
-                    f"Turned on: {', '.join(on)}"
-                    if on
-                    else "Add-ons     nothing to turn on "
-                    "(the recommended ones are on, or this install has none)"
-                )
+                text.append(init_mod.turned_on_line(on))
             elif names := init_mod.recommended_names(root):
                 more.append(init_mod.optional_line(names))
                 text.append(more[-1])
-            if note := init_mod.signin_note(root):  # ORCH-4159: the picked helper is not signed in yet
-                more.append(note)
-                text.append(note)
+            text.append(init_mod.DETAILS)
         except (EOFError, KeyboardInterrupt):  # Ctrl-D / Ctrl-C at a question: no traceback
             raise init_mod.stopped(
                 "Stopped. orch is set up in this folder; the rest was skipped. Run orch init again to finish."
