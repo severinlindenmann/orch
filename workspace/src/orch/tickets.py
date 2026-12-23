@@ -2248,6 +2248,7 @@ REVIEWER = "agent:reviewer"  # the Reviewer role (reviewer.py): acts for the own
 REVIEWER_VIA = "reviewer"
 ACCEPTED_LINE = "Accepted for you by the Reviewer: "
 SENT_BACK_LINE = "Sent back by the Reviewer: "
+AUTO_SENT_BACK_LINE = "Sent back by the Auto Reviewer: "  # autoreview.py writes it; runs: seen input
 CHANGES_LINE = "Asked for changes: "  # how a person's change request reads in History (runs: seen input)
 
 
