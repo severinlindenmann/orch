@@ -4,16 +4,14 @@
 <script src="../../../../workspace/src/orch_ui/static/widgets.js"></script></head>
 <body class="mk-login">
 <!-- The dashboard's sign-in card for a workspace with no password or relay sign-in (ORCH-1851; login tokens and the
-     profile choice retired, ORCH-3034). ?state=login (default) | link | bookmark.
+     profile choice retired, ORCH-3034). ?state=login (default) | link | cut (a broken link, ORCH-4883) | bookmark.
      Same builder as the product (UI.doorLogin in the master widgets.js). -->
 <script>
 UI.doorLogo = '../../src/orch_dashboard/web/logo.svg';
 const state = new URLSearchParams(location.search).get('state') || 'login';
 const LINK = 'This sign-in link was already used or has ended. Ask the person who sent it for a new one.';
+const CUT = 'This sign-in link did not work. Part of it may be missing: copy the whole link, or ask the person who sent it for a new one.';
 const BOOKMARK = 'This sign-in bookmark no longer works. Ask the person who runs this workspace for a sign-in link, then bookmark the dashboard itself.';
-const commands = [
-  {command: 'orch login --status', text: 'says how people sign in here (a sign-in link comes from Settings > Sign-in).'},
-];
-document.body.append(UI.doorLogin({commands, notice: state === 'link' ? LINK : state === 'bookmark' ? BOOKMARK : null}));
+document.body.append(UI.doorLogin({notice: state === 'link' ? LINK : state === 'cut' ? CUT : state === 'bookmark' ? BOOKMARK : null}));
 </script>
 </body></html>
