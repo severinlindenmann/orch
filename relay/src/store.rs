@@ -995,6 +995,8 @@ pub fn purge(
         "DELETE FROM phone_client_ids WHERE msg_id NOT IN (SELECT id FROM messages)",
         [],
     )?;
+    // ORCH-4940: no message to or from a device that ended this long ago is left
+    c.execute("DELETE FROM person_devices WHERE ended_at<?1", [cutoff])?;
     // replay marks of verified webhooks: as long as messages, and none for a removed webhook
     c.execute(
         "DELETE FROM webhook_seen WHERE at<?1 OR webhook NOT IN (SELECT id FROM webhooks)",

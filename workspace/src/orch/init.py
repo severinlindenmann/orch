@@ -318,11 +318,18 @@ def _login_works(name: str) -> tuple[bool | None, str | None]:
         if not binary:
             return None, None
         works, _ = health.ask(binary, {**r, "timeout": 5})
-        a = adapters.load(name)
-        renew = ((a.get("login") or {}).get("renew")) or []
-        how = r.get("sign_in") or (" ".join([r["command"][0], *renew]) if renew else None)
-        return works, how
+        return works, health.sign_in_command(name)
     return None, None
+
+
+_SIGNED_OUT: set[str] = set()  # roots where init picked a helper that is not signed in
+
+
+def picked_signed_out(root: Path) -> bool:
+    """Did choose_agent just pick a helper that is not signed in? Answers once."""
+    out = str(root) in _SIGNED_OUT
+    _SIGNED_OUT.discard(str(root))
+    return out
 
 
 def _signed_in_first(found: list[dict]) -> tuple[dict, str | None]:
@@ -365,6 +372,8 @@ def choose_agent(root: Path, yes: bool = False, interactive: bool = False) -> st
     if yes or not interactive:
         pick, why = _signed_in_first(found)
         _save(root, pick["name"])
+        if why:
+            _SIGNED_OUT.add(str(root))
         return _helper_line(pick["label"], why)
     print("Which helper does the work?")
     for i, r in enumerate(found, 1):

@@ -87,6 +87,7 @@ LEAN_OPS = (
     "session.pin",
     "session.name",
     "mcp-app.call",
+    "link.upload",  # a piece of a file changes nothing on the page
 )
 # A message to a ticket's helper (ORCH-3531): the answer is the op's own result (saved, delivered, starting) on the
 # cached state at once; the ticket and its run follow in an urgent background build (these pages echo the words
@@ -132,7 +133,7 @@ MID_BODY = (
 )  # an add-on click: a Save carries its text (at most 160 KB as UTF-8, escaped twice as JSON)
 # app.env.set: an 8 KB value may double when escaped as JSON; mcp-app.call: an app's arguments, 64 KB
 MID_OPS = ("addon.act", "app.env.set", "mcp-app.call")
-BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share", "inbox.drop")
+BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.upload", "inbox.drop")
 _BIG_READS = threading.BoundedSemaphore(1)
 # ORCH-3705: a big body waits at most BIG_WAIT s for the slot and must arrive within BIG_GRACE s plus 16 KB/s
 BIG_WAIT, BIG_GRACE, BIG_MIN_RATE = 30.0, 30.0, 16 * 1024
@@ -2092,8 +2093,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
                     rows = runonce.listing(self.root)
-                except Exception:  # noqa: BLE001  an unreadable list shows none
-                    rows = []
+                except Exception as e:  # noqa: BLE001  never "None yet" for a list that was not read (ORCH-4856)
+                    print(
+                        f"dashboard: the allowed list could not be read ({type(e).__name__})", file=sys.stderr
+                    )
+                    return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
             return self._send(
                 200, json.dumps({"allowed": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
             )

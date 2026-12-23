@@ -171,6 +171,14 @@ dashboard answers done only when orch delivered the words (`delivered` > 0) or q
 answers `{type: "orch.send.done", id, ticket, delivered, queued, started}` (the page says *Sent* or *Saved*) or `{type: "orch.send.failed", id, error}`;
 one at a time. Outside the dashboard the page shows a link to the ticket instead.
 
+**Start helper (drafts, ORCH-5051).** An order summary with `needs_helper: true` has no first draft yet and no helper on it:
+its helper stopped or never started. It is false while a helper works, while the order waits for an answer, a time, another
+ticket or a sign-in, and while its start waits in line. The page then says that no helper is working on the first draft and shows *Start
+helper*, on the Factory home card, the order page and the draft page. Inside the dashboard it posts `{type: "orch.run", id, ticket}`,
+accepted under the same rules as `orch.send` (shipped add-on iframe, its own ticket, a real click). The dashboard runs its
+own op `run.start`, the same as Start helper on the ticket page, and answers `{type: "orch.run.done", id, ticket, queued}`
+(`queued`: the start waits in line for a free helper place) or `{type: "orch.run.failed", id, error}`.
+
 Every `/api/` answer needs the dashboard's word for a signed-in person (`X-Orch-Person` or `X-Orch-Reader`, checked by
 `orch.pagesession.vouched_for`); without it `403` "Sign in to see the Factory page …", on `127.0.0.1` too (ORCH-4975).
 

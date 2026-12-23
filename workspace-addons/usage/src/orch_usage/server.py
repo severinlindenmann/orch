@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import re
+import sys
 import threading
 import time
 from functools import partial
@@ -36,6 +37,7 @@ KIT_FILES = (
 WEB_FILES = ("index.html", "usage.js")
 TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript"}
 PLAIN = "text/plain; charset=utf-8"
+NOT_READ = "Usage could not read its data. Try again in a moment."
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
 FROM_DASHBOARD = "Sign in to see the Usage page: open it from the orch dashboard."
@@ -114,6 +116,11 @@ class Handler(BaseHTTPRequestHandler):
             return "The Usage page is not available in this install."
         return check_request("GET", self.headers, self.server.server_address[1], api=api)
 
+    def _not_read(self, code: int, path: str, e: Exception) -> None:
+        """One plain sentence for the page; the cause (it may name a file) goes to the log only (ORCH-4856)."""
+        print(f"usage page: {path} could not be read ({type(e).__name__}: {e})", file=sys.stderr)
+        return self._send(code, NOT_READ.encode())
+
     def do_GET(self):
         path, _, query = self.path.partition("?")
         why = self._fence(path.startswith("/api/") or path == "/ready")
@@ -132,8 +139,10 @@ class Handler(BaseHTTPRequestHandler):
 
             try:
                 body = self.data.get(fresh=query == "fresh=1")
-            except (Refused, RuntimeError, OSError) as e:
+            except Refused as e:
                 return self._send(503, str(e).encode())
+            except (RuntimeError, OSError) as e:
+                return self._not_read(503, path, e)
             return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
         # ORCH-3065: a change tried on a copy before the person saves it; writes nothing
         if path == "/api/whatif":
@@ -150,7 +159,7 @@ class Handler(BaseHTTPRequestHandler):
             except Refused as e:
                 return self._send(400, json.dumps({"error": str(e)[:300]}).encode(), "application/json")
             except (RuntimeError, OSError, ValueError) as e:
-                return self._send(503, str(e).encode())
+                return self._not_read(503, path, e)
             return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
         if path == "/":
             prefix = self.headers.get("X-Forwarded-Prefix") or ""
