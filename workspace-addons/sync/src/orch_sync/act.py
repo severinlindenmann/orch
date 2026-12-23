@@ -291,11 +291,7 @@ def now(root, settings):
     from .pause import verified_pause
 
     if verified_pause(root, cli.read(root, "state")):
-        n = max(_paused_needs(root), 1)
-        return {
-            "still_paused": n,
-            "text": f"Still paused: {n} thing{'s' if n > 1 else ''} need{'' if n > 1 else 's'} you",
-        }
+        return _still_paused(root)
     if pending_public(root):
         return {"choose_first": True, "text": "Not synced: choose a location above first"}
     if settings["mode"] == "off":
@@ -308,7 +304,21 @@ def now(root, settings):
     loop.note(root, last_try=loop.iso(time.time()))
     result = run_once(root, "manual")
     loop.note(root, last_error=None)
-    return {"last_error": result.get("last_error"), "last_ok": result.get("last_ok"), "text": "Synced."}
+    if verified_pause(root, result):  # this pass ended in a pause: nothing was synced
+        return _still_paused(root)
+    error = result.get("last_error")
+    text = "Synced."
+    if error:  # the pass stopped (a secret in a file, the storage): never "Synced."
+        text = problems.status_line(error) or (error if error.startswith("Not synced") else f"Not synced: {error}")
+    return {"last_error": error, "last_ok": result.get("last_ok"), "text": text}
+
+
+def _still_paused(root):
+    n = max(_paused_needs(root), 1)
+    return {
+        "still_paused": n,
+        "text": f"Still paused: {n} thing{'s' if n > 1 else ''} need{'' if n > 1 else 's'} you",
+    }
 
 
 def look_again(root, settings):
@@ -363,10 +373,10 @@ def act(root, settings, args):
         from .pause import resolve
 
         result = resolve(root, target, verb.removeprefix("keep-"), args)
-        return {
-            "paused": bool(result.get("paused")),
-            "text": "Kept your version." if verb == "keep-mine" else "Kept the other version.",
-        }
+        text = "Kept your version." if verb == "keep-mine" else "Kept the other version."
+        if result.get("review_again"):  # nothing was kept: the choice was made on a copy that is no longer current
+            text = "The other computer changed it again. Look at it and choose again."
+        return {"paused": bool(result.get("paused")), "text": text}
     if verb == "leave-out":
         from .pause import leave_out
 
