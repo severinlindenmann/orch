@@ -2441,6 +2441,7 @@ REACH_ASK = (
     "with orch ask, and go on with the other steps."
 )
 
+
 def _session_over(root: Path, name: str, sid: str, folder: Path, row: dict) -> str | None:
     """ORCH-4721: why the saved conversation is not continued, else None: its ticket was finished since, or
     nobody used it for a day. A person's own pick of a conversation (row["picked"]) always goes on."""
