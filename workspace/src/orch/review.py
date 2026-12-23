@@ -2195,6 +2195,17 @@ def _stack_tickets(root: Path) -> list[dict]:
     return out
 
 
+def _waiting_rows(root: Path, stored: list[dict]) -> list[dict]:
+    """Every ticket's id, key, status and wait, to tell which tickets wait on a card's ticket (ORCH-5059):
+    the index rows; without the index the tickets that hold a card."""
+    try:
+        from orch import ticketindex
+
+        return ticketindex.rows(root)
+    except Exception:  # noqa: BLE001 - no index (or a broken one): the tickets already read
+        return [t for t in stored if isinstance(t, dict)]
+
+
 def _plan_rows(root: Path) -> list[dict]:
     """Every ticket's parent, title, key and creation time for the steps on a "Plan ready" card: the index
     rows (ORCH-1621, ORCH-1622: every ticket file was read); without the index every ticket."""
@@ -2378,6 +2389,23 @@ def stack(root: Path) -> list[dict]:
                     **({"proposal": proposal} if proposal else {}),
                 }
             )
+    # ORCH-5059: what really waits (Work waits / Look at the result / Can wait), from facts on the ticket
+    from orch import attention
+
+    by_id = {t.get("id"): t for t in shown if isinstance(t, dict)}
+    waited = attention.waited_on(_waiting_rows(root, stored)) if out else {}
+    for r in out:
+        asked = next(
+            (
+                q.get("asked_by")
+                for q in (by_id.get(r["ticket"]) or {}).get("questions") or []
+                if isinstance(q, dict) and q.get("id") == r["key"]
+            ),
+            None,
+        )
+        r["waits"] = attention.waits_of(
+            {**r, "asked_by": asked}, by_id.get(r["ticket"]), waited.get(r["ticket"])
+        )
     # grouped: the ticket (round) with the longest-waiting card first, then its tasks in checklist order,
     # cards without a task last; inside a group oldest first
     oldest: dict[str, str] = {}
@@ -2385,7 +2413,8 @@ def stack(root: Path) -> list[dict]:
         oldest[r["ticket"]] = min(oldest.get(r["ticket"], r["since"] or ""), r["since"] or "")
     out.sort(
         key=lambda r: (
-            cardkinds.lane_rank(r),  # R2 A (owner, 25 Nov): what holds up work first, then by what you do
+            attention.waits_rank(r),  # ORCH-5059: what really waits first
+            cardkinds.lane_rank(r),  # R2 A (owner, 25 Nov): then by what you do
             oldest[r["ticket"]],
             r["ticket"],
             order[r["ticket"]].get(r["task"], 1 << 20) if r.get("task") else 1 << 30,
@@ -2394,8 +2423,6 @@ def stack(root: Path) -> list[dict]:
         )
     )
     # ORCH-2184: Quick look / Short decision / Take your time (only orders the work)
-    from orch import attention
-
     return attention.tag(out)
 
 
