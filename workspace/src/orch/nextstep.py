@@ -168,11 +168,19 @@ def _record(data, args) -> str:
     return f'if that is the evidence, close the task: orch check done {_key(args)} {c} --note "<evidence>"'
 
 
+def _can_open_dashboard(root) -> bool:
+    """The page server people sign in to is on here, and a person runs this (a helper cannot sign in)."""
+    from orch import addons, pagelaunch
+
+    return tickets.agent_tool() is None and pagelaunch.LAUNCH_SERVERS[0] in addons.active(root)
+
+
 def _init(data, args) -> str:
     from orch import config
     from orch import init as init_mod
 
-    # local tickets work after any init; the dashboard is an optional line, never the next step
+    if _can_open_dashboard(args.orch_root):
+        return "open the dashboard: orch login"
     if (data or {}).get("starter") and config.agent_name(args.orch_root):  # dashboard Start, or the helper
         return f"start the starter task to fill in the workspace profile: orch run start {data['starter']}"
     return init_mod.FIRST_TICKET
@@ -773,6 +781,7 @@ HINTS = {
         else "nothing new; carry on with your ticket."
     ),
     "relay done": "orch relay inbox",
+    "relay act": "orch relay inbox",
     "relay update-request": lambda d, a: (
         "the person answers the card on the ticket; carry on, orch replies to the sender by itself"
         if (d or {}).get("state") == "asking"

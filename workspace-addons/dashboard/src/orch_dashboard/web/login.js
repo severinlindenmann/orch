@@ -15,6 +15,7 @@
 (() => {
   const KEY = 'orch_page_secret';
   let me = null, door = null, kind = null;
+  let starting = false;  // the first /session/me of this page is on its way
   let settingUp = false;  // a setup link is being checked: its steps open next (ORCH-3307)
   window.orchBrowserPerson = null;
 
@@ -142,11 +143,14 @@
   // ORCH-3307: asked again after the wait for /signin/door, because the setup steps (or another door) can open in that
   // wait; the sign-in card then opened over the setup steps of a fresh setup link
   const asking = () => settingUp || kind === 'password' || kind === 'setup' || kind === 'account';
-  async function showLogin(notice) {
+  async function showLogin(said) {
     if (asking()) return;  // already asking
     let on = null;
     try { const r = await fetch('/signin/door', {cache: 'no-store'}); on = r.ok ? await r.json() : null; } catch (_) { /* the sign-in card */ }
     if (asking()) return;  // a door opened while this waited
+    // whoever asks first shows the line about a sign-in link that did not work (session.js, ORCH-4883)
+    const notice = typeof said === 'string' ? said : window.orchLinkNote;
+    window.orchLinkNote = null;
     if (on?.relay && showRelay(on.relay, notice)) return;  // pinned by the owner: no other door is offered
     if (on?.password === true && showPassword(notice)) return;
     if ((kind === 'login' && !notice) || !window.UI?.doorLogin) return;  // a note (an old bookmark) is never lost
@@ -175,16 +179,24 @@
 
   async function load(notice) {
     let r;
-    try { r = await fetch('/session/me', {cache: 'no-store'}); } catch (_) { return; }  // offline: the page says so
-    if (r.status === 401) { await showLogin(notice); return; }
-    if (!r.ok) return;
+    starting = true;
+    try { r = await fetch('/session/me', {cache: 'no-store'}); } catch (_) { r = null; } finally { starting = false; }
+    if (r?.status === 401) { await showLogin(notice); return; }
+    if (!r?.ok) {  // offline or a server error: the page says so. A broken link's line opens the sign-in only on the
+      // sign-in page: a dashboard page may belong to a signed-in browser (ORCH-4883)
+      if (window.orchLinkNote && document.documentElement.hasAttribute('data-signin-only')) await showLogin();
+      return;
+    }
+    const said = notice || window.orchLinkNote;
+    window.orchLinkNote = null;  // signed in: a sign-in link that did not work changes nothing
     if (document.documentElement.hasAttribute('data-signin-only')) { onSignInPage(); return; }
     try { sessionStorage.removeItem(AGAIN); } catch (_) { /* no storage */ }
     if (kind === 'login') close();  // a refused sign-in link in a browser that is still logged in: nothing to do
     me = await r.json();
+    window.ownerOnlySet?.(me.may);  // ORCH-4980: what only the owner may do is greyed (pages/owneronly.js)
     if (me.own_name) { setPerson(me.person); return; }  // ORCH-3035, ORCH-3033: signed in as themselves (password or relay)
     if (me.login === 'token') setPerson(me.person);  // a retired token's last session: the profile it picked (ORCH-3034)
-    else if (notice && !me.login) showLogin(notice);  // an old bookmark in a browser that is not signed in
+    else if (said && !me.login) showLogin(said);  // an old bookmark or a bad link in a browser that only reads
   }
 
   window.orchLogin = {
@@ -197,12 +209,16 @@
     kind: () => (me ? (me.login || null) : undefined),
     // ORCH-4350: the workspace's owner on their own password or relay sign-in (runs "!" lines and command cards)
     owner: () => !!me?.owner,
+    // ORCH-4980: may this person do the op? The owner: always (pages/owneronly.js)
+    may: (op, args) => typeof window.ownerMay !== 'function' || window.ownerMay(me?.may, op, args),
     ownName: () => !!me?.own_name,  // ORCH-3035, ORCH-3033: signed in as themselves (password and code, or the relay)
     // signed in for reading only (the cookie without this page's own part); false until the answer is here
     viewOnly: () => !!me && !me.login,
+    // a sign-in link did not work (window.orchLinkNote): the sign-in opens with that line, unless this browser is
+    // signed in. While the page's first check runs, that check does it.
+    linkFailed: () => { if (!starting) load(); },
     showLogin, logout,
   };
-  if (/[#&]launch=/.test(location.hash || '')) return;  // session.js hands the sign-in link over and reloads
   const setup = /[#&]setup=([A-Za-z0-9_-]{32,64})/.exec(location.hash || '');
   if (setup) {  // the link leaves the address bar (and the history) at once
     try { history.replaceState(null, '', location.pathname + location.search); } catch (_) { /* old browser */ }
