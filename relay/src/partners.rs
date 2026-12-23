@@ -167,7 +167,17 @@ pub fn read_statement(
         return Err(StmtError::BadField("created_ms"));
     }
     for (k, v) in &m {
-        if !matches!(k.as_str(), "v" | "created_ms") && !v.is_string() {
+        let ok = match k.as_str() {
+            "v" | "created_ms" => true,
+            // ORCH-3386: the number of a link statement
+            "ver" => {
+                v.is_i64()
+                    && v.as_i64()
+                        .is_some_and(|n| (1..=msgsig::MAX_SAFE_INT).contains(&n))
+            }
+            _ => v.is_string(),
+        };
+        if !ok {
             return Err(StmtError::BadField("fields"));
         }
     }
@@ -331,6 +341,7 @@ pub fn blocked_at(c: &Connection, key: &[u8]) -> rusqlite::Result<Option<i64>> {
 pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
     clean_log(c)?;
     expire_waiting(c)?;
+    crate::fedlinks::sweep(c)?;
     crate::fed::sweep(c)
 }
 
@@ -608,7 +619,7 @@ pub(crate) fn me(app: &AppState, c: &Connection) -> Res<Me> {
     })
 }
 
-fn sign(me: &Me, purpose: &str, bytes: &[u8]) -> String {
+pub(crate) fn sign(me: &Me, purpose: &str, bytes: &[u8]) -> String {
     b64(&me
         .sign
         .sign(&relaycard::signature_input(purpose, bytes))
@@ -711,7 +722,11 @@ async fn fetch_card(inv: &InviteText) -> Result<(Card, Vec<u8>), ApiError> {
 }
 
 /// POST a statement to the other relay. `Ok((status, answer))` when it answered at all.
-async fn post_to(origin: &str, path: &str, body: &Value) -> Result<(u16, Value), String> {
+pub(crate) async fn post_to(
+    origin: &str,
+    path: &str,
+    body: &Value,
+) -> Result<(u16, Value), String> {
     // ORCH-3988: a refusal before anything went out is marked, so a caller knows it changed nothing there
     let not_sent = |e: String| format!("{NOT_SENT} ({e})");
     let u = reachable(&format!("{origin}{path}")).map_err(not_sent)?;
@@ -1030,6 +1045,7 @@ pub fn router(app: AppState) -> Router<AppState> {
         .route("/fed/v1/hello", post(hello))
         .route("/fed/v1/accept", post(accept))
         .route("/fed/v1/state", post(state_note))
+        .route(crate::fedlinks::LINK_PATH, post(crate::fedlinks::link_note))
         .layer(DefaultBodyLimit::max(MAX_FED_BODY))
         // ORCH-3385: deliver has its own body cap (1 MiB); the same gate stands in front of it
         .merge(crate::fed::router())
@@ -1415,7 +1431,7 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
 
 /// The common checks of a statement from a partner (accept, state): body, the live partner it names, block list,
 /// signature by its pinned key, addressed to us, its connection, its time.
-fn partner_statement(
+pub(crate) fn partner_statement(
     app: &AppState,
     c: &Connection,
     body: &[u8],
@@ -1600,6 +1616,18 @@ async fn state_note(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>
         }
     }
     log(&c, Some(&row.id), "in", st, "ok", "");
+    // ORCH-3386: our linked workspaces see it, and texts of a removed partner end
+    if row.state == "active" {
+        crate::fedlinks::hint(&app, &c, &row.id)?;
+    }
+    if st == "removed" {
+        crate::fed::sweep(&c)?;
+        crate::fed::tell_senders(&app, &c)?;
+    }
+    drop(c);
+    if st == "resumed" {
+        crate::fed::wake(&app, &row.id);
+    }
     Ok(Json(json!({"ok": true})))
 }
 
@@ -1616,6 +1644,14 @@ pub fn admin_router() -> Router<AppState> {
         .route("/admin/api/partners/accept", post(admin_accept_invite))
         .route("/admin/api/partners/log.csv", get(admin_log_csv))
         .route("/admin/api/partners/:id", get(admin_get))
+        .route(
+            "/admin/api/partners/:id/links",
+            post(crate::fedlinks::admin_share),
+        )
+        .route(
+            "/admin/api/partners/:id/links/:link",
+            post(crate::fedlinks::admin_change),
+        )
         .route("/admin/api/partners/:id/:action", post(admin_action))
 }
 
@@ -1670,8 +1706,12 @@ async fn admin_list(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
     let items: Vec<Value> = rows
         .iter()
         .filter(|r| seen.insert(r.relay_id.clone()))
-        .map(|r| row_json(r, &code))
-        .collect();
+        .map(|r| {
+            let mut v = row_json(r, &code);
+            v["offers"] = crate::fedlinks::offers(&c, r)?.into(); // links their admin offers (ORCH-3386)
+            Ok(v)
+        })
+        .collect::<rusqlite::Result<_>>()?;
     let invites: Vec<Value> = c
         .prepare(
             "SELECT id, label, created_at, expires_at, used_at, cancelled_at, tries FROM partner_invites
@@ -1997,6 +2037,7 @@ async fn admin_get(
     let r = get_row(&c, &app.key, &id)?.ok_or_else(|| not_found("No such partner."))?;
     let mut v = row_json(&r, &our_code(&app, &c));
     v["log"] = log_lines(&c, Some(&id), 20)?.into();
+    v["links"] = crate::fedlinks::list_json(&c, &r)?.into();
     v["items"] = crate::fed::counts(&c, &id);
     Ok(Json(v))
 }
@@ -2216,6 +2257,10 @@ async fn admin_action(
         };
         // ORCH-3385: texts waiting for a partner that was just removed or blocked are dropped at once
         crate::fed::sweep(&c)?;
+        crate::fed::tell_senders(&app, &c)?;
+        if r.state == "active" {
+            crate::fedlinks::hint(&app, &c, &id)?; // ORCH-3386
+        }
         match (what, me) {
             (None, _) => None,
             (Some((path, typ)), Ok(me)) => {
