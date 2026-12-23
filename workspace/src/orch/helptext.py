@@ -58,6 +58,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "diag query": ("orch diag query --since 2h", "orch diag query --lvl error --limit 20"),
     "diag report": ("orch diag report", f'orch diag report --ticket {K} --note "the list stays empty"'),
     "diag tickets": ("orch diag tickets --dry-run", "orch diag tickets"),
+    "diag refusals": ("orch diag refusals", "orch diag refusals --days 7 --limit 20"),
     "diag delete": ("orch diag delete reports", "orch diag delete notes"),
     "report": ('orch report problem "The list stays empty"', 'orch report feature "Sort tickets by due day"'),
     "report problem": (

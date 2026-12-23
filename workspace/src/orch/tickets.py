@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import stat
 import sys
 import tempfile
@@ -848,6 +849,8 @@ CLOSED_AGENT = "This ticket is closed, so the agent can't change it."
 
 class ClosedRefused(Refused):
     """The closed-ticket agent guard said no (not a busy lock or a sync wait): dropped, never retried."""
+
+    hint = 'orch ticket new "<title of the follow-up work>"'
 
 
 def _agent_actor(by: str) -> bool:
@@ -1893,8 +1896,8 @@ def _check_can_finish(ticket: dict, root: Path | None = None) -> None:
     open_ = [c["id"] for c in ticket["checklist"] if not c.get("done") and not c.get("wont_do")]
     if open_:
         raise Refused(
-            f"Not done: {', '.join(open_)} is not checked yet. "
-            f"Finish it, then run: orch check done <ticket> <step> --note '<what you did>'"
+            f"Not done: {', '.join(open_)} is not checked yet. Finish it, then check it with evidence.",
+            hint=f'orch check done <ticket> {open_[0]} --note "<what you did and what shows it>"',
         )
     bad = [c["id"] for c in ticket["checklist"] if not c.get("evidence") and not c.get("wont_do")]
     if bad:
@@ -1929,7 +1932,11 @@ def _check_not_too_early(root: Path, ticket: dict) -> None:
     reached it yet: that work is not done (round 8 Nov: "never close a ticket too early")."""
     open_ = _open_questions(ticket)
     if open_:
-        raise Refused(f"Not done: {', '.join(open_)} is not answered yet. Wait for the answer.")
+        raise Refused(
+            f"Not done: {', '.join(open_)} is not answered yet. Wait for the answer.",
+            hint="orch ticket status <ticket> waiting\n"
+            f'The question no longer matters: orch ask <ticket> --take-back {open_[0]} "<why>"',
+        )
     from orch import runs  # runs imports tickets
 
     tid = ticket["id"]
@@ -2074,7 +2081,7 @@ def _check_proof(root: Path, ticket: dict, by: str) -> None:
     done = reviewer.rounds(root, tid)
     if res["missing"] and not reviewer.out_of_rounds(done):
         n = reviewer.add_round(root, tid)  # its own file: kept although the move is refused
-        raise Refused(proofcheck.refusal(res, ticket.get("key") or tid, n))
+        raise Refused(proofcheck.refusal(res, ticket.get("key") or tid, n), hint=proofcheck.hint(res, ticket))
     ticket["proof_check"] = proofcheck.record(ticket, res, now(), done if res["missing"] else 0)
     text = res["line"]
     if res["missing"]:
@@ -2140,8 +2147,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
 WAITING_NO_REASON = (
     "Waiting needs something to wait on, or the person sees Waiting with no reason. "
     "Blocked or need an answer: "
-    'orch ask {key} "<what blocks you and what you need>" --option <A> --option <B> --recommend <A>. '
-    "Waiting for a time: orch wait {key} --until <time>."
+    'orch ask {key} "<what blocks you and what you need>" --option "<answer>" --option "<other answer>" '
+    '--recommend "<answer>". Waiting for a time: orch wait {key} --until {time}.'
 )
 
 
@@ -2151,7 +2158,10 @@ def _check_waits_on_something(ticket: dict) -> None:
     the ticket sat in Waiting with no card and no reason shown. A person may still set Waiting by hand."""
     if ticket.get("waiting_on") or _open_questions(ticket):
         return
-    raise Refused(WAITING_NO_REASON.format(key=ticket.get("key") or ticket.get("id") or "<id>"))
+    tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%dT09:00")
+    raise Refused(
+        WAITING_NO_REASON.format(key=ticket.get("key") or ticket.get("id") or "<id>", time=tomorrow)
+    )
 
 
 AGENT_FINISH_TEXT = "finished by the agent (agents may finish is on)"
@@ -3001,7 +3011,8 @@ def clean_field(key: str, value):
         raise Refused(
             f"A summary is at most 200 characters; this one has {len(v)}. Nothing was changed. "
             "Shorten it to one or two plain sentences; put the details in a step note "
-            '(orch check note <ticket> <step> "<details>") or a file on the ticket.'
+            '(orch check note <ticket> <step> "<details>") or a file on the ticket.',
+            hint='orch ticket summary <ticket> "<one or two plain sentences>"',
         )
     if key == "due":
         v = clean_due(v)
@@ -4051,7 +4062,11 @@ def set_found(root: Path, tid: str, data: object, by: str) -> dict:
     one or two lines each with its link, the key facts, and the sources it could not open with the reason.
     A later call replaces it whole (the helper gathered again). Information, never instructions: later helpers
     get it labelled as such. Nothing with a secret in it is written (R5.2)."""
-    found = clean_found(data)
+    try:
+        found = clean_found(data)
+    except Refused as e:
+        e.hint = "orch ticket found <ticket> < found.json"
+        raise
     from orch import secretscan
 
     secretscan.refuse_if_secret_in(root, found, "What I found part", verb="saved")
@@ -6941,6 +6956,17 @@ def attach_file(
         return _attach_file(root, tid, path, title, role, summary)
 
 
+def _plain_place(p: Path) -> bool:
+    """A file the attach hint may name: an ordinary one. Never one in or behind a hidden folder (.ssh, .git,
+    another workspace's .orch, the orch home), as written and with links followed."""
+    from orch import addons
+
+    real = Path(os.path.realpath(p))
+    if not real.is_file() or any(x.startswith(".") for q in (p, real) for x in q.parts):
+        return False
+    return not any(real.is_relative_to(h) for h in addons.home_candidates(include_real=True))
+
+
 def _own_copy(root: Path, tid: str) -> Path | None:
     """The resolved folder of THIS ticket's own working copy (worktrees.path_for), or None when there is none
     (no copy, not made by orch, a link). Never another ticket's or workspace's copy."""
@@ -6990,7 +7016,15 @@ def _attach_file(
                     break
                 except ValueError:
                     continue
-    inside = Refused("evidence files must be inside this workspace or this ticket's own working copy.")
+    outside = "evidence files must be inside this workspace or this ticket's own working copy."
+    inside = Refused(outside)
+    if rel is None and _plain_place(given):  # ORCH-4719: the copy that works
+        name = shlex.quote(given.name)
+        raise Refused(
+            outside,
+            hint=f"orch ticket attach <ticket> --name {name} < {shlex.quote(str(given))}\n"
+            "Then give the path it prints with --file.",
+        )
     if rel is None or ".." in rel.parts:
         raise inside
     cur = src_base
@@ -7037,9 +7071,13 @@ def _attach_file(
         raise Refused(_too_big(cur_src.name))
     from orch import secretscan
 
-    secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
-        data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
-    )
+    try:
+        secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
+            data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
+        )
+    except Refused as e:  # every place at once, not one per try (ORCH-4719)
+        e.hint = f"orch secret scan {shlex.quote(str(cur_src))} --json"
+        raise
     name = _proof_name(cur_src.name)
     dest, n = dest_dir / name, 1
     while True:
