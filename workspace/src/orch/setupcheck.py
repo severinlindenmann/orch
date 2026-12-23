@@ -305,7 +305,8 @@ def soon(root: Path) -> bool:
 
         def age(p: Path) -> float:
             try:
-                return now - p.stat().st_mtime
+                d = now - p.stat().st_mtime
+                return 0.0 if -2 < d < 0 else d  # Windows: a file's time runs a little ahead of the clock
             except OSError:
                 return float("inf")
 
