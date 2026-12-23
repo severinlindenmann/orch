@@ -701,7 +701,8 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
    around them, their titles one step under the card's own title. */
 .place-body{display:grid;gap:12px;min-width:0}.place-body .blk-title{font-size:14px;line-height:20px;padding-left:0;padding-right:0}
 @media(min-width:1600px){.blk-pair{grid-template-columns:minmax(0,1fr) 320px}}
-.share-dialog .field{margin-top:16px}
+.share-dialog .field{margin-top:16px}.share-dialog>.meta:not(:empty){margin-top:12px}
+@media(max-width:720px){:where(html:not([data-window=wide])) .share-dialog .ui-select-trigger{height:var(--touch)}}
 .blk-pair>.blk{min-width:0}
 /* The quiet text stays on the heading's line, right-aligned, and wraps there: wrapped under the title it sat on the card's
    left edge at 390 px (report r-1130-1253-ws-6). */
@@ -2969,6 +2970,13 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-start-grid>.x-start.is-off{border-style:dashed;background:transparent}
 .device-app .x-start-name{display:grid;min-width:0;gap:2px;min-height:2.5rem;align-content:center}
 .device-app .x-start-busy{color:var(--needs-you)}
+.device-app .x-start-more{flex:none;margin-left:auto}
+.device-app .x-start:has(.x-start-more[open]){overflow:visible}
+.device-app .x-away{margin-top:var(--s3)}
+.device-app .x-away>summary{min-height:var(--touch);color:var(--text-muted)}
+.device-app .x-away>.card{margin-top:var(--s1)}
+.device-app .x-away-row{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) var(--s4)}
+.device-app .x-away-row+.x-away-row{border-top:1px solid var(--border)}
 .device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
 .device-app .x-start-body>.meta{margin:0}
 .device-app .x-start-open{justify-content:center;width:100%}
@@ -3064,6 +3072,8 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 /* 20 Nov, ORCH-840 (Skills page: Edit, draft A): .sheet-actions keeps Save and Cancel in view at the foot of a side
    panel (dialog.sheet, 24px padding) while its form scrolls. */
 .sheet-actions{position:sticky;bottom:calc(-1 * var(--s5));z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0 calc(-1 * var(--s5)) calc(-1 * var(--s5));padding:var(--s3) var(--s5);background:var(--surface);border-top:1px solid var(--border)}
+/* ORCH-5057 (Skills Edit): the less used fields of a side panel form, plainly under a line, never behind a toggle. */
+.sheet-section{margin-top:var(--s4);padding-top:var(--s4);border-top:1px solid var(--border)}
 /* Draft E tabs (ORCH-778): a tab's head line (stepped bar or segmented filter, then one action on the right), the
    stepped progress bar (one step per task: done = brand, the one the helper is on = working, skipped = muted) and a
    count inside a segmented button. */
@@ -3989,8 +3999,9 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 /* Monitor (ORCH-3562, owner picked page C on 9 Dec, Lean numbers): one plain sentence first (`.mon-say`), the four
    numbers of a computer as meters with a trend line (`.mon-quiet` of `.mon-num`, `.mon-meter`; the bar's colour says
    how near the limit it is: `.is-near` warning, `.is-full` danger), the rest plainly under them (`.mon-details`, `.mon-facts`; no Details toggle, E2E r12 #23),
-   helpers by ticket (`.mon-ticket` with `.mon-bars`), what happened (`.mon-feed`, `.mon-when`), the rules with their last
-   action (`.mon-rule`, `.mon-then`), the every-computer overview (`.mon-hosts` of `.mon-host`, `.is-off` when down) and
+   helpers by ticket (`.mon-ticket` with `.mon-bars`), what happened (`.mon-feed`, `.mon-when`), the rules at full width under the
+   grid (`.mon-rule` with one plain sentence `.mon-then`, state and button in `.mon-rule-act`, on their own line on a
+   phone; `.mon-rule-more` says what waits for another computer), the every-computer overview (`.mon-hosts` of `.mon-host`, `.is-off` when down) and
    the phone notice (`.mon-lock`, `.mon-phone`). Built by the monitor add-on's `monitor.js`. Gallery: Monitor. */
 .mon-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:var(--s4)}
 .mon-col{display:grid;gap:var(--s4);align-content:start;min-width:0}
@@ -4022,9 +4033,13 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-feed{display:grid}
 .mon-feed .list-row{align-items:flex-start;gap:var(--s3)}
 .mon-when{min-width:var(--s9);font-size:var(--fs-meta);color:var(--text-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-.mon-rule{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--s3);align-items:start;padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+.mon-rule{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s2) var(--s4);align-items:center;padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
 .mon-rule:first-of-type{border-top:0}
 .mon-rule p{margin:0}
+.mon-rule h3{margin:0;font-size:var(--fs-body);font-weight:500}
+.mon-rule-act{display:flex;gap:var(--s3);align-items:center;justify-content:flex-end}
+.mon-rule-more{padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+.mon-rule-more p{margin:0}
 .mon-then{font-size:var(--fs-meta);color:var(--text-muted)}
 .mon-hosts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s4)}
 .mon-host{display:grid;gap:var(--s3);align-content:start;min-width:0}
@@ -4040,7 +4055,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-list{margin:0;padding-left:var(--s5);display:grid;gap:var(--s1)}
 @media (max-width:1100px){.mon-hosts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:900px){.mon-grid,.mon-sheet{grid-template-columns:minmax(0,1fr)}.mon-quiet{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:600px){.mon-hosts,.mon-bars{grid-template-columns:minmax(0,1fr)}.mon-rule{grid-template-columns:auto minmax(0,1fr)}.mon-rule>:last-child{grid-column:2;justify-self:start}}
+@media (max-width:600px){.mon-hosts,.mon-bars{grid-template-columns:minmax(0,1fr)}.mon-rule{grid-template-columns:minmax(0,1fr)}.mon-rule-act{justify-content:flex-start}}
 
 /* A helper's own subagent in the Chat (ORCH-3564, UI.subagent): left side, one card per task */
 .subagent{align-self:flex-start;width:min(560px,100%);background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-card);overflow:hidden}
@@ -4603,7 +4618,8 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-head-main p{margin:0}
 .space-head-main a{display:inline-block;min-height:24px;color:var(--text-muted)}
 .space-head-main a:hover{color:var(--text)}
-.space-goal{margin:0;font-size:var(--fs-4);line-height:28px;font-weight:600;color:var(--text)}
+.space-name{overflow-wrap:anywhere}
+.space-goal{color:var(--text);overflow-wrap:anywhere}
 .space-head-prog{width:calc(var(--s9)*3);flex:none}
 .space-head-acts{display:flex;align-items:center;gap:var(--s2);flex:none}
 .space-tabs{position:sticky;top:var(--topbar-height,0);z-index:15;background:var(--bg);flex-wrap:nowrap}

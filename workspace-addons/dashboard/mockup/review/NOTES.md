@@ -187,6 +187,12 @@ both to the right at 1280 to 1920). Two or more cards show the list in the left 
   me type), `&tab=helper&none=1` (no helper works on this now). Run it on a sign-in card shows the plain terminal in
   the helper tab beside the card; a phone keeps the live view. Words: owner, 26 Nov ("take the recommended").
 
+- 22 Dec (ORCH-4896, owner picked A): a finished ticket is labelled **Result** and an ideas question **Ideas** (both were
+  Document). A finished ticket asks "You decide: Is <ticket> done?" with what changed as the quiet line under it; it says
+  tested only when a check ran. **Put it live** is the one name on the button, in the strip after the click and in
+  Answered. "Kept exactly as you saw it." stands only on answers whose card showed a file or a picture. Undo leaves the
+  strip when its time is over (after Later too), never greyed out.
+
 ## Gaps against the approved Review drafts (26 Nov 2026, ORCH-2316)
 
 The Fable walk of PR #3204 compared the build with the owner's picks of 25 Nov (R2 A, R3 B, R4 A, R6 A, drafts in
@@ -198,6 +204,7 @@ card (results and Try it yourself too) and opens the comment box at once (ORCH-3
 "Comment is on. Click a paragraph…" with Whole card and Done is gone; a spot on a picture is marked in the large
 view). A question card has **Discard** in its foot beside Open ticket: it closes a question that no longer matters,
 waits for Undo like an answer, and starts no helper. A finished result says "Everything you asked for is done and tested."
+(since ORCH-4896 only when a check ran; else "All N steps are done, each with evidence.")
 and folds the steps under "What the helper did: N steps, each with its evidence"; a part still open reads "You asked
 for: … You got: …" on top.
 

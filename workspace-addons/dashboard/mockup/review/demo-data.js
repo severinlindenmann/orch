@@ -75,7 +75,7 @@ window.SWIPE_ITEMS=[
   files:[{label:'Email on a computer',type:'img',src:'assets/email-desktop.png'},{label:'Email on a phone',type:'img',src:'assets/email-phone.png'},{label:'Website banner',type:'img',src:'assets/sale-banner.png'},{label:'Flyer for the counter.pdf',type:'pdf',src:'assets/spring-flyer.pdf'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: the spring sale email is written, with a version for phones, a banner for the website and a flyer for the counter.','The offer is 20% off all beans from 20 to 27 March with the code SPRING20, as you wrote in the ticket.','The list has 312 people: regulars, online shop customers and people who only get the newsletter.']}},
  {id:'s2',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-51',ticketId:'DT-51',ticketTitle:'Weekly report for the café',when:'today 08:15',title:'Weekly report for the café',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',
+  why:'All 2 steps are done, each with evidence.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',
   then:'The ticket is done. The report goes to the team.',
   files:[{label:'Weekly report.pdf',type:'pdf',src:'assets/weekly-report.pdf'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: the report for 10 to 16 November is written, two pages, with sales per day and the survey.','Sales were 8,420, 6% above last week. The first Sunday opening brought 900 in four hours.','One thing to check: the report proposes a second person on the till on Saturday.']}},
@@ -133,7 +133,7 @@ window.SWIPE_ITEMS=[
    {id:'B',title:'Menu on a phone',preview:{type:'img',src:'assets/tall-phone.png',alt:'The menu on a phone'},text:'Shows the whole menu, but needs the full page.'}]}},
  {id:'x2',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-63',ticketId:'DT-63',ticketTitle:'Autumn newsletter',need:'Sends Friday 08:00',
   title:'Autumn newsletter for regulars, online shop customers and everyone who only comes in on Sunday mornings for brunch',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. The newsletter goes out on Friday 08:00 to 312 people.',
+  why:'All 3 steps are done, each with evidence.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. The newsletter goes out on Friday 08:00 to 312 people.',
   files:[{label:'Website banner, autumn',type:'img',src:'assets/wide-banner.png'},{label:'Shop icon',type:'img',src:'assets/tiny-icon.png'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: one newsletter for all three lists, with the oat milk latte on top and the Sunday hours below.','The banner is the same as on the website; the small icon is for the online shop.']}},
  {id:'x3',kind:'check',kindLabel:'Test results',icon:'link',ticket:'DT-63',ticketId:'DT-63',ticketTitle:'Autumn newsletter',
@@ -142,7 +142,7 @@ window.SWIPE_ITEMS=[
   files:[{label:'Offer page on a phone',type:'img',src:'assets/tall-phone.png'}],
   preview:{type:'doc',heading:'What was done',paras:['The button in the newsletter opens https://cafe-linde.example/angebote/herbst-2026/hafermilch-latte-gratis-fuer-stammkunden?quelle=newsletter&kampagne=herbstnewsletter2026','The voucher page shows the rule word Hafermilchlattegratisgutscheinbedingungen, as the shop system names it.']}},
  {id:'x4',kind:'check',kindLabel:'Test results',icon:'text',ticket:'DT-64',ticketId:'DT-64',ticketTitle:'Year review',title:'Year review 2026 for the café',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. The review goes to the team before the Christmas meeting.',
+  why:'All 2 steps are done, each with evidence.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. The review goes to the team before the Christmas meeting.',
   files:[{label:'Weekly report.pdf',type:'pdf',src:'assets/weekly-report.pdf'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: 2026 was our best year so far. Sales rose 11%, mostly from the new Sunday opening and the online shop.', 'January was quiet, as every year. We used it to repaint the back room and train Lena on the new coffee machine.', 'February brought the first oat milk complaints. We switched supplier in March, and the complaints stopped.', 'March: the spring sale with the code SPRING20 brought 214 orders in one week, 60 of them from new customers.', 'April and May were steady. The terrace opened on 2 May, two weeks earlier than last year, thanks to the warm weather.', 'June: the summer menu with iced coffee and lemonade sold better than planned. Iced coffee alone was 9% of drinks.', 'July had the two-week closure for the holidays. The online shop stayed open and shipped 180 orders.', 'August: we started the loyalty card. 312 regulars have one now; about a third come in every week.', 'September: the new opening hours on Sunday (9 to 13) started. The first Sunday brought 900 in four hours.', 'October: the customer survey. 48 people answered; 40 praised the friendly team, 29 asked for more Sunday hours.', 'November: the autumn newsletter went out to 312 people. 41% opened it, which is twice the usual number.', 'Costs: coffee beans went up 8% this year. We kept prices the same until September, then raised a cappuccino by 20 cents.', 'Team: two new people on the till on Saturdays. Waiting time on Saturday mornings dropped from 9 to 5 minutes.', 'What did not work: the soup of the day. It sold fewer than five a day and we stopped it in October.', 'Proposal for 2027: keep Sunday 9 to 13, try a small brunch plate, and open the terrace again in early May.']}},
  /* ORCH-3597: the Reviewer marked it ready: its words lead the card; the card and its row keep the ticket's name */
@@ -150,7 +150,7 @@ window.SWIPE_ITEMS=[
   why:'The Reviewer checked: You picked B; 1 picture of the built result.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. Nothing else starts.',
   files:[{label:'Autumn banner',type:'img',src:'assets/wide-banner.png'}],preview:{type:'doc',progress:{done:2,total:2},steps:['Draw two posters','Build the one you picked']}},
  {id:'x5',kind:'check',kindLabel:'Test results',icon:'image',ticket:'DT-65',ticketId:'DT-65',ticketTitle:'Menu board',title:'Pictures for the new menu board',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. The print shop gets all twelve files.',
+  why:'All 2 steps are done, each with evidence.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. The print shop gets all twelve files.',
   files:[{label:'Autumn banner',type:'img',src:'assets/wide-banner.png'},{label:'Menu on a phone',type:'img',src:'assets/tall-phone.png'},{label:'Shop icon',type:'img',src:'assets/tiny-icon.png'},
    {label:'Email on a computer',type:'img',src:'assets/email-desktop.png'},{label:'Email on a phone',type:'img',src:'assets/email-phone.png'},{label:'Website banner',type:'img',src:'assets/sale-banner.png'},
    {label:'Board layout A',type:'img',src:'assets/layout-a.png'},{label:'Board layout B',type:'img',src:'assets/layout-b.png'},{label:'Board layout C',type:'img',src:'assets/layout-c.png'},
@@ -277,8 +277,8 @@ window.SWIPE_ONE={id:'one1',kind:'choice',kindLabel:'Choose',icon:'cards',ticket
   if(p.type==='table'||p.chart)return ['Numbers','chart','look'];
   if(p.diff)return ['Changed words','diff','look'];
   if(p.status||(p.chips||[]).length)return ['Test results','check','look'];
-  return ['Document','file','look']};
- const put=list=>list.forEach(it=>{const [n,i,l]=of(it);it.kindLabel=n;it.icon=i;it.lane=l;it.laneName=LANE[l];
+  return [it.kind==='check'?'Result':'Document','file','look']};
+ const put=list=>list.forEach(it=>{const [n,i,l]=of(it);it.kindLabel=n;it.icon=i;it.lane=l;if(it.kind==='link')it.cardKind='put_live';it.laneName=LANE[l];
   if(it.kind==='check'&&it.preview&&it.preview.headline){it.title=it.preview.headline;delete it.preview.headline}});
  put(window.SWIPE_ITEMS);if(window.SWIPE_ONE)put([window.SWIPE_ONE]);
  window.SWIPE_ITEMS=window.SWIPE_ITEMS.map((it,i)=>[it,i]).sort((a,b)=>ORDER.indexOf(a[0].lane)-ORDER.indexOf(b[0].lane)||a[1]-b[1]).map(x=>x[0])})();
@@ -299,7 +299,7 @@ window.SWIPE_ONE={id:'one1',kind:'choice',kindLabel:'Choose',icon:'cards',ticket
   if(it.kindLabel==='Test results'&&!(it.preview&&it.preview.status&&it.preview.status.tone==='failed'))return ['quick','small and tested'];
   if(it.proposal&&it.proposal.verdict==='accept')return ['quick','the Reviewer proposes to accept'];
   if(it.oneTap)return ['quick','one tap, and you can undo it'];
-  if(it.kindLabel==='Document'&&!it.files)return ['quick','small and tested'];
+  if((it.kindLabel==='Document'||it.kindLabel==='Result')&&!it.files)return ['quick','small and tested'];
   return ['short',it.kindLabel==='Question'||it.kindLabel==='Choice'?'one clear question':'needs a look']};
  const put=list=>list.forEach(it=>{const [g,why]=of(it);it.attention={group:g,name:G[g],why}});
  put(window.SWIPE_ITEMS);if(window.SWIPE_ONE)put([window.SWIPE_ONE]);
@@ -309,7 +309,7 @@ window.SWIPE_ONE={id:'one1',kind:'choice',kindLabel:'Choose',icon:'cards',ticket
    bar; saving part is fine. In Take your time (you sort the ideas yourself), in the Look at the result lane. */
 (()=>{if(/[?&]decide=0\b/.test(location.search))return;/* on by default since ORCH-2408 */const L=window.SWIPE_ITEMS,at=L.findIndex(it=>it.lane==='proposed');
  const ideas=['One winter with a heat pump: the Meier family, 3 short posts','Advent calendar with 24 saving tips','Answer the 5 most asked questions, one per week','60-second video with an installer (CHF 900 for the filming)','Live question hour on LinkedIn'];
- L.splice(at<0?L.length:at,0,{id:'i1',kind:'draft',kindLabel:'Document',icon:'file',lane:'look',laneName:'Look at the result',ticket:'NOR-76',ticketId:'t_nor76',ticketTitle:'Content ideas for December',
+ L.splice(at<0?L.length:at,0,{id:'i1',kind:'draft',kindLabel:'Ideas',icon:'file',lane:'look',laneName:'Look at the result',ticket:'NOR-76',ticketId:'t_nor76',ticketTitle:'Content ideas for December',
   title:'Content ideas for December',text:'Which content ideas should the helper work out?',ifWait:'Nothing is held up. December planning starts next week.',
   facts:['Posts with a real customer got 3 times more clicks than product posts in October','Video is missing: 0 of 22 posts last month','Three ideas need no budget'],
   ideas,preview:{type:'doc',steps:ideas},attention:{group:'time',name:'Take your time',why:'you sort the ideas yourself'}})})();

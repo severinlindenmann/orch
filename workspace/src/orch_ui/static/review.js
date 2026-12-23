@@ -70,10 +70,10 @@
 (()=>{'use strict';const UI=window.UI=window.UI||{};
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
 const KIND={draft:['Draft','page'],check:['Review','check'],link:['Publish','link'],choice:['Choose','cards'],plan:['Plan','note'],run:['Run','code'],stuck:['Blocked','pause']};
-/* The twelve kinds of card in four families (owner's pick R3 B, 25 Nov 2026; orch/cardkinds.py names them on every
+/* The kinds of card in four families (owner's pick R3 B, 25 Nov 2026; orch/cardkinds.py names them on every
    stack item as card_kind {family, kind, name, lane}). A card without one (a page's own card: stuck, a Factory draft)
    gets its lane from its plain kind. Lanes are the list's groups, in order (R2 A): what holds up work first. */
-const CARD_ICON={question:'comment',choice:'cards',before_after:'compare',pictures:'image',document:'file',changed_words:'diff',numbers:'chart',test_results:'check',check_result:'check',put_live:'link',run_it:'code',try_yourself:'user',stuck:'pause'};
+const CARD_ICON={question:'comment',choice:'cards',before_after:'compare',pictures:'image',document:'file',result:'file',ideas:'file',changed_words:'diff',numbers:'chart',test_results:'check',check_result:'check',put_live:'link',run_it:'code',try_yourself:'user',stuck:'pause'};
 const LANES={holds_up:'Holds up work now',click:'Put it live',help:'Try it yourself',look:'Look at the result',proposed:'Checked by the Reviewer'};
 const LANE_ORDER=Object.keys(LANES);
 const PLAIN_LANE={choice:'holds_up',stuck:'holds_up',link:'click',run:'help'};
@@ -153,6 +153,9 @@ const mapCard=(c,api,now)=>{const k0=c.card||{},head=resultTitle(k0),k=head?Obje
   inList:c.closes_in_list&&typeof c.closes_in_list==='object'?{got:typeof c.closes_in_list.got==='string'?c.closes_in_list.got.slice(0,200):'',tested:c.closes_in_list.tested===true}:undefined,attention:attentionOf(c),due:typeof c.due==='string'&&toDate(c.due)?c.due:'',text:typeof c.text==='string'?c.text:'',ifWait:typeof c.if_wait==='string'?c.if_wait.slice(0,200):'',said:mapSaid(c.said,now),facts:(Array.isArray(c.facts)?c.facts:[]).filter(f=>typeof f==='string'&&f.trim()).slice(0,4).map(f=>f.slice(0,200)),ideas:(Array.isArray(c.ideas)?c.ideas:[]).filter(f=>typeof f==='string'&&f.trim()).slice(0,12).map(f=>f.slice(0,200)),links:(Array.isArray(c.links)?c.links:[]).map(l=>l&&{label:String(l.label||'').slice(0,60),url:safeOpen(l.url)}).filter(l=>l&&l.label&&l.url).slice(0,5),group:typeof c.group==='string'?c.group:'',files:mapFiles(k.files,c,api),answers:(Array.isArray(c.answers)?c.answers:[]).filter(x=>x&&typeof x.label==='string'&&typeof x.picked==='string'&&x.label&&x.picked).slice(0,4).map(x=>({label:x.label.slice(0,40),picked:x.picked})),suggest:k.kind!=='choice'&&(c.recommended==='ok'||c.recommended==='no')?c.recommended:undefined,oneTap:c.one_tap===true&&k.kind==='choice',phoneMissing:Number.isInteger(c.phone_missing)&&c.phone_missing>0?Math.min(c.phone_missing,99):0}};
 
 /* ---------- Answers: words, pill, record ---------- */
+/* ORCH-4896 (owner, 22 Dec): one name for the click that puts something live, on the button, in the strip and in Answered;
+   the stored answer keeps the card's own label. Another label of a link card ("Send it") stays. */
+const liveWord=(w,link)=>/^merge$/i.test(w)||(link&&/^(looks good|publish)$/i.test(w))?'Put it live':w;
 const verdictWord=e=>{const d=e.decision||{},k=e.card||{},n=(d.changes||[]).length;
  switch(d.action){
   case 'use':return 'Use '+d.picked;
@@ -161,7 +164,7 @@ const verdictWord=e=>{const d=e.decision||{},k=e.card||{},n=(d.changes||[]).leng
   case 'none_of_these':return 'None of these';
   case 'dont':return k.kind==='check'?(k.no_label||'Keep working'):"Don't do";
   /* ORCH-4884: an ideas answer says how it was sorted, in the words of the Undo strip */
-  case 'approve':if(d.ideas&&UI.ideasWord){const s=d.ideas,c=w=>(Array.isArray(s[w])?s[w].length:0);return UI.ideasWord(s,c('keep')+c('no')+c('later'))}return d.allows||k.ok_label||'Looks good';
+  case 'approve':if(d.ideas&&UI.ideasWord){const s=d.ideas,c=w=>(Array.isArray(s[w])?s[w].length:0);return UI.ideasWord(s,c('keep')+c('no')+c('later'))}return liveWord(d.allows||k.ok_label||'Looks good',k.kind==='link');
   default:return d.summary||'Answered'}};
 const verdictClass=e=>{const a=(e.decision||{}).action;return a==='dont'||a==='none_of_these'?'no':a==='send_back'?'talk':'ok'};
 
@@ -248,15 +251,16 @@ UI.answerRecord=(e,o)=>{o=o||{};const d=e.decision||{},k=e.card||{},c=el('articl
  if(lines.length){const b=el('div','decision-words');lines.forEach(x=>b.append(el('p','',x)));c.append(b)}
  const f=el('div','decision-foot'),first=Object.keys((e.shown||{}).files||{})[0];
  if(o.fileUrl&&first){const a=el('a','btn ghost sm','View reviewed version');a.href=o.fileUrl(e,'reviewed/'+(((e.shown||{}).copy||'').replace(/^reviewed\//,'').replace(/\/$/,''))+'/'+first);a.target='_blank';a.rel='noopener';f.append(a)}
- f.append(el('span','',d.replaced_by?'Replaced by a later answer.':d.replaces?'Replaces your earlier answer.':d.action==='send_back'&&(e.card||{}).kind==='check'?'Your note went to the helper for a new version.':'Kept exactly as you saw it.'));
+ /* ORCH-4896: "Kept exactly as you saw it." only when the card showed a file or a picture */
+ const said=d.replaced_by?'Replaced by a later answer.':d.replaces?'Replaces your earlier answer.':d.action==='send_back'&&(e.card||{}).kind==='check'?'Your note went to the helper for a new version.':th.length||first?'Kept exactly as you saw it.':'';if(said)f.append(el('span','',said));
  if(d.replaced_by)c.classList.add('replaced');
- c.append(f);return c};
+ if(said||(o.fileUrl&&first))c.append(f);return c};
 
 /* "What applies now": the newest answer that no later one replaced, with its changes. */
 UI.appliesNow=(entries,o)=>{o=o||{};const live=(entries||[]).filter(e=>e.decision&&!e.decision.replaced_by);if(!live.length)return null;
  const e=live.slice().sort((a,b)=>(toDate(b.at)||0)-(toDate(a.at)||0))[0],d=e.decision,k=e.card||{},s=el('section','decision now');
  s.setAttribute('aria-label','What applies now');s.append(el('p','eyebrow','What applies now'));
- const h=el('h2','',d.summary||verdictWord(e));h.style.cssText='margin:0;font-size:20px;line-height:28px';s.append(h);
+ const h=el('h2','',d.summary?liveWord(d.summary,false):verdictWord(e));h.style.cssText='margin:0;font-size:20px;line-height:28px';s.append(h);
  if((d.changes||[]).length){const ol=el('ol');ol.style.cssText='margin:0;padding-left:20px;display:grid;gap:4px';d.changes.forEach(x=>ol.append(el('li','',x)));s.append(ol)}
  const next=d.next||(verdictClass(e)==='ok'?k.then:'');if(next){const p=el('p','decision-by');p.style.margin='0';p.append(el('strong','','Next: '),next);s.append(p)}
  return s};
@@ -356,7 +360,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   const w=note&&note.changes,files=w&&Array.isArray(w.files)?w.files:[];if(w&&(w.text||(w.pins||[]).length||files.length))body.note={text:w.text||'',pins:(w.pins||[]).map((p,i)=>({n:p.n||i+1,on:p.on||'',x:p.x,y:p.y,text:p.text}))};
   if(files.length)Object.defineProperty(body,'files',{value:files,enumerable:false});/* uploaded at save time (after Undo), never sent with the answer */
   if(note&&note.ideas)body.note={...(body.note||{}),ideas:note.ideas};/* ORCH-2186: how the ideas were sorted (Keep / Later / No) */
-  if(round&&groupOf(it)===round.group){round.decided=round.decided.filter(x=>x.id!==it.id);round.decided.push({id:it.id,title:it.title,word:verdict==='ok'?(note&&note.ideas?UI.ideasWord(note.ideas,(it.ideas||[]).length):it.okLabel||'Looks good'):verdict==='discard'?'Discarded':verdict==='no'?(it.noLabel||(it.kind==='check'?'Send back':"Don't do")):'Comment'})}
+  if(round&&groupOf(it)===round.group){round.decided=round.decided.filter(x=>x.id!==it.id);round.decided.push({id:it.id,title:it.title,word:verdict==='ok'?(note&&note.ideas?UI.ideasWord(note.ideas,(it.ideas||[]).length):liveWord(it.okLabel||'Looks good',it.cardKind==='put_live')):verdict==='discard'?'Discarded':verdict==='no'?(it.noLabel||(it.kind==='check'?'Send back':"Don't do")):'Comment'})}
   each(it).forEach(x=>gone.add(sig(x)));syncGroups();if(api.hold)each(it).forEach(x=>api.hold(x,verdict));/* ORCH-548: the page shows the outcome at once, not after the save */
   /* held for o.hold ms first: Undo in that time takes the answer back for real (nothing was saved); leaving the page
      or a newer answer saves it at once */
@@ -453,5 +457,5 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  if(typeof window.addEventListener==='function'){window.addEventListener('pagehide',onLeave);window.addEventListener('visibilitychange',onHide)}
  return {reload:()=>load(true),show:setView,syncBar,get group(){return round?round.group:''},pick:pickGroup,destroy:()=>{onLeave();alive=false;if(bar)bar.destroy();clearInterval(timer);if(typeof window.removeEventListener==='function'){window.removeEventListener('pagehide',onLeave);window.removeEventListener('visibilitychange',onHide)}},get deck(){return deck},tick,get held(){return held.size}};
 };
-UI.review={foldResults,weigh,laneOf:c=>cardKindOf(c).lane,mapCard,verdictWord,fmtTime,fmtDue,mapPreview,recordTitle,ticketLine,LANES,laneRank,GROUPS,ROUND};
+UI.review={foldResults,weigh,laneOf:c=>cardKindOf(c).lane,mapCard,verdictWord,liveWord,fmtTime,fmtDue,mapPreview,recordTitle,ticketLine,LANES,laneRank,GROUPS,ROUND};
 })();
