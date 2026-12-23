@@ -182,6 +182,7 @@ MCP_GONE = _mcp_page(
     "Go back to orch and press Sign in again.",
 )
 PING_PATH = "/api/ping"
+TERM_OPEN_SLOW_MS = 2000  # a terminal's first screen later than this is `info` in the debug log (ORCH-5299)
 
 
 def ping_timing(t_in: float, t_out: float) -> str:
@@ -2640,13 +2641,40 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         tid = (parse_qs(query).get("ticket") or [""])[0]
         # this stream's id: the one page that types is named by it (ORCH-883)
         page = secrets.token_urlsafe(12)
+        t0 = time.monotonic()
         w = termbridge.join(self.root, self.orch_bin, tid, page)
+        found = time.monotonic()
+        told = []
+
+        def opened(state: str) -> None:
+            """ORCH-5299: one line per open in the debug log (contracts/diag.md, `term.open`): how long finding
+            the session took and when the first screen (or the reason there is none) went out, so a report of
+            a terminal that stays empty shows where the time went. Never the screen's content."""
+            if told or not diag:
+                return
+            told.append(state)
+            ms = int((time.monotonic() - t0) * 1000)
+            diag.log(
+                "term.open",
+                "debug" if state == "screen" and ms < TERM_OPEN_SLOW_MS else "info",
+                root=self.root,
+                ticket=tid if termbridge.termsession.TID.fullmatch(tid) else None,
+                state=state,
+                find_ms=int((found - t0) * 1000),
+                ms=ms,
+            )
+
         if w == "busy":
+            opened("busy")
             return self._send(503, b"Too many open terminals.", "text/plain")
 
         def write(b: bytes) -> None:
             self.wfile.write(b)
             self.wfile.flush()
+            if not told and b.startswith(b"event: screen\n"):
+                opened("screen")
+            elif not told and b.startswith(b"event: end\n"):
+                opened(w if isinstance(w, str) else "ended")
 
         def gone() -> bool:  # the page closed, or its sign-in ended (Sign out everywhere, a link used twice)
             return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
@@ -2673,6 +2701,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
+            opened("gone")  # the page left (or its sign-in ended) before a screen went out
             if not isinstance(w, str):
                 termbridge.leave(w, page)
 
