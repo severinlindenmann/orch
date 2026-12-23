@@ -212,7 +212,7 @@ def _accordion_ok(i):
         _opt(i, "detail", lambda v: isinstance(v, list) and len(v) <= 12 and all(map(_detail_ok, v)))
         and _opt(i, "tickets", lambda v: isinstance(v, list) and len(v) <= 10 and all(map(_ticket_ref_ok, v)))
         and _opt(i, "toggle", _toggle_ok)
-        and _opt(i, "actions", lambda v: isinstance(v, list) and len(v) <= 4 and all(map(_row_action_ok, v)))
+        and _opt(i, "actions", lambda v: isinstance(v, list) and len(v) <= 5 and all(map(_row_action_ok, v)))
     )
 
 

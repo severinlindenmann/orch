@@ -15,6 +15,11 @@ refresh`, and the key-store record inventory.py reads) and the workspace's own `
 How each tool gets the list is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of
 one start and writes one per-run file without any key in it (`.orch/run/mcp-<run>.json`, removed with the
 run's other files).
+
+An entry may name `blocked_tools` (ORCH-4595): tools of that server helpers do not get (a read-only Drive).
+The list is part of the entry, so a change needs a new OK. Each helper tool blocks them its own way (adapter
+`block_args`, or disabled_tools in the table); a tool that cannot is not handed that server at all. This keeps
+a helper from being offered a tool; it is no lock against a helper that calls the service by itself.
 """
 
 from __future__ import annotations
@@ -37,7 +42,9 @@ SHORT = 16  # hex characters of the version a person sees and confirms (64 bits)
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MAX_TABLE = 32 * 1024  # a config override longer than this would not fit a command line everywhere
 RECORD = "mcp"  # the key-store record that holds the person's OKs: {"ok": {name: version}}
-SHAPE_KEYS = {"command", "args", "url", "type", "label"}  # what orch hands over; anything else needs a key
+SHAPE_KEYS = {"command", "args", "url", "type", "label", "blocked_tools"}  # anything else needs a key
+TOOL_RE = re.compile(r"^[A-Za-z0-9_./-]{1,128}\Z")  # one tool of a server, by its exact name; no patterns
+MAX_BLOCKED = 200
 KEY_KEYS = {"env", "headers", "profile", "http_headers", "env_http_headers", "bearer_token_env_var"}
 SETTING = "tool_mcp"  # workspace.tool_mcp = "on": the tools' own servers stay in helper runs too (orch home)
 TOOL_MCP = ("off", "on")
@@ -105,11 +112,32 @@ def workspace_servers(root: Path) -> dict[str, dict]:
     return inventory.workspace_servers(root)
 
 
+def blocked(server) -> list[str] | None:
+    """The tools an entry blocks, each once; None when its list is not readable (not handed over)."""
+    names = server.get("blocked_tools", []) if isinstance(server, dict) else []
+    if not isinstance(names, list) or len(names) > MAX_BLOCKED:
+        return None
+    if not all(isinstance(n, str) and TOOL_RE.match(n) for n in names):
+        return None
+    return list(dict.fromkeys(names))
+
+
 def shape(server) -> tuple[dict | None, str | None]:
     """(the server as orch hands it over, None) or (None, why it is not handed over). The shape is
-    {"command": str, "args": [str]} or {"url": "https://..."}; a `command` list is split into both."""
+    {"command": str, "args": [str]} or {"url": "https://..."}, with "blocked_tools": [str] when it blocks
+    some; a `command` list is split into both."""
     if not isinstance(server, dict):
         return None, "it is not a server entry"
+    off = blocked(server)
+    if off is None:
+        return None, f"its blocked tools are not a list of at most {MAX_BLOCKED} exact tool names"
+    got, why = _shape(server)
+    if got is not None and off:
+        got["blocked_tools"] = off
+    return got, why
+
+
+def _shape(server: dict) -> tuple[dict | None, str | None]:
     if any(server.get(k) for k in KEY_KEYS):
         return None, "it holds a key itself; give it its key with orch mcp signin instead"
     extra = set(server) - SHAPE_KEYS - KEY_KEYS
@@ -188,6 +216,8 @@ def entries(root: Path) -> list[dict]:
                 e["version"] = version(raw)
                 if isinstance(raw.get("label"), str):
                     e["label"] = raw["label"][:64]
+                if blocked(raw):
+                    e["blocked_tools"] = blocked(raw)
             got, why = shape(raw)
             if not NAME_RE.match(name):
                 e.update(state="bad-name", why="a name uses lower-case letters, digits, dash and underscore")
@@ -256,9 +286,11 @@ def add(
     command: list[str] | None = None,
     url: str | None = None,
     label: str | None = None,
+    block: list[str] | None = None,
 ) -> dict:
     """Add or change a workspace server. Refused for an admin name, a bad name or a bad shape. It waits for a
-    person's OK (approve) before helpers get it."""
+    person's OK (approve) before helpers get it. block: the tools helpers do not get; None keeps the list a
+    server of this name already has (a change of its address never unblocks a tool), [] clears it."""
     name = check_name(name)
     if name in admin_servers(root):
         raise Refused(f"The relay admin shares a server named {name}; choose another name.")
@@ -267,14 +299,19 @@ def add(
     server: dict = {"command": list(command)} if command else {"url": url}
     if label:
         server["label"] = label
+    doc = _ws_doc(root)
+    if block is None:
+        old = doc["servers"].get(name)
+        block = old.get("blocked_tools") if isinstance(old, dict) else None
+    if block:
+        server["blocked_tools"] = list(dict.fromkeys(block)) if isinstance(block, list) else block
     if shape(server)[0] is None:
         raise Refused(f"This server cannot be added: {shape(server)[1]}.")
-    doc = _ws_doc(root)
     if name not in doc["servers"] and len(doc["servers"]) >= MAX_SERVERS:
         raise Refused(f"The workspace list holds at most {MAX_SERVERS} servers.")
     doc["servers"][name] = server
     _ws_write(root, doc)
-    return {"name": name, "version": version(server)}
+    return {"name": name, "version": version(server), "blocked_tools": blocked(server) or []}
 
 
 def remove(root: Path, name: str) -> bool:
@@ -643,6 +680,8 @@ def toml_table(
                 if not entry.get("env"):
                     entry.pop("env", None)
                 entry["env_vars"] = [a["env"]]  # passed through from the run's env by name
+        if s.get("blocked_tools"):
+            entry["disabled_tools"] = s["blocked_tools"]
         table[name] = entry
     if strict:
         for name in own:
@@ -656,6 +695,21 @@ def _insert(argv: list[str], extra: list[str]) -> list[str]:
     rest of orch looks for them."""
     i = argv.index("--") if "--" in argv else len(argv)
     return [*argv[:i], *extra, *argv[i:]]
+
+
+def block_args(spec: dict, servers: dict[str, dict]) -> list[str]:
+    """The start options that block single tools: the adapter's `block_args` once per blocked tool. {tool_id}:
+    the name as the tool shows it to its model (any other character than a letter, digit, _ or - is a _ there;
+    a rule with the raw name would silently match nothing)."""
+    out: list[str] = []
+    for name, s in servers.items():
+        for t in s.get("blocked_tools") or []:
+            words = {"{server}": name, "{tool}": t, "{tool_id}": re.sub(r"[^A-Za-z0-9_-]", "_", t)}
+            out += [
+                re.sub(r"\{(?:server|tool|tool_id)\}", lambda m, w=words: w[m.group()], x)
+                for x in spec["block_args"]
+            ]
+    return out
 
 
 def _has_help(binary: str | None, word: str) -> bool:
@@ -721,6 +775,11 @@ def hand_over(
             # Copilot: not tested to fill a variable in a header or env, so a signed-in server is left out
             skipped += [f"{n} (its sign-in cannot be handed to {label} yet)" for n in sorted(auth)]
             servers = {n: s for n, s in servers.items() if n not in auth}
+        if fmt != "toml-table/1" and not spec.get("block_args"):
+            # no way to block a single tool: the whole server stays out, never all of its tools
+            cannot = sorted(n for n, s in servers.items() if s.get("blocked_tools"))
+            skipped += [f"{n} (orch cannot block single tools in {label})" for n in cannot]
+            servers = {n: s for n, s in servers.items() if n not in cannot}
         if fmt in ("servers-json/1", "local-json/1"):
             doc = servers_json_doc(servers, auth) if fmt == "servers-json/1" else local_json_doc(servers)
             if not servers and not strict:
@@ -731,6 +790,8 @@ def hand_over(
 
             runs._atomic(f, json.dumps(doc, indent=2) + "\n", 0o600)
             extra += [x.replace("{mcp_file}", str(f)) for x in spec.get("args") or []]
+            if spec.get("block_args"):
+                extra += block_args(spec, servers)
             if strict:
                 extra += list(spec.get("strict_args") or [])
                 off = spec.get("own_off")
