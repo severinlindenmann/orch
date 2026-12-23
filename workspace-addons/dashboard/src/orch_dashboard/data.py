@@ -3271,6 +3271,13 @@ def publish_connected(root: Path, orch_bin: str | None) -> bool:
     return isinstance(who, dict) and isinstance(who.get("id"), str) and bool(who["id"]) and "error" not in who
 
 
+def publish_limit_mb(root: Path) -> int | None:
+    """The biggest file the sharing server takes, as it said when it was last asked (publish_connected asks it)."""
+    saved = _load(root / ".orch" / "secrets" / "publish.json")
+    mb = saved.get("max_file_mb") if isinstance(saved, dict) else None
+    return mb if type(mb) is int and mb > 0 else None
+
+
 def load_app_env(root: Path, orch_bin: str | None, name) -> dict:
     """The names of a published app's own variables and when each was set (ORCH-2590). The server never gives a
     value back, and only names and times pass here. `unreachable` when Publish gave no answer."""
@@ -3339,6 +3346,8 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
         last = _LINKS_LAST.get(str(root))
         return {**last, "unreachable": True} if last else {"links": [], "apps": [], "unreachable": True}
     out = _links_from(root, raw)
+    if mb := publish_limit_mb(root):  # for the Share a file window
+        out["max_file_mb"] = mb
     _LINKS_LAST[str(root)] = {"links": out["links"], "apps": out["apps"]}
     return out
 

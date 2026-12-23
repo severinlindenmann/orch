@@ -216,22 +216,22 @@ def without_terminal(env: dict[str, str]) -> dict[str, str]:
 
 
 HANDED = "ORCH_HANDED_ENV"  # names only, never a value
-MCP_PREFIX = "ORCH_MCP_"  # mcpsignin.PREFIX: a server's sign-in token
+MCP_PREFIX = "ORCH_MCP_"  # mcpdoor.KEY_ENV (the key of a run's MCP door), and the tokens an older orch handed
 
 
 def mark_handed(env: dict[str, str], names) -> dict[str, str]:
     """`env` with the names of the sign-in values orch put into it for this one helper (a key, a gateway's
-    address and token, MCP tokens) written down in HANDED, so a start made from inside that helper can leave
-    them behind (without_handed, ORCH-5165)."""
+    address and token) written down in HANDED, so a start made from inside that helper can leave them
+    behind (without_handed, ORCH-5165)."""
     old = [n for n in env.get(HANDED, "").split(",") if n]
     new = list(dict.fromkeys([*old, *(n for n in names if n)]))
     return {**env, HANDED: ",".join(new)} if new else dict(env)
 
 
 def without_handed(env: dict[str, str]) -> dict[str, str]:
-    """`env` without what orch handed to the helper this start comes from: every name in HANDED, every MCP
-    token, and HANDED itself. A new helper gets its own from its own start, or none. A person's own shell
-    has no HANDED, so their own sign-in settings stay (R1.4)."""
+    """`env` without what orch handed to the helper this start comes from: every name in HANDED, the key
+    of its MCP door, and HANDED itself. A new helper gets its own from its own start, or none. A person's
+    own shell has no HANDED, so their own sign-in settings stay (R1.4)."""
     fold = str.upper if os.name == "nt" else str  # Windows: names are one whatever their case
     gone = {fold(n) for n in env.get(HANDED, "").split(",") if n} | {HANDED}
     return {k: v for k, v in env.items() if fold(k) not in gone and not fold(k).startswith(MCP_PREFIX)}
