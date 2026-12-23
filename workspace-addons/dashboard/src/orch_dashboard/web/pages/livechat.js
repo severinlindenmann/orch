@@ -39,12 +39,12 @@ function liveChatWho(by) {
 const LIVE_CHAT_STATUS = {review:'Review', done:'Done', active:'Working', todo:'To do', ready:'To do', blocked:'Blocked'};
 function liveChatEvent(e) {
   const text = String(e.text || '').trim(), by = String(e.by || '');
-  if (/^(?:[A-Z][\w.-]*(?: [A-Z][\w.-]*){0,2}|The agent) started$/.test(text) || /^Automation started (?:an agent run|a helper)\b/i.test(text)) return 'The helper started';
+  if (/^(?:[A-Z][\w.-]*(?: [A-Z][\w.-]*){0,2}|The (?:agent|helper)) started$/.test(text) || /^Automation started (?:an agent run|a helper)\b/i.test(text)) return 'The helper started';
   if (/finished the work and sent it to /i.test(text)) return 'The helper finished and sent it for review';
-  if (/^The agent stopped before the work was finished/i.test(text)) return 'The helper stopped before the work was finished';
+  if (/^The (?:agent|helper) stopped before the work was finished/i.test(text)) return 'The helper stopped before the work was finished';
   if (/^Sent the helper on\b/i.test(text)) return 'The helper was sent on: it had stopped with open steps';
   // ORCH-3273: a pull request or link the helper put on the ticket, and a pull request merged, in their place in the talk
-  const ref = /^Added reference (https?:\/\/\S+)$/.exec(text);
+  const ref = /^Added (?:link|reference) (https?:\/\/\S+)$/.exec(text);
   if (ref) { const pr = /\/pull\/(\d+)/.exec(ref[1]); return pr ? 'Pull request ' + pr[1] + ' is on the ticket' : 'A link was added to the ticket'; }
   const merged = /^Merged https:\/\/github\.com\/\S+?\/pull\/(\d+) with the group/.exec(text);
   if (merged) return 'Pull request ' + merged[1] + ' was merged';
