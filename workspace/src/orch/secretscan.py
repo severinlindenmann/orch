@@ -922,6 +922,39 @@ def _value_shape(value: str) -> bool:
     return not _names_a_value(first.rstrip(",;`"))  # `token: String` in backticks: the type, not "String`"
 
 
+# ORCH-5205: a test script that sets a dummy cookie (`document.cookie='kept=1; path=/'`, `session=1`) was
+# refused in every file that is no code file by its name (a `.command` script, a note, a file inside a zip).
+# In a text a number of one or two digits after a secret name is a flag or a count, never a key (`session=1`,
+# `token=0`; digits followed by more words stay judged as before, and so does `pin: 1234`). After a cookie
+# name a cookie text (`name=value; name=value`) is no value when each pair is such a number or a cookie
+# setting (path, max-age, ...) with nothing random in it; the names inside it are still judged one by one.
+_VALUE_END = r"\s*+(?:[,;)\]}](?=[\s\"'`)\]},;]|\Z)|\Z)"  # the value ends here: nothing is joined to it
+_SMALL_NUMBER = re.compile(r"[\"'`]?+\d{1,2}+[\"'`]?+" + _VALUE_END)
+_COOKIE_END = re.compile(_VALUE_END)
+_COOKIE_SETTINGS = frozenset(
+    "path domain max-age expires samesite secure httponly partitioned priority".split()
+)
+
+
+def _dummy_cookie(value: str) -> bool:
+    """Is the text after a cookie name a cookie text whose pairs are all small numbers or cookie settings?"""
+    q = _quoted(value.strip())
+    if q is not None and _COOKIE_END.match(q[1]) is None:
+        return False  # 'kept=1' + more: what is joined to it is not read here
+    pairs = [p.strip() for p in (q[0] if q is not None else value).split(";")]
+    seen = False
+    for pair in filter(None, pairs):
+        name, eq, v = (x.strip() for x in pair.partition("="))
+        if name.lower() in _COOKIE_SETTINGS:
+            if _random_piece(v):
+                return False
+        elif not eq or re.fullmatch(r"[\w.-]++", name) is None or re.fullmatch(r"\d{1,2}+", v) is None:
+            return False
+        else:
+            seen = True
+    return seen
+
+
 # an empty pair of quotes with a word right after it (not a third quote: a docstring)
 _DOUBLED = re.compile(r"""(["'])\1(?=[^\s,;:)\]}+"'`])""")
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
@@ -965,6 +998,10 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         # Only quoted code (backticks, a fenced block) and a literal of plain letters (a key or state name);
         # prose, a bare word, or a literal with digits or other marks keeps the text rule.
         return _literal(t[start:], name=name, test=test, lenient=True)
+    if _SMALL_NUMBER.match(t, start) is not None:
+        return False  # session=1, token=0: a flag or a count (ORCH-5205)
+    if words[-1] in ("cookie", "cookies") and _dummy_cookie(t[start:]):
+        return False  # document.cookie='kept=1; path=/': a cookie text with no value in it (ORCH-5205)
     bold = _BOLD_END.match(t, start)
     if bold is not None and not _kv_shape(t[:start] + " " + t[bold.end() :], code, test):
         return False  # no value without the bold marks: none with them
