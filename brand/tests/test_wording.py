@@ -22,7 +22,7 @@ NEVER = [
     "Request", "Requests", "Job", "Issue", "Todo", "Subtask", "Over to you", "Approval",
     "Sign-off", "Recommended", "Proof", "Artifact", "Scheduler", "Cron", "Schedule", "Bot", "NetBird",
     "Peer", "Node", "Sign", "Signed", "Signature", "signed", "signature", "Agent", "Agents", "Projects", "Nudge",
-    "Stuck",
+    "Stuck", "On hold",
 ]  # fmt: skip
 # "Inbox" is the drop place's word since the owner approved draft M (ORCH-3997 q7, ORCH-4001); "Needs you" stays
 # the word for what waits for the person.

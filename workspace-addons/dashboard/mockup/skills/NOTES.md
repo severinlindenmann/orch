@@ -52,3 +52,8 @@
   here; each keeps its normal switch. A new row "Claude account skills" (In your Claude account, last in the list) is
   the one switch for the skills of the signed-in account, off by default. It shows only while personal skills are off
   in the workspace. Demo: the row off, some of this computer's skills turned on.
+
+- ORCH-5057: Edit a skill starts with What it does and Steps, Cancel and Save right under them; the header's other
+  fields follow under "More about this skill" (`.sheet-section`, no toggle). Connected services and Logins offer Ask
+  the helper beside the command (the mockup's `data-chat` sends it to the Chat mockup). An empty Connected services tab
+  says it once, in its empty state.
