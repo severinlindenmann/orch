@@ -1313,7 +1313,7 @@ def add_account(
     if same and all(a.get("removed") for a in same):  # on no list: only bringing it back gets the person on
         raise Refused(
             f"'{same[0]['label']}', the account of {provider} with the name {name}, was removed. "
-            f"Bring it back: orch usage restore \"{same[0]['label']}\"."
+            f'Bring it back: orch usage restore "{same[0]["label"]}".'
         )
     if same:
         raise Refused(f"An account of {provider} with the name {name} is already listed.")

@@ -64,7 +64,9 @@ def test_a_gateway_added_under_the_name_of_a_removed_one_is_refused_not_saved_un
     gone["gateway"] = {"keyname": "usage-gateway-key001", "kind": "anthropic"}
     _write(ws, [gone])
     saved = []
-    monkeypatch.setattr("orch.gateway.list_models", lambda *a, **k: ["gw-opus-4", "gw-sonnet-4", "gw-haiku-4"])
+    monkeypatch.setattr(
+        "orch.gateway.list_models", lambda *a, **k: ["gw-opus-4", "gw-sonnet-4", "gw-haiku-4"]
+    )
     monkeypatch.setattr(gateway, "bearer", lambda url, cred, kind="databricks": "t")
     monkeypatch.setattr(gateway, "save_key", lambda *a, **k: saved.append(a))
     monkeypatch.setattr(gateway, "remember_models", lambda *a, **k: None)
@@ -85,7 +87,9 @@ def test_a_limit_over_all_accounts_of_a_provider_comes_along_from_the_workspaces
     doc = {"schema": store.SCHEMA, "accounts": [_credit(1, "Key main", 1)], "together": [limit]}
     (old / "accounts.json").write_text(json.dumps(doc), encoding="utf-8")
     got = store.load(ws)
-    assert store.usage_dir(ws) != old and (old / computer.MOVED).exists()  # taken over into the computer's folder
+    assert (
+        store.usage_dir(ws) != old and (old / computer.MOVED).exists()
+    )  # taken over into the computer's folder
     assert [a["label"] for a in got["accounts"]] == ["Key main"]
     assert got["together"] == [limit]
 
@@ -255,7 +259,9 @@ def test_a_place_until_a_date_names_the_day_in_the_history(zone):
     zone("America/New_York")
     accounts = [_sub(1, "A", 1), _sub(2, "B", 2)]
     rows: list = []
-    store.set_order(accounts, accounts[1], rows, WHO, 1, end="2031-03-11T04:00:00Z")  # the end of 10 March there
+    store.set_order(
+        accounts, accounts[1], rows, WHO, 1, end="2031-03-11T04:00:00Z"
+    )  # the end of 10 March there
     assert rows[-1]["what"] == "order 2 to 1 until 2031-03-10"
 
 

@@ -311,7 +311,9 @@ def setup(
     if have is not None:
         if have.get("admin"):
             raise store.Refused(ADMIN_ONLY)
-        if have.get("removed"):  # on no list: a key saved for it would never be used, and nobody would see why
+        if have.get(
+            "removed"
+        ):  # on no list: a key saved for it would never be used, and nobody would see why
             raise store.Refused(
                 f"'{have['label']}' was removed. Bring it back: orch usage restore \"{have['label']}\"."
             )
