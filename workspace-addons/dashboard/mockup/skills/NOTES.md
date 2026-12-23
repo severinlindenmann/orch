@@ -45,6 +45,12 @@
   Check sign-in show as off ("Off for helpers here, like all account connectors"). The tab's intro line says add once (orch mcp add)
   and sign in once (orch mcp signin). Demo: playwright (no sign-in needed), CRM (sign in again), the switch off, Gmail off.
 
+- ORCH-5364 (off counts for every tool): the switch of a workspace or admin server sets orch's own "off here" mark, so
+  no helper tool gets it; while it is off the row has no "Helpers get it in …" line and no "… still sees it". A tool's
+  own server (From: Your computer) shows as off with "Off for helpers here: they get only the workspace's own services.
+  Move it over with orch mcp import" and no switch while helpers get only orch's list (the default); with
+  workspace.tool_mcp on it is on with its switch, as before.
+
 - ORCH-4622 (orch mcp import): a program that opens its own browser to sign in shows "Signs in on this computer" as its
   line and under Sign-in in the panel; nothing to press. Demo: Groceries.
 

@@ -138,11 +138,13 @@ def test_reach_words_from_adapter_data():
 def test_turn_off_takes_a_workspace_server_from_every_helper_tool(ws, tmp_path, monkeypatch):
     """The page's switch sets orch's own mark, so the handover leaves the server out for every tool: Claude,
     and Codex and Copilot too, which have no switch of their own for it."""
-    from orch import adapters, mcplist, runs
+    from orch import adapters, keystore, mcplist, runs
 
     server = {"url": "https://stock.example/mcp"}
     _ws_server(ws, "stock", server)
-    monkeypatch.setattr(mcplist, "oks", lambda root: {"stock": mcplist.version(server)})
+    kept = {"mcp": {"ok": {"stock": mcplist.version(server)}}}  # the key store's record, kept here
+    monkeypatch.setattr(keystore, "record_read", lambda root, name: kept.get(name))
+    monkeypatch.setattr(keystore, "record_write", lambda root, name, value: kept.__setitem__(name, value))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "nocodex"))
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "nocopilot"))
     monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config --disable-mcp-server")

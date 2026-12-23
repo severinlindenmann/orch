@@ -596,7 +596,9 @@ def test_a_server_turned_off_here_is_left_out_for_claude(proj):
     _two(proj)
     assert mcplist.set_off(proj, "crm", True) and not mcplist.set_off(proj, "crm", True)
     e = _by(proj)[("crm", "admin")]
-    assert e["state"] == "off" and "turned off here" in e["why"] and e["server"]  # its shape stays, for the sign-in
+    assert (
+        e["state"] == "off" and "turned off here" in e["why"] and e["server"]
+    )  # its shape stays, for the sign-in
     assert set(mcplist.handed(proj)) == {"docs"}
     mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
     assert set(json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text())["mcpServers"]) == {"docs"}
@@ -619,7 +621,7 @@ def test_a_server_turned_off_here_is_left_out_for_codex_also_with_its_own_of_tha
 
 def test_a_server_turned_off_here_is_left_out_for_copilot_also_with_its_own_of_that_name(proj, monkeypatch):
     _two(proj)
-    home = proj.parent / "cophome"
+    home = proj / "cophome"
     home.mkdir()
     (home / "mcp-config.json").write_text(json.dumps({"mcpServers": {"crm": {"command": "x"}}}))
     monkeypatch.setenv("COPILOT_HOME", str(home))
@@ -632,14 +634,17 @@ def test_a_server_turned_off_here_is_left_out_for_copilot_also_with_its_own_of_t
     assert set(json.loads(f.read_text())["mcpServers"]) == {"docs"}
     mcplist.set_off(proj, "crm", False)
     argv, _ = mcplist.hand_over(proj, "copilot", list(argv0), "r_1")
-    assert "--disable-mcp-server" not in argv and set(json.loads(f.read_text())["mcpServers"]) == {"crm", "docs"}
+    assert "--disable-mcp-server" not in argv and set(json.loads(f.read_text())["mcpServers"]) == {
+        "crm",
+        "docs",
+    }
 
 
 def test_the_list_says_off_here_and_a_removed_server_forgets_it(proj, run, person):
     _ws(proj, {"stock": {"url": "https://stock.example/mcp"}})
     mcplist.approve(proj, "stock")
     mcplist.set_off(proj, "stock", True)
-    assert "stock  (workspace): off here" in run("mcp", "list").out
+    assert "stock  (workspace): off here" in run("mcp", "list")[1]
     assert mcplist.remove(proj, "stock") and mcplist.off_here(proj) == set()
 
 

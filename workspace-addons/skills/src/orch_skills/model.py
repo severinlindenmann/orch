@@ -682,6 +682,8 @@ def _own_left_out(root: Path) -> bool:
         return mcplist.tool_mcp(root) == "off"
     except Exception:  # noqa: BLE001 - an older core: the rows show what the files say
         return False
+
+
 REACH_WORDS = {
     "version": "if its version can",
     "no": "not supported yet",
