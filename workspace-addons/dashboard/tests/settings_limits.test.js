@@ -88,3 +88,15 @@ test('one name per setting: Queue, Settings, the core and docs/wording.md say th
   }
   for (const old of OLD) for (const [where, src] of [['queue.js', queue], ['settings-limits.js', limits], ['settings.js', settingsJs]]) assert.ok(!src.includes("'" + old + "'") && !src.includes('“' + old + '”'), where + ' still says ' + old);
 });
+
+test('the hard limit is pointed to by its one place in the core and the contract too (no "Settings > Helper" left)', () => {
+  const repo = path.join(__dirname, '../../..');
+  const core = fs.readFileSync(path.join(repo, 'workspace/src/orch/runs_live.py'), 'utf8');
+  const contract = fs.readFileSync(path.join(repo, 'contracts/local-files.md'), 'utf8');
+  assert.match(core, /WHERE_TO_CHANGE = "Settings > Limits > Never more than"/);
+  for (const [name, text] of [['runs_live.py', core], ['contracts/local-files.md', contract]]) {
+    assert.doesNotMatch(text, /Settings > Helper\b/, name + ' still sends the reader to Settings > Helper');
+    assert.doesNotMatch(text, /Helpers at\s+once/, name + ' still uses the old name');
+  }
+  assert.match(contract, /live_max = 4 .*Settings > Limits > Never more than/);
+});
