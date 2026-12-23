@@ -104,10 +104,11 @@ def wait_here(root, tid, wait):
         return False
 
 
-def answer_here(root, tid, question):
-    """May this answer start a run on this computer (ORCH-5175)? Core's rule (history.answer_proven), on the ticket
-    as it is stored: with sync on, only an answer given on this computer; a peer's synced answer decides nothing here.
-    Never raises (an error is a no)."""
+def question_here(root, tid, question):
+    """May this automation question start a run on this computer (ORCH-5175, ORCH-5298)? Core's rules, on the
+    ticket as it is stored: with sync on, an open question only when it was asked on this computer
+    (history.asked_here), an answered one only when its answer was given here (history.answer_proven). A question
+    or an answer that came through sync decides nothing here. Never raises (an error is a no)."""
     try:
         core = _core()
         if core is None:
@@ -125,8 +126,10 @@ def answer_here(root, tid, question):
             ),
             None,
         )
-        if stored is None or stored.get("answer") != question.get("answer"):
+        if stored is None or any(stored.get(k) != question.get(k) for k in ("answer", "text", "kind")):
             return False
+        if stored.get("answer") is None:
+            return core.asked_here(root, raw, stored)
         return core.answer_proven(root, raw, stored)
     except Exception:  # noqa: BLE001
         return False

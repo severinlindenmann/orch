@@ -55,7 +55,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from orch import brake, config, holders, runs, runs_live, tickets
+from orch import brake, config, history, holders, runs, runs_live, tickets
 from orch.errors import Refused
 
 BY = "agent:dispatcher"
@@ -347,6 +347,9 @@ def _held_by_person(root: Path, tid: str) -> bool:
     return False
 
 
+NOT_HERE = "it was not put there on this computer (start it here, or set its status here again)"
+
+
 def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
     """Why orch may not start this ticket by itself (plain words), or None when it may. The one rule for every
     start orch makes on its own: the dispatcher's picks and an inbox item (ORCH-3061, inbox_place)."""
@@ -374,6 +377,10 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
             return "its run is not active"
     if t["status"] == "open" and not _factory_work(t, root):
         return "it is in Backlog"  # ORCH-2502: Backlog is kept for later on purpose; nothing starts by itself
+    if not history.status_here(root, t):
+        # ORCH-5298: with sync on, only a ticket this computer put where it is starts by itself; one that
+        # arrived or was moved through sync waits for a person (asked last: it reads the local record)
+        return NOT_HERE
     return None
 
 

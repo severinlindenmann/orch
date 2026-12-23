@@ -990,6 +990,10 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
         was_review = ticket.get("status") == "review"
         wont_before = _wont_view(ticket)
         result = fn(ticket)
+        if ticket.get("status") != eff_status and history.status_here(root, {"id": tid, "status": eff_status}):
+            # ORCH-5298: a move core makes from a status that was this computer's is this computer's too.
+            # One made from a status that came through sync is not (only a status set here by hand is)
+            history.created("status", ticket)
         if agent_tool() and not info.get("person_click"):
             ids = [c.get("id") for c in ticket.get("checklist") or [] if isinstance(c, dict)]
             if len(ids) != len(set(ids)):
@@ -1671,6 +1675,7 @@ def create(
     elif ready:
         ticket["status"] = "ready"
         add_history(ticket, by, "Status open -> ready", at=t)
+    history.created("status", ticket)  # ORCH-5298: made on this computer
     if tid is not None and ticket_path(root, tid).exists():
         raise Refused(f"That ticket already exists. Open it with: orch ticket show {tid}")
     save(
@@ -2736,6 +2741,7 @@ def wait_for_start(root: Path, tid: str, reason: str, by: str) -> None:
         ticket["status"] = "waiting"
         ref = (reason.strip() or "The agent did not start")[:200]
         ticket["waiting_on"] = {"kind": "external", "ref": ref, "start": True}
+        history.created("waits", ticket["waiting_on"])  # ORCH-5298: set on this computer (renew.go_on asks)
         if by.startswith("agent:") and by[6:].strip():  # ORCH-4159: the page names the helper that ran
             ticket["waiting_on"]["agent"] = by[6:].strip()[:60]
         add_history(ticket, by, "Waiting: the agent is not up")
@@ -2761,6 +2767,7 @@ def wait_for_signin(root: Path, tid: str, line: str, by: str) -> bool:
             return NO_WRITE  # a dated or outside wait keeps its own reason; one for the sign-in is said once
         ticket["status"] = "waiting"  # never "start": nothing failed to start, nothing was started
         ticket["waiting_on"] = {"kind": "external", "ref": line[:200], "signin": True}
+        history.created("waits", ticket["waiting_on"])  # ORCH-5298: set on this computer (renew.go_on asks)
         add_history(ticket, by, f"No helper started: {line}")
         return True
 
@@ -2867,6 +2874,7 @@ def set_status(
             ticket["waiting_on"].pop("start", None)  # a person's choice: no hook turns it back
         old = ticket["status"]
         ticket["status"] = target
+        history.created("status", ticket)  # ORCH-5298: set on this computer (history.status_here)
         if old != target and target == status:
             add_history(ticket, actor, f"Status {old} -> {target}")
         if target == "done" and old != "done":
@@ -3549,6 +3557,8 @@ def set_prepare(
         if state == "prepared":  # what Prepare left, so Start can tell what changed since (ORCH-739)
             rec["seen"] = _prepare_seen(root, ticket)
         ticket["prepare"] = rec
+        if rec.get("signin"):
+            history.created("waits", rec)  # ORCH-5298: it waits for the sign-in, set on this computer
         if state == "prepared":
             add_history(ticket, by, PREPARED_LINE)
         elif state == "not_prepared":
@@ -5751,6 +5761,7 @@ def ask(
             if links:  # part of what the person is shown: in the digest (question_digest)
                 q["links"] = [dict(x) for x in links]
         ticket["questions"].append(q)
+        history.created("asked", q)  # ORCH-5298: asked on this computer (history.asked_here)
         if preparing and ticket["status"] == "open":  # Prepare's one question: the ticket stays in Backlog
             add_history(ticket, by, f"Asked {q['id']}")
             return q
@@ -6769,6 +6780,8 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
             ticket.pop("waits", None)
         _keep_superseded(ticket, status, other, "superseded_by" in obj)
         old, ticket["status"] = ticket["status"], status
+        if "status" in obj:
+            history.created("status", ticket)  # ORCH-5298: set on this computer
         note = f" (status {old} -> {status})" if old != status else ""
         add_history(ticket, actor, "Patched " + ", ".join(sorted(obj)) + note)
         if status == "done" and old != "done":

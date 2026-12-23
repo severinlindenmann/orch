@@ -421,15 +421,9 @@ class Scheduler:
             return
         self._held_looked = now
         for t in read_tickets(self.root):
-            for q in t.get("questions") or []:
-                text = q.get("text")
-                if (
-                    q.get("kind") not in KINDS
-                    or q.get("answer") is not None
-                    or not isinstance(text, str)
-                    or not text.startswith(HELD_WORDS)
-                ):
-                    continue
+            for q in self.own_questions(
+                t, answered=False, words=lambda x: isinstance(x, str) and x.startswith(HELD_WORDS)
+            ):
                 if (
                     orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), HELD_OVER)
                     is not None
@@ -459,19 +453,27 @@ class Scheduler:
                 started.append(tid)
         return started
 
+    def own_questions(self, t: dict, answered: bool, words=None, skip=None):
+        """The ticket's automation:failure questions this loop may act on: open ones (answered False) or answered
+        ones, with words(text) true and an id not in skip() when given. THE one place every pass that starts a run
+        for a question takes them from (ORCH-5175, ORCH-5298): with sync on, an open question counts only when it
+        was asked on this computer and an answer only when it was given here; one that came through sync is left
+        as it is, for a person."""
+        for q in t.get("questions") or []:
+            if not isinstance(q, dict) or q.get("kind") not in KINDS or (q.get("answer") is None) == answered:
+                continue
+            if (words and not words(q.get("text"))) or (skip and q.get("id") in skip()):
+                continue
+            if syncapproval.question_here(self.root, t["id"], q):
+                yield q
+
     def close_paused(self, now: datetime) -> list[str]:
         """W-043: automation runs again, so every open automation:failure question whose cause was the pause is
         taken back with that reason (it leaves Review, the ticket's history says why) and the start it stood for
         is tried once. The question is closed first, so it is never started twice for one question."""
         started = []
         for t in read_tickets(self.root):
-            for q in t.get("questions") or []:
-                if (
-                    q.get("kind") not in KINDS
-                    or q.get("answer") is not None
-                    or not paused_cause(q.get("text"))
-                ):
-                    continue
+            for q in self.own_questions(t, answered=False, words=paused_cause):
                 if (
                     orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), PAUSE_OVER)
                     is None
@@ -530,11 +532,7 @@ class Scheduler:
         for t in read_tickets(self.root):
             sched = (t.get("ext") or {}).get("automation") or {}
             acted = [a for a in sched.get("acted") or [] if isinstance(a, str)]
-            for q in t.get("questions") or []:
-                if q.get("kind") not in KINDS or q.get("answer") is None or q.get("id") in acted:
-                    continue
-                if not syncapproval.answer_here(self.root, t["id"], q):
-                    continue  # ORCH-5175: an answer that came through sync starts nothing on this computer
+            for q in self.own_questions(t, answered=True, skip=lambda: acted):
                 acted = (acted + [q["id"]])[-50:]
                 if not orchcli.set_ext(self.root, t, acted=acted):
                     break  # the ticket changed: look again next pass
