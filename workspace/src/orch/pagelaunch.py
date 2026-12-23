@@ -411,7 +411,8 @@ def take_update_status(root: Path) -> dict | None:
             elif isinstance(data, dict) and data.get("state") == "running" and _runner_gone(data):
                 # the runner ended without a result (the computer restarted, it was stopped): say so once,
                 # or the page waits for ever and Settings never offers Update again
-                data = {"state": "failed", "reason": "it did not finish"}
+                # (the page puts "The update did not finish: " in front of the reason)
+                data = {"state": "failed", "reason": "the computer restarted or the update was stopped"}
             if isinstance(data, dict) and data.get("state") in ("finished", "failed"):
                 with contextlib.suppress(OSError):
                     f.unlink()

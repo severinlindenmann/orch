@@ -38,7 +38,8 @@ def test_a_running_update_whose_runner_died_is_reported_failed_once(proj):
     assert pagelaunch.take_update_status(proj)["state"] == "running"  # a live update, as before
     _age_status(proj, pagelaunch.UPDATE_TIMEOUT + 600)  # the runner stops a hung install after UPDATE_TIMEOUT
     got = pagelaunch.take_update_status(proj)
-    assert got["state"] == "failed" and got["reason"]
+    # the page shows "The update did not finish: <reason>": the reason says why, not the same words again
+    assert got == {"state": "failed", "reason": "the computer restarted or the update was stopped"}
     assert pagelaunch.take_update_status(proj) is None  # read once, like every result
     assert not _status_file(proj).exists()
 
