@@ -112,9 +112,9 @@ elif args[:2] == ["ext", "set"]:
     # like core: merged with what is there, unless --replace (the whole block)
     cur = ext.get(args[3], {{}})
     ext[args[3]] = new if "--replace" in args else {{**cur, **new}}
-    # like core (ORCH-5040): only fields the add-on's schema marks as bookkeeping changed = no history line
+    # like core (ORCH-5040): the add-on itself changed only fields its schema marks as bookkeeping = no history line
     marked = {{k for k, v in json.loads(Path({schema!r}).read_text())["properties"].items() if v.get("x-orch-bookkeeping")}}
-    if not {{k for k in {{*cur, *ext[args[3]]}} if cur.get(k) != ext[args[3]].get(k)}} <= marked: note(t, "Set ext")
+    if by != "agent:automation" or not {{k for k in {{*cur, *ext[args[3]]}} if cur.get(k) != ext[args[3]].get(k)}} <= marked: note(t, "Set ext")
     save(t); print("{{}}")
 elif args[:2] == ["ext", "unset"]:
     t = load(args[2])

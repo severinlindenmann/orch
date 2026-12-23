@@ -423,7 +423,8 @@ dropped ticket a helper may still write those fields to that value (nothing else
 It may also remove the planned next start (`next_run`, `each_run`), and the whole block unless a field whose off value is
 `true` is set (an absent `true`-off field reads as on, an absent `false`-off field as off).
 A property may carry `"x-orch-bookkeeping": true`: a field the add-on writes by itself at every run (its last and next
-run). A write that changes only such fields adds no line to the ticket's history; any other change still adds one.
+run). A write by the add-on itself (`agent:<name>`) that changes only such fields adds no line to the ticket's history;
+any other change, and any write by a person or another agent, still adds one.
 Waiting is core (`waiting_on {kind: time|ticket|question|external, until?, ref?}`): the core records it and never promises
 that something wakes the ticket; an add-on (the scheduler) may wake `kind: time` tickets.
 

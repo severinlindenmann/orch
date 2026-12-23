@@ -5301,7 +5301,8 @@ def ext_set(
         if schema is not None:
             validate_ext(schema, merged, addon)  # small schema check; no subprocess
         ext[addon] = merged
-        if not bookkeeping_only(cur, merged, schema):  # a run's own notes are no change of the plan
+        # the add-on's own notes of a run are no change of the plan; anyone else's write always leaves a line
+        if not (by == f"agent:{addon}" and bookkeeping_only(cur, merged, schema)):
             add_history(ticket, by, f"Set ext.{addon}")
 
     def only_off(ticket) -> bool:
