@@ -300,6 +300,11 @@ OTHER = [
     lambda w: ["doctor", "clean", "--apply"],
     lambda w: ["logins"],
     lambda w: ["logins", "--due-only"],
+    # ORCH-5338: the action is a plain word, not a subcommand: no list saw it
+    lambda w: ["share", "on"],
+    lambda w: ["share", "off"],
+    lambda w: ["private", "move"],
+    lambda w: ["private", "allow", "claude", "--key", "0" * 64],
 ]
 
 
@@ -320,6 +325,7 @@ def test_run_of_another_workspace_cannot_claim_use_keys_or_change_settings(
     assert runs.read(two.b, two.ticket_b) is None  # no claim was made in B
     assert not list(runs.run_dir(two.b).glob("tickets/*.json"))  # and no helper started on any ticket there
     assert (two.b / ".orch" / "config.toml").read_bytes() == settings
+    assert not (two.b / "AGENTS.md").exists() and not (two.b / ".gitattributes").exists()  # orch share
 
 
 def test_run_of_another_workspace_may_still_read(two, monkeypatch, capsys):
@@ -341,6 +347,10 @@ def test_run_of_another_workspace_may_still_read_what_the_other_parsers_show(two
         ["checks", "list"],
         ["tools", "list"],
         ["people", "list"],
+        ["share"],  # ORCH-5338: the plain command and `status` only show
+        ["share", "status"],
+        ["private"],
+        ["private", "status"],
     ):
         assert cli.main(command) == 0, command
     assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
