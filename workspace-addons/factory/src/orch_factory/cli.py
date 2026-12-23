@@ -84,6 +84,11 @@ def background(args, root):
                     "A file in .orch/run/factory/ names a process that is not the Factory watcher; "
                     "nothing was stopped."
                 )
+            elif res == "refused":
+                out["note"] = (
+                    "This computer refused to stop the Factory watcher, so it still runs. "
+                    "Try again, or end it in the Task Manager."
+                )
             print(json.dumps(out))
         else:
             pid = service.running_pid(root)

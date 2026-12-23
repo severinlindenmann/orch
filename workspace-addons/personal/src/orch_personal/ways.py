@@ -32,6 +32,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 import tomllib
@@ -306,10 +307,17 @@ def turn(root: Path, slug: str, on: bool) -> dict:
 
 
 # --- running -------------------------------------------------------------------------------------------------
+_WINDOWS = os.name == "nt"
+
+
 def _resolve(argv: list[str], where: Path) -> list[str]:
     """A relative program (./x or x/y) must stay inside the way's folder; a bare word is a program on PATH; a full
-    path is the person's own choice in way.toml."""
+    path is the person's own choice in way.toml. Windows has no `python3` (the name is only the Store's
+    placeholder, which runs nothing), so there the bare word means the Python orch itself runs on: the shipped
+    ways in and the example in this file's header all start with it."""
     first = argv[0]
+    if _WINDOWS and first.lower() in ("python3", "python3.exe"):
+        return [sys.executable, *argv[1:]]
     if Path(first).is_absolute():
         return list(argv)
     if "/" in first or "\\" in first:

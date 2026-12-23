@@ -1,5 +1,6 @@
 """The watcher's runtime files in .orch/run/factory/ and how a running watcher is found again (R1.6, R8.4)."""
 
+import json
 import os
 import subprocess
 import sys
@@ -200,3 +201,33 @@ def test_a_watcher_that_dies_at_once_is_reported_with_the_log(ws, tmp_path, monk
         service.start(ws, wait=0.3)
     assert "boom" in (ws / ".orch" / "run" / "factory" / "factory.log").read_text()
     assert service.running_pid(ws, clean=False) is None
+
+
+def test_a_refused_stop_does_not_say_stopped_and_keeps_the_record(ws, monkeypatch, capsys):
+    """Windows refuses to end a process now and then (PermissionError). The watcher then still runs: stop must not
+    answer "stopped" and must not drop the record, or status says "not running" beside a live watcher and a
+    second one is started next to it."""
+    from orch_factory import cli
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        d = service._dir(ws)
+        runfiles.write_json(d / service.RECORD, {"pid": child.pid})
+        monkeypatch.setattr(service, "_verified", lambda root, rec: rec["pid"])
+
+        def refuse(pid, sig):
+            raise PermissionError(5, "Access is denied")
+
+        with monkeypatch.context() as m:
+            m.setattr(service.os, "kill", refuse)
+            assert service.stop(ws) == "refused"
+            assert runfiles.read_json(d / service.RECORD) == {"pid": child.pid}
+            assert cli.main(["stop"]) == 0
+            out = json.loads(capsys.readouterr().out)
+            assert out["stopped"] is False and "still runs" in out["note"]
+    finally:
+        child.kill()
+        child.wait()
+    # the process is gone: the record goes
+    assert service.stop(ws) == "stopped"
+    assert runfiles.read_json(d / service.RECORD) is None

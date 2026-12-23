@@ -290,3 +290,23 @@ def test_reason_hides_secrets_and_is_capped(cli, ws):
     jrun(cli, "ways", "on", "teams")
     w = jrun(cli, "ways", "check", "teams")[1]["ways"][0]
     assert 0 < len(w["reason"]) <= 200
+
+
+def test_python3_in_a_way_in_means_orchs_own_python_on_windows(ws, monkeypatch):
+    """Windows has no `python3` (only the Store's placeholder, which runs nothing): the shipped Outlook calendar
+    way in and the documented example both start with it, so there the word means the Python orch runs on.
+    Elsewhere, and for every other program, the command stays as written."""
+    from orch_personal import ways
+
+    where = ws / "way"
+    where.mkdir()
+    assert ways._resolve(["python3", "read.py"], where) == ["python3", "read.py"]
+    monkeypatch.setattr(ways, "_WINDOWS", True)
+    assert ways._resolve(["python3", "-B", "read.py"], where) == [sys.executable, "-B", "read.py"]
+    assert ways._resolve(["node", "read.js"], where) == ["node", "read.js"]
+    # every shipped way in that Windows can use starts through this path
+    doc = ways.tomllib.loads(
+        (ways.Path(ways.__file__).parent / "way_templates" / "outlook-calendar" / "way.toml").read_text("utf-8")
+    )
+    for argv in (doc["selfcheck"], *doc["actions"].values()):
+        assert ways._resolve(argv, where)[0] == sys.executable

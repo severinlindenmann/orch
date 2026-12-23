@@ -179,7 +179,9 @@ def _spawn(root: Path, d: Path) -> int:
 
 
 def stop(root: Path) -> str:
-    """'stopped', 'not running', or 'not verified' (a record that is not our watcher: nothing is signalled).
+    """'stopped', 'not running', 'not verified' (a record that is not our watcher: nothing is signalled) or
+    'refused' (the computer refused the stop and the watcher still runs: its record stays, so status and the next
+    stop still find it).
     RuntimeError when .orch/run/factory is a link or not a folder."""
     root = Path(root).resolve()
     d = _dir(root)  # a linked or blocked run folder: refused with what to do (not "a process is not ours")
@@ -190,12 +192,17 @@ def stop(root: Path) -> str:
     if pid is None:
         runfiles.remove(d / RECORD)
         return "not verified"
+    refused = False
     try:
         os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass  # gone between the check and the stop
     except OSError:
-        pass
+        refused = True  # Windows: the stop is refused (PermissionError) while the watcher keeps running
     end = time.time() + 2  # let it go first: its own cleanup removes the record, and a new start sees it gone
     while alive(pid) and time.time() < end:
         time.sleep(0.05)
+    if refused and alive(pid):
+        return "refused"
     runfiles.remove(d / RECORD)
     return "stopped"
