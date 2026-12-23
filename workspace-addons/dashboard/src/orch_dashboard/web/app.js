@@ -1594,6 +1594,8 @@ main.addEventListener('click', async event => {
   if (action === 'settings-addon') {
     const addon = array(state.settings?.addons).find(addon => addon.name === control.dataset.name);
     if (!addon || addon.name === 'dashboard' || settingsBusy.has('addon-' + addon.name)) return;
+    // Made here (ORCH-4743): its yes needs the card the person read, so every Turn on opens that card.
+    if (!addon.active && addon.own) { await ownOpenCard(addon.name); return; }
     const send = async () => {
       // Turning off: the link and the page go at once, not after the services restart (ORCH-242).
       const before = state.addons;

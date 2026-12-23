@@ -830,7 +830,7 @@ function liveTalkRow(r, tid, stamp) {
   }
   const notes = UI?.saidNo ? liveTalkNotes(r, tid) : [];
   return h('div', {className:'live-chat-msg', 'data-w':'h', 'data-talk-key':liveTalkKey(tid, r)},
-    h('span', {className:'meta'}, 'Helper' + (stamp ? ' · ' + stamp : '')),
+    liveChatHead('Helper' + (stamp ? ' · ' + stamp : ''), r.text),
     act, ...notes, r.text ? liveTicketChips(liveTalkWords(r, tid)) : null, liveTalkOut(tid, r.out), UI?.handover ? liveTalkHandover(r, tid) : null);
 }
 // The services of this ticket that stopped (the Services add-on owns their state; read through its list, 15 s apart)
@@ -895,8 +895,21 @@ function liveLineRow(r, tid, stamp) {
     : r.full ? [chatBody(text, {helper:true, summary:r.summary, who:name, when:stamp, key:'live-' + tid + '-' + r.at})]
     : liveRowParts(r, text, group).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback) : window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, p.text));
   return h('div', {className:'live-chat-msg', 'data-w':r.w, 'data-message-id':r.id || null},
-    h('span', {className:'meta'}, [name, r.e.via === 'phone' && r.who !== 'Your phone' ? 'from your phone' : '', stamp].filter(Boolean).join(' · ')),
+    liveChatHead([name, r.e.via === 'phone' && r.who !== 'Your phone' ? 'from your phone' : '', stamp].filter(Boolean).join(' · '), text),
     ...words, m?.items.length ? window.UI.msgMedia(m.items, {scope:true}) : null);
+}
+// The line over a message: who and when, and Copy for the whole message.
+function liveChatHead(label, text) {
+  const who = h('span', {className:'meta'}, label);
+  const UI = typeof window === 'object' ? window.UI : null;
+  if (!text || !UI?.copyText) return who;
+  const copy = h('button', {type:'button', className:'btn ghost xs icon', 'aria-label':'Copy message', title:'Copy message'});
+  if (window.icon) copy.innerHTML = window.icon('copy', 14);
+  copy.onclick = async () => {
+    const ok = await UI.copyText(text);
+    window.orch?.toast?.(ok ? 'Copied' : 'Could not copy. Mark the text and copy it by hand.', ok ? undefined : 'error');
+  };
+  return h('span', {className:'msg-head'}, who, copy);
 }
 function liveChatRow(r, tid = '') {
   if (r.w === 'day') return h('div', {className:'day-line', 'data-key':'live-day-' + r.at}, h('span', {}, r.text));
@@ -926,7 +939,7 @@ function liveChatRow(r, tid = '') {
     r.pending ? h('span', {className:'meta msg-state', role:'status'}, h('span', {className:'msg-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')),
       r.slow ? 'You · Still sending, the connection is slow' : 'You · Sending')
       : r.done ? h('span', {className:'meta msg-state sent', role:'status'}, 'You · Sent' + (stamp ? ' · ' + stamp : ''))
-      : h('span', {className:'meta'}, (r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : '')),
+      : liveChatHead((r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : ''), r.full || r.text),
     ...(r.w === 'h' && r.full && typeof chatBody === 'function' ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at})]
       : (r.w === 'h' && r.text ? liveRowParts(r, r.text, null) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old, r.at, p.fallback) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
     r.ask ? h('span', {className:'meta'}, 'Answered: ' + r.ask) : null,

@@ -691,6 +691,10 @@ pub fn router() -> Router<AppState> {
         .route("/v1/signin/key", get(key))
         .route("/v1/signin/check", post(check))
         .route("/v1/signin/places", post(crate::places::workspace_places))
+        .route(
+            "/v1/signin/places/hidden",
+            post(crate::places::workspace_hide),
+        )
         .merge(crate::signin_pages::router())
 }
 
@@ -846,7 +850,7 @@ async fn check(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Js
 
 // ---------- admin API ----------
 
-/// Sign out every web-app browser of a person (Reset, removal).
+/// Sign out every web-app browser of a person (Reset, removal, "Phones and browsers" off).
 fn end_web_devices(c: &Connection, key: &Key, person: &str) -> Res<()> {
     let devs: Vec<String> = c
         .prepare("SELECT id FROM phones WHERE kind='web' AND person_id=?1")?
@@ -949,7 +953,7 @@ fn set_rights(c: &Connection, id: &str, rights: &[(String, String)]) -> rusqlite
             params![id, w, r],
         )?;
     }
-    Ok(())
+    crate::places::tidy_hidden(c, id)
 }
 
 fn name_taken(c: &Connection, name: &str, except: Option<&str>) -> rusqlite::Result<bool> {
@@ -1186,6 +1190,10 @@ async fn edit_person(
                 if d { "turned on" } else { "turned off" }
             ),
         );
+        // off signs every browser of the person out; on again asks for a new sign-in (ORCH-4842)
+        if !d {
+            end_web_devices(&tx, &app.key, &id)?;
+        }
     }
     // the web app and phone reach follow the rights at once, in the same transaction (ORCH-4140, ORCH-4504)
     crate::webapp::sync(&tx, &app.key)?;
@@ -1246,10 +1254,12 @@ async fn del_person(
     for t in [
         "DELETE FROM people WHERE id=?1",
         "DELETE FROM person_rights WHERE person=?1",
+        "DELETE FROM person_hidden WHERE person=?1",
         "DELETE FROM person_links WHERE person=?1",
         "DELETE FROM person_recovery WHERE person=?1",
         "DELETE FROM signin_known WHERE person=?1",
         "DELETE FROM signin_codes WHERE person=?1",
+        "DELETE FROM person_devices WHERE person=?1",
         "UPDATE signin_flows SET step='done' WHERE person=?1 AND step!='done'",
     ] {
         tx.execute(t, [&id])?;

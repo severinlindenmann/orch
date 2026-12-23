@@ -87,8 +87,9 @@ A helper that made a password or key for the person (a remote screen, a sign-in)
 only (8 to 4096 characters, one line), and answers in Chat with `--ref connection:<id>`. Stored in
 `<guarded orch home>/keys/<workspace>/chat/<ck_id>.json` (folder 0700, file 0600, the key store's rights check and
 writes), never in the workspace. The chat message keeps only the card (title, shown rows, label, used by, until); the
-shown text is scanned like every chat text and may not contain the value. Every kept value is in `all_needles` (hidden
-by every writer; a chat text, note or evidence that holds it is refused).
+shown text may not contain the value. Every kept value is in `all_needles` (hidden by every writer; a note or evidence
+that holds it is refused; a chat text or question is saved without a check and reaches the phones, and the copy sync
+pushes, with it hidden, ORCH-4718, ORCH-4774).
 
 - **Show and Copy** (`orch chat kept <id> show|copy --json`): the person's one-time dashboard grant only
   (`renew.person_only`; never a helper, a terminal or `--by`), never printed without `--json`. The dashboard calls it from

@@ -141,7 +141,7 @@ function roleNextStrip(t, sc) {
       paused ? h('strong', {className:'muted'}, 'None while paused') : next ? h('strong', {}, time(next), ' ', h('span', {className:'muted'}, roleIn(next) ? '· ' + roleIn(next) : '')) : h('strong', {className:'muted'}, 'Not planned')),
     h('div', {className:'role-fact grow'}, h('span', {className:'meta'}, 'Repeats'), h('strong', {}, clean(sc?.repeats || 'On a plan')),
       sc?.quick === 'on' ? h('span', {className:'meta muted'}, 'Quick check first. Skips when nothing changed.') : null),
-    ticketButton('Change the schedule', 'ghost sm', () => selectTicketTab(t.id, 'schedule'), {'data-key':'role-to-schedule'})));
+    ticketButton('Change when it runs', 'ghost sm', () => selectTicketTab(t.id, 'schedule'), {'data-key':'role-to-schedule'})));
 }
 function roleOverview(t, data, openQs) {
   const runs = data?.runs || [], last = runs.find(r => r.outcome !== 'running') || runs[0];
@@ -197,7 +197,7 @@ function roleSchedulePanel(t, data) {
   limit.value = sc.time_limit ? String(sc.time_limit) : 'none';
   limit.onchange = e => { const sel = e.currentTarget; roleAct(t, 'limit', sel.value, ok => { if (!ok) sel.value = fresh().time_limit ? String(fresh().time_limit) : 'none'; }); };
   const next = paused ? h('strong', {className:'muted'}, 'None while paused') : sc.next?.length ? h('strong', {}, sc.next.map(x => time(x)).join(' · ')) : h('strong', {className:'muted'}, 'Not planned');
-  return [h('h2', {}, 'Schedule'), h('p', {className:'muted'}, 'When it runs and how. A change counts from the next run.'),
+  return [h('h2', {}, 'Repeats'), h('p', {className:'muted'}, 'When it runs and how. A change counts from the next run.'),
     h('section', {className:'card', 'data-key':'role-schedule'},
       roleSettingRow('Runs by itself', [h('strong', {}, paused ? 'Paused' : 'On'), h('p', {className:'meta'}, paused ? 'It will not run until you turn it on.' : 'Nobody has to start it.')],
         sw(!paused, clean(t.title) + ' on or paused', 'role-switch', () => roleAct(t, 'toggle')), 'on'),
@@ -282,7 +282,7 @@ function roleDetail(t, run, parent, menu) {
   loadArtifacts(t, selected === 'files');
   const runsN = data?.runs?.length, filesN = ticketFileCount(t);
   const tabs = snapshot ? null : h('div', {className:'tabs ticket-tabs', role:'tablist', 'aria-label':'Role'},
-    [['overview', 'Overview', null], ['runs', 'Runs', runsN ?? null], ['schedule', 'Schedule', null], ['chat', 'Chat', null], ['files', 'Files', filesN]].map(([id, label, count]) =>
+    [['overview', 'Overview', null], ['runs', 'Runs', runsN ?? null], ['schedule', 'Repeats', null], ['chat', 'Chat', null], ['files', 'Files', filesN]].map(([id, label, count]) =>
       ticketButton([label, count != null ? ' ' : null, count != null ? h('span', {className:'tab-count'}, String(count)) : null], 'ghost', null,
         {id:'ticket-tab-' + id, role:'tab', 'aria-selected':String(selected === id), 'aria-controls':'ticket-panel-' + id, tabindex:selected === id ? '0' : '-1', 'data-action':'ticket-tab', 'data-ticket':t.id, 'data-tab':id, 'data-key':'ticket-tab-' + id})));
   const panel = (id, label, body, cls = '') => h('section', {id:'ticket-panel-' + id, role:snapshot ? null : 'tabpanel', 'aria-labelledby':snapshot || !ROLE_SHOWN.includes(id) ? null : 'ticket-tab-' + id, 'aria-label':ROLE_SHOWN.includes(id) ? null : label, className:'stack ticket-panel ' + cls, hidden:!snapshot && selected !== id, tabindex:'0'}, snapshot || !ROLE_SHOWN.includes(id) ? h('h2', {}, label) : null, body);
@@ -294,7 +294,7 @@ function roleDetail(t, run, parent, menu) {
       h('div', {className:'stack story'},
         panel('overview', 'Overview', roleOverview(t, data, openQs)),
         panel('runs', 'Runs', roleRunsPanel(t, data)),
-        panel('schedule', 'Schedule', roleSchedulePanel(t, data)),
+        panel('schedule', 'Repeats', roleSchedulePanel(t, data)),
         panel('chat', 'Chat', roleChatPanel(t, data, openQs), 'role-chat'),
         panel('files', 'Files', artifactsPanel(t)),
         panel('tasks', 'All tasks', card('tasks', 'Tasks', total ? done + ' of ' + total + ' done' : '', [total ? taskList(t) : emptyRow('No tasks yet.')])),

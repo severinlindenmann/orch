@@ -896,6 +896,41 @@ def test_a_closed_ticket_gets_no_question_the_services_ticket_gets_it_once(cli, 
     assert out["services"][0]["question"]["ticket"] == own["id"]
 
 
+def test_an_open_question_moves_when_its_ticket_is_closed(cli, fake, ws, clock, orch):
+    """ORCH-4727: the ticket was finished while the question was open; nobody sees it there any more."""
+    _make_failing(cli, fake, clock)
+    assert orch.asks()[0]["args"][1] == "DM1-12"
+    _set_ticket(ws, "t_abc123", status="done")
+    clock["t"] = T0 + 240
+    _crash(fake)
+    res = _check(cli)
+    old = orch.ticket()["questions"][0]
+    assert old["taken_back"]["reason"] == "This ticket is closed, so orch asks on an open one."
+    asks = orch.asks()
+    assert len(asks) == 2 and asks[1]["args"][1] != "DM1-12" and res["failing"] is True
+    own = orch.ticket(asks[1]["args"][1])
+    assert own["title"] == "Services: Budget guard keeps stopping"
+    clock["t"] = T0 + 300
+    _crash(fake)
+    _check(cli)
+    assert len(orch.asks()) == 2  # moved once
+    orch.answer(own["id"], own["questions"][0]["id"], "Restart")  # and it works from there
+    fake.calls.clear()
+    clock["t"] = T0 + 360
+    _check(cli)
+    assert ("restart", "budget") in fake.calls
+
+
+def test_a_question_answered_before_its_ticket_closed_is_still_acted_on(cli, fake, ws, clock, orch):
+    _make_failing(cli, fake, clock)
+    orch.answer("DM1-12", orch.ticket()["questions"][0]["id"], "Restart")
+    _set_ticket(ws, "t_abc123", status="done")
+    fake.calls.clear()
+    clock["t"] = T0 + 240
+    _check(cli)
+    assert ("restart", "budget") in fake.calls and len(orch.asks()) == 1
+
+
 def test_a_refused_question_is_not_asked_again_on_every_pass(cli, fake, ws, clock, orch):
     (ws / "refuse-asks").write_text(
         "", encoding="utf-8"
