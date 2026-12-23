@@ -129,6 +129,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::webapp::init(c)?;
     crate::mac::init(c)?;
     crate::places::init(c)?;
+    crate::connect::init(c)?;
     crate::gateways::init(c)?;
     Ok(())
 }
@@ -1042,6 +1043,7 @@ pub fn purge(
     }
     c.execute("DELETE FROM gone_events WHERE at<?1", [cutoff])?;
     c.execute("DELETE FROM pair_codes WHERE expires_at<?1", [at - 86400])?;
+    c.execute("DELETE FROM connect_codes WHERE expires_at<?1", [at])?;
     Ok((m, ids.len()))
 }
 
