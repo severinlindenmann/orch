@@ -41,6 +41,8 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 curl -fs "$PUB/health" > /dev/null || { echo "the relay did not answer on $PUB/health; log in $OUT/relay.log" >&2; exit 1; }
+# the page's own script against a stand-in page, no browser: the shared-computer switch, the wait for the connection
+node --test "$here/../web-app-page.test.cjs"
 # ORCH-4140: the web app's sign-in and switch first (webapp.mjs), then the page itself (clickthrough.mjs).
 # the screens' rules first: plain cases, no browser (contracts/vectors/web-app-rules-v1.json)
 node --test "$here/../../web/app/rules.test.js"
