@@ -28,6 +28,8 @@ def stamp(p, age: int = 0) -> None:
     """The file was last changed `age` days ago, on the test clock."""
     t = at(12, day=TODAY - timedelta(days=age)).timestamp()
     os.utime(p, (t, t))
+    shift = p.stat().st_mtime - t  # CI's fake clock (libfaketime) shows every file time moved by its offset
+    os.utime(p, (t - shift, t - shift))
 
 
 def day(n: int) -> str:
