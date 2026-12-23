@@ -337,7 +337,7 @@ def test_cli_agent_add_shows_the_key_and_a_person_allows(ws, agent, monkeypatch,
 
 
 def test_the_allow_line_goes_on_a_run_card_and_a_person_runs_it(ws, agent, monkeypatch, capsys):
-    """ORCH-4459: the printed line held "--key <hash>", which the secret check of `orch ask --run` refused."""
+    """ORCH-4459: the line `script list` prints goes on a card with one click, and the card shows the command."""
     import re
     import shlex
 
@@ -347,8 +347,8 @@ def test_the_allow_line_goes_on_a_run_card_and_a_person_runs_it(ws, agent, monke
     monkeypatch.setattr(addons, "active_manifests", lambda root: {"automation": m})
     find = secretscan.find  # this bare folder has no key store to compare with: every other detector runs
     monkeypatch.setattr(secretscan, "find", lambda text, root: find(text, None, strict=False))
-    with pytest.raises(Exception, match="password or key"):  # the old line, still refused
-        runcard.parse(ws, "orch automation script allow watch --key " + "9c1185a5" * 8)
+    old = runcard.parse(ws, "orch automation script allow watch --key " + "9c1185a5" * 8)
+    assert old["class"] == "copy" and "op" not in old  # no one click: it hides the command
     assert cli.main(["--dir", str(ws), "script", "add", "watch", "--", "echo", "two words"]) == 0
     added = capsys.readouterr().out
     cli.main(["--dir", str(ws), "script", "list"])
@@ -357,8 +357,8 @@ def test_the_allow_line_goes_on_a_run_card_and_a_person_runs_it(ws, agent, monke
         spec = runcard.parse(ws, line)
         assert spec["class"] == "orch" and spec["undo"] == "orch automation script remove watch"
         assert spec["changes"].endswith("It runs: echo 'two words'")  # the person reads what they allow
-    with pytest.raises(Exception, match="cannot run from a card"):  # never a card that hides the command
-        runcard.parse(ws, line.split(" --runs")[0])
+    hidden = runcard.parse(ws, line.split(" --runs")[0])
+    assert hidden["class"] == "copy" and "op" not in hidden  # same without --runs (ORCH-4903)
     # what the card runs: the same words plus the person, outside any helper
     argv = ["--dir", str(ws), *shlex.split(line)[2:]]
     monkeypatch.setattr(scripts, "an_agent", REAL_AN_AGENT)
