@@ -175,7 +175,7 @@ def _progress(t: dict) -> str:
 
 def _line(t: dict) -> str:
     kind = ["Release"] if t.get("release") else ["Epic"] if t.get("epic") else []  # ORCH-906
-    bits = kind + [tickets.STATUS_WORDS[t["status"]]] + ([_progress(t)] if _progress(t) else [])
+    bits = kind + [tickets.status_word(t)] + ([_progress(t)] if _progress(t) else [])
     if tickets.priority(t) != "normal":
         bits.append(f"{tickets.priority(t)} priority")  # ORCH-813
     if due := tickets.due_label(t.get("due"), t["status"]):
@@ -404,7 +404,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         elif w["kind"] == "ticket":
             b = _lookup(root, w["ref"])
             out.append(
-                f"Blocked by: {b['title']} ({b['id']}, {tickets.STATUS_WORDS[b['status']]})"
+                f"Blocked by: {b['title']} ({b.get('key') or b['id']}, {tickets.status_word(b)})"
                 if b
                 else f"Blocked by: {w['ref']}"
             )
@@ -421,7 +421,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     more = [w for w in tickets.waits_of(t) if w != t.get("waiting_on")]
     if more:  # ORCH-4656: every other wait it keeps (any one wakes it)
         lead = "Also waiting " if t.get("status") == "waiting" else "Waits again after this run "
-        out.append(lead + "; ".join(tickets.wait_words(w) for w in more))
+        out.append(lead + "; ".join(tickets.wait_words(w, root) for w in more))
     if open_q:
         out.append("\nNeeds an answer:")
         for q in open_q:
@@ -470,9 +470,7 @@ def _tree(all_: list[dict], t: dict, prefix: str = "", seen: frozenset = frozens
         if not closed:
             asks = any(q["answer"] is None for q in k["questions"])
             state = "   " + (
-                "waiting for your answer"
-                if k["status"] == "waiting" and asks
-                else tickets.STATUS_WORDS[k["status"]]
+                "waiting for your answer" if k["status"] == "waiting" and asks else tickets.status_word(k)
             )
         out.append(f"{prefix}{'└─' if last else '├─'} {mark} {k['title']}{state}")
         if k["id"] not in seen:
@@ -2246,7 +2244,7 @@ def run(args: argparse.Namespace) -> None:
         _out(
             args,
             t,
-            _wait_said(t, args)
+            _wait_said(root, t, args)
             if args.clear or len(tickets.waits_of(t)) > 1
             else f"{t['id']} is waiting"
             + (
@@ -2489,8 +2487,7 @@ def run(args: argparse.Namespace) -> None:
                 and not args.kind
                 and not q.get("ideas")
                 and cardkinds.options_in_file(args.text, list(args.option or []))
-                else "\nNext: the person sorts each idea (Keep, Later or No); the answer lists them, and "
-                "what is left for later comes back as its own card. Work on the kept ones."
+                else ""  # the Next line says what happens with the ideas (nextstep)
                 if q.get("ideas")
                 else "\n" + cardkinds.ASK_HINT
                 if not card and not args.kind and not (args.option and args.recommend)
@@ -2837,13 +2834,15 @@ def _ref(args, root: Path, by) -> None:
         )
 
 
-def _wait_said(t: dict, args) -> str:
+def _wait_said(root: Path, t: dict, args) -> str:
     """ORCH-4656: what `orch wait` left: cleared, or every wait the ticket keeps now."""
     ws = tickets.waits_of(t)
+    name = t.get("key") or t["id"]
     if args.clear and not ws:
-        return f"{t['id']} wait cleared"
-    line = f"{t['id']} " + ("is waiting " if t.get("status") == "waiting" else "keeps the waits ")
-    line += "; ".join(tickets.wait_words(w) for w in ws) + (" (any one wakes it)" if len(ws) > 1 else "")
+        return f"{name} wait cleared"
+    line = f"{name} " + ("is waiting " if t.get("status") == "waiting" else "keeps the waits ")
+    line += "; ".join(tickets.wait_words(w, root) for w in ws)
+    line += " (any one wakes it)" if len(ws) > 1 else ""
     if t.get("replaced_wait"):
         line += f". Note: this replaced the wait {t['replaced_wait']}"
     return line + (f". {t['watch_note']}" if t.get("watch_note") else "")

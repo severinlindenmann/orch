@@ -179,14 +179,14 @@ def refuse_bad_question(text: str, options: list[str], card: bool) -> None:
 # ORCH-2177 (AGENTS R2.4: every question carries options and a recommended answer): a helper's plain
 # question without answers to pick is refused, after every other check of the question (tickets.ask). The
 # person can still answer in their own words on the card. A person's own question without answers gets
-# the next step instead (ASK_HINT): the one caller in orch that cannot give options yet is an add-on's
+# a hint instead (ASK_HINT): the one caller in orch that cannot give options yet is an add-on's
 # question to another workspace, asked by a person's click and answered in free words.
 ASK_NEEDS_ANSWERS = (
     "A question needs answers to pick, so one tap answers it (the person can still write their own): "
     'orch ask <id> "<question>" --option "<answer>" --option "<other answer>" --recommend "<answer>".'
 )
 ASK_HINT = (
-    "Next: a question with 2 to 4 --option and a --recommend is answered in one tap"
+    "Hint: a question with 2 to 4 --option and a --recommend is answered in one tap"
     " on the dashboard and the phone."
 )
 

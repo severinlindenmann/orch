@@ -665,7 +665,9 @@ def line(info: dict) -> str:
         idle = f" (quiet for {span(info['idle_seconds'])})" if info.get("idle_seconds") is not None else ""
         return "Waiting on: " + ", ".join(waits) + idle + "."
     if waits and sig == "working":
-        return "Running: " + ", ".join(w["what"] for w in info["waiting_on"] if w["kind"] == "command") + "."
+        commands = [w["what"] for w in info["waiting_on"] if w["kind"] == "command"]
+        # at work with no command of its own: say what the ticket waits on, never "Running: ." (ORCH-5106)
+        return ("Running: " + ", ".join(commands) if commands else "Waiting on: " + ", ".join(waits)) + "."
     return ""
 
 

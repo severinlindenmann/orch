@@ -54,7 +54,9 @@ STATUS_WORDS = {
 def changes_asked(t: dict) -> bool:
     """True while a person's Send back is still open: the ticket is back on the list (Ready) and a task
     made from their words (origin change_request) is neither done nor set aside. Derived, never stored:
-    Undo and finishing the task clear it by themselves."""
+    Undo and finishing the task clear it by themselves. A ticket index row carries the answer itself."""
+    if "checklist" not in t and "changes_asked" in t:
+        return bool(t["changes_asked"])
     return t.get("status") == "ready" and any(
         c.get("origin") == "change_request" and not c.get("done") and not c.get("wont_do")
         for c in t.get("checklist") or []
@@ -1369,7 +1371,8 @@ def history_line(text: str, checklist: list[dict] | None = None) -> str:
         return "Asked a question"
     if m := re.fullmatch(r"Answered q\d+: (.*)", t, re.DOTALL):
         return f"Answered a question: {m.group(1)}"
-    if m := re.fullmatch(r"Status (\w+) -> (\w+)", t):
+    # the page's Close it and Reopen patch the status alone: the same words as orch ticket status (ORCH-5106)
+    if m := re.fullmatch(r"(?:Status (\w+) -> |Patched status \(status \w+ -> )(\w+)\)?", t):
         return f"Moved to {STATUS_WORDS.get(m.group(2), m.group(2))}"
     if m := re.fullmatch(r"Edited ([a-z_, ]+)(?: \(was: .* \| now: .*\))?", t, re.DOTALL):
         if (f := _fields_text(m.group(1))) is not None:
@@ -6304,7 +6307,7 @@ def wait(
             ticket["status"] = "waiting"
             line = note + (f", and {'; '.join(wait_words(x) for x in keep)}" if keep else "")
             if gone:
-                replaced["words"] = "; ".join(wait_words(x) for x in gone)
+                replaced["words"] = "; ".join(wait_words(x, root) for x in gone)
                 line += f" (it replaced the wait {replaced['words']}: a ticket keeps one time)"
             add_history(ticket, by, line)
             return
@@ -6314,7 +6317,7 @@ def wait(
         gone = [x for x in old if _wait_id(x) != _wait_id(w)]
         if gone:
             # ORCH-4626: the waits it replaces are said, never dropped in silence (--also keeps them)
-            replaced["words"] = "; ".join(wait_words(x) for x in gone)
+            replaced["words"] = "; ".join(wait_words(x, root) for x in gone)
             add_history(ticket, by, f"{note} (it replaced the wait {replaced['words']})")
         else:
             add_history(ticket, by, note)
@@ -6486,8 +6489,9 @@ def settle_waits(ticket: dict) -> None:
     ticket["waits"] = ws
 
 
-def wait_words(w: dict) -> str:
-    """A wait in plain words: 'until Wed 23 Dec 08:55' or 'on external wh_ab12'."""
+def wait_words(w: dict, root: Path | None = None) -> str:
+    """A wait in plain words: 'until Wed 23 Dec 08:55' or 'on external wh_ab12'. root: the workspace, so a
+    ticket of it is named by its key, not its internal id (ORCH-5106)."""
     if w.get("kind") == "time":
         from .net import when as _local_when
 
@@ -6495,7 +6499,11 @@ def wait_words(w: dict) -> str:
             return f"until {_local_when(w.get('until'))}"
         except Exception:  # noqa: BLE001 - a stored time that does not parse is shown as it is
             return f"until {w.get('until')}"
-    return f"on {w.get('kind')} {w.get('ref') or ''}".strip()
+    ref = w.get("ref") or ""
+    if root is not None and w.get("kind") == "ticket" and not w.get("workspace"):
+        with contextlib.suppress(Refused, ValueError, OSError):
+            ref = load(root, ref).get("key") or ref
+    return f"on {w.get('kind')} {ref}".strip()
 
 
 def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wait cleared") -> bool:
