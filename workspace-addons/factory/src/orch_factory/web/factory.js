@@ -425,7 +425,13 @@
     return box;
   }
   // A draft waits for you only once the agent filed its own version (agent_draft) and its turn ended (not working).
-  const draftNote = o => meta(o.working ? 'Your helper is working on the draft.' : 'Waiting for your helper to write the first draft.');
+  // ORCH-4755: signed out, no helper started: the page says so with Sign in; core starts the helper after it.
+  const draftNote = o => {
+    if (!o.signin) return meta(o.working ? 'Your helper is working on the draft.' : 'Waiting for your helper to write the first draft.');
+    const el = group('row', meta('Your helper is not signed in yet. It writes the first draft after you sign in.'));
+    if (embedded()) el.append(link('Sign in', '/#sign-in'));
+    return el;
+  };
   // ORCH-5051: no helper is on the order and the first draft is not written: say so, with the same Start helper as on
   // the ticket (the dashboard runs it as the person's click).
   // `more`: the card's own links, in the same row as the button.
