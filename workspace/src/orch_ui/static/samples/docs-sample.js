@@ -1256,13 +1256,13 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "At every helper start, hands the list and a fresh sign-in to the tool",
-     "detail": "Each tool that can take them gets both; the Skills page names a tool that cannot.",
+     "text": "Opens its own local address for each helper run and stands between the helper and the servers",
+     "detail": "It adds the sign-in to each call, renews it during the run and refuses blocked tools. The helper never gets the sign-in.",
      "decision": true,
      "branch": [
       {
        "if": "The sign-in ran out and cannot be renewed",
-       "then": "The start writes on the ticket to sign in again"
+       "then": "The ticket and the helper are told that a person signs in again"
       },
       {
        "if": "The tool has servers of its own or of your account",
@@ -1272,7 +1272,7 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "helper",
-     "text": "Uses the servers it got, with the one sign-in",
+     "text": "Uses the servers; orch notes each call without its contents",
      "end": true
     }
    ],
@@ -1291,11 +1291,7 @@ window.DOCS_SAMPLE = {
     "cmds": [
      [
       "orch mcp add <name> --url <address>",
-      "add a server once; a program goes after two dashes"
-     ],
-     [
-      "orch mcp add <name> --url <address> --block <tool>",
-      "leave single tools out, for example to keep a drive read-only"
+      "add a server once (a program goes after two dashes); --block leaves out single tools"
      ],
      [
       "orch mcp import <name>",
@@ -1312,6 +1308,10 @@ window.DOCS_SAMPLE = {
      [
       "orch mcp list",
       "what helpers get, with each sign-in state"
+     ],
+     [
+      "orch mcp log --ticket <id>",
+      "which helper used which tool, and what was refused"
      ]
     ],
     "files": [
@@ -1322,6 +1322,10 @@ window.DOCS_SAMPLE = {
      [
       "<orch home>/keys/<workspace>/",
       "each sign-in and the admin's servers, outside the folder"
+     ],
+     [
+      ".orch/run/mcp-calls/",
+      "one line per tool call, kept 30 days; never contents"
      ]
     ]
    },
@@ -1608,7 +1612,8 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "server",
-     "text": "You see only workspaces with Web app on where you have a right"
+     "text": "You see only workspaces with Web app on where you have a right",
+     "detail": "Start lists every workspace you have a right on. Hide one you do not need: it moves under Hidden, on every dashboard and phone of yours too, and you can still open it."
     },
     {
      "who": "helper",
@@ -2190,7 +2195,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Other computers need a sign-in link; a read-only snapshot can be shared as a private link."
+    "Other computers need a sign-in link; a read-only snapshot can be shared as a private link.",
+    "Someone you invite works on tickets, chat and spaces. Running commands and changing the setup stay with the owner."
    ],
    "related": [
     "addons-plug"
@@ -3083,6 +3089,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+    "With one account per helper the computer's login is never switched: each helper starts on the first account with room, and the page names the one the next helper starts on.",
     "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
    ],
    "related": [

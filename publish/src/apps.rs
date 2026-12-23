@@ -1457,7 +1457,7 @@ async fn handle(st: State, name: String, rest: String, mut req: Request) -> Resp
         }
         r
     } else {
-        handle_inner(st, name, rest, req).await
+        handle_inner(st, name, req).await
     };
     let h = resp.headers_mut();
     if public && (origin_null || preflight) {
@@ -1516,7 +1516,7 @@ fn split_cap(rest: &str) -> Option<(&str, &str)> {
     Some(r.split_once('/').unwrap_or((r, "")))
 }
 
-async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Response {
+async fn handle_inner(st: State, name: String, req: Request) -> Response {
     let app = match visible(
         db::get_app(&st.db.lock().unwrap(), &name).ok().flatten(),
         &req,
@@ -1533,10 +1533,18 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
         }
     };
     let query = req.uri().query().unwrap_or("").to_string();
+    // ORCH-4802: the path after /a/<name>/ as the browser sent it, not the router's decoded one: the app and a
+    // redirect get `%20`, `%3F`, `%23`, `%2F` and `%C3%A9` unchanged, as on an app's own host
+    let mut rest = req
+        .uri()
+        .path()
+        .splitn(4, '/')
+        .nth(3)
+        .unwrap_or("")
+        .to_string();
     // private apps: peel off a `~<cap>/` prefix; the backend and file lookup see the inner path
     let mut cap_ok = false;
     let mut had_cap = false;
-    let mut rest = rest;
     if capped(&app) {
         if let Some((cap, inner)) = split_cap(&rest) {
             cap_ok = app_cap(&st, &app).is_some_and(|k| util::ct_eq(cap, &k));
@@ -1687,7 +1695,10 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
         return paused_page();
     }
     if app.stack == "static" {
-        return serve_static(&st, &app, &rest, range_of(&req)).await;
+        let Some(path) = percent_decode(&rest) else {
+            return text(404, "Not found.");
+        };
+        return serve_static(&st, &app, &path, range_of(&req)).await;
     }
     proxy(&st, &app, &rest, &query, req, false).await
 }
