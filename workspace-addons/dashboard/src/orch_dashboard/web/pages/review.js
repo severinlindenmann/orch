@@ -437,6 +437,12 @@ function runCardTypedAt(k) {
 // instead of a refusal after the click. Before the sign-in answer is here the server decides (as liveBangRefused).
 const RUN_CARD_LINK_ONLY = 'Run once works only in the dashboard opened with the sign-in link. At the computer orch runs on, run orch login in your own terminal or click Open dashboard in the orch menu, then answer this card there.';
 const RUN_CARD_LINK_ONLY_BOTH = 'Run once and Run in terminal work only in the dashboard opened with the sign-in link. At the computer orch runs on, run orch login in your own terminal or click Open dashboard in the orch menu, then answer this card there.';
+// ORCH-4903: an orch command has no Run once (it never runs by a click alone), so its line does not name it.
+const RUN_CARD_LINK_ONLY_ORCH = RUN_CARD_LINK_ONLY.replace('Run once', 'Run in terminal');
+function runCardRefused(command, typeOk) {
+  if (/^orch(\s|$)/.test(String(command || ''))) return typeOk ? undefined : RUN_CARD_LINK_ONLY_ORCH;
+  return typeOk ? RUN_CARD_LINK_ONLY : RUN_CARD_LINK_ONLY_BOTH;
+}
 function runCardLinkOnly(login = window.orchLogin) {
   const kind = typeof login?.kind === 'function' ? login.kind() : undefined;
   const owner = typeof login?.owner === 'function' && login.owner();  // ORCH-4350: the owner's own sign-in may
@@ -466,7 +472,7 @@ function runCardNode(ticketId, q, o = {}) {
     termRun: runCardTermOk(q) && !linkOnly ? () => runCardTermRun({ticket:ticketId, key, digest:q.digest}) : undefined,
     mount: runCardTermOk(q) && !linkOnly ? runCardMount : undefined,
     ticket: (typeof ticketOf === 'function' && ticketOf(ticketId)?.key) || undefined,
-    refused: linkOnly && q.card.run.class === 'copy' ? (typeOk ? RUN_CARD_LINK_ONLY : RUN_CARD_LINK_ONLY_BOTH) : undefined,
+    refused: linkOnly && q.card.run.class === 'copy' ? runCardRefused(q.card.run.command, typeOk) : undefined,
     once: snapshot || linkOnly ? undefined : async () => {
       const r = await act('card.once', {ticket:ticketId, key, digest:q.digest, confirmed:true}, {quiet:true});
       if (!r.ok) return {ok:false, error:String(r.text || 'It did not start. Try again.').slice(0, 300)};

@@ -44,11 +44,13 @@ UI.commandCopy=(command,o)=>{o=o||{};command=String(command||'');const box=el('d
    left, login (copy only: orch cannot sign in for you), once (Run once asks: orch's words and Cancel), started (Run once runs it; the chat shows the output), terminal (the sign-in runs in the Focus terminal; the card answers itself once
    it ended and its login check is green), copy (copy only: run it in your own terminal), phone (copy only), typed (Run in terminal typed it into the page's
    terminal; the person presses Enter there). Text only (textContent), never innerHTML. */
+/* ORCH-4903: an orch command never runs by a click alone, so it has no Run once: the person presses Enter in the terminal */
+const isOrchCmd=cmd=>/^orch(\s|$)/.test(cmd);
 UI.runCard=(item,o)=>{o=o||{};item=item||{};if((item.run||{}).class==='copy'&&!o.phone&&typeof o.termRun==='function')return UI.runTermCard(item,o);const r=item.run||{},cmd=String(r.command||''),cwd=String(r.cwd||''),cls=r.class==='other'||r.class==='login'||r.class==='copy'?r.class:'orch',
  noLabel=String(item.no_label||item.noLabel||'Leave it off for now'),okLabel=String(item.ok_label||item.okLabel||'I ran it'),
  inTerm=cls==='login'&&!!o.terminal,copyOnly=(cls==='login'&&!inTerm)||cls==='copy',phoneOnly=!!o.phone&&!o.phoneRun&&!copyOnly,root=el('div','run-card');
  let st=copyOnly?cls:phoneOnly?'phone':inTerm&&o.underway?'terminal':'waiting',res=null,at=null,pending=false,termId=o.underway&&o.underway.terminal||'',typingBusy=false,
- typeBusy=false,typeErr='',onceBusy=false,onceErr='';const canType=copyOnly&&!o.phone&&typeof o.typeIn==='function',canOnce=cls==='copy'&&!o.phone&&typeof o.once==='function';
+ typeBusy=false,typeErr='',onceBusy=false,onceErr='';const canType=copyOnly&&!o.phone&&typeof o.typeIn==='function',canOnce=cls==='copy'&&!isOrchCmd(cmd)&&!o.phone&&typeof o.once==='function';
  if(canType&&o.typed){st='typed';termId=String(o.typed)}
  if(canOnce&&o.started)st='started';
  const typingOn=()=>{try{return !!(o.typing&&o.typing.on())}catch(e){return false}};
@@ -190,7 +192,7 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   if(st==='ready'||st==='opening'||st==='failed'){const b=btn((o.primary?'primary':'outline')+' sm','',open);b.dataset.act='term';
    if(st==='opening'){b.disabled=true;b.setAttribute('aria-busy','true');b.append(el('span','spinner'),el('span','','Opening\u2026'))}else{b.textContent=st==='failed'?'Run it again':'Run in terminal';if(pending)b.disabled=true}row.append(b)}
   /* Run once stays (ORCH-3274): it turns this card into the copy card at orch's own confirm step */
-  if(typeof o.once==='function'&&(st==='ready'||st==='failed')){const b=btn('ghost sm','Run once',()=>{const c=UI.runCard(item,{...o,termRun:undefined});
+  if(typeof o.once==='function'&&!isOrchCmd(cmd)&&(st==='ready'||st==='failed')){const b=btn('ghost sm','Run once',()=>{const c=UI.runCard(item,{...o,termRun:undefined});
    if(root.replaceWith){root.replaceWith(c);const k=c.querySelector&&c.querySelector('[data-act="once"]');if(k)k.click()}});b.dataset.act='once';if(pending)b.disabled=true;row.append(b)}
   if(st!=='done'&&st!=='left'){const n=btn('outline sm run-leave',noLabel,leave);n.dataset.act='no';if(pending||st==='opening')n.disabled=true;row.append(n)}
   if(row.children&&row.children.length||row.childNodes&&row.childNodes.length)body.push(row);
