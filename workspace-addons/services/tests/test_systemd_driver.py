@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 from conftest import WID, jrun
 
+from orch_services.drivers import Spec, systemd
+
 FAKE = r"""#!{python}
 import json, os, sys
 from pathlib import Path
@@ -202,3 +204,24 @@ def test_linux_refuses_in_plain_words_when_home_is_not_the_one_the_service_manag
     assert not (Path.home() / ".config/systemd/user" / f"orch-svc-{WID}-web.service").exists()
     monkeypatch.setenv("FAKE_SD_HOME", str(Path.home()))  # the same home: works as before
     assert jrun(scli, "add", "Web", "--id", "web", "--", "python3", "-m", "http.server")[0] == 0
+
+
+def test_a_job_that_closes_its_own_programs_gets_a_stop_for_its_main_program_only(ws, tmp_path):
+    """ORCH-4534: a stop that signals a browser's every process at once loses its newest logins."""
+    spec = Spec(
+        sid="b", name="B", workspace_id="w", argv=["/bin/x"], cwd=tmp_path, log=tmp_path / "l", auto=False
+    )
+    assert "KillMode" not in systemd.render(spec)
+    spec.closes_itself = True
+    text = systemd.render(spec)
+    assert "\nKillMode=mixed\nTimeoutStopSec=45\n\n[Install]\n" in text
+
+
+def test_closes_itself_is_kept_in_the_record(scli, ws):
+    import json
+
+    scli("add", "Browser", "--id", "browser", "--closes-itself", "--", "sleep", "9")
+    scli("add", "Plain", "--id", "plain", "--", "sleep", "9")
+    recs = ws / ".orch" / "addons" / "services" / "services"
+    assert json.loads((recs / "browser.json").read_text())["closes_itself"] is True
+    assert "closes_itself" not in json.loads((recs / "plain.json").read_text())

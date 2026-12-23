@@ -17,7 +17,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor as _Executor
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from . import look, mobile, people, phone_delivery
 
@@ -1609,9 +1609,23 @@ def load_sessions(root: Path) -> list[dict]:
                 row.update(title="Sign-in", signin=True)  # a sign-in card's window in front (ORCH-865)
             if isinstance(t.get("bound_to"), str) and (b := _bound(root, t["id"])):
                 row["bound"] = b
+            if kind != "terminal" and (qs := _open_questions(root, t)):
+                row["questions"] = qs
             found[(kind, num)] = row
     order = list(SESSION_TITLES)
     return [found[k] for k in sorted(found, key=lambda k: (order.index(k[0]), k[1]))]
+
+
+def _open_questions(root: Path, t: dict) -> list[dict]:
+    """The open questions of a session without a ticket (ORCH-4704): its ticket is hidden, so the live page reads
+    them here, each with its digest, as a ticket's own questions."""
+    raw = t.get("questions") if isinstance(t.get("questions"), list) else []
+    if not any(isinstance(q, dict) and q.get("answer") is None for q in raw):
+        return []
+    t = {**shown(root, t)}
+    t["questions"] = [q for q in t.get("questions") or [] if isinstance(q, dict) and q.get("answer") is None]
+    _add_question_digests(t, root)
+    return t["questions"]
 
 
 def _bound(root: Path, tid: str) -> dict | None:
@@ -1676,7 +1690,8 @@ def _next_model(t: dict) -> str | None:
 
 def shape_sessions(sessions: list[dict], runs: dict) -> list[dict]:
     """[{id, kind, number, title, open, model?, bound?}] for the bar and the wall: a helper is open while its
-    session runs; the Empty helper says the model it starts on; bound: the ticket it works on (ORCH-3976)."""
+    session runs; the Empty helper says the model it starts on; bound: the ticket it works on (ORCH-3976);
+    questions: what an open one asks the person (ORCH-4704)."""
     out = []
     for s in sessions:
         on = (runs.get(s["id"]) or {}).get("running") is True
@@ -1690,6 +1705,7 @@ def shape_sessions(sessions: list[dict], runs: dict) -> list[dict]:
                 **({"signin": True} if s.get("signin") else {}),
                 **({"bound": s["bound"]} if s.get("bound") else {}),
                 **({"model": s["model"]} if s.get("model") else {}),
+                **({"questions": s["questions"]} if on and s.get("questions") else {}),
             }
         )
     return out
@@ -2270,17 +2286,6 @@ def _prepare_cost(root: Path) -> str:
         return ""
 
 
-def _usage_stops(root: Path, orch_bin: str | None, rows) -> dict | None:
-    """ORCH-4397: Settings > Your helper, Subscriptions: where each subscription stops taking new helpers, per window
-    and per model (`orch usage stops`), only while the Usage add-on is on; None when it is off or cannot say."""
-    on = any(
-        isinstance(r, dict) and r.get("name") == "usage" and r.get("active") is True
-        for r in _addon_rows(rows)
-    )
-    d = run_orch(orch_bin, ["usage", "stops", "--json"], root, timeout=10.0) if on else None
-    return d if isinstance(d, dict) and isinstance(d.get("accounts"), list) else None
-
-
 def _setup_check(root: Path) -> dict | None:
     """ORCH-4729: the last setup check (`orch doctor workspace`), for Settings > Your helper. A page load never
     waits for it: an old one is looked at again in the background."""
@@ -2330,7 +2335,18 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             and re.fullmatch(r"[0-9a-f]{64}", str(x.get("key")))
         ],
     }
-    keep = ("name", "label", "adapter", "found", "version", "can", "status", "chosen", "models")
+    keep = (
+        "name",
+        "label",
+        "adapter",
+        "found",
+        "version",
+        "can",
+        "status",
+        "chosen",
+        "models",
+        "install_url",
+    )
     perm = f_perm.result()
     perm = perm.get("workspace.permissions") if isinstance(perm, dict) else None
     from orch.config import (
@@ -2386,7 +2402,6 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
-        "usage_stops": _usage_stops(root, orch_bin, rows),  # ORCH-4397: Your helper, Subscriptions
         "setup_check": _setup_check(root),  # ORCH-4729: Your helper, Setup check
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",
@@ -2921,7 +2936,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         parts_total=before.get("parts_total", 0),
     )
     tickets = [t if x["id"] == tid else x for x in state.get("tickets") or []]
-    if tid not in old:
+    hidden = _session_kind(raw) is not None  # ORCH-4773: the Manager's own ticket is never one of the list
+    if tid not in old and not hidden:
         tickets.insert(0, t)
     parent = t.get("parent")
     if isinstance(parent, str) and parent in old:  # its parent counts done parts
@@ -2969,6 +2985,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     out["runs"] = {k: v for k, v in (state.get("runs") or {}).items() if k != tid}
     if runs.get(tid):
         out["runs"][tid] = runs[tid]
+    if hidden:  # its questions are read from its session row: the answered one leaves at once
+        out["sessions"] = shape_sessions(load_sessions(root), out["runs"])
     add_warmth(root, [t], out["runs"])
     out["review"] = review
     out["counts"] = load_counts(
@@ -2979,7 +2997,7 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         logins=state.get("logins"),
         services=state.get("services"),
     )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
-    if isinstance(state.get("ticket_counts"), dict):  # the per-status totals too (ORCH-3709)
+    if isinstance(state.get("ticket_counts"), dict) and not hidden:  # the per-status totals too (ORCH-3709)
         out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], before, t)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
@@ -3192,7 +3210,7 @@ def load_logins(root: Path) -> dict | None:
         sign_in = r.get("sign_in")
         if isinstance(sign_in, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._:=/@,'\"+-]{0,119}", sign_in):
             row["sign_in"] = sign_in
-        # #1549: a workspace check file that waits for the person: what it runs and the content hash Approve sends
+        # #1549: a workspace check file that waits for the person: what it runs and the content hash Allow sends
         if r.get("approve") in ("new", "changed", "broken"):
             row["approve"] = r["approve"]
             runs, short = r.get("runs"), r.get("hash")
@@ -3252,6 +3270,13 @@ def publish_connected(root: Path, orch_bin: str | None) -> bool:
         return False
     who = run_orch(orch_bin, ["publish", "whoami", "--json"], root)
     return isinstance(who, dict) and isinstance(who.get("id"), str) and bool(who["id"]) and "error" not in who
+
+
+def publish_limit_mb(root: Path) -> int | None:
+    """The biggest file the sharing server takes, as it said when it was last asked (publish_connected asks it)."""
+    saved = _load(root / ".orch" / "secrets" / "publish.json")
+    mb = saved.get("max_file_mb") if isinstance(saved, dict) else None
+    return mb if type(mb) is int and mb > 0 else None
 
 
 def load_app_env(root: Path, orch_bin: str | None, name) -> dict:
@@ -3322,6 +3347,8 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
         last = _LINKS_LAST.get(str(root))
         return {**last, "unreachable": True} if last else {"links": [], "apps": [], "unreachable": True}
     out = _links_from(root, raw)
+    if mb := publish_limit_mb(root):  # for the Share a file window
+        out["max_file_mb"] = mb
     _LINKS_LAST[str(root)] = {"links": out["links"], "apps": out["apps"]}
     return out
 
@@ -3370,6 +3397,9 @@ def _links_from(root: Path, raw: dict) -> dict:
             and re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+/[!-~]*", url.split("#", 1)[0])
         )
         link = url.split("#", 1)[0] + "#k=" + key if ok else None
+        name = f.get("name")
+        if f.get("raw") is True and base and isinstance(name, str) and name:  # no key (ORCH-5069)
+            link = f"{base}/d/{f['id']}/{quote(name, safe='')}"
         links.append(
             {
                 "id": f["id"],

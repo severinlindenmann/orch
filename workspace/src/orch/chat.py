@@ -300,8 +300,13 @@ def record(
     summary: str | None = None,
     chat: str | None = None,
     follow: list[str] | None = None,
+    outside: bool = False,
+    continues: str | None = None,
 ) -> dict:
     """Add one Chat text to its day's file (once per message id). by: "you" or the workspace id.
+    continues: the chat this new one goes on from (Start a fresh chat); a chat started here by itself after a
+    ticket was made names it too, so words from outside in the older chat still count (_outside_before).
+    outside: orch wrote the line but it holds words from outside (a call): a ticket made from it is marked.
     files: [{name, size}] attached to the Chat ticket with this message (chat_files checked them).
     chat (ORCH-4585): the chat it belongs to; None = chatlist.chat_for_record decides (a new conversation
     starts one, an answer goes where the person wrote). follow: up to 3 short follow-up questions of an answer."""
@@ -310,6 +315,8 @@ def record(
     entry: dict = {"id": mid, "at": at, "by": by, "via": via, "text": str(text)[:MAX_TEXT], "day": day}
     if convo_start:
         entry["convo_start"] = True
+    if outside:
+        entry["outside"] = True
     if short := tickets.clean_summary(summary):
         entry["summary"] = short  # the helper's own short line of a long answer (O-19)
     if files:
@@ -328,6 +335,8 @@ def record(
     uniq = list({json.dumps(c, sort_keys=True): c for c in cards}.values())
     if uniq:
         entry["refs"] = uniq[:10]
+    from orch import chatlist
+
     with tickets._locked(root, "chat"):
         d = _read_day(root, day)
         if any(m.get("id") == mid for m in d["messages"]):  # kept once; the caller sees it was there
@@ -338,8 +347,9 @@ def record(
             previous = previous_messages[-1] if previous_messages else None
             if previous and previous.get("moved_to"):
                 entry["convo_start"] = True
-        from orch import chatlist
-
+                continues = continues or chatlist.chat_of(root, previous.get("id"))
+        if continues:
+            entry["continues"] = continues
         entry["chat"] = chat or chatlist.chat_for_record(
             root, mid, by, via, bool(entry.get("convo_start")), reply_to
         )
@@ -517,11 +527,7 @@ def say(
     who = tickets.current_actor(by)
     if not who.startswith("human:") or tickets.agent_tool():
         raise Refused("Only a person writes as themselves in Chat.")
-    tickets.no_secret(root, {"text": text}, "Chat text")
-    # R5.2: the file names go into the Chat history and the helper's input like the words: the same scan
-    tickets.no_secret(
-        root, {"name": [str(f or "") for f in list(files or [])[: MAX_SAY_FILES + 1]]}, "Chat file"
-    )
+    # ORCH-4718 (owner, 22 Dec): what is written in a chat is saved with no password check
     from orch import chatlist
 
     if chat and not new:
@@ -548,6 +554,9 @@ def say(
         hit = chatpick.resolve(root, str(on.get("kind") or ""), str(on.get("id") or ""), who)
         if not hit or on.get("kind") not in ("ticket", "space"):
             raise Refused("That ticket or space was not found.")
+        # as chatlist.work_on, whose own refusal comes after the message is kept: too late to say
+        if hit.get("status") in tickets.CLOSED:
+            raise Refused(f"{hit['label']} is closed. Open it again first, or pick another ticket.")
         if hit.get("owner") and not on.get("anyway"):
             raise Refused(f"This is {hit['owner']}'s ticket. Work on it anyway?")
     if fresh is not None and (not new or chat):
@@ -570,7 +579,9 @@ def say(
             return {"id": mid, "ticket": gid, "day": seen["day"], "sent": False, "chat": seen.get("chat")}
     mid = mid or relay.new_id()
     waiting = _unanswered_elsewhere(root, chat, bool(new))
-    entry = record(root, mid, "you", tickets.PERSON_VIA, text, convo_start=new, files=kept, chat=chat)
+    entry = record(
+        root, mid, "you", tickets.PERSON_VIA, text, convo_start=new, files=kept, chat=chat, continues=fresh
+    )
     if entry.get(
         "existing"
     ):  # the same send at the same moment (two tabs, a retry): the first one tells the helper
@@ -618,9 +629,10 @@ def say(
             _set_fields(root, mid, {"mentions": chatpick.act(root, picked, text, mid, who)})
     sent = None
     with contextlib.suppress(Refused, OSError):
+        to, wire = relay.chat_wire(root, "phones", shown)
         sent = relay.send_text(
             root,
-            "phones",
+            to,
             shown,
             None,
             None,
@@ -629,6 +641,7 @@ def say(
             sender="you",
             via=tickets.PERSON_VIA,
             mid=mid,
+            wire=wire,
         )
     return {
         "id": mid,
@@ -740,18 +753,16 @@ def reply(
         for r in refs or []
         if isinstance(r, dict) and r.get("kind") == "proposal"
     ]
-    tickets.no_secret(
-        root,
-        {"text": text, **({"summary": short} if short else {}), "follow": follow, "card": card},
-        "Chat text",
-    )
+    # ORCH-4718: the words are saved with no password check; a proposal becomes a ticket, so its card keeps it
+    tickets.no_secret(root, {"card": card}, "ticket card")
     gid = tickets.general_id(root)
     if not gid or tickets.resolve(root, ticket) != gid:
         raise Refused("A Chat answer belongs to the Chat ticket.")
     if "relay" in addons.active(root):
         try:
             to, asked = _writer_phones(root, reply_to)
-            msg = relay.send_text(root, to[0], text, gid, None, reply_to, general=True, refs=refs)
+            first, wire = relay.chat_wire(root, to[0], text)
+            msg = relay.send_text(root, first, text, gid, None, reply_to, general=True, refs=refs, wire=wire)
             if short or follow:
                 with contextlib.suppress(Exception):  # the answer is saved and sent; the short line is extra
                     _set_summary(root, msg["id"], short, follow)
@@ -807,7 +818,7 @@ def _writer_phones(root: Path, reply_to: str | None) -> tuple[list[str], str]:
     body = asked.get("body") if isinstance(asked.get("body"), dict) else {}
     voice = body.get("voice") if isinstance(body.get("voice"), dict) else {}
     words = " ".join(
-        relay.clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), 300).split()
+        relay.clean_untrusted(str(body.get("text") or voice.get("transcript") or ""), MAX_TEXT).split()
     )
     return [own[0], *[p for p in own[1:] if p in paired]], words
 
@@ -816,12 +827,14 @@ def _copy_to_phones(root: Path, phones: list[str], text: str, asked: str, first:
     """The same person's other phones get the answer too. The question was written on another phone, so it
     comes with it in one line: nobody reads an answer without its question. Never fails the answer itself,
     and never a second line in the Chat history."""
-    said = f'You asked: "{asked[:200]}"\n\n{text}' if asked else text
+    from orch import phone_results
+
+    said = f'You asked: "{phone_results.cut_hidden(root, asked, 200)}"\n\n{text}' if asked else text
     body = {k: v for k, v in first.get("body", {}).items() if k in ("general", "day", "by", "via")}
     for ph in phones:
         try:
-            relay.scan_outgoing(root, {"text": said})
-            relay._message(root, ph, "text", {**body, "text": said[:MAX_TEXT]}, None, reply_to)
+            said_ph = relay.chat_wire(root, ph, said)[1]
+            relay._message(root, ph, "text", {**body, "text": said_ph[:MAX_TEXT]}, None, reply_to)
         except (Refused, OSError, ValueError, KeyError, TypeError) as e:
             relay.log_send_failure(root, "the Chat answer for the person's other phone", e)
 
@@ -846,16 +859,6 @@ def _ticket_text(text: str) -> str:
     return text
 
 
-def _no_secret_but_own_links(root: Path, body: dict) -> None:
-    """R5.2 for a ticket chat message, with one exception (owner, ORCH-3593): a link to an app THIS workspace
-    published may carry its view token (`?token=apv_…`), so the person can open the page from the chat. The
-    scan reads the message without exactly that token in exactly that link (phone_view.mask_own_links, as for
-    a send to the person's own phones); every other token, key or secret is still refused. The ticket file
-    keeps the link without its token (tickets.drop_link_keys) and the person's own dashboard shows it whole
-    (phone_view.whole_links)."""
-    tickets.no_secret(root, phone_view.mask_own_links(root, body), "chat message")
-
-
 def ticket_hint(key: str) -> str:
     """orch's own line before a person's ticket chat message in the helper's input: where to answer."""
     return f'This message was written in the ticket\'s chat. Answer there: orch chat reply --ticket {key} "<your answer>"'
@@ -867,7 +870,6 @@ def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: 
     helper does; orch's hint line before it says where to answer. Nothing works on the ticket: it waits there
     and the next helper reads it first (the dashboard starts one, like Add to this ticket)."""
     text = _ticket_text(text)
-    _no_secret_but_own_links(root, {"text": text})
     who = tickets.current_actor(by)
     if not who.startswith("human:") or tickets.agent_tool():
         raise Refused(
@@ -895,8 +897,9 @@ def reply_ticket(root: Path, ref: str, text: str, summary: str | None = None) ->
     """The helper answers in a ticket's chat (`orch chat reply --ticket <id>` on a ticket that is not the
     workspace Chat): one chat line on the ticket by the helper."""
     text = _ticket_text(text)
-    short = tickets.clean_summary(summary) or msgsummary.require(text, None, "chat answer")  # ORCH-2539
-    _no_secret_but_own_links(root, {"text": text, **({"summary": short} if short else {})})
+    short = tickets.clean_summary(summary) or msgsummary.require(
+        text, None, "chat answer", f"orch chat reply --ticket {ref}"
+    )  # ORCH-2539
     t = _chat_ticket(root, ref)
     who = tickets.current_actor()
     mid = tickets.chat_line_id()
@@ -940,6 +943,34 @@ def _from_workspace(m: dict) -> bool:
     return m.get("via") == "workspace" and bool(re.fullmatch(r"ws_[a-z0-9]{10}", str(m.get("by") or "")))
 
 
+def _outside_words(m: dict) -> bool:
+    """A Chat line with words from outside: another workspace's, or orch's card of a call (record's `outside`)."""
+    return _from_workspace(m) or m.get("outside") is True
+
+
+def _outside_before(root: Path, mid: str) -> bool:
+    """Could the helper's proposal `mid` repeat words from outside? Looks at all it answers from, not only at the
+    exchange the ticket copies: every chat since the person last started one, the chats those go on from
+    (`continues`), each as a whole, however old. A call's card often comes before the person's "make a ticket
+    for that"."""
+    from orch import chatlist
+
+    rows = chatlist.group(chatlist._all(root))
+    end = next((i for i, m in enumerate(rows) if m["id"] == mid), None)
+    if end is None:
+        return True  # not in the record any more: nobody can tell
+    i = end
+    while i > 0 and not (rows[i].get("convo_start") and not rows[i].get("continues")):
+        i -= 1
+    chats = {m["chat"] for m in rows[i : end + 1]}
+    more = True
+    while more:
+        older = {m["continues"] for m in rows if m["chat"] in chats and isinstance(m.get("continues"), str)}
+        more = not older <= chats
+        chats |= older
+    return any(m["chat"] in chats and _outside_words(m) for m in rows[: end + 1])
+
+
 def _asks(m: dict) -> bool:
     """A Chat line that asks for something: the person's, or another workspace's. Never the helper's own."""
     return m.get("by") == "you" or _from_workspace(m)
@@ -956,6 +987,7 @@ def _open_to(root: Path, ticket: dict, asker: dict) -> None:
     if r["from"] != frm:
         return  # already open to another workspace: never a second one
     r["messages"] = list(dict.fromkeys([*r.get("messages", []), asker["id"]]))[-50:]
+    relay.add_ask(r, frm, asker["id"])  # ORCH-4711: its result goes back to them at Review
     try:
         theirs = relay._peer_ticket(relay.load_message(root, asker["id"]))
     except (Refused, OSError, ValueError, KeyError):
@@ -1011,13 +1043,20 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 i -= 1
             conversation = entries[max(i, start) : end + 1]
             making = {"id": tickets.new_id(root), "messages": [m["id"] for m in conversation]}
+            if _outside_before(root, mid):
+                making["outside"] = True  # kept: a second try after a crash marks it the same
             message["making"] = making
             proposal_document = next(d for d in documents if any(m is message for m in d["messages"]))
             net.write_json(_day_path(root, proposal_document["day"]), proposal_document, True)
         helper = tickets.current_actor(
             "agent:" + (re.sub(r"[^a-z0-9_.@-]+", "-", helper_name(root).lower()).strip("-")[:64] or "helper")
         )
-        note = "\n\n".join("You: " + m.get("text", "") for m in conversation if m.get("by") == "you")
+        from orch import chatlist
+
+        # a line that holds a password stays in the chat: the ticket's note is checked, the click never refused
+        note = "\n\n".join(
+            "You: " + chatlist._kept(root, m.get("text", "")) for m in conversation if m.get("by") == "you"
+        )
         # Ticket notes have a 2000-character schema limit; history keeps every complete text.
         t = (
             tickets.load(root, making["id"])
@@ -1030,6 +1069,9 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                 tickets.placeholder_title(title if title is not None else proposals[0]["title"]),
                 who,
                 fields={"note": note[:2000]},
+                ext=tickets.outside_ext()
+                if making.get("outside") or any(map(_outside_words, conversation))
+                else None,
                 tid=making["id"],
                 title_auto=title is None,
             )
@@ -1050,7 +1092,7 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
                     else relay._by_relay(m["by"])
                     if _from_workspace(m)
                     else helper,
-                    m.get("text", ""),
+                    chatlist._kept(root, m.get("text", "")),
                     via,
                 )
                 ticket["history"][-1]["at"] = m.get("at", ticket["history"][-1]["at"])
@@ -1331,7 +1373,13 @@ HELPER_COMMANDS = {
     # its ticket afterwards. Both name a real ticket, never the Chat.
     ("relay", "move"): ("write", {"id", "ticket"}, ("ticket",)),
     ("relay", "link"): ("write", {"id", "ticket"}, ("ticket",)),
-    ("chat", "reply"): ("reply", {"text", "reply_to", "ticket", "ref", "summary"}, ("ticket",)),
+    # follow, about, done_when, step (ORCH-4585): the follow-up buttons and the filled-in Make ticket card, words
+    # only (secret-scanned in reply); helper_prompt asks for them, so they must pass here (ORCH-4839)
+    ("chat", "reply"): (
+        "reply",
+        {"text", "reply_to", "ticket", "ref", "summary", "follow", "about", "done_when", "step"},
+        ("ticket",),
+    ),
     # ORCH-4590: keep a password or key it made for a card (value on stdin), and end it; Show, Copy and Delete
     # are the signed-in person's (chatkeys.reveal / delete: renew.person_only)
     ("chat", "keep"): ("read", {"title", "kind", "row", "secret_label", "until", "used_by"}, ()),

@@ -1,6 +1,6 @@
-# Tickets, tasks and proof
+# Tickets, tasks and evidence
 
-orch keeps your work in **tickets**. A ticket has **tasks**. A task counts as done only with **proof**.
+orch keeps your work in **tickets**. A ticket has **tasks**. A task counts as done only with **proof**, called Evidence in orch.
 Everything is a plain file in `.orch/` in your project. No server, no account. Words: [wording.md](wording.md).
 
 Lines that start with `$` are run by `e2e/docs_check.py`, so they stay true.
@@ -35,11 +35,11 @@ $ orch check stop <id> c1
 $ orch check remove <id> c2
 ```
 
-`start` marks the task someone is working on. `remove` keeps the task in the history. `reopen` opens a done task again. `orch check wont-do <id> c2 [--reason "…"]` is a person's decision that a task will not be done: it counts as resolved, needs no proof, and `reopen` undoes it. Agents cannot set it; they ask. `orch check note <id> c1 "…"` puts a note on a task that is still open (a hand-over, what is left); the task stays open.
+`start` marks the task someone is working on. `remove` keeps the task in the history. `reopen` opens a done task again. `orch check wont-do <id> c2 [--reason "…"]` is a person's decision that a task will not be done: it counts as resolved, needs no evidence, and `reopen` undoes it. Agents cannot set it; they ask. `orch check note <id> c1 "…"` puts a note on a task that is still open (a hand-over, what is left); the task stays open.
 
-## Proof
+## Evidence
 
-A task is done when it has proof: a command, a note, a file, a link, a commit or a pull request.
+A task is done when it has evidence: a command, a note, a file, a link, a commit or a pull request.
 
 ```sh
 $ orch check done <id> c1  # refused
@@ -49,9 +49,9 @@ $ orch check done <id> c1 --file report.csv --title "The export" --role result
 $ orch ticket status <id> done
 ```
 
-When an agent sends a ticket to Review while a step's proof is changed or failed, the move goes through, with the honest proof line, and the command prints as its next step: run the checks again and record them with `orch check record`.
+When an agent sends a ticket to Review while a step's evidence is changed or failed, the move goes through, with the honest evidence line, and the command prints as its next step: run the checks again and record them with `orch check record`.
 
-`--file` copies the file into `.orch/tickets/<id>/evidence/`. Proof files are not committed to git (they stay on this
+`--file` copies the file into `.orch/tickets/<id>/evidence/`. Evidence files are not committed to git (they stay on this
 computer). On another computer the ticket shows "file on another computer". Roles: `result`, `check`, `support`.
 
 ## Sub-tickets
@@ -130,13 +130,13 @@ When two agents work in the same project at once, orch gives each ticket its own
 
 A copy is removed when its ticket is Done, closed or cancelled and no agent is working in it any more, and a start also checks for copies nobody needs. Before a copy goes, everything in it that git tracks or sees as new is saved on the branch `orch/<ticket>` of your project; the branch is deleted once it is merged, or after 14 days when it is not (counted from its last change). What is not kept: files git ignores (such as `.env` or build folders), and the inside of nested repositories and submodules (only the link is saved). Large new files are saved to the branch like any other. A removed copy waits a day in a trash folder first, and stays there for you to look at if something wrote into it after it was saved. If a copy cannot be saved (git is missing, the copy is on another branch, git was interrupted) it is kept and the dashboard says why; "Try again" or `orch copy retry <ticket>` clears an old lock left by an interrupted git.
 
-A workspace folder that is not a git project itself but holds several git projects side by side (one folder down) works differently: the agent starts in the workspace folder itself, so the files it writes there (notes, documents, ticket files) land in their own place without a permission question. orch makes the ticket's copy folder empty, and the agent tool may write in it. Before the agent changes a project, it runs `orch copy make <ticket> <project>`: that project's copy goes into the copy folder, under the project's own folder name, on the branch `orch/<ticket>` from the project's current commit, and the agent changes the project only there. Projects it does not change get no copy. (Tickets whose copy folder was made before this, with a copy of every project and links to the workspace, keep it; their agent now starts in the workspace folder too.) orch does not bring this work back by itself: hand it over with a pull request. When the ticket is Done, closed or cancelled, a project's copy goes only when everything in it is committed and its commit is on a branch; the branch `orch/<ticket>` goes only when its commits are on another branch or a remote branch too (pushed or merged), else it stays in your project. An unused copy folder goes with its ticket; anything else left in the copy folder keeps the folder.
+A workspace folder that is not a git project itself but holds several git projects side by side (one folder down) works differently: the agent starts in the workspace folder itself, so the files it writes there (notes, documents, ticket files) land in their own place without a permission question. orch makes the ticket's copy folder empty, and the agent tool may write in it. orch marks that one folder trusted for the tool, like the workspace, so it does not ask whether to add it. Before the agent changes a project, it runs `orch copy make <ticket> <project>`: that project's copy goes into the copy folder, under the project's own folder name, on the branch `orch/<ticket>` from the project's current commit, and the agent changes the project only there. Projects it does not change get no copy. (Tickets whose copy folder was made before this, with a copy of every project and links to the workspace, keep it; their agent now starts in the workspace folder too.) orch does not bring this work back by itself: hand it over with a pull request. When the ticket is Done, closed or cancelled, a project's copy goes only when everything in it is committed and its commit is on a branch; the branch `orch/<ticket>` goes only when its commits are on another branch or a remote branch too (pushed or merged), else it stays in your project. An unused copy folder goes with its ticket; anything else left in the copy folder keeps the folder.
 
 Copies of a project that was moved or deleted are never removed by themselves: the dashboard counts them, and you decide ("Remove the moved ones", or `orch copy remove-orphaned <folder>`; changes are saved first when git can still reach the project). `orch copy clean` runs the check by hand.
 
 ## What orch does not protect
 
-- An agent runs as you. orch is a shared to-do list with proof, not a lock.
+- An agent runs as you. orch is a shared to-do list with evidence, not a lock.
 - "You" or "human" in the history is a label. Any agent can write it.
 - Work outside orch (an agent running in another terminal) is not stopped or tracked.
 - Only messages sent through orch are tracked.
@@ -146,7 +146,7 @@ Relay and publish are separate add-ons. A workspace may use either one alone, or
 # Reference
 
 ## What it does
-Tickets as JSON files that any agent tool can use: tasks that count as done only with proof, links to any tool,
+Tickets as JSON files that any agent tool can use: tasks that count as done only with evidence, links to any tool,
 questions and answers, history. Relay and publish ship in the same package as built-in add-ons: off until
 `orch addon add publish|relay`. Runs on Windows, macOS and Linux, with or without git.
 
@@ -154,9 +154,9 @@ questions and answers, history. Relay and publish ship in the same package as bu
 | Command | Does |
 |---|---|
 | `orch init [--code XY]` | Sets up the project folder, asks which agent to use, sets the ticket key code. Safe to run again |
-| `orch ticket new\|list\|show\|tree\|edit\|summary\|status\|wait\|patch` | Tickets. `done` is refused while a ticked task lacks proof |
+| `orch ticket new\|list\|show\|tree\|edit\|summary\|status\|wait\|patch` | Tickets. `done` is refused while a ticked task lacks evidence |
 | `orch ticket attach <id> --name <hint>` | Keeps a text file, a picture, a PDF or an Office document (docx, xlsx, pptx, odt, ods, odp, rtf: kept as it is, the helper reads it) with the ticket in `artifacts/` (read from stdin, at most 25 MB). orch picks the file name; the dashboard uses it for a long pasted text (`note.md`) and dropped files |
-| `orch check add\|edit\|move\|remove\|reopen\|start\|stop\|note\|done\|wont-do` | Tasks and proof |
+| `orch check add\|edit\|move\|remove\|reopen\|start\|stop\|note\|done\|wont-do` | Tasks and evidence |
 | `orch ask` / `answer` / `needs` | Questions and the list of what needs a person |
 | `orch ref add\|list\|rm`, `orch ticket set`, `orch log`, `orch ext set\|unset` | References (URLs, tickets, artifacts and files; kind from the active add-ons, else the known-sites table, else Reference), add-on fields, history, add-on data (`ext.<addon>`; `ext unset <id> <addon>[.<key>] [--if-revision N]` removes it) |
 | `orch agents`, `orch config`, `orch run ...` | Agents and runs: [agents.md](agents.md) |
