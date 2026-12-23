@@ -55,7 +55,7 @@ Nobody can read it without the recovery code.
 
 Get it back on a new computer: install orch, set up an empty workspace, turn on Backup, then run
   orch sync copy restore "<this folder>"
-and type the recovery code. Settings, sign-ins and keys are not in here: you set those again.
+and type the recovery code. Settings, logins and keys are not in here: you set those again.
 Do not rename or change the files in here.
 """
 

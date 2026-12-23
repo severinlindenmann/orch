@@ -160,7 +160,7 @@ def set_again(root, r):
             f"- the ticket code, so new tickets go on as {r['code']}: orch config set workspace.code {r['code']}"
         )
     lines += [
-        "- sign-ins and keys",
+        "- logins and keys",
         "- the encrypted copy: orch sync copy on <folder>. It gets a new recovery code, write that one down.",
         "Spaces and your private notes are not in the copy either.",
     ]

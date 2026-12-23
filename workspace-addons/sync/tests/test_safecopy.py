@@ -450,7 +450,7 @@ def test_restore_says_what_to_set_again(work, empty, capsys, monkeypatch, synced
     monkeypatch.setattr("sys.stdin", io.StringIO(code + "\n"))
     assert cli.main(["--dir", str(empty), "copy", "restore", str(folder)]) == 0
     text = capsys.readouterr().out
-    assert "Set again on this computer" in text and "settings" in text and "sign-ins and keys" in text
+    assert "Set again on this computer" in text and "settings" in text and "logins and keys" in text
     assert "orch config set workspace.code ABC" in text
     assert "new recovery code" in text
     assert ("not verified here" in text) is synced
