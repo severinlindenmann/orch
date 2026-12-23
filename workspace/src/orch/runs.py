@@ -3034,7 +3034,12 @@ def start(
             proc = subprocess.Popen(
                 cmd,
                 cwd=root,
-                env={**os.environ, "ORCH_ROOT": str(root), **diag.trace_env()},
+                # a start from inside a helper: that helper's key, gateway and MCP door stay with it
+                env={
+                    **launchenv.without_handed(dict(os.environ)),
+                    "ORCH_ROOT": str(root),
+                    **diag.trace_env(),
+                },
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=errlog,
@@ -3209,9 +3214,11 @@ def workdir_for(root: Path, rec: dict | None, tid: str | None = None) -> Path:
 def _agent_environ(root: Path) -> dict:
     """The agent's environment: ours without ORCH_VIA and ORCH_ADDON. A page or an add-on that started the run
     is not where the agent's own changes come from. ORCH_ROOT (always overwritten) names the workspace, so an
-    agent working in a copy of the folder still writes to the real tickets."""
-    drop = ("ORCH_VIA", "ORCH_ADDON", "ORCH_MCP_KEY")  # the last: another run's MCP door
-    env = {k: v for k, v in os.environ.items() if k not in drop}
+    agent working in a copy of the folder still writes to the real tickets. When a helper starts this run,
+    what orch handed to that helper alone (its key, its gateway address and token, the key of its MCP door)
+    is left behind (ORCH-5165)."""
+    drop = ("ORCH_VIA", "ORCH_ADDON")
+    env = {k: v for k, v in launchenv.without_handed(dict(os.environ)).items() if k not in drop}
     if os.name != "nt":  # a run started from a terminal app: none of its variables or folders (ORCH-3317)
         env = launchenv.without_terminal(env)
     return {**env, "ORCH_ROOT": str(root)}
