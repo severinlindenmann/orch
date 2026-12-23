@@ -30,7 +30,7 @@ def test_findings_in_other_scripts_than_latin_are_told_apart():
     assert roles.match_name("ログイン失敗") and roles.match_name("Ошибка входа")
     assert roles.match_name("Ошибка входа") != roles.match_name("Нет отчёта")
     assert roles.match_name("Größe fehlt") != roles.match_name("Grüße fehlt")
-    # as before for plain titles: case, signs and spaces do not count
+    # as before for plain titles: case, punctuation and spaces do not count
     assert roles.match_name("  Login: FAILS (again)_now ") == "login fails again now"
 
 
