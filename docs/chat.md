@@ -21,9 +21,10 @@ Other things in the message box:
 
 - **@** mentions a ticket, space, workspace, person or helper. A person is told on their paired phone, if they have
   one. A helper gets your words. A ticket, space or workspace gives your helper context.
-- **Work on a ticket** ties the chat to one ticket or space. **Leave** makes it a free chat again. For someone else's
+- **Work on a ticket**, in the **+** menu, ties the chat to one ticket or space. **Leave** makes it a free chat again. For someone else's
   ticket, orch asks first.
-- **Model for this chat**: **Auto** (orch picks for each message), **Fast**, **Best**, or Haiku, Sonnet, Opus by name.
+- **Model for this chat**: **Auto** (orch picks for each message), **Fast**, **Best**, or Haiku, Sonnet, Opus by name. It
+  shows only when your helper tool lets orch pick the model.
 
 All your chats share one helper memory. The page shows how full it is and what a chat has cost at list price. When it
 is almost full, choose **Start a fresh chat**; the helper can read the chat you came from.
