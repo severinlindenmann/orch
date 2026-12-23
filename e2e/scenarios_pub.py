@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import struct
+import subprocess
 import time
 from pathlib import Path
 
@@ -423,12 +424,34 @@ def p12(e):
     """A person shares a 20 MB file from the dashboard for 30 days with a note, no terminal (ORCH-5077), on the real
     publish server: `orch publish list` shows the end 30 days ahead, the opened link shows the note and holds the same
     bytes, Extend offers the same three choices. Pictures at 1280, 1920 and 390. Browser half: dash_share_big.cjs."""
-    from datetime import UTC, datetime
-
     from scenarios_look import browser_half
 
-    e.connect_publish("Pilatus")
-    ws = e.ws("Pilatus")
+    # the run's own publish server takes 2 MB (P4): this one has the normal limit
+    pp, pa = lib.free_port(e.used_ports), lib.free_port(e.used_ports)
+    url, admin, pd = f"http://127.0.0.1:{pp}", f"http://127.0.0.1:{pa}", e.tmp / "p12-publish-data"
+    pd.mkdir()
+    env = {**e.pub.env, "ORCH_PUBLISH_DATA_DIR": str(pd), "ORCH_PUBLISH_LISTEN": f"127.0.0.1:{pp}",
+           "ORCH_PUBLISH_ADMIN_LISTEN": f"127.0.0.1:{pa}", "ORCH_PUBLISH_PUBLIC_ORIGIN": url}
+    del env["ORCH_PUBLISH_MAX_FILE_MB"]
+    shared = e.pub
+    with open(e.tmp / "p12-publish.log", "w") as log:
+        proc = subprocess.Popen([e.bins["publish"]], env=env, stdout=log, stderr=log, cwd=e.tmp)
+    e.pids.append(proc.pid)
+    try:
+        check(lib.wait_http(url + "/health"), "the second publish server did not start; see p12-publish.log")
+        e.pub = lib.Server("publish", url, admin, lib.Admin(admin, env["ORCH_PUBLISH_ADMIN_TOKEN"]), proc, pd)
+        return _p12(e, browser_half)
+    finally:
+        e.pub = shared
+        proc.terminate()
+        proc.wait(10)
+
+
+def _p12(e, browser_half):
+    from datetime import UTC, datetime
+
+    e.connect_publish("Deck")
+    ws = e.ws("Deck")
     data = os.urandom(1024) * (20 * 1024)
     f = e.tmp / "p12-deck.bin"
     f.write_bytes(data)
