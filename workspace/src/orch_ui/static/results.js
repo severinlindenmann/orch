@@ -113,7 +113,9 @@
     // HTML comments are not shown in Markdown, as on GitHub (an agent tool's <!-- orch:begin --> markup, ORCH-1691)
     for (const raw of lines(String(text || '').replace(/<!--[\s\S]*?(?:-->|$)/g, ''))) {
       if (max && n >= max) break;
-      const line = raw.trimEnd(), h = /^(#{1,6})\s+(.*)$/.exec(line), li = /^\s*(?:[-*+]|\d+\.)\s+(.*)$/.exec(line);
+      // a Markdown escape at the start (\# , \- , 1\. ): the line is plain text and the backslash does not show
+      const esc = /^\\(?=#{1,6}\s|[-*+]\s)/.test(raw) ? raw.slice(1) : /^\d+\\\.\s/.test(raw) ? raw.replace('\\', '') : null;
+      const line = (esc == null ? raw : esc).trimEnd(), h = esc == null && /^(#{1,6})\s+(.*)$/.exec(line), li = esc == null && /^\s*(?:[-*+]|\d+\.)\s+(.*)$/.exec(line);
       if (!line.trim()) { list = null; para = null; continue; }
       if (h) { list = null; para = null; const t = el(h[1].length < 2 ? 'h3' : 'h4'); inline(t, h[2]); box.append(t); n++; continue; }
       if (li) { para = null; if (!list) { list = el('ul'); box.append(list); } const i = el('li'); inline(i, li[1]); list.append(i); n++; continue; }

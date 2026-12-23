@@ -106,6 +106,16 @@ test('markdown hides HTML comments, on one line or over several', () => {
   assert.ok(!t.includes('orch:begin') && !t.includes('orch:end') && !t.includes('inline') && !t.includes('hidden') && !t.includes('<!--'), t);
 });
 
+test('markdown: an escaped start is plain text and the backslash does not show', () => {
+  // the Files page escapes Word paragraphs this way so "# x" is no heading and "- x" no list point
+  const w = UI.result({type: 'md', name: 'letter.docx', text: '\\# not a heading\n\n\\- not a point\n\n1\\. not a point\n\n# Real'}, {size: 'lg'});
+  const tags = []; (function walk(n) { if (n.tag) tags.push(n.tag); (n.children || []).forEach(walk); })(w.find('result-md')[0]);
+  assert.deepEqual(tags.filter(t => /^(h3|h4|ul|li|p)$/.test(t)), ['p', 'p', 'p', 'h3']);
+  const t = w.find('result-md')[0].textContent;
+  assert.ok(!t.includes('\\'), t);
+  assert.ok(t.includes('# not a heading') && t.includes('- not a point') && t.includes('1. not a point') && t.includes('Real'), t);
+});
+
 test('loading is busy, an error says it plainly and offers Try again and Download when big', () => {
   const l = UI.result(ALL[0], {state: 'loading'});
   assert.equal(l.find('result-state-box')[0].attrs['aria-busy'], 'true');
