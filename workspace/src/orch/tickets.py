@@ -5695,7 +5695,7 @@ def _ideas_left(ticket: dict, q: dict, decision: dict | None, by: str) -> str | 
     }
     ticket["questions"].append(n)
     k = len(left)
-    add_history(ticket, by, f"{k} idea{'' if k == 1 else 's'} left for later: {n['id']}")
+    add_history(ticket, by, f"{k} idea{'' if k == 1 else 's'} left for later")
     return n["id"]
 
 
