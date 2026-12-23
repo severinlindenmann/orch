@@ -58,7 +58,8 @@ The admin token comes from ORCH_PUBLISH_ADMIN_TOKEN, ORCH_PUBLISH_ADMIN_TOKEN_FI
 <data folder>/admin-token; the admin commands only read it, never make one.
 
 Start checks: the server refuses to start as root (pass --allow-root or set ORCH_PUBLISH_ALLOW_ROOT=1 to allow it;
-ORCH_PUBLISH_SANDBOX=systemd allows it too, as that sandbox needs root), when its ports are taken, or when another orch-publish uses the same data folder.
+ORCH_PUBLISH_SANDBOX=systemd allows it too, as that sandbox needs root), when ORCH_PUBLISH_SANDBOX is
+anything but container, systemd or empty, when its ports are taken, or when another orch-publish uses the same data folder.
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -352,7 +353,7 @@ pub fn is_root() -> bool {
 pub fn check_root(allow_flag: bool, root: bool) -> Result<(), String> {
     let allow_env = std::env::var("ORCH_PUBLISH_ALLOW_ROOT").is_ok_and(|v| v == "1");
     // The systemd sandbox starts system units (systemd-run), which needs root: that setting is the permission.
-    let systemd = crate::config::var("SANDBOX").is_some_and(|v| v == "systemd");
+    let systemd = crate::config::sandbox() == Ok(crate::config::Sandbox::Systemd);
     if root && !allow_flag && !allow_env && !systemd {
         return Err(
             "refusing to run as root: files in the data folder would belong to root. \

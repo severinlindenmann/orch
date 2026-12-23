@@ -1,5 +1,6 @@
 //! The only place that starts and stops app processes. On the VPS this can later be swapped for
 //! systemd units (`orch-app@<name>.service`); the rest of the server only uses these functions.
+use crate::config::Sandbox;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -94,12 +95,12 @@ fn env_list(
 
 /// ORCH_PUBLISH_SANDBOX=systemd: apps and their build/test steps run as transient systemd units.
 pub(crate) fn sandboxed() -> bool {
-    std::env::var("ORCH_PUBLISH_SANDBOX").is_ok_and(|v| v == "systemd")
+    crate::config::sandbox() == Ok(Sandbox::Systemd)
 }
 
 /// ORCH_PUBLISH_SANDBOX=container: apps run as containers on the Kiri engine (Docker Engine API).
 pub fn container_mode() -> bool {
-    std::env::var("ORCH_PUBLISH_SANDBOX").is_ok_and(|v| v == "container")
+    crate::config::sandbox() == Ok(Sandbox::Container)
 }
 
 /// Apps with their own Dockerfile: container mode AND ORCH_PUBLISH_DOCKER_APPS=1.
@@ -1013,6 +1014,8 @@ impl Runner {
         if self.is_closing() {
             return Err(std::io::Error::other("the server is stopping"));
         }
+        // the server does not start with a wrong value; never fall back to a plain process here either
+        crate::config::sandbox().map_err(std::io::Error::other)?;
         if let Some(p) = s.log.parent() {
             std::fs::create_dir_all(p)?;
         }
@@ -1353,6 +1356,9 @@ async fn stop_unit(unit: &str) {
 pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String) {
     let (port, base_path, data_dir, store, secs) =
         (ctx.port, ctx.base_path, ctx.data_dir, ctx.store, ctx.secs);
+    if let Err(e) = crate::config::sandbox() {
+        return (false, e);
+    }
     let _ = std::fs::create_dir_all(data_dir);
     let unit = if container_mode() {
         format!("orch-step-{}-{}", instance(), crate::util::rand_id(8))
