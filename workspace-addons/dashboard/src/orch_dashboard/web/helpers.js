@@ -52,7 +52,8 @@
       const other = arr(all).find(o => o && (o.id === ref || (o.key && String(o.key).toLowerCase() === ref.toLowerCase())));
       // ORCH-4061: a wait with an event says when it starts: "Starts when ORCH-12 is in Review"
       // ORCH-5105: startsWaits false = nothing starts it by itself here, so no promise
-      if (w.on === 'review' || w.on === 'done') return (startsWaits === false && !w.workspace ? 'Waits until ' : 'Starts when ') + (other ? other.key || other.title : /^t_[a-z0-9]+$/.test(ref) ? 'another ticket' : ref) + (w.on === 'done' ? ' is Done' : ' is in Review');
+      const over = other && (other.status === 'done' || (other.status === 'review' && w.on === 'review'));
+      if (w.on === 'review' || w.on === 'done') return (startsWaits === false && !w.workspace ? (over ? 'Can start now: ' : 'Waits until ') : 'Starts when ') + (other ? other.key || other.title : /^t_[a-z0-9]+$/.test(ref) ? 'another ticket' : ref) + (w.on === 'done' ? ' is Done' : ' is in Review');
       return 'Waits for ' + (other ? other.key || other.title : 'another ticket');
     }
     // ORCH-4302: an epic waits for its sub-tickets and moves to Review by itself after the last one

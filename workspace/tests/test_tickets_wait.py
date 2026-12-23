@@ -17,7 +17,7 @@ def test_a_wait_on_a_ticket_stores_the_event_and_when_it_was_set(proj, run, new_
     w = tickets.load(proj, tid)["waiting_on"]
     assert w["kind"] == "ticket" and w["ref"] == other and w["on"] == "done" and w["at"]
     line = tickets.load(proj, tid)["history"][-1]["text"]
-    assert "starts when it is Done" in line
+    assert "can start when it is Done" in line  # ORCH-5105: nothing here starts it by itself
     key = tickets.load(proj, other).get("key")
     if key:  # ORCH-4061: the line names the other ticket by its key (a page hides bare ids)
         assert f"Waiting on ticket {key}:" in line
@@ -82,9 +82,9 @@ def test_ticket_new_start_when_makes_a_waiting_ticket_that_prepare_skips(proj, r
     assert t["status"] == "waiting"
     assert t["waiting_on"]["ref"] == other and t["waiting_on"]["on"] == "review"
     assert len(tickets.load(proj, t["id"])["history"]) == 2  # Created, then the wait: one write
-    assert "starts when" in (prepare.skip_reason(proj, tickets.load(proj, t["id"])) or "")
+    assert "waits until" in (prepare.skip_reason(proj, tickets.load(proj, t["id"])) or "")
     code, out, _ = run("ticket", "new", "Ship it", "--start-when", other, "--event", "done")
-    assert code == 0 and "starts by itself when" in out and "is Done" in out
+    assert code == 0 and "Waiting until" in out and "is Done" in out
 
 
 def test_ticket_new_start_when_refuses_before_making_anything(proj, run, new_ticket):
@@ -131,3 +131,72 @@ def test_json_output_names_the_replaced_wait(proj, run, new_ticket):
     assert run("wait", tid, "--until", "2030-12-23T08:55:00+01:00")[0] == 0
     code, out, _ = run("wait", tid, "--on", "external:wh_bbbbbbbbbb", "--json")
     assert code == 0 and json.loads(out)["replaced_wait"].startswith("until ")
+
+
+# ------------------------------------------------------------ ORCH-5105: no promise when nothing starts it
+
+
+def _starter(monkeypatch, on=True):
+    """An add-on that starts waiting tickets is on here (its manifest says so)."""
+    from orch import addons
+
+    real = addons.active_manifests
+    monkeypatch.setattr(
+        addons, "active_manifests", lambda root: {**real(root), "x": {"starts_waiting": on, "background": 0}}
+    )
+
+
+def test_without_an_addon_that_starts_waits_new_and_wait_say_how_it_starts(proj, run, new_ticket):
+    other = new_ticket("crew")
+    okey = tickets.load(proj, other).get("key") or other
+    out = run("ticket", "new", "Announce it", "--start-when", other)[1]
+    assert "by itself when" not in out
+    assert f"Waiting until {okey} is in Review. Nothing starts it by itself here" in out
+    assert "orch run start" in out
+    tid = new_ticket("lead")
+    out = run("wait", tid, "--on", f"ticket:{other}")[1]
+    key = tickets.load(proj, tid).get("key") or tid
+    assert f"Nothing starts it by itself here, so start it then: orch run start {key}" in out
+    assert "can start when it is in Review" in tickets.load(proj, tid)["history"][-1]["text"]
+
+
+def test_a_wait_that_is_over_can_start_now_in_show_and_needs(proj, run, new_ticket, monkeypatch):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    run("wait", tid, "--on", f"ticket:{other}")
+    key, okey = (tickets.load(proj, x).get("key") or x for x in (tid, other))
+    assert "can start now" not in run("ticket", "show", tid)[1]
+    assert tid not in [r["ticket"] for r in json.loads(run("needs", "--json")[1])]
+    _status(proj, other, "review")
+    assert f"It can start now, {okey} is in Review: orch run start {key}" in run("ticket", "show", tid)[1]
+    row = next(r for r in json.loads(run("needs", "--json")[1]) if r["ticket"] == tid)
+    assert row["kind"] == "overdue-wait" and row["cli"] == f"orch run start {key}"
+    assert row["text"] == f"It can start now: {okey} is in Review."
+    _starter(monkeypatch)  # an add-on starts it within a minute: nothing for a person to do
+    assert "start now" not in run("ticket", "show", tid)[1]
+    assert tid not in [r["ticket"] for r in json.loads(run("needs", "--json")[1])]
+
+
+def test_with_an_addon_that_starts_waits_the_words_stay(proj, run, new_ticket, monkeypatch):
+    _starter(monkeypatch)
+    other = new_ticket("crew")
+    assert "it starts by itself when" in run("ticket", "new", "Announce it", "--start-when", other)[1]
+    out = run("wait", new_ticket("lead"), "--on", f"ticket:{other}")[1]
+    assert "Nothing starts it" not in out
+
+
+def test_an_addon_that_starts_no_waits_changes_nothing(proj, monkeypatch):
+    from orch import startwhen
+
+    _starter(monkeypatch, on=False)
+    assert startwhen.starts_waits(proj) is False
+
+
+def test_a_merged_pull_request_says_the_ticket_can_start(proj, run, new_ticket, queue_on):
+    url, tid = "https://github.com/o/r/pull/9", new_ticket("lead")
+    run("ref", "add", tid, url)
+    code, out, err = run("wait", tid, "--on", f"pr:{url}")
+    assert code == 0, err
+    assert "Nothing starts it by itself here" in out
+    tickets.ref_set(proj, tid, url, "merged", "agent:pull-requests")
+    assert f"It can start now, pull request {url} is merged: orch run start" in run("ticket", "show", tid)[1]
+    assert tid in [r["ticket"] for r in json.loads(run("needs", "--json")[1])]

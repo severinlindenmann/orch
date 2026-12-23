@@ -155,9 +155,8 @@ def ready_why(root: Path, t: dict) -> str | None:
         return None
     if row["action"] == "ask":
         return f"{row['other']} " + ("was dropped" if row["why"] == "dropped" else "is not found")
-    name = row["other"][:1].upper() + row["other"][1:]
     word = row["other_status"] if row.get("kind") == "pr" else WORDS.get(row["other_status"], "finished")
-    return f"{name} is {word}"
+    return f"{row['other']} is {word}"
 
 
 def start_line(root: Path, t: dict) -> str | None:
@@ -171,7 +170,7 @@ def start_line(root: Path, t: dict) -> str | None:
     why = ready_why(root, t)
     if why:
         return f"It can start now, {why}: orch run start {_key(t)}"
-    return f"Nothing starts it by itself here. When that is so, run: orch run start {_key(t)}"
+    return f"Nothing starts it by itself here, so start it then: orch run start {_key(t)}"
 
 
 # ---------------------------------------------------------------- the watcher's pass

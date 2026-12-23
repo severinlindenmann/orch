@@ -372,6 +372,9 @@ Review. It gets that ticket's summary and results.", "ORCH-12 is Working now.", 
 "ORCH-12 was dropped. Start ORCH-61 anyway, or drop it too?" in the question card. Looks: kit `.wait-card` (`.next`);
 product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).
 
+ORCH-5105 (23 Dec): `?s=byhand` and `?s=ready` are the same card while no add-on here starts waiting tickets: it says
+that the ticket waits and to press Start now, then "This ticket can start now." New ticket: `new.html?after=ORCH-12&auto=off`.
+
 ## Drop place (ORCH-4281, owner picked draft A on 16 Dec)
 
 - ticket-working.html, ticket-idle.html, ticket-keys.html: the drop strip under the ticket's buttons (`.drop-strip`

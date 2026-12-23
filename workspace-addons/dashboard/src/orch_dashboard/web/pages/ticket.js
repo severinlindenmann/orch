@@ -3214,7 +3214,7 @@ function ticketStartWhenCard(t) {
       : h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
       h('p', {className:'meta'}, now),
       h('div', {className:'actions'},
-        ticketButton('Start now', manual && over ? 'sm primary' : 'sm outline', () => clear(true), {'data-action':'start-when-now'}),
+        ticketButton('Start now', 'sm outline', () => clear(true), {'data-action':'start-when-now'}),
         ticketButton('Remove the wait', 'sm ghost', () => clear(false), {'data-action':'start-when-remove'})));
   }
   if (['done', 'dropped'].includes(t.status)) return waits;
