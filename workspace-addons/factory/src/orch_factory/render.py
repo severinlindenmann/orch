@@ -179,7 +179,7 @@ def eta_words(value):
     """The time in plain words ("23 Dec 08:33"), as written in the frozen file. Never "today": the card stays."""
     try:
         t = datetime.fromisoformat(value)
-    except ValueError:  # frozen before ORCH-5114 in a form Python does not read: never break the order over it
+    except ValueError:  # frozen earlier in a form Python cannot read: never break the order over it
         return clean(value, 40)
     return f"{t.day} {MONTHS[t.month - 1]} {t:%H:%M}"
 
