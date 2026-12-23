@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import onebox, when
+from . import onebox, store, when
 
 NEAR_PCT = 80.0  # more than this share of a limit used: warn
 LIMIT_WORDS = {"5h": "5-hour", "week": "weekly", "month": "monthly"}
@@ -187,7 +187,7 @@ def look(
         return None
     found.sort(key=lambda x: -x[0].share)
     w, row = found[0]
-    text = _sentence(w, row, len(found) - 1)
+    text = _sentence(w, row, len(found) - 1, root)
     spare = [a for a in rooms if a is not row and a["type"] == "subscription"]
     if row.get("active") and starts is None and not moves and spare:
         return Near(text, f"turn switching on with {SWITCH_ON} ({spare[0]['label']} has room)")
@@ -203,12 +203,12 @@ def look(
     return Near(text, f"wait until it resets{f' ({_words(back, root)})' if back else ''} or {ADD}")
 
 
-def _sentence(w: _Win, row: dict, more: int) -> str:
+def _sentence(w: _Win, row: dict, more: int, root: Path) -> str:
     """One way of counting (ORCH-2522): what was used of the limit the person sees, so an own limit of 90% that has
     100% used reads "100% of its own 90% 5-hour limit", the same as the account card (never 111%)."""
     word = LIMIT_WORDS.get(w.name)
     if w.name == "until" and w.own and w.own.get("until"):
-        what = f"its limit until {str(w.own['until'])[:10]}"
+        what = f"its limit until {store.last_day(w.own['until'], when.zone(root))}"
     else:
         what = f"its {word} limit" if word else "its limit"
     if w.own and not (w.pct and w.cap >= 100):  # an own limit: say how much of it, in the card's words

@@ -575,6 +575,11 @@
    "allowed": true
   },
   {
+   "command": "orch insights propose --done --json",
+   "own_ticket": "t_chk001",
+   "allowed": true
+  },
+  {
    "command": "orch insights propose --json --draft '{\"kind\":\"note\"}'",
    "own_ticket": "t_chk001",
    "allowed": false
