@@ -718,9 +718,43 @@ const hostOf=o=>String(o||'').replace(/^https?:\/\//,'');
 function codeBlock(label,code,host){return el('div',{class:'grow'},sub(label),el('pre',{class:'copy-box full mono'},code||'—'),host?sub(host):null)}
 function partnerCompare(p){return el('div',{class:'stack'},el('p',{},'Call their admin. They read their code to you: check it against theirs below. Then read yours to them. Every group must be the same.'),
  el('div',{class:'row'},codeBlock('Their code',p.their_code,null),codeBlock('Your code',p.our_code,null)))}
-const PARTNER_LOG={invite:'Invite made',invite_take_back:'Invite taken back',hello:'Invite answered',confirm:'Codes confirmed here',accept:'Codes confirmed',paused:'Paused',resumed:'Resumed',removed:'Removed',pause:'Paused here',resume:'Resumed here',remove:'Removed here',block:'Blocked here',expire:'Ran out',state:'Note',accept_invite:'Invite answered'};
-function partnerLog(lines){if(!lines||!lines.length)return sub('Nothing yet.');
- return el('ul',{class:'stack plain'},lines.map(l=>el('li',{class:'meta'},time(l.at)+' · '+({in:'From them',out:'To them',admin:'You',local:'This relay'}[l.dir]||l.dir)+' · '+(PARTNER_LOG[l.type]||l.type)+(l.result==='ok'?'':' · '+(l.result==='failed'?'not delivered':'refused')+(l.why?': '+l.why:'')))))}
+const PARTNER_LOG={invite:'Invite made',invite_take_back:'Invite taken back',hello:'Invite answered',confirm:'Codes confirmed here',accept:'Codes confirmed',paused:'Paused',resumed:'Resumed',removed:'Removed',pause:'Paused here',resume:'Resumed here',remove:'Removed here',block:'Blocked here',expire:'Ran out',state:'Note',accept_invite:'Invite answered',link:'Link',text:'Text',deliver:'Delivery',retry:'Try again now'};
+const LOG_WHY={no_link:'the link is off or only one side has it on',too_old:'older than 7 days',not_allowed:'not a plain text',replayed:'sent before with other words',wrong_address:'wrong address',unknown_key:'not from that workspace',wrong_sender:'not from that workspace',id_taken:'this workspace is linked elsewhere',too_many:'too many links or open offers',pair_linked:'these two are linked already',stale:'an older choice',busy:'too much at once'};
+function partnerLog(lines,names){if(!lines||!lines.length)return sub('Nothing yet.');
+ const who=a=>{const id=a.split('@')[0];return names?.[id]||id};
+ return el('ul',{class:'stack plain'},lines.map(l=>el('li',{class:'meta'},time(l.at)+' · '+({in:'From them',out:'To them',admin:'You',local:'This relay'}[l.dir]||l.dir)+' · '+(PARTNER_LOG[l.type]||l.type)+(l.from&&l.to?' · '+who(l.from)+' → '+who(l.to):'')+(l.result==='ok'?(l.type==='link'&&l.why?': '+l.why:''):' · '+({failed:'not delivered',delivered:'delivered',duplicate:'delivered before',busy:'waits',gave_up:'given up',dropped:'dropped',stopped:'stopped'}[l.result]||'refused')+(l.why?': '+(LOG_WHY[l.why]||(/^[a-z]+_[a-z_]+$/.test(l.why)?'it could not be checked':l.why)):'')))))}
+// Links between one workspace of ours and one of theirs (ORCH-3386): live only while both admins have it on.
+const LINK_SHOWN={offer:['Answer','warning'],waiting_them:['Waiting for them','outline'],live:['Live','success'],waiting:['Waiting','outline'],off:['Off','outline'],off_them:['Off on their side','outline'],declined:['Declined','outline'],refused:['Refused','danger'],key_changed:['Share again','warning'],nothing_passes:['Nothing passes','warning']};
+const LINK_NOTE={waiting_them:n=>'Their admin has not answered yet. Nothing passes until then.',waiting:n=>'It works once the pause ends and '+n+'’s relay has your newest choice.',off:n=>'You switched it off. Texts from '+n+' are refused.',off_them:n=>n+' switched it off. You can leave yours on.',declined:n=>n+' said no to this link.',refused:n=>n+'’s relay did not accept this link. Switch it off and share the workspace again.',key_changed:n=>'Your workspace has a new key. Switch this link off, then share the workspace again.',nothing_passes:n=>'You both allow a different direction, so nothing passes.'};
+const LINK_DIRS=[['both','Both ways',true,true],['send','Send only',true,false],['receive','Receive only',false,true]];
+const linkDir=(s,r)=>s&&r?'⇄ Both ways':s?'→ You send':r?'← You receive':'–';
+const linkWs=w=>w?w.name:'–';
+async function linkSave(p,l,body,done){const r=await api('/partners/'+enc(p.id)+'/links'+(l?'/'+enc(l.id):''),'POST',body);
+ toast(r.told===false?done+(r.state==='refused'?' Their relay refused it.':' Their relay could not be told now; this relay tries again by itself.'):done,r.told===false?'error':'ok');return r}
+function linkSheet(p,l,after){const name=p.name||'Partner',offer=l&&l.state==='offer',pick=!l||offer;let d,dir=l&&!offer?(l.send&&l.receive?'both':l.receive?'receive':'send'):'both';
+ const back=async()=>{d.onclosed=null;await orch.close(d);await after()};
+ const seg=el('div',{class:'segmented',role:'group','aria-label':'Direction'}),say=sub('');
+ const fill=()=>{const c=LINK_DIRS.find(x=>x[0]===dir),out=c[2]&&(!l||l.their_receive),inn=c[3]&&(!l||l.their_send);
+  seg.replaceChildren(...LINK_DIRS.map(([k,t])=>el('button',{type:'button',class:'btn','aria-pressed':String(k===dir),onclick:()=>{dir=k;fill()}},t)));
+  say.textContent=!l?'Texts pass once '+name+' switches it on too. You can switch it off at any time without them.':out||inn?'When live, texts go '+(out&&inn?'both ways':out?'from you to them':'from them to you')+'. You can switch it off at any time without them.':'Nothing would pass: '+name+' allows only the other direction.'};fill();
+ const box=pick?el('select',{name:'workspace'},el('option',{value:''},'Pick a workspace'),workspaces.filter(w=>!w.unlinked_at).map(w=>el('option',{value:w.id},w.name))):null;
+ const f=form(async f=>{const c=LINK_DIRS.find(x=>x[0]===dir),body={send:c[2],receive:c[3]};if(pick){if(!box.value)throw new FieldError('Pick one of your workspaces.','workspace');body.workspace=box.value}
+   await linkSave(p,l,body,!l?'Shared with '+name+'.':'Link switched on.');await back()},
+  sub(offer?'Pick which of your workspaces may talk to their '+linkWs(l.theirs)+'. They see only the workspace you pick, never your others.':!l?name+' sees the name of the workspace you pick, never your others. Their admin picks one of theirs for it.':linkWs(l.ours)+' and '+name+' · '+linkWs(l.theirs)),
+  l&&l.linked_before?el('div',{class:'banner attn'},'This workspace was linked under another partner before. Ask their admin whether that is right.'):null,
+  l&&LINK_NOTE[l.state]?el('p',{class:'meta'},LINK_NOTE[l.state](name)):null,
+  pick?field('Your workspace',box):null,el('div',{class:'stack'},sub('Direction'),seg,say),
+  el('div',{class:'actions'},submit(!l?'Share':l.state==='off'||offer?'Switch on the link':'Save'),
+   offer?button('Decline',async()=>{await linkSave(p,l,{send:false,receive:false},'Declined.');await back()},'outline'):null,
+   l&&!offer&&(l.send||l.receive)?button('Switch off',async()=>{await linkSave(p,l,{send:false,receive:false},'Switched off. Nothing passes any more.');await back()},'ghost danger'):null));
+ d=sheet(offer?name+' offers a link to '+linkWs(l.theirs):l?linkWs(l.ours)+' and '+linkWs(l.theirs):'Share a workspace',f);d.onclosed=()=>after();
+ (box||seg.querySelector('[aria-pressed=true]')).focus()}
+function partnerLinks(p,open){const ls=p.links||[],name=p.name||'they';
+ return el('div',{class:'stack'},el('div',{class:'row'},el('h3',{class:'grow'},'Links'),p.state==='active'?button('Share a workspace',()=>open(null),'outline'):null),
+  sub('Texts between one of your workspaces and one of theirs. Live only while you and '+name+' both have it on.'),
+  ls.length?ls.map(l=>{const [t,c]=LINK_SHOWN[l.state]||[l.state,'outline'];return el('div',{class:'card-row'},el('div',{class:'grow'},el('strong',{},(!l.ours?'Their '+linkWs(l.theirs):!l.theirs?linkWs(l.ours):linkWs(l.ours)+(l.passes_out&&l.passes_in?' ⇄ ':l.passes_out?' → ':l.passes_in?' ← ':' – ')+linkWs(l.theirs))),
+   sub('You allow: '+linkDir(l.send,l.receive)),sub('They allow: '+linkDir(l.their_receive,l.their_send))),
+   l.state==='offer'?null:el('span',{class:'chip '+c},t),p.state==='active'&&l.state!=='declined'&&l.state!=='refused'||l.send||l.receive?button(l.state==='offer'?'Answer':'Change',()=>open(l),l.state==='offer'?'primary':'ghost'):null)}):sub('No links yet.'))}
 async function partnerLogCsv(){const r=await fetch('/admin/api/partners/log.csv',{headers:{'X-Orch-Admin':token},cache:'no-store'});if(!r.ok)throw Error('The log could not be loaded. Try again.');const url=URL.createObjectURL(await r.blob());const a=el('a',{href:url,download:'partner-log.csv'});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 async function partnerAct(p,action,done){const r=await api('/partners/'+enc(p.id)+'/'+action,'POST');toast(r.told===false?done+' Their relay could not be told now; it stays this way here.':done,r.told===false?'error':'ok');return r}
 function partnerSheet(p,after){let d;const refresh=async()=>{await orch.close(d);if(after)await after()};
@@ -736,7 +770,8 @@ function partnerSheet(p,after){let d;const refresh=async()=>{await orch.close(d)
   p.paused_them?sub('Their admin paused this partner. Only they can resume it.'):null,
   p.last_fail?el('p',{class:'meta'},el('span',{class:'chip warning'},'Not reachable'),' Last try: '+p.last_fail):null,
   acts.length?el('div',{class:'actions'},acts):null,
-  el('h3',{},'Log'),sub('Who did what and when; never any content.'),partnerLog(p.log),el('div',{class:'actions'},button('Export the log',()=>partnerLogCsv(),'ghost')),
+  p.state==='active'?partnerLinks(p,l=>{d.onclosed=null;orch.close(d);linkSheet(p,l,async()=>{if(after)await after()})}):null,
+  el('h3',{},'Log'),sub('Who did what and when; never any content.'),partnerLog(p.log,Object.fromEntries([...workspaces,...(p.links||[]).flatMap(l=>[l.ours,l.theirs])].filter(Boolean).map(w=>[w.id,w.name]))),el('div',{class:'actions'},button('Export the log',()=>partnerLogCsv(),'ghost')),
   live||p.shown!=='blocked'?el('div',{class:'danger-zone stack'},
    live?button('Remove '+name,async()=>{if(!await confirmDialog('Remove '+name+'?','This forgets their relay. To connect again you need a new invite and a call.','Remove'))return;await partnerAct(p,'remove','Removed.');await refresh()},'ghost danger'):null,
    p.shown!=='blocked'?button('Block their code',async()=>{if(!await confirmDialog('Block '+name+'?','This removes them and refuses their relay’s code for good, also with a new invite. Use it when their relay was taken over or does not behave.','Block'))return;await partnerAct(p,'block','Blocked.');await refresh()},'ghost danger'):null):null);
@@ -757,7 +792,7 @@ function acceptInviteSheet(){let d;
   sub('Paste the invite text their admin sent. Your relay fetches their relay’s card and checks it matches the invite.'),
   field('Invite text',chk(el('textarea',{name:'invite',rows:4,autocomplete:'off',spellcheck:false}),needs('Paste the invite text.'))),submit('Check the invite'));
  d=sheet('Accept invite',f);f.elements.invite.focus()}
-const PARTNER_FILTERS=[['','All',()=>true],['needs','Needs you',p=>p.shown==='needs_you'],['live','Connected',p=>p.state==='active'],['ended','Ended',p=>p.state==='removed']];
+const PARTNER_FILTERS=[['','All',()=>true],['needs','Needs you',p=>p.shown==='needs_you'||p.offers>0],['live','Connected',p=>p.state==='active'],['ended','Ended',p=>p.state==='removed']];
 async function partnersPage(v){
  const [data,rc]=await Promise.all([api('/partners'),api('/relay-card').catch(()=>null)]);if(v!==epoch)return;const rows=data.items||[];
  const lv=listView({label:'Partners',quiet:true,search:'partnerSearch',find:'Find a partner',filters:PARTNER_FILTERS.map(([k,l])=>[k,l]),more:15,noun:['partner','partners'],cols:[['Partner','title-cell'],['Address'],['State'],['Last contact']],id:p=>p.id,
@@ -765,10 +800,10 @@ async function partnersPage(v){
   cells:p=>[el('span',{},el('strong',{},p.name||hostOf(p.origin)),p.label&&p.label!==p.name?el('span',{class:'muted'},' · '+p.label):null),hostOf(p.origin),partnerChip(p),p.last_ok_at?ago(p.last_ok_at):'–'],
   none:()=>empty('No partners yet','A partner is another company’s relay. Make an invite, send it to their admin, then compare one code on a call.',button('Add partner',()=>addPartnerSheet(),'primary'))});
  await lv.draw();if(v!==epoch)return;
- const needs=rows.filter(p=>p.shown==='needs_you');
+ const needs=rows.filter(p=>p.shown==='needs_you'||p.offers),nm=p=>p.name||hostOf(p.origin);
  const invites=(data.invites||[]).filter(i=>i.state==='open');
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Partners'),el('p',{class:'muted'},'Other companies’ relays you trust. Both admins compare one code on a call before anything can pass.')),
-  needs.length?panel('Needs you · '+needs.length,...needs.map(p=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},p.name||hostOf(p.origin)),sub('Compare the code with their admin on a call.')),button('Compare the code',()=>setParams({open:p.id},true),'primary')))):null,
+  needs.length?panel('Needs you · '+needs.length,...needs.map(p=>p.offers?el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},nm(p)),sub(p.offers===1?'Offers a link to one of their workspaces.':'Offers links to '+p.offers+' of their workspaces.')),button('Answer',()=>setParams({open:p.id},true),'primary')):el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},nm(p)),sub('Compare the code with their admin on a call.')),button('Compare the code',()=>setParams({open:p.id},true),'primary')))):null,
   lv.node,
   invites.length?panel('Invites you sent · '+invites.length,...invites.map(i=>el('div',{class:'card-row'},el('div',{class:'grow'},el('strong',{},i.label?'Invite for “'+i.label+'”':'Invite'),sub('Made '+time(i.created_at)+' · works once, until '+time(i.expires_at))),
    button('Take back',async()=>{await api('/partners/invites/'+enc(i.id),'DELETE');toast('Invite taken back. It no longer works.');await route()},'ghost')))):null,
@@ -1055,7 +1090,8 @@ function personFinder(box,onPick,cancel){const q=input('','',{type:'search',plac
  box.replaceChildren(...[field('Belongs to',q),hits,cancel?el('div',{class:'actions'},button('Cancel',cancel,'ghost')):null].filter(Boolean));q.focus()}
 // ORCH-4504: a phone belongs to one person for good (another person: remove it and make a new phone code).
 function personField(p){return el('div',{class:'row person-pick'},el('span',{class:'meta muted'},'Belongs to'),el('strong',{class:'grow'},p.person_name||'A person'))}
-function dashboardForm(w){const f=form(async f=>{const url=f.elements.dashboard.value.trim();const r=await api('/workspaces/'+enc(w.id)+'/dashboard','PUT',{url:url||null});w.dashboard_url=r.dashboard_url;f.elements.dashboard.value=r.dashboard_url||'';toast('Saved')},field('Dashboard address',input('dashboard',w.dashboard_url||'',{type:'url',placeholder:'https://…',autocomplete:'off'}),'Where people go back to after they sign in with this relay. Leave it empty when they only use the dashboard on their own computer.'),el('div',{class:'actions'},submit('Save address')));return dirtySave(f,()=>f.elements.dashboard.value.trim())}
+// ORCH-4461: one address per line (a second door, another port); the first is the one lists and phones show
+function dashboardForm(w){const all=w=>(w.dashboard_urls||(w.dashboard_url?[w.dashboard_url]:[])).join('\n'),f=form(async f=>{const urls=f.elements.dashboard.value.split(/\s+/).filter(Boolean);const r=await api('/workspaces/'+enc(w.id)+'/dashboard','PUT',{urls});w.dashboard_url=r.dashboard_url;w.dashboard_urls=r.dashboard_urls;f.elements.dashboard.value=all(r);toast('Saved')},field('Dashboard addresses',el('textarea',{name:'dashboard',value:all(w),rows:2,placeholder:'https://…',autocomplete:'off',spellcheck:false}),'Where people go back to after they sign in with this relay. One per line, the main one first. Leave it empty when they only use the dashboard on their own computer.'),el('div',{class:'actions'},submit('Save addresses')));return dirtySave(f,()=>f.elements.dashboard.value.trim())}
 // ---------- workspaces (ORCH-3439, layout A of ORCH-3440): one table with filters, group, search and pages; a row opens its panel ----------
 // The master widgets sheet (data-table, list-tools) is on only for list pages that use it, so no other page changes look.
 // Every page but these four is a list page (ORCH-3440).

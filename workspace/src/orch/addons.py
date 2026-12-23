@@ -21,6 +21,7 @@ import math
 import os
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import subprocess
@@ -1081,6 +1082,33 @@ def _tool_files() -> dict[str, tuple[str, frozenset[str]]] | None:
             out[name] = (digest, names)
         return out
     except Exception:  # noqa: BLE001 - unknown: restart everything, the safe old way
+        return None
+
+
+def code_id(names) -> str | None:
+    """One hash over the installed code of these distributions (their RECORD lines, as in _tool_files): it
+    changes with every update that changed one of their files and stays the same when the same code is
+    installed again. None when it cannot be told: not installed, a source checkout, or an install is being
+    written right now."""
+    import importlib.metadata as md
+    import sysconfig
+
+    try:
+        where = list(dict.fromkeys([sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))
+        # Python keeps a folder's package list for as long as the folder's change time stays the same; a file
+        # system counts that time in coarse steps, so a package written right after a read was missed
+        # (ORCH-4837)
+        md.MetadataPathFinder.invalidate_caches()
+        h = hashlib.sha256()
+        for name in sorted(names):
+            d = next(iter(md.distributions(name=name, path=where)), None)
+            record = d.read_text("RECORD") if d else None
+            if not record or '"editable":true' in (d.read_text("direct_url.json") or "").replace(" ", ""):
+                return None
+            own = sorted(x for x in record.splitlines() if x.strip() and ".dist-info/" not in x.split(",")[0])
+            h.update("\n".join([name, *own, ""]).encode("utf-8"))
+        return h.hexdigest()
+    except Exception:  # noqa: BLE001 - unknown is an answer here
         return None
 
 
@@ -2875,13 +2903,18 @@ def consent_text(m: dict, local: bool) -> str:
     return "\n".join(lines)
 
 
-def _confirm(m: dict, local: bool, yes: bool) -> None:
+def _add_line(asked: list[str]) -> str:
+    return shlex.join(["orch", "addon", "add", *asked, "--yes"])
+
+
+def _confirm(m: dict, local: bool, yes: bool, asked: list[str]) -> None:
+    """`asked`: the names as they were typed, for the line to run when nobody can be asked here."""
     text = consent_text(m, local)
     if yes:
         print(text)
         return
     if not term.is_terminal(sys.stdin):
-        err = Refused(f"{text}\n\nTo add it, run it again with --yes.")
+        err = Refused(f"{text}\n\nTo add {'it' if len(asked) == 1 else 'them'}, run: {_add_line(asked)}")
         err.confirm = True
         raise err
     sys.stderr.write(text + "\nAdd it? [y/N] ")
@@ -3098,8 +3131,16 @@ def batched(root: Path) -> set[str]:
     return {c["name"] for c, _ in b.items} if b else set()
 
 
-def add(root: Path, source: str, yes: bool = False, project_only: bool = False) -> None:
-    """Install (if needed) and turn on in this workspace. `source` = built-in name or ./folder."""
+def add(
+    root: Path,
+    source: str,
+    yes: bool = False,
+    project_only: bool = False,
+    asked: list[str] | None = None,
+) -> None:
+    """Install (if needed) and turn on in this workspace. `source` = built-in name or ./folder.
+    `asked` = every name of the same command (several at once), default only this one."""
+    asked = asked or [source]
     note = ignored_source_note()
     if note and note not in _NOTES_SHOWN:  # once per command: init turns on many add-ons in one process
         _NOTES_SHOWN.add(note)
@@ -3112,7 +3153,7 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
     batch = _batch_for(root)
     if source in CORE_ADDONS:  # part of orch: nothing to install
         _check_requires(root, core_manifests()[source])
-        _confirm(core_manifests()[source], False, yes)
+        _confirm(core_manifests()[source], False, yes, asked)
         record_consent(root, source)
         if batch is not None:  # turned on with the others, in the order their needs say
             batch.turn_on.append((source, ["addon", "add", source, "--project-only"]))
@@ -3147,7 +3188,7 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
             raise Refused(f"{folder} is not an add-on folder (no pyproject.toml).")
         m = folder_manifest(folder)
         _check_requires(root, m)
-        _confirm(m, True, yes)
+        _confirm(m, True, yes, asked)
         entry = {"name": m["name"], "source": str(folder), "version": m["version"]}
         if origin is not None:  # bound to the snapshot's content hash: later reinstalls re-check it
             entry.update({"approved": True, "hash": _LOCAL_ADD_PROVEN, "folder": str(origin)})
@@ -3161,7 +3202,7 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
             m = discover().get(name)
             if m:
                 _check_requires(root, m)
-                _confirm(m, known["source"] != "built-in", yes)
+                _confirm(m, known["source"] != "built-in", yes, asked)
         else:
             base = Path(repo()) / "workspace-addons" / name if _is_local(repo()) else None
             if base is not None:
@@ -3169,16 +3210,16 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
                     raise Refused(f"There is no built-in add-on '{name}'.")
                 m = folder_manifest(base)
                 _check_requires(root, m)
-                _confirm(m, False, yes)
+                _confirm(m, False, yes, asked)
             elif yes:
                 m = None
             elif not term.is_terminal(sys.stdin):
-                err = Refused(f"To install the built-in add-on {name}, run it again with --yes.")
+                err = Refused(f"To install the built-in add-on {name}, run: {_add_line(asked)}")
                 err.confirm = True
                 raise err
             else:
                 m = preview_builtin(name)
-                _confirm(m, False, False)
+                _confirm(m, False, False, asked)
             entry = {"name": name, "source": "built-in", "version": m["version"] if m else UNKNOWN_VERSION}
     then = [["addon", "add", entry["name"], "--project-only"]]
     if batch is not None and m is not None:
@@ -3793,12 +3834,14 @@ def _malformed_running_entries() -> int:
 RESTART_BY_HAND = "run orch stop, then orch start, in"  # `orch start` alone leaves a running add-on as it is
 
 
-def _restart_updated(root: Path | None = None, only: set[str] | None = None) -> list[str]:
+def _restart_updated(root: Path | None = None, only: set[str] | None = None, again: bool = True) -> list[str]:
     """Restart the services ORCH_HOME's running.json records, whoever runs the update and whatever its cwd or
     HOME: an update replaces the code of all of them. Only registered workspaces (see above): any other entry
     is listed, never touched. One lock around the whole thing. `only`: the add-ons whose code changed
     (_changed_addons); every other running service, in any workspace, is left as it is. A service another orch
-    install started (services.install_id differs) is listed, never restarted from this one (ORCH-4116)."""
+    install started (services.install_id differs) is listed, never restarted from this one (ORCH-4116).
+    `again`: what does not come up is started once more a moment after this command (ORCH-4727); the helper
+    that does that (restartlater) says False, so it never starts another one."""
     from orch import services
 
     registered = _registered_workspaces(root)
@@ -3862,7 +3905,7 @@ def _restart_updated(root: Path | None = None, only: set[str] | None = None) -> 
         with services.locked():  # one lock around every stop + start + check
             for ws in sorted(by_ws):
                 try:
-                    ok, lines = _restart_locked(services, Path(ws), by_ws[ws], recorded.get(ws, {}))
+                    ok, lines = _restart_locked(services, Path(ws), by_ws[ws], recorded.get(ws, {}), again)
                 except Exception as e:  # one workspace must not stop the others
                     why = services._printable(e)
                     ok, lines = (
@@ -3955,6 +3998,7 @@ def _restart_locked(
     root: Path,
     olds: dict[str, int],
     recorded: dict[str, dict] | None = None,
+    again: bool = True,
 ) -> tuple[list[str], list[str]]:
     """Restart these add-ons of one workspace. Returns (labels restarted, lines for what went wrong)."""
     label = lambda n: f"{n} ({root.name})"  # noqa: E731
@@ -4014,6 +4058,7 @@ def _restart_locked(
         by = {r["addon"]: r for r in rows}
         for n in list(todo):
             if by.get(n, {}).get("running") and _is_up(services, root, n, olds[n]):
+                lines += [f"{label(n)}: {x}" for x in services.problem_lines(by[n])]
                 todo.discard(n)
                 errors.pop(n, None)
             elif by.get(n, {}).get("error"):
@@ -4022,6 +4067,10 @@ def _restart_locked(
         lines.append(
             f"{label(n)} stopped, start it with: orch start" + (f" ({errors[n]})" if n in errors else "")
         )
+    if (
+        todo and again
+    ):  # ORCH-4727: once more when this command has ended (a busy computer, a port still held)
+        _restart_later(root, sorted(todo), only=set())
     return [label(n) for n in sorted(stopped - todo)], lines
 
 
@@ -4057,6 +4106,8 @@ def update(
     if not project_only:
         import time
 
+        from orch import updatenotes
+
         nonce = secrets.token_hex(16)
         snapshot = {
             "nonce": nonce,
@@ -4066,6 +4117,7 @@ def update(
             "addons": {e["name"]: e["version"] for e in registry()},
             "sha": _stored_sha(),
             "release": _stored_release(),
+            "notes": updatenotes.ids(),
         }
         before_path = home() / "update-before.json"
         _write_atomic(before_path, json.dumps(snapshot))
@@ -4133,10 +4185,12 @@ def update(
     sha = _source_sha()
     if before is not None:
         lines, _changed = _update_lines(before, found, sha)
-        from orch import updateinfo
+        from orch import updateinfo, updatenotes
 
         new_release, more = updateinfo.after_update(before.get("sha"), before.get("release"), sha, root)
         lines += more  # "Updated orch 15 → 16", then what changed
+        if arrived := updatenotes.arrived(before.get("notes")):
+            lines += [updatenotes.HEADING, *[f"  - {t}" for t in arrived]]
         if not json_output:
             _say("\n".join(lines))
         restart_lines = _restart_updated(root)  # whatever changed: what runs is the old install

@@ -102,11 +102,13 @@ const OrchBlocks = (() => {
   const hm = d => typeof window !== 'undefined' && window.UI?.clock ? window.UI.clock(d) : d.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit', hour12: false});
   const dayLabel = d => typeof window !== 'undefined' && window.UI?.stamp ? window.UI.stamp(d, {time: false}) : d.toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'});
   function duration(sec) {
-    const n = Number(sec);
-    if (!Number.isFinite(n)) return '';
-    if (n < 60) return Math.round(n) + ' s';
-    if (n < 3600) return Math.floor(n / 60) + ' min' + (Math.round(n % 60) ? ' ' + Math.round(n % 60) + ' s' : '');
-    return Math.floor(n / 3600) + ' h ' + Math.round((n % 3600) / 60) + ' min';
+    if (!Number.isFinite(Number(sec))) return '';
+    // rounded first, to the unit shown last: rounding the rest alone read "59 min 60 s" and "1 h 60 min"
+    const n = Math.round(Number(sec));
+    if (n < 60) return n + ' s';
+    if (n < 3600) return Math.floor(n / 60) + ' min' + (n % 60 ? ' ' + n % 60 + ' s' : '');
+    const m = Math.round(n / 60);
+    return Math.floor(m / 60) + ' h ' + m % 60 + ' min';
   }
   function cell(col, v) {
     const td = el('td');
@@ -126,7 +128,7 @@ const OrchBlocks = (() => {
     const args = a && a.args || {};
     if (a && a.op === 'addon.edit' && TICKET.test(String(args.target))) { node.dataset.addonEdit = String(args.target); return true; }
     // shared-link ops only on the page of the add-on with the `links` panel (opts.links)
-    const nat = a && /^link\.(copy|extend|stop|pin|unpin)$/.exec(String(a.op));
+    const nat = a && /^link\.(copy|extend|stop|pin|unpin|unpreview)$/.exec(String(a.op));
     if (nat && opts.links === true && FILE.test(String(args.id))) { node.dataset.native = 'link-' + nat[1]; node.dataset.linkId = String(args.id); node.textContent = LINK_LABEL[a.op]; node.setAttribute('aria-label', LINK_LABEL[a.op]); return true; }   // always orch's words
     // a published app's Copy link and Settings, on the same page: the DOM carries only the checked app name
     const app = a && /^app\.(copy|open|settings|pin|unpin)$/.exec(String(a.op));
@@ -145,9 +147,9 @@ const OrchBlocks = (() => {
     if (label) node.dataset.label = label;
     return true;
   }
-  const LINK_LABEL = {'link.copy': 'Copy link', 'link.extend': 'Extend', 'link.stop': 'Stop sharing', 'link.pin': 'Pin', 'link.unpin': 'Unpin', 'app.copy': 'Copy link', 'app.open': 'Open', 'app.settings': 'Settings', 'app.pin': 'Pin', 'app.unpin': 'Unpin'};
+  const LINK_LABEL = {'link.copy': 'Copy link', 'link.extend': 'Extend', 'link.stop': 'Stop sharing', 'link.pin': 'Pin', 'link.unpreview': 'Remove preview', 'link.unpin': 'Unpin', 'app.copy': 'Copy link', 'app.open': 'Open', 'app.settings': 'Settings', 'app.pin': 'Pin', 'app.unpin': 'Unpin'};
   const rowButton = (a, cls) => {
-    const ghost = a.action && (a.action.op === 'addon.edit' || a.action.op === 'addon.prompt' || a.action.op === 'link.extend' || a.action.op === 'link.stop' || a.action.op === 'app.settings' || a.action.op === 'app.open');
+    const ghost = a.action && (a.action.op === 'addon.edit' || a.action.op === 'addon.prompt' || a.action.op === 'link.extend' || a.action.op === 'link.stop' || a.action.op === 'link.unpreview' || a.action.op === 'app.settings' || a.action.op === 'app.open');
     const fixed = a.action && LINK_LABEL[a.action.op];   // a link op always says what it does, in orch's own words
     const b = el('button', 'btn ' + (ghost && a.tone !== 'bad' ? 'ghost' : 'outline') + ' sm' + (a.tone === 'bad' ? ' danger' : '') + (cls ? ' ' + cls : ''), fixed || a.label); b.type = 'button';
     if (a.confirm) b.dataset.confirm = String(a.confirm);
@@ -1185,7 +1187,7 @@ const OrchBlocks = (() => {
       const b = rowButton(a); if (!b) continue;
       for (const n of openFirst(b)) {
         n.className = 'menu-item' + (a.tone === 'bad' ? ' danger' : '') + (isPin(a) && /unpin$/.test(a.action.op) ? ' is-pinned' : '');
-        const ic = iconNode({'link-open': 'external', 'app-open': 'external', 'link-copy': 'copy', 'app-copy': 'copy', 'link-extend': 'clock', 'app-settings': 'settings', 'link-stop': 'x'}[n.dataset.native] || (isPin(a) ? 'pinned' : ''));
+        const ic = iconNode({'link-open': 'external', 'app-open': 'external', 'link-copy': 'copy', 'app-copy': 'copy', 'link-extend': 'clock', 'app-settings': 'settings', 'link-stop': 'x', 'link-unpreview': 'image'}[n.dataset.native] || (isPin(a) ? 'pinned' : ''));
         if (ic) n.prepend(ic);
         if (isPin(a)) { n.textContent = /unpin$/.test(a.action.op) ? 'Unpin' : 'Pin'; if (ic) n.prepend(ic); }
         items.push([a, n]);

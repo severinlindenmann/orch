@@ -144,10 +144,11 @@ const searchServed = () => !!hits.key && hits.key === searchKey();
 function wantSearch() {
   const key = searchKey();
   if (!pagingOn() || hits.want === key) return;
-  hits.want = key; clearTimeout(hits.timer);
+  hits.want = key; hits.fails = 0; clearTimeout(hits.timer);
   if (!key) return;
   hits.timer = setTimeout(() => searchPage(key, 0), 250);
 }
+const SEARCH_RETRIES = 2, SEARCH_RETRY_MS = 5000;
 function searchPage(key, offset) {
   if (offset && hits.busy) return;
   hits.busy = true;
@@ -156,7 +157,13 @@ function searchPage(key, offset) {
     if (hits.want !== key) return;
     hits.rows = offset ? [...hits.rows, ...array(out.items)] : array(out.items);
     hits.key = key; hits.next = out.next ?? null; hits.total = Number(out.total) || 0;
-  }).catch(() => { if (hits.want === key && !offset) hits.want = null; }).finally(() => {
+  }).catch(() => {
+    // A search the server could not answer is asked again twice, each after a pause, then no more until the words or
+    // the filters change: forgetting what was asked made every draw ask again, three times a second, for good.
+    if (hits.want !== key || offset || (hits.fails = (hits.fails || 0) + 1) > SEARCH_RETRIES) return;
+    clearTimeout(hits.timer);
+    hits.timer = setTimeout(() => { if (hits.want === key) searchPage(key, 0); }, SEARCH_RETRY_MS);
+  }).finally(() => {
     if (searchKey() !== key) return;
     hits.busy = false; render();
   });
@@ -1044,7 +1051,7 @@ function confirmOpenKids(t, open) {
     const names = open.slice(0, 3).map(k => k.key || clean(k.title)).join(', ') + (open.length > 3 ? ' and ' + (open.length - 3) + ' more' : '');
     actions.append(button('Mark Done anyway', 'primary', () => { yes = true; window.orch.close(d); }));
     d.append(h('div', {className:'stack'}, h('p', {className:'meta'}, clean(t.title)),
-      h('p', {}, (open.length === 1 ? '1 sub-ticket is' : open.length + ' sub-tickets are') + ' not done yet: ' + names + '.')), actions);
+      h('p', {}, (open.length === 1 ? '1 sub-ticket is' : open.length + ' sub-tickets are') + ' not done yet: ' + names + '. ' + (open.length === 1 ? 'It stays open.' : 'They stay open.'))), actions);
     d.showModal();
   });
 }
