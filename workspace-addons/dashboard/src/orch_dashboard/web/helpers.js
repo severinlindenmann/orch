@@ -50,6 +50,7 @@
     const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
     if (w.kind === 'ticket' && ref) {
       const other = arr(all).find(o => o && (o.id === ref || (o.key && String(o.key).toLowerCase() === ref.toLowerCase())));
+      if (other?.status === 'dropped') return 'Waits for ' + (other.key || other.title) + ', which was dropped';
       // ORCH-4061: a wait with an event says when it starts: "Starts when ORCH-12 is in Review"
       if (w.on === 'review' || w.on === 'done') return 'Starts when ' + (other ? other.key || other.title : /^t_[a-z0-9]+$/.test(ref) ? 'another ticket' : ref) + (w.on === 'done' ? ' is Done' : ' is in Review');
       return 'Waits for ' + (other ? other.key || other.title : 'another ticket');

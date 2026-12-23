@@ -92,6 +92,8 @@ const age = value => {
   return window.DashHelpers.ago(d.toISOString(), now().getTime());  // one calm format: 'just now', '3 min ago'
 };
 const tickets = () => array(state?.tickets).filter(t => t.status !== 'dropped');
+// The dropped ones too: what a waiting ticket waits for is still named after it was dropped.
+const ticketsAndDropped = () => array(state?.tickets);
 const addons = () => array(state?.addons);
 // Every ticket, Won't do and Superseded too: their board cards open the ticket page and can move back.
 const sameTicket = (t, id) => t && (String(t.id) === String(id) || (typeof t.key === 'string' && t.key.toUpperCase() === String(id).toUpperCase()));

@@ -16,7 +16,7 @@ const nodes = n => n && typeof n === 'object' ? [n, ...(n.children || []).flatMa
 
 function ctx(all) {
   const calls = [], toasts = [];
-  const c = {h, clean:v => String(v ?? ''), href:id => '#ticket/' + id, tickets:() => all, questions:t => (t.questions || []).filter(q => q.answer == null),
+  const c = {h, clean:v => String(v ?? ''), href:id => '#ticket/' + id, tickets:() => all.filter(t => t.status !== 'dropped'), ticketsAndDropped:() => all, questions:t => (t.questions || []).filter(q => q.answer == null),
     state:{settings:{agents:[{name:'claude', label:'Claude', chosen:true}, {name:'codex', label:'Codex'}]}}, window:{DashHelpers:helpers, orch:{toast:(...x) => toasts.push(x)}},
     act:async (op, args) => { calls.push({op, args}); return {ok:true}; },
     ticketButton:(label, cls, click, attrs = {}) => { const b = h('button', {className:'btn ' + cls, ...attrs}, label); b.onclick = click; return b; }};
@@ -79,6 +79,14 @@ test('the status line names the event; an old wait keeps its words', () => {
   assert.equal(helpers.waitWords(waiting, all), 'Starts when ORCH-12 is in Review');
   assert.equal(helpers.waitWords({...waiting, waiting_on:{kind:'ticket', ref:'ORCH-12', on:'done'}}, all), 'Starts when ORCH-12 is Done');
   assert.equal(helpers.waitWords({...waiting, waiting_on:{kind:'ticket', ref:'ORCH-12'}}, all), 'Waits for ORCH-12');
+});
+test('the other ticket was dropped: the card and the status line name it and promise no start', () => {
+  const gone = {...other, status:'dropped'}, {c} = ctx([gone, waiting]);
+  const card = text(c.ticketStartWhenCard(waiting));
+  assert.match(card, /^ORCH-12 · Pricing page was dropped\. Start this ticket anyway, or remove the wait\./);
+  assert.doesNotMatch(card, /starts by itself|not found here/);
+  assert.match(card, /Start nowRemove the wait$/);
+  assert.equal(helpers.waitWords(waiting, [gone, waiting]), 'Waits for ORCH-12, which was dropped');
 });
 test('a ticket in a chain shows both cards; a failed start says the wait is gone; no bare id', async () => {
   const third = {id:'t_thr063', key:'ORCH-63', title:'Flyer', status:'waiting', waiting_on:{kind:'ticket', ref:'ORCH-61', on:'review'}};

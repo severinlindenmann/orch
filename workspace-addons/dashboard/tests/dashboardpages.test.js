@@ -8,7 +8,7 @@ function context(items, extra = {}) {
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
   const c = vm.createContext({window:{DashHelpers:helpers}, localStorage:{getItem(){}}, h,
     fragment:(...children) => h('fragment', {}, children), array:v => Array.isArray(v) ? v : [],
-    tickets:() => items, ticketOf:id => items.find(t => t.id === id), questions:t => (t.questions || []).filter(q => q.answer == null),
+    tickets:() => items, ticketsAndDropped:() => items, ticketOf:id => items.find(t => t.id === id), questions:t => (t.questions || []).filter(q => q.answer == null),
     shown:t => t, clean:v => v, name:() => '', href:id => '#ticket/' + id, snapshot:true,
     chip:(text, cls) => h('span', {className:'chip ' + cls}, text), statusChip:t => h('span', {}, t.status),
     needsList:() => [], state:{}, starting:new Set(), sorted:v => v, STATUS_CHOICES:helpers.STATUS_CHOICES,

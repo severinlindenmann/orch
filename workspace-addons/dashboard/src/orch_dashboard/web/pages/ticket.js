@@ -2347,7 +2347,7 @@ function ticketStripModel(t, run, fresh) {
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
   // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
-  if (s.word === 'Waiting' && !s.helper) return m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.');
+  if (s.word === 'Waiting' && !s.helper) return m((clean(window.DashHelpers.waitWords(t, ticketsAndDropped(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.');
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
@@ -3209,7 +3209,7 @@ function ticketStartWhenCard(t) {
     // the helper that will start: the one the ticket was made for (owner agent:x), else the workspace's default
     const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
     const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
-    const other = tickets().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
+    const other = ticketsAndDropped().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
     // ORCH-5104: the word of that ticket's own chip: one that only waits is Waiting, never Needs you
     const now = other ? (other.key || other.id) + ' is ' + statusWord(other) + ' now.' : 'That ticket is not found here.';
     const clear = async (start) => {
@@ -3220,7 +3220,8 @@ function ticketStartWhenCard(t) {
       if (!run?.ok) window.orch.toast('The wait is removed, but the helper did not start: ' + (run?.text || 'try Start helper') + '.', 'error');
     };
     waits = h('section', {className:'wait-card', 'aria-label':'Starts by itself', 'data-key':'start-when-' + t.id},
-      h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
+      other?.status === 'dropped' ? h('p', {}, startWhenLink(other), ' was dropped. Start this ticket anyway, or remove the wait.')
+      : h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
       h('p', {className:'meta'}, now),
       h('div', {className:'actions'},
         ticketButton('Start now', 'sm outline', () => clear(true), {'data-action':'start-when-now'}),

@@ -7,7 +7,8 @@ if(!document.body.querySelector('.ticket-page'))return;
 const mk=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
 const TICKETS={'ORCH-12':{key:'ORCH-12',title:'Pricing page for the spring sale',status:'Working'},'ORCH-15':{key:'ORCH-15',title:'Check the supplier price list',status:'Review'},
   'ORCH-18':{key:'ORCH-18',title:'Translate the catalogue to French',status:'To do'},'ORCH-21':{key:'ORCH-21',title:'Photos for the new chairs',status:'Needs you'},
-  'ORCH-24':{key:'ORCH-24',title:'Newsletter pictures',status:'Waiting'}};  // ORCH-5104: ?ref=ORCH-24, a ticket that itself only waits
+  'ORCH-24':{key:'ORCH-24',title:'Newsletter pictures',status:'Waiting'},  // ORCH-5104: ?ref=ORCH-24, a ticket that itself only waits
+  'ORCH-27':{key:'ORCH-27',title:'Old price table',status:"Won't do"}};  // ?ref=ORCH-27, a ticket that was dropped before orch asked about it
 const EVENTS={review:'is in Review',done:'is Done'};
 const s=['waiting','other','dropped'].includes(P.get('s'))?P.get('s'):'waiting';
 const ref=TICKETS[P.get('ref')]||TICKETS['ORCH-12'],on=EVENTS[P.get('on')]?P.get('on'):'review';
@@ -21,9 +22,11 @@ function heading(key,title,status,line){h1.replaceChildren(mk('span','key',key),
   state.querySelector('span').after(mk('strong','',status),mk('span','',line));document.title=title+' · orch'}
 let card=null;
 if(s==='waiting'){
-  heading(me.key,me.title,'○ Waiting','Starts when '+ref.key+' '+EVENTS[on]+'.');
+  const gone=ref.status==="Won't do";
+  heading(me.key,me.title,'○ Waiting',gone?'Waits for '+ref.key+', which was dropped.':'Starts when '+ref.key+' '+EVENTS[on]+'.');
   card=mk('section','wait-card');card.setAttribute('aria-label','Starts by itself');
-  const p=mk('p');p.append(document.createTextNode('Claude starts by itself when '),link(ref,'?s=other'),document.createTextNode(' '+EVENTS[on]+'. It gets that ticket’s summary and results.'));
+  const p=mk('p');if(gone)p.append(link(ref,'?s=other'),document.createTextNode(' was dropped. Start this ticket anyway, or remove the wait.'));
+  else p.append(document.createTextNode('Claude starts by itself when '),link(ref,'?s=other'),document.createTextNode(' '+EVENTS[on]+'. It gets that ticket’s summary and results.'));
   const actions=mk('div','actions');
   actions.append(btn('Start now','outline',()=>{location.href='ticket-working.html'}),btn('Remove the wait','ghost',()=>{card.remove();heading(me.key,me.title,'○ To do','Not started yet.');toast('The wait is removed. The ticket is in To do.')}));
   card.append(p,mk('p','meta',ref.key+' is '+ref.status+' now.'),actions);
