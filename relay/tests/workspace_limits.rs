@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering::Relaxed;
 async fn upload(t: &T, w: &Ws, bytes: Vec<u8>) -> reqwest::Response {
     t.http
         .post(format!("{}/v1/blobs", t.base))
+        .header("X-Orch-Workspace", &w.id)
         .bearer_auth(&w.token)
         .body(bytes)
         .send()
@@ -17,6 +18,7 @@ async fn upload(t: &T, w: &Ws, bytes: Vec<u8>) -> reqwest::Response {
 async fn download(t: &T, w: &Ws, id: &str) -> reqwest::Response {
     t.http
         .get(format!("{}/v1/blobs/{id}", t.base))
+        .header("X-Orch-Workspace", &w.id)
         .bearer_auth(&w.token)
         .send()
         .await

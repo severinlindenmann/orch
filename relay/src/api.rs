@@ -593,7 +593,7 @@ async fn post_message(
     h: HeaderMap,
     body: Bytes,
 ) -> Res<(StatusCode, Json<Value>)> {
-    let mut msg = parse_body(&body)?;
+    let msg = parse_body(&body)?;
     let me = {
         // ORCH-4843: the minute's count and the room for messages, before anything is stored
         let c = app.db.lock().unwrap();

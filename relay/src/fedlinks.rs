@@ -326,7 +326,7 @@ fn not_plain(m: &Map<String, Value>) -> Option<&'static str> {
 
 /// `POST /v1/messages` to a partner's workspace. None = `to` is no partner workspace linked to `me` (the usual rules
 /// go on). Some(partner id) = the message and its outbox row are stored; the caller wakes the pusher.
-pub fn send(
+pub(crate) fn send(
     app: &AppState,
     c: &Connection,
     me: &str,
