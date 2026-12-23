@@ -110,7 +110,7 @@ if [ -s "$w/patch" ]; then
   if base64 --decode < "$w/patch" | gunzip -c | git am -q 2>"$w/am.err"; then
     echo "spare-session: $(git rev-list --count "$before"..HEAD) commit(s) came back onto $(git rev-parse --abbrev-ref HEAD). Files they change:" >&2
     git --no-pager diff --stat "$before"..HEAD >&2
-    echo "spare-session: next: look at them (git log -p $before..) before you run or push anything: hooks, scripts and CI files among them would run with your sign-ins." >&2
+    echo "spare-session: next: look at them (git log -p $before..) before you run or push anything: hooks, scripts and CI files among them would run with your logins." >&2
   else
     git am --abort 2>/dev/null
     keep="$(git rev-parse --absolute-git-dir)/spare-session-$job.patch"
