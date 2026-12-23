@@ -449,7 +449,9 @@ def test_an_hour_of_real_talk_arrives_whole(cli, ws, companion_home):  # noqa: F
     """A page is at most 64 KB of text (ways.MAX_OUT). 500 lines of real talk (a sentence each, with umlauts) are
     more than that, so a page is cut by its size, not only by its number of lines; one long line fits a page."""
     write_now(companion_home, "idle")
-    said = "Wir müssen die Offerte für Helvetia bis Freitag fertig haben, und Lea prüft vorher noch die Zahlen. "
+    said = (
+        "Wir müssen die Offerte für Helvetia bis Freitag fertig haben, und Lea prüft vorher noch die Zahlen. "
+    )
     many = [
         {"start": i * 6.0, "end": i * 6.0 + 5, "who": "me" if i % 2 else "others", "text": f"{i}: {said}"}
         for i in range(700)
@@ -461,4 +463,6 @@ def test_an_hour_of_real_talk_arrives_whole(cli, ws, companion_home):  # noqa: F
     assert r["problems"] == [] and r["taken"] == 1, r
     mid = jrun(cli, "meetings", "list")[1]["meetings"][0]["id"]
     got = jrun(cli, "meetings", "show", mid)[1]["transcript"]
-    assert len(got) == 701 and got[699]["text"].startswith("699: Wir müssen") and got[700]["text"] == "ä" * 4000
+    assert (
+        len(got) == 701 and got[699]["text"].startswith("699: Wir müssen") and got[700]["text"] == "ä" * 4000
+    )

@@ -210,7 +210,11 @@ def meeting(values: dict) -> dict:
     # characters of it) always fits.
     page, size = [], 0
     for x in lines[start : start + PAGE]:
-        row = {"who": WHO.get(x.get("who"), "Others"), "at": _at(x.get("start")), "text": x["text"].strip()[:4000]}
+        row = {
+            "who": WHO.get(x.get("who"), "Others"),
+            "at": _at(x.get("start")),
+            "text": x["text"].strip()[:4000],
+        }
         size += len(json.dumps(row)) + 2
         if page and size > PAGE_BYTES:
             break

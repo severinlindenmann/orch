@@ -293,19 +293,19 @@ def test_reason_hides_secrets_and_is_capped(cli, ws):
 
 
 def test_a_file_the_computer_made_in_the_folder_does_not_stop_the_way_in(cli, ws, monkeypatch):
-    """Finder leaves a .DS_Store (Windows a Thumbs.db or desktop.ini) in a folder the person only looked at.
-    That is no change to the scripts: the way in stays on, and one turned on while such a file was there too."""
+    """Finder leaves a .DS_Store (Windows a Thumbs.db) in a folder the person only looked at. That is no change
+    to the scripts: the way in stays on. A file that only has such a name (text a script could run) is a change."""
     d = make_way(ws, selfcheck=[PY, "check.py"], files={"unread.py": UNREAD, "check.py": OK_CHECK})
     assert jrun(cli, "ways", "on", "teams")[1]["status"] == "works"
     (d / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
-    (d / "Thumbs.db").write_bytes(b"\xd0\xcf\x11\xe0")
+    (d / "Thumbs.db").write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\x00")
     w = next(w for w in jrun(cli, "ways")[1]["ways"] if w["way"] == "teams")
     assert w["status"] == "works" and not w["changed"], w
     as_helper(monkeypatch)
     assert jrun(cli, "ways", "ask", "teams", "unread", "--values", '{"days": 2}')[0] == 0
     monkeypatch.delenv("ORCH_AGENT", raising=False)
-    # a real change still stops it, with or without the computer's own files
-    (d / "unread.py").write_text(UNREAD + "print('more')\n", encoding="utf-8")
+    # a real change still stops it: here a script under the computer's file name
+    (d / ".DS_Store").write_text("print('more')\n", encoding="utf-8")
     w = next(w for w in jrun(cli, "ways")[1]["ways"] if w["way"] == "teams")
     assert w["status"] == "permission" and w["changed"], w
 
