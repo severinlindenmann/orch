@@ -182,7 +182,7 @@ def test_a_lifetime_sent_as_text_still_gets_the_token_renewed(docs, web):
 
 def test_an_unreadable_kept_registration_is_registered_again(docs, web):
     """The registration orch keeps per sign-in server was unreadable (a cut-off file): every sign-in to that
-    server was refused with "... is unreadable. Sign in again.", and signing in again met the same file."""
+    server was refused with "... is unreadable. Sign in again.", and the next sign-in met the same file."""
     calls = web()
     mcpoauth.start(docs, "docs", port=40123)
     kept = list((keystore._existing_dir(docs) / "mcp" / "clients").glob("*.json"))
