@@ -6172,7 +6172,7 @@ def answer(
     except BaseException:
         if adding:
             chat_groups.add_done(root, tid, qid)
-        if kept:
+        if kept and not _answer_names(root, tid, qid, kept):  # written already: the key stays
             keepkey.drop_answer(root, kept, resolve(root, tid))
         raise
     q = res[1] if isinstance(res, tuple) else res
@@ -6208,6 +6208,16 @@ def _new_to_question(root: Path, tid: str, qid: str, value: str) -> bool:
     if not isinstance(q, dict) or q.get("answer") is not None:
         return False
     return value not in json.dumps(q, ensure_ascii=False)
+
+
+def _answer_names(root: Path, tid: str, qid: str, name: str) -> bool:
+    """Does the saved answer of `qid` say [key <name>]? Unreadable counts as yes: a key is never lost."""
+    try:
+        t = load(root, resolve(root, tid))
+    except (Refused, OSError, ValueError):
+        return True
+    q = next((x for x in t.get("questions", []) if x.get("id") == qid), None)
+    return f"[key {name}]" in str((q or {}).get("answer") or "")
 
 
 def _asks_to_add(root: Path, tid: str, qid: str) -> bool:

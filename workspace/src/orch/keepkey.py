@@ -13,6 +13,7 @@ is not offered: the person removes it themselves, as before.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import re
 from pathlib import Path
 
@@ -186,6 +187,16 @@ def in_answer(root: Path, text: str) -> tuple[str, str, str] | None:
     """(name, value, the answer with [key <name>] where the value was) when a person's answer holds one key
     of a known make; None when it holds none, or two different ones (then it is saved as written). The answer
     is never refused for it."""
+    one = _one_key(text)
+    if one is None:
+        return None
+    value, kind = one
+    name = _free_name(root, ANSWER_NAMES[kind])
+    return name, value, text.replace(value, f"[key {name}]")
+
+
+def _one_key(text: str) -> tuple[str, str] | None:
+    """(value, kind) of the one key of a known make in `text`, else None."""
     from orch import secretscan
 
     found: dict[str, str] = {}
@@ -200,8 +211,36 @@ def in_answer(root: Path, text: str) -> tuple[str, str, str] | None:
         return None
     if not secretscan._random_piece(value):
         return None  # plain words with a key's start (sk-learn-...) are no key
-    name = _free_name(root, ANSWER_NAMES[kind])
-    return name, value, text.replace(value, f"[key {name}]")
+    return value, kind
+
+
+def without_answer_key(m: dict, kept: str, cleaned) -> dict | None:
+    """A phone's answer message with [key <name>] where the key was, once `kept` (the answer on the ticket)
+    is this message's text with that name in the key's place (`cleaned`: what the answer path makes of the
+    text): the message to save instead. None for anything else (no key in it, the ticket's answer saved as
+    written, or another answer than the one on the ticket, which stays as sent). Like a key kept on the phone, the signed bytes leave the envelope
+    (their SHA-256 stays)."""
+    from orch import msgsig
+
+    part = "body" if isinstance(m.get("body"), dict) else "answer"
+    field = "answer" if part == "body" else "text"
+    text = m[part].get(field) if isinstance(m.get(part), dict) else None
+    one = _one_key(text) if isinstance(text, str) else None
+    if one is None:
+        return None
+    # the answer may name an older key too: the one is meant that gives exactly the ticket's answer
+    names = re.findall(r"\[key [a-z][a-z0-9-]*\]", kept)
+    name = next((n for n in names if cleaned(text).replace(one[0], n) == kept), None)
+    if name is None:
+        return None
+    out = {**m, part: {**m[part], field: text.replace(one[0], name)}}
+    env = m.get("envelope")
+    if isinstance(env, dict):
+        e = {key: v for key, v in env.items() if key != "signed"}
+        with contextlib.suppress(msgsig.SigError, TypeError, ValueError):
+            e["bytes_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
+        out["envelope"] = e
+    return out
 
 
 def keep_answer(root: Path, name: str, value: str, ticket: str, who: str) -> bool:

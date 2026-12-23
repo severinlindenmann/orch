@@ -3446,6 +3446,27 @@ def _card_plain(root: Path, msg: dict, asked: dict) -> tuple[str, str | None] | 
     return f"answered {q['id']} on {asked['ticket']} (via {via})", asked["ticket"]
 
 
+def _drop_pasted_key(root: Path, m: dict) -> None:
+    """ORCH-5203: a phone's answer held a key and orch kept it: the saved message (and `m` itself, which
+    `orch relay inbox` prints) says [key <name>] instead. Only after the answer is on the ticket, so a key
+    that could not be kept is never lost."""
+    from orch import keepkey
+
+    try:
+        asked = net.read_json(_asked_path(root), {}).get(str(m.get("reply_to"))) or {}
+        t = tickets.load(root, str(asked.get("ticket")))
+        q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
+        clean = keepkey.without_answer_key(
+            m, str(q.get("answer") or ""), lambda s: tickets.drop_link_keys(clean_untrusted(s, 2000).strip())
+        )
+        if clean is not None:
+            m.clear()
+            m.update(clean)
+            net.write_json(root / ".orch" / "inbox" / f"{m['id']}.json", m)
+    except (Refused, OSError, ValueError, KeyError, TypeError, StopIteration) as e:
+        log_send_failure(root, "taking a key out of a saved answer", e)
+
+
 def _to_waiting_agent(root: Path, tid: str, q: dict, by: str) -> None:
     """An agent runs on the ticket: the answer goes into its answer queue, like `orch answer` (live: pasted
     when it is idle). A phone's answer is a person's; another workspace's (agent:<name>) goes in too, since
@@ -5328,6 +5349,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                         note = chatstate.apply(root, m)
                     except (Refused, OSError) as e:
                         note = f"could not use this update: {clean_untrusted(str(e), 200)}"
+                    if m.get("subtype") == "answer":
+                        _drop_pasted_key(root, m)
                     _mark_seen(root, m["id"])  # last
                 diag.log("relay.state_applied", root=root, id=str(m["id"]), note=note)
                 if m.get("subtype") == "decision":  # a phone decided a command: applied now, not a pull later
@@ -5359,6 +5382,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                                 except Transient:  # a file of the phone's answer: the next pull tries again
                                     _phone_try_again(root, m["id"])
                                     continue
+                                if applied:
+                                    _drop_pasted_key(root, m)
                                 if applied and msg_group(m):
                                     after = "answer"
                             else:

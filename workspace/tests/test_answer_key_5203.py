@@ -139,6 +139,19 @@ def test_no_key_is_left_when_the_answer_is_not_saved(ws, asked, monkeypatch):
     assert keystore.list_keys(ws) == [] and keystore.read_profiles(ws) == {}
 
 
+def test_the_key_stays_when_the_answer_was_written_before_the_failure(ws, asked, monkeypatch):
+    real = tickets.apply_op
+
+    def written_then_boom(*a, **k):
+        real(*a, **k)
+        raise OSError("later step")
+
+    monkeypatch.setattr(tickets, "apply_op", written_then_boom)
+    with pytest.raises(OSError):
+        tickets.answer(ws, asked, "q1", KEY, ME, "cli")
+    assert {k["name"] for k in keystore.list_keys(ws)} == {"api-key"}
+
+
 def test_an_answered_question_keeps_no_key(ws, run, asked):
     assert run("answer", asked, "q1", "Yes", "--by", ME)[0] == 0
     assert run("answer", asked, "q1", KEY, "--by", ME)[0] != 0
