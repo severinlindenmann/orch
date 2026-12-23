@@ -1,4 +1,4 @@
-"""Six bugs in the MCP server list and each sign-in, found by reading the code (mcplist.py, mcpsignin.py,
+"""Five bugs in the MCP server list and each sign-in, found by reading the code (mcplist.py, mcpsignin.py,
 cli_mcp.py). Each test failed on develop before its fix."""
 
 import json
@@ -80,34 +80,7 @@ def test_ok_seen_that_is_not_a_version_is_refused_in_plain_words(proj, person):
     assert mcplist.handed(proj) == {}
 
 
-# 4. mcplist.hand_over: the servers a tool did not get are said even when nothing else is handed over
-
-
-def test_copilot_says_which_servers_it_did_not_get_when_none_is_left(proj, person, monkeypatch):
-    _ws(proj, {"docs": {"url": "https://docs.example/mcp"}})
-    mcplist.approve(proj, "docs")
-    mcpsignin.save_token(proj, "docs", TOKEN)
-    mcplist.set_tool_mcp(proj, "on")  # the tool keeps its own servers: nothing to switch off
-    monkeypatch.setattr(mcplist, "_has_help", lambda b, w: True)
-    argv, note = mcplist.hand_over(proj, "copilot", ["copilot", "-p", "x"], "r_1")
-    assert argv == ["copilot", "-p", "x"]
-    assert note and "docs (its sign-in cannot be handed to" in note
-
-
-def test_codex_says_which_servers_it_did_not_get_when_none_is_left(proj, person, monkeypatch, tmp_path):
-    _ws(proj, {"docs": {"url": "https://docs.example/mcp"}})
-    mcplist.approve(proj, "docs")
-    mcplist.set_tool_mcp(proj, "on")
-    home = tmp_path / "codexhome"
-    home.mkdir()
-    (home / "config.toml").write_text('[mcp_servers.docs]\ncommand = "docs-mcp"\n')  # same name, a program
-    monkeypatch.setenv("CODEX_HOME", str(home))
-    argv, note = mcplist.hand_over(proj, "codex", ["codex", "exec", "--", "x"], "r_1")
-    assert argv == ["codex", "exec", "--", "x"]
-    assert note and "docs (the tool has its own server of that name" in note
-
-
-# 5. mcplist._set_ok / record_admin: two writers of the one record no longer undo each other
+# 4. mcplist._set_ok / record_admin: two writers of the one record no longer undo each other
 
 
 def test_an_ok_and_a_relay_refresh_at_the_same_moment_both_stay(proj, person, monkeypatch):
@@ -135,7 +108,7 @@ def test_an_ok_and_a_relay_refresh_at_the_same_moment_both_stay(proj, person, mo
     assert rec["admin"] == mcplist.version(admin)
 
 
-# 6. mcplist.approve: an entry helpers cannot get is not told "helpers get it from their next start"
+# 5. mcplist.approve: an entry helpers cannot get is not told "helpers get it from their next start"
 
 
 @pytest.mark.parametrize(

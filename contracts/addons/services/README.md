@@ -40,7 +40,8 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
   start = `enable` + `bootstrap` (+ `disable` again when off), stop = `bootout`, restart = `kickstart -k`, state from
   `launchctl print`.
 - Linux: `~/.config/systemd/user/orch-svc-<workspace id>-<id>.service`, `Restart=on-failure`, output
-  `append:` to the log, `WantedBy=default.target`; starts by itself = `systemctl --user enable|disable`; state from
+  `append:` to the log, `WantedBy=default.target`; with `closes_itself` in the record also `KillMode=mixed` and
+  `TimeoutStopSec=45` (a stop tells the main program only, which ends its own programs politely, ORCH-4534); starts by itself = `systemctl --user enable|disable`; state from
   `systemctl --user show` (`ActiveState`, `MainPID`, `ActiveEnterTimestamp` / `InactiveEnterTimestamp`).
   `ExecStart` words are double-quoted (`\` and `"` escaped, `$` → `$$`, `%` → `%%`). `WorkingDirectory=` and
   `append:` take the rest of the line as the path, so those are written unquoted with `%` escaped.
@@ -61,7 +62,7 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
 |---|---|
 | `list` | `{"services": [row], "unreadable": n, "note"?}`; row = `id, name, state ("running" \| "stopped" \| "failing"), since (RFC 3339 UTC), auto, important, made_by, port, url? (configured shared preview address), command, cwd, pid?, health, failing, question, depends, checked_at, stale, recovered`; `health` = `{"ok", "how": "process alive" \| "answers on its address", "text"}`, `question` = `{ticket, id, title, text, suggested}` while one is open, else `null` (`text` = what it affects, the count, `Suggested: <answer>.`); `depends` = the record's lines (cleaned, `[]` when none); `stale` = the last pass is older than 5 minutes; `recovered` = `{since}` for an hour after a fresh pass cleared failing, else `null` (never while stale). Reads only |
 | `check` | `{"checked": [{id, name, health, failing, unhealthy, did?, error?}], "unreadable": n}`: one pass, no loop (see Health check); a service whose health is not ok is named in the text even before it is failing |
-| `add <name> --id <slug> [--port N] [--ticket ID \| --addon NAME] [--cwd DIR] [--auto] [--start] -- <command...>` | `{"service": row, "next"}`; installed stopped unless `--start`. macOS: refused when the working folder or the program lies in Documents, Desktop, Downloads, iCloud Drive or `~/Library/CloudStorage` (launchd jobs may not use them); `start`/`restart` refuse the same. A start that does not stay running within 10 s names the last log line (with a local network hint for "No route to host", and a blocked-log hint for launchd exit 78 with no log) |
+| `add <name> --id <slug> [--port N] [--ticket ID \| --addon NAME] [--cwd DIR] [--auto] [--start] [--closes-itself] -- <command...>` | `{"service": row, "next"}`; installed stopped unless `--start`. macOS: refused when the working folder or the program lies in Documents, Desktop, Downloads, iCloud Drive or `~/Library/CloudStorage` (launchd jobs may not use them); `start`/`restart` refuse the same. A start that does not stay running within 10 s names the last log line (with a local network hint for "No route to host", and a blocked-log hint for launchd exit 78 with no log) |
 | `share <folder> --ticket ID [--port N] [--id SLUG]` | `{"url", "port", "folder", "checked", "checked_outside", "again", "service": row, "next"}`: shares a folder by link (see Share a folder) |
 | `start \| stop \| restart <id>` | `{"service": row, "next"}` |
 | `start \| stop \| status` (no id) | the regular check (see Health check): `{"running": true, "pid"}` \| `{"stopped": bool}` \| `{"running": bool, "pid"?}` (status exits 1 when it does not run); `orch start` / `orch stop` call these |
