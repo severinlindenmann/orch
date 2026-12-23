@@ -2134,14 +2134,20 @@ def run(args: argparse.Namespace) -> None:
         )
         _out(args, t, "Outcome saved.")
     elif cmd == "ticket" and sub == "artifacts":
+        from orch import copyfiles
+
+        copyfiles.gather(root, args.id)  # ORCH-4726: also what a helper made in a working copy
         rows = tickets.artifacts_list(root, args.id)
+        lines = [f"{r['name']}  {tickets._size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows]
+        words = {"proof": "evidence of a task", "phone": "from the phone"}
+        lines += [
+            f"{r['name']}  {tickets._size_text(r['size'])}  {words[r['from']]}  {r['path']}"
+            for r in tickets.other_files(root, args.id)
+        ]
         _out(
             args,
             rows,
-            "\n".join(
-                f"{r['name']}  {tickets._size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows
-            )
-            or "No files yet. Put them in: orch ticket artifacts-dir " + args.id,
+            "\n".join(lines) or "No files yet. Put them in: orch ticket artifacts-dir " + args.id,
         )
     elif cmd == "ticket" and sub == "title":
         t = tickets.set_auto_title(root, args.id, args.title, by(), args.description)
