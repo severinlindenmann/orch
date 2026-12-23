@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from orch import cli, health, keystore, mcpoauth, nextstep, renew, tickets
 from orch import addons as addons_mod
+from orch import cli, health, keystore, mcpoauth, nextstep, renew, tickets
 from orch.errors import Refused
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -99,7 +99,8 @@ def _addon_parser(name: str, monkeypatch) -> argparse.ArgumentParser | None:
     """The parser an add-on's own program builds, caught before it reads anything; None without one."""
     src = ROOT / "workspace-addons" / name / "src"
     monkeypatch.syspath_prepend(str(src))
-    if "croniter" not in sys.modules and not importlib.util.find_spec("croniter"):  # automation's own dependency; only its parser is read
+    # croniter is automation's own dependency; only its parser is read here
+    if "croniter" not in sys.modules and not importlib.util.find_spec("croniter"):
         stub = types.ModuleType("croniter")
         stub.__getattr__ = lambda name: Exception
         monkeypatch.setitem(sys.modules, "croniter", stub)
