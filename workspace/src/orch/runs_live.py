@@ -13,11 +13,11 @@ ended the turn: the tool then fires its failure hook instead of the normal one, 
 calls `orch run done`. Any number of live sessions per workspace, unless Settings > Helper > Helpers at
 once (workspace.live_max) sets a limit; then a start waits in line for a slot. A session idle (or
 waiting for a person) for an hour (workspace.live_idle_minutes: the tool's prompt cache is gone then; 10
-minutes once the ticket is in Review, Done or Dropped and the sessions are full, about five open, ORCH-3974;
-such a session does not count toward the limit, nor does one idle while it only waits for pull request checks)
-is closed on the next `orch run` call (there is no daemon), but never while it runs a wait on pull request
-checks (that wait merges on green, ORCH-221); its session id stays on the ticket, so the next start
-continues it.
+minutes once the ticket is in Review, Done or Dropped, ORCH-4721; such a session does not count toward the
+limit, nor does one idle while it only waits for pull request checks) is closed on the next `orch run` call
+(there is no daemon), but never while it runs a wait on pull request checks (that wait merges on green,
+ORCH-221) unless it was idle for a day; its session id stays on the ticket, so the next start continues it,
+unless the ticket was finished or a day passed (ORCH-4721).
 Nothing here reads the screen to decide anything, with one exception: a run still "starting" (no hook has
 fired) is checked against the adapter's live.screens (a screen the tool shows before it is up). The run's
 own wrapper passes the harmless first-run ones (theme, notes, trust of the `orch init` folder) with the
@@ -2930,10 +2930,11 @@ def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
 
 
 def cleanup(root: Path) -> list[str]:
-    """Close live sessions that have waited (idle, or for a person) for more than the limit, never only
-    because their ticket closed (ORCH-3974; no daemon: this runs on every `orch run` call), and remove tmux
-    sessions whose claim is gone. The limit is [workspace] live_idle_minutes, an hour by default: the tool's
-    prompt cache is gone by then. The session id stays on the ticket, so Continue resumes."""
+    """Close live sessions that have waited (idle, or for a person) for more than the limit, and remove tmux
+    sessions whose claim is gone (no daemon: this runs on every `orch run` call). The limit is [workspace]
+    live_idle_minutes, an hour by default (the tool's prompt cache is gone by then), and FINISHED_IDLE_SECONDS
+    once the ticket is in Review, Done or Dropped (ORCH-4721). The session id stays on the ticket: Continue
+    resumes it, unless the ticket was finished or it was idle for a day (runs._session_over)."""
     limit = idle_seconds(root)
     closed = []
     for rec in records(root):
@@ -2960,16 +2961,16 @@ def cleanup(root: Path) -> list[str]:
             idle = time.time() - runs._parse(live["since"])
         except (KeyError, ValueError):
             continue
-        # A finished ticket's idle session closes early only when the sessions are full; else it stays warm
-        # the full hour, so Continue on a Review ticket keeps its session (fb4). Attention keeps the hour.
-        short = live.get("state") == "idle" and _finished(root, tid) and _crowded(root)
+        # ORCH-4721 (owner, 22 Dec): a session ends at Review. The few minutes are for a quick word right
+        # after it; a later one starts fresh from the ticket. Attention (a dialog) keeps the hour.
+        short = live.get("state") == "idle" and _finished(root, tid)
         lim = min(limit, FINISHED_IDLE_SECONDS) if short else limit
-        # ORCH-3974: never closed only because its ticket closed; the cache keeps until the idle limit
         if not idle > lim:
             continue  # not due: the costly looks below (its transcript, up to 16 MB) wait (ORCH-3723)
-        if _runs_check_wait(rec):
+        over = idle > max(limit, runs.SESSION_IDLE_MAX)  # ORCH-4721: idle a day ends it whatever still runs
+        if not over and _runs_check_wait(rec):
             continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
-        if _keeps_busy(root, rec):
+        if not over and _keeps_busy(root, rec):
             continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
         if _claim_close(root, rec, short and idle <= limit):
             try:
