@@ -2978,6 +2978,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if path == "/session/end":  # Settings > Sign-in: sign out one device or every device (ORCH-3032)
                 return tokenlogin.end_post(self)
             return tokenlogin.logout_post(self)
+        if path == "/api/places/hidden":  # ORCH-4525: Hide and Show in the switcher
+            why = self._fence()
+            if why:
+                return self._send(403, why.encode(), "text/plain; charset=utf-8")
+            return relaylogin.places_hide_post(self)
         if path == "/api/term/keys":
             return self._term_keys()
         if path == "/api/term/confirm":

@@ -397,3 +397,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   1.25, everybody's above 2.5 as before). The 5-minute rule of ORCH-2502 is gone, and `workspace.background_load` is only
   about background tasks. A one-step start waits for the same reasons as a live one. Why a pull request waits in the
   merge queue is said by one function, tries are counted in `queue.json` alone, and red groups survive a restart.
+- 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
+  waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
+  in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
+  refused and forgotten. The ticket still says why it waits; a person's own start still goes ahead.

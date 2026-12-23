@@ -412,7 +412,9 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
             break  # a start now would only wait in line
         try:
             runs.start(root, c["ticket"], BY)
-        except runs.Busy:
+        except runs.Busy as e:
+            if e.extra.get("hold"):
+                continue  # an add-on holds this one (it waits in line now); the next pick may start
             break
         except Exception as e:  # noqa: BLE001 - the reason goes into the history; the next pick may start
             with contextlib.suppress(Exception):
