@@ -497,3 +497,16 @@ def test_a_reinstall_while_another_runs_is_a_plain_refusal(proj, monkeypatch):
     monkeypatch.setattr(winfinish, "updating", lambda h: True)
     with pytest.raises(Refused, match="still updating"):
         addons._install_tool([])
+
+
+def test_plain_reason_drops_a_windows_path_with_a_space_in_a_folder_name():
+    """C:\\Users\\Max Muster\\... : the folder name with a space is one part of the path, so nothing of the
+    person's name or folders stays on the page; the words after the path stay."""
+    r = addonjob.plain_reason(
+        Refused(r"Could not write C:\Users\Max Muster\Meine Arbeit\.orch\addons.json now. Try again.")
+    )
+    assert r == "Could not write now. Try again."
+    r = addonjob.plain_reason(Refused("Could not read /Users/max muster/ws/.orch/state.json today."))
+    assert r == "Could not read today."
+    # words around a path without spaces are never eaten
+    assert addonjob.plain_reason(Refused("Copy /a/b to /c/d and try again.")) == "Copy to and try again."

@@ -125,7 +125,11 @@ def _atomic_write(path: Path, data: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(data)
-        os.replace(tmp, path)
+        from orch import procs
+
+        # Windows: the page server and a helper's CLI read these files all the time; a reader holding the file
+        # makes the replace refuse for a moment, which is waited out instead of failing the save
+        procs.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -133,7 +137,11 @@ def _atomic_write(path: Path, data: str) -> None:
 
 def _read_json(path: Path, default):
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        from orch import procs
+
+        # Windows: a writer swapping a new file in makes the open refuse for a moment; a busy file is not a
+        # broken one, so wait that out before saying "fix or delete it"
+        data = json.loads(procs._wait_free(lambda: path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         return default
     except (OSError, ValueError):
