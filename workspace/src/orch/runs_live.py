@@ -756,11 +756,19 @@ PRIORITIES = tickets.PRIORITIES  # the order tickets waiting in line start in (t
 
 
 def again(
-    mode: str, agent: str | None = None, fresh: bool = False, allow=None, credit: dict | None = None
+    mode: str,
+    agent: str | None = None,
+    fresh: bool = False,
+    allow=None,
+    credit: dict | None = None,
+    model: str | None = None,
 ) -> dict:
     """How a start that waits in line starts once a place is free (ORCH-1677): its mode, and the tool, fresh,
-    --allow and API key choice only when the start named them. Names and words only, never a key's value."""
+    --allow, API key choice and model only when the start named them. Names and words only, never a key's
+    value."""
     out: dict = {"mode": mode}
+    if model:
+        out["model"] = model
     if agent:
         out["agent"] = agent
     if fresh:
@@ -854,9 +862,11 @@ def start_live(
     hands it to the tool's process alone, never to tmux."""
     cur = runs.read(root, tid)
     mine = cur is not None and runs.state(cur) == "alive"
-    # the Manager and an urgent start (red develop, ORCH-699) never wait in line
-    hit = None if mine or over_limit or tickets.is_manager(root, tid) else _full(root)
-    held = None if (mine or hit) else _held(root, by)
+    # the Chat (ORCH-4785), the Manager and an urgent start (red develop, ORCH-699) never wait in line; the
+    # Chat not for a busy computer or a limit either, whoever started it: a person waits there for an answer
+    chat = tickets.is_general(root, tid)
+    hit = None if mine or over_limit or chat or tickets.is_manager(root, tid) else _full(root)
+    held = None if (mine or hit or chat) else _held(root, by)
     slot_text = busy_text or f"{by} asked for more work on this ticket."
     if held:
         _queue_for_slot(root, tid, by, slot_text, priority, start=start)
@@ -873,7 +883,7 @@ def start_live(
     with auto_place(
         root, tid, by,
         lambda why: _queue_for_slot(root, tid, by, slot_text, priority, start=start),
-        skip=mine or over_limit or tickets.is_manager(root, tid) or tickets.is_general(root, tid),
+        skip=mine or over_limit or chat or tickets.is_manager(root, tid),
     ):  # fmt: skip
         rec, copy_notes = runs.claim_routed(
             root, tid, by, name, "live", take_over=take_over, busy_text=busy_text, start_opts=start_opts,
@@ -1969,6 +1979,8 @@ def _set_state(root: Path, tid: str, run: str, state: str, asks: str | None = No
         rec["live"] = {"state": state, "since": tickets.now(), **({"asks": asks} if asks else {})}
         if state in ("idle", "working"):
             rec["up"] = True  # the tool has been up: a later notice is never a first-run screen
+        if state == "working":
+            rec.pop("hold", None)  # it went on: orch no longer waits to type; the next try says why anew
         rec["renewed_at"] = tickets.now()
         rec.pop("maybe_stale_since", None)
         runs._write(root, rec)
@@ -2394,13 +2406,7 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
         return _pass_to_asker(root, tid, target, q, by, wait)
     rec = runs.read(root, tid)
     if rec and runs.state(rec) == "alive":
-        send(
-            root,
-            tid,
-            by,
-            f"Answer to your question {q['id']} ({q['text']}): {q['answer']}",
-            "answer",
-        )
+        send(root, tid, by, f"Answer to your question {q['id']}{_asked(q)}: {q['answer']}", "answer")
         return None
     if wait:
         return resume_after_answer(root, tid, q, by)
@@ -2437,8 +2443,15 @@ def answer_target(root: Path, tid: str, q: dict) -> str:
         return tid
 
 
+def _asked(q: dict) -> str:
+    """' (<the question>)', or '' when the caller passed the question without its words (a run card's
+    answer: `orch review run`, the card's own window). A missing text was a KeyError those callers swallow,
+    so a helper at work never heard that its card was answered."""
+    return f" ({q['text']})" if q.get("text") else ""
+
+
 def _answer_words(root: Path, tid: str, q: dict) -> str:
-    return f"Answer to your question {q['id']} on {ref(root, tid)} ({q['text']}): {q['answer']}"
+    return f"Answer to your question {q['id']} on {ref(root, tid)}{_asked(q)}: {q['answer']}"
 
 
 def _pass_to_asker(root: Path, tid: str, target: str, q: dict, by: str, wait: bool) -> dict | None:
@@ -3242,7 +3255,8 @@ def _start_held_by(root: Path, tid: str) -> str | None:
 def start_waiting(root: Path, quick: bool = False) -> list[str]:
     """Slots opened: start the tickets waiting in line, in priority order, while slots are free.
     quick (the pass of every minute, ORCH-4787): once an add-on holds one start, the other tickets it holds
-    already are not asked about again, except every fifth minute (each question is a program of its own)."""
+    already are not asked about again, except every fifth minute (each question is a program of its own).
+    A Chat an older orch put in line goes first and needs no free slot (ORCH-4785)."""
     started: list[str] = []
     quick = quick and int(time.time() // 60) % 5 != 0
     said_no: set[str] = set()
@@ -3251,17 +3265,18 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
     for tid in closed:  # a place an older orch left for a ticket that is Done: it goes (ORCH-2295)
         with contextlib.suppress(Exception):
             leave_line(root, tid)
-    for tid, _ in line:
-        if _full(root) or _held(root):
+    chats = {tid for tid, _ in line if tickets.is_general(root, tid)}
+    for tid in sorted((tid for tid, _ in line), key=lambda t: t not in chats):
+        if tid not in chats and (_full(root) or _held(root)):
             break
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.held(root, tid):
             continue
-        if auto_hold(root, tid, items[0]["by"]):
+        if tid not in chats and auto_hold(root, tid, items[0]["by"]):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
         if _status(root, tid) in ("done", "dropped"):
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
-        if quick and _start_held_by(root, tid) in said_no:
+        if quick and tid not in chats and _start_held_by(root, tid) in said_no:
             continue
         if holders.holder(root, tid) is not None:
             continue  # ORCH-2510: a live session outside orch works it; it starts once that session ends
@@ -3291,6 +3306,8 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["allow"] = s["allow"]
                 if isinstance(s.get("credit"), dict):
                     kw["credit"] = s["credit"]
+                if isinstance(s.get("model"), str):
+                    kw["model"] = s["model"]
                 runs.start(root, tid, items[0]["by"], **kw)
             started.append(tid)
         if quick and tid not in started and (name := _start_held_by(root, tid)):
