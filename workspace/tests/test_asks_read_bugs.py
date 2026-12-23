@@ -90,9 +90,8 @@ def test_held_question_is_queued_once_while_posts_fail(proj, new_ticket, conn, m
     notify.sync(proj)
     monkeypatch.setattr(relay, "_post_message", real)
     notify.sync(proj)
-    asked = [
-        r for r in relay.net.read_json(relay._asked_path(proj), {}).values() if r.get("question_id") == q["id"]
-    ]
+    rows = relay.net.read_json(relay._asked_path(proj), {}).values()
+    asked = [r for r in rows if r.get("question_id") == q["id"]]
     assert len(asked) == 1, f"{len(asked)} copies of one question were queued for the phones"
 
 
@@ -155,3 +154,13 @@ def test_week_still_counts_an_open_and_a_late_question(proj, run, new_ticket):
     q["answered_at"] = (datetime.now(UTC) + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
     p.write_text(json.dumps(data), encoding="utf-8")
     assert attention.week(proj, now=datetime.now(UTC) + timedelta(days=3))["missed_deadlines"] == 2
+
+
+def test_applies_now_follows_only_a_replacement_that_points_back():
+    first = {"id": "q1", "answer": "Use A", "decision": {"replaced_by": "q2"}}
+    other = {"id": "q2", "answer": "Use B", "decision": {"replaces": None}}  # another question, no back link
+    assert review.applies_now({"questions": [first, other]}, first) is first
+    other["decision"]["replaces"] = "q1"
+    assert review.applies_now({"questions": [first, other]}, first) is other
+    other["answer"] = None  # not answered: nothing applies from it
+    assert review.applies_now({"questions": [first, other]}, first) is first

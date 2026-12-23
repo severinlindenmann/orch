@@ -2034,13 +2034,17 @@ def not_in_review(root: Path, ticket: dict) -> str:
 
 def applies_now(ticket: dict, q: dict) -> dict:
     """The answer that applies now: a changed answer points at its replacement (decision.replaced_by), so
-    follow that to the newest entry. The question itself when nobody changed its answer."""
+    follow that to the newest entry. The question itself when nobody changed its answer. Only a real
+    replacement is followed: an answered entry that points back (decision.replaces), as
+    tickets.record_answered writes the pair; a pointer at anything else is left alone."""
     by_id = {x.get("id"): x for x in ticket.get("questions") or [] if isinstance(x, dict)}
     now = by_id.get(q.get("id"), q)
     seen = {now.get("id")}
     while True:
         nxt = by_id.get((now.get("decision") or {}).get("replaced_by"))
-        if not isinstance(nxt, dict) or nxt.get("id") in seen:
+        if not isinstance(nxt, dict) or nxt.get("id") in seen or nxt.get("answer") is None:
+            break
+        if (nxt.get("decision") or {}).get("replaces") != now.get("id"):
             break
         seen.add(nxt.get("id"))
         now = nxt
