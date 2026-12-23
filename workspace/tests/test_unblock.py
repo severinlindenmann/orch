@@ -36,8 +36,10 @@ class FakeGH:
     def __init__(self, views, files=None, outcome=None):
         self.views, self.file_map, self.outcome = views, files or {}, outcome
         self.merged: list[tuple[str, str]] = []
+        self.asked: list[str] = []
 
     def view(self, url):
+        self.asked.append(url)
         return self.views.get(url)
 
     def files(self, url):
@@ -306,6 +308,73 @@ def test_merges_per_pass_are_capped(proj, role, new_ticket, run):
     assert len(gh.merged) == ub.MAX_MERGES
     ub.run(proj, now=LATER + 600, gh=gh)
     assert len(gh.merged) == ub.MAX_MERGES + 2
+
+
+# ---------------------------------------------------------------- which links a pass reads (ORCH-5044)
+
+
+def pull(n):
+    return f"https://github.com/acme/app/pull/{n}"
+
+
+def with_pull(proj, new_ticket, n, status="review"):
+    """A ticket with one pull request link still recorded as open, whatever the ticket's own status."""
+    tid = new_ticket(f"Work {n}")
+    tickets.ref_add(proj, tid, pull(n), "agent:x")
+
+    def op(t):
+        t["refs"][0]["status"] = "open"
+        t["status"] = status
+        t["created_at"] = f"2026-11-16T10:{n // 60:02d}:{n % 60:02d}Z"  # a higher number = a newer ticket
+
+    tickets.apply_op(proj, tid, op, by="agent:x")
+    return tid
+
+
+def test_old_links_on_done_tickets_never_hide_a_live_pull_request(proj, role, new_ticket):
+    for n in range(100, 140):
+        with_pull(proj, new_ticket, n, "done")
+    live = with_pull(proj, new_ticket, 500)
+    gh = FakeGH({pull(n): view(state="MERGED") for n in range(100, 140)} | {pull(500): view()})
+    first, second = two_passes(proj, gh)
+    assert first["watching"] == 1 and second["reported"]
+    assert any("nothing merged it" in h for h in history(proj, live))
+    assert set(gh.asked) == {pull(500)}
+
+
+def test_merged_link_is_not_asked_about_again_and_a_closed_one_after_a_day(proj, role, new_ticket):
+    with_pull(proj, new_ticket, 1)
+    with_pull(proj, new_ticket, 2)
+    gh = FakeGH({pull(1): view(state="MERGED"), pull(2): view(state="CLOSED")})
+    two_passes(proj, gh)
+    assert sorted(gh.asked) == [pull(1), pull(2)]
+    ub.run(proj, now=T0 + ub.CLOSED_AGAIN + 1, gh=gh)
+    assert sorted(gh.asked) == [pull(1), pull(2), pull(2)]
+
+
+def test_every_link_gets_its_turn_and_unread_ones_keep_their_clock(proj, role, new_ticket, monkeypatch):
+    monkeypatch.setattr(ub, "MAX_PULLS", 2)
+    for n in range(1, 6):
+        with_pull(proj, new_ticket, n)
+    gh = FakeGH({pull(n): view() for n in range(1, 6)})
+    res = ub.run(proj, now=T0, gh=gh)
+    assert gh.asked == [pull(5), pull(4)] and res["unread"] == 3
+    assert "3 more not read in this pass" in ub.text(res)
+    ub.run(proj, now=T0 + 600, gh=gh)
+    ub.run(proj, now=T0 + 1200, gh=gh)
+    assert set(gh.asked) == {pull(n) for n in range(1, 6)}
+    pulls = ub.read_state(proj)["pulls"]
+    assert pulls[pull(4)]["green_since"] == T0 and len(pulls) == 5
+
+
+def test_turns_do_not_repeat_the_note_on_the_role_ticket(proj, role, new_ticket, monkeypatch):
+    monkeypatch.setattr(ub, "MAX_PULLS", 1)
+    with_pull(proj, new_ticket, 1)
+    with_pull(proj, new_ticket, 2)
+    gh = FakeGH({pull(1): view(), pull(2): view()})
+    for i in range(8):
+        ub.run(proj, now=T0 + i * 1000, gh=gh)
+    assert sum("green and not merged" in h for h in history(proj, role)) == 2  # one per pull request
 
 
 # ---------------------------------------------------------------- prwait: merged meanwhile

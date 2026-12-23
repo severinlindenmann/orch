@@ -5,9 +5,11 @@ The manager stepped in on 17 Nov for three kinds: a merge-on-green wait that sat
 the merge limit holding eight green pull requests, and a pull request with a GitHub workflow file the
 helpers' login may not merge. Each pass
 
-  1. reads every open pull request linked to a ticket (not Dropped) that goes into an allowed base branch
-     (`github.unblock_bases`, default develop; never main or a release branch: those are the owner's and the
-     Release keeper's);
+  1. reads the open pull requests linked to an unfinished ticket (not Done, not Won't do) that go into an
+     allowed base branch (`github.unblock_bases`, default develop; never main or a release branch: those are
+     the owner's and the Release keeper's). MAX_PULLS per pass: the newest never read first, then the one
+     read longest ago, so every one gets its turn. One GitHub showed as merged is not asked about again
+     (ORCH-5044);
   2. keeps a green clock per pull request: open, ready, no conflict, no changes requested and every check
      passed on its newest commit. A new commit starts it again;
   3. calls one green for STUCK_MIN minutes or more stuck, unless a person merges it with a Merge card or the
@@ -40,6 +42,8 @@ from orch.errors import Refused
 BY = "agent:merge-unblocker"
 STUCK_MIN = 15  # green this long and still open = stuck (a pass every 10 min acts within 30 min of green)
 MAX_PULLS = 30  # pull requests read per pass
+CLOSED_AGAIN = 24 * 3600  # a closed pull request can be reopened: asked about again after this long
+FINISHED = ("done", "dropped")
 MAX_MERGES = 3  # merges per pass: each waits for the pause between two merges (ghlimit.PAUSE_SECS)
 DEFAULT_BASES = ("develop",)
 WORKFLOW_DIR = ".github/workflows/"
@@ -237,11 +241,12 @@ def _drop_lock(root: Path) -> None:
 
 
 def linked(root: Path) -> list[dict]:
-    """[{url, ticket id, key, merge_card}] for every open pull request reference of a ticket not Dropped."""
+    """[{url, ticket id, key, merge_card}] for every pull request reference of an unfinished ticket that
+    is not recorded as merged or closed, oldest ticket first."""
     out: list[dict] = []
     seen: set[str] = set()
     for t in tickets.list_all(root):
-        if t.get("status") == "dropped" or not isinstance(t.get("refs"), list):
+        if t.get("status") in FINISHED or not isinstance(t.get("refs"), list):
             continue
         full = t
         try:
@@ -258,6 +263,29 @@ def linked(root: Path) -> list[dict]:
                  "merge_card": url in cards}
             )  # fmt: skip
     return out
+
+
+def _due(items: list[dict], seen: dict, now: float) -> list[dict]:
+    """The links worth asking GitHub about, in the order they are read: never read first (newest ticket
+    first), then the one read longest ago. A merged one never comes back; a closed one after CLOSED_AGAIN."""
+
+    def last(item: dict) -> dict:
+        rec = seen.get(item["url"])
+        return rec if isinstance(rec, dict) else {}
+
+    def at(item: dict) -> float:
+        try:
+            return float(last(item).get("at") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    due = [
+        i
+        for i in reversed(items)
+        if last(i).get("state") != "MERGED"
+        and not (last(i).get("state") == "CLOSED" and now - at(i) < CLOSED_AGAIN)
+    ]
+    return sorted(due, key=at)  # stable: the newest first among equals
 
 
 # ---------------------------------------------------------------- one pass
@@ -285,6 +313,15 @@ def _say(root: Path, tid: str, text: str) -> None:
         tickets.note_history(root, tid, BY, text)
 
 
+def _put(res: dict, kind: str, told: dict, line: str) -> None:
+    """Add a line to the result. The role ticket gets a note only for one it has not had for this commit: a
+    pass reads a part of the links, so comparing whole passes would write the same lines again and again."""
+    res[kind].append(line)
+    if told.get("noted") != f"{kind}: {line}":
+        told["noted"] = f"{kind}: {line}"
+        res["new"] = True
+
+
 def _ask_owner(root: Path, item: dict, mins: int) -> bool:
     text = (
         f"Pull request {_num(item['url'])} passed its checks {mins} minutes ago but changes a GitHub "
@@ -299,8 +336,8 @@ def _ask_owner(root: Path, item: dict, mins: int) -> bool:
 
 
 def run(root: Path, *, dry_run: bool = False, now: float | None = None, gh=None) -> dict:
-    """One pass: {"off"|"paused"|"busy", "merged", "asked", "limit", "reported", "watching", "note"}.
-    dry_run reads GitHub but writes nothing and merges nothing."""
+    """One pass: {"off"|"paused"|"busy", "merged", "asked", "limit", "reported", "watching", "unread",
+    "note"}. dry_run reads GitHub but writes nothing and merges nothing."""
     role_ref = role(root)
     if not role_ref:
         return {"off": True}
@@ -323,16 +360,23 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
     st = read_state(root)
     pulls = st.get("pulls") if isinstance(st.get("pulls"), dict) else {}
     queue = mergequeue.Queue(root)
-    items = linked(root)[:MAX_PULLS]
+    links = linked(root)
+    was = st.get("seen") if isinstance(st.get("seen"), dict) else {}
+    seen = {i["url"]: was[i["url"]] for i in links if i["url"] in was}
+    due = _due(links, seen, now)
+    items, later = due[:MAX_PULLS], due[MAX_PULLS:]
     res: dict = {"off": False, "paused": False, "role": role_key, "merge": merging, "merged": [], "asked": [],
-                 "limit": [], "reported": [], "held": [], "watching": 0, "errors": []}  # fmt: skip
-    keep: dict = {}
+                 "limit": [], "reported": [], "held": [], "watching": 0,
+                 "unread": len(later), "new": False, "errors": []}  # fmt: skip
+    # a link not read in this pass keeps its record: its green clock runs on
+    keep: dict = {i["url"]: pulls[i["url"]] for i in later if i["url"] in pulls}
     full, limit_row = _limit_room()
     merges = 0
     for item in items:
         url = item["url"]
         old = pulls.get(url) if isinstance(pulls.get(url), dict) else {}
         v = gh.view(url)
+        seen[url] = {"at": now, "state": str((v or {}).get("state") or "")}
         if v is None:
             res["errors"].append(f"GitHub did not show {_num(url)}")
             if old:
@@ -360,7 +404,7 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
         if any(f.startswith(WORKFLOW_DIR) for f in files):
             if not dry and _ask_owner(root, item, mins):
                 told["asked"] = now
-            res["asked"].append(where)
+            _put(res, "asked", told, where)
             continue
         if full:
             if not told.get("limit"):
@@ -373,7 +417,7 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
                 if not dry:
                     _say(root, item["ticket"], line)
                     told["limit"] = now
-            res["limit"].append(where)
+            _put(res, "limit", told, where)
             continue
         into_queue = str(v.get("baseRefName") or "") in queue.snapshot["bases"]
         if not merging or into_queue:
@@ -388,7 +432,7 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
                 if not dry:
                     _say(root, item["ticket"], line)
                     told["reported"] = now
-            res["reported"].append(where)
+            _put(res, "reported", told, where)
             continue
         if merges >= MAX_MERGES:
             continue  # the next pass
@@ -411,35 +455,28 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
             with contextlib.suppress(Refused, OSError):
                 tickets.ref_set(root, item["ticket"], url, "merged", BY)
             res["merged"].append(where)
+            res["new"] = True
+            seen[url]["state"] = "MERGED"
         elif WORKFLOW_REFUSED.search(o.line or ""):
             if _ask_owner(root, item, mins):
                 told["asked"] = now
-            res["asked"].append(where)
+            _put(res, "asked", told, where)
         else:
             if told.get("held") != o.line:
                 _say(root, item["ticket"], f"{o.line} (Merge unblocker)")
                 told["held"] = o.line
-            res["held"].append(f"{where}: {o.line}")
+            _put(res, "held", told, f"{where}: {o.line}")
         full, limit_row = _limit_room()
     acted = res["merged"] or res["asked"] or res["limit"] or res["reported"] or res["held"]
     res["note"] = note_text(res, now) if acted else None
     if not dry:
-        if res["note"] and _changed(st, res):
+        if res["note"] and res["new"]:
             with contextlib.suppress(Refused, OSError):
                 tickets.log(root, role_id, res["note"][:NOTE_MAX], BY)
-            st["last_fp"] = _fp(res)
-        st["pulls"] = keep
+        st.pop("last_fp", None)
+        st["pulls"], st["seen"] = keep, seen
         _write_state(root, st)
     return res
-
-
-def _fp(res: dict) -> str:
-    return json.dumps([res[k] for k in ("merged", "asked", "limit", "reported", "held")], sort_keys=True)
-
-
-def _changed(st: dict, res: dict) -> bool:
-    """A merge is always worth a note; the same waits and reports again are not."""
-    return bool(res["merged"]) or st.get("last_fp") != _fp(res)
 
 
 def note_text(res: dict, now: float) -> str:
@@ -467,6 +504,8 @@ def text(res: dict, dry_run: bool = False) -> str:
         return "Another Merge unblocker pass is still running; this one did nothing."
     head = "Dry run, nothing written. " if dry_run else ""
     errs = (" " + "; ".join(res["errors"]) + ".") if res.get("errors") else ""
+    n = res.get("unread") or 0
+    more = f" {n} more not read in this pass ({MAX_PULLS} per pass); the next passes read them." if n else ""
     if not res.get("note"):
-        return head + f"Nothing stuck: {res.get('watching', 0)} green pull request(s) watched.{errs}"
-    return head + res["note"] + errs
+        return head + f"Nothing stuck: {res.get('watching', 0)} green pull request(s) watched.{more}{errs}"
+    return head + res["note"] + more + errs
