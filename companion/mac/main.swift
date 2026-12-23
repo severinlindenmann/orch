@@ -229,6 +229,27 @@ func selftest() -> Int32 {
         let onReturn = shown.filter { $0.keyEquivalent == "\r" }.map(\.title)
         if onReturn != [cardNo] { failed += 1; print("FAIL Return must press \(cardNo), presses \(onReturn)") }
     }
+    // two workspaces with one name: both stay in the list, so "Only this Mac" is still the last entry (a pop-up
+    // filled by titles drops the first of two equal ones, and the last entry then gave the call to a workspace)
+    func pops(_ v: NSView) -> [NSPopUpButton] { (v as? NSPopUpButton).map { [$0] } ?? v.subviews.flatMap(pops) }
+    let twins = AskPanel(onAnswer: { _ in })
+    twins.workspaces = [MeetingWorkspace(id: "a", name: "Work"), MeetingWorkspace(id: "b", name: "Work")]
+    twins.lastWorkspace = "a"
+    let twinPop = twins.make(app: "Teams").contentView.map(pops)?.first
+    if twinPop?.numberOfItems != 3 || twinPop?.indexOfSelectedItem != 0 || twinPop?.itemTitle(at: 2) != onlyThisMac {
+        failed += 1; print("FAIL the card lists two workspaces with one name: \(twinPop?.itemTitles ?? [])")
+    }
+    // a workspace hands Companion at most 40 characters of its name; orch's list gives the whole name
+    let longName = "Kundenprojekte Zentralschweiz und Tessin 2027"
+    let spaced = "Müller  +  Söhne"
+    let known = Workspaces()
+    known.list = .ok([longName, spaced, "Short"].enumerated().map {
+        WorkspaceRow(id: "w\($0.offset)", name: $0.element, state: "running", dashboard: nil, startWithMac: false, protectedFolder: false)
+    }, at: Date())
+    if known.id(named: String(longName.prefix(40))) != "w0" || known.id(named: "Müller + Söhne") != "w1"
+        || known.id(named: "Short") != "w2" || known.id(named: "Other") != nil {
+        failed += 1; print("FAIL a workspace is found by the name its wanted file carries (cut at 40, single spaces)")
+    }
     if barTitle(recording: true, elapsed: 761) != "12:41" || !barTitle(recording: false).isEmpty
         || barTitle(recording: true, paused: true) != "Paused" {
         failed += 1; print("FAIL the menu bar must show the running time only while recording")

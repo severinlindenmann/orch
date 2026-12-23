@@ -290,6 +290,15 @@ func loginResultLine(_ json: [String: Any]?, names: [String: String]) -> String?
 
 // MARK: - the live part
 
+/// A workspace's name as its wanted file carries it (Personal's companion way in: the first 40 characters, only
+/// what can be printed, single spaces). orch's list gives the whole name, so a longer one never matched and the
+/// workspace got no transcript, ticket or summary.
+func wantedName(_ name: String) -> String {
+    let cut = String(String.UnicodeScalarView(name.unicodeScalars.prefix(40)))
+    let kept = cut.filter { $0 == " " || !($0.isWhitespace || $0.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }) }
+    return kept.split(separator: " ").joined(separator: " ")
+}
+
 final class Workspaces: NSObject, NSMenuDelegate {
     var list: WorkspaceList = .loading
     var starting: Set<String> = []
@@ -344,7 +353,7 @@ final class Workspaces: NSObject, NSMenuDelegate {
     /// orch's id of the workspace with this name (the name a workspace hands Companion with its wanted file);
     /// nil when no or several workspaces have it.
     func id(named name: String) -> String? {
-        let m = rows().filter { $0.name == name }
+        let m = rows().filter { $0.name == name || wantedName($0.name) == name }
         return m.count == 1 ? m[0].id : nil
     }
 
