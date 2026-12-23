@@ -1260,19 +1260,6 @@ fn cookie_values(req: &Request, cname: &str) -> Vec<String> {
     out
 }
 
-fn cookie_value(req: &Request, cname: &str) -> Option<String> {
-    for h in req.headers().get_all(header::COOKIE) {
-        for part in h.to_str().unwrap_or("").split(';') {
-            if let Some((k, v)) = part.trim().split_once('=') {
-                if k == cname {
-                    return Some(v.to_string());
-                }
-            }
-        }
-    }
-    None
-}
-
 /// Every response under /a/<name>/ is sandboxed: the page gets an opaque origin, so one app's
 /// script can never read another app's pages (all apps share one origin). Never add
 /// `allow-same-origin` or `allow-top-navigation`; there is deliberately no opt-out here. An app with its own
@@ -1578,10 +1565,9 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
             .split('&')
             .find_map(|p| p.strip_prefix("token="))
             .map(str::to_string);
-        if let Some(t) = qtoken {
-            if !ok(&t) {
-                return private_page();
-            }
+        // only the app's own view link counts: any other `token=` is a parameter of the app's page (a reset or
+        // invite link) and goes on to the cookie check below
+        if let Some(t) = qtoken.filter(|t| ok(t)) {
             let rest_q: Vec<&str> = query
                 .split('&')
                 .filter(|p| !p.starts_with("token=") && !p.is_empty())
@@ -1882,6 +1868,11 @@ async fn host_inner(
         if !same_origin_write(&req, &origin) {
             return private_page();
         }
+        // every `orch_app` cookie the browser sent, as under /a/ (ORCH-4214): one a sibling name set for the
+        // whole domain can stand before the real one and must not lock the visitor out
+        let signed_in = cookie_values(&req, HOST_COOKIE)
+            .iter()
+            .any(|c| util::ct_eq(c, &cap));
         // a view token in the address or an old `~<cap>` address: keep it in a host-only cookie and
         // move to the clean address (temporary, not cached, no referrer)
         let mut redeem = false;
@@ -1892,27 +1883,24 @@ async fn host_inner(
             redeem = true;
             rest = inner.to_string();
         }
-        let qtoken = query
+        // only the app's own view link is taken out of the address: any other `token=` is a parameter of the
+        // app's page (a reset or invite link), kept for the app; it opens nothing (cookie check below)
+        let link = query
             .split('&')
             .find_map(|p| p.strip_prefix("token="))
-            .map(str::to_string);
-        if let Some(t) = qtoken {
-            let ok = app
-                .view_token_hash
-                .as_deref()
-                .is_some_and(|h| util::ct_eq(&util::sha256_hex(&t), h));
-            if !ok {
-                return private_page();
-            }
-            redeem = true;
-        }
+            .is_some_and(|t| {
+                app.view_token_hash
+                    .as_deref()
+                    .is_some_and(|h| util::ct_eq(&util::sha256_hex(t), h))
+            });
+        redeem |= link;
         if redeem {
             if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
                 return private_page();
             }
             let rest_q: Vec<&str> = query
                 .split('&')
-                .filter(|p| !p.starts_with("token=") && !p.is_empty())
+                .filter(|p| !(link && p.starts_with("token=")) && !p.is_empty())
                 .collect();
             // absolute on the app's own host: a path such as `//elsewhere` stays a path here
             let loc = format!(
@@ -1941,9 +1929,8 @@ async fn host_inner(
             )
                 .into_response();
         }
-        match cookie_value(&req, HOST_COOKIE) {
-            Some(c) if util::ct_eq(&c, &cap) => {}
-            _ => return private_page(),
+        if !signed_in {
+            return private_page();
         }
     }
     if app.status == "stopped" {
