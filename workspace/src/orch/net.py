@@ -481,9 +481,10 @@ def when(iso: str | None) -> str:
     except (ValueError, AttributeError):
         return str(iso)
     d = (t.date() - _now().date()).days
-    day = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(d) or t.strftime(
-        "%a %-d %b" if sys.platform != "win32" else "%a %d %b"
-    )
+    form = "%a %-d %b" if sys.platform != "win32" else "%a %d %b"
+    if t.year != _now().year:  # ORCH-4802: last year's date must not read like the coming one
+        form += " %Y"
+    day = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(d) or t.strftime(form)
     return f"{day} {t:%H:%M}"
 
 

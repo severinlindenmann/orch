@@ -9,7 +9,8 @@ needles), so a log, a run's screen, a diagnose report or a chat text that holds 
 
 States: ready (the value is kept), ended (its time ran out, or the helper ended it: the value is gone),
 deleted (the person deleted it; Undo brings it back for UNDO_S seconds, after that the value is gone for
-good)."""
+good). A value whose time is over goes when its card is read, and at the next background pass
+(`settle`, ORCH-4845) when nobody opens the chat."""
 
 from __future__ import annotations
 
@@ -114,6 +115,20 @@ def _settle(doc: dict, now: float) -> bool:
         doc["ended_at"] = float(doc["until"])
         return True
     return False
+
+
+def settle(root: Path, now: float | None = None) -> int:
+    """Drop every kept value whose time is over, read or not; how many went. Called by every background
+    pass, so a value never stays only because its chat is not opened again."""
+    n = 0
+    with contextlib.suppress(Refused, OSError):
+        d = _dir(root, create=False)
+        for p in sorted(d.glob("ck_*.json")) if d else []:
+            with contextlib.suppress(Refused, OSError):  # one unreadable card never keeps the others
+                had = "value" in (_read(p) or {})
+                _, doc = _load(root, p.stem, now)
+                n += had and "value" not in (doc or {})
+    return n
 
 
 def state(doc: dict | None) -> str:
@@ -410,7 +425,7 @@ def end(root: Path, cid: str, who: str) -> dict:
 def needles(root: Path) -> dict[str, str]:
     """Every kept value, for output hiding and the secret scan (keystore.all_needles). Reads only: it runs
     inside every writer, so it never takes the lock or writes; a value whose time is over stays hidden until a
-    read of its card drops it."""
+    read of its card or `settle` drops it."""
     out: dict[str, str] = {}
     with contextlib.suppress(Refused, OSError):
         d = _dir(root, create=False)

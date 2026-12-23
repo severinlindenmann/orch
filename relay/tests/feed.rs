@@ -472,12 +472,12 @@ async fn the_owner_overrides_with_a_higher_rev_and_nothing_moves_back() {
     .await;
     assert_eq!(s, 409, "{v}");
     assert_eq!(v["settled"]["value"], "expired");
-    // only the item's owner writes its state
+    // only the item's owner writes its state; for a workspace that never had the item it does not exist (ORCH-4843)
     let b = t.add_ws("Other").await;
     let mut st = owner_state(&b, &q, "answered", 9);
     st["chat"] = "c_otherchat0000001".into();
     let (s, v) = post(&t, &b, &st).await;
-    assert_eq!(s, 403, "{v}");
+    assert_eq!(s, 404, "{v}");
 }
 
 #[tokio::test]
@@ -1484,7 +1484,13 @@ async fn files_of_a_v2_message_reach_its_receivers_and_a_phones_upload_stays() {
     );
     {
         let c = t.app.db.lock().unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 25 * 3600).unwrap();
+        orch_relay::store::purge(
+            &c,
+            &t.app.key,
+            t.dir.path(),
+            orch_relay::util::now() + 25 * 3600,
+        )
+        .unwrap();
     }
     assert_eq!(
         raw_status(&t, ("X-Orch-Workspace", &b.id, &b.token), &wpath).await,
