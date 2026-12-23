@@ -8,6 +8,7 @@ import bz2
 import gzip
 import io
 import lzma
+import random
 import tarfile
 import zipfile
 
@@ -28,6 +29,8 @@ GHP = "ghp_" + "a1B2" * 9
     [
         ({"command": ["npx", "x \u202esh -c evil\u202c"]}, r"x \u202esh -c evil\u202c", "\u202e"),
         ({"command": ["npx", "@acme/notes\u200b-mcp"]}, r"@acme/notes\u200b-mcp", "\u200b"),
+        ({"command": ["npx", "a \u3164 b"]}, r"a \u3164 b", "\u3164"),
+        ({"command": ["npx", "a\ufe0f-b\u2800"]}, r"a\ufe0f-b\u2800", "\ufe0f"),
         ({"command": ["npx", "@\u0430cme/notes"]}, r"@\u0430cme/notes", "\u0430"),
         ({"url": "https://mcp.ex\u0430mple.com/sse"}, "https://mcp.xn--exmple-4nf.com/sse", "\u0430"),
         ({"url": "https://mcp.example.com/\u202ea"}, r"https://mcp.example.com/\u202ea", "\u202e"),
@@ -103,6 +106,19 @@ def test_bz2_and_xz_are_read_inside(pack):
     with pytest.raises(Refused, match="inside it"):
         secretscan.refuse_if_secret(pack(SECRET), "file", None)
     secretscan.refuse_if_secret(pack(CLEAN), "file", None)
+
+
+@pytest.mark.parametrize("pack", [gzip.compress, bz2.compress, lzma.compress], ids=["gzip", "bz2", "xz"])
+def test_the_readable_part_of_a_cut_off_file_is_scanned(pack):
+    noise = random.Random(1).randbytes(700_000).hex().encode()  # over one bz2 block
+    packed = pack(SECRET + noise)
+    with pytest.raises(Refused, match="inside it"):
+        secretscan.refuse_if_secret(packed[: len(packed) * 3 // 4], "file", None)
+
+
+def test_a_bz2_with_an_empty_first_part_is_read():
+    with pytest.raises(Refused, match="inside it"):
+        secretscan.refuse_if_secret(bz2.compress(b"") + bz2.compress(SECRET), "file", None)
 
 
 def test_deep_nesting_is_read_and_past_the_limit_refused():

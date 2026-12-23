@@ -59,6 +59,10 @@ class OwnServersStay(Refused):
 # --------------------------------------------------------------------------------- what a person reads
 
 _WORD = re.compile(r"\w+")
+# letters and marks that show nothing although Python counts them as printable (fillers, variation selectors)
+_BLANK = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
 
 
 def _code(c: str) -> str:
@@ -78,7 +82,8 @@ def _word(m: re.Match) -> str:
 def plain(text: str) -> str:
     """Text of a server entry as a person reads it before the OK (ORCH-5176): characters that show nothing or
     turn the direction, and look-alike letters, come as their code."""
-    return "".join(c if c.isprintable() else _code(c) for c in _WORD.sub(_word, str(text)))
+    text = _BLANK.sub(lambda m: _code(m.group()), _WORD.sub(_word, str(text)))
+    return "".join(c if c.isprintable() else _code(c) for c in text)
 
 
 def plain_url(url: str) -> str:

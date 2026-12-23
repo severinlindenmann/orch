@@ -1738,13 +1738,27 @@ def _packing(data: bytes) -> str | None:
         return "zip"
     if data[:2] == b"\x1f\x8b":
         return "gzip"
-    if data[:3] == b"BZh" and data[4:10] == b"1AY&SY":
+    if data[:3] == b"BZh" and data[4:10] in (b"1AY&SY", b"\x17rE8P\x90"):  # a block, or an empty first part
         return "bz2"
     if data[:6] == b"\xfd7zXZ\x00":
         return "xz"
     if len(data) > 512 and data[257:262] == b"ustar":
         return "tar"
     return None
+
+
+def _stream(g, limit: int) -> bytes:
+    """What a gzip, bz2 or xz stream holds, at most limit + 1 bytes; of a cut-off or damaged one the part that
+    can still be read (a log copied half way is a leak too)."""
+    out = bytearray()
+    try:
+        while len(out) <= limit and (part := g.read1(min(1 << 20, limit + 1 - len(out)))):
+            out += part
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - the readable part is scanned
+        pass
+    return bytes(out)
 
 
 def _unpacked(data: bytes, budget: list[int], depth: int = 0):
@@ -1780,19 +1794,19 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
                     yield from take(z.read(info))
         elif kind == "gzip":
             with gzip.GzipFile(fileobj=io.BytesIO(data)) as g:
-                chunk = g.read(budget[0] + 1)
+                chunk = _stream(g, budget[0])
             yield from take(chunk)
         elif kind == "bz2":
             import bz2
 
             with bz2.BZ2File(io.BytesIO(data)) as g:
-                chunk = g.read(budget[0] + 1)
+                chunk = _stream(g, budget[0])
             yield from take(chunk)
         elif kind == "xz":
             import lzma
 
             with lzma.LZMAFile(io.BytesIO(data)) as g:
-                chunk = g.read(budget[0] + 1)
+                chunk = _stream(g, budget[0])
             yield from take(chunk)
         else:
             with tarfile.open(fileobj=io.BytesIO(data)) as t:
