@@ -1549,7 +1549,7 @@ def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
     """find() for a git diff that goes to a reviewer, lines counted in the diff (ORCH-5039). The token
     patterns and the stored keys read every line. The guess by name and value (`password: x`) reads each hunk
     as a file scan reads its file (is_code, is_markup, is_style by the name): in code, pages, style sheets and
-    docs only the added lines, in every other file (.env, YAML, JSON, shell) the removed and unchanged ones
+    docs only the added and removed lines, in every other file (.env, YAML, JSON, shell) the unchanged ones
     too. The code of a test file (is_test) is left out: its passwords are made up. The attributes of a page's
     tags are read as code, as in a .vue file. A hunk is as long as its header says, so an added line that
     looks like a header stays a line of its file. Every other line (headers, commit marks, anything
@@ -1604,6 +1604,7 @@ def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
         program = is_code(name) or is_markup(name) or is_style(name)
         if program or Path(name or "").suffix.lower() in _PROSE_SUFFIXES:
             if not (is_code(name) and is_test(name)):
+                scan(before, name, "-")
                 scan(after, name, "+")
         else:
             scan(before, name)

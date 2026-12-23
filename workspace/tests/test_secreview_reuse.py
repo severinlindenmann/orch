@@ -577,6 +577,7 @@ def test_a_token_in_the_diff_of_a_code_file_still_gets_no_call(tmp_path, monkeyp
         _file_diff("web/page.html", '<input alt="a > b" data-password="hunter2-Xk9vQ4mZ7">'),
         _file_diff("web/page.html", "if (a <b) password = 'hunter2-Xk9vQ4mZ7'; c > d"),
         _file_diff("tests/fixtures/app.env", "DB_PASSWORD=hunter2Xk9vQ4mZ7"),  # no program code
+        _file_diff("src/a.py", "x = 1").replace("-gone", '-password = "hunter2-Xk9vQ4mZ7"'),
         # a settings file: removed and unchanged lines too, also when the whole file goes
         _file_diff("deploy/app.env", "A=1").replace("-gone", "-DB_PASSWORD=hunter2Xk9vQ4mZ7"),
         _file_diff("deploy/app.env", "A=1").replace(" unchanged", " DB_PASSWORD=hunter2Xk9vQ4mZ7"),
