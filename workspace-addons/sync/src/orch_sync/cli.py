@@ -75,7 +75,7 @@ def consent(settings):
 
 
 def copy_line(c):
-    """The encrypted copy in one line; empty while it was never turned on."""
+    """The encrypted copy in one line."""
     if not c["on"]:
         return "Encrypted copy: off. Turn it on: orch sync copy on <folder>"
     line = f"Encrypted copy: on, once a day, in {c['folder']}. Last copy: {local_when(c['last_ok']) if c['last_ok'] else 'none yet'}."
@@ -103,12 +103,12 @@ def _copy(root, args):
             loop.wake_up(root)
         else:
             running = service.ensure_running(root) is not None
-        text = copy_line(result) + (
-            " The first copy is made in the background."
+        first = (
+            "The first copy is made in the background."
             if running
-            else " Nothing runs in the background here. Make the first copy: orch sync copy now"
+            else "Nothing runs in the background here. Make the first copy: orch sync copy now"
         )
-        return result, text
+        return result, f"{first}\n{copy_line(result)}"
     if args.what == "off":
         result = safecopy.turn_off(root)
         if (DEFAULTS | read(root, "settings"))["mode"] == "off":
