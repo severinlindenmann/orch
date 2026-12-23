@@ -454,7 +454,9 @@ def _renew(root: Path, rec: dict, refused: str | None) -> tuple[dict | None, str
         return None, f"{name}'s sign-in ran out: orch mcp signin {name}"
     try:
         got = mcpoauth.refresh(rec)
-    except mcpoauth.Denied:
+    except mcpoauth.Denied as e:
+        if isinstance(e, mcpoauth.UnknownClient):
+            mcpoauth.forget_client(root, rec["oauth"].get("issuer"), rec["oauth"].get("client_id"))
         _save(root, {**rec, "state": AGAIN})
         return None, f"{name} refused to renew its sign-in: sign in again with orch mcp signin {name}"
     except Refused as e:  # no answer: use the old token while it lasts

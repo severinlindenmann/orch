@@ -968,6 +968,49 @@ test('ORCH-4241: the big view of a choice: tabs (file, options with files), Pick
   v.querySelector('.swipe-chooser-use').click();
   return wait(150).then(() => assert.equal(JSON.stringify(decided[0]), JSON.stringify({id: 'r', v: 'ok', note: {picked: 'C'}})));
 });
+// ORCH-4892 (owner picked B): an option may be any length; the button and the Picked line never repeat a long one
+const LONG_PICK = 'Pay the deposit of 200 francs now from the team budget and settle the rest on the day with the company card';
+const longCard = (options = [{id: LONG_PICK, title: LONG_PICK}, {id: 'Cancel it', title: 'Cancel it'}]) => ({id: 'l', kind: 'choice', kindLabel: 'Question', title: 'Who pays the deposit?', preview: {type: 'options', options}});
+test('ORCH-4892: a long picked option: the button says Use this answer, the Picked line stays short, the row and the answer keep the whole text', () => {
+  const {d, host, okBtn, decided} = deck([longCard(), draft('x')]);
+  const word = () => okBtn.querySelector('.act-word').textContent, said = () => host.querySelectorAll('.sr-only').find(n => n.attrs['aria-live']).textContent;
+  d.pick(LONG_PICK);
+  assert.equal(word(), 'Use this answer'); assert.equal(said(), 'Picked this answer');
+  assert.equal(host.querySelector('.opt-title').textContent, LONG_PICK, 'the option itself is shown whole');
+  d.pick('Cancel it');
+  assert.equal(word(), 'Use Cancel it', 'a short option is still named'); assert.equal(said(), 'Picked Cancel it');
+  d.pick(LONG_PICK); okBtn.click();
+  return wait(300).then(() => assert.equal(decided[0].note.picked, LONG_PICK, 'the saved answer is the whole text'));
+});
+test('ORCH-4892: the longest option still named has 24 characters', () => {
+  const at = 'x'.repeat(24), over = 'x'.repeat(25), {d, okBtn} = deck([longCard([{id: at, title: at}, {id: over, title: over}]), draft('x')]);
+  d.pick(at); assert.equal(okBtn.querySelector('.act-word').textContent, 'Use ' + at);
+  d.pick(over); assert.equal(okBtn.querySelector('.act-word').textContent, 'Use this answer');
+});
+test('ORCH-4892: the Comment sheet: Use this answer with these changes, the answer keeps the whole text', async () => {
+  const {d, host, decided} = deck([longCard(), draft('x')]);
+  d.openComment();
+  const sheet = host.querySelector('.swipe-sheet'), btns = () => sheet.querySelectorAll('button'), ta = sheet.querySelector('textarea');
+  btns().find(b => b.dataset.v === LONG_PICK).click();
+  const use = btns().find(b => b.textContent === 'Use this answer with these changes');
+  assert.ok(use, 'the button does not repeat the option');
+  assert.ok(sheet.textContent.includes('“Use this answer” builds it with your changes.'));
+  ta.value = 'By card'; ta.listeners.input.forEach(f => f());
+  use.click(); await wait(260);
+  assert.equal(decided[0].note.picked, LONG_PICK);
+});
+test('ORCH-4892: the big view and Compare do not repeat a long option on their buttons either', () => {
+  const pv = {type: 'doc', heading: 'Plan', paras: ['x']}, it = longCard([{id: LONG_PICK, title: LONG_PICK, preview: pv}, {id: 'B', title: 'Cancel it', preview: pv}]);
+  const one = deck([it, draft('x')]);
+  one.host.querySelector('.opt-file').querySelector('.swipe-filerow-open').click();
+  const v = one.host.querySelector('.swipe-chooser');
+  assert.equal(v.querySelector('.swipe-chooser-this').textContent, 'Pick this answer');
+  v.querySelector('.swipe-chooser-this').click();
+  assert.equal(v.querySelector('.swipe-chooser-use').textContent, 'Use this answer');
+  const two = deck([it, check('b')]);
+  two.d.compare(['l\n' + LONG_PICK, 'l\nB']);
+  assert.deepEqual(two.host.querySelectorAll('.swipe-pair-acts').map(b => b.textContent), ['Use this answer', 'Use B']);
+});
 test('ORCH-4241: columns only when every option has a picture; a picture takes a comment on a spot by a tap, zoom stays', () => {
   const pics = {id: 'p', kind: 'choice', kindLabel: 'Choose', title: 'Which draft?', preview: {type: 'options', options: [
     {id: 'A', title: 'One', preview: {type: 'img', src: '/a.png'}}, {id: 'B', title: 'Two', preview: {type: 'img', src: '/b.png'}}]}};
