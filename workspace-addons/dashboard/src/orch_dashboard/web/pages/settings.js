@@ -1174,7 +1174,7 @@ function addonDetailRows(addon, connection = true) {
   settingsRows.push(...settingsRows.splice(1, 1));
   // Remove is the list's last row, with one line about what stays; a part of orch says it cannot be removed.
   if (!snapshot && addon.name !== 'dashboard') settingsRows.push(addon.removable === false
-    ? item('Remove ' + label, label + ' is part of orch. You can turn it off, but not remove it.', null, 'addon-detail-core')
+    ? item('Stays installed', label + ' is part of orch. You can turn it off, but not remove it.', null, 'addon-detail-core')
     : item('Remove ' + label, 'Your tickets stay as they are. You can add it again any time.', h('button', {type:'button', className:'btn outline sm', 'data-action':'addon-remove', 'data-name':addon.name, 'data-key':'addon-detail-remove', disabled:settingsBusy.has('addon-' + addon.name)}, 'Remove'), 'addon-detail-remove-row'));
   return settingsRows.filter(Boolean);
 }

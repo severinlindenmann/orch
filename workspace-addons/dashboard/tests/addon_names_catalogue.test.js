@@ -165,6 +165,7 @@ test('the add-on page offers Remove, and says plainly when the add-on is part of
   assert.equal(text(find(fromPage, byKey('addon-detail-back'))), '← Back to Factory');
   const core = ctx.page({name: 'relay', active: false, description: 'd', removable: false});
   assert.equal(find(core, byKey('addon-detail-remove')), null);
+  assert.doesNotMatch(text(find(core, byKey('addon-detail-core'))), /Remove Relay/, 'no Remove title where nothing can be removed');
   assert.match(text(find(core, byKey('addon-detail-core'))), /Relay is part of orch\. You can turn it off, but not remove it\./);
 });
 
