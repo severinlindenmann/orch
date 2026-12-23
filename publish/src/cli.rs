@@ -34,6 +34,17 @@ Admin commands:
                                        give an app to another workspace; its name, code, data and
                                        variables stay. Says the ORCH_PUBLISH_APP_HOSTS line to change
                                        when the app has its own host name.
+  apps set <name> [--memory 512MB] [--cpus 1] [--awake on|off] [--backup on|off]
+                                       what one app may use (128MB to 2GB, 0.5 to 2 processors; a running app
+                                       restarts), whether it never sleeps, and a sealed backup of its data every
+                                       day. Without options: says what is set. An app with --awake or
+                                       --backup on does not expire.
+  apps backup <name>                   back the app's data up now
+  apps backups <name>                  list its backups (they stay 30 days after an app is deleted)
+  apps restore <name> <backup id> [--start]
+  apps restore <name> --file <path> [--start]
+                                       put a backup in the place of the app's data. The app is stopped and
+                                       stays stopped without --start; the data it had is kept for a week.
   (publish has no groups; groups live on the relay: orch-relay admin groups ...)
 
 Admin options:
@@ -75,6 +86,25 @@ pub enum AdminWhat {
         name: String,
         to: String,
     },
+    AppsSet {
+        name: String,
+        /// the body for the server; empty = only show
+        change: Value,
+    },
+    AppsBackup(String),
+    AppsBackups(String),
+    AppsRestore {
+        name: String,
+        body: Value,
+    },
+}
+
+fn on_off(k: &str, v: &str) -> Result<bool, String> {
+    match v {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("{k} is on or off.")),
+    }
 }
 
 fn unknown(a: &str) -> String {
@@ -107,6 +137,8 @@ pub fn parse(args: &[String]) -> Result<Cmd, String> {
 fn parse_admin(args: &[String]) -> Result<Admin, String> {
     let mut a = Admin::default();
     let mut words = vec![];
+    let mut set = serde_json::Map::new();
+    let (mut file, mut start) = (None::<String>, false);
     let mut it = args.iter();
     while let Some(x) = it.next() {
         match x.as_str() {
@@ -115,6 +147,28 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
             "--admin-url" => {
                 a.admin_url = Some(it.next().ok_or("--admin-url needs an address.")?.clone())
             }
+            "--memory" => {
+                let v = it
+                    .next()
+                    .ok_or("--memory needs a size, for example 512MB.")?;
+                let b = crate::s3::parse_size(v)
+                    .filter(|b| v.to_ascii_uppercase().ends_with('B') && b % (1 << 20) == 0)
+                    .ok_or("--memory needs a size in whole MB, for example 512MB.")?;
+                set.insert("memory_mb".into(), (b >> 20).into());
+            }
+            "--cpus" => {
+                let v = it.next().ok_or("--cpus needs a number, for example 1.")?;
+                let n: f64 = v
+                    .parse()
+                    .map_err(|_| "--cpus needs a number, for example 1.")?;
+                set.insert("cpus".into(), n.into());
+            }
+            "--awake" | "--backup" => {
+                let v = it.next().ok_or(format!("{x} needs on or off."))?;
+                set.insert(x[2..].into(), on_off(x, v)?.into());
+            }
+            "--file" => file = Some(it.next().ok_or("--file needs a path.")?.clone()),
+            "--start" => start = true,
             s if s.starts_with('-') => return Err(unknown(s)),
             s => words.push(s.to_string()),
         }
@@ -134,6 +188,28 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
             "move needs an app name and the workspace id to move it to (see 'workspaces list')."
                 .into(),
         ),
+        ["apps", "set", name] => AdminWhat::AppsSet {
+            name: name.to_string(),
+            change: Value::Object(std::mem::take(&mut set)),
+        },
+        ["apps", "backup", name] => AdminWhat::AppsBackup(name.to_string()),
+        ["apps", "backups", name] => AdminWhat::AppsBackups(name.to_string()),
+        ["apps", "restore", name, rest @ ..] if rest.len() <= 1 => {
+            let mut b = serde_json::Map::new();
+            match (rest.first(), file.take()) {
+                (Some(id), None) => b.insert("id".into(), (*id).into()),
+                (None, Some(f)) => b.insert("file".into(), f.into()),
+                _ => return Err(
+                    "restore needs one backup: an id (see 'apps backups <name>') or --file <path>."
+                        .into(),
+                ),
+            };
+            b.insert("start".into(), std::mem::take(&mut start).into());
+            AdminWhat::AppsRestore {
+                name: name.to_string(),
+                body: Value::Object(b),
+            }
+        }
         ["groups", ..] => {
             return Err(
                 "publish has no groups; use 'orch-relay admin groups ...' on the relay.".into(),
@@ -147,10 +223,58 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
             ))
         }
     };
-    if a.dry_run && a.what == AdminWhat::WorkspacesList {
+    if a.dry_run
+        && !matches!(
+            a.what,
+            AdminWhat::WorkspacesRemove(_) | AdminWhat::AppsMove { .. }
+        )
+    {
         return Err("--dry-run only goes with remove or move.".into());
     }
+    if !set.is_empty() {
+        return Err("--memory, --cpus, --awake and --backup only go with 'apps set'.".into());
+    }
+    if file.is_some() || start {
+        return Err("--file and --start only go with 'apps restore'.".into());
+    }
     Ok(a)
+}
+
+/// What is set for an app and how its backups stand.
+pub fn ops_text(name: &str, o: &Value) -> String {
+    let on = |v: &Value| if v == &Value::Bool(true) { "on" } else { "off" };
+    let mut s = format!(
+        "{name}: memory {} MB, {} processors, stay awake {}, daily backup {}.\n",
+        o["memory_mb"],
+        o["cpus"],
+        on(&o["stay_awake"]),
+        on(&o["backup"]["on"])
+    );
+    if let Some(at) = o["last_end"]["at"].as_str() {
+        s.push_str(&format!(
+            "It last ended by itself at {at}: {}.\n",
+            o["last_end"]["why"].as_str().unwrap_or("")
+        ));
+    }
+    match o["backup"]["last_at"].as_str() {
+        Some(at) => s.push_str(&format!(
+            "Last backup: {at}, {}.\n",
+            if o["backup"]["off_server"] == Value::Bool(true) {
+                "also in S3"
+            } else {
+                "only on this server"
+            }
+        )),
+        None if on(&o["backup"]["on"]) == "on" => s.push_str("No backup yet.\n"),
+        None => {}
+    }
+    if o["backup"]["late"] == Value::Bool(true) {
+        s.push_str("LATE: no good backup for more than 36 hours.\n");
+    }
+    if let Some(e) = o["backup"]["error"].as_str() {
+        s.push_str(&format!("The last backup failed: {e}\n"));
+    }
+    s
 }
 
 /// The words of a move answer (preview or done): what stays, what the old workspace loses, the host lines.
@@ -421,6 +545,23 @@ pub async fn run_admin(a: Admin) -> Result<String, String> {
     run_admin_at(a, &url, &token).await
 }
 
+fn backup_line(b: &Value) -> String {
+    let yes = |k: &str| b[k] == Value::Bool(true);
+    let place = match (yes("on_server"), yes("off_server")) {
+        (true, true) => "on this server and in S3",
+        (false, true) => "in S3",
+        _ => "only on this server",
+    };
+    let note = b["note"].as_str().filter(|n| !n.is_empty());
+    format!(
+        "{}  {}  {} MB  {place}{}\n",
+        b["id"].as_str().unwrap_or(""),
+        b["created_at"].as_str().unwrap_or(""),
+        (b["size"].as_i64().unwrap_or(0) + (1 << 20) - 1) >> 20,
+        note.map(|n| format!("  ({n})")).unwrap_or_default()
+    )
+}
+
 fn enc(s: &str) -> String {
     s.bytes()
         .map(|b| {
@@ -515,6 +656,58 @@ pub async fn run_admin_at(a: Admin, url: &str, token: &str) -> Result<String, St
                     .await?
             };
             out.push_str(&move_text(&v, a.dry_run));
+        }
+        AdminWhat::AppsSet { name, change } => {
+            let p = format!("/admin/api/apps/{}/ops", enc(&name));
+            let turned_off = change["awake"] == false || change["backup"] == false;
+            let v = c.call_with("PATCH", &p, Some(change)).await?;
+            out.push_str(&ops_text(&name, &v));
+            if v["restarted"] == Value::Bool(true) {
+                out.push_str("The app was restarted with its new limits.\n");
+            } else if v["status"] == "failed" {
+                out.push_str("The app does not run now: see its log.\n");
+            }
+            if turned_off && v["stay_awake"] != true && v["backup"]["on"] != true {
+                out.push_str("It has no end date: its workspace can set one again.\n");
+            }
+            if let Some(k) = v["key_file"].as_str() {
+                out.push_str(&format!(
+                    "Keep a copy of the key {k} somewhere off this server: without it no backup opens.\n"
+                ));
+                if v["s3"] != Value::Bool(true) {
+                    out.push_str("This server has no S3 store: the backups stay on its own disk and are lost with it.\n");
+                }
+            }
+        }
+        AdminWhat::AppsBackup(name) => {
+            let p = format!("/admin/api/apps/{}/backups", enc(&name));
+            let v = c.call("POST", &p).await?;
+            out.push_str(&backup_line(&v));
+        }
+        AdminWhat::AppsBackups(name) => {
+            let p = format!("/admin/api/apps/{}/backups", enc(&name));
+            let v = c.call("GET", &p).await?;
+            let items = v["items"].as_array().cloned().unwrap_or_default();
+            out.push_str(&format!(
+                "{}\n",
+                plural(items.len() as i64, "backup", "backups")
+            ));
+            for b in &items {
+                out.push_str(&backup_line(b));
+            }
+        }
+        AdminWhat::AppsRestore { name, body } => {
+            let p = format!("/admin/api/apps/{}/restore", enc(&name));
+            let v = c.call_with("POST", &p, Some(body)).await?;
+            out.push_str(&format!("The data of {name} is back from the backup.\n"));
+            if let Some(k) = v["kept"].as_str() {
+                out.push_str(&format!("The data it had before is in {k} for a week.\n"));
+            }
+            out.push_str(match v["status"].as_str() {
+                Some("running") => "The app runs.\n",
+                Some("stopped") => "The app is stopped. It may do work again that it did after the backup (send an order, a mail): look first, then start it.\n",
+                _ => "The app did not start: see its log.\n",
+            });
         }
     }
     Ok(out)

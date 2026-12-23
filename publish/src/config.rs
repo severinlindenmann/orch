@@ -35,6 +35,13 @@ pub struct Config {
     /// The key that seals the apps' own variables at rest (ORCH-2590): `ORCH_PUBLISH_ENV_KEY_FILE`, default
     /// `<data dir>/app-env.key`, made on first use.
     pub env_key_file: PathBuf,
+    /// The key that seals app backups (ORCH-5269): `ORCH_PUBLISH_BACKUP_KEY_FILE`, default `app-backup.key` next to
+    /// `env_key_file`. The operator keeps a copy off this server: without it no backup opens.
+    pub backup_key_file: PathBuf,
+    /// Memory all apps with an operator limit may have together, in MB (`ORCH_PUBLISH_APPS_MEMORY_MB`).
+    pub apps_memory_mb: u32,
+    /// A backup or restore never leaves less free disk than this (`ORCH_PUBLISH_BACKUP_MIN_FREE_MB`).
+    pub backup_min_free_mb: u64,
     pub port_lo: u16,
     pub port_hi: u16,
     pub health_secs: u64,
@@ -200,6 +207,9 @@ impl Config {
         Config {
             apps_dir: data_dir.join("apps"),
             env_key_file: data_dir.join("app-env.key"),
+            backup_key_file: data_dir.join("app-backup.key"),
+            apps_memory_mb: 4096,
+            backup_min_free_mb: 5120,
             data_dir,
             public_url: "https://publish.severin.io".into(),
             private_listen: None,
@@ -256,7 +266,13 @@ impl Config {
         }
         if let Some(k) = var("ENV_KEY_FILE").filter(|k| !k.trim().is_empty()) {
             c.env_key_file = PathBuf::from(k.trim());
+            c.backup_key_file = c.env_key_file.with_file_name("app-backup.key");
         }
+        if let Some(k) = var("BACKUP_KEY_FILE").filter(|k| !k.trim().is_empty()) {
+            c.backup_key_file = PathBuf::from(k.trim());
+        }
+        c.apps_memory_mb = env_or("APPS_MEMORY_MB", c.apps_memory_mb);
+        c.backup_min_free_mb = env_or("BACKUP_MIN_FREE_MB", c.backup_min_free_mb).min(1 << 40);
         c.public_url = var("PUBLIC_ORIGIN")
             .or_else(|| var("PUBLIC_URL"))
             .unwrap_or(c.public_url)

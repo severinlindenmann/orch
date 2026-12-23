@@ -427,7 +427,15 @@ pub async fn leftover_check(st: &State) -> Result<Value, S3Error> {
     let mut sample = Vec::new();
     loop {
         let (items, next) = s.list(token.as_deref()).await?;
-        let known = db::s3_all_keys(&st.db.lock().unwrap()).unwrap_or_default();
+        let known = {
+            let c = st.db.lock().unwrap();
+            let mut k = db::s3_all_keys(&c).unwrap_or_default();
+            // app backups (ORCH-5269) have their own table
+            for b in db::backups(&c, None).unwrap_or_default() {
+                k.insert(crate::backup::s3_key(&b.app, &b.id));
+            }
+            k
+        };
         for it in items {
             if known.contains(&it.key) || it.last_modified.as_str() > cutoff.as_str() {
                 continue;

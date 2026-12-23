@@ -374,7 +374,7 @@ below a shared domain can set a cookie for that domain with JavaScript.
   and exits, within about 20 s; the unit's `TimeoutStopSec=30` is only the backstop (ORCH-3189).
 - `container`: one container per app on the Kiri engine, driven with the `docker` CLI against
   `ORCH_PUBLISH_ENGINE_SOCKET` (default `/run/kiri/docker.sock`; CLI path `ORCH_PUBLISH_DOCKER`, default `docker`).
-  Per app: its own network (`orch-net-…`, one /28 from 10.213.0.0/16, never removed), port published on 127.0.0.1 only, 128 MB, 0.5 CPU, 64 processes, read-only root,
+  Per app: its own network (`orch-net-…`, one /28 from 10.213.0.0/16, never removed), port published on 127.0.0.1 only, 128 MB, 0.5 CPU (more for one app: "One app that needs more" below), 64 processes, read-only root,
   `/tmp` tmpfs, no capabilities, `no-new-privileges`, uid 61000 with the server's group (data and code folders are group-writable, mode 2770), code at `/app` (read-only), data at `/data`.
   Images `python:3.12-slim` / `node:22-slim`; build steps (venv + pip, `npm ci --omit=dev`) and test steps run in the
   same image (512 MB). Stack `docker` (needs `ORCH_PUBLISH_SANDBOX=container` AND `ORCH_PUBLISH_DOCKER_APPS=1`, off by default because image builds run in a privileged builder; otherwise "This server doesn't run apps with their own Dockerfile."): the bundle has
@@ -390,6 +390,43 @@ below a shared domain can set a cookie for that domain with JavaScript.
   (the admin portal says "Sleeping"). Requests still open (SSE, long polls) keep an app awake. After a server restart, apps are not started:
   they wake on their first request. Apps must keep state in `DATA_DIR`; timers and background work stop while the app sleeps.
   After a wake the first requests arrive together: use a normal listen backlog (Python's `http.server` default of 5 is small; the templates' `ThreadingHTTPServer` is fine, or set `request_queue_size`). Requests are proxied as plain HTTP: WebSocket upgrades are not forwarded, so they do not work through `/a/<name>/` and do not keep an app awake (SSE and long polls do). At most 4 apps start at the same time. A failed wake is not retried for 30 s (visitors get the 503 page at once); a restart clears that.
+
+## One app that needs more (ORCH-5269)
+Only the operator sets these, on the server (or through the admin port); the workspace sees them in its app list.
+They stay through a deploy and a move to another workspace, and go when the app is deleted.
+```
+orch-publish admin apps set shop --memory 512MB --cpus 1 --awake on --backup on
+orch-publish admin apps set shop                      # what is set, the last backup, how it last ended
+```
+- Memory 128 MB to 2 GB, processors 0.5 to 2. A running app restarts when they change. All apps with more memory
+  together stay under `ORCH_PUBLISH_APPS_MEMORY_MB` (4096), so they cannot take the memory of the server itself.
+- Stay awake: the app never sleeps, starts with the server, and starts again when it ends by itself (after 30 s, 60 s,
+  up to 10 minutes while it keeps ending). A restart, a deploy and a crash still interrupt its background work, and
+  during a deploy the old and the new version run side by side for some seconds: work that must happen once (sending a
+  paid order) needs its own guard in the app, for example an order number the receiver refuses twice.
+- An app with stay awake or backup on does not expire. Turned off again, it has no end date until its workspace sets one.
+
+**Backups.** With `--backup on` the app's data folder is backed up once a day; `apps backup <name>` does it now.
+- The folder is copied while the app runs, then the app is held still for the seconds it takes to copy what changed, so
+  a backup is one moment of the folder. SQLite opens it like after a power cut. The app must not write files only it can
+  read (mode 0600): then the backup fails and says which file. Links are left out.
+- Each backup is one file, sealed (AES-256-GCM) with `ORCH_PUBLISH_BACKUP_KEY_FILE` (default `app-backup.key` next to the
+  app variable key). **Keep a copy of that key off the server: without it no backup opens.** On a server
+  installed before this, make the key once as root:
+  `install -o orch-publish -g orch-publish -m 0600 <(head -c 32 /dev/urandom) /etc/orch-publish/app-backup.key`
+- The last 7 are kept. With the S3 store on, all of them are in it (`backups/<app>/`) and the newest 2 also in
+  `<data folder>/backups/`. Without S3 they are only on the server's own disk and are lost with it.
+- A backup never leaves less than `ORCH_PUBLISH_BACKUP_MIN_FREE_MB` (5120) free. A failed one is tried again after an
+  hour; `ops.backup` in `GET /admin/api/apps` has `error`, and `late: true` after 36 hours without a good one.
+- After an app is deleted its backups stay 30 days: deploy the app again under the same name, then restore.
+```
+orch-publish admin apps backups shop
+orch-publish admin apps restore shop <backup id>      # stops the app; --start starts it again
+orch-publish admin apps restore shop --file <path>    # on a new server: the file from S3, and the key file in place
+```
+A restore keeps the data it replaces for a week, as `data.before-restore-<day>-…` beside it. The app stays stopped without `--start`:
+it may not know any more what it did after the backup (orders sent), so look first. A backup holds the data folder only,
+not the app's code or its variables. Running apps can be backed up in container mode, not in `systemd` mode.
 
 ## Container mode: host setup
 
