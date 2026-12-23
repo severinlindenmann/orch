@@ -2246,11 +2246,11 @@ def run(args: argparse.Namespace) -> None:
             t,
             _wait_said(root, t, args)
             if args.clear or len(tickets.waits_of(t)) > 1
-            else f"{t['id']} is waiting"
+            else f"{t.get('key') or t['id']} is waiting"
             + (
                 f" until {net.when(t['waiting_on']['until'])} (local time)"
                 if args.until
-                else f" on {args.on}"
+                else f" {tickets.wait_words(t['waiting_on'], root)}"
             )
             + (f". {t['watch_note']}" if t.get("watch_note") else "")
             + (

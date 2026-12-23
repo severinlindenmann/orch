@@ -120,7 +120,7 @@ def test_a_move_from_the_page_and_from_the_cli_read_the_same(proj, run, key):
         run("ticket", "status", key, "open", "--by", ME)
         rev = str(_load(proj, key)["revision"])
         data = json.dumps({"status": status})  # as the page's Close it and Reopen
-        code, _, err = run("ticket", "patch", key, "--if-revision", rev, "--data", data, "--by", ME)
+        code, _, err = run("ticket", "patch", key, data, "--if-revision", rev, "--by", ME)
         assert code == 0, err
         assert last() == words
         run("ticket", "status", key, "open", "--by", ME)
