@@ -5,6 +5,8 @@ name: real-parts
 on:
   workflow_call:
   workflow_dispatch:
+  push:  # TEMPORARY proof run, taken out before review
+    branches: [copilot/orch-5030-tests-that-can-fail]
 permissions:
   contents: read
 jobs:
