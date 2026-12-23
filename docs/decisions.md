@@ -381,6 +381,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
   Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
   computer that wrote it stays as written, and sync does not pause for it.
+- 2026-12-22 (ORCH-4904, owner pick B on q1, `security`): **orch does not ask its own repeat questions.** A security
+  review with a problem makes no card: the release waits (as before) and one line under Answered names the pull request
+  and the finding, with Release anyway; only a person's click on it lets the release go. A Usage rule the person said is
+  applied at once by `orch usage propose`, with one line and Undo (2 days, while nobody changed the rule since). This
+  replaces "a rule said becomes a card the person applies" (ORCH-3037). Accepted: a helper names the person's words
+  itself; every change is in the Usage history with those words.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
@@ -392,9 +398,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
-- 2026-12-22 (ORCH-4904, owner pick B on q1, `security`): **orch does not ask its own repeat questions.** A security
-  review with a problem makes no card: the release waits (as before) and one line under Answered names the pull request
-  and the finding, with Release anyway; only a person's click on it lets the release go. A Usage rule the person said is
-  applied at once by `orch usage propose`, with one line and Undo (2 days, while nobody changed the rule since). This
-  replaces "a rule said becomes a card the person applies" (ORCH-3037). Accepted: a helper names the person's words
-  itself; every change is in the Usage history with those words.
+- 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
+  waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
+  in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
+  refused and forgotten. The ticket still says why it waits; a person's own start still goes ahead.
