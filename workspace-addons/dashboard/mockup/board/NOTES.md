@@ -129,6 +129,7 @@ Save ticket (then "Save without starting") shows "Saving…" on the button at on
 - Owner 18 Nov (ORCH-1096): Start triage turns into the kit's busy button (spinner + "Starting…") and the menu stays open while orch opens the ticket (about a second); then the new Triage ticket opens at once and the helper starts there ("Getting started…"), as with New ticket. No more grey button and a 30-second wait.
 - 22 Dec (ORCH-4959): the menu is a kit `menu-layer`, so on a phone it stays inside the screen.
 - `queue.html` (ORCH-4959): a ticket others wait for that is not in line shows by its title, once, with all that wait for it under it.
+- `queue.html` (ORCH-4982, owner picked A on ORCH-4962, 22 Dec): every open ticket has one place. The sentence counts them all; Built, waits for the merge is folded; Next in line shows 8 rows and At a set time 3, then Show N more; one Waiting card has a line and a number per reason, and a chain that cannot start stands open with its reason and Move to To do.
 
 
 ## Manager view (ORCH-189, owner approved 17 Nov)

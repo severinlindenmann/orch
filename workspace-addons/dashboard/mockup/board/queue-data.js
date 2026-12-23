@@ -31,7 +31,22 @@ window.QMOCK = {
     'ORCH-4420': 'Move the documentation pictures to the new look',
     'ORCH-4462': 'Import old tickets from a sheet',
     'ORCH-4390': 'Ideas for the summer release',
-    'ORCH-4391': 'Vote on the summer ideas'
+    'ORCH-4391': 'Vote on the summer ideas',
+    'ORCH-4516': 'Settings: one place for all sounds',
+    'ORCH-4517': 'Search finds words inside pictures',
+    'ORCH-4518': 'Home: the greeting fits the time of day',
+    'ORCH-4519': 'Tidy the pictures nobody uses',
+    'ORCH-4410': 'Contacts: a picture for each contact',
+    'ORCH-4411': 'Print a ticket on one page',
+    'ORCH-4412': 'Review page: keyboard keys for the answers',
+    'ORCH-4413': 'Faster start on an old computer',
+    'ORCH-4414': 'Files: open a folder with one click',
+    'ORCH-4415': 'Shorter words on the welcome page',
+    'ORCH-4416': 'Phone: a new look for the lock screen',
+    'ORCH-4417': 'Release 27: everything for the new phone app',
+    'ORCH-4418': 'Backup: copy to a second disk',
+    'ORCH-4441': 'Clean up old drafts',
+    'ORCH-4442': 'Look for broken links'
   },
   /* signal: working | command (its own command runs, e.g. tests) | quiet (idle, no estimate). left = minutes, an estimate. */
   running: [
@@ -48,6 +63,10 @@ window.QMOCK = {
     { key: 'ORCH-4480', prio: 'normal', base: 'run', run: 'Welcome tour' },
     { key: 'ORCH-4477', prio: 'normal', base: 'due', due: 'today 17:00' },
     { key: 'ORCH-4431', prio: 'normal', base: 'oldest' },
+    { key: 'ORCH-4516', prio: 'normal', trouble: 'its pull request has failed checks' },
+    { key: 'ORCH-4517', prio: 'normal' },
+    { key: 'ORCH-4518', prio: 'normal' },
+    { key: 'ORCH-4519', prio: 'low' },
     { key: 'ORCH-4452', prio: 'low' }
   ],
   /* "Start after a ticket": key waits until `on` is in Review or is Done */
@@ -60,9 +79,20 @@ window.QMOCK = {
     { key: 'ORCH-4496', on: 'ORCH-4495', when: 'review' },
     { key: 'ORCH-4391', on: 'ORCH-4390', when: 'done' }
   ],
+  /* ORCH-4982: the work is done, only the merge is left */
+  built: [{ key: 'ORCH-4410' }, { key: 'ORCH-4411' }, { key: 'ORCH-4412' }],
+  /* what a ticket waits for that is no ticket and no time: computer | tickets | pr | review | other */
+  waits: [
+    { key: 'ORCH-4413', reason: 'computer' }, { key: 'ORCH-4414', reason: 'computer' }, { key: 'ORCH-4415', reason: 'computer' },
+    { key: 'ORCH-4417', reason: 'tickets' },
+    { key: 'ORCH-4418', reason: 'pr', says: 'pull request #512' },
+    { key: 'ORCH-4416', reason: 'review' }
+  ],
   timed: [
     { key: 'ORCH-4508', at: 'Today 14:00', atMin: 14 * 60 },
-    { key: 'ORCH-4440', at: 'Mon 21 Dec 08:00', repeat: 'Every Monday 08:00' }
+    { key: 'ORCH-4440', at: 'Mon 21 Dec 08:00', repeat: 'Every Monday 08:00' },
+    { key: 'ORCH-4441', at: 'Mon 21 Dec 09:00' },
+    { key: 'ORCH-4442', at: 'Tue 22 Dec 08:00' }
   ],
   /* why: answer | hold | stopped | backlog */
   skipped: [

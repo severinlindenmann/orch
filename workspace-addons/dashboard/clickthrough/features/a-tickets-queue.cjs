@@ -83,7 +83,29 @@ module.exports = {
     must(!named.some(n => /^t_/.test(n)), 'the Queue tab shows an internal id: ' + named);
     must(named.filter(n => n === 'Queue: greet the first guest').length === 1 && named.filter(n => n === 'Queue: open the shop').length === 1, 'the chain at a set time is not listed once: ' + named);
     await shot('queue-followed', k('queue-card-after'));
-    [then, later, last].forEach(x => orchAsPerson('ticket', 'status', x, 'open'));
+    // ORCH-4982: that chain cannot start: it says why and one click moves the ticket in Backlog to To do
+    must(/is in Backlog · 1 ticket waits for it and cannot start/.test(await k('queue-chain-' + parked).innerText()), 'the chain does not say why it cannot start');
+    await act('ticket.patch', () => k('queue-todo-' + parked).click());
+    await reload();
+    await k('queue-card-next').locator(`[data-key="queue-chain-${parked}"]`).waitFor({ timeout: 15000 });
+    must(JSON.parse(orchAsPerson('ticket', 'show', parked, '--json')).status === 'ready', 'Move to To do did not move it');
+    // a wait for something outside has its line on the Waiting card, open with Show
+    const shop = id('ticket', 'new', 'Queue: order the paper');
+    orchAsPerson('wait', shop, '--on', 'external:the shop calls back');
+    await reload();
+    await k('queue-show-other').click();
+    await k('queue-row-' + shop).waitFor({ timeout: 10000 });
+    must((await k('queue-show-other').getAttribute('aria-expanded')) === 'true', 'Show did not open the reason');
+    // long lists are short: 8 rows, then the rest with one click
+    const extra = Array.from({ length: 9 }, (_, i) => id('ticket', 'new', 'Queue: page ' + (i + 1)));
+    extra.forEach(x => orchAsPerson('ticket', 'status', x, 'ready'));
+    await reload();
+    await k('queue-rest-line').waitFor({ timeout: 15000 });
+    must(await k('queue-card-next').locator('.queue-n').count() === 8, 'Next in line does not show 8 rows first');
+    await k('queue-rest-line').click();
+    must(await k('queue-card-next').locator('.queue-n').count() > 8, 'Show more did not show the rest');
+    await shot('queue-waiting', k('queue-card-wait'));
+    [then, later, last, parked, shop, ...extra].forEach(x => orchAsPerson('ticket', 'status', x, 'open'));
     // ORCH-4846: Don't start by itself, then Undo, on a ticket that waits for a time and for another ticket: both are back
     const timed = id('ticket', 'new', 'Queue: send the welcome text');
     orchAsPerson('wait', timed, '--on', 'ticket:' + first, '--event', 'done');

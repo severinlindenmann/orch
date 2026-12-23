@@ -11,9 +11,7 @@ def _t(status="ready", refs=(), steps=(), **kw):
     return {
         "id": "t_aaaaaa",
         "status": status,
-        "refs": [
-            {"kind": "github-pr", "url": PR + str(i), "status": s} for i, s in enumerate(refs, start=1)
-        ],
+        "refs": [{"kind": "github-pr", "url": PR + str(i), "status": s} for i, s in enumerate(refs, start=1)],
         "checklist": [{"id": f"c{i}", "text": s, "done": d} for i, (s, d) in enumerate(steps, start=1)],
         **kw,
     }
