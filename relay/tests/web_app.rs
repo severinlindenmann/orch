@@ -2479,7 +2479,7 @@ async fn an_ended_browser_is_forgotten_with_its_messages_or_its_person() {
     {
         let c = t.app.db.lock().unwrap();
         let later = now() + orch_relay::store::RETENTION_SECS + 60;
-        orch_relay::store::purge(&c, t.dir.path(), later).unwrap();
+        orch_relay::store::purge(&c, &t.app.key, t.dir.path(), later).unwrap();
         // a relay start fills in what is missing, never a browser that ended
         orch_relay::webapp::init(&c).unwrap();
     }

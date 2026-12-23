@@ -1,6 +1,6 @@
 // Earlier chats and tickets after a new sign-in (ORCH-4940), like a person on a local test relay; run it with run.sh
-// (ONLY=history). Anna writes and reads, signs out and signs in again in the same browser and in another one: the same
-// chat lines and tickets. Ben has a right on the same workspace: never Anna's own lines. Cleo has no right on it: nothing.
+// (ONLY=history). Vera writes and reads, signs out and signs in again in the same browser and in another one: the same
+// chat lines and tickets. Urs has a right on the same workspace: never Vera's own lines. Zoe has no right on it: nothing.
 // Pictures before and after at 1280, 1920 and 390 go to OUT.
 import { createRequire } from 'module';
 const require = createRequire(process.env.PW_DIR + '/');
@@ -45,7 +45,7 @@ async function shots(page, name) {
 }
 const clean = (l) => l.map((s) => s.replace(/\s+/g, ' ').trim());
 const tab = (page, k) => page.locator(`.x-filter [data-tab=${k}]`).click();
-/// What the page shows: the ticket list, and the lines of the Sales desk chat and of the ticket's chat.
+/// What the page shows: the ticket list, and the lines of the Print desk chat and of the ticket's chat.
 async function shown(page, name) {
   await page.locator('body[data-state=app]').waitFor();
   await tab(page, 'tickets');
@@ -56,7 +56,7 @@ async function shown(page, name) {
   await page.locator('#b-thread .msg-row', { hasText: 'Quote for Meier AG is ready.' }).waitFor({ timeout: 10000 });
   const ticketChat = clean(await page.locator('#b-thread .msg-row').allInnerTexts());
   await tab(page, 'chats');
-  await page.locator('.x-chat', { hasText: 'Sales desk' }).first().click();
+  await page.locator('.x-chat', { hasText: 'Print desk' }).first().click();
   await page.locator('#b-thread').getByText('Good morning, the week plan is in.').waitFor({ timeout: 10000 });
   const chat = clean(await page.locator('#b-thread .msg-row').allInnerTexts());
   await shots(page, name);
@@ -75,11 +75,11 @@ async function write(page, text) {
 }
 
 (async () => {
-  const sales = await workspace('Sales desk');
-  const board = await workspace('Board room');
-  const anna = await makePerson('Anna', { [sales.id]: 'member' });
-  const ben = await makePerson('Ben', { [sales.id]: 'member' });
-  const cleo = await makePerson('Cleo', { [board.id]: 'member' });
+  const sales = await workspace('Print desk');
+  const board = await workspace('Cellar room');
+  const vera = await makePerson('Vera', { [sales.id]: 'member' }); // names of their own: run.sh's earlier parts added others
+  const urs = await makePerson('Urs', { [sales.id]: 'member' });
+  const zoe = await makePerson('Zoe', { [board.id]: 'member' });
   const browser = await headless.launch(chromium, {});
   const errors = [];
   const open = async () => {
@@ -89,15 +89,15 @@ async function write(page, text) {
     return page;
   };
   const page = await open();
-  await webSignIn(page, anna);
-  const first = await browserOf(anna);
+  await webSignIn(page, vera);
+  const first = await browserOf(vera);
   await wsSend(sales, { to: 'phones', type: 'text', body: { text: 'Good morning, the week plan is in.' } });
   await wsSend(sales, { to: 'phones', type: 'text', ticket: 't_aaaaaa', key: 'S-1', body: { text: 'Quote for Meier AG is ready.', update: { kind: 'note', title: 'Quote Meier AG' }, ticket_view: view('Quote Meier AG') } });
   await tab(page, 'tickets');
   await page.locator('#b-list').getByText('Quote Meier AG').first().click({ timeout: 20000 });
   await write(page, 'Please send the quote today.');
   await tab(page, 'chats');
-  await page.locator('.x-chat', { hasText: 'Sales desk' }).first().click();
+  await page.locator('.x-chat', { hasText: 'Print desk' }).first().click();
   await write(page, 'Thanks, I read it on the train.');
   await takeInbox(sales);
   await page.reload();
@@ -109,34 +109,34 @@ async function write(page, text) {
   must((await page.locator('#b-list').innerHTML()) === '', 'signed out: nothing is left in the page');
   // the relay counts whole seconds: the next sign-in is clearly later than every text
   await page.waitForTimeout(1500);
-  await webSignIn(page, anna);
-  must((await browserOf(anna)).id !== first.id, 'signed in again: a new browser for the relay');
+  await webSignIn(page, vera);
+  must((await browserOf(vera)).id !== first.id, 'signed in again: a new browser for the relay');
   const after = await shown(page, 'after');
   must(JSON.stringify(after) === JSON.stringify(before), 'the same chat lines and tickets as before the sign-out: ' + JSON.stringify(after));
 
   const other = await open();
-  await webSignIn(other, anna);
+  await webSignIn(other, vera);
   must(JSON.stringify(await shown(other, 'other-browser')) === JSON.stringify(before), 'and in another browser of hers');
 
   const pb = await open();
-  await webSignIn(pb, ben);
-  await pb.locator('.x-chat', { hasText: 'Sales desk' }).first().click();
+  await webSignIn(pb, urs);
+  await pb.locator('.x-chat', { hasText: 'Print desk' }).first().click();
   await pb.waitForTimeout(2000);
-  must((await pb.getByText('I read it on the train').count()) === 0 && (await pb.getByText('Please send the quote today').count()) === 0, 'Ben, a right on Sales desk too: none of Anna\'s own lines');
+  must((await pb.getByText('I read it on the train').count()) === 0 && (await pb.getByText('Please send the quote today').count()) === 0, 'Urs, a right on Print desk too: none of Vera\'s own lines');
   const pc = await open();
-  await webSignIn(pc, cleo);
+  await webSignIn(pc, zoe);
   await tab(pc, 'tickets');
   await pc.waitForTimeout(2000);
   const all = await pc.locator('body').innerText();
-  must(!/Sales desk|Meier|week plan|on the train/.test(all), 'Cleo, no right on Sales desk: nothing of it');
+  must(!/Print desk|Meier|week plan|on the train/.test(all), 'Zoe, no right on Print desk: nothing of it');
   await shots(pc, 'no-right');
 
-  // the admin takes Anna's right away: gone at her next look
-  await admin('PATCH', '/admin/api/people/' + anna.id, { workspaces: {} });
+  // the admin takes Vera's right away: gone at her next look
+  await admin('PATCH', '/admin/api/people/' + vera.id, { workspaces: {} });
   await page.reload();
   await page.locator('body[data-state=app]').waitFor();
   await page.waitForTimeout(2000);
-  must(!/Sales desk|Meier|week plan|on the train/.test(await page.locator('body').innerText()), 'Anna without the right: nothing of it any more');
+  must(!/Print desk|Meier|week plan|on the train/.test(await page.locator('body').innerText()), 'Vera without the right: nothing of it any more');
   must(errors.length === 0, 'no script errors on the page: ' + errors.join(' | '));
   await browser.close();
   console.log('all history checks passed');
