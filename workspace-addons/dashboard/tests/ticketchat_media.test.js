@@ -131,3 +131,14 @@ test('Chat info lists the chat\'s pictures and files', async () => {
   const all = JSON.parse(JSON.stringify(c.tcChatMedia(t)));
   assert.deepEqual(all.map(x => [x.name, x.picture]), [['photo-1.jpg', true], ['menu.pdf', false], ['Screenshot 21-09.png', true]]);
 });
+
+test('ORCH-5078: Chat info opens an http link in a new tab; a page of the workspace\'s own computer is words, not a link', () => {
+  const {c} = context(LIST);
+  c.resultsItems = () => [
+    {type:'link', key:'a', name:'preview.example.com', meta:'preview.example.com', href:'http://preview.example.com/'},
+    {type:'link', key:'b', name:'127.0.0.1:8765/draft', meta:'Runs on the workspace\'s computer', plain:true}];
+  vm.runInContext("chatUi.infoTab = 'links'", c);
+  const rows = [], walk = n => { if (!n || typeof n !== 'object') return; if (n.attrs?.className === 'info-row') rows.push(n); (n.children || []).forEach(walk); };
+  walk(c.tcSharedBlock(ticket));
+  assert.deepEqual(rows.map(r => [r.tag, r.attrs.href, r.attrs.target]), [['a', 'http://preview.example.com/', '_blank'], ['div', null, null]]);
+});

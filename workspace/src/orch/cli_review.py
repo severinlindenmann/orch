@@ -24,6 +24,7 @@ from orch import (
     macheld,
     nextstep,
     ownerpick,
+    refusals,
     review,
     review_server,
     runs_live,
@@ -205,7 +206,9 @@ def _guard(fn, *a, **kw):
     except Refused as e:
         if getattr(e, "extra", None):
             raise
-        raise ReviewError("refused", str(e)) from None
+        err = ReviewError("refused", str(e))
+        err.hint = e.hint  # the command that works goes along (ORCH-4719)
+        raise err from None
 
 
 def _out(args, data, text: str) -> None:
@@ -540,7 +543,11 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
             card["preview"]["file"] = _file_preview(root, args.file, "file", tid)
         options = [o["id"] for o in opts]
     elif args.option:
-        raise Refused("A card takes --option only with --choose.")
+        raise Refused(
+            "A card takes --option only with --choose.",
+            hint='orch ask <ticket> "<question>" --choose "<title>" --option "A=<first answer>" '
+            '--option "B=<second answer>" --suggest A --then "<what you do after the answer>"',
+        )
     elif getattr(args, "describe", None):
         raise Refused("--describe goes with the options of --choose.")
     elif bool(args.before) != bool(args.after):
@@ -698,7 +705,10 @@ def has_card_flags(args) -> bool:
 def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
     """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it."""
     if not args.then and getattr(args, "run", None) is None:
-        raise Refused("A card needs --then: what happens after the answer.")
+        raise Refused(
+            "A card needs --then: what happens after the answer.",
+            hint=refusals.again(add=("--then", "<what you do after the answer>")),
+        )
     if getattr(args, "ci_shots", None):  # ORCH-312: the pictures CI took, never the helper's own
         if args.file or args.before or args.after or getattr(args, "choose", None) is not None:
             raise Refused(
@@ -1181,6 +1191,8 @@ def _undo(args, root: Path) -> None:
     if q is not None and not re.fullmatch(r"q[0-9]{1,4}", q):
         raise Refused("Give the question like q3.")
     res = autoreview.undo(root, tid, who, q)
+    if res["undone"] == "itself":  # ORCH-4904: the part of orch that did it acts at its next look
+        return _out(args, res, f"{res['key']}: {res['question']} is now: {res['answer']}.")
     said = {
         "accept": "back in Review for you, with “I review the result” on",
         "back": "back in Review for you, with “I review the result” on; the helper's new task is gone",

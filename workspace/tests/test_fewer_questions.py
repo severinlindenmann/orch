@@ -347,6 +347,28 @@ def test_a_no_marks_none_and_a_finished_step_is_left_alone(tk, run):
     assert not tickets.load(root, tid)["checklist"][0].get("wont_do")
 
 
+def test_a_step_named_by_its_plain_number_counts_too(tk, run):
+    root, tid = tk
+    ask(run, tid, "Mark step 2 as won't do?", WONT, "--check", "2")
+    answer(root, tid, "q1", "yes")
+    assert tickets.load(root, tid)["checklist"][1]["wont_do"]
+    ask(run, tid, "Which format?", ("CSV", "XLSX"), "--check", "3")
+    run("check", "done", tid, "c3", "--note", "ran it", "--by", "agent:x")
+    assert questions(root, tid)[-1]["taken_back"]
+
+
+def test_a_removed_step_keeps_the_answer_and_marks_the_others(tk, run):
+    root, tid = tk
+    ask(run, tid, BOTH, WONT, "--check", "c2", "--check", "c3")
+    run("check", "remove", tid, "c2", "--by", "agent:x")
+    answer(root, tid, "q1", "yes")
+    assert questions(root, tid)[0]["answer"] == "yes"
+    assert [(c["id"], c.get("wont_do", False)) for c in tickets.load(root, tid)["checklist"]] == [
+        ("c1", False),
+        ("c3", True),
+    ]
+
+
 def test_several_steps_only_in_the_exact_words(tk, run):
     root, tid = tk
     for text in ("Mark step c2 as won't do?", "Which format?", "Mark steps c2 and c1 as won't do?"):
