@@ -44,11 +44,13 @@ UI.commandCopy=(command,o)=>{o=o||{};command=String(command||'');const box=el('d
    left, login (copy only: orch cannot sign in for you), once (Run once asks: orch's words and Cancel), started (Run once runs it; the chat shows the output), terminal (the sign-in runs in the Focus terminal; the card answers itself once
    it ended and its login check is green), copy (copy only: run it in your own terminal), phone (copy only), typed (Run in terminal typed it into the page's
    terminal; the person presses Enter there). Text only (textContent), never innerHTML. */
+/* ORCH-4903: an orch command never runs by a click alone, so it has no Run once: the person presses Enter in the terminal */
+const isOrchCmd=cmd=>/^orch(\s|$)/.test(cmd);
 UI.runCard=(item,o)=>{o=o||{};item=item||{};if((item.run||{}).class==='copy'&&!o.phone&&typeof o.termRun==='function')return UI.runTermCard(item,o);const r=item.run||{},cmd=String(r.command||''),cwd=String(r.cwd||''),cls=r.class==='other'||r.class==='login'||r.class==='copy'?r.class:'orch',
  noLabel=String(item.no_label||item.noLabel||'Leave it off for now'),okLabel=String(item.ok_label||item.okLabel||'I ran it'),
  inTerm=cls==='login'&&!!o.terminal,copyOnly=(cls==='login'&&!inTerm)||cls==='copy',phoneOnly=!!o.phone&&!o.phoneRun&&!copyOnly,root=el('div','run-card');
  let st=copyOnly?cls:phoneOnly?'phone':inTerm&&o.underway?'terminal':'waiting',res=null,at=null,pending=false,termId=o.underway&&o.underway.terminal||'',typingBusy=false,
- typeBusy=false,typeErr='',onceBusy=false,onceErr='';const canType=copyOnly&&!o.phone&&typeof o.typeIn==='function',canOnce=cls==='copy'&&!o.phone&&typeof o.once==='function';
+ typeBusy=false,typeErr='',onceBusy=false,onceErr='';const canType=copyOnly&&!o.phone&&typeof o.typeIn==='function',canOnce=cls==='copy'&&!isOrchCmd(cmd)&&!o.phone&&typeof o.once==='function';
  if(canType&&o.typed){st='typed';termId=String(o.typed)}
  if(canOnce&&o.started)st='started';
  const typingOn=()=>{try{return !!(o.typing&&o.typing.on())}catch(e){return false}};
@@ -190,7 +192,7 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   if(st==='ready'||st==='opening'||st==='failed'){const b=btn((o.primary?'primary':'outline')+' sm','',open);b.dataset.act='term';
    if(st==='opening'){b.disabled=true;b.setAttribute('aria-busy','true');b.append(el('span','spinner'),el('span','','Opening\u2026'))}else{b.textContent=st==='failed'?'Run it again':'Run in terminal';if(pending)b.disabled=true}row.append(b)}
   /* Run once stays (ORCH-3274): it turns this card into the copy card at orch's own confirm step */
-  if(typeof o.once==='function'&&(st==='ready'||st==='failed')){const b=btn('ghost sm','Run once',()=>{const c=UI.runCard(item,{...o,termRun:undefined});
+  if(typeof o.once==='function'&&!isOrchCmd(cmd)&&(st==='ready'||st==='failed')){const b=btn('ghost sm','Run once',()=>{const c=UI.runCard(item,{...o,termRun:undefined});
    if(root.replaceWith){root.replaceWith(c);const k=c.querySelector&&c.querySelector('[data-act="once"]');if(k)k.click()}});b.dataset.act='once';if(pending)b.disabled=true;row.append(b)}
   if(st!=='done'&&st!=='left'){const n=btn('outline sm run-leave',noLabel,leave);n.dataset.act='no';if(pending||st==='opening')n.disabled=true;row.append(n)}
   if(row.children&&row.children.length||row.childNodes&&row.childNodes.length)body.push(row);
@@ -1165,7 +1167,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   else if((k==='b'||k==='B')&&cur){const w=cur.querySelector('.swipe-compare');if(w){e.preventDefault();w.cycle()}}});
  if(!o.start&&items[idx]&&ans[items[idx].id]){const w=waiting();idx=w.find(i=>!later.has(items[i].id))??w[0]??items.length}
  render();ready=true;Promise.resolve().then(()=>o.onChange&&o.onChange());
- return {jump,openOverview,answers:ans,items,fly,undo,syncUndo:()=>syncTop(),pick:id=>pick(items[idx],id),openComment,openViewer,openChooser:key=>openChooser(items[idx],key),show:(dx,dy)=>cur&&show(cur,dx,dy),pins,later,get busy(){return !!overlay||busy},get index(){return idx},
+ return {jump,openOverview,step,get place(){const w=waiting();return {at:w.indexOf(idx),n:w.length}},get undoable(){return undoable()},answers:ans,items,fly,undo,syncUndo:()=>syncTop(),pick:id=>pick(items[idx],id),openComment,openViewer,openChooser:key=>openChooser(items[idx],key),show:(dx,dy)=>cur&&show(cur,dx,dy),pins,later,get busy(){return !!overlay||busy},get index(){return idx},
   tick,compare,showPair,setPicking,drawList,tickBox,optionRefs,openFile,get ticked(){return ticked.slice()},get comparing(){return !!pairNow()},get picking(){return picking}}};
 /* Attention tiles (ORCH-2184, Focused review C; owner's words of 26 Nov). UI.attentionTiles(groups, o) -> .stat-row of three
    tile buttons (in a .attn-tiles-wrap with the deadline as one line under them on a phone): Quick look, Short decision, Take your time. groups: [{group, name, count, hold (cards that hold up work),
@@ -1225,10 +1227,9 @@ UI.actRow=o=>{o=o||{};const li=el('li','act-row is-'+(o.tier||'orch')+(o.fold?' 
  const end=el('span','act-end');(o.end||[]).forEach(n=>n&&end.append(n));
  b.append(w,ic,tk,say,end);li.append(b);return li};
 })();
-/* Sign-in card (ORCH-1035, ORCH-1851; login tokens and the profile choice retired, ORCH-3034). UI.doorLogin({commands,
-   notice}) is the full-page sign-in for a browser with no other door here (no password, no relay): open the sign-in
-   link you were sent in this browser, and whom to ask for one. commands: [{command, text}] for the person who runs the
-   workspace, shown last and small. notice: a line above (a sign-in link that no longer works, a retired bookmark).
+/* Sign-in card (ORCH-1035, ORCH-1851; login tokens and the profile choice retired, ORCH-3034). UI.doorLogin({notice})
+   is the full-page sign-in for a browser with no other door here (no password, no relay): the owner
+   first (run orch login), then a guest: whom to ask for a sign-in link (ORCH-4897). notice: a line above (a sign-in link that no longer works, a retired bookmark).
    Returns the .door element (the caller adds it to the page and removes it when done). Text only through
    textContent. */
 (()=>{'use strict';const UI=window.UI=window.UI||{};
@@ -1240,13 +1241,11 @@ const shell=(title,text)=>{const g=el('div','door');g.setAttribute('role','dialo
  inner.append(mark(),h);if(text)inner.append(el('p','door-text',text));g.append(inner);return [g,inner]};
 UI.doorLogin=o=>{o=o||{};const [g,inner]=shell('Sign in','Open your sign-in link in this browser.');
  if(o.notice){const n=el('div','banner error door-notice',o.notice);n.setAttribute('role','alert');inner.append(n)}
- const help=el('section','door-help'),ht=el('h2','door-help-title',o.notice?'Need a new link?':'No sign-in link yet?');
- ht.id='door-help-'+Math.random().toString(36).slice(2,8);help.setAttribute('aria-labelledby',ht.id);
- const ask=el('p');ask.append(el('strong','','Ask the person who sent you this address'),' for a sign-in link, just for you. It works once; then this browser stays signed in.');
- help.append(ht,ask);
- if(o.commands&&o.commands.length){const c=el('div','door-hint');c.append(el('p','','For the person who runs this workspace, in their terminal:'));
-  o.commands.forEach(x=>{const p=el('p');p.append(el('code','',x.command),' '+x.text);c.append(p)});help.append(c)}
- inner.append(help);return g};
+ const part=(title,...nodes)=>{const s=el('section','door-help'),t=el('h2','door-help-title',title),p=el('p');
+  t.id='door-help-'+Math.random().toString(36).slice(2,8);s.setAttribute('aria-labelledby',t.id);p.append(...nodes);s.append(t,p);inner.append(s)};
+ part('Is this your own workspace?','In your terminal, in the workspace folder, run ',el('code','','orch login'),'. The dashboard opens, signed in.');
+ part('Did someone send you this address?',el('strong','','Ask that person'),' for a sign-in link, just for you. It works once; then this browser stays signed in.');
+ return g};
 /* Password door (ORCH-3035, look A of ORCH-3027). UI.doorPassword({title, onPassword, onCode, onRecovery,
    notice}) is the full-page sign-in on a network address: name + password, then the 6-digit code of the authenticator
    app, or one recovery code ("Lost your authenticator?"). onPassword(name, password) / onCode(code) /
