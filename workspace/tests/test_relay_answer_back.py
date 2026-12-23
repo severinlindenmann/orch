@@ -33,7 +33,7 @@ def _text(rel, mid=ASK, text="Please answer our 9 questions", **kw) -> None:
 
 
 def _file(rel, mid=ASK, data=b"# Questions\n", text="", **kw) -> None:
-    """With no words it waits in the Inbox; with words it is a request with a ticket of its own (ORCH-4702)."""
+    """With no words it waits in the Inbox; with words it is a request with its own ticket (ORCH-4702)."""
     blob = "b_" + mid[2:]
     rel.blobs[blob] = data
     body = {
