@@ -15,6 +15,9 @@ module.exports = {
     const change = (name, fn) => { const f = path.join(files, name), d = JSON.parse(fs.readFileSync(f, 'utf8')); fn(d); fs.writeFileSync(f, JSON.stringify(d)); };
     const row = page.locator('[data-key="need-monitor:no-answer-battlepad"]');
     const chip = page.locator('[data-addon-card]').filter({ hasText: 'Health' }).locator('.chip', { hasText: 'Computers:' });
+    // the server gives an answer younger than 5 seconds as it is (VIEW_FRESH) and the card then keeps it for its minute:
+    // reload only once the answer read before the change is older than that, so a newer one is read
+    const reloadLater = async () => { await page.waitForTimeout(8000); await reload(); };
     const asks = s => (s.needs || []).some(n => n.id === 'monitor:no-answer-battlepad');
     try {
       await open('#home');
@@ -37,7 +40,7 @@ module.exports = {
       change('state.json', d => { for (const [k, e] of Object.entries(d.episodes)) if (/^b-others-down\|/.test(k) && e.since) e.since -= 240; });
       orch('monitor', 'tick');
       await until(asks, 'Monitor\'s row for the silent computer');
-      await reload();
+      await reloadLater();
       await row.waitFor({ timeout: 20000 });
       must(/battlepad does not answer\s+Monitor · since (yesterday )?\d\d:\d\d\s+Open Monitor/.test(await row.innerText()), 'the line does not name it and since when: ' + await row.innerText());
       must(!/nothing to do/.test(await row.innerText()), 'the line says nothing to do');
@@ -52,7 +55,7 @@ module.exports = {
       await until(s => !asks(s), 'the row gone after it answered');
       await open('#home');
       await row.waitFor({ state: 'detached', timeout: 20000 });
-      await reload();
+      await reloadLater();
       // the kept answer shows first, the newer one a few seconds later
       await chip.filter({ hasText: '2 of 2 answer' }).waitFor({ timeout: 20000 })
         .catch(async () => { throw new Error('the chip did not change back: ' + await chip.innerText()); });

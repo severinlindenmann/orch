@@ -2335,7 +2335,18 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             and re.fullmatch(r"[0-9a-f]{64}", str(x.get("key")))
         ],
     }
-    keep = ("name", "label", "adapter", "found", "version", "can", "status", "chosen", "models")
+    keep = (
+        "name",
+        "label",
+        "adapter",
+        "found",
+        "version",
+        "can",
+        "status",
+        "chosen",
+        "models",
+        "install_url",
+    )
     perm = f_perm.result()
     perm = perm.get("workspace.permissions") if isinstance(perm, dict) else None
     from orch.config import (
@@ -3199,7 +3210,7 @@ def load_logins(root: Path) -> dict | None:
         sign_in = r.get("sign_in")
         if isinstance(sign_in, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._:=/@,'\"+-]{0,119}", sign_in):
             row["sign_in"] = sign_in
-        # #1549: a workspace check file that waits for the person: what it runs and the content hash Approve sends
+        # #1549: a workspace check file that waits for the person: what it runs and the content hash Allow sends
         if r.get("approve") in ("new", "changed", "broken"):
             row["approve"] = r["approve"]
             runs, short = r.get("runs"), r.get("hash")
@@ -3259,6 +3270,13 @@ def publish_connected(root: Path, orch_bin: str | None) -> bool:
         return False
     who = run_orch(orch_bin, ["publish", "whoami", "--json"], root)
     return isinstance(who, dict) and isinstance(who.get("id"), str) and bool(who["id"]) and "error" not in who
+
+
+def publish_limit_mb(root: Path) -> int | None:
+    """The biggest file the sharing server takes, as it said when it was last asked (publish_connected asks it)."""
+    saved = _load(root / ".orch" / "secrets" / "publish.json")
+    mb = saved.get("max_file_mb") if isinstance(saved, dict) else None
+    return mb if type(mb) is int and mb > 0 else None
 
 
 def load_app_env(root: Path, orch_bin: str | None, name) -> dict:
@@ -3329,6 +3347,8 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
         last = _LINKS_LAST.get(str(root))
         return {**last, "unreachable": True} if last else {"links": [], "apps": [], "unreachable": True}
     out = _links_from(root, raw)
+    if mb := publish_limit_mb(root):  # for the Share a file window
+        out["max_file_mb"] = mb
     _LINKS_LAST[str(root)] = {"links": out["links"], "apps": out["apps"]}
     return out
 

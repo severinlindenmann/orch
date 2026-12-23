@@ -300,7 +300,8 @@ Any add-on can say which helper tool, model and account a start uses, or that th
   plain facts without history or note, `ext` of active add-ons only, who starts it, the tool it would use, the tools
   found here, `providers` (whose sign-in each of those tools runs on, from the tool's `provider` in agents.json),
   the ticket's model, `model_up` (orch or the helper moved it up to the big model), and `chosen`: what a person or
-  the caller set). 15 seconds at most.
+  the caller set). 15 seconds at most. `empty` names the accounts whose helper just stopped on their usage limit, with
+  the time they have room again: do not pick one of them before that, whatever its numbers say.
 - Answer `{"go": true, "agent"?, "model"?, "account"?, "say"?}`: the core uses `agent` only when no tool was given for
   this start and it is one of the tools found here, `model` only when a person did not set the ticket's model, shows
   `say` as a note. The first add-on that names a tool or model wins. `account` is a label, never a key or login.
@@ -409,6 +410,8 @@ optional `[offline] text` is used while the fact `connected` is false. `descript
 A skill can declare its own boolean tags in the same file: for example, `[service_facts]` with
 `webhooks = "relay"` makes `webhooks` true when the workspace has a relay connection. The only service
 values are `"relay"` and `"publish"`; each checks the saved connection locally, without contacting the service.
+Keep `SKILL.md` short: rare parts go in `topics/<page>.md` next to it, and `SKILL.md` says when to read which page. Pages
+may hold the same tags; a page that renders empty (its feature is off) is not installed.
 Core renders it (`skillrender`) when an add-on is added or removed and when the relay or publish connection changes;
 it writes only on change and prints "Skills updated; they apply from the next agent session." A skill with no
 `{{` is copied as is. Every skill has the parts "When to use", "Recipes", "Rules"; the AGENTS block is a heading plus at

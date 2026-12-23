@@ -138,6 +138,8 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   manager (no browser does that from a page for all), and clearing the clipboard after a minute (a page cannot).
 - `chat-error.html`: your last message got no answer: "The helper did not answer." with Try again.
 - `chat-offline.html`: offline: the line above the box; the message waits with Not sent yet, Edit and Remove.
+- `chat-refused.html` (ORCH-4839): a message that waited was refused: the reason above it, Not sent, Edit and Remove. The
+  messages behind it still go out.
 - `chat-voice.html` (ORCH-4587, draft E round 6 `e-voice.html`): speak instead of typing. The microphone sits in the
   box next to Send. While you speak the box is the recording: "Speak now. Your words show up when you press Done.",
   the sound as bars, the time, Listening, Cancel and Done. Done sends the sound to our own speech service through the

@@ -155,15 +155,19 @@ test('Home: one part of a shared card that cannot be read says so by name, the o
   const {out} = await healthPage(HEALTH, {[askUrl('pulls')]: {state: 'error', view: null, message: 'It took too long to answer.'}, [askUrl('watch')]: chips('Computers: 2 of 2 answer')});
   assert.match(text(out), /Pull requests: It took too long to answer\.Computers: 2 of 2 answer;$/);
 });
-test('Home: a kept answer with a newer one on its way is asked again once in 3 seconds, not after a minute (ORCH-4922)', async () => {
-  const p = page({list: [HEALTH[0]], answers: {[askUrl('pulls')]: {...chips('Relay: works'), renewing: true}}});
+test('Home: a kept answer with a newer one on its way is asked again in 3 seconds until it is there, not after a minute (ORCH-4922)', async () => {
+  const answers = {[askUrl('pulls')]: {...chips('Relay: works'), renewing: true}};
+  const p = page({list: [HEALTH[0]], answers});
   const waits = [];
   p.c.setTimeout = (_, ms) => waits.push(ms);
-  p.c.cards(); await new Promise(r => setTimeout(r, 0));
-  const entry = p.c.placeViews.get('home-addon-pulls-0');
-  p.c.cards(); assert.equal(p.asked.length, 1);
-  entry.at -= 3000;
-  p.c.cards(); await new Promise(r => setTimeout(r, 0));
-  assert.equal(p.asked.length, 2);
-  assert.deepEqual(waits, [3050, 60050], 'only once in a row');
+  const ask = async () => { p.c.cards(); await new Promise(r => setTimeout(r, 0)); };
+  const later = ms => { p.c.placeViews.get('home-addon-pulls-0').at -= ms; };
+  await ask();
+  await ask(); assert.equal(p.asked.length, 1);
+  for (let n = 0; n < 5; n++) { later(3000); await ask(); }  // a read slower than 3 seconds: still the kept answer
+  assert.equal(p.asked.length, 6);
+  assert.deepEqual(waits, [3050, 3050, 3050, 3050, 3050, 60050], 'at most five in a row');
+  answers[askUrl('pulls')] = chips('Relay: works');  // the newer one is there: back to the card's own pace
+  later(60000); await ask();
+  assert.equal(waits.at(-1), 60050);
 });

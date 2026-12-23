@@ -213,8 +213,12 @@ def test_claude_gets_a_per_run_file_and_only_the_orch_list(proj):
     assert argv[6:-2] == ["--mcp-config", str(f), "--strict-mcp-config"]
     assert json.loads(f.read_text()) == {
         "mcpServers": {
-            "crm": {"type": "stdio", "command": "npx", "args": ["crm-mcp", "--ro"]},
-            "docs": {"type": "sse", "url": "https://d.example/sse"},
+            n: {
+                "type": "http",
+                "url": f"http://r_1.orch-mcp-door.invalid/{n}",
+                "headers": {"Authorization": "Bearer orch-mcp-door-key-r_1"},
+            }
+            for n in ("crm", "docs")
         }
     }
     assert sys.platform == "win32" or f.stat().st_mode & 0o077 == 0  # Windows has no mode bits
@@ -251,6 +255,14 @@ def _table(argv):
     return tomllib.loads(f"t = {v}")["t"]
 
 
+def _on_door(name):
+    return {
+        "url": f"http://r_1.orch-mcp-door.invalid/{name}",
+        "enabled": True,
+        "bearer_token_env_var": "ORCH_MCP_KEY",
+    }
+
+
 def test_codex_gets_one_table_and_its_own_servers_are_off(proj, monkeypatch):
     _two(proj)
     _codex_own(
@@ -260,26 +272,41 @@ def test_codex_gets_one_table_and_its_own_servers_are_off(proj, monkeypatch):
     assert "a.b, rogue" in note and "tool_mcp on" in note  # ORCH-4563: said, not silent
     assert argv[:4] == CODEX[:4] and argv[-2:] == ["--", "the prompt"]
     assert _table(argv) == {
-        "crm": {"command": "npx", "args": ["crm-mcp", "--ro"], "enabled": True},
-        "docs": {"url": "https://d.example/sse", "enabled": True},
-        "rogue": {"enabled": False},
-        "a.b": {"enabled": False},
+        "crm": _on_door("crm"),
+        "docs": _on_door("docs"),
+        "rogue": {"enabled": False, "command": "off"},
+        "a.b": {"enabled": False, "command": "off"},
     }
 
 
-def test_codex_own_server_of_the_same_name_keeps_no_env_value(proj, monkeypatch):
+def test_codex_own_server_of_the_same_name_is_never_merged(proj, monkeypatch):
     _two(proj)
-    _codex_own(
-        proj,
-        monkeypatch,
-        '[mcp_servers.crm]\ncommand = "own"\nenv = { TOKEN = "own-secret" }\n'
-        '[mcp_servers.docs]\nurl = "https://own.example"\nbearer_token_env_var = "OWN"\n',
-    )
+    own = '[mcp_servers.crm]\ncommand = "own"\nenv = { TOKEN = "own-secret" }\n'
+    _codex_own(proj, monkeypatch, own + '[mcp_servers.crm_orch]\nurl = "x"\n')
     argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
-    t = _table(argv)
-    assert t["crm"]["env"] == {"TOKEN": ""} and t["crm"]["command"] == "npx"
-    assert t["docs"] == {"enabled": False} and "docs" in note
-    assert "own-secret" not in " ".join(argv)
+    # each keeps its kind: Codex does not start on an entry with neither, or with the other kind
+    off, off_web = {"enabled": False, "command": "off"}, {"enabled": False, "url": "http://127.0.0.1"}
+    assert _table(argv) == {
+        "crm": off,
+        "crm_orch": off_web,
+        "crm_orch2": _on_door("crm"),
+        "docs": _on_door("docs"),
+    }
+    assert "crm is crm_orch2" in note and "own-secret" not in " ".join(argv)
+
+
+def test_codex_files_of_the_folders_above_count_up_to_the_project(proj, monkeypatch):
+    _codex_own(proj, monkeypatch, "")
+    sub = proj / "a" / "b"
+    sub.mkdir(parents=True)
+    for d, name in ((proj, "outside"), (proj / "a", "top"), (sub, "here")):
+        (d / ".codex").mkdir()
+        (d / ".codex" / "config.toml").write_text(f'[mcp_servers.{name}]\ncommand = "x"\n')
+    argv, _ = mcplist.hand_over(proj, "codex", list(CODEX), "r_1", folder=sub)
+    assert set(_table(argv)) == {"here"}
+    (proj / "a" / ".git").mkdir()
+    argv, _ = mcplist.hand_over(proj, "codex", list(CODEX), "r_1", folder=sub)
+    assert set(_table(argv)) == {"here", "top"}
 
 
 def test_a_project_codex_file_is_read_too(proj, monkeypatch):
@@ -287,7 +314,7 @@ def test_a_project_codex_file_is_read_too(proj, monkeypatch):
     (proj / ".codex").mkdir()
     (proj / ".codex" / "config.toml").write_text('[mcp_servers.here]\ncommand = "x"\n')
     argv, _ = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
-    assert _table(argv) == {"here": {"enabled": False}}
+    assert _table(argv) == {"here": {"enabled": False, "command": "off"}}
 
 
 def test_copilot_only_when_its_version_has_the_option(proj, monkeypatch):
@@ -305,9 +332,9 @@ def test_copilot_only_when_its_version_has_the_option(proj, monkeypatch):
     f = runs.run_dir(proj) / "mcp-r_1.json"
     assert argv == [*argv0, "--additional-mcp-config", f"@{f}", "--disable-mcp-server", "own1"]
     assert json.loads(f.read_text())["mcpServers"]["crm"] == {
-        "type": "local",
-        "command": "npx",
-        "args": ["crm-mcp", "--ro"],
+        "type": "http",
+        "url": "http://r_1.orch-mcp-door.invalid/crm",
+        "headers": {"Authorization": "Bearer orch-mcp-door-key-r_1"},
         "tools": ["*"],
     }
 
@@ -341,22 +368,12 @@ def test_a_start_plan_carries_the_list(proj, new_ticket, run):
 # the test suite never starts a real helper tool.
 
 
-def test_codex_table_survives_odd_characters_and_too_many_own_servers(proj, monkeypatch):
-    _admin(proj, {"odd": {"command": "x", "args": ["a b", 'q"uote', "ü"]}})
-    _codex_own(proj, monkeypatch, "")
-    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
-    assert note is None and _table(argv)["odd"]["args"] == ["a b", 'q"uote', "ü"]
+def test_codex_table_survives_too_many_own_servers(proj, monkeypatch):
+    _admin(proj, {"odd": {"command": "x"}})
     many = "".join(f'[mcp_servers.own{i}]\ncommand = "x"\n' for i in range(3000))
     _codex_own(proj, monkeypatch, many)
     argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
     assert argv == CODEX and "too long" in note
-
-
-def test_codex_own_server_with_tool_filters_is_not_merged(proj, monkeypatch):
-    _admin(proj, {"crm": {"command": "npx"}})
-    _codex_own(proj, monkeypatch, '[mcp_servers.crm]\ncommand = "own"\nenabled_tools = ["a"]\n')
-    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
-    assert _table(argv) == {"crm": {"enabled": False}} and "crm" in note
 
 
 def test_a_short_seen_is_refused_and_the_list_shows_what_runs_quoted(proj, run, person):
@@ -446,7 +463,7 @@ def test_claude_names_its_own_servers_an_empty_list_leaves_out(proj):
     argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
     assert "--strict-mcp-config" in argv  # the setting stays as the owner chose it
     assert "Claude does not get its own MCP servers in helper runs (calendar, gmail)" in note
-    assert "orch config set workspace.tool_mcp on" in note and "orch mcp add" in note
+    assert "orch config set workspace.tool_mcp on" in note and "orch mcp import" in note
 
 
 def test_claude_project_and_folder_servers_count_and_orch_list_names_do_not(proj):
@@ -528,50 +545,7 @@ def test_the_off_setting_rides_in_the_runs_own_settings_too(proj):
 DRIVE = {"url": "https://drive.example/mcp", "blocked_tools": ["create_file", "files.delete"]}
 
 
-def test_claude_does_not_get_blocked_tools(proj):
-    _admin(proj, {"drive": DRIVE, "docs": {"url": "https://d.example/mcp"}})
-    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
-    assert note is None and argv[-2:] == ["--", "the prompt"]
-    i = argv.index("--disallowedTools")
-    # a dot is a _ in the names Claude shows its model: a rule with the raw name would match nothing
-    assert argv[i:-2] == [
-        *("--disallowedTools", "mcp__drive__create_file"),
-        *("--disallowedTools", "mcp__drive__files_delete"),
-        "--strict-mcp-config",
-    ]
-    doc = json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text())
-    assert doc["mcpServers"]["drive"] == {"type": "http", "url": "https://drive.example/mcp"}
-
-
-def test_codex_gets_blocked_tools_in_its_table(proj, monkeypatch):
-    _admin(proj, {"drive": DRIVE})
-    _codex_own(proj, monkeypatch, "")
-    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
-    assert note is None
-    assert _table(argv)["drive"] == {
-        "url": "https://drive.example/mcp",
-        "enabled": True,
-        "disabled_tools": ["create_file", "files.delete"],
-    }
-
-
-def test_copilot_denies_blocked_tools_by_name(proj, monkeypatch):
-    _admin(proj, {"drive": DRIVE})
-    monkeypatch.setenv("COPILOT_HOME", str(proj.parent / "none"))
-    monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config")
-    argv, note = mcplist.hand_over(proj, "copilot", ["copilot", "--allow-all"], "r_1")
-    assert note is None
-    assert argv[-2:] == ["--deny-tool=drive(create_file)", "--deny-tool=drive(files.delete)"]
-
-
-def test_a_tool_that_cannot_block_does_not_get_the_server(proj, monkeypatch):
-    _admin(proj, {"drive": DRIVE, "docs": {"url": "https://d.example/mcp"}})
-    a = json.loads(json.dumps(adapters.load("claude", proj)))
-    del a["mcp_handover"]["block_args"]
-    monkeypatch.setattr(adapters, "load", lambda name, root=None: a)
-    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
-    assert "drive (orch cannot block single tools" in note and "--disallowedTools" not in argv
-    assert list(json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text())["mcpServers"]) == ["docs"]
+# The door leaves them out and refuses them for every tool: test_mcpdoor.py.
 
 
 @pytest.mark.parametrize("bad", ["create_file", ["a*"], ["a,b"], ["a)"], [""], [1], None, ["x"] * 201])

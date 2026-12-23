@@ -1484,7 +1484,13 @@ async fn files_of_a_v2_message_reach_its_receivers_and_a_phones_upload_stays() {
     );
     {
         let c = t.app.db.lock().unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 25 * 3600).unwrap();
+        orch_relay::store::purge(
+            &c,
+            &t.app.key,
+            t.dir.path(),
+            orch_relay::util::now() + 25 * 3600,
+        )
+        .unwrap();
     }
     assert_eq!(
         raw_status(&t, ("X-Orch-Workspace", &b.id, &b.token), &wpath).await,

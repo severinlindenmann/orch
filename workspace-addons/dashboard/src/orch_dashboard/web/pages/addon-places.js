@@ -5,7 +5,7 @@
 // own HTML. A Home card can be moved or hidden; that choice is kept in this browser (localStorage), like the Tickets view.
 
 const placeViews = new Map();   // key -> {res, at, busy}: the last answer of each card or panel
-const PLACE_SOON = 3000;
+const PLACE_SOON = 3000, PLACE_SOON_MAX = 5;  // ms until a newer answer is asked for, and how often in a row
 const PLACE_PREFS = 'orch.home.addonCards';
 const PLACE_ID = /^[a-z][a-z0-9-]{1,31}#[0-9]{1,2}$/;
 
@@ -23,7 +23,7 @@ function placePrefsSave(p) {
 function placeLoad(key, url, every) {
   const v = placeViews.get(key);
   if (snapshot || (v && (v.busy || Date.now() - v.at < every * 1000))) return v ? v.res : null;
-  const entry = {res:v ? v.res : null, at:Date.now(), busy:true, soon:false};
+  const entry = {res:v ? v.res : null, at:Date.now(), busy:true, soon:0};
   placeViews.delete(key);
   placeViews.set(key, entry);
   if (placeViews.size > 80) placeViews.delete(placeViews.keys().next().value);
@@ -32,10 +32,10 @@ function placeLoad(key, url, every) {
     entry.at = Date.now();
     if (res && typeof res === 'object') entry.res = res;
     else entry.res = entry.res?.view ? {...entry.res, state:'stale', message:'It did not answer.'} : {state:'error', view:null, message:'It did not answer.'};
-    // ORCH-4922: the server gave its kept answer and reads a newer one now: ask once more in PLACE_SOON, so a chip
-    // never says "works" for a minute beside a row that says it does not
+    // ORCH-4922: the server gave its kept answer and reads a newer one now: ask again in PLACE_SOON (a slow
+    // computer may need a few), so a chip never says "works" for a minute beside a row that says it does not
     let wait = every * 1000;
-    if (res?.renewing && !(v && v.soon)) { entry.soon = true; wait = PLACE_SOON; entry.at -= every * 1000 - wait; }
+    if (res?.renewing && (v?.soon || 0) < PLACE_SOON_MAX) { entry.soon = (v?.soon || 0) + 1; wait = PLACE_SOON; entry.at -= every * 1000 - wait; }
     if (typeof render === 'function') {
       render();
       // asked again after `every` seconds while its page is open (a repaint there asks; another page does not)
