@@ -58,6 +58,8 @@
             if (!result.ok) { status.className = 'qstatus error'; status.textContent = result.error; }
           });
           if (option.suggested) node.title = 'Suggested' + (because ? ': ' + because : '');
+          /* ORCH-4890: the suggested choice says so on its button; a lone button (Close it) has nothing to stand out from */
+          if (option.suggested && question.options.length > 1) node.append(make('span', 'badge', 'Suggested'));
           row.append(node);
         });
         controls.append(row);

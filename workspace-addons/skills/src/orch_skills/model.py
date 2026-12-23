@@ -702,6 +702,8 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
             look = _look(it["signin"], "Its sign-in needs renewing.", f"In your terminal: orch mcp signin {name}.")
             it["problems"].append(look["detail"])
             it["looks"].append(look)
+    elif e.get("own_signin"):
+        it["signin"], it["signin_state"] = "Signs in on this computer", "own"
     else:
         it["signin"] = f"No sign-in kept by orch. If it needs one, sign in once: orch mcp signin {name}"
     if e.get("state") == "needs-ok":
