@@ -288,7 +288,7 @@ def _login_words(item: dict) -> str:
             return "Your helper is not signed in yet."
         return "Your helper's sign-in stopped working."
     if item.get("approve") in ("new", "changed"):
-        tail = " waits for you to approve it"
+        tail = " waits for you to allow it"
     elif item.get("approve") == "broken":
         tail = " cannot be read"
     elif item.get("state") == "unreachable":

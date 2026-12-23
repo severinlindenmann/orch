@@ -43,9 +43,13 @@ Both entries of a name are listed; the loser has `shadowed: true`. Insights show
 
 - **This workspace** (`.orch/mcp.json`, may be committed): `servers.<name>` = `{command: [argv], profile?, label?}` or
   `{url: "https://…", profile?, label?}`. No `env`, no headers: a key comes only through `profile`.
+  `blocked_tools?` (ORCH-4595): exact names of tools helpers do not get. An admin entry may carry it too. orch's MCP
+  door leaves them out of the server's tool list and refuses a call to one (ORCH-4618).
+- **In a helper run** (ORCH-4618, `mcpdoor.py`): the helper tool gets one address on 127.0.0.1 per connection, with a key that
+  counts for this run only. orch starts the program or calls the https server itself, adds and renews the sign-in, and
+  writes one line per tool call to `.orch/run/mcp-calls/<run>.jsonl`: `{at, run, ticket, server, tool, args (a keyed
+  hash), result: ok|error|refused|no-answer, ms}`, never contents.
   A program may carry `signin: "computer"` (ORCH-4622): it opens its own browser to sign in; shown, never handed over.
-  `blocked_tools?` (ORCH-4595): exact names of tools helpers do not get. An admin entry may carry it too. A helper tool
-  that cannot block single tools is not handed that server.
 - **Starting.** Every connection orch passes to an agent (workspace and admin) starts as
   `orch secret exec <profile> -- <argv>` (or with no profile, `<argv>` directly), so no key sits in a config file or on a
   command line. Harness connections are started by the agent tool itself, as before.
