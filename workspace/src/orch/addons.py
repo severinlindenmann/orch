@@ -1084,6 +1084,29 @@ def _tool_files() -> dict[str, tuple[str, frozenset[str]]] | None:
         return None
 
 
+def code_id(names) -> str | None:
+    """One hash over the installed code of these distributions (their RECORD lines, as in _tool_files): it
+    changes with every update that changed one of their files and stays the same when the same code is
+    installed again. None when it cannot be told: not installed, a source checkout, or an install is being
+    written right now."""
+    import importlib.metadata as md
+    import sysconfig
+
+    try:
+        where = list(dict.fromkeys([sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))
+        h = hashlib.sha256()
+        for name in sorted(names):
+            d = next(iter(md.distributions(name=name, path=where)), None)
+            record = d.read_text("RECORD") if d else None
+            if not record or '"editable":true' in (d.read_text("direct_url.json") or "").replace(" ", ""):
+                return None
+            own = sorted(x for x in record.splitlines() if x.strip() and ".dist-info/" not in x.split(",")[0])
+            h.update("\n".join([name, *own, ""]).encode("utf-8"))
+        return h.hexdigest()
+    except Exception:  # noqa: BLE001 - unknown is an answer here
+        return None
+
+
 def _changed_addons(before, after) -> set[str] | None:
     """Add-ons whose running services use code the reinstall replaced (ORCH-2744: an add-on turned on in one
     workspace leaves the other workspaces' add-ons running). None = restart everything: orch itself or a
@@ -3793,12 +3816,14 @@ def _malformed_running_entries() -> int:
 RESTART_BY_HAND = "run orch stop, then orch start, in"  # `orch start` alone leaves a running add-on as it is
 
 
-def _restart_updated(root: Path | None = None, only: set[str] | None = None) -> list[str]:
+def _restart_updated(root: Path | None = None, only: set[str] | None = None, again: bool = True) -> list[str]:
     """Restart the services ORCH_HOME's running.json records, whoever runs the update and whatever its cwd or
     HOME: an update replaces the code of all of them. Only registered workspaces (see above): any other entry
     is listed, never touched. One lock around the whole thing. `only`: the add-ons whose code changed
     (_changed_addons); every other running service, in any workspace, is left as it is. A service another orch
-    install started (services.install_id differs) is listed, never restarted from this one (ORCH-4116)."""
+    install started (services.install_id differs) is listed, never restarted from this one (ORCH-4116).
+    `again`: what does not come up is started once more a moment after this command (ORCH-4727); the helper
+    that does that (restartlater) says False, so it never starts another one."""
     from orch import services
 
     registered = _registered_workspaces(root)
@@ -3862,7 +3887,7 @@ def _restart_updated(root: Path | None = None, only: set[str] | None = None) -> 
         with services.locked():  # one lock around every stop + start + check
             for ws in sorted(by_ws):
                 try:
-                    ok, lines = _restart_locked(services, Path(ws), by_ws[ws], recorded.get(ws, {}))
+                    ok, lines = _restart_locked(services, Path(ws), by_ws[ws], recorded.get(ws, {}), again)
                 except Exception as e:  # one workspace must not stop the others
                     why = services._printable(e)
                     ok, lines = (
@@ -3955,6 +3980,7 @@ def _restart_locked(
     root: Path,
     olds: dict[str, int],
     recorded: dict[str, dict] | None = None,
+    again: bool = True,
 ) -> tuple[list[str], list[str]]:
     """Restart these add-ons of one workspace. Returns (labels restarted, lines for what went wrong)."""
     label = lambda n: f"{n} ({root.name})"  # noqa: E731
@@ -4023,6 +4049,10 @@ def _restart_locked(
         lines.append(
             f"{label(n)} stopped, start it with: orch start" + (f" ({errors[n]})" if n in errors else "")
         )
+    if (
+        todo and again
+    ):  # ORCH-4727: once more when this command has ended (a busy computer, a port still held)
+        _restart_later(root, sorted(todo), only=set())
     return [label(n) for n in sorted(stopped - todo)], lines
 
 
