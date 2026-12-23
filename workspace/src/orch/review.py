@@ -1301,6 +1301,27 @@ CHECK_OK_LABEL = "Close it"
 CHECK_NO_LABEL = "Keep working"
 
 
+def _kids_strip(card: dict, ticket: dict, kids: dict, root: Path) -> None:
+    """ORCH-4615: a finished-work card over open sub-tickets: the strip says how many are open and which, and
+    the closing button and its line say that they stay open, never a plain Close it."""
+    n, said = kids["open"], tickets.kids_open_text(kids)
+    names = [_clip(str(k.get("title") or k["id"]), 80) for k in tickets.open_children(root, ticket["id"])]
+    left = card["left"]
+    also = left["title"] if left["tone"] != "ok" else ""  # a step or a picture is missing too: said as well
+    card["left"] = {
+        "tone": "bad" if left["tone"] == "bad" else "warn",
+        "title": said,
+        "text": "; ".join(names[:3]) + ("…" if len(names) > 3 else "") + (f". Also: {also}" if also else ""),
+        **({"fill": left["fill"]} if left.get("fill") else {}),
+    }
+    card["suggest"] = "no"
+    card["ok_label"] = f"Close, leave {n} open"
+    stay = "Its open sub-ticket stays" if n == 1 else f"Its {n} open sub-tickets stay"
+    card["then"] = card["then"].replace("Nothing else starts.", "").strip() + f" {stay} open."
+    if not card.get("blocked"):
+        card["need"] = said
+
+
 def _open_steps(ticket: dict) -> list[str]:
     return [
         _clip(str(c.get("text", "")), 120)
@@ -1546,8 +1567,10 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     ]
     summary_text = str(ticket.get("summary") or "").strip()
     problem = _review_problem(ticket, root)
-    ask, left_why = ("", "") if problem else _review_ask(ticket, root)
-    ready = "" if problem or ask else _review_ready(ticket, root)
+    kids = tickets._kids_count(root, ticket["id"]) if root is not None else {"open": 0}
+    # over open sub-tickets the Reviewer's "Close it if it looks right" is not what to do (ORCH-4615)
+    ask, left_why = ("", "") if problem or kids["open"] else _review_ask(ticket, root)
+    ready = "" if problem or ask or kids["open"] else _review_ready(ticket, root)
     if ready and all(st != "Open" for st, _, _ in rows) and not tickets.proof_state(ticket)["uncovered"]:
         # ORCH-3520: a draft the Reviewer checked: the title says it is ready, the line what was checked
         ask, left_why = READY_ASK, f"The Reviewer checked: {ready[:1].upper()}{ready[1:]}"
@@ -1584,7 +1607,9 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         "no_label": CHECK_NO_LABEL,
         "no_then": CHECK_KEEP,
     }
-    why = _check_why(problem, rows, open_parts, bool(uncovered), failed, left_why or ask)
+    why = _check_why(
+        problem, rows, open_parts, bool(uncovered), failed or bool(kids["open"]), left_why or ask
+    )
     if why:
         card["why"] = why
     if ask:  # ORCH-3597: the Reviewer's words lead the card; the page keeps the ticket's name beside them
@@ -1628,6 +1653,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
                     "fill": "\n".join(miss[:5]),
                 }
     _evidence_strip(card, ticket.get("proof_check"))
+    if kids["open"]:
+        _kids_strip(card, ticket, kids, root)
     url = _check_open(ticket)
     if url:
         card["open"] = url
@@ -2059,15 +2086,20 @@ def _decide_check(
         raise Refused(f"verdict is one of {', '.join(VERDICTS)}.")
     if ticket.get("status") != "review":
         raise Refused(not_in_review(root, ticket))
+    # counted before the card is compared, and again under the lock (accept_review): a sub-ticket made at any
+    # moment in between refuses the close instead of slipping past what the person was shown (ORCH-4615)
+    kids = tickets._kids_count(root, tid)
     if digest is not None and digest != check_digest(ticket, root):
         raise Refused("This result changed after it was shown. Look at it again, then answer.")
     card = check_card(ticket, root)
     n = _note_bv(note)
     if verdict == "ok" and card.get("blocked"):
         raise Refused(card["blocked"])
+    if verdict == "ok" and kids["open"] and digest is None:  # ORCH-4615: only from a card that said so
+        raise Refused(f"{tickets.kids_open_text(kids)}. Close it from its card on the dashboard or phone.")
     if verdict == "ok":
         d = _bare("approve", card["ok_label"], [], n)
-        tickets.accept_review(root, tid, by, via, person=person)
+        tickets.accept_review(root, tid, by, via, person=person, open_kids=kids["open"])
     else:
         changes = _what_changes(n)
         if not changes:

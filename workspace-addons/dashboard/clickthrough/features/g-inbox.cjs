@@ -127,7 +127,9 @@ module.exports = {
     await open('#settings/inbox');
     const phone = page.locator('[data-key="source-phone"]');
     await phone.waitFor();
-    must(/You accepted 3[0-3] of 3[0-3] proposals/.test(await phone.innerText()), 'the phone row does not say how many proposals were accepted');
+    // our 30 at least: other click-throughs on this server decide phone proposals too
+    const said = /You accepted (\d+) of (\d+) proposals/.exec(await phone.innerText());
+    must(said && +said[1] >= 30 && +said[2] >= +said[1], 'the phone row does not say how many proposals were accepted');
     await act('inbox.sort', () => phone.getByRole('switch').click());
     await reload();
     await page.locator('[data-key="source-phone"]').waitFor();

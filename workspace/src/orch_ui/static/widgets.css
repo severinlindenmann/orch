@@ -194,7 +194,7 @@ dialog.sheet .sheet-h{display:flex;justify-content:space-between;align-items:cen
 .swipe-top{display:flex;align-items:center;gap:var(--s3);font-size:13px;line-height:18px;color:var(--text-muted)}
 .swipe-top .progress{flex:1;height:4px}
 .swipe-stage{position:relative;flex:none;min-height:0;touch-action:pan-y}
-.swipe-card{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-card);overflow:hidden;cursor:default;user-select:none;transition:opacity var(--dur-base) var(--ease-out);box-shadow:var(--lift-shadow)}
+.swipe-card{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-card);overflow:hidden;cursor:default;transition:opacity var(--dur-base) var(--ease-out);box-shadow:var(--lift-shadow)}
 .swipe-card.leaving{transition:opacity var(--dur-exit) var(--ease-exit);opacity:0}
 .swipe-card.under{transform:scale(.96) translateY(10px);box-shadow:none;pointer-events:none}
 .swipe-card.under2{transform:scale(.92) translateY(20px);opacity:.6;box-shadow:none;pointer-events:none}
@@ -468,7 +468,7 @@ iframe.loading{opacity:0}
 .swipe-head{min-height:0}/* never capped: the card is as tall as what it holds, so the whole question shows (ORCH-137, ORCH-477) */
 .swipe-head .swipe-text{color:var(--text);white-space:pre-line;max-width:75ch;overflow-wrap:anywhere}
 .swipe-head .swipe-about,.swipe-head h3{max-width:75ch}
-.swipe-head,.swipe-head .swipe-text,.swipe-head h3{user-select:text;-webkit-user-select:text;cursor:text}/* ORCH-1773: the card's question can be marked and copied (the card frame still does not select) */
+.swipe-head,.swipe-head .swipe-text,.swipe-head h3{user-select:text;-webkit-user-select:text;cursor:text}/* ORCH-1773: the card's question shows the text cursor */
 .swipe-preview .doc>*,.swipe-zoomed .doc>*{max-width:75ch;overflow-wrap:anywhere}
 .swipe-sug{font-size:12px;line-height:16px;font-weight:500;color:var(--brand);border:1px solid var(--brand);border-radius:999px;padding:0 6px;white-space:nowrap}
 .swipe-act .act-sug{margin-left:var(--s1)}.swipe-act.ok .act-sug{color:var(--on-brand);border-color:currentColor;background:transparent}/* readable on the filled button */
@@ -853,7 +853,9 @@ a.sw-item:hover{background:var(--surface-2)}.sw-item.off{color:var(--text-muted)
 .sw-find{display:flex;align-items:center;gap:var(--s1);padding:var(--s1) var(--s1) var(--s2)}
 .sw-find .input{flex:1;min-width:0}
 .sw-list{display:flex;flex-direction:column;gap:var(--space-0)}
-.sw-row[hidden]{display:none}
+.sw-row[hidden],.sw-list[hidden]{display:none}
+.sw-hidden-h{justify-content:flex-start;gap:var(--s2);width:100%;min-height:var(--s7);color:var(--text-muted)}
+.sw-hidden-h[hidden]{display:none}
 .src-marks{display:inline-flex;align-items:center;gap:var(--s1);flex:none;color:var(--text-muted)}
 .src-words{display:none}
 .sw-more-gap{flex:none;width:32px}
@@ -1318,6 +1320,8 @@ button.live-pt:hover{color:var(--brand)}
 }
 .live-now{margin:0;font-weight:600;overflow-wrap:anywhere}
 .live-ask{display:grid;gap:var(--s2);margin:var(--s2) 0}.live-ask-q{margin:0;font-weight:600;overflow-wrap:anywhere}.live-ask-why{margin:0;overflow-wrap:anywhere}.live-ask-opts,.live-ask-line{display:flex;flex-wrap:wrap;gap:var(--s2)}.live-ask-line .input{flex:1;min-width:0}
+/* ORCH-4704: the plan of a plan card asked by a helper without a ticket page (the Manager), then it scrolls */
+.live-ask-doc{max-height:calc(var(--s8) * 5);overflow:auto;overflow-wrap:anywhere}
 /* ORCH-2197: the OK card (a helper waits for an OK on its screen): the command shows, a few rows, then it scrolls */
 .live-ok-t{display:flex;align-items:center;gap:var(--s2)}.live-ok-cmd{max-height:calc(var(--s8) * 2.5);font-family:var(--font-mono)}
 .live-lines{flex:1 0 auto;min-height:var(--s8);margin:0;padding:var(--s2) var(--s3);overflow:auto;border:1px solid var(--border);border-radius:var(--r1);background:var(--surface-2);color:var(--text)}
@@ -1346,6 +1350,7 @@ button.live-pt:hover{color:var(--brand)}
 .live-cmd .live-run .menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:176px}
 .live-cmd .live-run .menu-pop .btn{width:100%;justify-content:flex-start}
 .live-chat-msg[data-w=y]{align-self:flex-end;justify-items:end}
+.msg-head{display:flex;align-items:center;gap:var(--s1)}
 .live-chat-msg[data-w=y] p{background:var(--brand-soft)}
 .live-ev{margin:0;overflow-wrap:anywhere}
 /* ORCH-3272: a stopped helper's chat: the quiet stopped line with Fresh start, a "!" command with its output, and a
@@ -3836,7 +3841,7 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .stop-bar.is-near .stop-bar-fill,.stop-bar.is-at .stop-bar-fill{background:var(--warning)}
 .stop-bar-line{position:absolute;top:calc(var(--s1) * -1);bottom:calc(var(--s1) * -1);left:calc(var(--stop) * 1%);width:2px;margin-left:-1px;border-radius:1px;background:var(--text);box-shadow:0 0 0 2px var(--surface)}
 .stop-bar.is-none .stop-bar-line{display:none}
-.stop-row{display:grid;grid-template-columns:168px minmax(0,1fr) 260px;gap:var(--s2) var(--s5);align-items:center;padding:var(--s3) var(--s4)}
+.stop-row{display:grid;grid-template-columns:168px minmax(0,1fr) 296px;gap:var(--s2) var(--s5);align-items:center;padding:var(--s3) var(--s4)}
 .stop-row+.stop-row,.card-h+.stop-row{border-top:1px solid var(--border)}
 .stop-row-l{display:grid;gap:2px;min-width:0}
 .stop-row-m{display:grid;gap:var(--s2);min-width:0}
@@ -5122,6 +5127,24 @@ a.plan-ask:hover{text-decoration:underline}
   .wh-list .rlog-item>summary>.badge{grid-column:3;grid-row:2}
   .wh-list .rlog-item>summary>.chev{grid-column:4;grid-row:1}
   .wh-list .rlog-item>summary>.rlog-who{display:none}
+}
+/* Code check (ORCH-4453, owner pick A): a short code shown here to type elsewhere, and a field for the code that
+   comes back, side by side; stacked on a phone. .code-show.is-spent = the code is used up. .list-group-h names a
+   group of rows inside one card. */
+.code-check{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.code-check>*{display:grid;gap:var(--s2);align-content:start;padding:var(--s4);min-width:0}
+.code-check>*+*{border-left:1px solid var(--border)}
+.code-show{margin:0;font-family:var(--font-mono);font-size:var(--fs-5);line-height:var(--s7);font-weight:600;letter-spacing:.12em;color:var(--text);font-variant-numeric:tabular-nums}
+.code-show.is-spent{color:var(--text-faint);text-decoration:line-through}
+.code-check .door-code{max-width:calc(var(--s9) * 3 + var(--s6))}
+.code-check-foot{padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+.code-check-foot p{max-width:var(--reading-width)}
+.code-check-foot code{display:block;width:fit-content;max-width:100%;margin-top:var(--s2);overflow-wrap:anywhere}
+.list-group-h{padding:var(--s3) var(--s4) var(--s1);border-top:1px solid var(--border);color:var(--text-muted)}
+.list-group-h+.list-row{border-top:0}
+@media (max-width:720px){
+  .code-check{grid-template-columns:minmax(0,1fr)}
+  .code-check>*+*{border-left:0;border-top:1px solid var(--border)}
 }
 
 /* ---- Queue tab of the Tickets page (20 Dec, ORCH-4520, owner approved draft B3 on ORCH-4507): what runs, what

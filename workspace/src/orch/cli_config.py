@@ -16,6 +16,7 @@ from pathlib import Path
 
 from orch import (
     adapters,
+    addons,
     autoupdate,
     challenger,
     config,
@@ -1062,7 +1063,8 @@ def _config_rest(args, root: Path) -> None:
         text = (
             "Saved: helpers get the workspace's MCP servers and the tools' own servers too."
             if v == "on"
-            else "Saved: helpers get only the workspace's MCP servers and the ones the relay admin shared."
+            else "Saved: helpers get only the workspace's MCP servers"
+            + (" and the ones the relay admin shared." if "relay" in addons.active(root) else ".")
         )
         _out(args, {args.key: v}, text)
     elif args.sub == "set" and args.key == "workspace.account_connectors":

@@ -319,3 +319,18 @@ def test_a_signed_in_person_who_is_not_the_owner_is_told_whose_personal_it_is(se
     assert code == 403 and data.decode() == srv_mod.FROM_DASHBOARD
     # the owner (the act vouch) still reads
     assert call(server, "GET", "/api/today", reader=READ_KEY)[0] == 200
+
+
+def test_this_mac_clicks_reach_the_server_and_the_page_reads_it(server):
+    """ORCH-4453: the This Mac switches and the code field are page ops; off, the page still lists the switches."""
+    code, raw = call(server, "GET", "/api/mac")
+    body = json.loads(raw)
+    assert code == 200 and body["on"] is False and len(body["features"]) == 11
+    code, raw = call(
+        server, "POST", "/api/act", {"op": "mac_feature", "args": {"feature": "clipboard", "on": False}}
+    )
+    body = json.loads(raw)
+    assert code == 409 and "Turn This Mac on first" in body["error"]
+    code, raw = call(server, "POST", "/api/act", {"op": "mac_code_b", "args": {"code": "12"}})
+    body = json.loads(raw)
+    assert code == 409 and "six digits" in body["error"]
