@@ -75,6 +75,8 @@ module.exports = {
     await page.locator('.wait-card').filter({ hasText: 'This ticket can start now.' }).waitFor({ timeout: 30000 });
     must(JSON.parse(orch('needs', '--json')).some(r => r.ticket === made.id && /can start now/.test(r.text)), 'orch needs does not list it');
     await shoot('ticket-ready');
+    // the other ticket is not ready again: else automation rightly starts this one and the card is gone
+    orch('ticket', 'status', other.id, 'ready');
     orch('addon', 'add', 'automation', '--yes');
     try {
       await reload();
@@ -82,7 +84,7 @@ module.exports = {
       await shoot('ticket-automation-on');
     } finally { orch('addon', 'remove', 'automation'); }
     await reload();
-    await page.locator('.wait-card').filter({ hasText: 'This ticket can start now.' }).waitFor({ timeout: 30000 });
+    await page.locator('.wait-card').filter({ hasText: 'This ticket waits until' }).waitFor({ timeout: 30000 });
     await act('ticket.patch', () => page.getByRole('button', { name: 'Remove the wait' }).click());
     await reload();
     const after = JSON.parse(orch('ticket', 'show', made.id, '--json'));
