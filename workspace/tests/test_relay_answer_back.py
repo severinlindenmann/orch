@@ -32,7 +32,8 @@ def _text(rel, mid=ASK, text="Please answer our 9 questions", **kw) -> None:
     rel.inbox.append(msg(mid, "text", {"text": text}, **{"ticket": "t_theirs01", **kw}))
 
 
-def _file(rel, mid=ASK, data=b"# Questions\n") -> None:
+def _file(rel, mid=ASK, data=b"# Questions\n", text="", **kw) -> None:
+    """With no words it waits in the Inbox; with words it is a request with a ticket of its own (ORCH-4702)."""
     blob = "b_" + mid[2:]
     rel.blobs[blob] = data
     body = {
@@ -40,9 +41,9 @@ def _file(rel, mid=ASK, data=b"# Questions\n") -> None:
         "name": "questions.md",
         "size": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
-        "text": "Please answer these",
+        "text": text,
     }
-    rel.inbox.append(msg(mid, "file", body, ticket="t_theirs01"))
+    rel.inbox.append(msg(mid, "file", body, **{"ticket": "t_theirs01", **kw}))
 
 
 def _request(proj, run, rel, answer=relay.REQUEST_YES) -> str:
@@ -106,7 +107,7 @@ def test_a_ticket_made_from_a_text_sends_summary_and_file_back_once(proj, run, r
 
 
 def test_a_ticket_made_from_an_inbox_file_sends_its_result_back(proj, run, rel):
-    """The reported case: file and words waited in the Inbox, a person made a ticket from both."""
+    """A file with no words waited in the Inbox, a person made a ticket from it."""
     _listed(rel)
     connect(run, rel)
     _file(rel)
@@ -119,6 +120,41 @@ def test_a_ticket_made_from_an_inbox_file_sends_its_result_back(proj, run, rel):
     file, text = _results(rel)
     assert file["body"]["name"] == "answers.md" and text["reply_to"] == ASK
     assert text["body"]["text"].startswith("Finished: Answer Reports\n")
+
+
+def test_a_request_with_a_file_sends_the_answer_back_and_never_their_own_file(proj, run, rel):
+    """The reported case: words and a file in one message. It has a ticket of its own with their file on it
+    (ORCH-4702); a second file sent right after joins it. Back go our words and our file, once."""
+    _listed(rel)
+    connect(run, rel)
+    _file(rel, text="Please answer these")
+    _file(rel, "m_asks000000000002", b"# More\n", ticket="t_theirs02")
+    run("relay", "inbox")
+    (tid,) = {p["ticket"] for p in relay.pickups(proj)}
+    assert len(list(tickets.artifacts_dir(proj, tid).iterdir())) == 2, "both of their files are on it"
+    assert tickets.load(proj, tid)["ext"]["relay"]["asks"] == [{"from": PEER, "message": ASK}]
+    q = tickets.load(proj, tid)["questions"][0]
+    tickets.answer(proj, tid, q["id"], relay.REQUEST_YES, ME, "dashboard")
+    _finish(proj, run, tid)
+    for _ in range(2):
+        run("relay", "inbox")
+    file, text = _results(rel)
+    assert file["body"]["name"] == "answers.md" and file["reply_to"] == text["reply_to"] == ASK
+
+
+def test_another_company_never_gets_a_result_by_itself(proj, run, rel):
+    """ORCH-3386: what our ticket is about never goes to a relay partner; the helper answers it by hand."""
+    _listed(rel)
+    rel.snapshot["workspaces"]["workspaces"][0]["partner"] = {"name": "Acme AG", "relay_id": "rl_acmeacme00"}
+    connect(run, rel)
+    tid = _request(proj, run, rel)
+    told = " ".join(i["text"] for i in runs.undelivered(proj, tid))
+    assert "Answer it: orch relay send" in told and "do not send them yourself" not in told
+    prompt = runs.fresh_prompt(tickets.load(proj, tid), [], proj)
+    assert "made from a message of the workspace" not in prompt
+    _finish(proj, run, tid)
+    run("relay", "inbox")
+    assert _results(rel) == []
 
 
 def test_a_ticket_a_person_made_from_chat_sends_its_result_back(proj, run, rel):
