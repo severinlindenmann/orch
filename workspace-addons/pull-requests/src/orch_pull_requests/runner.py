@@ -507,10 +507,12 @@ class Runner:
         for r in rows:
             if r["repo"] != repo or (batch and batch[0].get("lone")):
                 continue
-            # the batch is there: the entries after it are read only to find the lone one whose turn it is, and
-            # nothing else is done with them (settling, tries and their own checks wait for their round)
-            seek = bool(batch) and turn and not self.is_fix(batch[0])
-            if not seek and len(batch) >= most:
+            ahead = bool(batch) and turn and not self.is_fix(batch[0])  # a lone one found now takes the round
+            # the batch is full: the entries after it are read only to find that lone one, and nothing else is
+            # done with them (settling, tries and their own checks wait for their round)
+            full = len(batch) >= most
+            seek = full and ahead
+            if full and not seek:
                 continue
             carded = bool(cards.get(pr_key(r["url"])))
             v, kind, line, status = self.look(dict(r, head=None, proof=carded), cards, bases)
@@ -526,11 +528,11 @@ class Runner:
             b = v.get("baseRefName") or ""
             proof = carded or owner_change(v)
             lone = self.lone_reason(v, proof)
-            if lone and seek:
+            if lone and ahead:
                 if self.own_checks_ready(r, v, repo, b):  # the others stay in line, as they were
                     batch, base = [_taken(r, v, b, proof, lone)], b
                 continue
-            if (base and b != base) or len(batch) >= most:
+            if full or (base and b != base):
                 continue
             if lone and batch:  # it runs in a group of its own, in a later round
                 continue
