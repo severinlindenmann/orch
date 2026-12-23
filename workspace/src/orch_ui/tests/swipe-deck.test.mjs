@@ -93,6 +93,7 @@ test('Undo is offered only while canUndo says the answer can still be taken back
   assert.equal(undoBtn.disabled, false, 'held: Undo works');
   open = false; d.syncUndo();
   assert.equal(undoBtn.disabled, true, 'saved: Undo is off');
+  assert.equal(undoBtn.hidden, true, 'ORCH-4896: it leaves, never greyed out');
   d.undo();
   assert.deepEqual(undone, [], 'a saved answer is not taken back on screen only');
   assert.equal(toasts.length, 0, 'no floating box: what happened shows in the deck top row');
@@ -612,6 +613,29 @@ test('switch off: the card as before, even when the fields are there', () => {
   const card = host.querySelector('.swipe-card');
   for (const c of ['.swipe-decide', '.swipe-wait', '.swipe-fact', '.swipe-more']) assert.equal(card.querySelector(c), null, c);
   assert.equal(card.querySelector('.swipe-head').children.find(x => x.tag === 'h3').textContent, 'Release 0.42');
+});
+
+// ORCH-4896 (owner, 22 Dec): a finished ticket asks the decision; what changed is the quiet line under it.
+test('decision first: a finished ticket asks Is <ticket> done?; a problem and the Reviewer\'s words still lead', () => {
+  const head = extra => deck([check('a', {ticketTitle: 'Order name badges', title: 'Badges counted and ordered, ready to look at.', ...extra})], {decisionFirst: true}).host.querySelector('.swipe-head');
+  const h = head();
+  assert.equal(words(h.querySelector('.swipe-decide')), 'You decide: Is Order name badges done?');
+  assert.equal(words(h.querySelector('.swipe-ticket')), 'Badges counted and ordered, ready to look at.');
+  assert.equal(words(head({title: 'Problem found: no sign-in'}).querySelector('.swipe-decide')), 'You decide: Problem found: no sign-in');
+  assert.equal(words(head({title: 'Look at the pictures.', reviewerAsk: true}).querySelector('.swipe-decide')), 'You decide: Look at the pictures.');
+});
+test('ORCH-4896: the strip after the click says Put it live, as the button does', async () => {
+  const live = {id: 'l', kind: 'link', cardKind: 'put_live', kindLabel: 'Put it live', title: 'Price list 2027', okLabel: 'Merge'};
+  const {host, okBtn} = deck([live, draft('b')]);
+  okBtn.click(); await wait(160);
+  assert.equal(host.querySelector('.swipe-note').textContent, 'Put it live: Price list 2027');
+});
+test('ORCH-4896: Undo of a Later leaves when its time is over', async () => {
+  const {d, host, undoBtn} = deck([draft('a'), draft('b')], {canUndo: () => false});
+  d.fly('later'); await wait(160);
+  assert.equal(undoBtn.hidden, false);
+  await wait(6100);
+  assert.equal(undoBtn.hidden, true); assert.ok(host.querySelector('.swipe-top').classList.contains('is-fresh'), 'the empty strip takes no room');
 });
 
 // ORCH-2183 (Focused review B): the person's quoted words under What matters, only behind decisionFirst.

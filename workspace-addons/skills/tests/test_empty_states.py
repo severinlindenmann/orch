@@ -74,9 +74,10 @@ def test_a_filter_that_shows_nothing_offers_show_all():
 def test_an_empty_tab_says_where_rows_come_from_and_has_one_step():
     assert page({}, tab="skills")["action"] == "New skill"
     logins = page({}, tab="logins")
-    assert "orch secret add" in logins["text"] and logins["action"] == "Look again"
-    for tab in ("instructions", "services"):
-        assert page({}, tab=tab)["action"] == "Look again"
+    assert "orch secret add" in logins["text"] and logins["action"] == "Ask the helper"
+    services = page({}, tab="services")
+    assert "orch mcp add" in services["text"] and services["action"] == "Ask the helper"
+    assert page({}, tab="instructions")["action"] == "Look again"
 
 
 def test_an_empty_bin_goes_back_to_skills():
