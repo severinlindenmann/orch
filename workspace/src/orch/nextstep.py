@@ -86,7 +86,13 @@ def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
         return f'add one task per step: orch check add {n} "<step>"'
     open_ = [c for c in checks if not c.get("done") and not c.get("wont_do")]
     if open_:
-        c = open_[0]["id"]
+        asked = {q.get("check"): q.get("id") for q in t.get("questions") or [] if q.get("answer") is None}
+        free = [c for c in open_ if c["id"] not in asked]  # R2.6: a task that waits for an answer is skipped
+        if not free:
+            q = asked[open_[0]["id"]]
+            how = f'orch answer {n} {q} "<answer>"'
+            return f"every open task waits for an answer (a person answers with: {how})"
+        c = free[0]["id"]
         return f'do {c}, then record its evidence: orch check done {n} {c} --note "<evidence>"'
     if not t.get("summary"):
         return f'orch ticket summary {n} "<where things stand>"  (at most 200 characters)'
@@ -95,6 +101,29 @@ def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
     if config.agents_may_finish(root) and not ownerpick.carries_draft(t):
         return f"orch ticket status {n} done"
     return f"hand it to the person: orch ticket status {n} review"
+
+
+def _by_person(args) -> bool:
+    """A person ran the command, so its next step is theirs, never the helper's (ORCH-5106)."""
+    try:
+        return tickets.acting_by(args).startswith("human:")
+    except Exception:  # a hint must never break the command it follows
+        return False
+
+
+def _for_person(t: dict, args) -> str:
+    """After a person sent a ticket back or opened it again: a helper goes on with it."""
+    from orch import runs
+
+    n = _name(t, _tid(args))
+    if runs.held(args.orch_root, t["id"]):
+        return f"a helper is on it; watch it: orch run status {n}"
+    return f"start a helper on it: orch run start {n}"
+
+
+def _changes(data, args) -> str:
+    t = _load(args)
+    return _for_person(t, args) if t and _by_person(args) else _on_ticket(data, args)
 
 
 def _on_ticket(data, args) -> str:
@@ -203,6 +232,8 @@ def _status(data, args) -> str:
     if (data or {}).get("next_step"):
         return data["next_step"]
     t = _load(args)
+    if t and t.get("status") in ("open", "ready") and _by_person(args):
+        return _for_person(t, args)
     if t and t.get("status") != "done":
         return work_on(t, _tid(args), getattr(args, "orch_root", None))
     return "orch ticket list"
@@ -220,6 +251,8 @@ def _list(data, args) -> str:
         broken = getattr(args, "_broken_tickets", None)
         if broken:
             return f"{tickets.BROKEN_FIX}: .orch/tickets/{broken[0]}"
+        if getattr(args, "status", None) and not data:  # an empty lane, not an empty workspace
+            return "see the open tickets: orch ticket list"
         return 'create one: orch ticket new "<title>"'
     first = rows[0] if "checklist" in rows[0] else _load(args, rows[0]["id"])
     return work_on(first, rows[0]["id"], getattr(args, "orch_root", None))
@@ -233,7 +266,8 @@ def _list_picked(data, args, words: str) -> str:
         if not open_:
             return f"orch ticket show {_name(rows[0], rows[0]['id'])}"
         t = open_[0]
-        return work_on(t if "checklist" in t else _load(args, t["id"]), t["id"])
+        root = getattr(args, "orch_root", None)  # as the plain list: Done where helpers may finish
+        return work_on(t if "checklist" in t else _load(args, t["id"]), t["id"], root)
     if words and not (getattr(args, "all", False) or getattr(args, "status", None)):
         return f'look in finished tickets too: orch ticket list --search "{words}" --all'
     return "see every ticket: orch ticket list"
@@ -242,6 +276,11 @@ def _list_picked(data, args, words: str) -> str:
 def _ask(data, args) -> str:
     if (data or {}).get("taken_back"):
         return "keep working on the ticket."
+    if (data or {}).get("ideas"):
+        return (
+            "the person sorts each idea (Keep, Later or No); the answer lists them, and what is left for "
+            "later comes back as its own card. Work on the kept ones."
+        )
     t, q = _load(args), (data or {}).get("id") or "<question>"
     how = f'orch answer {_name(t, _tid(args)) if t else _tid(args)} {q} "<answer>"'
     return f"keep working on the steps that do not need the answer (a person answers with: {how})."
@@ -304,6 +343,13 @@ def _logins_renew(data, args) -> str:
     if st in ("starting", "link", "checking"):
         return "the person goes on in the Renew window on the dashboard"
     return "orch logins"
+
+
+def _start(data, args) -> str:
+    """`orch start` and `orch restart`: the link is named only when a page started and printed it."""
+    if data is None or data.get("link"):  # None: the help page, which names the usual case
+        return "keep working; the dashboard link is above. orch ticket list"
+    return "orch ticket list"
 
 
 def _status_cmd(data, args) -> str:
@@ -569,10 +615,10 @@ HINTS = {
     "inbox sort": "orch inbox list",  # ORCH-4002: Settings > Inbox
     "init": _init,
     "update": _update,
-    "start": "keep working; the dashboard link is above. orch ticket list",
+    "start": _start,
     "stop": "orch ticket list",
     "login": "keep working in the page; how others sign in: orch login --status",
-    "restart": "keep working; the dashboard link is above. orch ticket list",
+    "restart": _start,
     "shot": "look at the pictures, then attach them: orch check done <id> <step> --file <picture>",
     "status": _status_cmd,
     "addon add": _addon_add,
@@ -656,7 +702,7 @@ HINTS = {
     "ticket plan": _on_ticket,
     "ticket attach": _on_ticket,
     "ticket wait": "keep working on other tickets: orch ticket list",
-    "ticket changes": _on_ticket,
+    "ticket changes": _changes,
     "ticket patch": _on_ticket,
     "doctor": _doctor,
     "doctor pass": "orch ticket list",  # the problems it found are tickets now
@@ -913,7 +959,8 @@ def hint(path: str, data, args) -> str | None:
     """The one next-step line for a command path, or None (exempt, unknown, or nothing sensible to say)."""
     if path in EXEMPT:
         return None
-    e = entry(path)
+    # a command whose bare form is its list (`orch checks`, `orch tools`, `orch space`) ends like the list
+    e = entry(path) or HINTS.get(f"{path} list")
     if e is None:
         return None
     try:
