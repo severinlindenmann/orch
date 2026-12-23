@@ -68,7 +68,9 @@ def test_by_an_agent_is_refused(ws, capsys, monkeypatch):
 
 def test_the_cards_clicks_run_the_same_command(ws, capsys, monkeypatch):
     # the dashboard sends: orch pull-requests act <verb> --by human:<who> --json -- <value>
-    code, out, _ = run(ws, capsys, monkeypatch, "act", "group-size", "--by", "human:anna", "--json", "--", "12")
+    code, out, _ = run(
+        ws, capsys, monkeypatch, "act", "group-size", "--by", "human:anna", "--json", "--", "12"
+    )
     assert code == 0 and json.loads(out)["max_group"] == 12 and settings.max_group(ws) == 12
     code, out, _ = run(
         ws, capsys, monkeypatch, "act", "group-check", "--by", "human:anna", "--json", "--", "shadow"
@@ -84,7 +86,5 @@ def test_both_acts_are_for_people_in_the_manifest():
     import tomllib
     from pathlib import Path
 
-    m = tomllib.loads(
-        (Path(cli.__file__).parent / "orch-addon.toml").read_text(encoding="utf-8")
-    )
+    m = tomllib.loads((Path(cli.__file__).parent / "orch-addon.toml").read_text(encoding="utf-8"))
     assert {m["acts"][v]["who"] for v in ("group-size", "group-check")} == {"people"}

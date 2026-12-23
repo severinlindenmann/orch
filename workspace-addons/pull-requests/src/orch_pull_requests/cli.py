@@ -514,7 +514,8 @@ def main(argv: list[str] | None = None) -> int:
     for name, text in (("poll", "read the linked pull requests now"), ("view", "the Pull requests page")):
         sub.add_parser(name, help=text).add_argument("--json", action="store_true")
     ac = sub.add_parser(
-        "act", help="the pages' clicks: Refresh on a ticket (run through orch, which writes), the Merge queue card"
+        "act",
+        help="the pages' clicks: Refresh on a ticket (run through orch, which writes), the Merge queue card",
     )
     ac.add_argument("verb", choices=["refresh", "group-size", "group-check"])
     ac.add_argument("--by", help="who asked (recorded on the ticket by orch)")

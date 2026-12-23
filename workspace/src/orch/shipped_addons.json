@@ -1442,6 +1442,16 @@
    "until": "No pull requests on tickets"
   },
   "acts": {
+   "group-check": {
+    "summary": "Set how a merge queue group is checked: on GitHub, on this computer, or both",
+    "who": "people",
+    "writes": []
+   },
+   "group-size": {
+    "summary": "Set how many pull requests go into one merge queue group",
+    "who": "people",
+    "writes": []
+   },
    "refresh": {
     "summary": "Look up the ticket's pull requests and their checks",
     "who": "anyone",
@@ -2214,6 +2224,11 @@
    },
    "restore": {
     "summary": "Bring back an API credit or helper tool that was removed",
+    "who": "people",
+    "writes": []
+   },
+   "route": {
+    "summary": "Choose how helpers get an account: one account each, or the login is switched",
     "who": "people",
     "writes": []
    },

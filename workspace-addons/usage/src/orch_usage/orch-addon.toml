@@ -97,6 +97,10 @@ who = "people"
 summary = "Switch accounts by itself, or only show and warn"
 who = "people"
 
+[acts.route]
+summary = "Choose how helpers get an account: one account each, or the login is switched"
+who = "people"
+
 [acts.show]
 summary = "Show a ChatGPT plan or GitHub Copilot subscription's use on the page, or stop"
 who = "people"

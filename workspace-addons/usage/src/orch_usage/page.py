@@ -417,6 +417,12 @@ def _runs_out(root: Path, fc: dict | None) -> dict | None:
     return None
 
 
+def _route(root: Path) -> str:
+    from . import route
+
+    return route.shown(root)
+
+
 def build(data: dict, root: Path) -> dict:
     """The page model from `cli.gather()` (accounts with use) plus switching, the warning and the history."""
     memory = switching._read(switching.memory_path(root))
@@ -491,6 +497,7 @@ def build(data: dict, root: Path) -> dict:
         "signed_out": _signed_out(root),
         "switcher": bool(data["switcher"]),
         "switching": switching.switching_on(root),
+        "route": _route(root),  # ORCH-5019: the page's choice How helpers get an account (start | switch)
         # ORCH-943: the one workspace on this computer that switches (None: the workspace keeps Usage alone)
         "switcher_owner": computer.view(root, computer.shared_dir(root)),
         # the loop's last look said no account is good: helpers wait soon

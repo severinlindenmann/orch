@@ -109,7 +109,11 @@ def group_check(root: Path) -> str:
     return got if got in GROUP_CHECKS else "github"
 
 
-CHECK_WORDS = {"github": "on GitHub", "shadow": "on GitHub and on this computer (GitHub decides)", "local": "on this computer"}
+CHECK_WORDS = {
+    "github": "on GitHub",
+    "shadow": "on GitHub and on this computer (GitHub decides)",
+    "local": "on this computer",
+}
 
 
 def queue(root: Path) -> dict:
