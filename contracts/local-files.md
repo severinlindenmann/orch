@@ -63,6 +63,9 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
   outbox/<message id>.json        the exact bytes of a message being sent, kept until the relay took them. GITIGNORED
   ticket-counter.json             {"last": 12}: the highest ticket key number handed out here (Ticket keys, below). Not committed by default
   config.toml                     NOT committed by default. One config file: [workspace] agent and code, [agents.<name>] (below), and one table per add-on ([<add-on name>])
+  workspace-rules.md              NOT committed by default (names of people and accounts). ORCH-4724, made by the first `orch rules add`: headings Services,
+                                  People, Style; one `- <line> (YYYY-MM-DD)` per rule, the day = last checked (optional). Other text is kept. At most
+                                  2048 bytes of it go first in harness/AGENTS.orch.md, read again at every helper start
   addons.json                     NOT committed by default. {"active": {"<name>": {"version", "activated_at"}}}: the ONE switch for an add-on here (addon-manifest.md)
   run/                            GITIGNORED, per machine, never committed
     relay/receipts.json           ORCH-2348: {"given": {<their message>: at}, "got": {<our message>: {state:
@@ -71,6 +74,7 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     tickets/<ticket id>.json      the claim of the one agent run on that ticket (run.schema.json); <ticket id>.lock = O_EXCL lock file
     pending/<ticket id>.jsonl     input waiting for a busy run, one line each (run-pending.schema.json)
     logs/<ticket id>-<run>.log    output of a oneshot run
+    workspace-rules-<year>-W<nn>  empty: this week's list of old rules was shown (`orch work-check`); one file, past weeks are deleted
     hooks-<run>.json              tool hook settings written for one live run ({orch_hooks_file} in agent-adapter.schema.json)
     own-lines/<ticket id>.json    only once sync is enabled: digests of the history lines, evidence and refs THIS core made for
                                   the ticket, with this core's local1 MAC (history.md). Unreadable or wrong MAC = nothing proven

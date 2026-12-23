@@ -539,6 +539,7 @@ optional `balance` command. The skill check refuses a wrong one. Usage counts `$
 - orch's permission mode (ask, auto, full) never widens Codex beyond writing in this workspace; a stricter personal Codex setting (read-only) stays.
 - Plans may change. There are no signing or planning gates.
 - Every orch command ends with a Next: line; follow it unless you have a reason not to.
+- The rules of this workspace (its services, people and style, first in your instructions) win over this page. See them: `orch rules show`; the ones nobody checked for 4 weeks: `orch rules old`. A line is still true: `orch rules keep "<its words>"`; it changed: `orch rules change`; it is gone: `orch rules remove`.
 - Keep unknown fields and other add-ons' keys when you edit a ticket file. Prefer the commands.
 - Credentials live in `.orch/secrets/` (ignored by git). Never put them in a ticket, and never ask a person to give you one in a question or answer.
 - Ask only for what the ask list says ("When to ask", or `.orch/ask-when.md` when it exists).
