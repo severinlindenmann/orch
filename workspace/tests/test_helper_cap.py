@@ -279,7 +279,7 @@ def test_an_add_on_that_says_wait_does_not_hold_the_chat(sleeper, new_ticket, mo
     chat, other = _chat_ticket(sleeper, new_ticket), new_ticket("Other work")
     r = runs.start(sleeper, chat, AUTO, mode="oneshot")
     assert any("Started anyway" in n for n in r["notes"])
-    with pytest.raises(Refused, match="Not started"):
+    with pytest.raises(Refused, match="waits in line"):
         runs.start(sleeper, other, AUTO, mode="oneshot")
 
 
