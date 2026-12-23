@@ -475,7 +475,9 @@ def _brake_cmd(args, root: Path) -> None:
             f"Automation paused in this workspace{why}. Nothing starts on its own until you run: orch resume",
         )
     else:
-        was = brake.resume(root, tickets.acting_actor(args.by))  # a helper is named as itself (ORCH-2556)
+        who = tickets.acting_actor(args.by)  # a helper is named as itself (ORCH-2556)
+        brake.refuse_helper_resume(root, who)  # a person's pause is lifted by a person only (ORCH-5171)
+        was = brake.resume(root, who)
         _out(
             args,
             {"paused": False, "was_paused": was},

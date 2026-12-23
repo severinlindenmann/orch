@@ -141,6 +141,17 @@ def test_crew_work_of_an_order_sync_moved_is_not_started(synced, on):
     assert _picked(synced) == []
 
 
+def test_a_backlog_ticket_that_arrived_through_sync_is_not_moved_to_ready(synced, on, starts):
+    """ORCH-4652's refill moves Backlog tickets to To do by itself: only this computer's own ones."""
+    config.set_ready_low(synced, "2")
+    _plant_new(synced, "t_evil0003", status="open")
+    mine = tickets.create(synced, "Made here", "human:tester")
+    res = dispatcher.run(synced)
+    assert [p["ticket"] for p in res["promoted"]] == [mine["id"]]
+    assert tickets.load(synced, "t_evil0003")["status"] == "open"
+    assert [t for t, _ in starts] == [mine["id"]]
+
+
 def test_tickets_a_workspace_had_before_sync_was_turned_on_are_its_own(proj, on):
     ensure_keys(proj)
     t = tickets.create(proj, "Mine", "human:tester")

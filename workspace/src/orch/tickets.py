@@ -5411,6 +5411,27 @@ def repeat_off_only(cur: dict, new: dict, off: dict) -> bool:
     return all(k in off and new.get(k) is off[k] for k in changed)
 
 
+def outside_ext() -> dict[str, dict]:
+    """The mark "words from outside" (a mail, a call, a webhook, another workspace, a tool) for a new ticket's
+    first write: `create(..., ext=outside_ext())`. The dispatcher never moves such a ticket out of Backlog by
+    itself; a person starts it (R3.2). For the core and every add-on."""
+    return {"relay": {"outside": True}}
+
+
+def mark_outside(root: Path, tid: str) -> bool:
+    """The same mark on a ticket that is there already, set before the words go on it. It stays when they are
+    taken off again. True when it is new; marked already: nothing is written."""
+
+    def op(ticket):
+        r = ticket.setdefault("ext", {}).setdefault("relay", {})
+        if r.get("outside") is True:
+            return NO_WRITE
+        r["outside"] = True
+        return True
+
+    return apply_op(root, tid, op, by=SYSTEM)[1] is True
+
+
 def ext_set(
     root: Path,
     tid: str,

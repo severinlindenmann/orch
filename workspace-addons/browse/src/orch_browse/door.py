@@ -1,0 +1,701 @@
+"""The door in front of the workspace's real browser (ORCH-4534): helpers never get the raw debugging port.
+
+It speaks Chromium's debugging protocol (CDP) on 127.0.0.1, so Playwright and the Playwright MCP server attach to it
+as to any browser:  http://127.0.0.1:<port>/<key>  or  ws://127.0.0.1:<port>/devtools/browser/<key>.
+
+- A key belongs to one ticket. Its holder sees and drives only that ticket's tabs: the ones it opened, and the ones a
+  page of theirs opened (the browser names the opener, also for noopener links). A tab nobody owns (the person's, the
+  one that keeps the browser open) is shown to no helper.
+- One private connection follows every tab. Each client has a connection of its own to the browser: the browser
+  accepts a session only on the connection that opened it, and the door checks it as well.
+- Commands for the whole browser: a fixed list; many are answered here. Attaching to every new tab by itself is never
+  passed on: it would reach, and pause, the tabs of every ticket. The door attaches a client to its own tabs instead.
+- Commands on a page: a list of areas. The browser takes Target.* and Browser.* there too, so they meet the same rules.
+- Logins are shared by every ticket (that is the point), so nothing that wipes cookies or site data goes through.
+- A web page cannot use the door: a request with an Origin, or for another host name, is refused.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import itertools
+import json
+from collections.abc import Awaitable, Callable
+from http import HTTPStatus
+from urllib.parse import urlsplit
+
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Response
+
+MAX_TABS = 12
+CALL_SECONDS = 30
+CLOSE_SECONDS = 10
+
+# Page areas a client may use on its own tab. Target, Browser and Storage have rules of their own below.
+PAGE_DOMAINS = frozenset(
+    [
+        "Accessibility",
+        "Animation",
+        "Audits",
+        "CSS",
+        "CacheStorage",
+        "Console",
+        "DOM",
+        "DOMDebugger",
+        "DOMSnapshot",
+        "DOMStorage",
+        "Debugger",
+        "DeviceOrientation",
+        "Emulation",
+        "EventBreakpoints",
+        "Fetch",
+        "HeapProfiler",
+        "IO",
+        "IndexedDB",
+        "Input",
+        "Inspector",
+        "LayerTree",
+        "Log",
+        "Media",
+        "Network",
+        "Overlay",
+        "Page",
+        "Performance",
+        "PerformanceTimeline",
+        "Profiler",
+        "Runtime",
+        "Schema",
+        "Security",
+        "ServiceWorker",
+        "Storage",
+        "WebAudio",
+        "WebAuthn",
+    ]
+)
+WIPES = frozenset(
+    {
+        "Network.clearBrowserCookies",
+        "Network.clearBrowserCache",
+        "Storage.clearCookies",
+        "Storage.clearDataForOrigin",
+        "Storage.clearDataForStorageKey",
+        "Storage.deleteStorageBucket",
+        "Network.deleteCookies",
+        "IndexedDB.deleteDatabase",
+        "IndexedDB.clearObjectStore",
+        "IndexedDB.deleteObjectStoreEntries",
+        "DOMStorage.clear",
+        "DOMStorage.removeDOMStorageItem",
+        "CacheStorage.deleteCache",
+        "CacheStorage.deleteEntry",
+    }
+)
+# Whole-browser settings Playwright sends by habit: answered, not done (they would change every ticket's tabs).
+ANSWERED = frozenset(
+    {
+        "Browser.setDownloadBehavior",
+        "Browser.cancelDownload",
+        "Page.setDownloadBehavior",
+        "Browser.setWindowBounds",
+        "Browser.resetPermissions",
+        "Browser.close",
+    }
+)
+ROOT_PASSED = frozenset(
+    {
+        "Browser.getVersion",
+        "Browser.grantPermissions",
+        "Browser.setPermission",
+        "Storage.getCookies",
+        "Storage.setCookies",
+    }
+)
+HERE = frozenset(  # Target.* the door answers itself
+    {
+        "Target.setAutoAttach",
+        "Target.setDiscoverTargets",
+        "Target.getTargets",
+        "Target.getTargetInfo",
+        "Target.createTarget",
+        "Target.closeTarget",
+        "Target.activateTarget",
+        "Target.attachToTarget",
+        "Target.attachToBrowserTarget",
+        "Target.detachFromTarget",
+        "Target.getBrowserContexts",
+    }
+)
+WIPE_TEXT = "Refused: this would sign out every helper and the person. The browser's logins stay."
+NOT_YOURS = "No such tab for this ticket. Use the tabs you opened."
+
+
+class Refuse(Exception):
+    """The command is not done; the client sees this text as the command's error."""
+
+
+def url_ok(url: str) -> bool:
+    """Web pages only: never the browser's own pages (they list every ticket's tabs) or this computer's files."""
+    u = (url or "").strip().lower()
+    return u in ("", "about:blank") or u.startswith(
+        ("http://", "https://", "about:blank#", "data:", "blob:http")
+    )
+
+
+def check_page_command(method: str, params: dict) -> str:
+    """What to do with a command on a client's own page: "pass", "answer" (say yes, do nothing) or "here" (the
+    whole-browser rules decide). Refuse when it is not allowed."""
+    domain = method.partition(".")[0]
+    if method in WIPES:
+        raise Refuse(WIPE_TEXT)
+    if method in ANSWERED:
+        return "answer"
+    if method == "Target.setAutoAttach":
+        return "pass"  # reaches only this page's own frames and workers; Client._event filters the rest
+    if method == "Target.getTargetInfo" and not params.get("targetId"):
+        return "pass"
+    if method == "Browser.getWindowForTarget" and not params.get("targetId"):
+        return "pass"
+    if domain in ("Target", "Browser"):
+        return "here"
+    if domain not in PAGE_DOMAINS:
+        raise Refuse(f"{method} is not available in the workspace's browser.")
+    if method in ("Page.navigate", "Fetch.continueRequest") and not url_ok(str(params.get("url") or "")):
+        raise Refuse("Only web pages open here (http and https).")
+    return "pass"
+
+
+class Link:
+    """One connection to the browser. Its commands get numbers of its own, so the door's and a client's never mix."""
+
+    def __init__(self, ws, on_event: Callable[[dict], Awaitable[None]]):
+        self.ws = ws
+        self.on_event = on_event
+        self.ids = itertools.count(1)
+        self.waiting: dict[int, Callable[[dict], Awaitable[None] | None]] = {}
+
+    async def send(self, method: str, params: dict, sid: str | None, then) -> None:
+        n = next(self.ids)
+        self.waiting[n] = then
+        msg = {"id": n, "method": method, "params": params}
+        if sid:
+            msg["sessionId"] = sid
+        await self.ws.send(json.dumps(msg))
+
+    async def call(self, method: str, params: dict | None = None, sid: str | None = None) -> dict:
+        got: asyncio.Future = asyncio.get_running_loop().create_future()
+        await self.send(method, params or {}, sid, lambda m: None if got.done() else got.set_result(m))
+        async with asyncio.timeout(CALL_SECONDS):
+            m = await got
+        if "error" in m:
+            raise Refuse(str(m["error"].get("message") or "The browser refused."))
+        return m.get("result") or {}
+
+    async def read(self) -> None:
+        """Until the connection ends. Must never wait for an answer itself: it is the one that reads them."""
+        with contextlib.suppress(ConnectionClosed):
+            async for raw in self.ws:
+                m = json.loads(raw)
+                if "id" in m:
+                    then = self.waiting.pop(m["id"], None)
+                    done = then(m) if then else None
+                    if done is not None:
+                        await done
+                else:
+                    await self.on_event(m)
+        gone, self.waiting = list(self.waiting.values()), {}
+        for then in gone:  # nobody waits for an answer that cannot come
+            done = then({"error": {"code": -32000, "message": "The browser ended."}})
+            if done is not None:
+                await done
+
+
+class Client:
+    """One attached program (a run's Playwright MCP server, a script)."""
+
+    def __init__(self, door: Door, ws, ticket: str):
+        self.door, self.ws, self.ticket = door, ws, ticket
+        self.link: Link | None = None
+        self.auto = False
+        self.discover = False
+        self.sessions: dict[
+            str, str | None
+        ] = {}  # open session -> the session it was opened from (None: the top)
+        self.nested: set[str] = set()  # sessions a page opened by itself: its frames and workers
+        self.pages: dict[str, asyncio.Future] = {}  # tab the client is attached to by itself -> its session
+        self.browser_sessions: set[str] = set()  # answered here; the browser never hears of them
+        self.infos: dict[str, dict] = {}  # new session -> its tab, between the browser's event and its answer
+
+    async def tell(self, msg: dict) -> None:
+        with contextlib.suppress(ConnectionClosed):
+            await self.ws.send(json.dumps(msg))
+
+    async def event(self, method: str, params: dict, parent: str | None = None) -> None:
+        await self.tell({"method": method, "params": params, **({"sessionId": parent} if parent else {})})
+
+    async def run(self, browser_ws: str) -> None:
+        async with connect(browser_ws, max_size=None, compression=None, ping_interval=None, proxy=None) as up:
+            self.link = Link(up, self._event)
+            reads = asyncio.create_task(self.link.read())
+            takes = asyncio.create_task(self._take())
+            try:
+                await asyncio.wait({reads, takes}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for t in (reads, takes):
+                    t.cancel()
+                await asyncio.gather(reads, takes, return_exceptions=True)
+
+    # ------------------------------------------------------------------ from the browser
+
+    async def _event(self, m: dict) -> None:
+        method, params, parent = m.get("method", ""), m.get("params") or {}, m.get("sessionId")
+        if method == "Target.attachedToTarget":
+            sid, info = params["sessionId"], params["targetInfo"]
+            if parent is None:
+                self.infos[sid] = (
+                    info  # the client hears of it from _attach, once it is known what asked for it
+                )
+                return
+            if info.get("type") not in ("iframe", "worker"):
+                # shared by every ticket (a site's service worker), or a page that is not decided yet: let it run on
+                if params.get("waitingForDebugger"):
+                    await self.link.send("Runtime.runIfWaitingForDebugger", {}, sid, lambda _m: None)
+                await self.link.send("Target.detachFromTarget", {"sessionId": sid}, parent, lambda _m: None)
+                return
+            self.sessions[sid] = parent
+            self.nested.add(sid)
+        elif method == "Target.detachedFromTarget":
+            sid = params.get("sessionId", "")
+            if sid not in self.sessions:
+                return
+            parent = self.sessions.pop(sid)
+            self.nested.discard(sid)
+            for tid, s in list(self.pages.items()):
+                if s.done() and not s.cancelled() and s.exception() is None and s.result() == sid:
+                    del self.pages[tid]
+            await self.event(method, params, parent)
+            return
+        elif parent is None or parent not in self.sessions:
+            return  # nothing about the whole browser, and nothing of a session the client does not know
+        await self.tell(m)
+
+    # ------------------------------------------------------------------ from the client
+
+    async def _take(self) -> None:
+        with contextlib.suppress(ConnectionClosed):
+            async for raw in self.ws:
+                self.door.used()
+                try:
+                    m = json.loads(raw)
+                    n, method, params = m["id"], str(m["method"]), m.get("params") or {}
+                    sid = m.get("sessionId") or None
+                    if not isinstance(params, dict):
+                        raise TypeError
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    await self.ws.close(1007, "not a debugging command")
+                    return
+                back = {"id": n, **({"sessionId": sid} if sid else {})}
+                try:
+                    done = await self._command(back, method, params, sid)
+                except Refuse as e:
+                    await self.tell({**back, "error": {"code": -32000, "message": str(e)}})
+                except TimeoutError:
+                    await self.tell(
+                        {**back, "error": {"code": -32000, "message": "The browser did not answer."}}
+                    )
+                else:
+                    if done is not None:
+                        await self.tell({**back, "result": done})
+
+    async def _pass(self, back: dict, method: str, params: dict, sid: str | None) -> None:
+        async def answer(m: dict) -> None:
+            await self.tell({**back, **{k: m[k] for k in ("result", "error") if k in m}})
+
+        await self.link.send(method, params, sid, answer)
+
+    async def _command(self, back: dict, method: str, params: dict, sid: str | None) -> dict | None:
+        """The answer, or None when the browser's own answer goes back."""
+        if sid and sid not in self.browser_sessions:
+            if sid not in self.sessions:
+                raise Refuse("Session with given id not found.")
+            what = check_page_command(method, params)
+            if what == "answer":
+                return {}
+            if what == "pass":
+                if method == "Target.setAutoAttach":
+                    params = {**params, "flatten": True}  # the old way wraps messages the door could not read
+                await self._pass(back, method, params, sid)
+                return None
+        if method in WIPES:
+            raise Refuse(WIPE_TEXT)
+        if method in ANSWERED:
+            return {}
+        if method in HERE:
+            return await self._target(method.partition(".")[2], params, sid)
+        if method in ("Browser.getWindowForTarget", "Browser.getWindowBounds"):
+            if method.endswith("ForTarget"):
+                self._own(params)
+            await self._pass(back, method, params, None)
+            return None
+        if method in ("Browser.grantPermissions", "Browser.setPermission") and not params.get("origin"):
+            raise Refuse(
+                "Name the site this is for: without one it would hold for every site and every ticket."
+            )
+        if method in ROOT_PASSED:
+            await self._pass(back, method, params, None)
+            return None
+        if method == "Target.createBrowserContext":
+            raise Refuse("The workspace's browser has one shared set of logins. Use its first context.")
+        raise Refuse(f"{method} is not available in the workspace's browser.")
+
+    def _own(self, params: dict) -> str:
+        tid = str(params.get("targetId") or "")
+        if self.door.owner.get(tid) != self.ticket:
+            raise Refuse(NOT_YOURS)
+        return tid
+
+    async def _target(self, name: str, params: dict, sid: str | None) -> dict:
+        door = self.door
+        if name == "setAutoAttach":
+            self.auto = bool(params.get("autoAttach"))
+            if self.auto:
+                await asyncio.gather(*(self.auto_attach(t) for t in door.tabs_of(self.ticket)))
+            return {}
+        if name == "setDiscoverTargets":
+            was, self.discover = self.discover, bool(params.get("discover"))
+            if self.discover and not was:
+                for t in door.tabs_of(self.ticket):
+                    await self.event("Target.targetCreated", {"targetInfo": door.infos[t]})
+            return {}
+        if name == "getTargets":
+            return {"targetInfos": [door.infos[t] for t in door.tabs_of(self.ticket)]}
+        if name == "getBrowserContexts":
+            return {"browserContextIds": []}
+        if name == "attachToBrowserTarget":
+            new = f"orch-browser-{next(door.numbers)}"
+            self.browser_sessions.add(new)
+            return {"sessionId": new}
+        if name == "detachFromTarget":
+            gone = str(params.get("sessionId") or "")
+            if gone in self.browser_sessions:
+                self.browser_sessions.discard(gone)
+                return {}
+            if gone not in self.sessions:
+                raise Refuse("No session with given id")
+            # the browser takes this only on the session that opened it: the page for its frames, else the top
+            on = self.sessions[gone] if gone in self.nested else None
+            return await self.link.call("Target.detachFromTarget", {"sessionId": gone}, on)
+        if name == "createTarget":
+            url = str(params.get("url") or "about:blank")
+            if not url_ok(url):
+                raise Refuse("Only web pages open here (http and https).")
+            if params.get("browserContextId") not in (None, "", door.context):
+                raise Refuse("The workspace's browser has one shared set of logins. Use its first context.")
+            tid = await door.new_tab(self.ticket, {**params, "url": url})
+            if self.auto:
+                await self.auto_attach(tid)  # Playwright looks for the page as soon as this is answered
+            return {"targetId": tid}
+        if name == "getTargetInfo" and not params.get("targetId"):
+            return {
+                "targetInfo": {
+                    "targetId": "orch",
+                    "type": "browser",
+                    "title": "",
+                    "url": "",
+                    "attached": True,
+                }
+            }
+        tid = self._own(params)
+        if name == "getTargetInfo":
+            return {"targetInfo": door.infos.get(tid) or {}}
+        if name == "attachToTarget":
+            if params.get("flatten") is not True:
+                raise Refuse("Attach with flatten: true.")
+            return {"sessionId": await self._attach(tid, sid)}
+        return await self.link.call(f"Target.{name}", {"targetId": tid})  # closeTarget, activateTarget
+
+    async def _attach(self, tid: str, parent: str | None) -> str:
+        """Open a session on an own tab. The client hears of it on the session that asked."""
+        sid = (await self.link.call("Target.attachToTarget", {"targetId": tid, "flatten": True}))["sessionId"]
+        info = self.infos.pop(sid, None) or self.door.infos.get(tid) or {"targetId": tid, "type": "page"}
+        self.sessions[sid] = parent
+        await self.event(
+            "Target.attachedToTarget",
+            {"sessionId": sid, "targetInfo": info, "waitingForDebugger": False},
+            parent,
+        )
+        return sid
+
+    async def auto_attach(self, tid: str) -> None:
+        """Once per tab, however many ask for it at the same time."""
+        if tid in self.pages:
+            with contextlib.suppress(Refuse, TimeoutError):
+                await asyncio.shield(self.pages[tid])
+            return
+        self.pages[tid] = made = asyncio.ensure_future(self._attach(tid, None))
+        try:
+            await made
+        except (Refuse, TimeoutError, ConnectionClosed):  # the tab closed meanwhile
+            self.pages.pop(tid, None)
+
+
+class Door:
+    """key_ticket(key) says which ticket a key belongs to (None: no such key). browser() makes sure the browser runs
+    and gives its private address, or raises with the reason in plain words. opened(ticket, host) is the log."""
+
+    def __init__(
+        self,
+        key_ticket: Callable[[str], str | None],
+        browser: Callable[[], Awaitable[str]],
+        opened: Callable[[str, str], None] = lambda _t, _h: None,
+        used: Callable[[], None] = lambda: None,
+        health: dict | None = None,
+    ):
+        self.key_ticket, self.browser, self.opened, self.used = key_ticket, browser, opened, used
+        self.health = health or {}
+        self.port = 0
+        self.server = None
+        self.numbers = itertools.count(1)
+        self.clients: set[Client] = set()
+        self.tasks: set[asyncio.Task] = set()
+        self.version: dict = {}
+        self._clear()
+
+    def _clear(self) -> None:
+        self.link: Link | None = None  # the private connection
+        self.reader: asyncio.Task | None = None
+        self.infos: dict[str, dict] = {}  # every page the browser has
+        self.owner: dict[str, str] = {}  # tab -> ticket
+        self.hosts: dict[str, str] = {}
+        self.context = ""
+        self.opening = 0
+
+    # ------------------------------------------------------------------ the browser's side
+
+    async def follow(self, browser_ws: str) -> asyncio.Task:
+        """Follow a browser that just started. The returned task ends when the browser is gone."""
+        self._clear()
+        ws = await connect(browser_ws, max_size=None, compression=None, ping_interval=None, proxy=None)
+        self.link = Link(ws, self._event)
+        self.reader = asyncio.create_task(self._follow_until_gone(ws))
+        v = await self.link.call("Browser.getVersion")
+        self.version = {
+            "Browser": v.get("product", ""),
+            "Protocol-Version": v.get("protocolVersion", "1.3"),
+            "V8-Version": v.get("jsVersion", ""),
+        }
+        await self.link.call("Target.setDiscoverTargets", {"discover": True})
+        # Tabs an earlier run left (the browser opens them again): one empty tab stays, it keeps the browser open.
+        old = [
+            t["targetId"]
+            for t in (await self.link.call("Target.getTargets"))["targetInfos"]
+            if t["type"] == "page"
+        ]
+        keep = (await self.link.call("Target.createTarget", {"url": "about:blank"}))["targetId"]
+        self.context = (await self.link.call("Target.getTargetInfo", {"targetId": keep}))["targetInfo"].get(
+            "browserContextId", ""
+        )
+        for t in old:
+            with contextlib.suppress(Refuse):
+                await self.link.call("Target.closeTarget", {"targetId": t})
+        return self.reader
+
+    async def _follow_until_gone(self, ws) -> None:
+        try:
+            await self.link.read()
+        finally:
+            await ws.close()
+            for c in list(
+                self.clients
+            ):  # a client must not wait on a browser that is gone: it connects again
+                self._spawn(c.ws.close(1001, "The browser ended. Connect again."))
+            self.infos, self.owner = {}, {}
+
+    async def _event(self, m: dict) -> None:
+        method, params = m.get("method", ""), m.get("params") or {}
+        if method == "Target.targetDestroyed":
+            tid = params.get("targetId", "")
+            self.infos.pop(tid, None)
+            self.hosts.pop(tid, None)
+            ticket = self.owner.pop(tid, None)
+            if ticket:
+                for c in self._discovering(ticket):
+                    self._spawn(c.event(method, params))
+        elif method in ("Target.targetCreated", "Target.targetInfoChanged"):
+            info = params["targetInfo"]
+            if info.get("type") != "page":
+                return
+            tid = info["targetId"]
+            self.infos[tid] = info
+            ticket = self.owner.get(tid)
+            if not ticket:
+                opener = self.owner.get(info.get("openerId") or "")
+                if opener:
+                    self.claim(tid, opener)
+                return
+            self._log_host(tid, ticket)
+            for c in self._discovering(ticket):
+                self._spawn(c.event(method, params))
+
+    def _discovering(self, ticket: str) -> list[Client]:
+        return [c for c in self.clients if c.ticket == ticket and c.discover]
+
+    def _log_host(self, tid: str, ticket: str) -> None:
+        with contextlib.suppress(ValueError):
+            u = urlsplit(self.infos[tid].get("url") or "")
+            if u.scheme in ("http", "https") and u.hostname and self.hosts.get(tid) != u.hostname:
+                self.hosts[tid] = u.hostname
+                self.opened(ticket, u.hostname)
+
+    def _spawn(self, work) -> None:
+        t = asyncio.ensure_future(work)
+        self.tasks.add(t)
+        t.add_done_callback(self._done)
+
+    def _done(self, t: asyncio.Task) -> None:
+        self.tasks.discard(t)
+        if not t.cancelled():
+            t.exception()  # a client that left meanwhile is no fault
+
+    def claim(self, tid: str, ticket: str) -> None:
+        """The tab is this ticket's from now on, and so is every tab it opened before anyone knew that."""
+        self.owner[tid] = ticket
+        if tid in self.infos:
+            self._log_host(tid, ticket)
+        for c in list(self.clients):
+            if c.ticket == ticket:
+                if c.discover and tid in self.infos:
+                    self._spawn(c.event("Target.targetCreated", {"targetInfo": self.infos[tid]}))
+                if c.auto:
+                    self._spawn(c.auto_attach(tid))
+        for other, info in list(self.infos.items()):
+            if info.get("openerId") == tid and other not in self.owner:
+                self.claim(other, ticket)
+
+    def tabs_of(self, ticket: str) -> list[str]:
+        return [t for t, k in self.owner.items() if k == ticket and t in self.infos]
+
+    async def new_tab(self, ticket: str, params: dict) -> str:
+        if sum(1 for t in self.owner if t in self.infos) + self.opening >= MAX_TABS:
+            raise Refuse(
+                f"The browser has {MAX_TABS} tabs open, the most it may have. Close one you no longer need."
+            )
+        allowed = ("url", "width", "height", "newWindow", "background")
+        self.opening += 1
+        try:
+            made = await self.link.call(
+                "Target.createTarget", {k: v for k, v in params.items() if k in allowed}
+            )
+            tid = made["targetId"]
+            if tid not in self.infos:
+                info = (await self.link.call("Target.getTargetInfo", {"targetId": tid}))["targetInfo"]
+                self.infos.setdefault(tid, info)
+        finally:
+            self.opening -= 1
+        self.claim(tid, ticket)
+        return tid
+
+    async def drop(self, live: set[str]) -> None:
+        """Keys went: a ticket with none left loses its connections and its tabs."""
+        for c in list(self.clients):
+            if c.ticket not in live:
+                await c.ws.close(1008, "This key has ended.")
+        for tid, ticket in list(self.owner.items()):
+            if ticket not in live and self.link:
+                with contextlib.suppress(Refuse, TimeoutError, ConnectionClosed):
+                    await self.link.call("Target.closeTarget", {"targetId": tid})
+
+    async def close_browser(self) -> None:
+        """The polite end: cookies are written. Its pages go first, so the next start does not open them again."""
+        if not self.link:
+            return
+        # one limit for all of it: a service has 45 s to stop, and a browser that hangs still needs its SIGTERM
+        with contextlib.suppress(Refuse, TimeoutError, ConnectionClosed):
+            async with asyncio.timeout(CLOSE_SECONDS):
+                closes = (self.link.call("Target.closeTarget", {"targetId": t}) for t in list(self.owner))
+                await asyncio.gather(*closes, return_exceptions=True)
+                await self.link.call("Browser.close")
+
+    # ------------------------------------------------------------------ the helpers' side
+
+    async def listen(self, port: int) -> int:
+        """On 127.0.0.1 at this port, or at a free one when it is taken (0: any)."""
+
+        async def at(p: int):
+            return await serve(
+                self._client,
+                "127.0.0.1",
+                p,
+                process_request=self._request,
+                max_size=None,
+                compression=None,
+                ping_interval=None,
+                open_timeout=120,  # a first connection may start the browser
+                server_header=None,
+            )
+
+        try:
+            self.server = await at(port)
+        except OSError:
+            self.server = await at(0)
+        self.port = self.server.sockets[0].getsockname()[1]
+        return self.port
+
+    async def stop(self) -> None:
+        if self.server:
+            self.server.close()
+            await self.server.wait_closed()
+
+    def _path(self, path: str) -> tuple[str, str]:
+        """(what, key) of a request path; what is "ws", "version", "health" or ""."""
+        parts = path.split("?", 1)[0].strip("/").split("/")
+        if parts == ["health"]:
+            return "health", ""
+        if len(parts) == 3 and parts[:2] == ["devtools", "browser"]:
+            return "ws", parts[2]
+        if len(parts) == 3 and parts[1:] == ["json", "version"]:
+            return "version", parts[0]
+        return "", ""
+
+    async def _request(self, connection, request) -> Response | None:
+        def say(status: HTTPStatus, body, kind: str = "text/plain; charset=utf-8") -> Response:
+            raw = body.encode()
+            head = Headers({"Content-Type": kind, "Content-Length": str(len(raw)), "Connection": "close"})
+            return Response(status.value, status.phrase, head, raw)
+
+        hosts = request.headers.get_all("Host")
+        name = hosts[0].rpartition(":")[0] if len(hosts) == 1 else ""
+        if request.headers.get_all("Origin") or name not in ("127.0.0.1", "localhost"):
+            return say(HTTPStatus.FORBIDDEN, "Not for web pages.\n")
+        what, key = self._path(request.path)
+        if what == "health":
+            return say(HTTPStatus.OK, json.dumps(self.health), "application/json")
+        ticket = self.key_ticket(key) if key else None
+        if not ticket:
+            return say(HTTPStatus.NOT_FOUND, "No such key.\n")
+        self.used()
+        try:
+            connection.orch = (ticket, await self.browser())
+        except Exception as e:  # noqa: BLE001 - the reason goes to the client, the door stays up
+            return say(HTTPStatus.SERVICE_UNAVAILABLE, f"{e}\n")
+        if what == "version":
+            url = f"ws://127.0.0.1:{self.port}/devtools/browser/{key}"
+            return say(
+                HTTPStatus.OK, json.dumps({**self.version, "webSocketDebuggerUrl": url}), "application/json"
+            )
+        return None
+
+    async def _client(self, ws) -> None:
+        ticket, browser_ws = ws.orch
+        c = Client(self, ws, ticket)
+        self.clients.add(c)
+        try:
+            await c.run(browser_ws)
+        except OSError:
+            pass  # the browser went away while the client connected: closed below, it connects again
+        finally:
+            self.clients.discard(c)
+            await ws.close(1001, "The browser ended. Connect again.")

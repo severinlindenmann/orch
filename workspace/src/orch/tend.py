@@ -670,6 +670,10 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
             if row["action"] == "unlimit":
                 limitstop.forget(root, [row["ticket"]])
                 continue
+            if row["action"] == "kids":  # as in the full pass: it has no wait to clear and starts nothing
+                if tickets.kids_finished(root, row["ticket"]):
+                    done.append({**public, "done": True, "text": tickets.KIDS_DONE})
+                continue
             line = _resume(root, row) or None if row["action"] == "resume" else _wake(root, row)
             if line is None:
                 continue
@@ -684,9 +688,9 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
 
             with contextlib.suppress(Exception):
                 for r in spaces_work.start_line(root):
-                    done.append(
-                        {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
-                    )
+                    row = {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
+                    why = " ".join(str(r.get("why") or "see the ticket").split())[:200]
+                    done.append(row if r["done"] else {**row, "text": f"{NOT_FROM_SPACE_LINE}: {why}"})
             if runs_live.waiting_line(root):
                 done += make_room(root, now)
                 for tid in runs_live.start_waiting(root, quick=True):
@@ -1009,6 +1013,11 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             if live_runs.get(tid.partition(":")[2]) != s.get("run"):
                 state.pop(tid)
             continue
+        if tid.startswith("stops:"):  # the count is the ticket's, over its runs: it goes with the work
+            of = tid.partition(":")[2]
+            if of not in live_runs and runs_live._status(root, of) in (None, *FINISHED):
+                state.pop(tid)
+            continue
         if "nudged_at" in s and live_runs.get(tid) != s.get("run"):
             if "restarted_at" in s:
                 state[tid] = {"restarted_at": s["restarted_at"]}
@@ -1140,8 +1149,11 @@ def queue(root: Path) -> list[dict]:
     ]
 
 
+NOT_FROM_SPACE_LINE = "not started from its space's line for a free helper"
 WORDS = {
     "end": "ended",
+    "ask": "asked what to do (what it waited on was dropped or is gone)",
+    "space-line": "started from its space's line for a free helper",
     "nudge": "reminded",
     "restart": "started fresh",
     "leave": "left for a person",
@@ -1172,7 +1184,8 @@ def text(result: dict, dry_run: bool = False) -> str:
         elif dry_run:
             lines.append(f"{a['key']}: would be {WORDS.get(a['action'], a['action'])}")
         else:
-            lines.append(f"{a['key']}: {a.get('text') or WORDS.get(a['action'], a['action'])}")
+            said = NOT_FROM_SPACE_LINE if a["action"] == "space-line" and a.get("done") is False else None
+            lines.append(f"{a['key']}: {a.get('text') or said or WORDS.get(a['action'], a['action'])}")
     if result["queue"]:
         lines.append(
             "Waiting in line: " + ", ".join(f"{q['key']} ({q['priority']})" for q in result["queue"])

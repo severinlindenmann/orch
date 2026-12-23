@@ -46,7 +46,7 @@ proof. Every other value is shown as written only when this core proves it **her
    its status was set here by hand (`orch ticket status`, a patch), or core moved it from a status that was this
    computer's (`history.status_here`); a move core makes from a status that came through sync is not recorded.
    Once sync is enabled, orch starts a helper by itself only on these: the dispatcher's one rule
-   (`dispatcher.why_not`, also for an inbox item and for the crew work of a Factory order) asks `status_here`;
+   (`dispatcher.why_not`, also for an inbox item and for the crew work of a Factory order) asks `status_here`, and so does the refill from Backlog to Ready;
    the automation add-on acts on an open `automation:failure` question (the pause is over, a held start) only
    when `asked_here`; a wait for the helper's sign-in (`waiting_on` or `prepare` with `signin`, a start that
    failed for no login) goes on only when `wait_here`. Anything else waits for a person: `orch run start`, or

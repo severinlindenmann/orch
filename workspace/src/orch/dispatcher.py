@@ -21,6 +21,9 @@ Off until the owner turns it on (`orch config set workflow.dispatcher on`). Each
    wait, its own schedule, a person as owner, a person's stop or a place in the line is never picked. It
    never stops a helper: above the target, helpers finish on their own.
 
+Before that, only when the owner set `workflow.ready_low` (ORCH-4652, default 0 = off): with fewer tickets
+than that ready to start, up to `workflow.ready_fill` (default 8) move from Backlog to Ready, see refill().
+
 Budget numbers come from any add-on that writes `.orch/addons/<name>/budget.json` (the Usage add-on does,
 from its 30-second look); core never reads an add-on's own files. Schema `orch.budget/1`:
 
@@ -349,6 +352,7 @@ def _held_by_person(root: Path, tid: str) -> bool:
 
 
 NOT_HERE = "it was not put there on this computer (start it here, or set its status here again)"
+IN_BACKLOG = "it is in Backlog"
 
 
 def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
@@ -377,7 +381,7 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
         if not _factory_work(t, root):
             return "its run is not active"
     if t["status"] == "open" and not _factory_work(t, root):
-        return "it is in Backlog"  # ORCH-2502: Backlog is kept for later on purpose; nothing starts by itself
+        return IN_BACKLOG  # ORCH-2502: Backlog is kept for later on purpose; nothing starts by itself
     if not history.status_here(root, t):
         # ORCH-5298: with sync on, only a ticket this computer put where it is starts by itself; one that
         # arrived or was moved through sync waits for a person (asked last: it reads the local record)
@@ -385,11 +389,11 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
     return None
 
 
-def candidates(root: Path) -> list[dict]:
+def candidates(root: Path, every: list[dict] | None = None) -> list[dict]:
     """Tickets the dispatcher may start, in the order it starts them."""
     queued = {tid for tid, _ in runs_live.waiting_line(root)}
     rows = []
-    for t in tickets.list_all(root):
+    for t in tickets.list_all(root) if every is None else every:
         tid = t.get("id")
         if why_not(root, t, queued) is not None:
             continue
@@ -400,6 +404,143 @@ def candidates(root: Path) -> list[dict]:
         rows.append((prio, rank, due, t.get("created_at") or "", tid, t))
     rows.sort(key=lambda r: r[:5])
     return [{"ticket": r[4], "key": r[5].get("key") or r[4], "rank": ("run", "ready")[r[1]]} for r in rows]
+
+
+# ---------------------------------------------------------------- Backlog to Ready (ORCH-4652)
+
+_KEPT = re.compile(r"\W*(later|draft|plan|experiment|feature wish)\b", re.I)  # a title that says: not now
+_MOVED = "Moved to Ready by the dispatcher:"
+
+
+def _from_outside(t: dict, own: set[str]) -> bool:
+    """Someone outside asked for it or their words are on it (another workspace, a mail, a webhook, a tool):
+    a person here says when it starts (R3.2). `own`: the received items that are the person's own; an item
+    that is not one of them, or that this computer cannot look up, counts as from outside."""
+    r = (t.get("ext") or {}).get("relay")
+    if not isinstance(r, dict):
+        return False
+    frm = str(r.get("from") or "")
+    return bool(
+        r.get("outside")  # written with the ticket or the item; stays when the item is taken back
+        or r.get("origin") == "workspace"
+        or (frm and not frm.startswith("ph_"))
+        or r.get("group")  # other workspaces write in its chat
+        or any(m not in own for m in r.get("messages") or [])
+    )
+
+
+def _own_items(root: Path) -> set[str]:
+    from orch import inbox_drop, inbox_sorted
+
+    return {e["id"] for e in inbox_sorted.items(root) if inbox_drop.is_own(e)}
+
+
+def _plan_waits(t: dict) -> bool:
+    """The person has not said yes to this ticket's plan yet."""
+    return runs._plan_open(t) or any(
+        isinstance(q, dict)
+        and q.get("answer") is None
+        and not q.get("taken_back")
+        and (
+            str(q.get("text") or "").startswith(runs.PLAN_READY)
+            or (isinstance(q.get("card"), dict) and q["card"].get("kind") == "plan")
+        )
+        for q in t.get("questions") or []
+    )
+
+
+def _held_above(t: dict, by_id: dict[str, dict], own: set[str]) -> bool:
+    """A ticket above it has a plan the person has not said yes to, came from outside and still sits in
+    Backlog, or cannot be read (then nobody knows)."""
+    seen = set()
+    up = t.get("parent")
+    while isinstance(up, str) and up not in seen:
+        if up not in by_id:
+            return True
+        seen.add(up)
+        above = by_id[up]
+        if _plan_waits(above) or (above.get("status") == "open" and _from_outside(above, own)):
+            return True
+        up = above.get("parent")
+    return False
+
+
+def _moved_before(root: Path, t: dict) -> bool:
+    """The dispatcher moved it once already, so a person put it back: it stays in Backlog."""
+    return any(
+        h.get("by") == BY and str(h.get("text") or "").startswith(_MOVED) for h in history.lines(root, t)
+    )
+
+
+def _may_move(root: Path, t: dict, by_id: dict[str, dict], queued: set[str], own: set[str]) -> bool:
+    return (
+        t.get("status") == "open"
+        and bool(t.get("key"))  # a hidden session ticket has none
+        and not _KEPT.match(str(t.get("title") or ""))
+        and not any(
+            isinstance(v, dict) and v.get("role") in ("order", "crew") for v in (t.get("ext") or {}).values()
+        )  # a Factory run and its work start when a person presses Start
+        and not _from_outside(t, own)
+        and not _held_above(t, by_id, own)
+        and why_not(root, t, queued) == IN_BACKLOG  # nothing else holds it
+        and history.status_here(root, t)  # ORCH-5298: sync put it in Backlog: it is not moved here
+        and not _moved_before(root, t)
+    )
+
+
+def _to_ready(t: dict, line: str) -> None:
+    """The move and its line in one write: _moved_before reads the line."""
+    t["status"] = "ready"
+    t.pop("waits", None)  # as tickets.set_status does: no old wait comes back
+    tickets.add_history(t, BY, "Status open -> ready")
+    tickets.add_history(t, BY, line)
+
+
+def refill(root: Path, dry_run: bool = False) -> list[dict]:
+    """With fewer than `workflow.ready_low` tickets ready to start, move up to `workflow.ready_fill` from
+    Backlog to Ready (priority, then due date, then the oldest). Left alone: a person's ticket, a title that
+    starts with later, draft, plan, experiment or feature wish, anything under a plan that waits for a yes,
+    work from outside (another workspace, a mail, a webhook, a tool), a ticket sync put there, a Factory run,
+    whatever why_not holds, and a ticket it moved before."""
+    low = config.ready_low(root)
+    if not low or brake.paused(root) is not None:
+        return []
+    every = tickets.list_all(root)
+    if len(candidates(root, every)) >= low:
+        return []
+    by_id = {t["id"]: t for t in every if isinstance(t.get("id"), str)}
+    queued = {tid for tid, _ in runs_live.waiting_line(root)}
+    backlog = [t for t in every if t.get("status") == "open"]
+    backlog.sort(
+        key=lambda t: (
+            runs_live.PRIORITIES.index(tickets.priority(t)),
+            t["due"] if isinstance(t.get("due"), str) else "9999-99-99",
+            t.get("created_at") or "",
+            str(t.get("id")),
+        )
+    )
+    out: list[dict] = []
+    own = _own_items(root)
+    most = config.ready_fill(root)
+    for t in backlog:
+        if len(out) >= most:
+            break
+        if not _may_move(root, t, by_id, queued, own):
+            continue
+        if not dry_run:
+            line = f"{_MOVED} fewer than {low} ticket{'s were' if low != 1 else ' was'} ready to start."
+            try:
+                now_t = tickets.load(root, t["id"])
+                if not _may_move(root, now_t, by_id, queued, own):
+                    continue  # changed since the list was read
+                tickets.apply_op(
+                    root, t["id"], lambda tk, line=line: _to_ready(tk, line), by=BY,
+                    if_revision=now_t.get("revision"),
+                )  # fmt: skip
+            except Exception:  # noqa: BLE001 - one ticket that cannot move never stops the pass
+                continue
+        out.append({"ticket": t["id"], "key": t["key"]})
+    return out
 
 
 # ---------------------------------------------------------------- the pass
@@ -432,12 +573,16 @@ def _said(root: Path, tid: str, line: str) -> bool:
 
 
 def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) -> dict:
-    """One pass: {"on", "running", "target", ..., "started": [{"ticket", "key", "rank"}], "would": [...]}."""
+    """One pass: {"on", "running", "target", ..., "started": [{"ticket", "key", "rank"}], "would": [...],
+    "promoted": [{"ticket", "key"}]} (promoted: moved from Backlog to Ready, refill)."""
     if not config.dispatcher_on(root):
         return {"on": False}
+    promoted: list[dict] = []
+    with contextlib.suppress(Exception):  # filling Ready is extra: a problem there never holds the starts
+        promoted = refill(root, dry_run)
     running = working(root)
     tg = target(root, now, load)
-    res = {"on": True, "running": running, **tg, "started": [], "would": []}
+    res = {"on": True, "running": running, **tg, "started": [], "would": [], "promoted": promoted}
     free = tg["target"] - running
     if free <= 0 or tg["held"]:
         return res
@@ -482,6 +627,9 @@ def text(res: dict, dry_run: bool = False) -> str:
     if not res.get("on"):
         return ""
     head = f"Dispatcher: {res['running']} of {res['target']} helpers working ({res['why']})"
+    if res.get("promoted"):
+        verb = "would move to Ready: " if dry_run else "moved to Ready: "
+        head += f"; {verb}" + ", ".join(c["key"] for c in res["promoted"])
     if res["held"]:
         return f"{head}; no new helper: {res['held']}."
     picked = res["would"] if dry_run else res["started"]
