@@ -172,8 +172,8 @@ def _new(root: Path, names: list[str], pid: int) -> dict:
     }
 
 
-# A folder name may hold single spaces (C:\\Users\\Max Muster\\...) as long as the path goes on after it; the last
-# part ends at the first space, so the words after a path stay in the sentence.
+# A folder name may hold single spaces (C:\Users\Max Muster\...) as long as the path goes on after it; the
+# last part ends at the first space, so the words after a path stay in the sentence.
 _PATHISH = re.compile(r"(?:[A-Za-z]:)?(?:[\\/](?:[^\s\\/]+(?: [^\s\\/]+)+(?=[\\/])|[^\s\\/]+)){2,}[\\/]?")
 
 

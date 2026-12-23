@@ -582,3 +582,19 @@ def test_a_refused_post_reads_its_body_first(srv, ws):
     for _ in range(20):
         assert req(port, "POST", "/api/answer", "x" * 20000)[0] in (400, 403)
         assert req(port, "POST", "/api/nope", "x" * 2000)[0] == 405
+
+
+def test_a_refusal_with_umlauts_reaches_the_page_as_written_on_windows(tmp_path, monkeypatch):
+    """The core writes UTF-8. Windows reads a child's output in the computer's code page (cp1252) unless told
+    otherwise: "Zürich" came back garbled, and "Á" (a byte cp1252 does not have) stopped the read. The
+    stand-in decodes the way Windows does when no encoding is named."""
+    said = json.dumps({"error": "Zürich Ánna: not found", "code": "not_found"}, ensure_ascii=False)
+
+    def windows_run(argv, **kw):
+        text = said.encode("utf-8").decode(kw.get("encoding") or "cp1252", kw.get("errors") or "strict")
+        return subprocess.CompletedProcess(argv, 2, text, "")
+
+    monkeypatch.setattr(subprocess, "run", windows_run)
+    monkeypatch.setattr(review_server, "_person_grant", lambda root, env: ())
+    code, out = review_server.run_answer(tmp_path, ["review", "answer", "ORCH-1", "--json"])
+    assert code == 1 and out["error"] == {"code": "not_found", "message": "Zürich Ánna: not found"}

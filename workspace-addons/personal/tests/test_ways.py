@@ -306,7 +306,9 @@ def test_python3_in_a_way_in_means_orchs_own_python_on_windows(ws, monkeypatch):
     assert ways._resolve(["node", "read.js"], where) == ["node", "read.js"]
     # every shipped way in that Windows can use starts through this path
     doc = ways.tomllib.loads(
-        (ways.Path(ways.__file__).parent / "way_templates" / "outlook-calendar" / "way.toml").read_text("utf-8")
+        (ways.Path(ways.__file__).parent / "way_templates" / "outlook-calendar" / "way.toml").read_text(
+            "utf-8"
+        )
     )
     for argv in (doc["selfcheck"], *doc["actions"].values()):
         assert ways._resolve(argv, where)[0] == sys.executable
