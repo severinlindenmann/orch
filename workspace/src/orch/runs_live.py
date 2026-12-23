@@ -687,11 +687,18 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
 
 
 def line_hold(root: Path, tid: str) -> str | None:
-    """Why the start waiting in line on this ticket is held by auto_hold right now (it was no person's), else
-    None: `orch run status` and Home say it instead of "a place is free now"."""
+    """Why the start waiting in line on this ticket is held right now (it was no person's) by auto_hold or by
+    an add-on (startask.hold, ORCH-4807), else None: `orch run status` and Home say it instead of "a place is
+    free now"."""
     with contextlib.suppress(Exception):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        return auto_hold(root, tid, str(items[0].get("by") or "")) if items else None
+        by = str(items[0].get("by") or "") if items else ""
+        if not items or brake.is_person(by):
+            return None
+        why = auto_hold(root, tid, by)
+        if why is None and _start_held_by(root, tid):
+            why = str(tickets.load(root, tid)["waiting_on"].get("ref") or "").rstrip(".") or None
+        return why
     return None
 
 

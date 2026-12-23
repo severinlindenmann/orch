@@ -1274,6 +1274,10 @@ window.DOCS_SAMPLE = {
       "add a server once; a program goes after two dashes"
      ],
      [
+      "orch mcp add <name> --url <address> --block <tool>",
+      "leave single tools out, for example to keep a drive read-only"
+     ],
+     [
       "orch mcp ok <name> --seen <version>",
       "a person's OK for a new or changed server"
      ],
@@ -3074,8 +3078,8 @@ window.DOCS_SAMPLE = {
       "only when you ask"
      ],
      [
-      "orch usage pace on",
-      "use the subscription furthest behind its even weekly pace first"
+      "orch usage pace off",
+      "keep your own order of the subscriptions"
      ],
      [
       "orch usage show copilot on",
