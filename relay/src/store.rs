@@ -874,11 +874,12 @@ pub fn related(c: &Connection, me: &str) -> Vec<String> {
 }
 
 /// Raise `version` by 1 and send one refresh-hint to each existing workspace in `ws` (replacing an unread one).
+/// None for an unlinked workspace (ORCH-2798: nothing is stored for it; linking it again starts with a refresh).
 pub fn bump_and_hint(c: &Connection, key: &Key, ws: &[String]) -> rusqlite::Result<i64> {
     let v = bump_version(c)?;
     let mut seen = std::collections::HashSet::new();
     for w in ws {
-        if !seen.insert(w.clone()) || !ws_exists(c, w) {
+        if !seen.insert(w.clone()) || !ws_exists(c, w) || crate::idle::unlinked(c, w) {
             continue;
         }
         c.execute(
@@ -1008,6 +1009,8 @@ pub fn purge_each(
             )
         })?;
     }
+    // ORCH-4940: no message to or from a device that ended this long ago is left
+    hold(&|c| c.execute("DELETE FROM person_devices WHERE ended_at<?1", [cutoff]))?;
     hold(&|c| {
         // replay marks of verified webhooks: as long as messages, and none for a removed webhook
         c.execute(
