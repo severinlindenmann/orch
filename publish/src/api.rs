@@ -63,6 +63,8 @@ fn who_json(st: &State, w: &Workspace) -> Value {
         "link_previews": w.link_previews,
         "max_file_mb": st.cfg.max_file_mb, "default_days": st.cfg.default_days, "max_days": st.cfg.max_days,
         "own_domains": crate::domains::guide(st),
+        // plain download links (ORCH-5069): the right is `rights.raw`
+        "raw_max_mb": st.cfg.raw_max_mb, "raw_max_hours": crate::rawfiles::MAX_HOURS,
     })
 }
 
@@ -210,6 +212,18 @@ pub async fn upload_turn(
     cap: usize,
     too_big: &str,
 ) -> ApiResult<UploadTurn> {
+    upload_turn_of(st, &st.uploads, ws, h, cap, too_big).await
+}
+
+/// `upload_turn` among the turns of `turns`: plain files have their own (`rawfiles`), they need no memory.
+pub async fn upload_turn_of(
+    st: &State,
+    turns: &std::sync::Arc<tokio::sync::Semaphore>,
+    ws: &str,
+    h: &HeaderMap,
+    cap: usize,
+    too_big: &str,
+) -> ApiResult<UploadTurn> {
     let announced = h
         .get(axum::http::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -219,7 +233,7 @@ pub async fn upload_turn(
     }
     let place = WsPlace::take(st, ws)?;
     let wait = std::time::Duration::from_millis(st.cfg.upload_wait_ms);
-    let permit = tokio::time::timeout(wait, st.uploads.clone().acquire_owned())
+    let permit = tokio::time::timeout(wait, turns.clone().acquire_owned())
         .await
         .map_err(|_| ApiError::new(503, "busy", "Publish is busy. Try again in a moment."))?
         .map_err(ApiError::internal)?;
@@ -239,55 +253,85 @@ pub async fn read_body(
     cap: usize,
     too_big: &str,
 ) -> ApiResult<Bytes> {
-    use http_body_util::BodyExt;
-    let started = std::time::Instant::now();
-    let total = std::time::Duration::from_secs(st.cfg.upload_secs);
-    let idle = std::time::Duration::from_secs(st.cfg.upload_idle_secs);
-    let grace = std::time::Duration::from_secs(st.cfg.upload_grace_secs);
-    // bytes per second; 0 = no floor
-    let min_bps = st.cfg.upload_min_kbps.saturating_mul(1024) as f64;
-    let slow = || {
-        ApiError::new(
-            408,
-            "request_timeout",
-            "The upload was too slow or took too long. Try again.",
-        )
-    };
-    let mut body = body;
+    let mut paced = Paced::new(st, body, st.cfg.upload_secs);
     let mut buf: Vec<u8> = Vec::new();
-    loop {
-        let left = total.saturating_sub(started.elapsed());
-        let mut wait = left.min(idle);
-        if min_bps > 0.0 {
-            // the next bytes must come before the average falls below the floor (not only checked when a
-            // chunk arrives, so a stalled upload cannot keep its turn until the idle limit)
-            let behind = grace
-                .max(std::time::Duration::from_secs_f64(
-                    buf.len() as f64 / min_bps,
-                ))
-                .saturating_sub(started.elapsed());
-            wait = wait.min(behind);
+    while let Some(data) = paced.next().await? {
+        if buf.len() + data.len() > cap {
+            return Err(ApiError::too_large(too_big));
         }
-        let next = tokio::time::timeout(wait, body.frame())
-            .await
-            .map_err(|_| slow())?;
-        let Some(frame) = next else { break };
-        let frame = frame.map_err(|_| ApiError::invalid("The upload was interrupted."))?;
-        if let Ok(data) = frame.into_data() {
-            let age = started.elapsed();
-            if min_bps > 0.0
-                && age >= grace
-                && ((buf.len() + data.len()) as f64) < min_bps * age.as_secs_f64()
+        buf.extend_from_slice(&data);
+    }
+    Ok(Bytes::from(buf))
+}
+
+/// A request body read piece by piece under the clock of `read_body` (total, idle, slowest pace).
+pub struct Paced {
+    body: Body,
+    started: std::time::Instant,
+    total: std::time::Duration,
+    idle: std::time::Duration,
+    grace: std::time::Duration,
+    /// bytes per second; 0 = no floor
+    min_bps: f64,
+    got: usize,
+}
+
+impl Paced {
+    pub fn new(st: &State, body: Body, total_secs: u64) -> Self {
+        Paced {
+            body,
+            started: std::time::Instant::now(),
+            total: std::time::Duration::from_secs(total_secs),
+            idle: std::time::Duration::from_secs(st.cfg.upload_idle_secs),
+            grace: std::time::Duration::from_secs(st.cfg.upload_grace_secs),
+            min_bps: st.cfg.upload_min_kbps.saturating_mul(1024) as f64,
+            got: 0,
+        }
+    }
+
+    /// The next bytes, None at the end; 408 when they come too late.
+    pub async fn next(&mut self) -> ApiResult<Option<Bytes>> {
+        use http_body_util::BodyExt;
+        let slow = || {
+            ApiError::new(
+                408,
+                "request_timeout",
+                "The upload was too slow or took too long. Try again.",
+            )
+        };
+        loop {
+            let left = self.total.saturating_sub(self.started.elapsed());
+            let mut wait = left.min(self.idle);
+            if self.min_bps > 0.0 {
+                // the next bytes must come before the average falls below the floor (not only checked when a
+                // chunk arrives, so a stalled upload cannot keep its turn until the idle limit)
+                let behind = self
+                    .grace
+                    .max(std::time::Duration::from_secs_f64(
+                        self.got as f64 / self.min_bps,
+                    ))
+                    .saturating_sub(self.started.elapsed());
+                wait = wait.min(behind);
+            }
+            let next = tokio::time::timeout(wait, self.body.frame())
+                .await
+                .map_err(|_| slow())?;
+            let Some(frame) = next else { return Ok(None) };
+            let frame = frame.map_err(|_| ApiError::invalid("The upload was interrupted."))?;
+            let Ok(data) = frame.into_data() else {
+                continue;
+            };
+            let age = self.started.elapsed();
+            if self.min_bps > 0.0
+                && age >= self.grace
+                && ((self.got + data.len()) as f64) < self.min_bps * age.as_secs_f64()
             {
                 return Err(slow());
             }
-            if buf.len() + data.len() > cap {
-                return Err(ApiError::too_large(too_big));
-            }
-            buf.extend_from_slice(&data);
+            self.got += data.len();
+            return Ok(Some(data));
         }
     }
-    Ok(Bytes::from(buf))
 }
 
 pub async fn files_post(
@@ -362,6 +406,7 @@ pub async fn files_list(
             if let Some(s) = crate::bigfiles::file_stored(&st, &f.id) {
                 v["stored"] = json!(s);
             }
+            crate::rawfiles::describe(&st, f, &mut v);
             v
         })
         .collect();

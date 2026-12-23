@@ -133,6 +133,15 @@ def add_parsers(sub, common) -> None:
     x.add_argument(
         "--replace", metavar="ID", help="swap the content of this file (f_...), the link stays the same"
     )
+    x.add_argument(
+        "--raw",
+        action="store_true",
+        help="a plain download link for a program such as a print shop's: not encrypted, needs --yes",
+    )
+    x.add_argument("--hours", type=int, help="with --raw: the link ends after N hours (1-168, default 24)")
+    x.add_argument(
+        "--yes", action="store_true", help="with --raw: the person agreed to share this file unencrypted"
+    )
     g = x.add_mutually_exclusive_group()
     g.add_argument(
         "--preview",
@@ -747,7 +756,11 @@ def _run_publish(args, root: Path, out) -> None:
             "Secret check passed. Nothing was uploaded."
             + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else ""),
         )
+    elif sub == "file" and args.raw:
+        _run_raw(args, root, out)
     elif sub == "file":
+        if args.hours is not None or args.yes:
+            raise Refused("--hours and --yes only go with --raw. Use --days for a normal link.")
         with net.working(f"Encrypting and uploading {Path(args.path).name}"):
             r = publish.share_file(
                 root,
@@ -829,6 +842,7 @@ def _run_publish(args, root: Path, out) -> None:
             pin = "  (pinned)" if f.get("pinned") else ""
             # only when the server keeps big files in S3 (ORCH-4026)
             where = "  in S3" if f.get("stored") == "s3" else ""
+            where += "  plain link, not encrypted" if f.get("raw") else ""
             lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{where}{pin}")
         for a in r["apps"]:
             vis = publish.describe(a)
@@ -906,6 +920,30 @@ def _run_publish(args, root: Path, out) -> None:
         out(args, {"ok": True, "deleted": args.id}, f"Deleted the {kind} {args.id}.")
     elif sub == "env":
         _run_env(args, root, out)
+
+
+def _run_raw(args, root: Path, out) -> None:
+    """orch publish file <path> --raw: a plain link (ORCH-5069)."""
+    for flag, given in (
+        ("--days", args.days is not None),
+        ("--permanent", args.permanent),
+        ("--note", args.note),
+        ("--replace", args.replace),
+        ("--preview", args.preview),
+        ("--no-preview", args.no_preview),
+        ("--preview-text", args.preview_text),
+    ):
+        if given:
+            raise Refused(f"{flag} does not go with --raw. A plain link takes only --hours and --ticket.")
+    with net.working(f"Uploading {Path(args.path).name}"):
+        r = publish.share_raw(root, Path(args.path), args.hours, args.ticket, args.yes)
+    out(
+        args,
+        r,
+        f"Shared {r['name']} ({_size(r['size'])}), {_exp(r['expires_at'])}. "
+        f"Plain download link:\n{r['link']}\n"
+        f"{publish.RAW_WORDS} Stop it: orch publish delete {r['id']}",
+    )
 
 
 def _preview_line(p: dict, ident: str) -> str:
