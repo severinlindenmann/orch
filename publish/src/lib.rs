@@ -4,6 +4,7 @@ pub mod api;
 pub mod appenv;
 pub mod apps;
 pub mod bigfiles;
+pub mod card;
 pub mod cli;
 pub mod config;
 pub mod db;
@@ -13,6 +14,7 @@ pub mod err;
 pub mod files;
 pub mod listen;
 pub mod look;
+pub mod preview;
 pub mod ranges;
 pub mod runner;
 pub mod s3;
@@ -78,6 +80,8 @@ pub struct Inner {
     /// per workspace: when it stored its last new own-domain names (`domains::set`, at most a few an hour)
     pub domain_names: Mutex<std::collections::HashMap<String, Vec<i64>>>,
     pub http: Http,
+    /// chat preview cards drawn so far
+    pub cards: card::Cards,
     /// key for private-app capability paths (`/a/<name>/~<cap>/`)
     pub app_key: [u8; 32],
     pub sleep: SleepState,
@@ -145,6 +149,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         uploading: Mutex::new(Default::default()),
         domain_names: Mutex::new(Default::default()),
         http,
+        cards: Default::default(),
         app_key,
         sleep: SleepState::new(),
         dns_fixed: Mutex::new(None),
@@ -173,6 +178,11 @@ pub fn public_router(st: State) -> Router {
                 .patch(api::files_patch)
                 .put(axum::handler::Handler::layer(api::files_put, big)),
         )
+        .route(
+            "/v1/files/:id/preview",
+            axum::routing::put(preview::put).delete(preview::delete),
+        )
+        .route("/v1/preview-frame", get(preview::frame))
         .route("/v1/apps", get(api::apps_list))
         .route(
             "/v1/apps/:name",
@@ -196,6 +206,9 @@ pub fn public_router(st: State) -> Router {
         .route("/f/:id", get(files::page))
         .route("/f/:id/blob", get(files::blob))
         .route("/f/:id/meta", get(files::meta))
+        .route("/f/:id/card.png", get(preview::card_png))
+        .route("/f/:id/preview.jpg", get(preview::preview_jpg))
+        .route("/_/link-ended.png", get(preview::ended_png))
         .route("/a/:name", any(apps::serve_root))
         .route("/a/:name/", any(apps::serve_root))
         .route("/a/:name/*rest", any(apps::serve))
