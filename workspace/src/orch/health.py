@@ -966,6 +966,34 @@ def signed_out(root: Path, agent: str | None = None) -> dict | None:
     return None
 
 
+def sign_in_command(helper: str) -> str | None:
+    """The terminal command that signs in to a built-in helper tool, else None."""
+    r = next((x for x in helper_recipes() if x["name"] == helper), None)
+    if not r:
+        return None
+    renew = (adapters.load(helper).get("login") or {}).get("renew") or []
+    return r.get("sign_in") or (" ".join([r["command"][0], *renew]) if renew else None)
+
+
+def refuse_signed_out(root: Path, agent: str, again: str) -> None:
+    """ORCH-4887: a start somebody asked for on a helper tool that is signed out is refused with the waiting
+    line and its next step (again: the start command). The saved result can be older than a sign-in just done
+    in a terminal, so this one login is asked again first (its status command, no AI call)."""
+    if not signed_out(root, agent):
+        return
+    if not os.environ.get("ORCH_NO_HEALTH_CHECK"):  # tests: never the real tools
+        with contextlib.suppress(Exception):  # a check that cannot run leaves the saved result
+            check(root, only=adapters.load(agent, root)["adapter"], go_on=False)
+    out = signed_out(root, agent)
+    if not out:
+        return
+    how = sign_in_command(out["helper"])
+    first = f"run {how}" if how else f"sign in to {out['label']}"
+    e = Refused(f"{out['line']}. No helper started. Next: {first}, then {again}")
+    e.extra = {"signin": True}
+    raise e
+
+
 # ------------------------------------------------------------------------------------------------ by itself
 
 CHECK_EVERY = 15 * 60  # seconds a result stays fresh

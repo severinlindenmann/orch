@@ -87,7 +87,7 @@ test('O-12: the Tasks tab holds the one compact list: a tick, the title, one gre
   const menu = keyed(first, 'task-menu-c1');
   assert.match(menu.attrs.className, /menu-layer/, 'the "…" opens in the top layer');
   assert.deepEqual(nodes(menu).filter(n => n.attrs.role === 'menuitem').map(text), ['Edit', 'Move down', 'Open again', 'Remove'], 'the first done task: no Move up, Open again instead of Won\'t do');
-  assert.equal(rows[0].attrs.draggable, 'true', 'a row is dragged to its place');
+  assert.ok(nodes(rows[0]).some(n => n.attrs.className === 'menu-grip' && n.attrs.draggable === 'true'), 'a row is dragged to its place by its grip');
   assert.equal(keyed(first, 'task-title-c1').tag, 'button', 'a click on the title edits it in place');
 });
 

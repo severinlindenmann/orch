@@ -84,6 +84,9 @@ def add_profile(f: Fake, extra: dict) -> None:
 
     def patch_me(m, q, body):
         req = json.loads(body)
+        if req.keys() & {"show_on_shared_pages", "link_previews"}:  # look fields apply at once
+            f.me = {**f.me, **req}
+            return 200, f.me
         d, t = req.get("description"), req.get("tags")
         if d is not None and (not isinstance(d, str) or len(d) > 280):
             return 422, {"error": "invalid", "message": "description must be at most 280 characters."}
@@ -100,7 +103,7 @@ def add_profile(f: Fake, extra: dict) -> None:
 
 def make_publish() -> Fake:
     f = Fake()
-    f.files, f.apps, f.file_sizes = {}, {}, {}
+    f.files, f.apps, f.file_sizes, f.previews = {}, {}, {}, {}
     add_profile(
         f,
         {
@@ -138,6 +141,7 @@ def make_publish() -> Fake:
                         "size": f.file_sizes[i],
                         "created_at": "2026-11-04T10:05:00Z",
                         "expires_at": None,
+                        "preview": f.previews.get(i),
                     }
                     for i, v in f.files.items()
                 ],
@@ -153,6 +157,18 @@ def make_publish() -> Fake:
         return 204, None
 
     f.route("DELETE", r"/v1/files/(f_[a-z0-9]+)", del_file)
+
+    def put_preview(m, q, b):
+        kind = json.loads(b)["kind"]
+        f.previews[m.group(1)] = kind
+        return 200, {"id": m.group(1), "kind": kind, "title": f"A {kind} from Pilatus Workspace"}
+
+    def del_preview(m, q, b):
+        f.previews.pop(m.group(1), None)
+        return 204, None
+
+    f.route("PUT", r"/v1/files/(f_[a-z0-9]+)/preview", put_preview)
+    f.route("DELETE", r"/v1/files/(f_[a-z0-9]+)/preview", del_preview)
 
     def put_app(m, q, body):
         name = m.group(1)

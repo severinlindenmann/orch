@@ -76,6 +76,13 @@ def today(root: Path, who: Who) -> dict:
             tile.update(_calendar_tile(root, p, needs, who))
         elif name == "meetings":
             tile.update(_meetings_tile(root, p, needs, who))
+        elif name == "mac":
+            try:
+                tile.update(_mac_tile(root, needs))
+            except Exception:  # noqa: BLE001 - odd saved state never breaks Home; the This Mac page says more
+                tile.update(
+                    {"state": "attn", "status": "Open to see", "line": "Open This Mac to see your Macs."}
+                )
         elif name in store.INBOX_PARTS:
             tile.update(_inbox_tile(root, name, p, needs, who))
             if name == "messages":
@@ -162,7 +169,13 @@ def helper_uses(name: str, p: dict) -> str:
             return "nothing, never the sound"
         return f"{read} · never the sound"
     if name == "mac":
-        off = [k for k, v in (p.get("features") or {}).items() if v is False]
+        from . import mac as mac_mod
+
+        off = [
+            mac_mod.ACTIONS[acts[0]][0]
+            for k, acts in mac_mod.FEATURES.items()
+            if not mac_mod.feature_on(p, k)
+        ]
         return "what your Mac allows" + (f" · off here: {', '.join(off)}" if off else "")
     if name in store.INBOX_PARTS:
         what = "mail" if name == "mail" else "chats"
@@ -177,6 +190,56 @@ def helper_uses(name: str, p: dict) -> str:
         }[p["read"]]
         return f"{read} · {'drafts only, never send' if p['write'] == 'add' else 'no drafts'}"
     return "nothing"
+
+
+def _mac_tile(root: Path, needs: list) -> dict:
+    """This Mac on Home: the Macs as last seen (no relay call here), a check that waits, a Mac that changed."""
+    from . import mac as mac_mod
+
+    st = mac_mod.load(root)
+    macs = [m for m in st["macs"].values() if m.get("listed")]
+    for m in macs:
+        if m.get("changed_ms") and not m.get("checked"):
+            needs.append(
+                {
+                    "part": "mac",
+                    "title": f"{m.get('name') or 'Your Mac'} needs a new check",
+                    "text": "This Mac · it is not the Mac you checked. Helpers cannot use it until you check the codes again",
+                    "action": "See what to do",
+                    "tone": "bad",
+                }
+            )
+    code = mac_mod.pending_code(st)
+    if code:
+        needs.append(
+            {
+                "part": "mac",
+                "title": f"Check the codes for {code.get('name') or 'your Mac'}",
+                "text": "This Mac · type this workspace's code on your Mac, then your Mac's code here",
+                "action": "Check the codes",
+                "tone": "needs",
+            }
+        )
+    if not macs:
+        return {"state": "attn", "status": "Not ready yet", "line": "Sign in on your Mac in orch Companion."}
+    if any(m.get("changed_ms") and not m.get("checked") for m in macs):
+        n = sum(1 for m in macs if m.get("changed_ms") and not m.get("checked"))
+        return {"state": "stopped", "status": f"{n} of {len(macs)} stopped", "macs": _mac_rows(macs)}
+    if not any(m.get("checked") for m in macs):
+        return {"state": "attn", "status": "Waiting for its check", "macs": _mac_rows(macs)}
+    online = any(m.get("online") and m.get("checked") for m in macs)
+    return {
+        "state": "online" if online else "ok",
+        "status": "Online" if online else "Away",
+        "macs": _mac_rows(macs),
+    }
+
+
+def _mac_rows(macs: list[dict]) -> list[dict]:
+    return [
+        {"name": m.get("name") or "Mac", "online": bool(m.get("online")), "last_seen": m.get("last_seen")}
+        for m in macs[:3]
+    ]
 
 
 def _calendar_tile(root: Path, p: dict, needs: list, who: Who) -> dict:
@@ -1073,8 +1136,8 @@ def to_orch_inbox(root: Path, who: Who, iid: str) -> dict:
     """ORCH-4006: Send to Inbox. The person copies one mail into the workspace's Inbox (from outside, source
     mail): the mail as a file (from, to, cc, date, subject, text) and its subject as the words. Read only: the
     mail source is only read (`show`), nothing is sent or changed there. A mail waits in the Inbox until a
-    person puts it on a ticket (it is never matched by itself: a From line can be forged) and never starts a
-    helper. The same mail again stays one item."""
+    person puts it on a ticket, or by itself when mail sorting is on and it names a clear booking code
+    (ORCH-4499: a From line can be forged, so nothing else counts), and never starts a helper. The same mail again stays one item."""
     need_person(who, "send a mail to the Inbox")
     try:
         from orch import inbox_drop

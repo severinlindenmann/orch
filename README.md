@@ -16,6 +16,8 @@
   <a href="#-quick-start">Quick start</a> ·
   <a href="#-who-is-it-for">Who it is for</a> ·
   <a href="#-what-you-get">Features</a> ·
+  <a href="#-why-not-another-tool">Compare</a> ·
+  <a href="SECURITY.md">Security</a> ·
   <a href="#-see-it">Screens</a> ·
   <a href="#-how-it-fits-together">How it works</a> ·
   <a href="#-add-ons">Add-ons</a> ·
@@ -139,6 +141,34 @@ A small Python package with a manifest: a command, a skill, a dashboard page. [H
 </tr>
 </table>
 
+## 🤔 Why not another tool?
+
+Maybe another one fits you better. These are the ones people ask about, checked in their own documentation on
+22 December 2026. Several work well next to orch.
+
+| Tool | Choose it when | What orch does differently |
+|---|---|---|
+| **[Claude Code](https://code.claude.com/docs/en/interactive-mode)** alone<br>its task list, hooks and phone app | One agent tool is enough and you like to follow the conversation. Nothing extra to install (on the newest models you switch the task list on yourself). A [hook](https://code.claude.com/docs/en/hooks) you write can stop a task from being marked done, and [Remote Control](https://code.claude.com/docs/en/remote-control) brings the session to iPhone and Android. | The ticket outlives the session and the tool: proof, questions and history stay in your project, for any agent. The proof rule is there without writing a hook. |
+| **[GitHub Issues with agents](https://docs.github.com/en/copilot/concepts/agents/about-third-party-coding-agents)**<br>Copilot, Claude, Codex | Your work is code on GitHub and your team already lives there. Agents can run in the cloud with your laptop closed, and the result is a pull request to review. | Works without GitHub or git, on your own computer, also for work that is not code. |
+| **[Backlog.md](https://github.com/MrLesk/Backlog.md)** | You want the closest thing to orch, but smaller and more mature: Markdown tasks in git, a board in the terminal and browser, and an inbox for the agent's questions. A task with unchecked criteria cannot be closed without `--force`. | A ticked box is not enough: each task needs its evidence attached. orch also starts and watches the agents, and asks you on your phone. |
+| **[Vibe Kanban](https://github.com/BloopAI/vibe-kanban)** | You want a board where each agent has its own branch, with comments on the diff and a preview of your app, for ten or more agent tools. Its company [closed in April 2026](https://vibekanban.com/shutdown); the community carries it on. | Built around proof and decisions, not around reviewing diffs. No diff comments or app preview like theirs. |
+| **[claude-squad](https://github.com/smtg-ai/claude-squad)** | You live in the terminal and want several agents side by side, each in its own git copy. Small and quick to learn. | Keeps what was decided and proven after the session ends, and has a dashboard for people who do not use a terminal. |
+| **[Conductor](https://www.conductor.build/docs)** | You write code on a Mac and want the most polished app for parallel agents: diffs, checks, merging, cloud workspaces and an iPhone app. The Mac app is free today, but not open source. | Open source, also on Windows and Linux, and not only for code. |
+
+**Where orch is weaker today:** it is a young prototype with a small community, it has more parts to learn than most of
+these, there is no hosted version, and the phone app is iPhone only. If you only want several coding agents in
+parallel, claude-squad or Conductor gets you there faster.
+
+Something wrong or out of date here? [Tell us](https://github.com/severinlindenmann/orch/issues/new).
+
+## 🔐 What leaves your machine
+
+**orch itself sends your tickets nowhere:** no account, no telemetry. Your agent still talks to its own provider, as it
+does without orch. Relay and publish are optional and run on your own server: the relay's admin can read messages;
+published files are end-to-end encrypted.
+
+**[Read exactly what leaves, what your agent may do without asking, and what orch does not protect →](SECURITY.md)**
+
 ## 🚀 Quick start
 
 ```sh
@@ -151,6 +181,8 @@ orch start                   # opens the dashboard in your browser
 Windows (PowerShell): `irm https://raw.githubusercontent.com/severinlindenmann/orch/main/install.ps1 | iex`.
 No admin rights and no git needed. orch is a plain Python tool: it never installs or needs an `.exe` or a Mac app.
 Then just tell your agent what you want: it makes the ticket itself.
+
+**New here?** [orch in 5 minutes with Claude Code](docs/setup-guide.md) shows every step with a picture.
 
 <p align="center"><img src="docs/images/readme/orch-terminal.svg" alt="A terminal: orch init, a new ticket, a task, a question for a person, and orch needs listing what waits for you" width="760"></p>
 
@@ -361,7 +393,8 @@ More: [tickets](docs/workspace.md) · [agents](docs/agents.md) · [add-ons](docs
 ### Build your own add-on
 
 An add-on is a small Python package with a manifest: it brings a command, a skill for your agent and, if you like, a
-dashboard page. Try yours with `orch addon add ./my-addon`.
+dashboard page. Try yours with `orch addon add ./my-addon`. Start with the simplest kind, one Python file:
+[write your own add-on](docs/write-an-addon.md).
 
 <details>
 <summary><b>Show the add-on guide</b></summary>

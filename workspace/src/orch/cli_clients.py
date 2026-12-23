@@ -7,6 +7,7 @@ import contextlib
 import getpass
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -150,6 +151,21 @@ def add_parsers(sub, common) -> None:
     x.add_argument(
         "--replace", metavar="ID", help="swap the content of this file (f_...), the link stays the same"
     )
+    g = x.add_mutually_exclusive_group()
+    g.add_argument(
+        "--preview",
+        choices=("page", "pixelate"),
+        help="page: show the first page of a PDF in chats; pixelate: show a picture as a rough mosaic",
+    )
+    g.add_argument("--no-preview", action="store_true", help="chats show only that it is a private file")
+    x.add_argument(
+        "--preview-text", metavar="TEXT", help="one line under the title in chats, not encrypted (up to 160)"
+    )
+    x = pub.add_parser("preview", parents=[common], help="take the chat preview of a shared file away")
+    x.add_argument("id")
+    x.add_argument(
+        "--off", action="store_true", required=True, help="the link stays, chats show a private card"
+    )
     x = pub.add_parser("extend", parents=[common], help="keep a shared file longer (same link)")
     x.add_argument("id")
     x.add_argument("--days", type=int, required=True, help="from today, 1-90 (never shorter than now)")
@@ -280,6 +296,9 @@ def add_parsers(sub, common) -> None:
     rel.add_parser(
         "needs", parents=[common], help="Home lines: a new contact your admin connected (no network)"
     )
+    x = rel.add_parser("act", parents=[common], help="what a button of a Home line does")
+    x.add_argument("verb", choices=("done",))
+    x.add_argument("target", help="message id")
     _add_profile(rel)
     _add_contacts(rel, common)
     x = rel.add_parser("inbox", parents=[common], help="pull new messages")
@@ -755,7 +774,15 @@ def _run_publish(args, root: Path, out) -> None:
     elif sub == "file":
         with net.working(f"Encrypting and uploading {Path(args.path).name}"):
             r = publish.share_file(
-                root, Path(args.path), args.days, args.permanent, args.note, args.replace, args.ticket
+                root,
+                Path(args.path),
+                args.days,
+                args.permanent,
+                args.note,
+                args.replace,
+                args.ticket,
+                preview="off" if args.no_preview else args.preview,
+                preview_text=args.preview_text,
             )
         out(
             args,
@@ -763,7 +790,16 @@ def _run_publish(args, root: Path, out) -> None:
             f"{'Replaced' if args.replace else 'Shared'} {r['name']} ({_size(r['size'])}), "
             f"{_exp(r['expires_at'])}. Open this link:\n{r['link']}"
             + (f"\nFiles: {', '.join(r['files'])}" if r.get("files") else "")
-            + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else ""),
+            + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else "")
+            + _preview_line(r["preview"], r["id"]),
+        )
+    elif sub == "preview":
+        r = publish.preview_off(root, args.id)
+        out(
+            args,
+            r,
+            f"Preview removed from {r.get('name') or args.id}. The link still works. "
+            "Chat apps that already showed the preview may keep it.",
         )
     elif sub == "extend":
         r = publish.extend(root, args.id, args.days)
@@ -894,6 +930,17 @@ def _run_publish(args, root: Path, out) -> None:
         out(args, {"ok": True, "deleted": args.id}, f"Deleted the {kind} {args.id}.")
     elif sub == "env":
         _run_env(args, root, out)
+
+
+def _preview_line(p: dict, ident: str) -> str:
+    """What chats show for the link, with the picture to look at."""
+    if p["on"]:
+        pic = f" Picture: {p['file']}." if p.get("file") else ""
+        return (
+            f'\nChats show a preview, not encrypted: "{p["title"]}".{pic} '
+            f"Take it away: orch publish preview {ident} --off"
+        )
+    return "\nChats show only that it is a private file." + (f" {p['why']}" if p.get("why") else "")
 
 
 def _env_text(r: dict, did: str) -> str:
@@ -1342,9 +1389,17 @@ def _run_relay(args, root: Path, out) -> None:
                 f"{len(waiting)} message(s) wait for the sender's key; the next pull checks them again. "
                 "Next: orch relay refresh"
             )
+        if held := relay.held_back(root):  # ORCH-4802: said in one line, its words are not quoted
+            shown.append(
+                f"{held} message(s) could not be handled yet. orch tries again at the next pull; one that "
+                "keeps failing is set aside and shown on Home. Next: orch relay inbox"
+            )
         if not shown:  # ORCH-4288: a reply another reader passed on to a ticket: say where it went
             shown = _passed_on_lines(root)
         out(args, data, "\n".join(shown) or "No new messages.")
+    elif sub == "act":  # ORCH-4802: OK on the Home line of a message that was set aside
+        r = relay.done(root, args.target)
+        out(args, r, "Done.")
     elif sub == "done":
         r = relay.done(root, args.id)
         txt = "Marked as handled." if r["new"] else "That message was already handled."
@@ -1593,7 +1648,9 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
     if args.summary and not args.text:
         raise Refused("--summary goes with a text: the summary first, the text opens under Details.")
     # ORCH-2539 (message-standard.md 4.1): a helper's text longer than a summary needs --summary
-    summary = msgsummary.require(args.text, args.summary)
+    summary = msgsummary.require(
+        args.text, args.summary, command=f"orch relay send {shlex.quote(str(args.workspace))}"
+    )
     text = f"{summary}\n\n{args.text}" if summary else args.text  # section 7: v1 text = summary, details
     if args.file:
         return relay.send_file(root, args.workspace, Path(args.file), text or None, t, args.reply_to)
@@ -1771,6 +1828,7 @@ def _dropped_line(root: Path, d: dict, refused: bool = False) -> str:
 
 def _inbox_line(i: dict, root: Path) -> str:
     m, b = i["message"], i["message"].get("body", {})
+    b = b if isinstance(b, dict) else {}  # ORCH-4802: a message set aside may hold anything
     kind = {
         "text": "Message",
         "file": "File",
@@ -1780,6 +1838,7 @@ def _inbox_line(i: dict, root: Path) -> str:
         "refresh-hint": "Update",
         "webhook": "Webhook",
         "answer": "Answer",
+        "control": "Note",
     }.get(m["type"], m["type"])
     at = f" ({net.when(m['created_at'])})" if m.get("created_at") else ""
     head = f"{kind} from {relay.name_of(root, m['from'])}{at}"

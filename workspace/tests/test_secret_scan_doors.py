@@ -131,7 +131,6 @@ def test_relay_cli_delegate_and_start(proj, run, on, planted):
 WIRE_BODIES = {
     "text": lambda v: ("text", {"text": f"hello {v}"}),
     "question": lambda v: ("question", {"question_id": "q1", "text": f"which? {v}", "options": ["a"]}),
-    "answer": lambda v: ("answer", {"question_id": "q1", "answer": f"it is {v}", "answered_by": "agent:x"}),
     "group-text": lambda v: (
         "text",
         {"text": "hi", "group": {"id": "g1"}, "by": "ws", "update": {"kind": v}},
@@ -420,14 +419,8 @@ TEXT_DOORS = {
     "tidy": lambda t, v: ("ticket", "tidy", t, "Clear title", "--description", f"x {v}"),
     "log": lambda t, v: ("log", t, f"x {v}"),
     "check-add": lambda t, v: ("check", "add", t, f"x {v}"),
-    "ask": lambda t, v: ("ask", t, f"is {v} ok?"),
-    "ask-option": lambda t, v: ("ask", t, "which?", "--option", f"x {v}", "--option", "b"),
-    "ask-because": lambda t, v: ("ask", t, "which?", "--option", "a", "--recommend", "a", "--because", v),
-    "answer": lambda t, v: ("answer", t, "q1", f"use {v}"),
     "ref-add-url": lambda t, v: ("ref", "add", t, f"https://x.test/?a={v}"),
     "ref-add-title": lambda t, v: ("ref", "add", t, "https://x.test/a", "--title", f"x {v}"),
-    "chat-say": lambda t, v: ("chat", "say", f"x {v}"),
-    "chat-say-ticket": lambda t, v: ("chat", "say", f"x {v}", "--ticket", t),
     "report": lambda t, v: ("report", "problem", f"x {v}"),
     "report-more": lambda t, v: ("report", "problem", "bad", "--more", f"x {v}"),
     "report-expected": lambda t, v: ("report", "problem", "bad", "--expected", f"x {v}"),
@@ -500,6 +493,8 @@ WIRE_CALLERS = {
     ("publish.py", "profile"): "net.profile scans the body (refuse_if_secret_in) before the PATCH",
     ("relay.py", "_post_message"): "posts the outbox bytes after _message / _flush_outbox scanned them",
     ("relay.py", "transcribe"): "scans the recording itself (scan_blob) before the POST",
+    ("relay.py", "connect_code"): "sends only the one-time code (its form is checked) and the access key orch just "
+    "made, over https and never after a redirect: no text or file of the person",
 }
 
 

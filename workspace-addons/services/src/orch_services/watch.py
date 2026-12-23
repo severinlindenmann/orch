@@ -541,13 +541,15 @@ def _ticket_for(root: Path, rec: dict) -> str:
     return _own_ticket(root, rec["name"])
 
 
-def _question(root: Path, ticket: str, qid: str) -> dict | None:
+def _question(root: Path, ticket: str, qid: str) -> tuple[dict | None, bool]:
+    """(the question, whether its ticket is closed)."""
     t = orch(root, "ticket", "show", ticket)
     t = t.get("ticket", t) if isinstance(t, dict) else {}
+    closed = t.get("status") in CLOSED
     for q in t.get("questions") or []:
         if isinstance(q, dict) and q.get("id") == qid:
-            return q
-    return None
+            return q, closed
+    return None, closed
 
 
 def _open_asked(root: Path, ticket: str, shown: str) -> str | None:
@@ -578,13 +580,20 @@ def _act_on_answer(root: Path, drv, rec: dict, spec, w: dict, base: dict | None 
     q = w["question"]
     if not q or not q.get("open"):
         return None
-    got = _question(root, q["ticket"], q["id"])
+    got, closed = _question(root, q["ticket"], q["id"])
     if got is None or got.get("taken_back"):
         q["open"] = False  # gone or taken back by someone: nothing to act on, no new question this time
         _save_watch(root, rec["id"], w, base)
         return None
     answer = got.get("answer")
     if answer is None:
+        if not closed:
+            return None
+        # ORCH-4727: nobody looks at a closed ticket. Take the question back there; while the service still
+        # fails, this pass asks it on an open ticket.
+        _take_back(root, w, "This ticket is closed, so orch asks on an open one.")
+        w.update(question=None, ask_refused=None)
+        _save_watch(root, rec["id"], w, base)
         return None
     q["open"] = False
     q["answer"] = str(answer)[:40]

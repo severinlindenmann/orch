@@ -78,7 +78,7 @@ _B64URL_RE = re.compile(r"[A-Za-z0-9_-]*")
 _HANDOVER_RE = re.compile(
     r"sh_[A-Za-z0-9_-]{3,100}"
 )  # the relay's id of one sign-in, for `places` (ORCH-4249)
-PLACES_FRESH = 600  # a places list is asked again after 10 minutes of use
+PLACES_FRESH = 60  # a places list older than a minute is asked again (ORCH-4525)
 PLACES_MAX = 200
 PLACES_TIMEOUT = 4
 _COLOR_RE = re.compile(r"[a-z0-9-]{1,32}")  # what the dashboard's look accepts for an icon id or a colour
@@ -712,7 +712,10 @@ _PLACES: dict[str, tuple[float, list]] = {}  # sid -> (when asked, rows): the la
 _PLACES_LOCK = threading.Lock()
 _PLACES_ASKING: set[str] = set()
 _PLACES_FAILED: dict[str, float] = {}  # sid -> when the relay last failed (not asked again for PLACES_RETRY)
+_PLACES_CHANGE: dict[str, int] = {}  # session -> how many Hide and Show it sent (a late list is dropped)
 PLACES_RETRY = 60
+HIDE_SIGNIN = "Your sign-in at the relay has ended. Sign in again, then try once more."
+HIDE_FAILED = "The relay did not take the change. Try again."
 
 
 def _text(v, n: int):
@@ -757,6 +760,8 @@ def _row(it) -> dict | None:
         "online": it.get("online") is True,
         "last_seen": seen,
         "web_app": it.get("web_app") is True,
+        # ORCH-4525: None = an older relay that keeps no hidden workspaces (the switcher then offers no Hide)
+        "hidden": it["hidden"] if isinstance(it.get("hidden"), bool) else None,
     }
 
 
@@ -801,6 +806,8 @@ def _ask_places(root: Path, sid: str, handover: str, hit) -> list | None:
     cfg = _connected(root)
     if cfg is None:
         return None
+    with _PLACES_LOCK:
+        change = _PLACES_CHANGE.get(sid, 0)
     stale = hit[1] if hit and time.monotonic() - hit[0] < OFFLINE_MAX else None
     try:
         _, got = net.call_json(
@@ -827,12 +834,46 @@ def _ask_places(root: Path, sid: str, handover: str, hit) -> list | None:
         _failed(sid)
         return stale
     with _PLACES_LOCK:
+        if _PLACES_CHANGE.get(sid, 0) != change:  # a Hide or Show ran meanwhile: this answer may be from
+            return _PLACES[sid][1] if sid in _PLACES else rows  # before it, so it is never kept
         _PLACES_FAILED.pop(sid, None)
         _PLACES.pop(sid, None)
         _PLACES[sid] = (time.monotonic(), rows)
         while len(_PLACES) > 200:
             _PLACES.pop(next(iter(_PLACES)), None)
     return rows
+
+
+def hide_place(root: Path, s: dict, workspace: str, hidden: bool) -> dict:
+    """Hide a workspace from (or show it in) the lists of the person of the relay session `s` (ORCH-4525).
+    The relay keeps it, for every dashboard, its web app and the phone. Refused in plain words if not."""
+    from orch import dashlogin
+
+    sid = str(s.get("sid") or "") if isinstance(s, dict) else ""
+    handover = dashlogin.relay_handover(root, sid) if sid and door_on(root) else None
+    cfg = _connected(root)
+    if cfg is None or handover is None or not _HANDOVER_RE.fullmatch(handover):
+        raise Refused(HIDE_SIGNIN)
+    try:
+        net.call_json(
+            "POST",
+            cfg["url"] + "/v1/signin/places/hidden",
+            net.auth_headers(cfg),
+            {"handover": handover, "workspace": workspace, "hidden": hidden},
+            timeout=PLACES_TIMEOUT,
+            redirects=False,
+            retry=False,
+        )
+    except (Refused, OSError, TimeoutError) as e:
+        raise Refused(HIDE_SIGNIN if getattr(e, "status", None) == 403 else HIDE_FAILED) from None
+    with _PLACES_LOCK:  # the kept list follows at once; a list asked before this never overwrites it
+        _PLACES_CHANGE[sid] = _PLACES_CHANGE.pop(sid, 0) + 1
+        while len(_PLACES_CHANGE) > 200:
+            _PLACES_CHANGE.pop(next(iter(_PLACES_CHANGE)), None)
+        hit = _PLACES.get(sid)
+        if hit:
+            _PLACES[sid] = (hit[0], [{**r, "hidden": hidden} if r["id"] == workspace else r for r in hit[1]])
+    return {"id": workspace, "hidden": hidden}
 
 
 def _failed(sid: str) -> None:
@@ -846,5 +887,6 @@ def forget_places() -> None:
     """Forget the kept lists (tests)."""
     with _PLACES_LOCK:
         _PLACES_FAILED.clear()
+        _PLACES_CHANGE.clear()
         _PLACES.clear()
         _PLACES_ASKING.clear()
