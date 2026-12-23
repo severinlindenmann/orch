@@ -56,7 +56,8 @@ $ orch publish view --json  # server
 - **Without a terminal:** the dashboard's Publish page has Share a file: pick a file (as big as the publish server takes, 100 MB unless
   its owner changed it), choose Keep it for 7, 30 or 90 days and add a note. Extend in the row's menu has the same three choices.
 - **Extend:** `orch publish extend <file id> --days 30` keeps the file longer under the same link. It is never shorter than now,
-  and a permanent file stays permanent.
+  and a permanent file stays permanent. You can extend again and again, also without the permanent right: a link lives as long
+  as its workspace keeps extending it.
 - **Replace:** `orch publish file report.csv --replace <file id>` puts new content under the same link and the same end date.
 - **Note:** `--note "..."` (up to 280 characters) is shown to the person who opens the link.
 - **Publish tab:** `orch publish view --json` is what the dashboard shows under Publish: your files and apps, no keys.
@@ -463,7 +464,7 @@ links stay the same. All settings empty = everything stays on this disk (today's
 
 | Setting | |
 |---|---|
-| `ORCH_PUBLISH_S3_ENDPOINT` | S3 address publish talks to, no path (`https://s3.internal.example`) |
+| `ORCH_PUBLISH_S3_ENDPOINT` | S3 address publish talks to, no path (`https://s3.internal.example`). `http://` only for this computer or a private address (`http://10.0.0.5:3900`, a container name); any other `http://` address stops the start |
 | `ORCH_PUBLISH_S3_BUCKET` | bucket; the key needs read, write, list and delete on it |
 | `ORCH_PUBLISH_S3_KEY_ID`, `ORCH_PUBLISH_S3_SECRET_FILE` | access key id, and a file (mode 600) that holds its secret; never the secret inline |
 | `ORCH_PUBLISH_S3_REGION` | default `garage` |

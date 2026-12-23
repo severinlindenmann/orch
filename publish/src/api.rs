@@ -51,7 +51,12 @@ pub fn auth(st: &State, h: &HeaderMap) -> ApiResult<Workspace> {
     let hash = util::sha256_hex(tok);
     match ws {
         Some(w) if util::ct_eq(&hash, &w.token_hash) => Ok(w),
-        _ => Err(ApiError::unauthorized()),
+        _ => {
+            static REFUSED: std::sync::Mutex<util::Refusals> =
+                std::sync::Mutex::new(util::Refusals::new());
+            util::refused_key(&REFUSED, "workspace");
+            Err(ApiError::unauthorized())
+        }
     }
 }
 

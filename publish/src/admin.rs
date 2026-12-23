@@ -120,11 +120,18 @@ fn check(st: &State, h: &HeaderMap) -> ApiResult<()> {
     let t = h.get("x-orch-admin").and_then(|v| v.to_str().ok());
     match t {
         Some(t) if !st.cfg.admin_token.is_empty() && util::ct_eq(t, &st.cfg.admin_token) => Ok(()),
-        _ => Err(ApiError::new(
-            401,
-            "unauthorized",
-            "Missing or wrong admin token.",
-        )),
+        t => {
+            if t.is_some() {
+                static REFUSED: std::sync::Mutex<util::Refusals> =
+                    std::sync::Mutex::new(util::Refusals::new());
+                util::refused_key(&REFUSED, "admin");
+            }
+            Err(ApiError::new(
+                401,
+                "unauthorized",
+                "Missing or wrong admin token.",
+            ))
+        }
     }
 }
 
