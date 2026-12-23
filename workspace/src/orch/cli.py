@@ -587,6 +587,13 @@ class _Parser(argparse.ArgumentParser):
         kw.setdefault("allow_abbrev", False)
         super().__init__(*a, **kw)
 
+    def add_subparsers(self, **kw):
+        # ORCH-5296: a command's parser names its subcommand as it likes (sub, space_cmd, checks_action);
+        # the name goes on the parsed line, so the checks every command passes read it (service_guard)
+        if len(self.prog.split()) == 2 and kw.get("dest"):  # `orch <command>`: its first level only
+            self.set_defaults(sub_dest=kw["dest"])
+        return super().add_subparsers(**kw)
+
     def error(self, message):
         import re
 
@@ -1645,7 +1652,7 @@ def run(args: argparse.Namespace) -> None:
     cmd, sub = args.cmd, getattr(args, "sub", None)
     from orch import service_guard
 
-    service_guard.command(root, cmd, sub, getattr(args, "by", None))
+    service_guard.command(root, cmd, service_guard.subcommand(args), getattr(args, "by", None))
     if os.environ.get("ORCH_TICKET"):  # only a run can be the Chat helper (chat.is_helper): skip the import
         from orch import chat
 
