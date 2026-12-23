@@ -503,12 +503,14 @@ test('ORCH-2140 W2: a saved ticket with no helper tool set up shows Two ways to 
 test('ORCH-5110: a settings file that cannot be read is named with its fix, never "No helper is set up yet"', () => {
   const StartChoiceState = require('../../../workspace/src/orch_ui/static/start-choice-state.js');
   const file_problem = {file:'.orch/config.toml', line:1, text:'The settings file .orch/config.toml cannot be read: line 1 is not valid.', fix:'Correct line 1, or remove the line you added last.'};
-  for (const t of [{status:'open'}, {status:'active', checklist:[{id:'c1', text:'Book', done:true, at:'2026-11-14T11:00:00Z'}]}]) {
-    const c = ctx({state:{runs:{}, settings:{agents:[], file_problem}}}); c.window.StartChoiceState = StartChoiceState;
+  const installed = [{name:'claude', label:'Claude', found:true, status:'ready'}];  // a tool can be there: still no start
+  for (const t of [{status:'open'}, {status:'open', agents:installed}, {status:'active', checklist:[{id:'c1', text:'Book', done:true, at:'2026-11-14T11:00:00Z'}]}]) {
+    const c = ctx({state:{runs:{}, settings:{agents:t.agents || [], file_problem}}}); c.window.StartChoiceState = StartChoiceState;
     const all = nodes(c.detail({...base, key:'ORCH-7', ...t}));
     const card = all.find(n => n.attrs?.['data-key'] === 'settings-file-problem');
     assert.match(text(card), /config\.toml cannot be read: line 1 is not valid\..*Correct line 1/);
     assert.ok(!all.some(n => /No helper is set up yet|Set up a helper/.test(text(n))), t.status);
+    assert.ok(!all.some(n => n.attrs?.['data-key'] === 'ticket-start'), 'no Start that would be refused');
   }
   const done = ctx({state:{runs:{}, settings:{agents:[], file_problem}}}); done.window.StartChoiceState = StartChoiceState;
   assert.ok(!nodes(done.detail({...base, key:'ORCH-7', status:'done'})).some(n => n.attrs?.['data-key'] === 'settings-file-problem'));

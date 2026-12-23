@@ -267,7 +267,7 @@ function chatPresence() {
   if (blocked && chatHelperNever()) return {state:'stopped', text:'Not signed in yet'};
   if (blocked) return {state:'stopped', text:'Stopped · ' + blocked.replace(/\.$/, '')};
   // ORCH-2149 (2): no helper tool set up is not "Ready to answer"; the way on is the button in the conversation
-  if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:'Not set up yet'};
+  if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:typeof settingsFileProblem === 'function' && settingsFileProblem() ? 'Settings file cannot be read' : 'Not set up yet'};
   if (array(state?.services).some(x => x && x.running === false)) return {state:'off', text:'Not running', action:'start'};
   let rows = [];
   try { rows = array(window.DashHelpers?.helperRows?.(tickets(), state?.runs)).filter(r => r.state === 'working' && !r.finished); } catch { rows = []; }

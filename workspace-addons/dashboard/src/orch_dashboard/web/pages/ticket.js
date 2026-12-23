@@ -2963,7 +2963,7 @@ const ticketBack = () => !snapshot && window.UI?.pageBack ? window.UI.pageBack({
 // ORCH-2140 W2: no helper tool is set up (the dashboard knows the list of tools). Unknown while settings load: false.
 // The Two ways card shows on a ticket nobody started that has no open question (the question card comes first).
 const ticketTwoWaysShown = (t, fresh) => !snapshot && !!fresh && !questions(t).length && ticketNoHelperTool();
-const ticketNoHelperTool = () => Array.isArray(state?.settings?.agents) && !!window.StartChoiceState?.tools && !window.StartChoiceState.tools(state.settings.agents).tools.length;
+const ticketNoHelperTool = () => !!settingsFileProblem() || Array.isArray(state?.settings?.agents) && !!window.StartChoiceState?.tools && !window.StartChoiceState.tools(state.settings.agents).tools.length;
 // ORCH-5110: .orch/config.toml cannot be read. The list of helpers is then empty too, but "No helper is set up yet" would be
 // false: the page names the file and the fix. It goes by itself when the file is right again (the watcher reads it).
 const settingsFileProblem = () => (!snapshot && state?.settings?.file_problem) || null;
