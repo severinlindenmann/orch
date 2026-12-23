@@ -494,7 +494,8 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
     }
 
     def op(tk):
-        tk.setdefault("ext", {}).setdefault("relay", {})["watch_event"] = rec
+        # its title is the other workspace's words: never started from Backlog by itself (dispatcher.refill)
+        tk.setdefault("ext", {}).setdefault("relay", {}).update(watch_event=rec, outside=True)
         tickets.add_history(tk, BY, f"{who}: {ref} is {WORDS[ev]}", "relay")
 
     tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)

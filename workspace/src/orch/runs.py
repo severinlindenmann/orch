@@ -1082,6 +1082,31 @@ def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool 
     return {"released": True, "pending": waiting}
 
 
+def is_hand(rec: dict | None) -> bool:
+    """A claim made by hand (`orch run claim`, a space lead's hold): no process of orch's works under it."""
+    return bool(rec and rec.get("hand")) and not isinstance(rec.get("pid"), int)
+
+
+def own_hand_claim(rec: dict | None, run: str | None) -> bool:
+    """ORCH-5103: this caller may act as the session that made this hand claim. That session has no ORCH_RUN
+    (claim never sets one), so a caller with none counts; one that carries the run id of ANOTHER run (the
+    Manager, a space's lead) counts only when it is the very process that made the claim."""
+    if not is_hand(rec):
+        return False
+    if not run or run == rec["run"]:
+        return True
+    pid = rec.get("claimant_pid")
+    return isinstance(pid, int) and claimant() == (pid, rec.get("claimant_started"))
+
+
+def free_finished_hand(root: Path, tid: str) -> bool:
+    """ORCH-5103: the ticket went to Review, closed or was reopened, so the piece of work a hand claim stood
+    for is over. Its session often lives on, and nothing else would free the claim (a run of orch's ends by
+    itself). Whoever goes on with the ticket claims or starts it again."""
+    rec = read(root, tid)
+    return is_hand(rec) and release(root, tid, rec["run"])["released"]
+
+
 def lead_of(rec: dict | None) -> str | None:
     """The space whose lead holds this claim (ORCH-4226), else None. Only a hold (a hand claim): the lead's
     own session carries the mark too (lead_space) but holds no ticket of the space."""
@@ -3442,6 +3467,22 @@ def _ask_left_in_reply(root: Path, tid: str, out: str) -> None:
             tickets.log(root, tid, askcheck.history_text(len(found[1])), "orch")
 
 
+def _start_hint(root: Path, tid: str) -> str | None:
+    """The model this start runs on when it is not the ticket's own (model.start, written by
+    tickets.start_model: an add-on's answer, or the start's own choice such as the security review's Opus).
+    The wrapper plans every turn after the first itself; without this they ran on the ticket's own model.
+    None when the ticket has no such note any more (a person chose a model, or the ticket moved up)."""
+    with contextlib.suppress(Exception):
+        from orch import modelpick
+
+        ticket = tickets.load(root, tid)
+        start = (modelpick.chosen(ticket) or {}).get("start")
+        name = start.get("name") if isinstance(start, dict) else None
+        if name in modelpick.MODELS and not modelpick.by_person(ticket):
+            return name
+    return None
+
+
 def wrap(root: Path, run: str, tid: str, name: str, argv: list[str], **kw) -> int:
     """Run the agent, record its session on the ticket, deliver pending input once, release. A crash inside
     the turn loop (plan, record_session, release raising) still ends the agent, leaves the claim and settles
@@ -3547,7 +3588,7 @@ def _wrap(
                 tickets.log(root, tid, said + "started it again fresh.", "orch")
             p = plan(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
-                prepare=bool(rec.get("prepare")),
+                prepare=bool(rec.get("prepare")), model_hint=_start_hint(root, tid),
             )  # fmt: skip
             argv, stdin, new_session, resumed = p["argv"], p["stdin"], p["session"], False
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
@@ -3558,7 +3599,7 @@ def _wrap(
             # only "that session does not exist" starts fresh; the input of this turn goes in with it
             p = plan(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
-                prepare=bool(rec.get("prepare")),
+                prepare=bool(rec.get("prepare")), model_hint=_start_hint(root, tid),
             )  # fmt: skip
             argv, stdin, new_session = p["argv"], p["stdin"], p["session"]
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
@@ -3648,7 +3689,8 @@ def _wrap(
             return 0 if rc == 0 else rc
         with contextlib.suppress(Exception):
             tickets.resume_after_start_wait(root, tid, f"agent:{name}")  # the extra turn is work again
-        p = plan(root, tid, mode=mode, allow=allow, agent=name)  # input came in meanwhile: one more turn
+        # input came in meanwhile: one more turn, on the model this start runs on
+        p = plan(root, tid, mode=mode, allow=allow, agent=name, model_hint=_start_hint(root, tid))
         argv, stdin, resumed = p["argv"], p["stdin"], p["resumed"]
         env = _permission_env(root, tid, name, base_env, p.get("permissions"))
         new_session = None if p["resumed"] else p["session"]
