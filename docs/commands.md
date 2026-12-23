@@ -18,7 +18,7 @@ them for daily work with tickets. Run them inside your workspace folder. Add `--
 | [`orch tokens`](#orch-tokens) | How much the helpers used |
 | [`orch triage`](#orch-triage) | Tickets that need a look |
 | [`orch share`](#orch-share) | Tell your team's tools about orch |
-| [`orch logins`](#orch-logins) | Do the sign-ins and keys still work |
+| [`orch logins`](#orch-logins) | Do the logins and keys still work |
 | [`orch github`](#orch-github) | Limits, checks and releases on GitHub |
 
 ## orch mcp
@@ -206,7 +206,7 @@ $ orch share status
 
 ## orch logins
 
-Checks that the sign-ins and keys helpers need still work, and says it in one sentence each. It never prints a key.
+Checks that the logins and keys helpers need still work, and says it in one sentence each. It never prints a key.
 
 | Subcommand | What it does | Who |
 |---|---|---|
