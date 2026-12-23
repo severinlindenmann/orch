@@ -341,7 +341,9 @@ def cmd_rule(args, root: Path) -> int:
             raise Refused(WHO_PERSON)
         if rules.kind_of(r["watch"]) != "programs" or r.get("builtin"):
             raise Refused("Only an added program rule can be allowed wider.")
-        nr = {**r, "wide": True, "watch": {**r["watch"], "started_by": "anyone"}, "state": "trying"}
+        # any program: also not only the one ticket's that a helper's stop rule watches by default
+        watch = {k: v for k, v in r["watch"].items() if k != "ticket"}
+        nr = {**r, "wide": True, "watch": {**watch, "started_by": "anyone"}, "state": "trying"}
         nr = rules.validate(nr)
         store.save_rule(root, nr)
         store.audit(root, {"rule": r["id"], "do": "wide", "by": who})
@@ -476,6 +478,20 @@ def rule_add(args, root: Path, who: str) -> int:
     return emit(args, r, f"Added rule {r['id']}: {rules.describe(r)}\n{nxt}")
 
 
+def _tried(whats: list[dict], hits: int) -> dict:
+    """One last_try from what each hit of a dry run would take: the programs (or folders), not the number of hits.
+    A rule that stops or cleans nothing (tell, suggest) keeps the number of hits."""
+    if not whats:
+        return {"count": hits}
+    out: dict = {"count": sum(w["count"] for w in whats)}
+    if "entry" in whats[0]:
+        out.update(entry=whats[0]["entry"], gb=round(sum(w["gb"] for w in whats), 2), paths=whats[0]["paths"])
+    else:
+        out["names"] = sorted({n for w in whats for n in w["names"]})
+        out["memory_gb"] = round(sum(w["memory_gb"] for w in whats), 2)
+    return out
+
+
 def cmd_dry_run(args, root: Path) -> int:
     """What each rule would do now if its threshold counted at once ('for' ignored). Stops, cleans and tells
     nothing; for one named rule it notes the try run."""
@@ -500,6 +516,7 @@ def cmd_dry_run(args, root: Path) -> int:
     from .judge import met, pick
 
     out = []
+    tried: list[dict] = []  # what the hits would take, in the shape the loop's try run keeps (last_try)
     all_rules, _ = store.all_rules(root)
     for r in all_rules:
         if args.id and r["id"] != args.id:
@@ -512,12 +529,14 @@ def cmd_dry_run(args, root: Path) -> int:
                 if r["then"]["do"] == "stop":
                     vs = pick(tg.get("members") or [], r["then"].get("pick", "all"), r["then"].get("keep", 0))
                     would = {"stop": [{"pid": m["pid"], "name": m["name"], "ticket": m.get("ticket")} for m in vs]}
+                    tried.append(act._what_stop(vs))
                 elif r["then"]["do"] == "clean":
                     cands = catalogue.find(r["then"]["entry"], root, now=smp.t, cwds=catalogue.process_dirs())
                     would = {
                         "clean": [c.path for c in cands][:50],
                         "gb": round(sum(c.size_bytes for c in cands) / catalogue.GB, 2),
                     }
+                    tried.append(act._what_clean(r["then"]["entry"], cands))
                 else:
                     would = {r["then"]["do"]: True}
             out.append(
@@ -534,7 +553,7 @@ def cmd_dry_run(args, root: Path) -> int:
             from . import trycard
 
             trycard.count_try(rs, r_named, smp.t)
-            rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
+            rs["last_try"] = {"at": smp.t, **_tried(tried, sum(1 for x in out if x["hit"])), "dry_run": True}
             store.save_state(root, st2)
     lines = []
     for x in out:
