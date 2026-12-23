@@ -78,11 +78,13 @@ def test_the_helper_cannot_put_its_own_words_on_an_orch_card(tk, run):
 @pytest.mark.parametrize(
     "command, words",
     [
-        ("orch config set workspace.agent codex", "cannot run from a card"),
         ("orch config set workflow.reviewer maybe", "takes on or off"),
-        ("orch config set workflow.reviewer on --by human:x", "cannot run from a card"),
-        ("orch ticket new hello", "cannot run from a card"),
-        ("orch checks run lint", "cannot run from a card"),
+        ("orch config set workflow.reviewer on --by human:x", "Leave --by out"),
+        ("orch review security 5670 fixed-by 5728 --by=human:x", "Leave --by out"),
+        ("orch", "whole orch command"),
+        ("ORCH review security 5670 fixed-by 5728", "by its name"),
+        ("env orch review security 5670 fixed-by 5728", "by its name"),
+        ("uv run orch review security 5670 fixed-by 5728", "by its name"),
         ("/tmp/orch config set workflow.reviewer on", "by its name"),
         ("orch config set workflow.reviewer on; rm -rf ~", "no shell operators"),
         ("orch config set workflow.reviewer on && true", "no shell operators"),
@@ -980,10 +982,10 @@ def demo_on(monkeypatch):
     )
 
 
-def test_an_addon_command_is_refused_unless_its_manifest_offers_it(tk, run):
+def test_an_addon_command_has_no_run_it_now_unless_its_manifest_offers_it(tk, run):
     _root, tid = tk
-    code, out, err = _ask(run, tid, "orch demo add notes")
-    assert code != 0 and "cannot run from a card" in out + err
+    spec = _card(run, tid, "orch demo add notes")["card"]["run"]
+    assert spec["class"] == "copy" and "op" not in spec  # only the terminal, after Enter (ORCH-4903)
 
 
 def test_an_addon_command_gets_the_addons_own_words(tk, run, demo_on):
@@ -1033,7 +1035,7 @@ def test_a_folder_slot_never_points_at_hidden_or_workspace_files(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     code, out, err = _ask(run, tid, f"orch demo notes folder {folder}")
-    assert code != 0 and why in out + err and "cannot run from a card" not in out + err
+    assert code != 0 and why in out + err
 
 
 @pytest.mark.parametrize(
@@ -1045,10 +1047,10 @@ def test_a_folder_slot_never_points_at_hidden_or_workspace_files(
         "orch demo remove notes",
     ],
 )
-def test_an_addon_command_off_its_shapes_is_refused(tk, run, demo_on, command):
+def test_an_addon_command_off_its_shapes_has_no_run_it_now(tk, run, demo_on, command):
     _root, tid = tk
-    code, out, err = _ask(run, tid, command)
-    assert code != 0 and "cannot run from a card" in out + err
+    spec = _card(run, tid, command)["card"]["run"]
+    assert spec["class"] == "copy" and "op" not in spec  # only the terminal, after Enter (ORCH-4903)
 
 
 def test_the_person_runs_an_addon_command_from_the_card(tk, run, demo_on, person_grant, monkeypatch):
