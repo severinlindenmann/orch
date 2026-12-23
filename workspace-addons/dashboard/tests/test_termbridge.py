@@ -704,7 +704,7 @@ def test_an_opened_screen_leaves_one_line_in_the_debug_log(helper, server, tmp_p
 
     seen = []
     monkeypatch.setattr(srvmod.diag, "log", lambda ev, lvl="debug", **kv: seen.append((ev, lvl, kv)))
-    opens = lambda: [(lvl, kv) for ev, lvl, kv in seen if ev == "term.open"]  # noqa: E731
+    opens = lambda: [(lvl, kv) for ev, lvl, kv in seen if ev == "term.open"]
     port = server().server_address[1]
     s = Stream(port)
     s.next("screen")

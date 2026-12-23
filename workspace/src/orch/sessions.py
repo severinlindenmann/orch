@@ -282,9 +282,7 @@ def listing(root: Path) -> list[dict]:
     out = []
     with ticketindex.reuse():
         for k in KINDS:
-            nums = (
-                [tickets.session_number(t) for t in tickets.sessions_of(root, k)] if k in NUMBERED else [1]
-            )
+            nums = [tickets.session_number(t) for t in tickets.sessions_of(root, k)] if k in NUMBERED else [1]
             out += [s for n in nums if (s := one(root, k, n)) is not None]
     return out
 
