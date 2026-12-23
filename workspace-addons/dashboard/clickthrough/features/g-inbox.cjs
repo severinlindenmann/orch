@@ -3,8 +3,8 @@
 // sees the waiting number in the menu, picks two tiles of a drop ("2 of 3 selected"), puts all of the drop on the
 // proposed ticket with the one main button and takes it back with the toast's Undo; makes a new ticket from a note
 // and finds it, with what went on tickets by hand before, under Put on tickets (ORCH-4548);
-// deletes a drop (bin) and puts it back from the bin; drops a file onto the page; opens Settings › Inbox, where the
-// phone is unlocked (30 decisions) and the computer is not, turns the phone on and sets its level.
+// deletes a drop (bin) and puts it back from the bin; drops a file onto the page; opens Settings › Inbox, turns the
+// phone on and sets its level, and turns Mail on with no decisions yet (ORCH-4547): its safety note shows once.
 module.exports = {
   name: 'Inbox: put a drop on its proposed ticket, Undo, new ticket, bin and back, drop a file, Settings › Inbox',
   covers: ['page:inbox', 'page:settings/inbox', 'inbox.put', 'inbox.back', 'inbox.new', 'run.start', 'inbox.delete', 'inbox.restore', 'inbox.drop', 'inbox.sort'],
@@ -16,7 +16,7 @@ module.exports = {
       'root = Path.cwd()',
       'ME = "human:you"',
       'k = tickets.create(root, "Kitchen offer Meier", ME)',
-      'for i in range(30):  # 30 earlier phone proposals the person accepted: the phone unlocks',
+      'for i in range(30):  # 30 earlier phone proposals the person accepted',
       '    d = inbox_drop.drop(root, text=f"earlier note {i}", source="phone", by=ME)',
       '    e = next(x for x in inbox_sorted.items(root) if x["id"] == d["items"][0]["id"])',
       '    inbox_sorted.guess(root, e, {"id": k["id"], "key": k.get("key")}, 90, "kitchen")',
@@ -140,16 +140,13 @@ module.exports = {
     await page.getByText('handover.zip').first().waitFor();
     await shot('inbox-zip-on-ticket');
 
-    // Settings › Inbox: the phone is unlocked, this computer is not
+    // Settings › Inbox: every source can be turned on, also with no decisions
     await open('#settings/inbox');
     const phone = page.locator('[data-key="source-phone"]');
     await phone.waitFor();
     // our 30 at least: other click-throughs on this server decide phone proposals too
     const said = /You accepted (\d+) of (\d+) proposals/.exec(await phone.innerText());
     must(said && +said[1] >= 30 && +said[2] >= +said[1], 'the phone row does not say how many proposals were accepted');
-    const computer = page.locator('[data-key="source-computer"]');
-    must(/Decide 30 more to unlock/.test(await computer.innerText()), 'the computer row is not locked');
-    must(await computer.getByRole('switch').isDisabled(), 'a locked source can be turned on');
     await act('inbox.sort', () => phone.getByRole('switch').click());
     await reload();
     await page.locator('[data-key="source-phone"]').waitFor();
@@ -158,6 +155,15 @@ module.exports = {
     await reload();
     await page.locator('[data-key="source-phone"]').waitFor();
     must(await page.locator('[data-key="source-phone"]').getByRole('radio', { name: '70%' }).getAttribute('aria-checked') === 'true', 'the level 70% is not kept');
+    const mail = page.locator('[data-key="source-mail"]');
+    must(!/can be faked/.test(await mail.innerText()), 'the safety note shows before Mail is on');
+    await act('inbox.sort', () => mail.getByRole('switch').click());
+    await mail.getByText('A sender can be faked.').waitFor();
+    must(await mail.getByRole('switch').getAttribute('aria-checked') === 'true', 'Mail is not on');
     await shot('settings-inbox');
+    await reload();
+    await mail.waitFor();
+    must(await mail.getByRole('switch').getAttribute('aria-checked') === 'true', 'Mail is not on after a reload');
+    must(!/can be faked/.test(await mail.innerText()), 'the safety note shows a second time');
   },
 };

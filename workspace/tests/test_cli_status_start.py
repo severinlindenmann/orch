@@ -135,13 +135,17 @@ def test_start_and_status_name_orch_login_beside_the_dashboard_address(tmp_path,
         services, "status", lambda: [{"workspace": str(other.resolve()), "name": "other", "addons": theirs}]
     )
     monkeypatch.setattr(worktrees, "schedule_sweep", lambda root: None)
+    want = {  # start prints the address; status only says running (ORCH-4900)
+        "start": "  dashboard   http://127.0.0.1:8421 - open it: orch login",
+        "status": "  dashboard   running   open it: orch login",
+    }
     for cmd in ("start", "status"):
         args = argparse.Namespace(cmd=cmd, print_launch_url=False, json=False, no_open=True)
         cli_status._services_cmd(args, root)
         lines = capsys.readouterr().out.splitlines()
-        assert "  dashboard   http://127.0.0.1:8421 - open it: orch login" in lines, (cmd, lines)
+        assert want[cmd] in lines, (cmd, lines)
         assert sum("orch login" in x for x in lines) == 1, (cmd, lines)
-    assert "  dashboard   http://127.0.0.1:9421" in lines
+    assert "  dashboard   running" in lines  # the other workspace's page: no words
     off = cli_status._service_line({"addon": "dashboard", "running": False}, here=True)
     assert "orch login" not in off
 

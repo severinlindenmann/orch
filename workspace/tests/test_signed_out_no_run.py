@@ -4,6 +4,8 @@ The ticket says once, plainly, that it waits for the sign-in, with one state wor
 Waiting for an answered one), and goes on by itself once the sign-in works.
 """
 
+import json
+
 import pytest
 
 from orch import adapters, health, renew, runs, runs_live, tickets
@@ -161,3 +163,38 @@ def test_an_answer_on_a_review_ticket_waits_for_the_sign_in_too(proj, chosen, st
     runs_live._start_for_answer(proj, tid, "human:t")
     assert starts == [] and tickets.load(proj, tid)["status"] == "waiting"
     assert renew.waits_for_signin(tickets.load(proj, tid))
+
+
+# ------------------------------------------------------------------- orch run start --wait-signin (ORCH-4755)
+
+
+def test_a_start_that_waits_for_the_sign_in_starts_nothing_and_goes_on_after_it(
+    proj, chosen, starts, new_ticket, run
+):
+    _logins(proj, "renew")
+    tid = new_ticket("Opening hours page")
+    code, out, err = run("run", "start", tid, "--wait-signin", "--json", "--by", "human:t")
+    assert code == 0, err
+    got = json.loads(out)
+    assert got["started"] is False and got["signin"] is True and starts == []
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and renew.waits_for_signin(t)
+    _logins(proj, "works")
+    renew.go_on(proj, "claude")
+    assert [c[0] for c in starts] == [tid]
+
+
+def test_a_signed_in_start_with_wait_signin_starts_as_before(proj, chosen, monkeypatch, new_ticket, run):
+    _logins(proj, "works")
+    tid = new_ticket("Opening hours page")
+    seen = []
+
+    def fake(root, t, by, **kw):
+        seen.append(t)
+        r = {"ticket": t, "run": "r_1", "agent": "claude", "log": "x", "mode": "oneshot"}
+        return {**r, "notes": [], "resumed": False}
+
+    monkeypatch.setattr(runs, "start", fake)
+    code, _, err = run("run", "start", tid, "--wait-signin", "--json", "--by", "human:t")
+    assert code == 0 and seen == [tid], err
+    assert tickets.load(proj, tid)["status"] == "open"

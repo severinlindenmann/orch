@@ -1,5 +1,14 @@
 class Refused(Exception):
-    """An action orch refuses; the message is plain words. Exit code 2."""
+    """An action orch refuses; the message is plain words. Exit code 2. `hint`: the command that works, for
+    the command line only (printed as `Next: ...`, ORCH-4719): the message itself is also shown to people on
+    the dashboard and the phone."""
+
+    hint = ""
+
+    def __init__(self, *args, hint: str = ""):
+        super().__init__(*args)
+        if hint:
+            self.hint = hint
 
 
 class LockBusy(Refused):
