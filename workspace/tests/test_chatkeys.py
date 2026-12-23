@@ -119,6 +119,17 @@ def test_delete_with_undo_then_gone_for_good(proj, run, monkeypatch, person_gran
     assert code == 2 and "Too late" in out + err
 
 
+def test_the_line_after_delete_names_no_command_a_terminal_refuses(proj, run, monkeypatch, person_grant):
+    """ORCH-4839: undo is the person's click on the card; the line says so, with no command and no <id>."""
+    _helper(proj, monkeypatch)
+    cid = _keep(run, monkeypatch)["id"]
+    _person(monkeypatch)
+    person_grant(proj)
+    code, out, _err = run("chat", "kept", cid, "delete")
+    assert code == 0 and "Deleted" in out and "Undo is on its card" in out
+    assert "<id>" not in out and "chat kept" not in out
+
+
 def test_a_connection_ends_by_its_time_or_by_the_helper(proj, run, monkeypatch):
     _helper(proj, monkeypatch)
     cid = _keep(run, monkeypatch, PW, "--until", "2099-01-01T18:00")["id"]
