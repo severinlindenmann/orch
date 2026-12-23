@@ -13,7 +13,6 @@ is not offered: the person removes it themselves, as before.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import re
 from pathlib import Path
 
@@ -218,9 +217,9 @@ def without_answer_key(m: dict, kept: str, cleaned) -> dict | None:
     """A phone's answer message with [key <name>] where the key was, once `kept` (the answer on the ticket)
     is this message's text with that name in the key's place (`cleaned`: what the answer path makes of the
     text): the message to save instead. None for anything else (no key in it, the ticket's answer saved as
-    written, or another answer than the one on the ticket, which stays as sent). Like a key kept on the phone, the signed bytes leave the envelope
-    (their SHA-256 stays)."""
-    from orch import msgsig
+    written, or another answer than the one on the ticket, which stays as sent). Like a key kept on the
+    phone, the message's envelope keeps only the hash of its bytes."""
+    from orch import msgtrust
 
     part = "body" if isinstance(m.get("body"), dict) else "answer"
     field = "answer" if part == "body" else "text"
@@ -236,10 +235,7 @@ def without_answer_key(m: dict, kept: str, cleaned) -> dict | None:
     out = {**m, part: {**m[part], field: text.replace(one[0], name)}}
     env = m.get("envelope")
     if isinstance(env, dict):
-        e = {key: v for key, v in env.items() if key != "signed"}
-        with contextlib.suppress(msgsig.SigError, TypeError, ValueError):
-            e["bytes_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
-        out["envelope"] = e
+        out["envelope"] = msgtrust.envelope_without_bytes(env)
     return out
 
 

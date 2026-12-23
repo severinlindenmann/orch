@@ -221,7 +221,7 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   and a password, a web address, a publish link, a login token and two different keys stay as written. A key that
   cannot be kept leaves the answer as written; an answer that is not saved leaves no key. The rest of the answer is
   not checked. An answer from a phone is kept the same way, and once it is on the ticket the message saved in
-  `.orch/inbox` (and what `orch relay inbox` prints) says `[key <name>]` too, without the signed bytes. A phone's
+  `.orch/inbox` (and what `orch relay inbox` prints) says `[key <name>]` too, without the envelope's bytes. A phone's
   answer that is not applied (the question was answered already) is saved as sent.
 - **Keep it as a key on ticket edit, long texts and epic parts (ORCH-4312).** `orch ticket edit` refused for a secret
   answers the same `secret_in_ticket` JSON with `keep_name`; `orch ticket edit ... --keep-key <name>` (a person only)
