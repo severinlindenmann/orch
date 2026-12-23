@@ -140,6 +140,11 @@ Home: the question is body text; answering moves the card out, the next one in, 
   "Update now" that opens Settings > About & updates. Same banner as the note after an update; it has no "Got it" and
   goes away when the update ran.
 
+## Up to three short answers in a Needs you row (22 Dec, ORCH-4890, owner pick A)
+
+- The first Needs you row is a plain question with three short answers: one click answers it (5 s Undo), the suggested one
+  says Suggested. Long answers, more than three, cards and anything about money keep "Open to decide" (second row).
+
 ## 22 Dec 2026 (ORCH-4898, Start here on the first day; owner picked A)
 
 - "Day one" (`?state=empty`): the Start here card with three steps (orch is set up, Sign in your helper, Write your first

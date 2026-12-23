@@ -476,8 +476,8 @@ the page is new work, not a move, and was not built here.
 
 ## Inbox (ORCH-4002)
 
-- `settings-inbox.html`: Settings > Inbox, one switch and level per source, locked until 30 decisions, with the
-  accepted count. Made from the running dashboard on sample data.
+- `settings-inbox.html`: Settings > Inbox, one switch and level per source, open from the start (ORCH-4547),
+  with the accepted count. Mail is shown just turned on: a source from outside says its safety note once. Made from the running dashboard on sample data.
 
 ## Made here (ORCH-4321)
 
