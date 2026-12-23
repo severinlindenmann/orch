@@ -68,6 +68,7 @@ if a[:2] == ["look", "show"]: print(json.dumps(st["show"]))
 elif a[:2] == ["look", "shared-pages"]:
     if len(a) > 2: st["shared"] = a[2] == "on"; (d / "state.json").write_text(json.dumps(st))
     print(json.dumps({{"on": st["shared"]}}))
+elif a[:2] == ["look", "link-previews"]: print(json.dumps({{"on": True}}))
 elif a[:2] == ["look", "set"]: print(json.dumps({{"icon": "x", "color": "y"}}))
 elif a[:1] == ["status"]: print(json.dumps(st["status"]))
 elif len(a) > 1 and a[1] == "profile": print(json.dumps(st["profile"]))
@@ -101,6 +102,7 @@ def test_op_table_builds_the_look_commands():
         BY,
         "--json",
     ]
+    assert actions.build_argv("look.previews", {"on": True})[:3] == ["look", "link-previews", "on"]
     assert actions.build_argv(
         "look.profile", {"service": "relay", "description": " Bills ", "tags": ["a", "b-1"]}
     ) == [
@@ -127,6 +129,8 @@ def test_op_table_builds_the_look_commands():
         ("look.set", {"icon": 5}),
         ("look.set", {"icon": "wallet", "by": "agent:claude"}),  # a caller is never a request field
         ("look.shared", {"on": "yes"}),
+        ("look.previews", {"on": "yes"}),
+        ("look.previews", {}),
         ("look.shared", {"on": True, "by": "human:boss"}),
         ("look.profile", {"service": "ssh", "description": "x"}),
         ("look.profile", {"service": "relay", "description": "two\nlines"}),

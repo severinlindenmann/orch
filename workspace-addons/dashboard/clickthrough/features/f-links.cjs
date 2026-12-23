@@ -8,7 +8,7 @@ const path = require('node:path');
 
 module.exports = {
   name: 'Publish: share a file, extend, pin and find it, stop sharing',
-  covers: ['link.share', 'link.extend', 'link.stop', 'link.pin', 'link.unpin'],
+  covers: ['link.share', 'link.extend', 'link.stop', 'link.pin', 'link.unpin', 'link.unpreview', 'look.previews', 'look.shared', 'look.set', 'look.profile'],
   async run({ page, open, reload, act, must, text, orch, standins, home, until, addonOff }) {
     const p = standins.publish;
     orch('addon', 'add', 'publish', '--yes');
@@ -48,6 +48,44 @@ module.exports = {
     await more().click();
     await act('link.extend', () => menu.getByRole('button', { name: 'Extend' }).click());
     await page.getByText('Link extended.').first().waitFor({ timeout: 10000 });
+
+    // chats show a preview by default (ORCH-4629): the menu takes it away, and it stays away after a reload
+    await more().click();
+    await act('link.unpreview', () => menu.getByRole('button', { name: 'Remove preview' }).click());
+    await page.getByText(/^Preview removed\./).first().waitFor({ timeout: 10000 });
+    await reload();
+    await more().click();
+    await menu.getByRole('button', { name: 'Stop sharing' }).waitFor({ timeout: 10000 });
+    must(!(await menu.getByRole('button', { name: 'Remove preview' }).count()), 'the preview is still there after Remove preview and a reload');
+    await page.keyboard.press('Escape');
+
+    // Settings: the person turns previews off for the whole workspace, and on again
+    await open('#settings/addons/publish');
+    const sw = on => page.getByRole('switch', { name: 'Show a preview in chats', checked: on });
+    await sw(true).waitFor({ timeout: 30000 });
+    await act('look.previews', () => sw(true).click());
+    await sw(false).waitFor({ timeout: 15000 });
+    await reload();
+    await sw(false).waitFor({ timeout: 30000 });
+    await act('look.previews', () => sw(false).click());
+    await sw(true).waitFor({ timeout: 15000 });
+    const shared = on => page.getByRole('switch', { name: 'Show workspace name and icon on shared pages', checked: on });
+    await act('look.shared', () => shared(true).click());
+    await shared(false).waitFor({ timeout: 15000 });
+    await act('look.shared', () => shared(false).click());
+    await shared(true).waitFor({ timeout: 15000 });
+    // the look a shared page shows: another icon, then a new description that waits for the owner
+    await open('#settings/general');
+    await page.getByTestId('look-change').click();
+    await page.locator('[data-key=lk-color-amber]').click();
+    await act('look.set', () => page.locator('[data-key=lk-save]').click());
+    await page.locator('[data-key=lk-status]').waitFor({ timeout: 15000 });
+    await page.locator('[data-key=pf-edit]').click();
+    await page.locator('[data-key=pf-description]').fill('Shares the lunch menu');
+    await act('look.profile', () => page.locator('[data-key=pf-save]').click());
+    await page.getByText(/^Waiting for publish/).waitFor({ timeout: 30000 });
+    await open('#addon/publish');
+    await more().waitFor({ timeout: 30000 });
 
     // the pushpin keeps one name; aria-pressed says whether it is pinned
     const pinBtn = pressed => page.getByRole('button', { name: 'Pin lunch-menu.txt', exact: true, pressed }).first();
