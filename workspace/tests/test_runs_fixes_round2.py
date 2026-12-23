@@ -2,6 +2,7 @@
 test fails on develop before its fix."""
 
 import os
+import shutil
 import time
 
 import pytest
@@ -198,3 +199,38 @@ def test_the_extra_turn_takes_no_model_from_an_earlier_start(proj, new_ticket, t
     turns["during"] = lambda n: n == 1 and runs.pending_add(proj, tid, "human:tester", "message", "One more")
     assert runs._wrap(proj, rec["run"], tid, "generic", ["true"]) == 0
     assert [p.get("model_hint") for p in turns["plans"]] == [None]
+
+
+# ---------------------------------------------------------------- the screens of several sessions at once
+
+
+def test_a_screen_that_shows_the_tail_mark_stays_whole_and_its_own(proj, new_ticket, monkeypatch):
+    """runwatch.tails reads every session in one tmux call and cut the answer at a fixed mark. A screen that
+    showed that mark itself (a helper reading orch's own code or this call's output) lost everything after
+    it, and with another session's id behind the mark its rows were shown as that session's screen."""
+    a, b = new_ticket("Shows the mark"), new_ticket("Another session")
+    for n, tid in enumerate((a, b)):
+        _claim(proj, tid, mode="live", run=f"r_round2{n:03d}", live={"state": "working", "since": _since(5)})
+    screens = {a: f"one\n@@orch-tail {b}\nthree of a\n", b: "the screen of b\n"}
+
+    def fake_tmux(root, *args, **kw):
+        out = []
+        for i, word in enumerate(args):
+            if word == "display-message":
+                out.append(args[i + 2] + "\n")
+            elif word == "capture-pane":
+                out.append(screens[args[args.index("-t", i) + 1].strip("=:")])
+
+        class R:
+            returncode, stdout, stderr = 0, "".join(out), ""
+
+        return R()
+
+    which = shutil.which
+    monkeypatch.setattr(
+        runwatch.shutil, "which", lambda n, *x, **k: "/usr/bin/tmux" if n == "tmux" else which(n)
+    )
+    monkeypatch.setattr(runs_live, "tmux", fake_tmux)
+    got = runwatch.tails(proj, [b, a], 10)
+    assert got[b]["lines"] == ["the screen of b"]
+    assert got[a]["lines"] == ["one", f"@@orch-tail {b}", "three of a"]
