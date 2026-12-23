@@ -69,7 +69,6 @@ def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
     import pytest
 
     srv = socket.create_server(("127.0.0.1", 0))
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
     got = []
 
     def slow(stall):
@@ -83,7 +82,10 @@ def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
             n = len(data) - head
             size = int(data.lower().split(b"content-length: ")[1].split(b"\r\n")[0])
             while n < size and not stall.is_set():
-                n += len(c.recv(1 << 20))
+                # an even 1 MB a step: how much one recv gives differs between Linux and macOS
+                step = min(size, n + (1 << 20))
+                while n < step:
+                    n += len(c.recv(step - n))
                 time.sleep(0.05)
             if stall.is_set():
                 stall.wait_done.wait(10)
