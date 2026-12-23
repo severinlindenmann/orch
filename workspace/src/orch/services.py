@@ -404,11 +404,11 @@ def _answer(returncode: int, stdout: str, stderr: str, sub: str) -> dict:
 _BIDI = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
-def _printable(v: object) -> str:
+def _printable(v: object, most: int = 200) -> str:
     """Add-on text for the terminal: no control characters (no escape sequences, also C1 ones) and no
-    direction overrides, at most 200 characters."""
+    direction overrides, at most `most` characters."""
     return "".join(c for c in str(v) if c.isprintable() and not 0x80 <= ord(c) <= 0x9F and c not in _BIDI)[
-        :200
+        :most
     ]
 
 
@@ -544,6 +544,8 @@ def _start(
             row["error"] = _printable(res["error"])
         if res.get("warning"):
             row["warning"] = _printable(res["warning"])
+        if row["running"] and (not_working := problems(root, name, row.get("pid"))):
+            row["problems"] = not_working
         rows.append(row)
         if row["running"] and isinstance(row.get("pid"), int):
             old = next((e for e in before if e["workspace"] == str(root) and e["addon"] == name), None)
@@ -688,6 +690,29 @@ def _idle(root: Path, name: str) -> bool:
         return (root / ".orch" / "run" / name / "idle").is_file()
     except OSError:
         return False
+
+
+def problems(root: Path, name: str, pid: object) -> list[dict]:
+    """What a running add-on says does not work since its start, [{"fact", "next"}] in plain words (ORCH-4446:
+    a port it could not open): `.orch/run/<name>/problems.json` = {"pid", "problems"}. It counts only for the
+    process that runs now. Text for the person, nothing is started or stopped because of it."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name) or not isinstance(pid, int):
+        return []
+    try:
+        d = json.loads((root / ".orch" / "run" / name / "problems.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(d, dict) or d.get("pid") != pid or not isinstance(d.get("problems"), list):
+        return []
+    return [
+        {"fact": _printable(p["fact"], 400), "next": _printable(p.get("next") or "", 300)}
+        for p in d["problems"][:5]
+        if isinstance(p, dict) and isinstance(p.get("fact"), str)
+    ]
+
+
+def problem_lines(row: dict) -> list[str]:
+    return [f"{p['fact']} {p['next']}".strip() for p in row.get("problems") or []]
 
 
 HEARTBEAT_MAX_S = 120  # an add-on loop that touched its heartbeat file this recently is alive
