@@ -6,8 +6,8 @@ const path = require('node:path');
 module.exports = {
   name: 'A broken ticket file: Home, Tickets and its page say which file and how to fix it',
   covers: ['page:home', 'page:tickets', 'page:ticket'],
-  async run({ page, open, must, text, orch, workspace }) {
-    const t = await orch('ticket', 'new', 'Order the napkins', '--json');
+  async run({ page, open, must, text, orch, workspace, shot }) {
+    const t = JSON.parse(await orch('ticket', 'new', 'Order the napkins', '--json'));
     const file = path.join(workspace, '.orch', 'tickets', t.id + '.json'), whole = fs.readFileSync(file);
     const banner = page.locator('[data-key="broken-files"]');
     try {
@@ -17,12 +17,14 @@ module.exports = {
         await banner.waitFor({ timeout: 20000 });
         const said = await banner.innerText();
         must(said.includes(t.id + '.json') && said.includes('fix the JSON by hand'), at + ' does not name the broken file and its fix');
+        await shot(at.slice(1));
       }
       await open('#ticket/' + t.key);
-      await page.locator('[data-key="broken-ticket"]').waitFor({ timeout: 20000 });
+      await page.locator('[data-key="not-found"]').waitFor({ timeout: 20000 });
       const said = await text();
       must(said.includes('This ticket can’t be read') && said.includes(t.id + '.json'), 'the ticket page does not say its file is broken');
       must(!said.includes('This ticket is not here'), 'the ticket page still says the ticket is not here');
+      await shot('ticket');
     } finally {
       fs.writeFileSync(file, whole);
     }

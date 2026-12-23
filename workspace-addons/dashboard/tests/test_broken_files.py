@@ -18,7 +18,9 @@ OLD = "t_broken0001.json"  # the workspace of the fixture holds this broken file
 
 
 def _cut(ws):
-    whole = json.dumps({"schema": "orch.ticket/1", "id": TID, "key": "MB-2", "title": "Cut", "status": "open"})
+    whole = json.dumps(
+        {"schema": "orch.ticket/1", "id": TID, "key": "MB-2", "title": "Cut", "status": "open"}
+    )
     (ws / ".orch" / "tickets" / f"{TID}.json").write_text(whole[:-20], encoding="utf-8")
 
 

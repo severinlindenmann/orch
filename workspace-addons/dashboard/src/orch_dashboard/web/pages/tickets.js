@@ -1654,7 +1654,6 @@ function brokenFilesBanner() {
 }
 // broken: {text, sure} when a broken ticket file is the reason (ORCH-5108); not sure: the address may be wrong too.
 function ticketNotFound(broken) {
-  return fragment(h('section', {className:'not-found', 'data-key':'not-found'}, iconEl('search'), heading(broken?.sure ? 'This ticket can’t be read' : 'This ticket is not here'),
-    broken?.text ? h('p', {'data-key':'broken-ticket'}, broken.text) : null,
+  return fragment(h('section', {className:'not-found', 'data-key':'not-found'}, iconEl('search'), heading(broken?.sure ? 'This ticket can’t be read' : 'This ticket is not here', broken?.text || ''),
     h('a', {className:'btn primary', href:'#tickets'}, 'Go to Tickets')));
 }

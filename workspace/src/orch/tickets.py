@@ -257,21 +257,26 @@ def broken_files(root: Path) -> list[dict]:
 
 def broken_ticket(root: Path, ref: str) -> dict | None:
     """Why the ticket a page asked for (an id or a key) was not found, when a broken ticket file is the
-    reason: {text, sure}, the words of `orch ticket show`. sure is False when no broken file names the key, so
-    it may also be a key that never existed. None when no ticket file is broken (ORCH-5108)."""
+    reason: {text, sure}, in the words of `orch ticket show` (without its "can't be read": the page's title says
+    that). sure is False when no broken file names the key, so it may also be a key that never existed. None
+    when no ticket file is broken (ORCH-5108)."""
     from orch import ticketindex
 
     if _KEY_RE.match(ref):
         found = _broken_with_key(root, ref.upper())
-        return {"text": str(found[0]), "sure": found[1]} if found else None
+        if found is None:
+            return None
+        why, name = found
+        return {"text": broken_file(name) if name else str(why), "sure": name is not None}
     if f"{ref}.json" in ticketindex.broken(root):
-        return {"text": f"Ticket {ref} can't be read. " + broken_file(f"{ref}.json"), "sure": True}
+        return {"text": broken_file(f"{ref}.json"), "sure": True}
     return None
 
 
-def _broken_with_key(root: Path, want: str) -> tuple[Refused, bool] | None:
-    """Why a key was not found when some ticket files are broken: the file that still names the key (True),
-    else the broken files it may be in (False). Only the broken files are read, and only on this miss."""
+def _broken_with_key(root: Path, want: str) -> tuple[Refused, str | None] | None:
+    """Why a key was not found when some ticket files are broken: (the refusal, the file that still names the
+    key), or (the refusal naming the broken files it may be in, None). Only the broken files are read, and
+    only on this miss."""
     from orch import ticketindex
 
     bad = ticketindex.broken(root)
@@ -284,11 +289,11 @@ def _broken_with_key(root: Path, want: str) -> tuple[Refused, bool] | None:
         except OSError:
             continue
         if rx.search(text):
-            return Refused(f"Ticket {want} can't be read. " + broken_file(name)), True
+            return Refused(f"Ticket {want} can't be read. " + broken_file(name)), name
     files = ", ".join(bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
     return Refused(
         f"Ticket {want} doesn't exist here, or it is in a broken ticket file ({files}): {BROKEN_FIX}."
-    ), False
+    ), None
 
 
 def resolve(root: Path, ref, *, follow_moved: bool = False, notice=None):
