@@ -103,11 +103,33 @@ module.exports = {
     await page.getByText('prices.txt').first().waitFor();
     await shot('inbox-after');
 
+    // ORCH-4692: a zip another workspace sent goes on a ticket too (before: "That kind of file cannot be attached")
+    const zip = JSON.parse(python([
+      'import json',
+      'from pathlib import Path',
+      'from orch import inbox_drop',
+      'z = inbox_drop.drop(Path.cwd(), [("handover.zip", b"PK\\x03\\x04handover")], source="workspace", frm="Werkhof", by="human:you")',
+      'print(json.dumps({"group": z["batch"]}))',
+    ].join('\n')).trim().split('\n').pop());
+    await reload();
+    const zipCard = page.locator(`article[data-drop="${zip.group}"]`);
+    await act('inbox.new', () => zipCard.getByRole('button', { name: 'New ticket' }).click());
+    await zipCard.waitFor({ state: 'detached' });
+    const kept = python(['from pathlib import Path', 'print([p.name for p in Path(".orch/tickets").glob("*/artifacts/handover.zip")])'].join('\n'));
+    must(/handover\.zip/.test(kept), 'the zip is not on the new ticket: ' + kept);
+    await reload();
+    must(await zipCard.count() === 0, 'the zip still waits in the Inbox');
+    await open('#inbox/put');
+    await page.getByText('handover.zip').first().waitFor();
+    await shot('inbox-zip-on-ticket');
+
     // Settings › Inbox: the phone is unlocked, this computer is not
     await open('#settings/inbox');
     const phone = page.locator('[data-key="source-phone"]');
     await phone.waitFor();
-    must(/You accepted 3[0-3] of 3[0-3] proposals/.test(await phone.innerText()), 'the phone row does not say how many proposals were accepted');
+    // our 30 at least: other click-throughs on this server decide phone proposals too
+    const said = /You accepted (\d+) of (\d+) proposals/.exec(await phone.innerText());
+    must(said && +said[1] >= 30 && +said[2] >= +said[1], 'the phone row does not say how many proposals were accepted');
     const computer = page.locator('[data-key="source-computer"]');
     must(/Decide 30 more to unlock/.test(await computer.innerText()), 'the computer row is not locked');
     must(await computer.getByRole('switch').isDisabled(), 'a locked source can be turned on');

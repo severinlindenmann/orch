@@ -8,8 +8,8 @@ Pace: how fast the work uses a subscription (percent per minute per window), mea
 the last minutes and applied to every candidate (the same work moves with the switch). It is remembered across a
 switch, so an account left early is not taken back until its use drops (a reset) or the work slows down.
 
-Files in the Usage folder of this computer (computer.py): `settings.json` {"switching": bool} (written by the command; off until the person turns
-it on) and `switching.json` (the loop's own memory: samples, pace, the last choice). Each look also writes `budget.json`
+Files in the Usage folder of this computer (computer.py): `settings.json` {"switching": bool, "pace_order": bool} (written by the command; switching is
+off until the person turns it on, pace_order is on until they turn it off) and `switching.json` (the loop's own memory: samples, pace, the last choice). Each look also writes `budget.json`
 in this workspace's .orch/addons/usage/ (the week and 5-hour use of every subscription that is on, read by orch's
 dispatcher, ORCH-507). Only labels, numbers and times.
 
@@ -742,10 +742,14 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
             "note": error or "no account switcher",
         }
 
+    from . import evenpace  # it reads this module's files
+
     tz = when.zone(root)
     with store.change(root) as (accounts, rows):
         store.expire(accounts, rows, at, say=lambda ends: when.words(ends, tz))
         store.sync_found(accounts, rows, found, provider="anthropic", reader="cswap")
+        if evenpace.is_on(root):  # ORCH-4653: the order below, and every start's, is by pace
+            evenpace.reorder(accounts, found, rows, at)
     accounts = store.load(root)["accounts"]
 
     memory = _read(memory_path(root))

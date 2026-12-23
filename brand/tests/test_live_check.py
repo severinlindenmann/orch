@@ -8,6 +8,8 @@ import http.server
 import importlib.util
 import json
 import socket
+import subprocess
+import textwrap
 import threading
 from pathlib import Path
 
@@ -643,7 +645,7 @@ def test_outside_machine_without_connection_exits_3(monkeypatch, tmp_path, capsy
         "other site 1.1.1.1 reached, other site 9.9.9.9 reached"
     )
     said = capsys.readouterr().out
-    assert "runs once more on another machine" in said and "192.0.2.1 timed out" in said
+    assert "three other machines try at once" in said and "192.0.2.1 timed out" in said
 
 
 def test_own_address_from_the_trace_page(monkeypatch):
@@ -700,11 +702,58 @@ def test_inside_never_exits_3(monkeypatch, tmp_path):
     assert lc.main(["--where", "inside", "--out", str(tmp_path / "r.json")]) == 1
 
 
-def test_workflow_tries_once_more_only_on_exit_3():
+def _live_check_jobs() -> tuple[str, str, str]:
     y = (ROOT / ".github" / "workflows" / "live-check.yml").read_text()
-    first, again = y.split("  outside-again:")
-    assert 'if [ "$rc" = 3 ]; then' in first and 'echo "again=true" >> "$GITHUB_OUTPUT"' in first
-    assert 'exit "$rc"' in first and "rc=${PIPESTATUS[0]}" in first
-    assert "needs: outside" in again and "needs.outside.outputs.again == 'true'" in again
-    assert "bash -o pipefail" in again  # exit 3 on the second machine is red
-    assert "name: live-check-again" in again
+    first, rest = y.split("  outside-again:\n")
+    again, verdict = rest.split("  outside-verdict:\n")
+    return first, again, verdict
+
+
+def _step(job: str, tmp_path: Path, rc: int = 0, **env: str) -> tuple[int, str]:
+    """Run the job's own shell step with a python3 that ends with `rc`: (exit code, step outputs)."""
+    script = textwrap.dedent(job.split("run: |\n")[1].split("        shell:")[0])
+    fake = tmp_path / "python3"
+    fake.write_text(f"#!/bin/sh\nexit {rc}\n")
+    fake.chmod(0o755)
+    out = tmp_path / "output"
+    out.write_text("")
+    r = subprocess.run(
+        ["bash", "-c", script],
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "GITHUB_OUTPUT": str(out),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+            **env,
+        },
+        capture_output=True,
+        text=True,
+    )
+    return r.returncode, out.read_text()
+
+
+def test_workflow_tries_more_machines_only_on_exit_3(tmp_path):
+    first, again, _ = _live_check_jobs()
+    assert _step(first, tmp_path, 0) == (0, "")
+    assert _step(first, tmp_path, 1) == (1, "")
+    assert _step(first, tmp_path, 3) == (0, "again=true\n")
+    assert "needs: outside\n" in again and "needs.outside.outputs.again == 'true'" in again
+
+
+def test_workflow_second_try_is_three_machines_at_once(tmp_path):
+    _, again, _ = _live_check_jobs()
+    assert "machine: [1, 2, 3]" in again and "fail-fast: false" in again and "max-parallel" not in again
+    assert _step(again, tmp_path, 0, MACHINE="2") == (0, "connected_2=true\n")
+    assert _step(again, tmp_path, 1, MACHINE="2") == (1, "connected_2=true\n")  # a real fault is red at once
+    assert _step(again, tmp_path, 3, MACHINE="2") == (0, "")
+    for n in (1, 2, 3):  # a matrix job's outputs need one name per machine, or the last one wins
+        assert f"connected_{n}: ${{{{ steps.check.outputs.connected_{n} }}}}" in again
+    assert "name: live-check-again-${{ matrix.machine }}" in again
+
+
+def test_workflow_is_red_when_no_machine_got_through(tmp_path):
+    _, _, verdict = _live_check_jobs()
+    assert "needs: [outside, outside-again]" in verdict and "always()" in verdict
+    for n in (1, 2, 3):
+        assert f"needs.outside-again.outputs.connected_{n}" in verdict
+    assert _step(verdict, tmp_path, CONNECTED="")[0] == 1
+    assert _step(verdict, tmp_path, CONNECTED="true")[0] == 0

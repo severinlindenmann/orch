@@ -19,8 +19,8 @@ outside job itself when GitHub's own hourly plan dropped it (issue #2657).
 
 Writes one result (format orch.livecheck/1, see docs/live-check.md) to --out and a short text to stdout.
 Exit 0 = every check passed (skipped parts are not failures), 1 = at least one failed, 3 (--where outside
-only) = every failure was this machine not reaching the servers at all, so live-check.yml tries once more on a
-fresh GitHub machine and only that run counts.
+only) = every failure was this machine not reaching the servers at all, so live-check.yml tries on three
+fresh GitHub machines at once and is red when none of them gets through.
 """
 
 from __future__ import annotations
@@ -56,8 +56,8 @@ MIN_CERT_DAYS = 14
 MIN_HSTS_DAYS = 180
 OUTSIDE_MAX_AGE_H = 3
 DISPATCH_AFTER_MIN = 50  # GitHub's hourly plan started the outside job this recently: no extra run
-OUTSIDE_WAIT_S = 240  # a started outside run takes about 30 s to 2 min; wait at most this long for it
-OUTSIDE_POLL_S = 30  # GitHub allows 60 calls an hour without a login: at most 9 reads per wait
+OUTSIDE_WAIT_S = 600  # a started outside run takes about 30 s, or 6 to 7 min when machines get no connection
+OUTSIDE_POLL_S = 30  # GitHub allows 60 calls an hour without a login: at most 21 reads per wait
 RUNS_PER_DAY = 30  # automatic runs in a rolling 24 h: the hourly plan plus a few Try again (R8.6)
 TIMEOUT = 8
 RETRY_S = 5
@@ -605,8 +605,8 @@ def text(res: dict) -> str:
     head = [res["summary"]]
     if res.get("unreachable"):
         head.append(
-            "No connection to the servers at all from this machine (exit 3: on GitHub the check runs once "
-            f"more on another machine and that result counts). {res['network']}"
+            "No connection to the servers at all from this machine (exit 3: on GitHub three other "
+            f"machines try at once and it is red when none gets through). {res['network']}"
         )
     return "\n".join([*head, *(f"{mark[c['ok']]} {c['name']}: {c['detail']}" for c in res["checks"])])
 

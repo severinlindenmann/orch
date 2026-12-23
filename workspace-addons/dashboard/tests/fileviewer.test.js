@@ -128,3 +128,35 @@ test('ORCH-2512: a preview URL in a Markdown code block opens without interpreti
   assert.equal(md.all('a')[0].href, 'https://example.org/preview');
   assert.equal(md.all('script').length, 0);
 });
+
+test('ORCH-3941: a notebook opens as cells; markdown, code, outputs and pictures as safe nodes, HTML never rendered', () => {
+  const V = markdownDom();
+  assert.equal(V.kindOf('analysis.IPYNB'), 'notebook');
+  assert.equal(V.word('notebook'), 'Notebook');
+  const nb = {metadata: {kernelspec: {language: 'python'}}, cells: [
+    {cell_type: 'markdown', source: ['# Results\n', 'Some <b>text</b>']},
+    {cell_type: 'code', execution_count: 3, source: 'print("hi")', outputs: [
+      {output_type: 'stream', text: ['hi\n']},
+      {output_type: 'display_data', data: {'image/png': 'iVBORw0KGgo=\n', 'text/plain': ['<Figure>']}},
+      {output_type: 'execute_result', data: {'text/html': '<script>alert(1)</script>', 'text/plain': 'table'}},
+      {output_type: 'display_data', data: {'text/html': '<b>x</b>'}},
+      {output_type: 'display_data', data: {'image/png': 'not base64!'}},
+      {output_type: 'error', ename: 'ValueError', evalue: 'bad'}]},
+    {cell_type: 'raw', source: 'raw words'}]};
+  const root = V.renderNotebook(nb);
+  const text = root.textContent;
+  assert.ok(root.all('h2').some(h => h.textContent === 'Results'));
+  assert.match(text, /Some <b>text<\/b>/);  // HTML in Markdown stays text
+  assert.match(text, /In \[3\]/);
+  assert.match(text, /print\("hi"\)/);
+  assert.match(text, /hi\n/);
+  assert.match(text, /table/);
+  assert.doesNotMatch(text, /alert/);  // an HTML output never shows, its plain text does
+  assert.match(text, /This output shows only in Jupyter/);
+  assert.match(text, /ValueError: bad/);
+  assert.match(text, /raw words/);
+  const pics = root.all('img');
+  assert.equal(pics.length, 1);
+  assert.equal(pics[0].src, 'data:image/png;base64,iVBORw0KGgo=');
+  assert.match(V.renderNotebook({}).textContent, /no cells/);
+});

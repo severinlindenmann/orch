@@ -308,7 +308,7 @@ def test_automatic_start_waits_and_nothing_is_claimed(proj, gen, asker, monkeypa
     gen("--silent 0.2")
     tid = _new(proj)
     asker({"go": False, "why": "No room for Helpers."})
-    with pytest.raises(Refused, match="Not started: No room for Helpers."):
+    with pytest.raises(Refused, match="waits in line: No room for Helpers."):
         runs.start(proj, tid, "agent:automation")
     assert runs.read(proj, tid) is None
     assert tickets.load(proj, tid)["status"] == "waiting"
@@ -394,3 +394,96 @@ def test_a_key_start_is_checked_for_its_credit_even_when_a_helper_looked_busy(pr
 def test_a_start_without_a_credit_does_not_name_one(proj, asker):
     startask.ask(proj, _new(proj), "agent:automation", None, "generic", False)
     assert "credit" not in json.loads((proj / "asked.json").read_text())
+
+
+# ---------------------------------------------------------------- ORCH-4807: a held start waits in line
+
+BUSY = "Monitor: Processor overloaded."
+
+
+@pytest.fixture
+def held_start(proj, asker, monkeypatch):
+    """A start no person made that an add-on holds; returns the refusal. No helper is needed for it."""
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)  # busy CI runner
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: None)
+    monkeypatch.setattr(adapters, "chosen", lambda root: "generic")
+
+    def start(tid, until=None, **kw):
+        asker({"go": False, "why": BUSY, **({"until": until} if until else {})})
+        with pytest.raises(runs.Busy) as e:
+            runs.start(proj, tid, "agent:manager", **kw)
+        return e.value
+
+    return start
+
+
+def test_a_held_start_waits_in_line_with_its_priority(proj, held_start):
+    """22 Dec: `orch run start` said "Not started: Monitor: Processor overloaded" and forgot the ticket; a
+    full house puts it in line."""
+    low, high = _new(proj), _new(proj, "Urgent")
+    e = held_start(low, priority="low")
+    assert e.extra["pending"] is True and e.extra["held"] == BUSY
+    key = tickets.load(proj, low).get("key") or low
+    assert str(e) == f"{key} waits in line: {BUSY} It starts by itself when that passes."
+    held_start(high, priority="high", text="Read the new numbers.")
+    assert runs_live.waiting_line(proj) == [(high, "high"), (low, "low")]
+    assert [i["text"] for i in runs.undelivered(proj, high)] == ["Read the new numbers."]
+    assert startask.held_by(tickets.load(proj, high))[0] == "hello"  # the ticket still says why it waits
+    held_start(high, priority="low")  # asked again: one place, never a lower priority
+    assert runs_live.waiting_line(proj)[0] == (high, "high") and len(runs.undelivered(proj, high)) == 1
+
+
+@pytest.mark.parametrize("status", ["open", "ready"])
+def test_a_held_start_starts_from_the_line_once_the_hold_is_over(proj, held_start, monkeypatch, status):
+    """From Backlog too: the ticket went back there when the hold ended and nothing ever started it."""
+    tid = _new(proj)
+    tickets.set_status(proj, tid, status, "human:t")
+    held_start(tid, agent="generic", fresh=True)
+    assert startask.lift(proj, tid, "hello", "the computer is fine again")
+    assert tickets.load(proj, tid)["status"] == status
+    calls = []
+    monkeypatch.setattr(runs, "start", lambda root, t, by, **kw: calls.append((t, by, kw)))
+    assert runs_live.start_waiting(proj) == [tid]
+    assert calls == [(tid, "agent:manager", {"mode": "oneshot", "agent": "generic", "fresh": True})]
+
+
+def test_a_held_ticket_asked_again_keeps_one_line_and_where_it_goes_back_to(proj):
+    """In line it is asked about every few minutes, and Monitor's reason names the load of the moment."""
+    tid = _new(proj)  # in Backlog
+
+    def hold(why):
+        startask.hold(proj, tid, startask.Wait("hello", why, None))
+        return [h["text"] for h in tickets.load(proj, tid)["history"] if h["text"].startswith("Waiting: ")]
+
+    assert len(hold("Processor overloaded: load 1.1")) == 1
+    assert len(hold("Processor overloaded: load 12")) == 1
+    assert hold("The disk is full")[1:] == ["Waiting: The disk is full"]  # another reason is said
+    assert startask.lift(proj, tid, "hello", "fine again")
+    assert tickets.load(proj, tid)["status"] == "open"  # Backlog, not Ready
+
+
+def test_a_start_held_until_a_time_keeps_its_place_and_starts_after_it(proj, held_start):
+    tid = _new(proj)
+    held_start(tid, until="2999-01-01T08:00:00Z", priority="high")
+    assert tickets.load(proj, tid)["waiting_on"]["until"] == "2999-01-01T08:00:00Z"
+    assert runs_live.waiting_line(proj) == []  # not before its time (ORCH-4530)
+    tickets.set_status(proj, tid, "ready", "human:t")
+    assert runs_live.waiting_line(proj) == [(tid, "high")]
+
+
+def test_a_held_start_on_a_closed_ticket_is_refused_and_not_held(proj, asker, monkeypatch):
+    monkeypatch.setattr(adapters, "chosen", lambda root: "generic")
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    tid = _new(proj)
+    tickets.set_status(proj, tid, "dropped", "human:t")
+    asker({"go": False, "why": BUSY})
+    with pytest.raises(Refused, match="is closed"):
+        runs.start(proj, tid, "agent:manager")
+    assert tickets.load(proj, tid)["status"] == "dropped" and runs_live.waiting_line(proj) == []
+
+
+def test_the_line_says_what_an_add_on_waits_for(proj, held_start):
+    tid = _new(proj)
+    held_start(tid)
+    assert runs_live.line_status(proj) == {"waiting": [tid], "why": BUSY.rstrip("."), "limit": None}

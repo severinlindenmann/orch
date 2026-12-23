@@ -708,20 +708,40 @@ def _clean_full(t: str) -> str:
     return clean_untrusted(t, len(t) * 3 + 16)  # NFC grows a text by at most three times
 
 
-def _has_secret(data: bytes) -> bool:
+_PICTURE_STARTS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"RIFF")
+
+
+def _has_secret(data: bytes, name: str | None = None) -> bool:
     """The file scan is the SAME function as `orch secret scan` (secretscan.find, line by line with the
     detection of redact: patterns, key=value, spaced values, flag values and URL userinfo), so a file the
     CLI passes reaches the phone (#2543); in its raw, NFKC and cleaned (invisible characters and comments
     gone) form. A PNG whose compressed pixel runs are proven (secretscan.passes) gets every rule on its
-    label_view and the token patterns on every byte."""
-    return any(_scrubbed(blob, labels) for blob, labels in secretscan.passes(data))
+    label_view and the token patterns on every byte. A secret name counts only with a value of a value's
+    shape, and `name` says how the file is read (program code, a page, a style sheet, a test), as at every
+    other file door (secretscan.scan_file, ORCH-4718)."""
+    scans = secretscan.passes(data)
+    # a picture's own bytes with no proof: a label counts only in a run of plain text (#997). Never its
+    # unpacked metadata (_meta_readings): that is text, and every line of it is read.
+    picture = data.startswith(_PICTURE_STARTS) or data[4:8] == b"ftyp"
+    coded = picture and len(scans) == 1 and not secretscan._is_utf8_text(data)
+    return any(_scrubbed(blob, labels, name, coded) for blob, labels in scans)
 
 
-def _scrubbed(data: bytes, labels: bool) -> bool:
+def _scrubbed(data: bytes, labels: bool, name: str | None = None, coded: bool = False) -> bool:
     text = data.decode(errors="ignore")
     cleaned = _clean_full(text)
     forms = (text, cleaned, unicodedata.normalize("NFKC", text), unicodedata.normalize("NFKC", cleaned))
-    return any(secretscan.find(t, labels=labels) for t in dict.fromkeys(forms))
+    if coded and labels:  # the runs of each form: a label split by coded bytes or in full width counts too
+        if _scrubbed(data, False):
+            return True
+        forms = tuple(secretscan._text_lines(t, True) for t in (data.decode("latin-1"), *forms))
+    how = {
+        "code": secretscan.is_code(name),
+        "markup": secretscan.is_markup(name),
+        "style": secretscan.is_style(name),
+        "test": secretscan.is_test(name),
+    }
+    return any(secretscan.find(t, labels=labels, shape=True, **how) for t in dict.fromkeys(forms))
 
 
 def _holds_stored_value(root: Path, data: bytes, texts: list[str]) -> bool:
@@ -771,7 +791,7 @@ def _scan_texts(data: bytes, name: str) -> tuple[str, list[str]]:
                 return "unknown", []
             if "\x00" in text:
                 return "unknown", []
-            return ("secret" if _has_secret(text.encode()) else "ok"), [text]
+            return ("secret" if _has_secret(text.encode(), name) else "ok"), [text]
     if _is_image(data, name):
         meta = _png_meta(data)
         if meta is None:  # unknown chunks or data after the end: can not be checked
@@ -787,7 +807,7 @@ def _scan_texts(data: bytes, name: str) -> tuple[str, list[str]]:
             return "unknown", []
         if b"\x00" in data:
             return "unknown", []
-    return ("secret" if _has_secret(data) else "ok"), [data.decode(errors="ignore")]
+    return ("secret" if _has_secret(data, name) else "ok"), [data.decode(errors="ignore")]
 
 
 _ROUNDS = 3
@@ -1083,6 +1103,8 @@ _OFFICE_EXT = {
 
 def _away_why(data: bytes, name: str, verdict: str) -> str:
     """Why a file of a full view stays on the computer (ticket_view.away[].why)."""
+    if verdict == "mac":
+        return "local"  # from This Mac: never through the relay (the phone lists it as on the computer only)
     if verdict == "secret":
         return "secret"
     if Path(name).suffix.lower() in _OFFICE_EXT or any(data.startswith(m) for m in _PACKED_MAGIC):
@@ -1148,6 +1170,8 @@ def result_candidates(root: Path, ticket: dict) -> list[dict]:
     evidence file `<name>.json` holding an orch.blocks/1 document, role result or check). `from` is set here
     to agent (the core overwrites a producer's own value), `checked` only for a step that is done with proof.
     Job results (j_ ids) and results computed by orch have no store yet: nothing to add for them."""
+    from orch import macheld
+
     tid = ticket["id"]
     at0 = ticket["updated_at"] if _TIME.fullmatch(str(ticket.get("updated_at"))) else tickets.now()
     out: list[dict] = []
@@ -1158,6 +1182,8 @@ def result_candidates(root: Path, ticket: dict) -> list[dict]:
             f = _proof_file(root, tid, ev)
             if not f or not f[0].lower().endswith(".json") or len(f[1]) > 256 * 1024:
                 continue  # a valid document is at most 64 KB
+            if macheld.held(root, f[1]):
+                continue  # check original bytes before parsing or rewriting the document
             try:
                 doc = json.loads(f[1].decode("utf-8"))
             except Exception:  # ValueError, UnicodeDecodeError, RecursionError: never a failed send
@@ -1314,7 +1340,12 @@ def _photo_verdict(data: bytes) -> str:
 
 
 def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False) -> str:
-    """ok / secret / unknown: the verdict of the one secret check (_scan), with no side effect."""
+    """ok / secret / unknown / mac: the verdict of the one secret check (_scan), with no side effect.
+    `mac`: the file came from This Mac and stays on the workspace (mac.md §2.1, ORCH-4452)."""
+    from orch import macheld
+
+    if macheld.held(root, data):
+        return "mac"
     try:
         verdict, texts = _scan_texts(data, name)
     except Exception:  # a malformed file skips only itself, never the whole view
@@ -1327,6 +1358,8 @@ def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False) ->
 
 
 def _skip_why(verdict: str) -> str:
+    if verdict == "mac":
+        return "it came from your Mac, so it stays on the workspace (open it on the dashboard)"
     return (
         "it looks like it holds a password or key"
         if verdict == "secret"
@@ -3063,6 +3096,7 @@ _PROBLEM_WORDS = {
     "too_large": "the card's pictures are over the 20 MB the phone takes",
     "unknown": "it can't be checked for passwords; save it as a plain PNG or JPEG screenshot",
     "secret": "it looks like it holds a password or key",
+    "mac": "it came from your Mac, so it stays on the workspace (open it on the dashboard)",
 }
 
 
@@ -3087,7 +3121,7 @@ def _card_files(root: Path, tid: str, card: dict, shown: dict, state: dict) -> t
     refs: dict = {}
     files: list[dict] = []
     for src, name, mime, data, verdict in _card_verdicts(root, tid, card, shown):
-        if verdict in ("secret", "unknown"):
+        if verdict in ("secret", "unknown", "mac"):
             _note_skipped(root, tid, data, name, verdict, state)
         if verdict != "ok":
             refs[src] = "too_large" if verdict == "too_large" else "held_back"

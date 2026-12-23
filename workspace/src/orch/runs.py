@@ -1741,6 +1741,18 @@ def _epic_plan(ticket: dict, root: Path) -> list[str]:
     ]
 
 
+def _model_plan(ticket: dict, root: Path) -> list[str]:
+    """ORCH-4716: a helper on orch's small pick judges its own plan (plan() picked just before, so read it
+    fresh)."""
+    from orch import modelpick
+
+    try:
+        line = modelpick.start_line(tickets.load(root, ticket["id"]), config.model_rules(root))
+    except Exception:  # the start goes on without the line rather than failing
+        return []
+    return [line] if line else []
+
+
 DRAFTS_MIN = 3
 
 
@@ -1957,7 +1969,8 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
     # gather first, then the tidy-up fills the ticket (ORCH-740)
     out[1:1] = _launcher_plan() + _prepare_plan(ticket, root)
     out[1:1] = (
-        _plan_first_plan(ticket)
+        _model_plan(ticket, root)
+        + _plan_first_plan(ticket)
         + _prepared_fresh_plan(ticket, root, agent)
         + _epic_plan(ticket, root)
         + _done_when_plan(ticket)
@@ -2435,13 +2448,15 @@ def _ask_addons(
     over_limit: bool = False,
     picked: dict | None = None,
     addons_win: bool = False,
+    queue=None,
 ) -> tuple[str, str | None, str | None]:
     """Ask the add-ons with `before_start` (contracts/before-start.schema.json). Returns the tool, the
     model hint for this start and the add-on that gave it. A wait answer holds an automatic start (the ticket
-    shows why) and is only a note for a person's own start and for an over_limit start (a red develop never
+    shows why) and `queue()` puts it in line like a start that finds no free place (ORCH-4807: it was
+    forgotten); it is only a note for a person's own start and for an over_limit start (a red develop never
     waits, ORCH-699). No such add-on: (name, None, None), nothing called. `picked` gets the credit an answer
     named (its account label and key-store name), for a start on that credit."""
-    from orch import startask
+    from orch import runs_live, startask
 
     picked = picked if picked is not None else {}
 
@@ -2453,8 +2468,16 @@ def _ask_addons(
         if brake.is_person(by) or over_limit:
             notes.append(f"Started anyway: {w.why}")
             return name, None, None
+        if queue is None:
+            startask.hold(root, tid, w)
+            raise Refused(f"Not started: {w.why}") from None
+        queue()  # first: a closed ticket is refused here and never set to Waiting
         startask.hold(root, tid, w)
-        raise Refused(f"Not started: {w.why}") from None
+        raise Busy(
+            f"{runs_live.ref(root, tid)} waits in line: {w.why.rstrip('.')}. "
+            "It starts by itself when that passes.",
+            {"pending": True, "held": w.why, "hold": w.name},
+        ) from None
     notes += said
     if out.get("agent"):
         adapters.load(out["agent"], root)
@@ -2601,9 +2624,17 @@ def start(
     # an API key start (keystart) or a prepare run is not re-routed either
     asks = not _prepare and not _helper_at_work(root, tid, take_over)
     picked: dict = {}
+
+    def held_in_line() -> None:
+        how = mode or ("live" if runs_live.available(adapters.load(name, root)) else "oneshot")
+        runs_live._queue_for_slot(
+            root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
+            start=runs_live.again(how, agent, fresh, allow),
+        )  # fmt: skip
+
     if credit is None and asks:
         name, model_hint, hint_by = _ask_addons(
-            root, tid, by, mode, name, agent is not None, notes, over_limit, picked, addons_win
+            root, tid, by, mode, name, agent is not None, notes, over_limit, picked, addons_win, held_in_line
         )
     from orch import modelpick
 

@@ -1100,3 +1100,69 @@ def test_dry_run_only_says_it_would_end_the_watcher(proj, new_ticket, child, mon
     monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
     result = tend.run(proj, dry_run=True)
     assert killed == [] and "would be its git file watcher ended" in tend.text(result, dry_run=True)
+
+
+def _tool_git_table(seconds, args="status --porcelain"):
+    """A helper busy with its tests while a git step Claude Code itself started is `seconds` old."""
+    return [
+        (GIT_AGENT, 1, 7200, "claude --session-id abc"),
+        (7001, GIT_AGENT, seconds, WATCHER),
+        (7002, 7001, seconds, f"/usr/bin/git -c protocol.ext.allow=never -c gc.auto=0 {args}"),
+        (7100, GIT_AGENT, 7000, "/bin/zsh -c source /h/s.sh && eval 'uv run pytest -q'"),
+        (7101, 7100, 7000, "uv run pytest -q"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "mode,state,args",
+    [
+        ("live", "working", "status --porcelain"),
+        ("live", "idle", "status --porcelain"),
+        ("live", "attention", "fetch origin"),
+        ("oneshot", "working", "status --porcelain"),
+        ("oneshot", "working", "fsmonitor--daemon run"),  # the watcher rule looks at live sessions only
+    ],
+)
+def test_claude_codes_own_hung_git_is_stopped_after_twenty_minutes_under_any_helper(
+    proj, new_ticket, child, monkeypatch, mode, state, args
+):
+    """ORCH-4651: the helper goes on with its work; only that git program ends, with no line on the ticket."""
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _live(proj, tid, child(), idle_for=60, state=state, mode=mode)
+    rec = runs.read(proj, tid)
+    rec["agent_pid"] = GIT_AGENT
+    runs._write(proj, rec)
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    monkeypatch.setattr(runwatch, "_table", lambda: _tool_git_table(19 * 60, args))
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _tool_git_table(19 * 60, args))
+    assert tend.run(proj)["actions"] == [] and killed == []  # under 20 min: left alone
+    monkeypatch.setattr(runwatch, "_table", lambda: _tool_git_table(21 * 60, args))
+    dry = tend.run(proj, dry_run=True)
+    assert "would be a hung git step of its own tool stopped" in tend.text(dry, dry_run=True)
+    assert killed == []
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _tool_git_table(21 * 60, args)[:2])  # ended meanwhile
+    tend.run(proj)
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _tool_git_table(30, args))  # a new one, same pid
+    tend.run(proj)
+    assert killed == []
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _tool_git_table(21 * 60, args))
+    result = tend.run(proj)
+    assert [a for _, a in _actions(result)] == ["stop_tool_git"]
+    assert killed == [7002]  # never the wrapper, the agent or its test run
+    assert "21 min" in result["actions"][0]["text"]
+    assert _history(proj, tid) == []
+
+
+def test_an_old_file_watcher_is_ended_once_not_by_both_rules(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _git_live(proj, tid, child(), idle_for=60)
+    table = _tool_git_table(25 * 60, "fsmonitor--daemon run")
+    monkeypatch.setattr(runwatch, "_table", lambda: table)
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: table)
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    assert [a for _, a in _actions(tend.run(proj))] == ["stop_watcher"]
+    assert killed == [7002]

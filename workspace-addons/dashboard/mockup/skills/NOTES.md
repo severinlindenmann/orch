@@ -44,3 +44,8 @@
   Claude account) carries the workspace switch, off by default: while it is off the account's own services found by
   Check sign-in show as off ("Off for helpers here, like all account connectors"). The tab's intro line says add once (orch mcp add)
   and sign in once (orch mcp signin). Demo: playwright (no sign-in needed), CRM (sign in again), the switch off, Gmail off.
+
+- ORCH-4715 (personal skills in shared workspaces): from the second person on, this computer's skills are off for helpers
+  here; each keeps its normal switch. A new row "Claude account skills" (In your Claude account, last in the list) is
+  the one switch for the skills of the signed-in account, off by default. It shows only while personal skills are off
+  in the workspace. Demo: the row off, some of this computer's skills turned on.
