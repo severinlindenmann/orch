@@ -149,6 +149,20 @@ def test_a_sign_in_orch_has_is_not_replaced(proj, person):
     assert _listed(proj)["docs"]["label"] == "Our docs"
 
 
+def test_a_sign_in_left_of_a_removed_server_does_not_stop_the_key(proj, person):
+    """ORCH-4847: a server new on the list starts signed out, so the tool's key moves."""
+    _claude({"docs": {"url": "https://d.example/mcp", "headers": {"Authorization": f"Bearer {KEY}"}}})
+    mcplist.add(proj, "docs", url="https://d.example/mcp")
+    mcplist.approve(proj, "docs")
+    mcpsignin.save_token(proj, "docs", "left-by-an-older-orch-1")
+    doc = _listed(proj)
+    doc.pop("docs")
+    left = json.dumps({"schema": "orch.mcp/1", "servers": doc})
+    (proj / ".orch" / "mcp.json").write_text(left, encoding="utf-8")
+    assert mcpimport.move(proj, ["docs"])[0]["key"] == "moved"
+    assert mcpsignin.read(proj, "docs")["access_token"] == KEY
+
+
 def test_a_list_entry_with_separate_arguments_is_the_same_server(proj, person):
     (proj / ".orch").mkdir(exist_ok=True)
     doc = {"schema": "orch.mcp/1", "servers": {"files": {"command": "npx", "args": ["files-mcp"]}}}
