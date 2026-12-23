@@ -1,0 +1,63 @@
+# The file name is the slug of GitHub's own category "Show and tell". docs/try-orch.md links here.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You tried orch, or built something with it? Tell us how it went, also when it did not work.
+        Only the first question is required. **This is public:** no passwords, keys, customer data or private names.
+  - type: textarea
+    id: story
+    attributes:
+      label: What did you do with orch, and how far did you get?
+      placeholder: |
+        I asked Claude Code to write release notes. It made a ticket with three tasks, and then ...
+    validations:
+      required: true
+  - type: textarea
+    id: stuck
+    attributes:
+      label: Where did you get stuck, or what surprised you?
+      description: The first place where you had to stop and think helps the most. Paste what the terminal said.
+  - type: dropdown
+    id: time
+    attributes:
+      label: How long from the install to the first finished ticket?
+      options:
+        - Under 5 minutes
+        - 5 to 15 minutes
+        - 15 to 60 minutes
+        - Longer
+        - I did not get there
+        - I did not measure it
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Did the evidence on a task help you?
+      description: For example, it showed that something was not done yet. Or it looked fine and the work was wrong.
+  - type: dropdown
+    id: again
+    attributes:
+      label: Do you still use it after a week?
+      options:
+        - "Yes"
+        - Sometimes
+        - "No"
+        - Too early to say
+  - type: textarea
+    id: why
+    attributes:
+      label: Why, or why not? What would you change first?
+  - type: input
+    id: setup
+    attributes:
+      label: Your computer and your agent
+      placeholder: macOS, Claude Code
+  - type: dropdown
+    id: quote
+    attributes:
+      label: May we quote you?
+      description: In the README or in a post about orch.
+      options:
+        - "No"
+        - Yes, with my GitHub name
+        - Yes, without my name

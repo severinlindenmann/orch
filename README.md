@@ -468,6 +468,8 @@ on their own laptop, Windows or Mac, that keeps their own skills, secrets, tools
 marketing, sales, support or development. Workspaces hand each other work over the relay, across teams and companies,
 while every decision that matters stays with a person. Progress: [`docs/CHECKLIST.md`](docs/CHECKLIST.md).
 
+**Want to try it and tell us how it went?** [The guide for first testers](docs/try-orch.md) takes about half an hour.
+
 ## License
 
 [Apache License 2.0](LICENSE). Copyright notice in [NOTICE](NOTICE).
