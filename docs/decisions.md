@@ -13,6 +13,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
   tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
   and Chat are never ended by this, and a person's own session is never refused.
+- 2026-12-23 (ORCH-5069, owner pick on q1, the small version): **publish may make plain, unencrypted download links**
+  for one file (`--raw`), as an exception to R5.1 "publish files are end-to-end encrypted": off until the admin allows
+  it per workspace, 200 MB, at most 168 hours, always a download, only after the person's yes. No S3 presigned links,
+  no own host name, no cap on downloads.
 - 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
   person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
   release shows.

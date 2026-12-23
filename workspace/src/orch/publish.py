@@ -13,6 +13,8 @@ import struct
 import sys
 import tarfile
 import tomllib
+import unicodedata
+import urllib.parse
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -399,6 +401,7 @@ def _sync_ledger(root: Path, files: list, apps: list | None = None) -> None:
             "name": names.get(f["id"]) or f.get("name") or old.get("name"),
             "size": f.get("size", old.get("size")),
             "expires_at": f.get("expires_at"),
+            **({"raw": True} if f.get("raw") else {}),
         }
     last = led["synced_at"]
     try:
@@ -440,7 +443,7 @@ def local_files(root: Path) -> list:
             continue
         f = {"id": ident, "name": names.get(ident) or row.get("name"), "size": row.get("size", 0)}
         f["expires_at"] = row.get("expires_at")
-        for k in ("note", "ticket", "shared_at"):
+        for k in ("note", "ticket", "shared_at", "raw"):
             if row.get(k):
                 f[k] = row[k]
         if ident in keys:
@@ -793,6 +796,74 @@ def share_file(
     return res
 
 
+RAW_HOURS = 168  # a plain link lives 7 days at most
+RAW_WORDS = "Not encrypted: anyone with the link can download it, and the publish server can read it."
+
+
+def plain_url(base: str, ident: str, name: str) -> str:
+    """The address of a plain download link: it ends in the file's name (contracts/publish-api.md)."""
+    return f"{base.rstrip('/')}/d/{ident}/{urllib.parse.quote(name, safe='')}"
+
+
+def share_raw(
+    root: Path, path: Path, hours: int | None, ticket: str | None = None, yes: bool = False
+) -> dict:
+    """ORCH-5069: one file as it is, not encrypted, behind a plain link a program can fetch (a print shop).
+    Needs the right `raw` from the publish admin and `yes`: the person agreed to share
+    this very file openly."""
+    hours = 24 if hours is None else hours
+    if not 1 <= hours <= RAW_HOURS:
+        raise Refused(f"--hours must be between 1 and {RAW_HOURS}.")
+    if path.is_dir():
+        raise Refused("A plain link holds one file, not a folder. Share the files one by one.")
+    if not path.is_file():
+        raise Refused("No file found. Give the path of an existing file to share.")
+    tid = _ticket_of(root, ticket, path)
+    # the same checks as for an encrypted file: the name, files that are never shared, files from This Mac
+    scan_names(root, [], path.name)
+    if why := _left_out_why(root, path):
+        raise Refused(left_out_words(why))
+    if not yes:
+        raise Refused(
+            f"Nothing was shared. {path.name} would get a plain link for {hours} hours. "
+            f"{RAW_WORDS} Ask the person first, with the name of every file, then run it again with --yes."
+        )
+    who = _api(root, "GET", "/v1/whoami")
+    cap = who.get("raw_max_mb") if isinstance(who, dict) else None
+    if not isinstance(cap, int):
+        raise Refused("This publish server can't make plain links yet. Its admin has to update it first.")
+    if not (who.get("rights") or {}).get("raw"):
+        raise Refused(
+            "Plain links are off for this workspace. The publish admin can turn on "
+            "“Plain download links” for it."
+        )
+    if path.stat().st_size > cap * 1024 * 1024:
+        raise Refused(f"The file is bigger than {cap} MB.")
+    content = path.read_bytes()
+    if not content:
+        raise Refused("The file is empty.")
+    macheld.refuse_if_held(root, content, path.name)
+    name = unicodedata.normalize("NFC", path.name)
+    q = urllib.parse.urlencode({"name": name, "hours": hours})
+    # the server answers after it stored the whole file: more time than a small call
+    res = _api(root, "POST", f"/v1/files/raw?{q}", content, timeout=600)
+    names = net.read_json(_names_path(root), {})
+    names[res["id"]] = name
+    net.write_json(_names_path(root), names, True)
+    _remember(
+        root,
+        res["id"],
+        name=name,
+        size=res.get("size", len(content)),
+        expires_at=res.get("expires_at"),
+        ticket=tid,
+        shared_at=_now_iso(),
+        raw=True,
+    )
+    res["name"], res["link"] = name, res["url"]
+    return res
+
+
 def _preview_action(ident: str) -> dict:
     return {"label": "Remove preview", "action": {"op": "link.unpreview", "args": {"id": ident}}}
 
@@ -1008,7 +1079,14 @@ def view(root: Path) -> dict:
             else (f"Shared {net.when(f['shared_at'])}, an older copy" if older else "No note")
         )
         pinned = ("file", f["id"]) in marks
-        detail = [{"label": "Note", "value": f"“{note}”" if note else "No note"}]
+        plain = f.get("raw") is True
+        if plain and not note:
+            about = "Plain link"
+        detail = (
+            [{"label": "Who can open it", "value": "Anyone with the link, not encrypted"}]
+            if plain
+            else [{"label": "Note", "value": f"“{note}”" if note else "No note"}]
+        )
         if ticket:
             detail.append({"label": "Ticket", "value": ticket})
         if f.get("shared_at"):
@@ -1030,7 +1108,14 @@ def view(root: Path) -> dict:
                     "detail": detail,
                     "actions": [
                         {"label": "Copy link", "action": {"op": "link.copy", "args": {"id": f["id"]}}},
-                        {"label": "Extend", "action": {"op": "link.extend", "args": {"id": f["id"]}}},
+                        # the end of a plain link is fixed (ORCH-5069)
+                        *(
+                            []
+                            if plain
+                            else [
+                                {"label": "Extend", "action": {"op": "link.extend", "args": {"id": f["id"]}}}
+                            ]
+                        ),
                         _pin_action("link", "id", f["id"], pinned),
                         *([_preview_action(f["id"])] if f.get("preview") else []),
                         {

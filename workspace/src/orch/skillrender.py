@@ -112,7 +112,7 @@ def facts_for(root: Path, skill: str, spec: dict) -> dict[str, bool]:
         rights = (cfg or {}).get("rights") or {}
         return {
             "connected": cfg is not None,
-            **{k: bool(rights.get(k)) for k in ("files", "apps", "permanent", "public")},
+            **{k: bool(rights.get(k)) for k in ("files", "apps", "permanent", "public", "raw")},
         }
     services = spec.get("service_facts", {})
     if not isinstance(services, dict) or any(v not in ("relay", "publish") for v in services.values()):
@@ -122,7 +122,7 @@ def facts_for(root: Path, skill: str, spec: dict) -> dict[str, bool]:
 
 
 def remember_rights(root: Path, who: dict) -> None:
-    """Keep what the publish server allows this workspace (files, apps, permanent, public) for the skill."""
+    """Keep what the publish server allows this workspace (files, apps, permanent, public, raw) for it."""
     from orch import net
 
     p = root / ".orch" / "secrets" / "publish.json"

@@ -17,7 +17,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor as _Executor
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from . import look, mobile, people, phone_delivery
 
@@ -3387,6 +3387,9 @@ def _links_from(root: Path, raw: dict) -> dict:
             and re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+/[!-~]*", url.split("#", 1)[0])
         )
         link = url.split("#", 1)[0] + "#k=" + key if ok else None
+        name = f.get("name")
+        if f.get("raw") is True and base and isinstance(name, str) and name:  # no key (ORCH-5069)
+            link = f"{base}/d/{f['id']}/{quote(name, safe='')}"
         links.append(
             {
                 "id": f["id"],
