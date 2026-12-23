@@ -3078,8 +3078,8 @@ window.DOCS_SAMPLE = {
       "only when you ask"
      ],
      [
-      "orch usage pace on",
-      "use the subscription furthest behind its even weekly pace first"
+      "orch usage pace off",
+      "keep your own order of the subscriptions"
      ],
      [
       "orch usage show copilot on",
