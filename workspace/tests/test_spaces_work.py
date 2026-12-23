@@ -87,14 +87,15 @@ def test_send_a_todo_makes_it_a_ticket_in_its_place_with_its_files(proj, run, se
 
 
 def test_send_a_todo_keeps_its_note_and_its_whole_text_on_the_ticket(proj, run, sent):
-    """Found by reading (round 2): the to-do's note was dropped, and a text over 200 characters lost its end."""
+    """Found by reading (round 2): the note was dropped, and a text over 200 characters lost its end."""
     sp = space(proj)
-    spaces.todo(proj, sp["id"], "human:tester", text="Book the flights", note="Window seats.\nNot before 9 am.")
+    note = "Window seats.\nNot before 9 am."
+    spaces.todo(proj, sp["id"], "human:tester", text="Book the flights", note=note)
     long = "Compare the three offers for the roof " + "and write down what each one leaves out " * 6
     spaces.todo(proj, sp["id"], "human:tester", text=long.strip(), note="Ask Anna first.")
     assert 200 < len(long.strip()) <= spaces.MAX_TODO
     a = tickets.load(proj, ok(run, "space", "send", sp["id"], "d1")["ticket"])
-    assert a["title"] == "Book the flights" and a["note"] == "Window seats.\nNot before 9 am."
+    assert a["title"] == "Book the flights" and a["note"] == note
     b = tickets.load(proj, ok(run, "space", "send", sp["id"], "d2")["ticket"])
     assert b["title"] == long.strip()[:200].strip()
     assert long.strip() in b["note"] and b["note"].endswith("Ask Anna first.")

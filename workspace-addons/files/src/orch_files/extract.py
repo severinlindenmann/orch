@@ -195,7 +195,9 @@ def _parse(data: bytes):
     return ET.fromstring(data)
 
 
-_HOLDS_TEXT = frozenset({"p", "h", "span", "a"})  # OpenDocument: the parts of a paragraph whose own text shows
+_HOLDS_TEXT = frozenset(
+    {"p", "h", "span", "a"}
+)  # OpenDocument: the parts of a paragraph whose own text shows
 
 
 def _xml_texts(data: bytes, tag: str | None, para: str | tuple[str, ...]) -> list[str]:

@@ -125,7 +125,9 @@ def test_a_ticket_file_with_a_wrong_shape_does_not_stop_the_index(tmp_path):
     tickets.mkdir()
     for n, doc in enumerate(({"checklist": 5}, {"checklist": [{"evidence": 7}]}, {"checklist": [7]})):
         (tickets / f"t_wrong{n}aa.json").write_text(json.dumps(doc), encoding="utf-8")
-    (tickets / "t_good00aa.json").write_text(json.dumps({"key": "X-1", "title": "Good one"}), encoding="utf-8")
+    (tickets / "t_good00aa.json").write_text(
+        json.dumps({"key": "X-1", "title": "Good one"}), encoding="utf-8"
+    )
     art = tickets / "t_good00aa" / "artifacts"
     art.mkdir(parents=True)
     (art / "result.md").write_text("done", encoding="utf-8")
