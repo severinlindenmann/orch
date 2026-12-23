@@ -236,6 +236,7 @@ def _services_cmd(args, root: Path) -> None:
             print("\n".join(f"launch {a}: {u}" for a, u in launch))
         row = next((r for r in rows if services.local_url(r.get("url"))), None)
         url = services.local_url(row.get("url")) if row else None
+        args._next_data = {"link": bool(url)}  # the next step names a link only when one was printed
         opens = not args.no_open and not args.print_launch_url and not args.json
         if url and opens and term.is_terminal(sys.stdout):
             # a person opens the page: the launch token (URL fragment) lets it start a proof session (H1)
@@ -511,7 +512,9 @@ def _brake_cmd(args, root: Path) -> None:
             f"Automation paused in this workspace{why}. Nothing starts on its own until you run: orch resume",
         )
     else:
-        was = brake.resume(root, tickets.acting_actor(args.by))  # a helper is named as itself (ORCH-2556)
+        who = tickets.acting_actor(args.by)  # a helper is named as itself (ORCH-2556)
+        brake.refuse_helper_resume(root, who)  # a person's pause is lifted by a person only (ORCH-5171)
+        was = brake.resume(root, who)
         _out(
             args,
             {"paused": False, "was_paused": was},

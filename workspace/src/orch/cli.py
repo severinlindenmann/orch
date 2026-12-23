@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from orch import is_record_hook
-from orch.errors import Refused
+from orch.errors import Refused, disk_full
 from orch.lazy import lazy
 
 # ORCH-2929: each module loads on first use, so a command pays only for what it runs (python -X importtime)
@@ -196,7 +196,7 @@ def _progress(t: dict) -> str:
 
 def _line(t: dict) -> str:
     kind = ["Release"] if t.get("release") else ["Epic"] if t.get("epic") else []  # ORCH-906
-    bits = kind + [tickets.STATUS_WORDS[t["status"]]] + ([_progress(t)] if _progress(t) else [])
+    bits = kind + [tickets.status_word(t)] + ([_progress(t)] if _progress(t) else [])
     if tickets.priority(t) != "normal":
         bits.append(f"{tickets.priority(t)} priority")  # ORCH-813
     if due := tickets.due_label(t.get("due"), t["status"]):
@@ -348,7 +348,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         for q in new:
             who = people.line_who(names_, q.get("answered_by") or "")
             out.append(f"  {q['id']}: {q.get('text') or ''} - {q['answer']} ({who})")
-        out.append(f"Next step: {nextstep.work_on(t, t['id'])}\n")
+        out.append(f"Next step: {nextstep.work_on(t, t['id'], root)}\n")
     out.append(head)
     if t.get("summary"):
         out.append(t["summary"])
@@ -425,7 +425,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         elif w["kind"] == "ticket":
             b = _lookup(root, w["ref"])
             out.append(
-                f"Blocked by: {b['title']} ({b['id']}, {tickets.STATUS_WORDS[b['status']]})"
+                f"Blocked by: {b['title']} ({b.get('key') or b['id']}, {tickets.status_word(b)})"
                 if b
                 else f"Blocked by: {w['ref']}"
             )
@@ -442,7 +442,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     more = [w for w in tickets.waits_of(t) if w != t.get("waiting_on")]
     if more:  # ORCH-4656: every other wait it keeps (any one wakes it)
         lead = "Also waiting " if t.get("status") == "waiting" else "Waits again after this run "
-        out.append(lead + "; ".join(tickets.wait_words(w) for w in more))
+        out.append(lead + "; ".join(tickets.wait_words(w, root) for w in more))
     if open_q:
         out.append("\nNeeds an answer:")
         for q in open_q:
@@ -497,9 +497,7 @@ def _tree(all_: list[dict], t: dict, prefix: str = "", seen: frozenset = frozens
         if not closed:
             asks = any(q["answer"] is None for q in k["questions"])
             state = "   " + (
-                "waiting for your answer"
-                if k["status"] == "waiting" and asks
-                else tickets.STATUS_WORDS[k["status"]]
+                "waiting for your answer" if k["status"] == "waiting" and asks else tickets.status_word(k)
             )
         out.append(f"{prefix}{'└─' if last else '├─'} {mark} {k['title']}{state}")
         if k["id"] not in seen:
@@ -1961,7 +1959,16 @@ def run(args: argparse.Namespace) -> None:
             _line(t)
             + (" - parent missing" if not args.ext and t.get("parent") and t["parent"] not in ids else "")
             for t in ts
-        ) or ("No orch workspace here yet." if _needs_setup(root) else "No open tickets.")
+        ) or (
+            "No orch workspace here yet."
+            if _needs_setup(root)
+            # an empty pick is not "no open tickets": the open ones are just not in it
+            else f"No tickets in {tickets.STATUS_WORDS[args.status]}."
+            if args.status
+            else "No tickets yet."
+            if args.all and not args.ext
+            else "No open tickets."
+        )
         if hidden and not args.json:
             txt += f"\n({hidden} finished - show them with: orch ticket list --all)"
         for name in getattr(args, "_broken_tickets", ()):  # ORCH-2019: never left out silently
@@ -2299,13 +2306,13 @@ def run(args: argparse.Namespace) -> None:
             args,
             t,
             (
-                _wait_said(t, args)
+                _wait_said(root, t, args)
                 if args.clear or len(tickets.waits_of(t)) > 1
-                else f"{t['id']} is waiting"
+                else f"{t.get('key') or t['id']} is waiting"
                 + (
                     f" until {net.when(t['waiting_on']['until'])} (local time)"
                     if args.until
-                    else f" on {args.on}"
+                    else f" {tickets.wait_words(t['waiting_on'], root)}"
                 )
                 + (f". {t['watch_note']}" if t.get("watch_note") else "")
                 + (
@@ -2372,7 +2379,8 @@ def run(args: argparse.Namespace) -> None:
         if len(args.file) > MAX_CHECK_FILES:
             raise Refused(f"At most {MAX_CHECK_FILES} files per step.")
         if args.file:
-            tickets.check_exists(root, args.id, args.check)  # no orphan copy for a wrong id
+            # no orphan copy for a wrong id, a step set aside or evidence that is refused afterwards
+            tickets.check_takes_evidence(root, args.id, args.check, args.evidence + shorthand, args.proves)
             for i, f in enumerate(args.file):  # the summary goes on the first file only
                 attached = tickets.attach_file(
                     root, args.id, f, args.title, args.role, args.summary if i == 0 else None, by=by()
@@ -2549,8 +2557,7 @@ def run(args: argparse.Namespace) -> None:
                 and not args.kind
                 and not q.get("ideas")
                 and cardkinds.options_in_file(args.text, list(args.option or []))
-                else "\nNext: the person sorts each idea (Keep, Later or No); the answer lists them, and "
-                "what is left for later comes back as its own card. Work on the kept ones."
+                else ""  # the Next line says what happens with the ideas (nextstep)
                 if q.get("ideas")
                 else "\n" + cardkinds.ASK_HINT
                 if not card and not args.kind and not (args.option and args.recommend)
@@ -2897,13 +2904,15 @@ def _ref(args, root: Path, by) -> None:
         )
 
 
-def _wait_said(t: dict, args) -> str:
+def _wait_said(root: Path, t: dict, args) -> str:
     """ORCH-4656: what `orch wait` left: cleared, or every wait the ticket keeps now."""
     ws = tickets.waits_of(t)
+    name = t.get("key") or t["id"]
     if args.clear and not ws:
-        return f"{t['id']} wait cleared"
-    line = f"{t['id']} " + ("is waiting " if t.get("status") == "waiting" else "keeps the waits ")
-    line += "; ".join(tickets.wait_words(w) for w in ws) + (" (any one wakes it)" if len(ws) > 1 else "")
+        return f"{name} wait cleared"
+    line = f"{name} " + ("is waiting " if t.get("status") == "waiting" else "keeps the waits ")
+    line += "; ".join(tickets.wait_words(w, root) for w in ws)
+    line += " (any one wakes it)" if len(ws) > 1 else ""
     if t.get("replaced_wait"):
         line += f". Note: this replaced the wait {t['replaced_wait']}"
     return line + (f". {t['watch_note']}" if t.get("watch_note") else "")
@@ -3180,6 +3189,8 @@ def _main(argv: list[str] | None, watchdog) -> int:
     except BrokenPipeError:  # the reader left (`| head`): not a crash, main ends quietly
         raise
     except Exception as e:  # an unexpected crash: freeze what is there before the traceback ends the program
+        if full := disk_full(e):  # any write of any command: a sentence, not a crash (ORCH-5107)
+            return refuse(full)
         diag_incident.on_crash(diag._state.get("root"), e, argv)
         raise
     return getattr(args, "_exit", 0)  # 1: a waited-for check is not green (orch ref wait)

@@ -67,6 +67,20 @@ def test_every_change_is_saved_with_one_save(fake_switcher, ws, save):
     assert len(whats) >= 3
 
 
+def test_a_model_stop_is_saved_with_the_rest(fake_switcher, ws, save):
+    """ORCH-4914: Change rules is the one place for every stop, so its one Save takes a model's stop too."""
+    _model(ws)
+    first = _subs(ws)[0]
+    code, out, err = save([["limit", f"{first['id']}:week:80"], ["stop", f"{first['id']}:fable:48"]])
+    assert code == 0 and json.loads(out)["saved"] == 2, err
+    rule = store.find(store.load(ws)["accounts"], first["id"])["rule"]
+    assert rule["model_stops"] == {"fable": 48} and rule["limits"][0]["value"] == 80
+    whats = [r["what"] for r in store.history(ws)]
+    assert "stops at 80% (week)" in whats and "stops at 48% (Fable week)" in whats
+    acc = next(a for a in _model(ws)["accounts"] if a["id"] == first["id"])
+    assert acc["model_stops"] == {"fable": 48} and acc["default_stops"] == {"5h": 90.0}
+
+
 def test_a_save_from_an_older_page_changes_nothing(fake_switcher, ws, save, cli):
     _model(ws)
     first = _subs(ws)[0]

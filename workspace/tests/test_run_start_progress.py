@@ -445,7 +445,10 @@ def test_a_prompt_of_a_dead_run_is_not_nested_into_the_next(proj, run):
 # ---------------------------------------------------------------- attach and the start note
 
 
-def test_attach_on_a_one_shot_run_points_to_focus_and_the_log(proj, run):
+def test_attach_on_a_one_shot_run_points_to_focus_and_the_log(proj, run, monkeypatch):
+    from orch import addons
+
+    monkeypatch.setattr(addons, "active", lambda root: {"focus": {}})  # Focus is on here; off: no such hint
     tid = _ticket(run)
     runs.claim(proj, tid, "human:t", "claude", "oneshot", pid=os.getpid())
     rec = runs.read(proj, tid)
