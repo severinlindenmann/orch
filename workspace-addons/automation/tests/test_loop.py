@@ -963,6 +963,27 @@ def test_limit_stop_waits_until_reset_then_starts_once(ws):
     ]  # once, even with the note still there
 
 
+def test_each_stopped_ticket_waits_for_its_own_account(ws):
+    """ORCH-4784: the Codex ticket waited for the weekly reset of Claude. Core is asked first: it may start a
+    ticket on another account at once."""
+    for tid in ("t_lim005", "t_lim006"):
+        add_ticket(ws, tid, status="active")
+        (ws / f"ended-{tid}").write_text("")
+    _limit_note(ws, [], T(10))
+    holds = {"claude|": {"until": T(20).timestamp()}, "codex|": {"until": T(10).timestamp()}}
+    noted = {"t_lim005": {"at": 0, "source": "claude|"}, "t_lim006": {"at": 0, "source": "codex|"}}
+    (ws / ".orch" / "run" / "limit-stop.json").write_text(json.dumps({"holds": holds, "tickets": noted}))
+    s = Scheduler(ws)
+    s.tick(T(9))
+    assert tk(ws, "t_lim005")["waiting_on"]["until"] == "2026-11-04T20:02:00Z"
+    assert tk(ws, "t_lim006")["waiting_on"]["until"] == "2026-11-04T10:02:00Z"
+    assert len(_wakes_calls(ws)) == 1
+    s.tick(T(9, 1))
+    assert len(_wakes_calls(ws)) == 1  # not on every pass
+    s.tick(T(9, 11))
+    assert len(_wakes_calls(ws)) == 2
+
+
 def test_limit_stop_untouched_while_paused_or_running_or_finished(ws):
     add_ticket(ws, "t_lim002", status="active")
     add_ticket(ws, "t_lim003", status="active")
