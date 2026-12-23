@@ -2195,3 +2195,286 @@ async fn the_person_switch_off_stops_the_web_app() {
     let v: Value = r.json().await.unwrap();
     assert_eq!(v["error"], "devices_off", "{v}");
 }
+
+// ---------- Hide workspaces (ORCH-4525) ----------
+
+async fn my_places(t: &T, ck: &str) -> Vec<(String, bool)> {
+    let v: Value = app_req(t, reqwest::Method::GET, "/app/places", Some(ck))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["id"].as_str().unwrap().to_string(),
+                i["hidden"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+async fn app_hide(t: &T, ck: &str, body: Value) -> (u16, Value) {
+    let r = app_req(t, reqwest::Method::POST, "/app/places/hidden", Some(ck))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn hide_on_your_workspaces_is_the_persons_own_and_changes_only_the_list() {
+    let t = start().await;
+    let (a, b, c) = (
+        t.add_ws("Alpha").await,
+        t.add_ws("Beta").await,
+        t.add_ws("Gamma").await,
+    );
+    let anna = person(&t, "Anna", rights(&[(&a, "member"), (&b, "owner")])).await;
+    let ben = person(&t, "Ben", rights(&[(&a, "member")])).await;
+    switch(&t, &a, true).await;
+    let (ca, cb) = (sign_in(&t, &anna).await, sign_in(&t, &ben).await);
+    let list = |x: bool, y: bool| vec![(a.id.clone(), x), (b.id.clone(), y)];
+    assert_eq!(my_places(&t, &ca).await, list(false, false));
+
+    let (s, v) = app_hide(&t, &ca, json!({"workspace": a.id, "hidden": true})).await;
+    assert_eq!((s, v), (200, json!({"id": a.id, "hidden": true})));
+    // the same again changes nothing: never a toggle
+    let (s, _) = app_hide(&t, &ca, json!({"workspace": a.id, "hidden": true})).await;
+    assert_eq!(s, 200);
+    assert_eq!(my_places(&t, &ca).await, list(true, false));
+    assert_eq!(
+        my_places(&t, &cb).await,
+        vec![(a.id.clone(), false)],
+        "Ben's own list"
+    );
+    // access is as before
+    assert_eq!(reach(&t, &ca).await, (200, vec![a.id.clone()]));
+
+    // a workspace of others and one that does not exist answer the same
+    let no = app_hide(&t, &ca, json!({"workspace": c.id, "hidden": true})).await;
+    assert_eq!(no.0, 404);
+    assert_eq!(
+        no,
+        app_hide(
+            &t,
+            &ca,
+            json!({"workspace": "ws_nosuchthing", "hidden": true})
+        )
+        .await
+    );
+    for bad in [
+        json!({}),
+        json!({"workspace": a.id}),
+        json!({"workspace": a.id, "hidden": "yes"}),
+        json!({"workspace": 5, "hidden": true}),
+    ] {
+        assert_eq!(app_hide(&t, &ca, bad.clone()).await.0, 422, "{bad}");
+    }
+
+    // no session, another site, or no app header: refused, nothing changes
+    let body = json!({"workspace": a.id, "hidden": false});
+    let r = app_req(&t, reqwest::Method::POST, "/app/places/hidden", None)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    for (k, v) in [
+        ("Origin", "https://evil.example"),
+        ("Sec-Fetch-Site", "cross-site"),
+        ("X-Orch-App", "0"),
+    ] {
+        let mut r = http()
+            .post(format!("{}/app/places/hidden", t.base))
+            .header("Cookie", &ca);
+        for (hk, hv) in [
+            ("X-Orch-App", "1"),
+            ("Origin", ORIGIN),
+            ("Sec-Fetch-Site", "same-origin"),
+        ] {
+            r = r.header(hk, if hk == k { v } else { hv });
+        }
+        let r = r.json(&body).send().await.unwrap();
+        assert_eq!(r.status(), 403, "{k}: {v}");
+    }
+    assert_eq!(my_places(&t, &ca).await, list(true, false));
+
+    // the admin edits the rights: one that stays keeps its mark, one given again later starts as shown
+    let (s, _) = app_hide(&t, &ca, json!({"workspace": b.id, "hidden": true})).await;
+    assert_eq!(s, 200);
+    t.set_rights(&anna.id, &[&a.id]).await;
+    assert_eq!(my_places(&t, &ca).await, vec![(a.id.clone(), true)]);
+    t.set_rights(&anna.id, &[&a.id, &b.id]).await;
+    assert_eq!(my_places(&t, &ca).await, list(true, false));
+
+    let (s, _) = app_hide(&t, &ca, json!({"workspace": a.id, "hidden": false})).await;
+    assert_eq!(s, 200);
+    assert_eq!(my_places(&t, &ca).await, list(false, false));
+
+    // nothing is left of a workspace or a person that is gone
+    for ws in [&a, &b] {
+        let (s, _) = app_hide(&t, &ca, json!({"workspace": ws.id, "hidden": true})).await;
+        assert_eq!(s, 200);
+    }
+    let left = || -> i64 {
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM person_hidden", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(left(), 2);
+    let (s, v) = t
+        .admin_json("DELETE", &format!("/admin/api/workspaces/{}", b.id), None)
+        .await;
+    assert!(s < 300, "{s} {v}");
+    assert_eq!(left(), 1);
+    let (s, v) = t
+        .admin_json("DELETE", &format!("/admin/api/people/{}", anna.id), None)
+        .await;
+    assert!(s < 300, "{s} {v}");
+    assert_eq!(left(), 0);
+}
+
+#[tokio::test]
+async fn hide_on_the_phone_is_for_the_person_and_apart_from_mute() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Alpha").await, t.add_ws("Beta").await);
+    let p = t.pair_phone(&[&a, &b]).await;
+    let me = t.person_of(&p.0);
+    let path = format!("/v1/phone/workspaces/{}", a.id);
+    let (s, v) = t
+        .phone(&p, "PATCH", &path, Some(json!({"muted_until": "forever"})))
+        .await;
+    assert_eq!((s, &v["hidden"]), (200, &json!(false)), "{v}");
+    let (s, v) = t
+        .phone(&p, "PATCH", &path, Some(json!({"hidden": true})))
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["hidden"], true);
+    assert_eq!(
+        v["muted_until"], "forever",
+        "hidden alone never touches the mute"
+    );
+    let (s, v) = t
+        .phone(&p, "PATCH", &path, Some(json!({"muted_until": null})))
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        (&v["hidden"], &v["muted_until"]),
+        (&json!(true), &Value::Null)
+    );
+    // a bad mute beside it changes nothing
+    let (s, _) = t
+        .phone(
+            &p,
+            "PATCH",
+            &path,
+            Some(json!({"hidden": false, "muted_until": "tomorrow"})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    // still on the phone's list (so its chats and pushes are as before), marked
+    let (s, v) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
+    assert_eq!(s, 200);
+    let got: Vec<(&str, bool)> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["id"].as_str().unwrap(), i["hidden"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(got, vec![(a.id.as_str(), true), (b.id.as_str(), false)]);
+    // a right that is gone: the workspace is no longer on the phone's list
+    t.set_rights(&me, &[&b.id]).await;
+    let (s, _) = t
+        .phone(&p, "PATCH", &path, Some(json!({"hidden": false})))
+        .await;
+    assert_eq!(s, 404);
+}
+
+#[tokio::test]
+async fn hidden_is_one_list_on_the_dashboard_your_workspaces_and_the_phone() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Alpha").await, t.add_ws("Beta").await);
+    let anna = person(&t, "Anna", rights(&[(&a, "member"), (&b, "owner")])).await;
+    let ck = sign_in(&t, &anna).await;
+    let phone = t.pair_phone(&[&a, &b]).await;
+    // Anna's phone, and her live sign-in on Beta's dashboard
+    let hid = {
+        let c = t.app.db.lock().unwrap();
+        c.execute(
+            "UPDATE phones SET person_id=?1 WHERE id=?2",
+            [&anna.id, &phone.0],
+        )
+        .unwrap();
+        let gen: i64 = c
+            .query_row("SELECT gen FROM people WHERE id=?1", [&anna.id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        orch_relay::places::new_handover(&c, &b.id, &anna.id, gen).unwrap()
+    };
+    let path = format!("/v1/phone/workspaces/{}", a.id);
+    // each place changes it in turn; the other two (and itself) read the same afterwards
+    for (from, hidden) in [
+        ("web", true),
+        ("dashboard", false),
+        ("phone", true),
+        ("web", false),
+        ("phone", true),
+        ("dashboard", false),
+    ] {
+        let s = match from {
+            "web" => {
+                app_hide(&t, &ck, json!({"workspace": a.id, "hidden": hidden}))
+                    .await
+                    .0
+            }
+            "phone" => {
+                t.phone(&phone, "PATCH", &path, Some(json!({ "hidden": hidden })))
+                    .await
+                    .0
+            }
+            _ => {
+                let body = json!({"handover": hid, "workspace": a.id, "hidden": hidden});
+                t.call(&b, "POST", "/v1/signin/places/hidden", Some(body))
+                    .await
+                    .0
+            }
+        };
+        assert_eq!(s, 200, "{from}");
+        let want = vec![(a.id.clone(), hidden), (b.id.clone(), false)];
+        assert_eq!(my_places(&t, &ck).await, want, "web, after {from}");
+        let (_, dash) = t
+            .call(
+                &b,
+                "POST",
+                "/v1/signin/places",
+                Some(json!({ "handover": hid })),
+            )
+            .await;
+        let (_, ph) = t.phone(&phone, "GET", "/v1/phone/workspaces", None).await;
+        for (name, v) in [("dashboard", dash), ("phone", ph)] {
+            let got: Vec<(String, bool)> = v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| {
+                    (
+                        i["id"].as_str().unwrap().to_string(),
+                        i["hidden"].as_bool().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(got, want, "{name}, after {from}");
+        }
+    }
+}
