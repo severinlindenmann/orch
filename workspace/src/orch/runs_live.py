@@ -2572,6 +2572,8 @@ def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dic
     (deliver). Starting up, first-run screens, a busy or waiting session: it stays queued and goes in at
     the next turn end or start. The answer says which: delivered (n > 0, queued False) or queued."""
     tickets.load(root, tid)
+    if kind == "answer":
+        text = _fit_answer(text, tid)
     item = runs.pending_add(root, tid, by, kind, text)
     rec = runs.read(root, tid)
     if not rec or runs.state(rec) != "alive":
@@ -2590,6 +2592,20 @@ def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dic
         n = 1  # the notice went out and the agent already read this input: sent, not queued
     state = (rec.get("live") or {}).get("state", rec["mode"])
     return {"id": item["id"], "delivered": n, "queued": not n, "state": state}
+
+
+INPUT_MAX = 8000  # runs._pending_add_locked: the most one input may hold
+
+
+def _fit_answer(text: str, tid: str) -> str:
+    """An answer has no length limit, a helper's input has one. A longer answer was refused here, and the
+    commands that save an answer swallow that (the answer is saved): a helper at work never heard of it. The
+    whole answer is on the ticket, so the input holds its beginning and where the rest is."""
+    text = (text or "").strip()
+    if len(text) <= INPUT_MAX:
+        return text
+    rest = f" ... (cut: the answer is longer; read all of it with: orch ticket show {tid})"
+    return text[: INPUT_MAX - len(rest)].rstrip() + rest
 
 
 def send_text(result: dict, tid: str) -> str:
