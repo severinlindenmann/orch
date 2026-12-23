@@ -647,6 +647,7 @@ def test_a_question_a_helper_handed_on_stays_open_for_the_person(proj, run, rel,
     """ORCH-5171: a helper sends the person's question to a workspace in the chat. The member's answer is
     kept as a note; the question stays open and the person still answers it."""
     tickets.ask(proj, host, "Delete the production customer database now?", ["Yes", "No"], "No", "agent:t")
+    assert run("relay", "group", "add", host, HOME)[0] == 0  # the person brought Home into the chat earlier
     monkeypatch.setenv("ORCH_AGENT", "claude-code")
     monkeypatch.setenv("ORCH_RUN", "r_helper")
     code, out, err = run("relay", "group", "ask", host, "Home", "q1", "--by", "agent:claude-code")

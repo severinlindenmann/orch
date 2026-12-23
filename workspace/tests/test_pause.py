@@ -70,7 +70,8 @@ def test_a_helper_never_lifts_a_persons_pause(proj, run, monkeypatch):
 def test_a_helper_lifts_its_own_pause_until_a_person_pauses_too(proj, run, monkeypatch):
     _new(proj)
     monkeypatch.setenv("ORCH_AGENT", "claude-code")
-    assert run("pause", "--reason", "too many runs")[0] == 0 and brake.paused(proj)["by"] == "agent:claude-code"
+    assert run("pause", "--reason", "too many runs")[0] == 0
+    assert brake.paused(proj)["by"] == "agent:claude-code"
     assert run("resume")[0] == 0 and brake.paused(proj) is None
     run("pause", "--reason", "too many runs")
     brake.pause(proj, "human:t")  # the person pauses as well: the pause is theirs now, the reason stays

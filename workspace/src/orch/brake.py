@@ -89,8 +89,8 @@ def paused_words(rec: dict) -> str:
 
 def refuse_helper_resume(root: Path, by: str) -> None:
     """ORCH-5171: the pause is the person's brake on helpers (R8.6), so a helper never lifts a pause a person
-    set. A helper is an agent tool or an orch run in the environment, or a caller that names itself agent:<tool>;
-    a pause a helper set itself, it may lift."""
+    set. A helper is an agent tool or an orch run in the environment, or a caller that names itself
+    agent:<tool>; a pause a helper set itself, it may lift."""
     rec = paused(root)
     if rec is None or not str(rec.get("by") or "").startswith("human:"):
         return
