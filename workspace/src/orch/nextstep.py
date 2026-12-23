@@ -27,6 +27,9 @@ EXEMPT = {
 HINT_TO_STDERR = {"ticket export"}
 
 
+NOT_SET_UP = "No orch workspace here (no .orch/ folder). Go to your workspace folder, or run: orch init"
+
+
 def remember(args, data) -> None:
     """Each command's result, kept for its hint (the printed shapes are not touched)."""
     args._next_data = data
@@ -178,6 +181,9 @@ def _status(data, args) -> str:
 
 
 def _list(data, args) -> str:
+    root = getattr(args, "orch_root", None)
+    if root is not None and not (root / ".orch").is_dir():
+        return "set this folder up: orch init"
     words = (getattr(args, "search", None) or "").strip().replace('"', "'")
     if words or getattr(args, "waiting", False) or getattr(args, "blocked", False):
         return _list_picked(data, args, words)
@@ -591,6 +597,7 @@ HINTS = {
     "diag query": "if you need help, save a report (optional; it stays in this workspace): orch diag report",
     "diag report": "share the report with whoever is helping you, then keep working: orch ticket list",
     "diag delete": "orch ticket list",
+    "diag refusals": "orch ticket list",
     "diag tickets": "orch ticket list",
     "report problem": "carry on with your ticket: orch ticket list",
     "report feature": "carry on with your ticket: orch ticket list",
@@ -716,6 +723,7 @@ HINTS = {
         "orch publish app <path>" if (d or {}).get("kind") == "app" else "orch publish file <path>"
     ),
     "publish file": "orch publish list  (your shared links and when they end)",
+    "publish preview": "orch publish list",
     "publish extend": "orch publish list",
     "publish app": "orch publish list",
     "publish settings": "orch publish list  (the app's link and settings now)",
@@ -815,6 +823,11 @@ HINTS = {
     "relay problem back": "orch relay problem list",
     "mcp list": "add a server once for every helper tool: orch mcp add <name> -- <program> [args]",
     "mcp add": "see it and whether it waits for a person's OK: orch mcp list",
+    "mcp import": lambda d, a: (
+        "see what helpers get: orch mcp list"
+        if not isinstance(d, dict) or not any(s.get("state") == "can" for s in d.get("servers") or [])
+        else "a person moves one into orch: orch mcp import <name>"
+    ),
     "mcp remove": "orch mcp list",
     "mcp ok": "helpers get it from their next start: orch mcp list",
     "mcp signin": "every helper tool gets the sign-in from its next start: orch mcp list",

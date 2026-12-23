@@ -63,6 +63,7 @@ class FakeRelay:
             },
         ]
         self.ended = False
+        self.on_places, self.hide_fails = None, 0
         self.sent = []  # (path, headers, body) of the places calls
 
     def pub(self, sk=None) -> str:
@@ -113,7 +114,16 @@ class FakeRelay:
                 err = Refused("handover_ended")
                 err.status = 403
                 raise err
+            if self.on_places:
+                self.on_places()
             return 200, {"items": self.items}
+        if path == "/v1/signin/places/hidden":
+            self.sent.append((path, dict(headers), body))
+            if self.hide_fails:
+                err = Refused("x")
+                err.status = self.hide_fails
+                raise err
+            return 200, {"id": body["workspace"], "hidden": body["hidden"]}
         if path == "/v1/signin/check":
             return 200, {"people": {pid: self.people.get(pid) for pid in body["people"]}}
         raise AssertionError(path)
@@ -727,6 +737,7 @@ def test_places_asks_with_the_handover_and_checks_every_field(tws):
         "online": True,
         "last_seen": 1700000000,
         "web_app": False,
+        "hidden": None,  # an older relay says nothing: the switcher offers no Hide
     }
     assert rows[1]["dashboard_url"] is None and rows[1]["web_app"] is True
     assert fake(tws).sent[0][2] == {"handover": "sh_abc123"}
@@ -760,7 +771,7 @@ def test_places_has_at_most_200_rows(tws):
     assert len(signin_relay.places(tws, {"sid": s["sid"]})) == 200
 
 
-def test_places_are_kept_for_ten_minutes_per_session(tws, monkeypatch):
+def test_places_are_kept_for_a_minute_per_session(tws, monkeypatch):
     s = _places_session(tws)
     signin_relay.places(tws, {"sid": s["sid"]})
     signin_relay.places(tws, {"sid": s["sid"]})
@@ -822,3 +833,61 @@ def test_places_is_none_while_the_door_is_off(tws):
 def test_places_for_a_session_that_is_not_a_relay_session_is_none(tws):
     assert signin_relay.places(tws, {"sid": "nope"}) is None
     assert signin_relay.places(tws, {}) is None
+
+
+def _hidden(rows):
+    return {r["id"]: r["hidden"] for r in rows}
+
+
+def test_hide_goes_to_the_relay_and_the_kept_list_follows_at_once(tws):
+    fake(tws).items = [{**i, "hidden": False} for i in fake(tws).items]
+    s = _places_session(tws)
+    me = {"sid": s["sid"]}
+    assert _hidden(signin_relay.places(tws, me)) == {"ws_pilatus": False, "ws_rigi": False}
+    assert signin_relay.hide_place(tws, me, "ws_rigi", True) == {"id": "ws_rigi", "hidden": True}
+    assert fake(tws).sent[-1][2] == {"handover": "sh_abc123", "workspace": "ws_rigi", "hidden": True}
+    assert _hidden(signin_relay.places(tws, me)) == {"ws_pilatus": False, "ws_rigi": True}
+    assert len(fake(tws).sent) == 2  # the list was not asked again
+
+
+def test_a_list_asked_before_a_hide_never_overwrites_it(tws, monkeypatch):
+    fake(tws).items = [{**i, "hidden": False} for i in fake(tws).items]
+    s = _places_session(tws)
+    me = {"sid": s["sid"]}
+    signin_relay.places(tws, me)
+    clock = [time.monotonic() + signin_relay.PLACES_FRESH + 1]
+    monkeypatch.setattr(signin_relay.time, "monotonic", lambda: clock[0])
+    # the Hide comes while the list is on its way
+    fake(tws).on_places = lambda: signin_relay.hide_place(tws, me, "ws_rigi", True)
+    assert _hidden(signin_relay.places(tws, me))["ws_rigi"] is True
+
+
+@pytest.mark.parametrize("status,words", [(403, "Sign in again"), (404, "Try again"), (500, "Try again")])
+def test_a_refused_hide_says_why_and_changes_nothing(tws, status, words):
+    fake(tws).items = [{**i, "hidden": False} for i in fake(tws).items]
+    s = _places_session(tws)
+    me = {"sid": s["sid"]}
+    signin_relay.places(tws, me)
+    fake(tws).hide_fails = status
+    with pytest.raises(Refused, match=words):
+        signin_relay.hide_place(tws, me, "ws_rigi", True)
+    assert _hidden(signin_relay.places(tws, me))["ws_rigi"] is False
+
+
+def test_hide_without_a_handover_is_refused(tws):
+    fake(tws).handover = None
+    s = dashlogin.open_relay_session(tws, _sign_in(tws), "")
+    with pytest.raises(Refused, match="Sign in again"):
+        signin_relay.hide_place(tws, {"sid": s["sid"]}, "ws_rigi", True)
+    assert not fake(tws).sent
+
+
+def test_a_first_list_that_crosses_a_hide_is_not_kept(tws):
+    fake(tws).items = [{**i, "hidden": False} for i in fake(tws).items]
+    s = _places_session(tws)
+    me = {"sid": s["sid"]}
+    fake(tws).on_places = lambda: signin_relay.hide_place(tws, me, "ws_rigi", True)
+    signin_relay.places(tws, me)
+    fake(tws).on_places = None
+    fake(tws).items = [{**i, "hidden": i["id"] == "ws_rigi"} for i in fake(tws).items]
+    assert _hidden(signin_relay.places(tws, me))["ws_rigi"] is True  # asked again at once

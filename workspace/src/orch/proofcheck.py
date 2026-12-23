@@ -20,6 +20,7 @@ missing.
 from __future__ import annotations
 
 import re
+import shlex
 from pathlib import Path
 
 from orch import pictures
@@ -217,6 +218,7 @@ def check(root: Path, ticket: dict, pics: dict | None = None) -> dict:
                 "must": True,
                 "sure": True,
                 "what": "; ".join(f"“{_short(u)}”" for u in open_parts[:3]),
+                "parts": open_parts,
             }
         )
     for p in also:
@@ -272,6 +274,21 @@ def refusal(res: dict, key: str, round_no: int) -> str:
         f"or add a task for a part of Done when that has none, then move it to Review again."
     )
     return "\n".join(lines)
+
+
+def hint(res: dict, ticket: dict) -> str:
+    """The command that links a part of Done when to the task that shows it (ORCH-4719): helpers repeated
+    their evidence because nothing here named --proves. One line per part, on the newest finished task."""
+    parts = [u for p in res["points"] if p["state"] == "missing" for u in p.get("parts") or []]
+    items = [c for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do")]
+    done = [c for c in items if c.get("done")]
+    if not parts or not items:
+        return ""
+    step = (done or items)[-1]["id"]
+    return "\n".join(
+        f'orch check done <ticket> {step} --proves {shlex.quote(u)} --note "<what shows it>"'
+        for u in parts[:3]
+    )
 
 
 def record(ticket: dict, res: dict, at: str, rounds: int) -> dict:

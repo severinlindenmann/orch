@@ -7,16 +7,19 @@
 
 Steps, each a test in test_mcpsignin.py:
 1. The server is asked without a token; a 401 names its protected-resource metadata (RFC 9728) in
-   WWW-Authenticate (`resource_metadata`, `scope`). Else the well-known places of the server's address.
+   WWW-Authenticate (`resource_metadata`, `scope`). Else the well-known places of the server's address, also
+   when it answers this first call without a token (Google). Nothing published there: it needs no sign-in.
    The metadata's `resource` must be the server's own address (same origin, a prefix of its path).
 2. Its first authorization server's metadata (RFC 8414, then OpenID): its `issuer` must be that server.
    Legacy servers (no resource metadata): the server's origin is the authorization server, with the default
    /authorize, /token and /register when it publishes no metadata.
 3. The client: an orch key the person named (`--client <key>`: a token = client id, or json {client_id,
    client_secret}), else one registered on the spot (RFC 7591), kept per authorization server with its exact
-   loopback address and used again while that port is free.
+   loopback address and used again while that port is free. With an https return address (mcpreturn.py,
+   contracts/mcp-return.md) a client description can take the registration's place.
 4. S256 PKCE only (refused when the metadata lists methods without S256), a random state, the resource
-   indicator (RFC 8707) = the server's address, the scopes from the 401 or the resource metadata.
+   indicator (RFC 8707) = the server's address, the scopes from the 401 or the resource metadata. Google only:
+   access_type=offline and prompt=consent, or the sign-in could not be renewed.
 5. The answer: state compared in constant time, `iss` checked when present or announced (RFC 9207), the code
    exchanged once at the token endpoint; Bearer tokens only.
 Every address orch talks to is https (the loopback callback is the only http one), redirects are never
@@ -45,10 +48,16 @@ LIMIT = 1024 * 1024
 PENDING_SECONDS = 600
 CALLBACK = "/callback"
 PROTOCOL = "2025-06-18"
+# Google gives a refresh token only when asked for offline access, on a repeat sign-in only after new consent
+GOOGLE_HOST = "accounts.google.com"
 
 
 class Denied(Refused):
     """The authorization server refused (invalid_grant and the like): a new sign-in is needed."""
+
+
+class UnknownClient(Denied):
+    """It refused orch itself (invalid_client): a kept registration is of no use any more."""
 
 
 # --------------------------------------------------------------------------------------------- http
@@ -228,11 +237,18 @@ def server_metadata(issuer: str) -> dict | None:
 
 def discover(server_url: str) -> dict:
     """Where and how to sign in to one MCP server: {issuer, authorization_endpoint, token_endpoint,
-    registration_endpoint, scope, resource, iss_param, auth_methods}."""
+    registration_endpoint, client_document, scope, resource, iss_param, auth_methods}."""
     probe = _probe(server_url)
-    if probe.get("status") and probe["status"] < 300:
+    is_open = bool(probe.get("status")) and probe["status"] < 300
+    # Google's servers answer the first call openly, a token is for the tools: what they publish counts
+    try:
+        prm = resource_metadata(server_url, probe.get("resource_metadata"))
+    except Refused as e:
+        if is_open:
+            raise Refused(f"This server answered without a sign-in, so it may need none. {e}") from None
+        raise
+    if prm is None and is_open:
         raise Refused("This server answered without a sign-in: it needs none.")
-    prm = resource_metadata(server_url, probe.get("resource_metadata"))
     if prm is not None:
         issuer = prm["authorization_servers"][0]
         meta = server_metadata(issuer)
@@ -264,6 +280,7 @@ def discover(server_url: str) -> dict:
         "registration_endpoint": _https(reg) if reg else None,
         "scope": scope or None,
         "resource": resource,
+        "client_document": meta.get("client_id_metadata_document_supported") is True,
         "iss_param": bool(meta.get("authorization_response_iss_parameter_supported")),
         "auth_methods": [
             m for m in (meta.get("token_endpoint_auth_methods_supported") or []) if isinstance(m, str)
@@ -287,19 +304,65 @@ def _clients_dir(root: Path, create: bool) -> Path | None:
     return c if c.is_dir() else None
 
 
-def _client_file(root: Path, issuer: str, create: bool) -> Path | None:
+def _client_file(root: Path, issuer: str, create: bool, redirect: str | None = None) -> Path | None:
+    """One file per issuer for the loopback client, one more per https return address."""
     d = _clients_dir(root, create)
-    return d / (hashlib.sha256(issuer.encode()).hexdigest()[:32] + ".json") if d is not None else None
+    what = f"{issuer}\n{redirect}" if _is_https(redirect) else issuer
+    return d / (hashlib.sha256(what.encode()).hexdigest()[:32] + ".json") if d is not None else None
 
 
-def kept_client(root: Path, issuer: str) -> dict | None:
+def _is_https(url) -> bool:
+    return isinstance(url, str) and url.startswith("https://")
+
+
+def kept_client(root: Path, issuer: str, redirect: str | None = None) -> dict | None:
+    """The registration kept for this issuer (and this https return address); None when there is none or its
+    secret has run out."""
     from orch import mcpsignin
 
-    p = _client_file(root, issuer, create=False)
+    p = _client_file(root, issuer, create=False, redirect=redirect)
     doc = mcpsignin._read_file(p) if p is not None else None
     if not doc or doc.get("issuer") != issuer or not isinstance(doc.get("client_id"), str):
         return None
+    if _is_https(redirect) and doc.get("redirect_uri") != redirect:
+        return None
+    ends = doc.get("secret_ends")
+    if isinstance(ends, (int, float)) and 0 < ends <= time.time() + PENDING_SECONDS:
+        return None
     return doc
+
+
+def forget_client(root: Path, issuer, client_id) -> None:
+    """The sign-in server no longer knows this registration: the next sign-in registers again. A client the
+    person gave and a client description are not kept here, so they are never touched."""
+    from orch import mcpsignin
+
+    d = _clients_dir(root, create=False)
+    for p in d.glob("*.json") if d is not None and client_id else ():
+        doc = mcpsignin._read_file(p) or {}
+        if doc.get("issuer") == issuer and doc.get("client_id") == client_id:
+            with contextlib.suppress(OSError):
+                p.unlink()
+
+
+def _https_client(root: Path, meta: dict, via: str) -> dict:
+    """The client for an https return address (contracts/mcp-return.md section 3)."""
+    from orch import mcpreturn
+
+    at = mcpreturn.address(root, via, meta["issuer"])
+    described = {"client_id": at["client"], "client_secret": None, "redirect_uri": at["return"]}
+    if via == mcpreturn.RELAY and meta.get("client_document"):
+        return described
+    if meta.get("registration_endpoint"):
+        return kept_client(root, meta["issuer"], at["return"]) or register(root, meta, at["return"])
+    if meta.get("client_document"):
+        if mcpreturn.reachable(at["client"]):
+            return described
+        raise Refused(
+            "This sign-in server must read orch's description at the workspace's https address, and that "
+            "address is on a private network. Keep a client of your own as an orch key and use it instead."
+        )
+    return register(root, meta, at["return"])  # says that a client set up by hand is needed
 
 
 def given_client(root: Path, key: str) -> dict:
@@ -326,8 +389,10 @@ def given_client(root: Path, key: str) -> dict:
 
 
 def register(root: Path, meta: dict, redirect: str) -> dict:
-    """Dynamic client registration (RFC 7591) for exactly this loopback address; kept per issuer."""
+    """Dynamic client registration (RFC 7591) for exactly this return address; kept per issuer (and per https
+    return address)."""
     from orch import home as orch_home
+    from orch import mcpreturn
 
     if not meta.get("registration_endpoint"):
         raise Refused(
@@ -335,15 +400,7 @@ def register(root: Path, meta: dict, redirect: str) -> dict:
             "and "
             "sign in with: orch mcp signin <name> --client <key>"
         )
-    body = json.dumps(
-        {
-            "client_name": "orch",
-            "redirect_uris": [redirect],
-            "grant_types": ["authorization_code", "refresh_token"],
-            "response_types": ["code"],
-            "token_endpoint_auth_method": "none",
-        }
-    ).encode()
+    body = json.dumps(mcpreturn.metadata(redirect)).encode()
     status, _h, raw = fetch(
         "POST",
         meta["registration_endpoint"],
@@ -353,13 +410,17 @@ def register(root: Path, meta: dict, redirect: str) -> dict:
     doc = _json(200 if status in (200, 201) else status, raw)
     if not doc or not isinstance(doc.get("client_id"), str):
         raise Refused("The sign-in server did not register orch. Try again later.")
+    if _is_https(redirect) and doc.get("redirect_uris", [redirect]) != [redirect]:
+        raise Refused("The sign-in server registered orch with another return address. orch did not sign in.")
+    ends = doc.get("client_secret_expires_at")
     client = {
         "issuer": meta["issuer"],
         "client_id": doc["client_id"],
         "redirect_uri": redirect,
         "client_secret": doc.get("client_secret") if isinstance(doc.get("client_secret"), str) else None,
+        "secret_ends": ends if isinstance(ends, (int, float)) and not isinstance(ends, bool) else None,
     }
-    p = _client_file(root, meta["issuer"], create=True)
+    p = _client_file(root, meta["issuer"], create=True, redirect=redirect)
     orch_home._write_private(p, json.dumps(client, indent=2) + "\n")
     return client
 
@@ -372,14 +433,21 @@ def _b64(raw: bytes) -> str:
 
 
 def start(
-    root: Path, name: str, *, port: int | None, client_key: str | None = None, bind: bool = False
+    root: Path,
+    name: str,
+    *,
+    port: int | None = None,
+    client_key: str | None = None,
+    bind: bool = False,
+    via: str | None = None,
 ) -> dict:
     """Begin a sign-in: discovery, the client, PKCE and state, kept as the server's pending sign-in (10
     minutes, outside the folder). {url (to open in a browser), redirect, port, sock}. port: the loopback port
     the caller listens on; None: the kept client's port, else a free one. bind: orch listens itself; the
     listener is bound before the client is chosen (the kept client's port when free, else a new one) and
-    comes back as `sock`, so no other program can take the port in between."""
-    from orch import mcpsignin
+    comes back as `sock`, so no other program can take the port in between. via: "workspace" or "relay" brings
+    the answer to that https address instead (mcpreturn.py); port and sock are then None."""
+    from orch import mcpreturn, mcpsignin
 
     mcpsignin.pending_sweep(root, PENDING_SECONDS)
     t = mcpsignin.target(root, name)
@@ -388,12 +456,14 @@ def start(
             f"{name} is a program, not an address: give it a key with orch mcp signin {name} --token"
         )
     meta = discover(t["server"]["url"])
-    kept = None if client_key else kept_client(root, meta["issuer"])
+    kept = None if client_key or via else kept_client(root, meta["issuer"])
     sock = None
     kept_port = (
         urllib.parse.urlsplit(kept["redirect_uri"]).port if kept and kept.get("redirect_uri") else None
     )
-    if bind:
+    if via:
+        port = None
+    elif bind:
         try:
             sock, port = listen(kept_port or 0)
         except OSError:
@@ -401,9 +471,15 @@ def start(
     elif port is None:
         port = kept_port or _free_port()
     try:
-        want = f"http://127.0.0.1:{port}{CALLBACK}"
+        want = (
+            mcpreturn.address(root, via, meta["issuer"])["return"]
+            if via
+            else f"http://127.0.0.1:{port}{CALLBACK}"
+        )
         if client_key:
             client = {**given_client(root, client_key), "redirect_uri": want}
+        elif via:
+            client = _https_client(root, meta, via)
         elif kept is not None and kept.get("redirect_uri") == want:
             client = kept
         else:
@@ -421,6 +497,8 @@ def start(
         }
         if meta.get("scope"):
             q["scope"] = meta["scope"]
+        if urllib.parse.urlsplit(meta["authorization_endpoint"]).hostname == GOOGLE_HOST:
+            q.update(access_type="offline", prompt="consent")
         sep = "&" if urllib.parse.urlsplit(meta["authorization_endpoint"]).query else "?"
         url = meta["authorization_endpoint"] + sep + urllib.parse.urlencode(q)
         mcpsignin.pending_write(
@@ -440,7 +518,7 @@ def start(
         return {
             "url": url,
             "redirect": client["redirect_uri"],
-            "port": urllib.parse.urlsplit(client["redirect_uri"]).port,
+            "port": port,
             "sock": sock,
         }
     except BaseException:
@@ -459,7 +537,11 @@ def finish(root: Path, name: str, address: str) -> dict:
         raise Refused(
             f"No sign-in of {name} is waiting (they last 10 minutes). Start again: orch mcp signin {name}"
         )
-    q = urllib.parse.parse_qs(urllib.parse.urlsplit((address or "").strip()).query)
+    came = (address or "").strip()
+    want = pend["client"]["redirect_uri"]
+    if _is_https(want) and came.partition("?")[0] != want:  # one address per sign-in server (mix-up)
+        raise Refused("This address does not belong to the sign-in orch started. Start again.")
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(came).query)
     one = {k: v[0] for k, v in q.items() if v}
     if not hmac.compare_digest(str(one.get("state", "")).encode(), str(pend["state"]).encode()):
         raise Refused("This address does not belong to the sign-in orch started. Start again.")
@@ -477,18 +559,23 @@ def finish(root: Path, name: str, address: str) -> dict:
         mcpsignin.pending_drop(root, name)
         raise Refused(f"{name} changed during the sign-in. Start again.")
     client = pend["client"]
-    tokens = _token_call(
-        meta["token_endpoint"],
-        client,
-        meta.get("auth_methods") or [],
-        {
-            "grant_type": "authorization_code",
-            "code": one["code"],
-            "redirect_uri": client["redirect_uri"],
-            "code_verifier": pend["verifier"],
-            "resource": meta["resource"],
-        },
-    )
+    try:
+        tokens = _token_call(
+            meta["token_endpoint"],
+            client,
+            meta.get("auth_methods") or [],
+            {
+                "grant_type": "authorization_code",
+                "code": one["code"],
+                "redirect_uri": client["redirect_uri"],
+                "code_verifier": pend["verifier"],
+                "resource": meta["resource"],
+            },
+        )
+    except UnknownClient:
+        forget_client(root, meta["issuer"], client["client_id"])
+        mcpsignin.pending_drop(root, name)
+        raise
     mcpsignin.pending_drop(root, name)
     oauth = {
         "issuer": meta["issuer"],
@@ -538,7 +625,8 @@ def _token_call(endpoint: str, client: dict, methods: list, form: dict) -> dict:
         and isinstance(doc, dict)
         and doc.get("error") in ("invalid_grant", "invalid_client", "unauthorized_client")
     ):
-        raise Denied("The sign-in server refused: sign in again.")
+        kind = UnknownClient if doc["error"] == "invalid_client" else Denied
+        raise kind("The sign-in server refused: sign in again.")
     if status != 200 or not isinstance(doc, dict):
         raise Refused(f"The sign-in server answered {status}. Try again later.")
     tok = doc.get("access_token")
