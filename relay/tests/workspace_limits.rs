@@ -32,18 +32,18 @@ async fn blob_id(r: reqwest::Response) -> String {
 }
 
 async fn note(t: &T, from: &Ws, to: &Ws) -> u16 {
-    t.send(from, &to.id, "update", json!({"title": "t", "text": "x"}))
-        .await
-        .0
+    t.send(from, &to.id, "text", json!({"text": "x"})).await.0
 }
 
 #[tokio::test]
 async fn messages_and_uploads_have_a_limit_a_minute_for_each_workspace() {
     let t = start().await;
     let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
-    t.rules(json!([{"from": a.id, "to": b.id, "kinds": ["update"]},
-        {"from": b.id, "to": a.id, "kinds": ["update"]}]))
-        .await;
+    t.rules(json!([
+        rule(&a, &b, [true, false, false, false]),
+        rule(&b, &a, [true, false, false, false])
+    ]))
+    .await;
     t.app.sends_per_minute.store(1, Relaxed);
     // three calls: at most one new minute can begin between them, so one of them is over the limit
     let got = [
@@ -52,18 +52,15 @@ async fn messages_and_uploads_have_a_limit_a_minute_for_each_workspace() {
         note(&t, &a, &b).await,
     ];
     assert!(got.contains(&429), "{got:?}");
-    assert_ne!(
-        note(&t, &b, &a).await,
-        429,
-        "another workspace has its own count"
-    );
+    // another workspace has its own count
+    assert_eq!(note(&t, &b, &a).await, 201);
 }
 
 #[tokio::test]
 async fn full_file_space_refuses_files_only_and_full_message_space_refuses_messages_only() {
     let t = start().await;
     let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
-    t.rules(json!([{"from": a.id, "to": b.id, "kinds": ["update"]}]))
+    t.rules(json!([rule(&a, &b, [true, false, false, false])]))
         .await;
     t.app.files_store_max.store(10, Relaxed);
     assert_eq!(upload(&t, &a, vec![0; 8]).await.status(), 201);
