@@ -1937,3 +1937,25 @@ def test_uninstall_names_the_removed_copies_that_still_wait_in_the_trash(repo, r
     assert code == 0, out + err
     assert waiting.is_dir()  # still inside its day: not deleted
     assert f"({waiting.parent})." in out and "Delete that folder when you no longer need" in out
+
+
+def test_emptying_another_projects_trash_keeps_the_notes_of_this_one(repo, tmp_path):
+    """A lost note would start the day of waiting again and forget what changed before."""
+    make(repo, 0)
+    close(repo, repo.tids[0])
+    notes = pending(repo)["trash"]
+    assert notes
+    other = tmp_path / "gone"
+    other.mkdir()
+    assert worktrees._empty_trash_in(repo, other, time.monotonic() + 60, grace=False) is True
+    assert pending(repo)["trash"] == notes
+
+
+def test_making_a_copy_leaves_a_persons_missing_worktree_on_gits_list(repo, tmp_path):
+    """Their folder may be on a drive that is not plugged in."""
+    away = tmp_path / "usb"
+    git(repo, "worktree", "add", "-q", "-b", "mine", str(away))
+    shutil.rmtree(away)
+    make(repo, 0)
+    assert str(away.resolve()) in git(repo, "worktree", "list", "--porcelain")
+    git(repo, "worktree", "prune")

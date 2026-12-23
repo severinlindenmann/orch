@@ -687,6 +687,16 @@ def _move_legacy(root: Path, ticket: str) -> str | None:
         return str(e) or "unknown"
 
 
+def _git_lists(top: Path, path: Path) -> bool:
+    """git's list of worktrees of `top` names `path`, whether the folder is there or not."""
+    rc, out, _ = _git(["worktree", "list", "--porcelain"], top, read_only=True, filters=False)
+    want = os.path.normcase(os.path.realpath(path))
+    return rc == 0 and any(
+        line.startswith("worktree ") and os.path.normcase(os.path.realpath(line[9:])) == want
+        for line in out.splitlines()
+    )
+
+
 def _git_has_worktree(top: Path, path: Path, branch: str) -> bool:
     """git's own list has a worktree at exactly `path` on `branch`."""
     rc, out, _ = _git(["worktree", "list", "--porcelain"], top, read_only=True, filters=False)
@@ -789,7 +799,9 @@ def _create_inner(root: Path, ticket: str) -> tuple[dict | None, str]:
         return None, why
     # A copy somebody deleted by hand is still on git's list, and git then refuses to make it again ("a
     # missing but already registered worktree"): git forgets its missing folders first, folder there or not.
-    _git(["worktree", "prune"], top, filters=False)
+    # Only when this copy is on the list: a prune also forgets a person's own worktree on an unplugged drive.
+    if _git_lists(top, dest):
+        _git(["worktree", "prune"], top, filters=False)
     if dest.exists() or dest.is_symlink():
         return None, "That copy folder is already there."
     entry, why = _add_copy(root, ticket, top, rel, head, dest, bring_back=True)
@@ -4315,7 +4327,8 @@ def _empty_trash_in(root: Path, wsdir: Path, deadline: float, grace: bool = True
     trash = wsdir / TRASH
     if not trash.exists():
         if grace:
-            _forget_trash_notes(root, trash)
+            if grace:  # this workspace's own trash: another one's says nothing about the notes kept here
+                _forget_trash_notes(root, trash)
         return True
     if _is_link(trash) or not trash.is_dir():
         return False
