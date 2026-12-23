@@ -311,6 +311,10 @@ def setup(
     if have is not None:
         if have.get("admin"):
             raise store.Refused(ADMIN_ONLY)
+        if have.get("removed"):  # on no list: a key saved for it would never be used, and nobody would see why
+            raise store.Refused(
+                f"'{have['label']}' was removed. Bring it back: orch usage restore \"{have['label']}\"."
+            )
         if kind is not None and kind != kind_of(have):
             raise store.Refused(
                 f"{have['label']} is a {KIND_WORDS[kind_of(have)]}. Remove it and add it again as another kind."

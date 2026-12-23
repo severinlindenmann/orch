@@ -225,7 +225,7 @@ def zone(monkeypatch):
 
 @pytest.mark.parametrize("tz", ["UTC", "America/New_York"])
 def test_a_limit_until_a_date_names_the_day_the_person_typed(ws, cli, no_switcher, zone, tz):
-    """The day was cut from the stored UTC time: the end of 10 March is 11 March 00:00 UTC (or 05:00 UTC in New
+    """The day was cut from the stored UTC time: the end of 10 March is 11 March 00:00 UTC (or 04:00 UTC in New
     York), so everywhere at or west of UTC the answer, the list and the history named the day after."""
     zone(tz)
     _write(ws, [_credit(1, "Key main", 1)])
@@ -255,7 +255,7 @@ def test_a_place_until_a_date_names_the_day_in_the_history(zone):
     zone("America/New_York")
     accounts = [_sub(1, "A", 1), _sub(2, "B", 2)]
     rows: list = []
-    store.set_order(accounts, accounts[1], rows, WHO, 1, end="2031-03-11T05:00:00Z")  # the end of 10 March there
+    store.set_order(accounts, accounts[1], rows, WHO, 1, end="2031-03-11T04:00:00Z")  # the end of 10 March there
     assert rows[-1]["what"] == "order 2 to 1 until 2031-03-10"
 
 
