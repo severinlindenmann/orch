@@ -18,7 +18,7 @@ const SL = {
   'workspace.live_idle_minutes': {n:'Close a quiet live session after', say:'Time without anything happening before a live session closes.', o:[10, 15, 30, 60, 120, 240, 480, 1440], w:slMinutes},
   // ORCH-5017: one name per setting, the same on Tickets > Queue (pages/queue.js) and in docs/wording.md
   'workflow.budget_cap_percent': {n:'Use of the weekly budget', say:'orch starts no new ticket by itself once this much of the week is used.', o:[50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100], w:v => 'up to ' + v + ' %'},
-  'workflow.dispatcher': {n:'Start tickets by themselves', say:'orch starts To do tickets on its own, up to the number above, and slower while the week’s budget goes too fast.', sw:['on', 'off']},
+  'workflow.dispatcher': {n:'Start tickets by themselves', say:'orch starts To do tickets on its own, up to Helpers working at once, and slower while the week’s budget goes too fast.', sw:['on', 'off']},
   'github.merge_per_hour': {n:'Merges', o:[5, 10, 20, 30, 60, 120]},
   'github.pr_per_hour': {n:'Pull requests', o:[5, 10, 20, 30, 60, 120]},
   'github.comment_per_hour': {n:'Comments', o:[5, 10, 20, 30, 60, 120]},
