@@ -638,6 +638,7 @@ def _install_template(root: Path, name: str, known: list[str], *, create: bool) 
         data = saved(root)
         row = data.get(name, {})
         before = fingerprint(dest)
+        kept = {before, fingerprint(dest, os_files=True)}  # the second: as an older orch kept it at "on"
         if dest.exists() or dest.is_symlink():
             if before is None or before not in [row.get("template_fingerprint"), *known]:
                 # Bootstrap an untracked copy only if it equals the current shipped files byte for byte.
@@ -661,7 +662,7 @@ def _install_template(root: Path, name: str, known: list[str], *, create: bool) 
                 f.unlink()
         after = fingerprint(dest)
         updated = {**row, "template_fingerprint": after}
-        if before is not None and row.get("fingerprint") == before:
+        if before is not None and row.get("fingerprint") in kept:
             updated["fingerprint"] = after
         if updated != row:
             data[name] = updated

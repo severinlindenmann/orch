@@ -294,3 +294,8 @@ def test_a_note_in_a_folder_with_an_umlaut_is_found_however_the_name_is_spelled(
     assert note.id == on_disk and vault.text(note.id) == "Offerte bis Freitag.\n"
     assert vault.get("Start").links == (on_disk,) and note.linked_from == ("Start",)
     assert [n.id for n in vault.notes(group="Aufträge")] == [on_disk]
+    # a helper's lookup: the exact path wins when both spellings of a name are there (possible on Linux)
+    from orch_personal import api
+
+    both = {on_disk, typed}
+    assert api._get_allowed(vault, on_disk, both).id == on_disk

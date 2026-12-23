@@ -199,9 +199,8 @@ class Vault:
         if ref in self._notes:
             return self._notes[ref]
         same = self._paths.get(_nfc(ref), [])
-        if (
-            len(same) == 1
-        ):  # the same path, typed composed while the folder keeps it decomposed (or the reverse)
+        # the same path, typed composed while the folder keeps it decomposed (or the reverse)
+        if len(same) == 1:
             return self._notes[same[0]]
         matches = self._titles.get(_fold(ref), [])
         if len(matches) == 1:

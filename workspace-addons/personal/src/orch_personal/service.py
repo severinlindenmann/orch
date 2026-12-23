@@ -44,9 +44,8 @@ def ident(port: int, challenge: str) -> dict | None:
 
 
 ANSWER_WAIT = 10.0
-ASK_TRIES = (
-    3  # how often a server that is ours by pid, start time and command is asked before it counts as silent
-)
+# how often a server that is ours by pid, start time and command is asked before it counts as silent
+ASK_TRIES = 3
 ASK_PAUSE = 0.5
 
 
