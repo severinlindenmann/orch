@@ -74,7 +74,7 @@ test('the line is cut to 120 characters and a click opens the ticket or the chat
   assert.strictEqual(target({}), null);
 });
 
-// ---- the kept frame and a push with a full disk (found by reading, ORCH-NEWID) ----
+// ---- the kept frame and a push with a full disk (found by reading, ORCH-5154) ----
 // One GET through the worker's fetch listener: `answer` is what the network gives (a status, or null = no network),
 // `kept` whether this browser kept the frame. Returns what the page gets: 'kept', a status, or 'error'.
 async function throughWorker(path, mode, answer, kept) {

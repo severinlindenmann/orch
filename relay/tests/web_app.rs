@@ -744,7 +744,7 @@ async fn an_always_answer_from_the_web_app_needs_a_fresh_code() {
     let _ = ck;
 }
 
-/// ORCH-NEWID: a right code at "Type a fresh code" starts the count of wrong codes again, as a right code at the
+/// ORCH-5154: a right code at "Type a fresh code" starts the count of wrong codes again, as a right code at the
 /// sign-in does. Before, typos spread over a quarter hour locked the person out with right codes in between.
 #[tokio::test]
 async fn a_right_fresh_code_starts_the_count_of_wrong_codes_again() {
@@ -1034,7 +1034,7 @@ async fn old_browser_links_obey_the_switch_and_rights_and_stop_by_the_admins_but
     );
 }
 
-/// ORCH-NEWID: the history line of the cut counts one link as one ("1 old browser link stopped").
+/// ORCH-5154: the history line of the cut counts one link as one ("1 old browser link stopped").
 #[tokio::test]
 async fn the_history_line_of_one_stopped_old_browser_link_is_singular() {
     let t = start().await;

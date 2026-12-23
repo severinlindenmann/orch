@@ -2116,7 +2116,7 @@ async fn a_setup_restarted_in_another_tab_never_keeps_an_unseen_secret() {
     }
 }
 
-/// ORCH-NEWID: the setup page loaded again (a reload, or a phone that drops the tab while the person is in the
+/// ORCH-5154: the setup page loaded again (a reload, or a phone that drops the tab while the person is in the
 /// authenticator app) shows the same key as before. Before, every load made a new one, so the code of the entry
 /// the person had already scanned was refused.
 #[tokio::test]
