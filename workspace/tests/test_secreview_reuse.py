@@ -574,6 +574,13 @@ def test_a_token_in_the_diff_of_a_code_file_still_gets_no_call(tmp_path, monkeyp
         _file_diff("deploy/app.env", "DB_PASSWORD=hunter2Xk9vQ4mZ7"),
         _file_diff("web/page.html", '<input data-password="hunter2-Xk9vQ4mZ7">'),
         _file_diff("web/page.html", "<p>password: hunter2Xk9vQ4mZ7</p>"),
+        _file_diff("web/page.html", '<input alt="a > b" data-password="hunter2-Xk9vQ4mZ7">'),
+        _file_diff("web/page.html", "if (a <b) password = 'hunter2-Xk9vQ4mZ7'; c > d"),
+        _file_diff("tests/fixtures/app.env", "DB_PASSWORD=hunter2Xk9vQ4mZ7"),  # no program code
+        # a settings file: removed and unchanged lines too, also when the whole file goes
+        _file_diff("deploy/app.env", "A=1").replace("-gone", "-DB_PASSWORD=hunter2Xk9vQ4mZ7"),
+        _file_diff("deploy/app.env", "A=1").replace(" unchanged", " DB_PASSWORD=hunter2Xk9vQ4mZ7"),
+        "--- a/app.yaml\n+++ /dev/null\n@@ -1 +0,0 @@\n-password: hunter2Xk9vQ4mZ7\n",
         # an added line that looks like a file header does not rename the file after it
         _file_diff("deploy/app.env", "++ b/tests/test_a.py", "DB_PASSWORD=hunter2Xk9vQ4mZ7"),
         "password: hunter2Xk9vQ4mZ7\n",  # no diff at all: read as text
