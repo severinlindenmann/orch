@@ -79,7 +79,7 @@
  },
  "workspace/src/orch/adapters.py": {
   "agent": 6,
-  "agents": 5
+  "agents": 2
  },
  "workspace/src/orch/addons.py": {
   "agents": 1
@@ -120,8 +120,6 @@
   "agents": 3
  },
  "workspace/src/orch/init.py": {
-  "Agent": 4,
-  "agent": 6,
   "agents": 1
  },
  "workspace/src/orch/jobs.py": {
