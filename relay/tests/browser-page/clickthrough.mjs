@@ -326,10 +326,10 @@ async function oneFilledPerPage(browser, stage) {
   const sAns = in3.find((m) => m.schema === 'orch.msg/2' && m.subtype === 'answer' && m.reply_to === rq1.id);
   must(sAns && sAns.from === dv.j.phone_id && sAns.envelope && sAns.envelope.sig && sAns.via.by === 'browser' && sAns.answer.option === 'start', 'the workspace got the answer signed by the browser key: ' + JSON.stringify(sAns && sAns.envelope).slice(0, 80));
   must(in3.some((m) => m.kind === 'state' && m.relay && m.state.of === rq1.id && m.state.where === 'browser'), 'the workspace got the relay state (where: browser)');
-  // the owner confirms with a higher rev: "from the relay" goes
-  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, reply_to: rq1.id, kind: 'state', subtype: 'item', state: { of: rq1.id, value: 'answered', where: 'browser', by: 'human:' + dv.j.phone_id, rev: 2, at: nowZ() } });
+  // the owner confirms with a higher rev, by "orch" as onesend.owner_state sends it: "from the relay" goes, who and what stay
+  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, reply_to: rq1.id, kind: 'state', subtype: 'item', state: { of: rq1.id, value: 'answered', where: 'browser', by: 'orch', rev: 2, at: nowZ() } });
   await card1.locator('[data-settled]', { hasText: /^Answered from this browser$/ }).waitFor();
-  must(true, 'the owner confirmed: label without "from the relay"');
+  must((await card1.locator('[data-chosen]').innerText()).trim() === 'Start work', 'the owner confirmed: label without "from the relay", the answer picked still shows');
   // a scripted phone with its own key answers the next request: the browser shows where
   const ph = await pairPhone([ws3.id], 'Kim phone');
   const rq2 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'question', summary: 'Send the report to the team?', request: { options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'Not yet' }], respondents: ['human:owner'], question_id: 'q2' } });
