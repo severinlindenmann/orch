@@ -992,7 +992,7 @@ test('ORCH-5059 (pick B): the cards of one ticket are one row with Open; each ca
   c.document.querySelector = () => queue;
   c.reviewDrawSide(queue, deck);
   const group = key => buttons(queue).find(b => b.attrs['data-review-group'] === key);
-  assert.equal(text(group('work|ticket:t1')), '2 · Ticket t1Open', 'four release holds with other numbers are one row');
+  assert.equal(text(group('work|ticket:t1')), '2 · Ticket t1Open', 'questions orch did not join are one row, each answered alone');
   assert.equal(text(group('can_wait|ticket:t3')), '2 · Ticket t3Open');
   assert.deepEqual(nodes(queue).filter(n => n.attrs?.['data-review-row']).map(n => n.attrs['data-review-row']), ['x', 'y'], 'a card of another ticket with the same words is not folded in');
   assert.equal(c.reviewListModel(deck).all, 4);
@@ -1000,7 +1000,7 @@ test('ORCH-5059 (pick B): the cards of one ticket are one row with Open; each ca
   assert.deepEqual(heads, ['Work waits3 cards', 'Can wait3 cards'], 'a heading counts the cards, also those in a folded row');
   group('work|ticket:t1').onclick();
   assert.deepEqual(nodes(queue).filter(n => n.attrs?.['data-review-row']).map(n => n.attrs['data-review-row']).slice(0, 2), ['h1', 'h2'], 'Open lists its cards, each opens alone');
-  assert.deepEqual(buttons(queue).map(text).filter(t => /answer all|for all/i.test(t)), [], 'never one button that answers several');
+  assert.deepEqual(buttons(queue).map(text).filter(t => /answer all|for all/i.test(t)), [], 'cards orch did not join never get one button that answers several');
 });
 test('ORCH-5059: the page\'s own stopped-work cards carry what waits once the core says it (one set of headings in every list)', () => {
   const tickets = [{id:'t_abcdef', key:'DT-41', title:'Newsletter', status:'waiting', questions:[{id:'q3', text:'Home block'}]}, {id:'t_aaaa02', key:'DT-2', title:'Docs', status:'active', questions:[]}];
@@ -1025,4 +1025,15 @@ test('ORCH-5059: the same words under two headings are two rows, so each heading
   c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
   const heads = nodes(queue).filter(n => n.attrs?.['data-review-waits']).map(n => n.attrs['data-review-waits'] + ':' + text(n.children[0]));
   assert.deepEqual(heads, ['work:Work waits1 card', 'can_wait:Can wait1 card']);
+});
+
+test('ORCH-5197 (pick A): the joint card of a ticket is one row, its other cards stand together as one row, and every number counts questions', () => {
+  const c = ctx({}), queue = h('div');
+  const it = (id, ticketId, title, extra = {}) => ({id, title, ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits:WAIT('work', 'holds a release')}, ...extra});
+  const items = [it('joint:a', 't1', 'Release 4 pull requests?', {joint:[1, 2, 3, 4].map(n => ({id:'q' + n}))}), it('x', 't1', 'Which colour?'), it('y', 't1', 'Which size?'), it('z', 't2', 'Which day?')];
+  c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
+  const rows = nodes(queue).filter(n => n.attrs?.['data-review-row'] || n.attrs?.['data-review-group']).map(text);
+  assert.deepEqual(rows, ['Release 4 pull requests?holds a release', '2 · Ticket t1Open', 'Which day?holds a release']);
+  assert.equal(c.reviewListModel(listDeck(0, {items, index:0})).total, 7);
+  assert.ok(nodes(queue).some(n => text(n) === 'Work waits7 cards'));
 });

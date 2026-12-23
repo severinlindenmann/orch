@@ -9,6 +9,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5059, owner picked A): **Review is ordered by what really waits**, in three groups: Work waits,
   Look at the result, Can wait, with three numbers on top of a wide page (a phone keeps the one sentence). Work waits
   comes from facts, no AI: the asking ticket has an open task, another ticket waits on it, or orch holds a release.
+- 2026-12-23 (ORCH-5059, owner picked A): **one ticket's same-worded questions are one card on Review**, with a row each
+  and one answer for all, or one opened to answer it alone. It changes the pick of 28 Nov (never one button that answers
+  several) for this one case; for all other cards that pick stays. A program decides what joins: same words, same
+  answers, only the pull request, issue or ticket named differs. Never drafts, merges, run cards, results or an
+  add-on's own question. Every number still counts questions.
 - 2026-12-22 (ORCH-4721, owner picked the full version): **a helper session ends.** Ten quiet minutes after its
   ticket reaches Review, Done or Dropped, or after a day idle; the next start is fresh from the ticket (this replaces
   ORCH-3974, "a closed ticket's session stays until its cache runs out"). After two crashes in a row orch starts the

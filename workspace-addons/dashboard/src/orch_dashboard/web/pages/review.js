@@ -657,6 +657,8 @@ function reviewApi() {
 // ---- The waiting list (owner's walk of 28 Nov) ----
 // O-05 D: five compact rows and the count, with "Next five" and "All"; cards that wait for the same cause fold into
 // one row with Open (it shows its cards), never a button that answers several at once: every decision stays its own.
+// The one exception (ORCH-5197, owner picked A on ORCH-5059, 23 Dec): one ticket's same-worded questions are one card
+// with a row each and one answer for all (the kit's joinItems, orch/jointcards.py says which); here it is one row.
 // O-06 D: no Compare button and no ticks; a card that holds a before and an after still shows both on the card.
 // O-04 D / W-036: the page draws the list (not the kit's deck.drawList): beside the card on a wide screen, after the
 // card in the same page scroll on a narrow one, and under it one line that leads to what the Reviewer did.
@@ -684,13 +686,14 @@ function reviewCauseOf(it) {
 }
 // {total, rows, all, from, more, back}: the waiting cards in the deck's order, five rows at a time; two or more cards
 // with one cause are one group row. The five shown are the ones that hold the card on screen when it changes.
+const reviewWeight = it => Array.isArray(it?.joint) ? it.joint.length : 1;  // a joint card counts as its questions, as the badge does
 function reviewListModel(deck, follow = false) {
   const items = array(deck?.items), answers = deck?.answers || {}, cur = deck?.index;
-  const waiting = items.map((it, i) => ({it, i, now:i === cur, cause:reviewCauseOf(it), waits:reviewWaitsOf(it?.raw)})).filter(x => x.it && !answers[x.it.id]);
-  // ORCH-5059 (pick B): the cards of one ticket are one row with Open, named by the ticket (by their words when all
-  // say the same); every card keeps its own answer. Cards of different tickets still fold by their cause.
+  const waiting = items.map((it, i) => ({it, i, now:i === cur, cause:it?.joint ? null : reviewCauseOf(it), waits:reviewWaitsOf(it?.raw)})).filter(x => x.it && !answers[x.it.id]);
+  // ORCH-5059: the cards of one ticket are one row with Open, named by the ticket (by their words when all say the
+  // same); every card keeps its own answer. Its joint card is a row of its own. Cards of different tickets still fold by their cause.
   const byTicket = new Map();
-  waiting.forEach(x => { const t = x.it.ticketId; if (t) byTicket.set(t, [...(byTicket.get(t) || []), x]); });
+  waiting.forEach(x => { const t = x.it.ticketId; if (t && !x.it.joint) byTicket.set(t, [...(byTicket.get(t) || []), x]); });
   byTicket.forEach((xs, t) => {
     if (xs.length < 2) return;
     const same = xs.every(x => x.cause && x.cause.key === xs[0].cause?.key);
@@ -717,8 +720,8 @@ function reviewListModel(deck, follow = false) {
   if (rows.length <= REVIEW_PAGE) reviewListAll = false;
   const from = reviewListAll ? 0 : reviewListFrom, page = reviewListAll ? rows : rows.slice(from, from + REVIEW_PAGE);
   // the headings: only when the core said what waits, and how many cards each group holds in the whole list
-  const heads = reviewWaitsKnown(waiting.map(x => x.it.raw)) ? reviewWaitsCount(rows.flatMap(r => r.group ? r.rows.map(() => ({waits:r.waits})) : [{waits:r.waits}])) : null;
-  return {heads, total:waiting.length, rows:page, all:rows.length, from, more:!reviewListAll && from + REVIEW_PAGE < rows.length, back:reviewListAll ? rows.length > REVIEW_PAGE : from > 0};
+  const heads = reviewWaitsKnown(waiting.map(x => x.it.raw)) ? reviewWaitsCount(rows.flatMap(r => r.group ? r.rows.map(() => ({waits:r.waits})) : Array.from({length:reviewWeight(r.it)}, () => ({waits:r.waits})))) : null;
+  return {heads, total:waiting.reduce((n, x) => n + reviewWeight(x.it), 0), rows:page, all:rows.length, from, more:!reviewListAll && from + REVIEW_PAGE < rows.length, back:reviewListAll ? rows.length > REVIEW_PAGE : from > 0};
 }
 function reviewListJump(id) {
   const i = array(reviewDeck?.items).findIndex(it => it.id === id);
@@ -729,7 +732,7 @@ function reviewListJump(id) {
 function reviewListRow(x, sub) {
   const name = reviewRowTitle(x.it), tip = name === clean(x.it.title) ? name : name + ': ' + clean(x.it.title);
   const b = h('button', {type:'button', className:'btn ghost review-queue-row' + (x.now ? ' is-now' : ''), title:tip, 'aria-current':x.now ? 'true' : null, 'data-review-row':x.it.id},
-    h('span', {className:'review-queue-title'}, name), x.waits?.group === 'work' && x.waits.holds ? h('span', {className:'meta', 'data-review-holds':''}, x.waits.holds) : x.it.ticket ? h('span', {className:'meta'}, clean(x.it.ticket)) : null);
+    h('span', {className:'review-queue-title'}, (x.it.joint && !(' ' + name).includes(' ' + x.it.joint.length + ' ') ? x.it.joint.length + ' · ' : '') + name), x.waits?.group === 'work' && x.waits.holds ? h('span', {className:'meta', 'data-review-holds':''}, x.waits.holds) : x.it.ticket ? h('span', {className:'meta'}, clean(x.it.ticket)) : null);
   b.onclick = () => reviewListJump(x.it.id);
   return h('div', {className:'review-queue-item' + (sub ? ' sub' : ''), role:'listitem'}, b);
 }
@@ -1139,7 +1142,7 @@ function reviewTicketHref(id, tab = '', term = '') {
 // card stays until then). A result to check or a stuck ticket keeps the plain Later (back of the list).
 function reviewLaterDays(it) {
   const id = String(it?.id || ''), t = it?.ticketId ? ticketOf(it.ticketId) : null;
-  if (!t || !id.startsWith('core:q:') || typeof parkUntil !== 'function' || typeof waitChoices !== 'function') return null;
+  if (!t || !(it.joint || id.startsWith('core:q:')) || typeof parkUntil !== 'function' || typeof waitChoices !== 'function') return null;
   const park = at => () => parkUntil(ticketOf(t.id), at);
   return [...waitChoices().map(([label, at]) => ({label, onPick:park(at)})), {label:'When I bring it back', onPick:park(null)},
     ...(typeof askNotNow === 'function' ? [{label:'Pick a day', keep:true, onPick:() => askNotNow(ticketOf(t.id))}] : [])];
@@ -1330,7 +1333,7 @@ function reviewQueueLine() {
   return n ? h('p', {className:'meta grow', 'data-key':'review-queue-line'}, n + (n === 1 ? ' waits' : ' wait') + ' to be merged, nothing to do') : null;
 }
 function reviewSetWaiting(main, deck) {
-  reviewWaiting = deck ? Math.max(0, array(deck.items).length - Object.keys(deck.answers || {}).length) : null;
+  reviewWaiting = deck ? array(deck.items).filter(it => !deck.answers?.[it.id]).reduce((n, it) => n + reviewWeight(it), 0) : null;
   const sub = main.querySelector('[data-key="heading"] p.muted');
   if (sub && sub.textContent !== reviewSubtitle()) sub.textContent = reviewSubtitle();
 }

@@ -1122,3 +1122,24 @@ test('phone row: the sheet holds the tabs, the page\'s button and the list; a pi
   assert.equal(p.nav.parent.classList.contains('wide-only'), true);
   p.list.click(); p.tap(p.tab); assert.equal(p.sheet(), null);
 });
+
+// ---- ORCH-5197: one card for a ticket's same-worded questions ----
+const jq = n => ({id: 'q' + n, kind: 'choice', kindLabel: 'Question', ticket: 'PIL-7', title: 'Release ' + n + '?', preview: {type: 'options', options: [{id: 'Wait', title: 'Wait'}, {id: 'Go', title: 'Go'}]}});
+const joint = () => ({...jq(1), id: 'joint:x', title: 'Release 3 pull requests?', joint: [jq(1), jq(2), jq(3)], jointRows: [{name: 'Pull request #1', text: 'Low'}, {name: 'Pull request #2', text: 'High'}, {name: '', text: 'Asked today'}]});
+
+test('ORCH-5197: a joint card shows a row each with Answer alone, says one answer is for all, and counts as its questions', () => {
+  const alone = [], {d, host, decided, okBtn} = deck([joint(), jq(9)], {onAlone: m => alone.push(m.id)});
+  const rows = host.querySelectorAll('.swipe-joint-row').map(r => r.querySelector('.swipe-joint-text').textContent);
+  assert.deepEqual(rows, ['Pull request #1 Low', 'Pull request #2 High', 'Asked today']);
+  assert.match(host.querySelector('.swipe-bar-then').textContent, /^One answer for all 3, or answer one alone above\.$/);
+  assert.deepEqual({...d.place}, {at: 0, n: 4, last: false});
+  host.querySelectorAll('.swipe-alone')[1].click(); assert.deepEqual(alone, ['q2']);
+  okBtn.click(); assert.equal(decided.length, 0, 'pick first');
+  d.step(1); assert.deepEqual({...d.place}, {at: 3, n: 4, last: true});
+});
+
+test('ORCH-5197: a question opened alone has the way back to all; without partners there is none', () => {
+  const back = [], {host} = deck([{...jq(2), jointAll: 3}], {onTogether: it => back.push(it.id)}), b = host.querySelector('.swipe-together');
+  assert.equal(b.textContent, 'Answer all 3 together'); b.click(); assert.deepEqual(back, ['q2']);
+  assert.equal(deck([jq(2)], {onTogether() {}}).host.querySelector('.swipe-together'), null);
+});

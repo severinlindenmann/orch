@@ -167,6 +167,14 @@ window.SWIPE_ITEMS=[
    {id:'F',title:'Chocolate cake without flour',preview:{type:'doc',heading:'Chocolate cake without flour',paras:['For people who eat no gluten. 5.40 a slice.']}}]}},
  /* A design review as one set of cards (16 Nov, ORCH-65): the question text on the card, full-page pictures that fit the
     pane on a dark ground with a zoom per side, a marked suggestion, a choice with how it is today. */
+ /* ORCH-5197 (owner picked A on ORCH-5059): four questions of one ticket with the same words are one card (the kit's
+    UI.review.joinItems): a row each, one answer for all, or Answer alone. The ticket's two other questions are one row. */
+ ...[['31','Medium: an old price shows for a minute after a change'],['34','Medium: a long guest name breaks the voucher'],['36','Low: the allergen list is not sorted'],['38','Medium: the booking mail goes out twice when the page is reloaded']].map(([n,f],i)=>({id:'j'+(i+1),kind:'choice',kindLabel:'Question',icon:'comment',ticket:'DT-60',ticketId:'DT-60',ticketTitle:'Website releases',when:'today 11:2'+i,need:'Holds the next release',
+  title:'The check of pull request #'+n+' found a problem. Release the website anyway?',text:'The check of pull request #'+n+' found a problem. Release the website anyway?',ifWait:'The website stays as it is.',facts:[f],digest:'d'+n,
+  preview:{type:'options',options:[{id:'Keep waiting for the fix',title:'Keep waiting for the fix',suggested:true},{id:'Release anyway',title:'Release anyway'}]},
+  raw:{joint:{key:'DT-60:a',name:'Pull request #'+n,noun:'pull request',words:{text:['The check of ',' found a problem. Release the website anyway?'],because:[''],if_wait:['The website stays as it is.']}}}})),
+ {id:'j5',kind:'choice',kindLabel:'Question',icon:'comment',ticket:'DT-60',ticketId:'DT-60',ticketTitle:'Website releases',when:'today 11:30',need:'Holds the next release',title:'Which day should the new website go out?',preview:{type:'options',options:[{id:'Monday',title:'Monday',suggested:true},{id:'Friday',title:'Friday'}]}},
+ {id:'j6',kind:'choice',kindLabel:'Question',icon:'comment',ticket:'DT-60',ticketId:'DT-60',ticketTitle:'Website releases',when:'today 11:31',need:'Holds the next release',title:'Should guests get a mail about the new website?',preview:{type:'options',options:[{id:'Yes',title:'Yes'},{id:'No',title:'No',suggested:true}]}},
  {id:'g1',kind:'draft',kindLabel:'Draft',icon:'page',group:'Home look',ticket:'DT-50',ticketId:'DT-50',ticketTitle:'Home look',when:'today 11:02',title:'Home: one list of what needs you',
   text:'Now: Home shows questions, results to check and a factory start in three places, and the count on top does not match the list. Proposal: one list, most urgent first, each row with its picture and one button. The count on top is the length of this list.',
   why:'Found in the dashboard look review.',okLabel:'Build it',suggest:'ok',

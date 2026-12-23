@@ -2286,7 +2286,8 @@ def stack(root: Path) -> list[dict]:
     when its ticket is in a Space (ORCH-4412; not part of the card or its digest) (a question
     also has `one_tap`: answered with one tap on its named answer, ORCH-1847) and, when the
     question belongs to a task, `about` (its text, one line) and `task` (its id). Neither is part of the card
-    or its digest."""
+    or its digest. `joint` marks a ticket's same-worded questions, which the page shows as one card
+    (jointcards.py)."""
     from orch import (
         needs,  # needs imports tickets; no cycle back
         reviewer,  # reviewer reads review's facts; imported here, no cycle at load
@@ -2444,7 +2445,10 @@ def stack(root: Path) -> list[dict]:
         )
     )
     # ORCH-2184: Quick look / Short decision / Take your time (only orders the work)
-    return attention.tag(out)
+    attention.tag(out)
+    from orch import jointcards
+
+    return jointcards.tag(out, by_id)  # ORCH-5059: one ticket's same-worded questions, one card on the page
 
 
 # ---------------------------------------------------------------- what a helper reads
