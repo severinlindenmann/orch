@@ -1921,9 +1921,12 @@ async fn your_workspaces_lists_every_right_with_address_pins_and_local_port_and_
     assert_eq!(items[0]["web_app"], true);
     assert_eq!(items[1]["web_app"], false);
     assert_eq!(items[1]["dashboard_url"], "https://beta.example.com");
-    assert_eq!(items[1]["local_port"], 64381);
     assert_eq!(items[1]["pins"], json!([]));
     assert_eq!(items[0]["local_port"], Value::Null);
+    // the web app is off for Beta: listed, but no port (ORCH-4842); on: with its port
+    assert_eq!(items[1]["local_port"], Value::Null);
+    switch(&t, &b, true).await;
+    assert_eq!(places(&t, &ck).await[1]["local_port"], 64381);
     // a workspace not heard from lately: offline, and its port is not shown
     t.app
         .db
@@ -1966,6 +1969,203 @@ async fn your_workspaces_lists_every_right_with_address_pins_and_local_port_and_
     assert_eq!(r.headers()["location"], "/app#start");
 }
 
+// ---------- the switches cover pins and the local port of Your workspaces (ORCH-4842) ----------
+
+async fn places(t: &T, cookie: &str) -> Vec<Value> {
+    let r = app_req(t, reqwest::Method::GET, "/app/places", Some(cookie))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    v["items"].as_array().unwrap().clone()
+}
+
+async fn places_status(t: &T, cookie: &str) -> u16 {
+    app_req(t, reqwest::Method::GET, "/app/places", Some(cookie))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+async fn set_devices(t: &T, p: &Person, on: bool) {
+    let (s, v) = t
+        .admin_json(
+            "PATCH",
+            &format!("/admin/api/people/{}", p.id),
+            Some(json!({"devices": on})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+}
+
+const PIN: &str = "https://pub.example/f/f_ab#k=SECRETKEY";
+
+/// A workspace with a dashboard address, a pin and a local port, heard from just now.
+async fn ws_with_pin(t: &T, name: &str) -> Ws {
+    let w = t.add_ws(name).await;
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/workspaces/{}/dashboard", w.id),
+            Some(json!({"url": "https://dash.example.com"})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let r = t
+        .http
+        .put(format!("{}/v1/me/pins", t.base))
+        .header("X-Orch-Workspace", &w.id)
+        .header("Authorization", format!("Bearer {}", w.token))
+        .header("X-Orch-Local-Port", "64381")
+        .json(&json!({"items": [{"kind": "file", "title": "Q3", "url": PIN}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    w
+}
+
+#[tokio::test]
+async fn your_workspaces_gives_pins_and_port_only_where_the_web_app_may_open() {
+    let t = start().await;
+    let a = ws_with_pin(&t, "Alpha").await;
+    let p = person(&t, "Anna", rights(&[(&a, "owner")])).await;
+    let ck = sign_in(&t, &p).await;
+    let shown = |i: &Value| {
+        assert_eq!(i["web_app"], true);
+        assert_eq!(i["pins"][0]["url"], PIN);
+        assert_eq!(i["local_port"], 64381);
+    };
+    let kept_back = |i: &Value| {
+        assert_eq!(i["name"], "Alpha", "still listed");
+        assert_eq!(i["dashboard_url"], "https://dash.example.com");
+        assert_eq!(i["online"], true);
+        assert_eq!(i["web_app"], false);
+        assert_eq!(i["pins"], json!([]));
+        assert_eq!(i["local_port"], Value::Null);
+        assert!(!i.to_string().contains("SECRETKEY"));
+    };
+    // the admin's switch: off from the start, on, off again
+    kept_back(&places(&t, &ck).await[0]);
+    switch(&t, &a, true).await;
+    shown(&places(&t, &ck).await[0]);
+    switch(&t, &a, false).await;
+    kept_back(&places(&t, &ck).await[0]);
+    // the workspace's own veto
+    switch(&t, &a, true).await;
+    shown(&places(&t, &ck).await[0]);
+    let (s, v) = t
+        .call(&a, "PUT", "/v1/me/web-app", Some(json!({"off": true})))
+        .await;
+    assert_eq!(s, 200, "{v}");
+    kept_back(&places(&t, &ck).await[0]);
+}
+
+#[tokio::test]
+async fn a_browser_the_workspace_dropped_gets_no_pins_or_port_of_it() {
+    let t = start().await;
+    let (a, b) = (
+        ws_with_pin(&t, "Alpha").await,
+        ws_with_pin(&t, "Beta").await,
+    );
+    switch(&t, &a, true).await;
+    switch(&t, &b, true).await;
+    let p = person(&t, "Anna", rights(&[(&a, "owner"), (&b, "owner")])).await;
+    let ck = sign_in(&t, &p).await;
+    let dev = device_of(&t, &p.id);
+    assert_eq!(places(&t, &ck).await[0]["pins"][0]["url"], PIN);
+    let (s, v) = t
+        .call(&a, "DELETE", &format!("/v1/phones/{dev}"), None)
+        .await;
+    assert_eq!(s, 204, "{v}");
+    let items = places(&t, &ck).await;
+    assert_eq!(items[0]["name"], "Alpha", "still listed");
+    assert_eq!(items[0]["pins"], json!([]));
+    assert_eq!(items[0]["local_port"], Value::Null);
+    assert_eq!(items[1]["pins"][0]["url"], PIN, "only that workspace");
+    assert_eq!(items[1]["local_port"], 64381);
+    // another browser of the same person was not dropped
+    let ck2 = sign_in(&t, &p).await;
+    assert_eq!(places(&t, &ck2).await[0]["pins"][0]["url"], PIN);
+}
+
+#[tokio::test]
+async fn phones_and_browsers_off_ends_the_persons_browser_sessions() {
+    let t = start().await;
+    let a = ws_with_pin(&t, "Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Anna", rights(&[(&a, "owner")])).await;
+    let other = person(&t, "Bo", rights(&[(&a, "member")])).await;
+    let (ck, cont) = sign_in_cont(&t, &p).await;
+    let (ck2, cont) = (sign_in(&t, &p).await, cont.unwrap());
+    let ck_other = sign_in(&t, &other).await;
+    let (path, _) = ws_flow(&t, &a, "https://dash.example.com/signin/relay/back").await;
+    assert!(flow_page(&t, &path, Some(&cont))
+        .await
+        .contains("Continue as"));
+    assert_eq!(places_status(&t, &ck).await, 200);
+
+    set_devices(&t, &p, false).await;
+    // the rows are gone at once, before the browser asks again
+    let left: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM web_sessions WHERE person=?1)
+                  + (SELECT COUNT(*) FROM phones WHERE kind='web' AND person_id=?1)",
+            [&p.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+    assert_eq!(places_status(&t, &ck).await, 401);
+    assert_eq!(places_status(&t, &ck2).await, 401);
+    assert!(!flow_page(&t, &path, Some(&cont))
+        .await
+        .contains("Continue as"));
+    assert_eq!(places_status(&t, &ck_other).await, 200, "only this person");
+
+    // on again does not bring the old session back; a new sign-in works
+    set_devices(&t, &p, true).await;
+    assert_eq!(places_status(&t, &ck).await, 401);
+    let ck = sign_in(&t, &p).await;
+    assert_eq!(places(&t, &ck).await[0]["pins"][0]["url"], PIN);
+}
+
+#[tokio::test]
+async fn a_session_left_from_before_the_update_ends_when_the_switch_is_off() {
+    let t = start().await;
+    let a = ws_with_pin(&t, "Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Anna", rights(&[(&a, "owner")])).await;
+    let (ck, cont) = sign_in_cont(&t, &p).await;
+    let cont = cont.unwrap();
+    // an older relay turned the switch off and left the session
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE people SET devices=0 WHERE id=?1", [&p.id])
+        .unwrap();
+    // the list itself keeps them back too, whoever asks for it
+    let dev = device_of(&t, &p.id);
+    let items =
+        orch_relay::places::places_of(&t.app.db.lock().unwrap(), &t.app.key, &p.id, Some(&dev));
+    let items = items.unwrap();
+    assert_eq!(items[0]["pins"], json!([]));
+    assert_eq!(items[0]["local_port"], Value::Null);
+    let (path, _) = ws_flow(&t, &a, "https://dash.example.com/signin/relay/back").await;
+    assert!(!flow_page(&t, &path, Some(&cont))
+        .await
+        .contains("Continue as"));
+    assert_eq!(places_status(&t, &ck).await, 401);
+}
+
 // ORCH-4504: the person's "Phones and browsers" switch off: no browser signs in, a signed-in one reaches nothing
 #[tokio::test]
 async fn the_person_switch_off_stops_the_web_app() {
@@ -1983,9 +2183,10 @@ async fn the_person_switch_off_stops_the_web_app() {
         )
         .await;
     assert_eq!(s, 200, "{v}");
-    assert!(
-        reach(&t, &cookie).await.1.is_empty(),
-        "the signed-in browser reaches nothing"
+    assert_eq!(
+        reach(&t, &cookie).await,
+        (401, vec![]),
+        "the signed-in browser is signed out"
     );
     let s2 = app_start(&t).await;
     let code = pages(&t, &s2, &p).await;
