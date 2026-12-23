@@ -14,6 +14,7 @@ import json
 import mimetypes
 import os
 import re
+import sqlite3
 import threading
 import time
 from functools import partial
@@ -223,6 +224,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._api(path, q)
         except FileNotFoundError:
             return self._json({"ready": False, "building": True})
+        except sqlite3.Error:  # damaged, or being built again: an answer the page shows as "still reading",
+            self.indexer.touch(now=True)  # never a dropped connection; the next pass repairs it
+            return self._json({"ready": False, "building": True})
         except (OSError, ValueError):
             return self._send(500, b"That could not be read. Try again in a moment.")
 
@@ -261,9 +265,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ticket-files":
             return self._json({"files": index.ticket_files(root, q.get("ids", "").split(","))})
         if path == "/api/search":
-            limit = int(q.get("limit") or 60) if (q.get("limit") or "").isdigit() else 60
             return self._json(
-                index.search(root, q.get("q", "")[:200], limit, names_only=q.get("names") == "1")
+                index.search(
+                    root, q.get("q", "")[:200], _num(q, "limit", 60), names_only=q.get("names") == "1"
+                )
             )
         if path == "/api/recent":
             return self._json({"files": index.recent(root, 30)})
