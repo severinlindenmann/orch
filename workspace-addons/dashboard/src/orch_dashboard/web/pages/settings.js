@@ -2045,7 +2045,9 @@ function paintAddon(id) {
   const blocks = template.querySelector('#addon-blocks');
   if (blocks) {
     if (linkNeedsConnect(id)) blocks.append(linkPaste(id));   // not connected yet: the paste box is the page (RP2)
-    else blocks.append(OrchBlocks.render(addonViews[id].view.blocks, {addonUrl, self:id, links:isPublish(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
+    else if (ownPageOf(id)) blocks.append(...ownPageNodes(id));   // its own design, in a closed frame (pages/addon-own.js)
+    else blocks.append(...ownFailedNodes(id), OrchBlocks.render(addonViews[id].view.blocks, {layout:addonViews[id].view.layout, addonUrl, self:id, links:isPublish(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
+    if (addonViews[id].view.accent || addonViews[id].view.layout) blocks.dataset.accent = addonViews[id].view.accent || 'mint';
     if (!blocks.childNodes.length) blocks.append(window.UI?.pageEmpty ? window.UI.pageEmpty({title:'Nothing here yet', text:'It fills in as work happens. Nothing to do for you.'}) : stateNote('Nothing here yet', 'It fills in as work happens.'));
     blocks.querySelectorAll('.blk:not(.blk-above)').forEach(n => n.classList.add('card'));
     // Block text is supplied by add-ons; keep internal keys out of visible copy.
@@ -2077,6 +2079,7 @@ function paintAddon(id) {
   if (slot) { slot.replaceChildren(...addonHeaderNodes(id)); bindAddonControls(slot); }
   addonStatusLine(main.querySelector('[data-key="heading"]'), id);
   bindAddonControls(host);
+  ownFrames(host, id);
   host.querySelectorAll('[data-action="retry-addon"]').forEach(n => { n.disabled = false; });
   window.scrollTo(...scroll);
 }
@@ -2163,7 +2166,7 @@ async function addonAct(control) {
       actions.append(button('Open Helper settings', 'primary', async () => { await window.orch.close(d); location.hash = '#settings/helper'; }));
       d.append(actions); window.orch.open(d);
     } else if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
-    else if (control.closest('.blk-split')) {   // list and panel: say what happened, in the add-on's own words
+    else if (control.closest('.blk-split,.vb-board') || control.dataset.say) {   // list and panel: say what happened, in the add-on's own words
       const said = result.state?.act_answer?.addon === id ? result.state.act_answer.answer?.next : null;
       if (typeof said === 'string' && said) window.orch.toast(clean(said.split(/(?<=\.)\s/)[0]).slice(0, 160), 'ok');   // the first sentence: no path, no command
     }

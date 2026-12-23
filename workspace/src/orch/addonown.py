@@ -23,7 +23,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from orch import addons, addonsnap, safegit
+from orch import addons, addonsnap, addontemplates, safegit
 from orch.errors import Refused
 
 RUN = "main"
@@ -201,10 +201,13 @@ def made_by_text(w: dict) -> str:
 # ---------------------------------------------------------------- the card
 
 
-def _adds(m: dict) -> list[str]:
+def _adds(m: dict, files: dict[str, bytes] | None = None) -> list[str]:
     out = [f"A command for you and helpers: orch {m['name']}"]
     if m.get("dashboard"):
         out.append(f"A page in the dashboard: {m['dashboard']['label']}")
+    own = sorted(f for f in files or {} if PAGE_FILE.fullmatch(f))
+    if own:
+        out.append(f"Its own design for that page ({', '.join(own)}); it cannot reach the internet")
     for c in m.get("home_card") or []:
         out.append(f"A card on Home: {c['title']}")
     for p in m.get("ticket_panel") or []:
@@ -309,7 +312,7 @@ def card(root: Path, name: str) -> dict:
         "short": h[:12],
         "state": st,
         "made": made_by(root, name),
-        "adds": _adds(m),
+        "adds": _adds(m, files),
         "permissions": {k: list((m.get("permissions") or {}).get(k, [])) for k in addons.PERMISSION_KINDS},
         "helper_text": addongit._helper_text(m),
         "commands": _commands(files),
@@ -550,6 +553,45 @@ def changed_message(root: Path, name: str) -> str | None:
     )
 
 
+PAGE_FILE = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}\.html")  # beside main.py, as in the view's contract
+PAGE_MAX = 256 * 1024
+_OUTSIDE = re.compile(
+    r"""<(?:script|link|img|iframe|video|audio|source)\b[^>]*?\b(?:src|href)\s*=\s*["']?(?!data:|["'#$+])([^"'\s>]+)""",
+    re.I,
+)
+
+
+def page_html(root: Path, name: str, file: str) -> str | None:
+    """An own page or piece (ORCH-4744), exactly as the person said yes to. None: the add-on is not on
+    here, its folder changed since, or there is no such file."""
+    e = _own_entry(root, name) if addons.NAME_RE.match(name) and PAGE_FILE.fullmatch(file) else None
+    if e is None or name not in addons.active(root) or manifest_of(e) is None:
+        return None
+    try:
+        files = addonsnap.read_tree(folder(root, name))
+    except (Refused, OSError):
+        return None
+    if addonsnap.tree_hash(files) != e.get("hash") or not 0 < len(files.get(file, b"")) <= PAGE_MAX:
+        return None
+    return files[file].decode("utf-8", "replace")
+
+
+def _page_problem(files: dict[str, bytes], file: str) -> str | None:
+    """What is wrong with an own page's file, in words for the helper who writes it."""
+    data = files.get(file)
+    if data is None:
+        return f"there is no {file} beside main.py"
+    if len(data) > PAGE_MAX:
+        return f"{file} is {len(data) // 1024} KB: an own page is at most {PAGE_MAX // 1024} KB"
+    text = data.decode("utf-8", "replace")
+    if "orch.show(" not in text:
+        return f"{file} never calls orch.show(...): it would get no data and not open"
+    hit = _OUTSIDE.search(text)
+    if hit:
+        return f"{file} loads {plain(hit.group(1))[:80]}: put everything into the one file"
+    return None
+
+
 def env_for(root: Path, name: str) -> dict[str, str]:
     from orch import addongit
 
@@ -565,7 +607,7 @@ def env_for(root: Path, name: str) -> dict[str, str]:
 def try_run(root: Path, name: str, argv: list[str]) -> dict:
     """Run the LIVE folder's main.py once (for the helper who writes it): {exit, stdout, stderr, view_ok}.
     Turns nothing on; the output of a Home card, a ticket panel or the page is checked against the blocks."""
-    m, _files, _h = read_folder(root, name)
+    m, files, _h = read_folder(root, name)
     cmd = [sys.executable, "-I", str(folder(root, name) / RUN_FILE), *argv]
     try:
         r = subprocess.run(
@@ -593,7 +635,7 @@ def try_run(root: Path, name: str, argv: list[str]) -> dict:
     plain = [x for x in argv if not x.startswith("t_")]
     is_page = argv[:1] == ["view"] and bool(m.get("dashboard"))
     if plain in place_args or is_page:
-        out["view_ok"], problem = _view_check(r.stdout, place=plain in place_args)
+        out["view_ok"], problem = _view_check(r.stdout, plain in place_args, files)
         if problem:
             out["problem"] = problem
     elif "--json" in argv:
@@ -606,13 +648,123 @@ def try_run(root: Path, name: str, argv: list[str]) -> dict:
     return out
 
 
-PLACE_BLOCKS = {"stat", "list", "chart", "chips"}
+PLACE_BLOCKS = ("stat", "list", "chart", "chips", "table", "headline", "meter", "board")
+VIEW_BLOCKS = (  # every block of contracts/addon-view.schema.json
+    *PLACE_BLOCKS,
+    *("own", "split", "calendar", "timeline", "footnote", "settings", "radio", "flow"),
+    *("contacts", "conversations", "workspaces"),
+)
+LAYOUTS = ("one", "two", "side")
+ACCENTS = ("mint", "blue", "violet")
+LOOKS = {"meter": ("bars", "dials"), "board": ("rows", "tiles", "bars", "dials")}
+MAX_OWN = 4
+MAX_DATA = 64 * 1024
+_TARGET = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,63}")
+
+
+def _meters_problem(items: object, most: int) -> str | None:
+    if not isinstance(items, list) or len(items) > most:
+        return f"at most {most} levels"
+    for m in items:
+        if not (isinstance(m, dict) and isinstance(m.get("label"), str) and m["label"]):
+            return "every level needs a label"
+        v, top_ = m.get("value"), m.get("max", 100)
+        if not (_number(v) and _number(top_) and top_ > 0):
+            return f"{m['label']}: value and max are numbers, max above 0"
+        if not 0 <= v <= top_:
+            return f"{m['label']}: {v} is outside 0 to {top_}"
+    return None
+
+
+def _number(v: object) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < float("inf")
+
+
+def _button_problem(b: object, target: str) -> str | None:
+    a = b.get("action") if isinstance(b, dict) else None
+    if not (isinstance(b, dict) and isinstance(b.get("label"), str)) or not (a or b.get("link")):
+        return "a button needs a label and an action"
+    args = a.get("args") if isinstance(a, dict) else None
+    if a and not (
+        a.get("op") == "addon.act"
+        and isinstance(args, dict)
+        and re.fullmatch(r"[a-z][a-z-]{0,20}", str(args.get("verb")))
+        and args.get("target") == target
+    ):
+        want = {"op": "addon.act", "args": {"verb": "...", "target": target}}
+        return f"the button {b['label']} needs {json.dumps(want)}"
+    c = b.get("confirm")
+    if c is not None and not (isinstance(c, dict) and c.get("title") and c.get("lines")):
+        return f"the button {b['label']}: confirm needs a title and lines (what will happen)"
+    return None
+
+
+def _kit_problem(b: dict) -> str | None:
+    """What is wrong with a block of the building kit, in words for the helper who writes it."""
+    t = b["type"]
+    if t == "headline":
+        return None if isinstance(b.get("title"), str) and b["title"] else "needs a title"
+    if t == "own":
+        return None if PAGE_FILE.fullmatch(str(b.get("file"))) else 'needs "file": the name of its .html file'
+    if b.get("look", LOOKS[t][0]) not in LOOKS[t]:
+        return f"has no look {b.get('look')}: {', '.join(LOOKS[t])}"
+    if t == "meter":
+        return _meters_problem(b.get("items"), 12)
+    if not isinstance(b.get("items"), list) or len(b["items"]) > 30:
+        return "needs items, at most 30"
+    for i in b["items"]:
+        if not (isinstance(i, dict) and isinstance(i.get("title"), str) and i["title"]):
+            return "every item needs a title"
+        if not (isinstance(i.get("state"), dict) and isinstance(i["state"].get("label"), str)):
+            return f'{i["title"]} needs "state": {{"label": "Ready", "tone": "good"}}'
+        problem = _meters_problem(i.get("meters", []), 6)
+        if problem:
+            return f"{i['title']}: {problem}"
+        if i.get("actions") and not _TARGET.fullmatch(str(i.get("id"))):
+            return f"{i['title']} has buttons, so it needs an id (lowercase letters, digits, dashes)"
+        for a in i.get("actions") or []:
+            problem = _button_problem(a, i["id"])
+            if problem:
+                return f"{i['title']}: {problem}"
+    return None
+
+
+def _look_problem(v: dict, files: dict[str, bytes] | None) -> str | None:
+    """layout, accent, own page, own pieces and their data."""
+    for k, known in (("layout", LAYOUTS), ("accent", ACCENTS)):
+        if v.get(k, known[0]) not in known:
+            return f"there is no {k} {v[k]}: {', '.join(known)}"
+    own = [b["file"] for b in v["blocks"] if b["type"] == "own"]
+    if len(own) > MAX_OWN:
+        return f"at most {MAX_OWN} own pieces in one view"
+    if "own_page" in v:
+        if not PAGE_FILE.fullmatch(str(v["own_page"])):
+            return "own_page is the name of its .html file beside main.py"
+        if not v["blocks"]:
+            return "an own page still needs blocks: they are shown when it does not open, and on the phone"
+        own.append(v["own_page"])
+    if "data" in v:
+        try:
+            size = len(json.dumps(v["data"], allow_nan=False).encode())
+        except ValueError:
+            return "data holds a number that is not finite"
+        if not isinstance(v["data"], dict) or size > MAX_DATA:
+            return f"data is an object of at most {MAX_DATA // 1024} KB"
+    for f in own if files is not None else []:
+        problem = _page_problem(files, f)
+        if problem:
+            return problem
+    return None
+
+
 VIEW_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
 
 
-def _view_check(text: str, place: bool = True) -> tuple[bool, str | None]:
+def _view_check(
+    text: str, place: bool = True, files: dict[str, bytes] | None = None
+) -> tuple[bool, str | None]:
     """The shape the page draws (contracts/addon-view.schema.json), checked by the core without the page's
-    code: a Home card or a ticket panel takes stat, list, chart and chips blocks only."""
+    code: a Home card or a ticket panel takes the PLACE_BLOCKS only. `files`: the add-on's folder."""
     try:
         v = json.loads(text)
     except ValueError:
@@ -636,8 +788,16 @@ def _view_check(text: str, place: bool = True) -> tuple[bool, str | None]:
         if place and t not in PLACE_BLOCKS:
             return (
                 False,
-                f"block {i + 1} is a {t}: a Home card or a ticket panel shows stat, list, chart, chips only",
+                f"block {i + 1} is a {t}: a Home card or a ticket panel shows {', '.join(PLACE_BLOCKS)} only",
             )
+        if t not in VIEW_BLOCKS:
+            return False, f"block {i + 1}: there is no block {t}"
+        if b.get("column", 1) not in (1, 2):
+            return False, f"block {i + 1} ({t}): column is 1 or 2"
+        if t in ("headline", "meter", "board", "own"):
+            problem = _kit_problem(b)
+            if problem:
+                return False, f"block {i + 1} ({t}): {problem}"
         if t == "chart":
             labels, series = b.get("labels"), b.get("series")
             ok = (
@@ -659,9 +819,12 @@ def _view_check(text: str, place: bool = True) -> tuple[bool, str | None]:
             return False, f"block {i + 1} (list) needs items"
         if t == "stat" and not isinstance(b.get("label"), str):
             return False, f"block {i + 1} (stat) needs a label"
+        if t == "stat" and len(str(b.get("value", ""))) > 60:
+            return False, f"block {i + 1} (stat): the value is over 60 characters; put the rest in text"
         if re.search(r"<[A-Za-z!/]", json.dumps(b)):
             return False, f"block {i + 1} holds HTML: views are plain text"
-    return True, None
+    problem = _look_problem(v, files)
+    return problem is None, problem
 
 
 # ---------------------------------------------------------------- orch addon new
@@ -672,9 +835,15 @@ def _title(name: str, title: str | None) -> str:
     return t[:1].upper() + t[1:24]
 
 
-def scaffold(root: Path, name: str, from_skill: str | None = None, title: str | None = None) -> Path:
-    """Write the light template into .orch/own-addons/<name>/ (refused when it is there or the name is
-    taken)."""
+def scaffold(
+    root: Path,
+    name: str,
+    from_skill: str | None = None,
+    title: str | None = None,
+    template: str | None = None,
+) -> Path:
+    """Write a light template (addontemplates: its first page) into .orch/own-addons/<name>/ (refused
+    when it is there or the name is taken)."""
     if not addons.NAME_RE.match(name) or name in addons.RESERVED:
         raise Refused(
             f"'{name}' cannot be an add-on name: 2 to 32 lowercase letters, digits or dashes, "
@@ -684,6 +853,8 @@ def scaffold(root: Path, name: str, from_skill: str | None = None, title: str | 
         raise Refused(f"{name} is the name of an add-on of orch. Pick another name.")
     if title is not None and not addons._text_ok(title, 24):
         raise Refused("The title is at most 24 plain characters.")
+    if template is not None and template not in addontemplates.NAMES:
+        raise Refused(f"There is no template {plain(template)}. Pick one: {', '.join(addontemplates.NAMES)}.")
     base = folder(root, name)
     if base.exists():
         raise Refused(f"{REL}/{name} is there already. Change it, or pick another name.")
@@ -696,10 +867,9 @@ def scaffold(root: Path, name: str, from_skill: str | None = None, title: str | 
             raise Refused(f"There is no skill {from_skill} here (.agents/skills/{from_skill}/SKILL.md).")
         skill_line = from_skill
     t = _title(name, title)
-    mod = name.replace("-", "_")
     files = {
         addons.MANIFEST: _MANIFEST.format(name=name, title=t),
-        RUN_FILE: _MAIN.format(name=name, title=t, mod=mod, skill=skill_line or "none"),
+        **addontemplates.files(template or addontemplates.DEFAULT, name, t, skill_line or "none"),
         "skill/SKILL.md": _SKILL.format(
             name=name,
             title=t,
@@ -749,85 +919,13 @@ order = 80
 programs = []
 network = []
 
-# A card on Home, drawn from the blocks `orch {name} card --json` prints (stat, list, chart, chips).
+# A card on Home, drawn from the blocks `orch {name} card --json` prints (every block but own and split).
 [[home_card]]
 title = "{title}"
 args = ["card", "--json"]
 size = "wide"
 refresh = 120
 """
-
-_MAIN = '''"""orch {name}: an add-on made in this workspace (the light kind). Standard library only.
-
-Every command takes --json: exit 0 = one JSON value on stdout; exit 2 = refused, {{"error": "<plain words>"}}.
-`card` (the Home card) and `view` (its page) print an orch.addon-view/1 view; the blocks they may use:
-  {{"type": "stat", "label": "...", "value": "..." or 3, "tone": "good|warn|bad|neutral"}}
-  {{"type": "list", "title": "...", "items": [{{"title": "...", "subtitle": "...", "meta": ["14:02"]}}],
-   "empty": {{"title": "...", "text": "..."}}}}
-  {{"type": "chart", "title": "...", "labels": ["a", "b"], "series": [{{"name": "...", "values": [1, 2]}}]}}
-  {{"type": "chips", "title": "...", "items": [{{"label": "...", "tone": "good"}}]}}
-It runs in the workspace folder (also in $ORCH_ROOT). Made from skill: {skill}
-"""
-
-import argparse
-import datetime as dt
-import json
-import os
-import sys
-from pathlib import Path
-
-ROOT = Path(os.environ.get("ORCH_ROOT") or ".")  # the workspace folder
-
-
-class Refused(Exception):
-    """Plain words for the person: the command exits 2 with {{"error": ...}}."""
-
-
-def status() -> dict:
-    """Replace this with the real reading (a program, a file in ROOT, a local address)."""
-    return {{"state": "ready", "note": "Sample data: replace status() in main.py."}}
-
-
-def _view(blocks: list) -> dict:
-    now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {{"schema": "orch.addon-view/1", "generated_at": now, "blocks": blocks}}
-
-
-def card() -> dict:
-    s = status()
-    return _view([{{"type": "stat", "label": "State", "value": s["state"], "tone": "good"}}])
-
-
-def view() -> dict:
-    s = status()
-    return _view([
-        {{"type": "stat", "label": "State", "value": s["state"], "tone": "good"}},
-        {{"type": "list", "title": "Notes", "items": [{{"title": s["note"]}}]}},
-    ])
-
-
-# every command: its name and the function that answers it (a new command is one more line here)
-COMMANDS = {{"status": status, "card": card, "view": view}}
-
-
-def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="orch {name}")
-    sub = p.add_subparsers(dest="cmd", required=True)
-    for c in COMMANDS:
-        sub.add_parser(c).add_argument("--json", action="store_true")
-    a = p.parse_args(argv)
-    try:
-        out = COMMANDS[a.cmd]()
-    except Refused as e:
-        print(json.dumps({{"error": str(e)}}) if a.json else str(e))
-        return 2
-    print(json.dumps(out) if a.json else json.dumps(out, indent=1))
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
-'''
 
 _SKILL = """---
 name: orch-{name}
@@ -843,9 +941,10 @@ Made in this workspace (`.orch/own-addons/{name}/`).
 ## Recipes
 
     orch {name} status --json      # the state now
+    orch {name} act check --json -- <id>   # one button of its page; the ids are in status
 
 ## Rules
-- Read only. Ask the person with orch ask before anything that changes something.
+- Reading is always fine. Ask the person with orch ask before a command that changes something.
 """
 
 _BLOCK = """## orch-{name}

@@ -2076,6 +2076,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 return self._send(403, b"forbidden", "text/plain")
             code, body, ctype, extra, csp = mcpapps.page(self.root, m.group(1))
             return self._send(code, body, ctype, extra, csp=csp or "default-src 'none'; sandbox")
+        m = re.fullmatch(r"/api/own-page/([a-z][a-z0-9-]{1,31})/([a-z0-9][a-z0-9_-]{0,40}\.html)", path)
+        if m:  # ORCH-4744: an own page or piece of an add-on made in this workspace, in the same locked frame
+            if not mcpapps.frame_request_ok(self.headers):
+                return self._send(403, b"forbidden", "text/plain")
+            code, body, ctype, extra, csp = mcpapps.own_page(self.root, m.group(1), m.group(2))
+            return self._send(code, body, ctype, extra, csp=csp or "default-src 'none'; sandbox")
         m = re.fullmatch(r"/api/chat-file/(t_[a-z0-9]{6,16})", path)
         if m:  # ORCH-4589: a workspace file the ticket's session touched, or the change of one of its steps
             q = parse_qs(query, keep_blank_values=True)
@@ -2348,7 +2354,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|queue|owneronly|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
