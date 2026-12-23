@@ -12,7 +12,9 @@ import re
 # the status of a pull request's reference -> what a helper must fix before it can merge
 TROUBLE = {"checks failed": "checks", "conflict": "conflict"}
 BUILDS = ("ready", "active", "review")  # Backlog is for later on purpose; Waiting has its own reason
-_MERGE_STEP = re.compile(r"\b(pull requests?|merged?|merge queue)\b", re.I)
+# a step about the merge itself; one that only names the pull request ("fix the comments on the pull request")
+# is still work
+_MERGE_STEP = re.compile(r"\b(merged?|merge queue)\b", re.I)
 _COMPUTER = re.compile(r"\bcomputer\b", re.I)
 
 

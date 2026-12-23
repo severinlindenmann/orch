@@ -27,6 +27,9 @@ REVIEWER = "The Reviewer found work missing: pull request #1 is not merged yet. 
         (_t("review", ["checks running"], [("Build it", True)]), True, None),
         (_t("active", ["merged", "blocked"], [(REVIEWER, False)]), True, None),
         (_t(refs=["draft"], steps=[("Write the docs", False)]), False, None),  # there is still work
+        # a step that only names the pull request is work too; one about the merge is not
+        (_t(refs=["draft"], steps=[("Fix the comments on the pull request", False)]), False, None),
+        (_t(refs=["draft"], steps=[("Get the pull request merged", False)]), True, None),
         (_t(refs=["checks failed"]), False, "checks"),
         (_t(refs=["draft", "conflict"]), False, "conflict"),
         (_t(refs=["merged"]), False, None),  # nothing waits for the merge any more
