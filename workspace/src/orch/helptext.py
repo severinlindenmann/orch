@@ -47,6 +47,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "mcp ok": ("orch mcp ok <name>",),
     "mcp signin": ("orch mcp signin <name>", "orch mcp signin <name> --token"),
     "mcp signout": ("orch mcp signout <name>",),
+    "mcp log": ("orch mcp log", "orch mcp log --ticket <id> --server <name>"),
     "addon check": ("orch addon check <name>", "orch addon check ./my-addon"),
     "addon outdated": ("orch addon outdated",),
     "addon update": ("orch addon update <name> --preview", "orch addon update <name>"),
@@ -213,6 +214,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "run continue": (f'orch run continue {K} --id m-20261206a "Go on with the tests"',),
     "run interrupt": (f"orch run interrupt {K}",),
     "run stop": (f"orch run stop {K}",),
+    "run done": (f"orch run done {K}",),
     "run history": (f"orch run history {K}",),
     "run tend": ("orch run tend --dry-run",),
     "run allowed": (f"orch run allowed {K} -- sh tools/check.sh",),
@@ -287,6 +289,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "relay needs": ("orch relay needs", "orch relay needs --json"),
     "relay outbox": ("orch relay outbox", "orch relay outbox --resend"),
     "relay done": ("orch relay done m_ab12",),
+    "relay act": ("orch relay act done m_ab12",),
     "relay update-request": ("orch relay update-request m_ab12 --ticket ORCH-12",),
     "relay pickups": ("orch relay pickups", "orch relay pickups --waiting"),
     "relay send": (

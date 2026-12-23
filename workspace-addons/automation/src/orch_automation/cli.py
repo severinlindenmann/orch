@@ -137,7 +137,10 @@ def repeat(
     by: str | None = None,
     script: str | list[str] | None = None,
     when_changed: str | None = None,
+    plan_only: bool = False,
 ) -> dict:
+    """plan_only (Save in the repeat window, which sends only the plan): what the repeat runs stays as it is, a
+    group of scripts and a ticket for each run included. The command line says all of a repeat each time."""
     want = tid.strip().upper()  # the ticket id, or its key (DM1-12, any case)
     t = next(
         (x for x in orchcli.tickets(root) if x["id"] == tid or str(x.get("key") or "").upper() == want), None
@@ -171,7 +174,7 @@ def repeat(
         changes["next_run"] = fmt(nxt)
     if each_run and not plain.daily_or_slower(plan.cron):
         raise Refused('Each run as its own ticket needs a repeat daily or slower, like "daily 07:30".')
-    remove = [] if each_run else ["each_run"]
+    remove = [] if each_run or (plan_only and plain.daily_or_slower(plan.cron)) else ["each_run"]
     group = _group(root, script, zone_name, agent, each_run, plan.cron) if isinstance(script, list) else None
     if group is not None:
         if len(group) == 1 and next(iter(group.values())) == plan.cron:
@@ -180,7 +183,7 @@ def repeat(
             changes["group"] = group
             remove.append("script")
             script = None
-    if group is None or "group" not in changes:
+    if (group is None or "group" not in changes) and not plan_only:
         remove.append("group")
     if when_changed is not None:
         from .loop import CHANGE_RE, change_mark
@@ -816,7 +819,7 @@ def _role_cmd(args, root: Path, out) -> int:
         ]
         out({"ticket": tid, "runs": rl, "totals": tot, "schedule": _role_schedule(root, t)}, "\n".join(lines))
         return 0
-    run = args.run if args.run is not None else roles.current(root, tid)
+    run = roles.named(root, tid, args.run)
     if not isinstance(run, int) or run < 1:
         raise Refused("This ticket has no run yet. Say which one with --run.")
     title = " ".join(str(args.title).split())[:200]
@@ -854,7 +857,7 @@ def _role_cmd(args, root: Path, out) -> int:
 
 
 def _role_schedule(root: Path, t: dict) -> dict:
-    """The Schedule tab in words: how it repeats, the next three times (none while paused), quick check, time limit."""
+    """The Repeats tab in words: how it repeats, the next three times (none while paused), quick check, time limit."""
     from .loop import script_of, time_limit
 
     sched = (t.get("ext") or {}).get("automation") or {}

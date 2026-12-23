@@ -42,7 +42,20 @@ import time
 import unicodedata
 from pathlib import Path
 
-from orch import adapters, brake, diag, history, holders, modelpick, people, procs, runhooks, runs, tickets
+from orch import (
+    adapters,
+    addons,
+    brake,
+    diag,
+    history,
+    holders,
+    modelpick,
+    people,
+    procs,
+    runhooks,
+    runs,
+    tickets,
+)
 from orch.errors import Refused
 from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits (Homebrew, /usr/local)
 
@@ -203,8 +216,6 @@ def install_tmux() -> bool:
 
 def live_view_on(root: Path) -> bool:
     """An active add-on shows every helper's live session: [page] live_session of its manifest."""
-    from orch import addons
-
     try:
         found = addons.active_manifests(root)
     except (Refused, OSError, ValueError):
@@ -756,11 +767,19 @@ PRIORITIES = tickets.PRIORITIES  # the order tickets waiting in line start in (t
 
 
 def again(
-    mode: str, agent: str | None = None, fresh: bool = False, allow=None, credit: dict | None = None
+    mode: str,
+    agent: str | None = None,
+    fresh: bool = False,
+    allow=None,
+    credit: dict | None = None,
+    model: str | None = None,
 ) -> dict:
     """How a start that waits in line starts once a place is free (ORCH-1677): its mode, and the tool, fresh,
-    --allow and API key choice only when the start named them. Names and words only, never a key's value."""
+    --allow, API key choice and model only when the start named them. Names and words only, never a key's
+    value."""
     out: dict = {"mode": mode}
+    if model:
+        out["model"] = model
     if agent:
         out["agent"] = agent
     if fresh:
@@ -886,9 +905,14 @@ def start_live(
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     # never blocks a start: a screen the tool still shows is explained by check_starting
     with contextlib.suppress(Exception):
+        from orch import worktrees
+
         adapters.trust_folder(name, root)
         if work != root:
             adapters.trust_folder(name, work)
+        elif group := worktrees.group_for(root, tid):
+            # ORCH-5188: given to the tool with --add-dir (runs.store_access): untrusted, it asks about it
+            adapters.trust_folder(name, group, copy_of=root)
     hooks_path = runs.run_dir(root) / f"hooks-{run}.json"
     try:
         hooks = adapters.hooks_doc(name, run, root)
@@ -1357,7 +1381,8 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
     holds the ticket (run == the claim's run, not being stopped): that read marks the input delivered. For a
     live session it is the sign the notice was taken; a one-step run (#1268) reads what arrived while it
     works, so a person's message reaches it at its next step and it can finish the ticket. When no run holds
-    the ticket (none, or it ended), the agent working on it now reads and marks it (ORCH-914). A person (no
+    the ticket (none, or it ended), the agent working on it now reads and marks it (ORCH-914). A claim made by
+    hand is read by the session that made it, which has no ORCH_RUN (ORCH-5103). A person (no
     agent environment) only looks: nothing is marked, nothing changes for the run. Anyone else is refused."""
     if not _TID.fullmatch(tid):
         raise Refused("Say which ticket: orch run input <ticket id>")
@@ -1374,9 +1399,10 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             rec = None
         else:
             mode = rec.get("mode") or "oneshot"
-            if not run or rec["run"] != run or mode not in ("live", "oneshot"):
+            hand = runs.own_hand_claim(rec, run)
+            if not hand and (not run or rec["run"] != run or mode not in ("live", "oneshot")):
                 raise Refused(f"Only the run working on {tid} reads its input.")
-            if mode == "oneshot" and runs.state(rec) != "alive":
+            if not hand and mode == "oneshot" and runs.state(rec) != "alive":
                 raise Refused(f"Only the run working on {tid} reads its input.")
             if rec.get("stop_requested"):
                 raise Refused(f"The run on {tid} is closing; the input waits for the next start.")
@@ -1971,6 +1997,8 @@ def _set_state(root: Path, tid: str, run: str, state: str, asks: str | None = No
         rec["live"] = {"state": state, "since": tickets.now(), **({"asks": asks} if asks else {})}
         if state in ("idle", "working"):
             rec["up"] = True  # the tool has been up: a later notice is never a first-run screen
+        if state == "working":
+            rec.pop("hold", None)  # it went on: orch no longer waits to type; the next try says why anew
         rec["renewed_at"] = tickets.now()
         rec.pop("maybe_stale_since", None)
         runs._write(root, rec)
@@ -2396,13 +2424,7 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
         return _pass_to_asker(root, tid, target, q, by, wait)
     rec = runs.read(root, tid)
     if rec and runs.state(rec) == "alive":
-        send(
-            root,
-            tid,
-            by,
-            f"Answer to your question {q['id']} ({q['text']}): {q['answer']}",
-            "answer",
-        )
+        send(root, tid, by, f"Answer to your question {q['id']}{_asked(q)}: {q['answer']}", "answer")
         return None
     if wait:
         return resume_after_answer(root, tid, q, by)
@@ -2439,8 +2461,15 @@ def answer_target(root: Path, tid: str, q: dict) -> str:
         return tid
 
 
+def _asked(q: dict) -> str:
+    """' (<the question>)', or '' when the caller passed the question without its words (a run card's
+    answer: `orch review run`, the card's own window). A missing text was a KeyError those callers swallow,
+    so a helper at work never heard that its card was answered."""
+    return f" ({q['text']})" if q.get("text") else ""
+
+
 def _answer_words(root: Path, tid: str, q: dict) -> str:
-    return f"Answer to your question {q['id']} on {ref(root, tid)} ({q['text']}): {q['answer']}"
+    return f"Answer to your question {q['id']} on {ref(root, tid)}{_asked(q)}: {q['answer']}"
 
 
 def _pass_to_asker(root: Path, tid: str, target: str, q: dict, by: str, wait: bool) -> dict | None:
@@ -2574,6 +2603,8 @@ def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dic
     (deliver). Starting up, first-run screens, a busy or waiting session: it stays queued and goes in at
     the next turn end or start. The answer says which: delivered (n > 0, queued False) or queued."""
     tickets.load(root, tid)
+    if kind == "answer":
+        text = _fit_answer(text, tid)
     item = runs.pending_add(root, tid, by, kind, text)
     rec = runs.read(root, tid)
     if not rec or runs.state(rec) != "alive":
@@ -2594,6 +2625,20 @@ def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dic
     return {"id": item["id"], "delivered": n, "queued": not n, "state": state}
 
 
+INPUT_MAX = 8000  # runs._pending_add_locked: the most one input may hold
+
+
+def _fit_answer(text: str, tid: str) -> str:
+    """An answer has no length limit, a helper's input has one. A longer answer was refused here, and the
+    commands that save an answer swallow that (the answer is saved): a helper at work never heard of it. The
+    whole answer is on the ticket, so the input holds its beginning and where the rest is."""
+    text = (text or "").strip()
+    if len(text) <= INPUT_MAX:
+        return text
+    rest = f" ... (cut: the answer is longer; read all of it with: orch ticket show {tid})"
+    return text[: INPUT_MAX - len(rest)].rstrip() + rest
+
+
 def send_text(result: dict, tid: str) -> str:
     if result["delivered"]:
         return "Sent."
@@ -2609,9 +2654,15 @@ def attach(root: Path, tid: str, watch: bool) -> None:
     rec = runs.read(root, tid)
     if rec and rec.get("mode") != "live" and runs.state(rec) == "alive":
         log = f" Or follow its output: tail -f {rec['log']}" if rec.get("log") else ""
+        # Focus is named only where it is on: `orch focus open` is refused in every other workspace
+        watch_it = (
+            f"Watch it in Focus: orch focus open {tid}."
+            if "focus" in addons.active(root)
+            else f"See what it does: orch run status {tid}."
+        )
         raise Refused(
             f"The agent on {tid} works one step at a time, so there is no live session to open. "
-            f"Watch it in Focus: orch focus open {tid}.{log}"
+            f"{watch_it}{log}"
         )
     if not rec or rec.get("mode") != "live" or not session_exists(root, tid):
         why = "" if tmux_bin() else " Live sessions need tmux, which is not installed here."
@@ -3300,6 +3351,8 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["allow"] = s["allow"]
                 if isinstance(s.get("credit"), dict):
                     kw["credit"] = s["credit"]
+                if isinstance(s.get("model"), str):
+                    kw["model"] = s["model"]
                 runs.start(root, tid, items[0]["by"], **kw)
             started.append(tid)
         if quick and tid not in started and (name := _start_held_by(root, tid)):

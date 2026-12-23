@@ -500,6 +500,8 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
         rest = [e for e in _events(tk) if (e.get("workspace"), e.get("ref")) != (frm, ref)]
         r["watch_events"] = [*rest, rec][-EVENTS_KEEP:]
         r.pop("watch_event", None)
+        # its title is the other workspace's words: never started from Backlog by itself (dispatcher.refill)
+        r["outside"] = True
         tickets.add_history(tk, BY, f"{who}: {ref} is {WORDS[ev]}", "relay")
 
     tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
