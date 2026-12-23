@@ -451,7 +451,10 @@ def replace_key(root: Path, name: str, value: str, by: str | None = None) -> dic
     old = next((k for k in keystore.list_keys(root) if k.get("name") == key), None)
     kind = (old or {}).get("type") or "token"
     if kind == "key-file":
-        raise Refused("This key is a file. Replace it with orch secret add on this computer.")
+        raise Refused(
+            "This key is a file. Replace it in a terminal in the workspace folder with: "
+            f"orch secret add {key} --type key-file --file <new file>"
+        )
     keystore.add(root, key, kind, value)
     return after(root, name)
 
