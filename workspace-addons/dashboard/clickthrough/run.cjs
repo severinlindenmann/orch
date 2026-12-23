@@ -21,11 +21,11 @@
 // The runner records every action the page really sends and every page it shows. A click-through that claims a
 // feature in `covers` but never did it fails; with no --only, a feature of the catalogue (catalogue.cjs) that no
 // click-through did fails too, by name (with --part: the features its click-throughs claim, and in part 1 also the
-// ones nobody claims). The limit of 3 second tries below counts per part. Exit 0 = all passed.
+// ones nobody claims). The limit of 8 second tries below counts per part. Exit 0 = all passed.
 //
 // A click-through that fails is tried once more at the end, alone, on a fresh throw-away home, server and browser
 // context (ORCH-1132): a pass then counts, and the summary names it ("passed on second try: <file>") so a flaky one
-// stays visible. Failed twice = failed. More than 3 failures at once are not tried again (a real break); a known
+// stays visible. Failed twice = failed. More than 8 failures at once are not tried again (a real break); a known
 // unsteady one is not counted and not tried again. Second tries run on as many fresh servers at once as the first
 // round has lanes and get only the time the job has left. Each
 // click-through has a time limit of 3 minutes, so one hang cannot eat the job. A click-through on the short
@@ -231,6 +231,9 @@ function recorder(page, base) {
     const t = m.text();
     // Chromium logs every 4xx answer as a console error; an action a click-through expects to be refused is fine
     if (/Failed to load resource: the server responded with a status of 4\d\d/.test(t) && rec.ops.some(o => o.status >= 400 && rec.refusedOk.has(o.op))) return;
+    // Save ticket asks for the ticket's preparation; a busy computer answers 422 "is prepared when a helper is free" and
+    // the page says nothing: the ticket is saved, preparing waits (ORCH-4837)
+    if (/status of 422/.test(t) && rec.ops.at(-1)?.prepare && rec.ops.at(-1).status === 422) return;
     // a click-through that logs the browser out on purpose: every read is refused until it logs in again (ORCH-481)
     if (/Failed to load resource: the server responded with a status of 401/.test(t) && rec.signedOut) return;
     // and a wrong token it types on the login screen on purpose is refused (ORCH-1851)
@@ -246,9 +249,10 @@ function recorder(page, base) {
   page.on('response', async r => {
     const req = r.request();
     if (req.method() !== 'POST' || !r.url().startsWith(base + '/api/act')) return;
-    let op = req.headers()['x-orch-op'];
-    if (!op) try { op = JSON.parse(req.postData() || '{}').op; } catch (e) { /* not JSON */ }
-    const hit = { op, status: r.status(), text: '' };
+    let body = {};
+    try { body = JSON.parse(req.postData() || '{}'); } catch (e) { /* not JSON */ }
+    const op = req.headers()['x-orch-op'] || body.op;
+    const hit = { op, status: r.status(), text: '', prepare: op === 'run.start' && body.args?.prepare === true };
     rec.ops.push(hit);  // before any await: the console line of a 4xx comes right after the answer
     if (!ok(r.status())) try { hit.text = (await r.text()).slice(0, 200); } catch (e) { /* gone */ }
   });
@@ -595,8 +599,9 @@ function restoreSeed(srv, seed, file, log = console.log, tidy = tidyUp) {
  *  eating the whole job. */
 const STEP_LIMIT_MS = 180000;
 /** At most this many failed click-throughs are tried a second time: more failures at once are a real break, and a
- *  fresh server for each would only stretch a red job. */
-const MAX_RETRIES = 3;
+ *  fresh server for each would only stretch a red job. 8 since ORCH-4837: 4 or 5 failed by chance in groups that a
+ *  plain second run made green; the time left (RETRY_DEADLINE_MS, RUN_END_MS) still limits them. */
+const MAX_RETRIES = 8;
 /** Known unsteady click-throughs: each still runs and is printed, but a failure does not make the run red (nor do
  *  the features only it covers). The owner decided click-throughs must not hold up queue groups (20 Nov); this is
  *  the bridge until the named ticket fixes the click-through. Keep it short (a test allows at most 3) and remove an

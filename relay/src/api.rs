@@ -39,8 +39,12 @@ pub fn router(app: AppState) -> Router {
                     crate::webhooks::MAX_INBOX_FILE + 1024,
                 )),
         )
-        .route("/", get(root_page))
+        .route("/", get(crate::places::login))
         .route(crate::relaycard::CARD_PATH, get(crate::relaycard::serve))
+        .route(
+            "/mcp/client/:workspace/:server",
+            get(crate::mcpclient::serve),
+        )
         .merge(crate::partners::router(app.clone()))
         .merge(app_routes())
         .route("/app/frame", get(app_frame))
@@ -532,10 +536,6 @@ fn page(status: StatusCode) -> Response {
         not_available(),
     )
         .into_response()
-}
-
-async fn root_page() -> Response {
-    page(StatusCode::OK)
 }
 
 /// Unknown paths: the API answers JSON, everything else a friendly dark page.
