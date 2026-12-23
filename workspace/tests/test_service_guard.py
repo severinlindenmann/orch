@@ -296,6 +296,10 @@ OTHER = [
     lambda w: ["logins", "remove", "demo"],
     lambda w: ["tools", "update", "claude"],
     lambda w: ["doctor", "setup", "--off"],
+    lambda w: ["doctor", "pass"],
+    lambda w: ["doctor", "clean", "--apply"],
+    lambda w: ["logins"],
+    lambda w: ["logins", "--due-only"],
 ]
 
 
@@ -340,6 +344,7 @@ def test_run_of_another_workspace_may_still_read_what_the_other_parsers_show(two
     ):
         assert cli.main(command) == 0, command
     assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
+    service_guard.own_workspace(two.b, "doctor", None)  # plain `orch doctor` is read-only: no Refused
 
 
 @pytest.mark.parametrize("how", ["ORCH_ROOT", "cd"])
