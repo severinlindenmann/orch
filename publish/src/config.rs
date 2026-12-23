@@ -9,6 +9,8 @@ pub struct Config {
     pub private_listen: Option<String>,
     pub private_url: Option<String>,
     pub max_file_mb: u64,
+    /// Largest file behind a plain download link (`rawfiles`, ORCH-5069): not a setting, tests lower it.
+    pub raw_max_mb: u64,
     /// Upload bodies (files and app bundles) held in memory at the same time, over all workspaces (ORCH-4008).
     pub uploads_at_once: usize,
     /// How long an upload waits for its turn before the answer "busy" (503).
@@ -205,6 +207,7 @@ impl Config {
             private_listen: None,
             private_url: None,
             max_file_mb: 100,
+            raw_max_mb: 200,
             uploads_at_once: 4,
             upload_wait_ms: 5_000,
             upload_secs: 900,
@@ -468,6 +471,9 @@ impl Config {
             .map(|a| a.host.as_str())
     }
     /// Largest accepted upload body: cap + 64 KiB header + 36 bytes overhead.
+    pub fn raw_max_bytes(&self) -> u64 {
+        self.raw_max_mb * 1024 * 1024
+    }
     pub fn max_blob_bytes(&self) -> usize {
         (self.max_file_mb * 1024 * 1024 + 64 * 1024 + 36) as usize
     }
