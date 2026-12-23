@@ -1,6 +1,6 @@
 """One Save for many changes on the Usage page (ORCH-83, owner picked draft C on 6 Dec).
 
-The page keeps every change the person makes (a limit, an order, on or off, kinds of work ...) until they press
+The page keeps every change the person makes (a stop, a limit, an order, on or off, kinds of work ...) until they press
 Save, then sends them all at once through the dashboard's Save (`orch usage act save --value=<revision> -- <item>`,
 the list on stdin). Each change is one of the page's own act verbs with its plain target, checked by
 `acts.argv_for` exactly like a single click, and run as the same CLI command, so the rules, refusals and history
@@ -25,6 +25,7 @@ from .store import Refused
 # the verbs one Save may hold: rules only. Adding, removing, keys, checks and warnings stay their own click.
 VERBS = (
     "limit",
+    "stop",
     "period",
     "order",
     "on",

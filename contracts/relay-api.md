@@ -33,20 +33,25 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | question with `body.digest` / `card` / `card_files` | as question, plus the rules in "Review cards on the phone" (card size, file blobs uploaded by the sender, sizes and hashes, indexes) |
 | text (phone fields) | `body.client_id`, `attachments`, `voice`, `location` and `feedback` are set only by the relay on the texts it builds for `POST /v1/phone/send`; a workspace text with any of them → `422 invalid` |
 | text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open Phones and tick <name> …`; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
-| answer | `reply_to` is a `question` that `to` sent to `from` (questions to `phones` / `ph_…` are answered by phones only, `POST /v1/phone/answer`). `ticket` (absent when the question has none: a ticket proposal) and `question_id` are copied from that question, not trusted from the sender |
+| answer | `reply_to` is a `question` that `to` sent to `from` (questions to `phones` / `ph_…` are answered by phones only, `POST /v1/phone/answer`). `ticket` (absent when the question has none: a ticket proposal) and `question_id` are copied from that question, not trusted from the sender. No pair rule of its own is needed, but the two must still be connected (a rule or a talk group, either way) and `to` not unlinked, else `403 not_allowed`; the same for `allow` |
 | file | pair rule `files`, and the blob was uploaded by the sender; `size` and `sha256` must match the stored blob |
 | delegate / start | pair rule `delegate` / `start`. The relay does **not** check the allow; the receiver does (local-files.md) |
 | allow | `reply_to` is a delegate/start that `to` sent to `from` |
 | refresh-hint, webhook | only made by the relay itself |
-| control | only made by the relay, from `POST /v1/phone/control` (a workspace posting one → `403`) |
+| control | only made by the relay (a workspace posting one → `403`): from `POST /v1/phone/control`, and `body.control: "not_delivered"` (from `admin`, `reply_to` = the message, `body.to`, `body.type` and `body.ids`: every dropped message of that sender to that receiver) to the sender of workspace-to-workspace messages that were never acked when the 90-day purge drops them |
 
-3. **Same id twice:** identical message → `200 {id, duplicate: true}`, nothing new is stored. Same id, different content (or another sender) → `409 conflict`.
+3. **Same id twice:** identical message → `200 {id, duplicate: true}`, nothing new is stored. Same id, different content (or another sender) → `409 conflict`; another sender's id is told only after the message passed its own checks. A reply to a message the sender neither sent nor got answers `404`, as an unknown id does.
 4. **Only the receiver** can fetch and ack its inbox messages.
 
 ## Message envelope (v1)
 
 Messages from workspaces and phones carry an Ed25519 envelope in the top-level field `envelope`: format, reading
 rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors/msgsig-v1.json`).
+
+**MCP sign-in** (ORCH-4620): `GET /mcp/client/<workspace>/<server>`, no sign-in: the client description a sign-in
+server reads to know orch with this relay's return address (`mcp-return.md`). Nothing is stored.
+**MCP sign-in answer** (ORCH-4621): the page `GET /mcp/return/<workspace>/<server>` and the workspace's
+`/v1/mcp/returns` (say which answer it waits for, fetch it, drop it): `mcp-return.md` section 6. Only in memory.
 
 **Relay partners** (relay to relay, ORCH-3383 on): the relay's own keys, its card at `GET /.well-known/orch-relay`
 (public, no sign-in) and the admin routes `GET /admin/api/relay-card` and `POST /admin/api/relay-keys/new` are in
@@ -57,18 +62,19 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 | Method | Path | Request | Response |
 |---|---|---|---|
 | GET | `/v1/whoami` | – | `{id, name, description, tags, icon, color, look_by, phones: n, pending, signing_key, signing_key_state, msg, web_app}` (`web_app`: see Web app below) (`msg`: what this workspace reads, see Message standard v2 below) (`signing_key`: see Signing key below, `null` = none registered yet; `signing_key_state`: see Signing keys: change and withdraw) (`icon`/`color`/`look_by`: look.md): the approved values, plus `pending` = `{description: string\|null, tags: [..]\|null, at}` (only the proposed fields are set; `rev` identifies this exact proposal) or `null` |
+| POST | `/v1/connect` | `{code: "orcc_…", token: "orn_<43 base64url>"}`; no sign-in headers | `200 {workspace, name}` (ORCH-4461). See **One-time connect code** below. `410 gone` unknown, used, replaced or expired code (one answer for all); `422 invalid` a badly formed code or token, the code stays usable |
 | PATCH | `/v1/me` | `{description?: string ≤ 280, tags?: [string ≤ 24, ≤ 8 items]}` (at least one) | `202 {…whoami, status: "pending"}`. The change is only a proposal: the owner must approve it in the admin panel, and until then the old values stay in effect everywhere (directory, refresh snapshot, phones). One pending change per workspace; a new one replaces it. `description` is one line of plain text, characters from Unicode categories L, M, N, P, S and Zs only (no control, newline, bidi or zero-width characters), NFC-normalised, no Default_Ignorable_Code_Point characters (variation selectors, U+034F, U+3164, ...) or U+2800, at most 2 combining marks in a row; tags are lowercase `[a-z0-9-]`, 1–24 characters. Admin-set values follow the same rules. Writes only the pending fields, only while the calling token is still current (else `401`). Bad input → `422 invalid` |
 | PATCH | `/v1/me` (look) | `{icon?: <id>\|null, color?: <token>\|null}` (at least one; look.schema.json `me_look_patch`) | `200 {…whoami}`. Applied at once, not pending; sets `look_by = workspace`. Left out = unchanged, `null` = default. One bad value → `422 invalid`, nothing stored. Look fields mixed with `description`/`tags` or any other field → `422` (send them on their own). Shown to the others in `workspaces.json` (`icon`, `color`, ORCH-4229): a change of the stored look bumps the version and sends a refresh-hint to every related workspace (not to itself), at most once a minute per workspace (`look_hint_at`; a change inside the minute travels with the next refresh); the same look sent again sends nothing (look.md, vectors/look-v1.json `me_patch`) |
 | PATCH | `/v1/me` (message versions) | `{msg: {versions: [1, 2], actions?: [message, files, request, open_chat, make_ticket, start_ticket]}}` (no other field) | `200 {…whoami, msg}`. Applied at once. `versions` holds 1 and/or 2; `actions` left out = message, files, request. Handed out as `msg` on whoami, every directory item and every phone of the refresh snapshot (`{versions: [1], …}` when never told). See **Message standard v2** below |
 | PUT | `/v1/me/signing-key` | `{alg: "ed25519", public_key: <43 characters>}` (no other field) | `201 {alg, public_key, key_id, registered_at, status: "stored"}`; the same key again → `200 {…, status: "unchanged"}`; a different key while one is stored → `409 key_exists` (a key change is a statement signed by the old key, a later step: the token alone never swaps it); a bad key or body → `422 invalid`, nothing stored. See **Signing key** below |
 | PUT | `/v1/me/pins` | `{items: [{kind: "file"\|"app", title: string 1–80, url: string ≤ 2048}]}` (at most 50 items, no other field; phone-api.schema.json `pins_put_request`) | `200 {items, updated_at}`. ORCH-3542: what the person pinned in Publish, for the Start tab of the phones that have this workspace on their list (only those read it, as `pins` of `GET /v1/phone/workspaces`; the same phones A1 calls the own phones). Replaces the whole list; `[]` clears it. Applied at once, not pending, no refresh-hint, not part of `workspaces.json`. `title` is one line of plain text (no control characters); `url` is `https://…`, or `http://` only to this computer (127.0.0.1, localhost, [::1]), with no user part. A shared file's link carries its key (`#k=…`, as the phone's link buttons already do, ORCH-2540) and an app's link the view token the workspace saved for it (`?token=apv_…`, as links to the own phones do since ORCH-3539 A1; ORCH-4420), so a private app opens from Start; the relay keeps it encrypted at rest and the relay admin can read it (owner decision, R5.1). One bad item → `422 invalid`, nothing stored. The workspace sends it after every pin or unpin and on every relay `connect`; a failed send is retried on the next one |
 | POST | `/v1/heartbeat` | – | `410 gone`: Mobile mode is removed (ORCH-2836). See **Mobile mode** below |
-| POST | `/v1/messages` | one message (`orch.msg/1`, or `orch.msg/2`: see Message standard v2) | `201 {id}` (see rules above) |
+| POST | `/v1/messages` | one message (`orch.msg/1`, or `orch.msg/2`: see Message standard v2) | `201 {id}` (see rules above). Messages and file uploads together: at most 600 a minute per workspace (`429 rate_limited`). Live message bodies of one workspace: at most 2 GB (`507 insufficient_storage`; messages leave after 90 days). The total is kept in memory and read from the database again every 10 minutes |
 | GET | `/v1/inbox?wait=0..30` | – | `{items: [message…], next: null}` not yet acked, oldest first, max 100. `wait` = long-poll seconds. A stored message the relay cannot open (wrong master key, damaged row) is held back here and in every phone list, feed and subscriber event, and named in the relay log; it stays unacked and is handed out once it opens again. `next` is set when the page was full, also when some of it was held back |
 | POST | `/v1/inbox/ack` | `{ids: [m_…]}` (at most 500, else `422`) | `204`. Acked messages are no longer delivered (the admin can still read them). The relay keeps the ack time; for a phone's text it is that text's `delivered_at` (Phone API) |
-| POST | `/v1/blobs` | raw bytes, max 100 MB | `201 {blob_id, size, sha256}` |
-| GET | `/v1/blobs/<blob_id>` | – | raw bytes; only for the uploader, receivers of a `file` message with this blob, and the workspace a stored phone text names it in (`body.attachments[].blob_id`, `body.voice.blob_id`, `body.feedback.pins[].voice_blob_id` of a phone text whose `to` is exactly the calling workspace; never via `to: phones`), the workspace a phone answer names it in (`body.verdict.note.words.voice[].blob_id` or `body.verdict.note.files[].blob_id` of a stored phone `answer` whose `to` is exactly the calling workspace), else `404`. That access lasts as long as the phone text is stored: removing the workspace from the phone or signing the phone out does not take it back. Always served as `application/octet-stream` |
-| POST | `/v1/webhooks` | `{mode: "once"\|"permanent", ticket?, verify?: "github"\|"stripe", secret?, inbox?: true}` | `201 {id, url, verify?, secret?, inbox?}`; `url` = `https://relay.severin.io/webhook/<id>?token=whk_…` (shown once). `inbox: true` makes an Inbox address (see `/inbox/<id>` below): its `url` is `https://relay.severin.io/inbox/<id>?token=whk_…`; `inbox` that is not true or false, or together with `verify` → `422`; at most 20 Inbox addresses per workspace (more → `422`). `verify` makes a verified webhook (Message standard v2, Webhooks in): `github` without `secret` gets a `whs_…` secret made by the relay, returned once as `secret` (paste it into GitHub's Secret field); `stripe` needs the endpoint's secret from Stripe as `secret` (16 to 200 visible characters), never echoed. A `secret` without `verify` → `422` |
+| POST | `/v1/blobs` | raw bytes, max 100 MB | `201 {blob_id, size, sha256}`. Counts into the 600 a minute above (`429`). Live files of one workspace: at most 10 GB (`507 insufficient_storage`; files leave after 90 days). Both caps and the rate are relay settings |
+| GET | `/v1/blobs/<blob_id>` | – | raw bytes; only for the uploader, receivers of a `file` message with this blob, and the workspace a stored phone text names it in (`body.attachments[].blob_id`, `body.voice.blob_id`, `body.feedback.pins[].voice_blob_id` of a phone text whose `to` is exactly the calling workspace; never via `to: phones`), the workspace a phone answer names it in (`body.verdict.note.words.voice[].blob_id` or `body.verdict.note.files[].blob_id` of a stored phone `answer` whose `to` is exactly the calling workspace), else `404`. That access lasts as long as the phone text is stored: removing the workspace from the phone or signing the phone out does not take it back. Always served as `application/octet-stream`. At most 4 downloads of one workspace at a time; a further one waits a few seconds, then `429 rate_limited` |
+| POST | `/v1/webhooks` | `{mode: "once"\|"permanent", ticket?, verify?: "github"\|"stripe", secret?, inbox?: true}` | `201 {id, url, verify?, secret?, inbox?}`; `url` = `https://relay.severin.io/webhook/<id>?token=whk_…` (shown once). `inbox: true` makes an Inbox address (see `/inbox/<id>` below): its `url` is `https://relay.severin.io/inbox/<id>?token=whk_…`; `inbox` that is not true or false, or together with `verify` → `422`; at most 20 Inbox addresses and 200 other webhooks that still take calls per workspace (more → `422`). `verify` makes a verified webhook (Message standard v2, Webhooks in): `github` without `secret` gets a `whs_…` secret made by the relay, returned once as `secret` (paste it into GitHub's Secret field); `stripe` needs the endpoint's secret from Stripe as `secret` (16 to 200 visible characters), never echoed. A `secret` without `verify` → `422` |
 | GET | `/v1/webhooks` | – | list of `{id, mode, ticket, created_at, last_call_at, verify, inbox}` (own only; `verify` null = plain; the secret is never listed) |
 | DELETE | `/v1/webhooks/<id>` | – | `204` |
 | GET | `/v1/subscribers` | – | `{items: [{id, name, kinds: {updates, questions, results, files}, created_at, mode: "push"\|"pull", state: "ok"\|"failing"\|"reading", fails_in_a_row, last_ok_at, last_at, deliveries: [{at, what, ok, status}]}], next: null}`: the subscribers whose **current** scope holds the calling workspace (read-only; see "Subscribers seen by a workspace") |
@@ -91,12 +97,16 @@ No new route, no new field: a receipt is an ordinary `text` message the receivin
 with `body.update.kind = "ack"` and `reply_to` = the id of the message it is about (message.schema.json, unchanged).
 
 - `body.text` is one of the fixed lines `Passed on to <KEY>` (`<KEY>` = the receiver's ticket key, e.g. `ORCH-1194`),
-  `Passed on to Chat`, `Passed on to a ticket` (a ticket without a key) or `Delivered` (it is there: a `delegate` or
+  `Passed on to Chat`, `Passed on to a ticket` (a ticket without a key), `In the Inbox` (ORCH-4711: a file that waits
+  there for a person to put it on a ticket) or `Delivered` (it is there: a `delegate` or
   `start` that waits for the receiver's person to allow it, or, ORCH-2549, one a standing allow lets through with no
   question). No title, no content of the message goes back.
 - A text about a ticket carries `ticket` (the receiver's own ticket, the sender's rule for every message) and `key`;
   one that went to Chat carries `body.general: true` and no `ticket`.
-- At most one receipt per message. A receipt is an update: it is never passed on to a ticket and never answered
+- At most one receipt per message; a file that got `In the Inbox` gets one more, `Passed on to <KEY>`, when it is put on
+  a ticket within 2 days (ORCH-4711); that second one carries `body.general: true` and no `ticket`, so it links the
+  sender to nothing. The sender shows "In their Inbox", then "On their ticket <KEY>", never back. A
+  sender that does not know `In the Inbox` reads it as Delivered. A receipt is an update: it is never passed on to a ticket and never answered
   with a receipt.
 - `Declined` (ORCH-2189, RP4 A): the one fixed line the receiver's orch sends when its person presses Decline on a
   1:1 `delegate` or `start`. Same form as above (`ack`, `reply_to` = the task, `body.general: true`, no `ticket`);
@@ -113,7 +123,7 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   not know the line reads it as Delivered (as every line it does not know).
 - **Answered** needs no line: a text or file of the other workspace with `reply_to` = one of our messages answers it.
   The sender shows "Answered" on that message with a link to the reply, and the reply says which message it answers.
-  A receipt or status note is never an answer.
+  A receipt or status note is never an answer; a text marked `result` is one (ORCH-4711).
 - The sender takes a receipt only from the workspace it sent that message to, and only the fixed lines: any other
   words count as `Delivered` (the text is data, R3.2). An older orch that does not know receipts lists the text as
   any other update; a sender that hears nothing shows `Sent` as before.
@@ -138,6 +148,22 @@ own ticket (message.schema.json, unchanged).
   shows `Allowed`. An older sender shows the text on its ticket and keeps `Waiting for <name>` or `Sent`.
 - Only for a hand-over message that is in the receiver's own inbox, of type `delegate` or `start`, from exactly
   the workspace the result goes to. The words are data (R3.2).
+
+### Result of a ticket made from a plain message (ORCH-4711)
+
+The same messages go back, in the same form, when a ticket the receiver made FROM a plain `text` or `file` of another
+workspace reaches Review or Done: one orch made for a new request, one a person made from Inbox items, or one a person
+made from Chat. `reply_to` = that message, so the result lands on the ticket it was sent for.
+
+- Not for a message that only landed on, or was put on, a ticket that existed already: that ticket's own work never goes
+  out by itself. Not for a ticket that holds Inbox items of several workspaces. Not while the
+  receiver's person has not said "Work on it" to the request.
+- Files: those marked `result`; when none is marked, the file evidence with no mark. Never one marked `check` or
+  `support`.
+- A ticket opened again tells its next finish only when the summary or the files are different. A later request about the
+  same ticket of the sender's becomes the message the next result answers.
+- Only for a message that is in the receiver's own inbox, from exactly the workspace the result goes to.
+- Never to a workspace of a relay partner, or one the list does not name (ORCH-3386): the helper answers those by hand.
 
 ### Watching a ticket of another workspace (ORCH-4062)
 
@@ -188,6 +214,24 @@ form). It is never sent: only the public key is registered here.
   the old one. A key that was withdrawn or blocked stays refused if it is registered again.
 - The relay keeps the key and shows it in whoami and in each directory item (`workspaces.schema.json` `signing_key`)
   as a HINT only: a receiver trusts a key once a person accepted its fingerprint, never because the relay lists it.
+
+### One-time connect code (ORCH-4461)
+
+A workspace on another machine joins the relay with a code; no key file is copied.
+
+- The admin makes a code for a workspace (`connect-code`, admin listener only). It is `orcc_` + 32 random bytes in
+  base64url; the relay keeps only its SHA-256. It works once, for one hour. One open code per workspace: a new one
+  ends the older one, and so do Replace access key and deleting the workspace. Making a code changes nothing else.
+- A workspace that has called the relay or registered a key counts as connected: its code needs `move: true`, because
+  using it disconnects the computer it is on now. An unlinked workspace needs no `move`.
+  This is checked again when the code is used: connected in the meantime and no `move` → `410`.
+- The new machine makes its own access key and sends it with the code (`POST /v1/connect`, https only, never after a
+  redirect). In one transaction the relay stores the key's hash, stops the old access key and drops the stored signing
+  key and a waiting key change (the same as `POST …/token`). The machine then registers its own signing key, which
+  receivers treat as a new contact. The answer holds no secret.
+- The same code with the same access key again answers `200` until the code's hour is over and changes nothing, so a
+  lost answer is no dead end. The same code with another key: `410`.
+- History lines `connect_code`: code made, code used (with the caller's address). Never the code.
 
 ### Signing keys: change and withdraw (ORCH-1201)
 
@@ -376,8 +420,8 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 |---|---|---|---|
 | POST | `/v1/phone/pair` | `{code, name, public_key?}` (no auth; one-time code from the link; `public_key`: the phone's own signing key, see **Signing key of a phone**; a bad key → `422 invalid` and the code stays unused) | `201 {phone_id, token, name, workspaces: [{id, name}]}` (`name` = the device name now stored). A browser keeps the admin's name (`name` is ignored for it) and registers its `public_key` like a phone (message-standard.md §12.5, D4) |
 | POST | `/v1/phone/push` | `{apns_token, sandbox: bool}` | `204` |
-| GET | `/v1/phone/workspaces` | – | list of `{id, name, description, tags, icon, color, online, last_seen, open_questions, muted_until}` (only workspaces this phone may reach; `icon`/`color` = the workspace look or `null`, look.md: unknown values and missing fields fall back to letter + Automatic colour). `online` = called the relay in the last 2 minutes (unchanged); the phone itself shows a workspace as online while `last_seen` is at most 5 minutes old. `muted_until`: `null`, a time, or `"forever"`; (`mobile_mode` is no longer sent since ORCH-2836; a phone treats it as off when missing); `can` = `{chat, files, tasks}` booleans (optional; absent = the phone shows no permission chips), derived only from this phone’s pairing list and workspace existence, as for `/v1/phone/send`: `chat` and `files` true for an existing workspace on its list, `files` is a UI hint, not authorization (uploads are checked on send); `tasks` follows `chat` (a phone gives work as a chat text; the relay has no separate task rule). Order of keys is not significant; all three true = no chips on the phone, all false = no access; `talks_with` (ORCH-2846, optional) = ids of the other workspaces on this phone's list that the admin lets send texts to this workspace and receive texts from it (pair rules or a talk group, neither unlinked): the phone's “Add to this chat” offers only these for a chat this workspace hosts, there is no invite; absent from an older relay = offer none. `outdated` (ORCH-3183, additive): `true` while the workspace still sends the phones on the old path (a v1 message to `phones` or one phone) instead of the one feed; its chats on the phone stay old until it runs `orch update`, and the phone says so on it. Its next item to `person` or a chat sets it back to `false`. `dashboard_url` (ORCH-3542, additive): the workspace's dashboard address the relay admin set (`https://host[:port]`, the same one Sign in with relay sends people back to, relay-signin.md) or `null`; the phone's Start tab offers Open dashboard and opens it in its browser, where the person signs in the normal way (S3). `pins` (ORCH-3542, additive): the list the workspace sent with `PUT /v1/me/pins` (`[]` when it sent none); absent from an older relay = none |
-| PATCH | `/v1/phone/workspaces/<ws>` | `{muted_until: <time> \| null \| "forever"}` | `200` the workspace item as listed. While muted (`"forever"`, or a time in the future) the relay sends this phone no push for anything from that workspace (texts and questions); messages are still stored and listed. `null` or a past time = not muted. A workspace not on the phone's list → `404` |
+| GET | `/v1/phone/workspaces` | – | list of `{id, name, description, tags, icon, color, online, last_seen, open_questions, muted_until}` (only workspaces this phone may reach; `icon`/`color` = the workspace look or `null`, look.md: unknown values and missing fields fall back to letter + Automatic colour). `online` = called the relay in the last 2 minutes (unchanged); the phone itself shows a workspace as online while `last_seen` is at most 5 minutes old. `muted_until`: `null`, a time, or `"forever"`; (`mobile_mode` is no longer sent since ORCH-2836; a phone treats it as off when missing); `can` = `{chat, files, tasks}` booleans (optional; absent = the phone shows no permission chips), derived only from this phone’s pairing list and workspace existence, as for `/v1/phone/send`: `chat` and `files` true for an existing workspace on its list, `files` is a UI hint, not authorization (uploads are checked on send); `tasks` follows `chat` (a phone gives work as a chat text; the relay has no separate task rule). Order of keys is not significant; all three true = no chips on the phone, all false = no access; `talks_with` (ORCH-2846, optional) = ids of the other workspaces on this phone's list that the admin lets send texts to this workspace and receive texts from it (pair rules or a talk group, neither unlinked): the phone's “Add to this chat” offers only these for a chat this workspace hosts, there is no invite; absent from an older relay = offer none. `outdated` (ORCH-3183, additive): `true` while the workspace still sends the phones on the old path (a v1 message to `phones` or one phone) instead of the one feed; its chats on the phone stay old until it runs `orch update`, and the phone says so on it. Its next item to `person` or a chat sets it back to `false`. `dashboard_url` (ORCH-3542, additive): the workspace's dashboard address the relay admin set (`https://host[:port]`, the same one Sign in with relay sends people back to, relay-signin.md) or `null`; the phone's Start tab offers Open dashboard and opens it in its browser, where the person signs in the normal way (S3). `pins` (ORCH-3542, additive): the list the workspace sent with `PUT /v1/me/pins` (`[]` when it sent none); absent from an older relay = none. `hidden` (ORCH-4525, additive): the phone's person hid it from their list; the Start tab lists it under Hidden, chats and pushes do not change; absent from an older relay = not hidden and Hide is not offered |
+| PATCH | `/v1/phone/workspaces/<ws>` | `{muted_until?: <time> \| null \| "forever", hidden?: bool}` (at least one; only the fields sent change) | `200` the workspace item as listed. `hidden` (ORCH-4525) hides the workspace from, or shows it in, the lists of the phone's **person** on every device (relay-signin.md "Hidden workspaces"); the mute is this phone's only; `404` also when that person has no right on it. While muted (`"forever"`, or a time in the future) the relay sends this phone no push for anything from that workspace (texts and questions); messages are still stored and listed. `null` or a past time = not muted. A workspace not on the phone's list → `404` |
 | PATCH | `/v1/phone/groups/<host ws>/<grp id>` | `{muted_until: <time> \| null \| "forever"}` | `200 {host, id, muted_until}`. Mutes ONE group chat (key = host + id) for this phone: no push for a message whose `body.group` or `body.group_ref` names that group (the host's other messages are unaffected). `null` or a past time = not muted. A host not on the phone's list → `404`. At most 100 group mutes per phone (`422 invalid` beyond). See **Muted** |
 | DELETE | `/v1/phone/workspaces/<ws>` | – | `204`. Drops the workspace from this phone's list (same as the admin unticking it: the workspace gets a refresh-hint and can no longer reach the phone). Only an invitation adds it again. Not on the list → `404` |
 | GET | `/v1/phone/questions` | – | list of `{message, workspace_name}`, open questions only (sent to `phones` or to this phone by a workspace on its list) |
@@ -997,7 +1041,7 @@ that picks one up unpacks it into its own `.orch/diag/reports/` and reads it lik
 
 | Method | Path | What |
 |---|---|---|
-| GET, POST, PUT | `/webhook/<id>?token=whk_…` | An Inbox address answers `404` here, as an unknown id does. Stored as a `webhook` message to the owning workspace → `202`. A `once` webhook is used up in the same database transaction that stores the message; later calls → `410`. Wrong token `401`. Body max 1 MB, stored as text. Per-webhook limit, counted only after the token is checked and before anything is stored or a `once` webhook is used up: at most 60 accepted calls per minute and 20 MB of payload per UTC day; over it → `429` `rate_limited` with `Retry-After` (seconds), nothing stored |
+| GET, POST, PUT | `/webhook/<id>?token=whk_…` | A `HEAD` (a link preview or scanner) is answered `204` for any address, known or not: nothing is stored and no `once` webhook is used up. An Inbox address answers `404` here, as an unknown id does. Stored as a `webhook` message to the owning workspace → `202`. A `once` webhook is used up in the same database transaction that stores the message; later calls → `410`. Wrong token `401`. Body max 1 MB, stored as text. Per-webhook limit, counted only after the token is checked and before anything is stored or a `once` webhook is used up: at most 60 accepted calls per minute and 20 MB per UTC day (body, query without the token, and the kept headers); over it → `429` `rate_limited` with `Retry-After` (seconds), nothing stored |
 | POST, PUT | `/inbox/<id>?token=whk_…&name=…&text=…` | Only for a webhook made with `inbox: true`; any other id (also a plain webhook) → `404 No such webhook.` The body is ONE file (raw bytes, any type, at most 25 MB; sent with a `Content-Length`: without one → `411` "Send the file with its length (Content-Length)." before anything is taken; larger → `413`; empty → `422`). Checks come before anything is read or stored, in this order: id, token (`401`), a used `once` webhook (`410`), size, an early look at the day's limits below (nothing counted, the announced size is used; over it → `429`), and of the workspace's room: at most 2 GB of live Inbox files (files of webhook messages to it that still exist), checked again before storing → `507` `insufficient_storage` "This workspace's Inbox is full on the relay. Try again once it has fetched its files.", an upload slot (the speed limits of a workspace upload, but an own bucket and its own 6 memory slots for the whole relay (one workspace holds at most 2 of them) (waiting for one longer than the upload wait → `503 busy`), so outside callers never hold the slots of workspace uploads: at most 1 Inbox upload at a time per address and 2 per workspace for all its addresses, more → `429`; the workspace's own uploads are never held up by it). Per webhook, counted after the body is read and before anything is stored: at most 60 calls a minute, 100 calls and 250 MB a UTC day; over it → `429` `rate_limited` with `Retry-After` (seconds), nothing stored. `name` is the file name (control, bidi, zero-width, line-separator, soft-hyphen and tag characters, `/` and `\` dropped, leading dots removed, at most 200 characters, `file` when empty); `text` is words that go with the file (control, bidi, zero-width, line-separator, soft-hyphen and tag characters dropped, newline kept, at most 2000 characters, optional); other query keys are ignored; the `Content-Type` header is kept as a label only (at most 100 characters). The file is stored sealed as a blob and a `webhook` message goes to the owning workspace with body `{webhook_id, inbox: true, verified: false, file: {blob_id, name, size, sha256, content_type}, text?}`, in one transaction (a `once` webhook is used up in it). Answer `202 {ok: true, size, sha256}`. Only the workspace the message went to may fetch the blob with `GET /v1/blobs/<blob_id>`; the blob is purged with its message after 90 days |
 | GET | `/onboarding.sh`, `/onboarding.ps1` | Small scripts: install orch if missing, then `orch addon add relay --yes` and `orch relay connect` |
 | GET | `/health` | `200 ok`, or `200 ok <release>` when the build named its release (e.g. `ok b3b88f76`, the commit; #1208). Readers check the first word only |
@@ -1021,6 +1065,7 @@ Auth: `X-Orch-Admin: <admin token>` (file `/etc/orch-relay/admin-token`); the po
 | POST | `/admin/api/workspaces/<id>/profile/approve` | `{rev}`: the `rev` of the proposal the owner looked at | `200` the workspace card. The pending description/tags become live (marked `workspace`), the version is raised and refresh-hints go out. `404` when nothing is pending, `409 conflict` ("This change was replaced, review again.") when `rev` no longer matches |
 | POST | `/admin/api/workspaces/<id>/profile/reject` | `{rev}` | `204`. The pending change is dropped, old values stay. `404` / `409` as for approve |
 | POST | `/admin/api/workspaces/<id>/token` | – | `200 {token, prompt}`. Also drops a pending profile change |
+| POST | `/admin/api/workspaces/<id>/connect-code` | `{move?: bool}` | `201 {id, name, code: "orcc_…", expires, url}` (ORCH-4461), shown once. See **One-time connect code**. `409 conflict` when the workspace is connected and `move` is not `true`; `404` unknown workspace |
 | DELETE | `/admin/api/workspaces/<id>` | – | `204` |
 | GET / PUT | `/admin/api/rules` | PUT: `{rules: [{from, to, text, files, delegate, start}]}` (full list) | `{rules: […]}` |
 | GET | `/admin/api/messages?workspace=&type=&id=&since=&until=&q=&progress=hide&limit=&after=` | – | `{items: [message + {acked}], next}`, decrypted with the master key, newest first. Additive (O-31, P-015, 28 Nov): `id` one message; `since`/`until` Unix seconds of the time the relay stored it (`since ≤ t < until`, one day of the portal; not a number → `422`); `q` (≤ 200 characters) matches the message text and the sender's or receiver's name, case-insensitive; `progress=hide` leaves out progress pings (text updates `ack`, `working`, `note` and `refresh-hint`). With `q` or `progress=hide` the answer adds `hidden` (pings left out) and `scanned`, and one page reads at most 2000 messages: `next` is then set even when fewer than `limit` matched, so the portal goes on |
@@ -1086,7 +1131,7 @@ names it right.
 |---|---|---|---|
 | POST | `/app/signin/start` | `{state, code_challenge, code_challenge_method: "S256"}`, header `X-Orch-App: 1`, same origin | `200 {url}` = the relay's own sign-in page; sets `__Host-orch_app_flow` (binds the flow to this browser, SameSite=Lax, 10 min). 20 starts per address in 10 min (`429`), 500 open flows at most |
 | GET | `/app/signin/back?code=&state=` | – | the app page (`no-store`, `no-referrer`); it sets no cookie and spends nothing: the page itself posts the code |
-| POST | `/app/signin/finish` | `{code, state, code_verifier, shared?}`, `X-Orch-App: 1`, same origin, with the flow cookie | `200 {device, name, person}` and the session cookie `__Host-orch_app` (Secure, HttpOnly, SameSite=Strict, Path=/; only its hash is stored; no `Max-Age` on a shared computer). Code, state, binding cookie and PKCE must all fit, else `400 invalid_grant`; the code is spent on the first try. A history line and a "new browser" push to the person's phones |
+| POST | `/app/signin/finish` | `{code, state, code_verifier, shared?}`, `X-Orch-App: 1`, same origin, with the flow cookie | `200 {device, name, person}` and the session cookie `__Host-orch_app` (Secure, HttpOnly, SameSite=Strict, Path=/; only its hash is stored; no `Max-Age` on a shared computer). Code, state, binding cookie and PKCE must all fit, else `400 invalid_grant`; the code is spent on the first try. With the person's `devices` switch off: `403 devices_off`, and the page shows its `message`. A history line and a "new browser" push to the person's phones |
 | GET | `/app/me` | session cookie | `{kind: "web", device, name, person, shared, has_key, stepped_up, workspaces: [{id, name}]}` (an old browser link: `kind: "browser"` with `old_link_ends`) or `401` |
 | POST | `/app/key` | `{public_key, t, proof}`: Ed25519 over `orch-web-key-v1\n{device}\n{public_key}\n{t}` with the new key | `200`. A first key needs nothing more; a new key for a device that has one (re-key, e.g. another profile copy) needs a fresh code (`403 step_up_needed`) |
 | POST | `/app/stepup` | `{code}` (authenticator or recovery code) | `200 {until}`: the session counts as fresh for 10 minutes. A wrong code → `403` |
@@ -1097,9 +1142,21 @@ names it right.
 30 days, 14 days idle, 12 hours on a shared computer. A client-sent `x-orch-web-device` header is always dropped (the
 relay sets it itself, with a per-process MAC). A bearer token of a `web` device is refused.
 
-**Proof on every write.** Every `POST`/`PUT`/`PATCH`/`DELETE` of a web device carries `X-Orch-Proof: <t>.<sig>`:
-Ed25519 with the device's key over `orch-web-proof-v1\n{METHOD}\n{path and query}\n{sha256 hex of the body}\n{t}`,
-`t` within 300 s of the relay's clock. Missing or wrong → `403 proof_needed`; a device with no key yet → `403 key_needed`. The key is made with WebCrypto
+**What a browser reads (ORCH-4940).** A phone reads broadcasts stored since it paired, what was sent to it and its own
+texts. A web app browser reads what any phone or web app browser of the **same person** could read: broadcasts and
+feed rows since the first of them, texts sent to any of them, and the texts and files any of them sent. So signing out
+and in again shows the same chats and tickets. This holds for `/v1/phone/messages`, `/items`, `/updates`, `/blobs/<id>`,
+`/speech/<id>`, the `reply_to` of `/v1/phone/send` and `/v1/feed*`. The workspace list is still the person's rights at
+read time: no right, nothing. In `/v1/phone/messages` a `from` that is a `ph_…` id is always the person's own device.
+Old browser links and phones read as before. A device that ended is remembered as long as messages are kept (90 days).
+Writing, answering, keys and questions sent to one named device stay with that device.
+
+**Proof on every write.** Every `POST`/`PUT`/`PATCH`/`DELETE` of a web device carries `X-Orch-Proof: <t>.<nonce>.<sig>`:
+Ed25519 with the device's key over `orch-web-proof-v1\n{METHOD}\n{path and query}\n{sha256 hex of the body}\n{t}\n{nonce}`
+(a random nonce; `<t>.<sig>` without it and without its line is still taken), `t` within 300 s of the relay's clock.
+A proof is taken once: the same one again → `409 replayed`. A text with its `client_id` to `/v1/phone/send` is the
+exception: the relay stores it once anyway. An upload (`POST /v1/phone/blobs`) takes its slot and day budget before
+the body is read. Missing or wrong → `403 proof_needed`; a device with no key yet → `403 key_needed`. The key is made with WebCrypto
 (`extractable: false`, IndexedDB) and never leaves the browser.
 
 **Fresh code (step-up).** Always, an approving answer to a permission or review question, a command approval and
@@ -1332,7 +1389,8 @@ The relay signs people in to the dashboards of its workspaces: `relay-signin.md`
 `/v1/signin/flows|exchange|key|check`, the pages under `/signin/…`, the admin routes `/admin/api/people…`,
 `PUT /admin/api/phones/<id>/person`, `PUT /admin/api/workspaces/<id>/dashboard`, `GET /admin/api/signin/providers`).
 Additive here: the admin lists carry `dashboard_url` (workspaces) and `person` (phones and browsers), both `null`
-until the admin sets them.
+until the admin sets them, and `dashboard_urls` (ORCH-4461: every dashboard address, the main one first; `[]` when
+none is set). Phones and other workspaces get only the main one, as `dashboard_url`.
 
 ## Relay fan-out (new in §12, ORCH-2828)
 
