@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "orch: tickets with evidence, skills and add-ons for any agent tool"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
-dependencies = ["cryptography>=42", "jsonschema>=4", "truststore>=0.10; sys_platform == 'win32'", "tzdata>=2024.1; sys_platform == 'win32'"]
+dependencies = ["cryptography>=42", "jsonschema>=4", "pillow>=11.3", "truststore>=0.10; sys_platform == 'win32'", "tzdata>=2024.1; sys_platform == 'win32'"]
 
 [project.scripts]
 orch = "orch_entry:main"
@@ -44,6 +44,7 @@ addopts = "--durations=30 --durations-min=2"
 markers = [
     "slow: starts a local server",
     "real_start_guard: keep the real adapters.check_start_folder (see conftest)",
+    "real_setup_check: keep the refusal of ticket new in a folder without orch init (see conftest)",
     "real_bundle: keep the real bundled shipped add-on manifests (see conftest)",
     "unsigned_refused_default: keep the shipped default that refuses unsigned messages from workspaces (see conftest)",
 ]

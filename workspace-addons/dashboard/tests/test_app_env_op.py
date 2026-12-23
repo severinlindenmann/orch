@@ -154,7 +154,7 @@ def test_the_settings_window_has_the_variables():
     from tests import webjs
 
     src = webjs.all_js()
-    part = src[src.index("function appVariables(") : src.index("const SHARE_MAX")]
+    part = src[src.index("function appVariables(") : src.index("const SHARE_PIECE")]
     for text in (
         "type:'password', autocomplete:'new-password'",
         "fetch('/api/app-env?name=' + encodeURIComponent(app.name)",

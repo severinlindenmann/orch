@@ -51,7 +51,12 @@ pub fn auth(st: &State, h: &HeaderMap) -> ApiResult<Workspace> {
     let hash = util::sha256_hex(tok);
     match ws {
         Some(w) if util::ct_eq(&hash, &w.token_hash) => Ok(w),
-        _ => Err(ApiError::unauthorized()),
+        _ => {
+            static REFUSED: std::sync::Mutex<util::Refusals> =
+                std::sync::Mutex::new(util::Refusals::new());
+            util::refused_key(&REFUSED, "workspace");
+            Err(ApiError::unauthorized())
+        }
     }
 }
 
@@ -60,6 +65,7 @@ fn who_json(st: &State, w: &Workspace) -> Value {
         "id": w.id, "name": w.name, "description": w.description, "tags": w.tags, "rights": w.rights,
         "pending": db::Pending::json(&w.pending),
         "icon": w.icon, "color": w.color, "look_by": w.look_by, "show_on_shared_pages": w.show_on_shared_pages,
+        "link_previews": w.link_previews,
         "max_file_mb": st.cfg.max_file_mb, "default_days": st.cfg.default_days, "max_days": st.cfg.max_days,
         "own_domains": crate::domains::guide(st),
     })
@@ -351,10 +357,12 @@ pub async fn files_list(
     let w = auth(&st, &h)?;
     let (limit, after) = q.paging()?;
     let (rows, next) = db::list_files(&st.db.lock().unwrap(), Some(&w.id), limit, after)?;
+    let kinds = db::preview_kinds(&st.db.lock().unwrap(), &rows)?;
     let items: Vec<Value> = rows
         .iter()
         .map(|f| {
             let mut v = json!({"id": f.id, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at});
+            v["preview"] = json!(kinds.get(&f.id));
             // where the file is kept, only while big files go to S3 (ORCH-4026)
             if let Some(s) = crate::bigfiles::file_stored(&st, &f.id) {
                 v["stored"] = json!(s);
