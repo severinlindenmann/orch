@@ -282,13 +282,14 @@ OTHER = [
 def test_run_of_another_workspace_cannot_claim_use_keys_or_change_settings(
     two, effects, command, how, monkeypatch, capsys
 ):
-    if how == "cd":
+    if how == "cd":  # no trace of A in the command: orch finds the run in the workspaces it knows
         monkeypatch.chdir(two.b)
+        monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {two.a.resolve(), two.b.resolve()})
     else:
         monkeypatch.setenv("ORCH_ROOT", str(two.b))
     settings = (two.b / ".orch" / "config.toml").read_bytes()
     assert cli.main(command(two)) == 2
-    assert "was not started in this workspace" in capsys.readouterr().err
+    assert "belongs to another workspace" in capsys.readouterr().err
     assert effects == []
     assert runs.read(two.b, two.ticket_b) is None  # no claim was made in B
     assert (two.b / ".orch" / "config.toml").read_bytes() == settings
@@ -312,9 +313,10 @@ def test_run_of_another_workspace_may_still_pause(two, monkeypatch):
     assert brake.paused(two.b)
 
 
-def test_run_in_its_own_workspace_is_not_refused(two):
-    assert service_guard.run_is_from_here(two.a)
-    assert not service_guard.run_is_from_here(two.b)
+def test_run_in_its_own_workspace_is_not_refused(two, monkeypatch):
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {two.a.resolve(), two.b.resolve()})
+    assert not service_guard.run_from_elsewhere(two.a)
+    assert service_guard.run_from_elsewhere(two.b)
     for cmd, sub in (("run", "claim"), ("secret", "env"), ("config", "set"), ("resume", None)):
         service_guard.own_workspace(two.a, cmd, sub)  # no Refused
 
@@ -323,11 +325,18 @@ def test_run_that_ended_still_counts_as_its_workspace(two, monkeypatch):
     """A helper orch started keeps its run on the ticket after the claim is gone."""
     from orch import tickets
 
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {two.a.resolve(), two.b.resolve()})
     tickets.run_started(two.a, two.ticket_a, two.run, "claude")
     runs.release(two.a, two.ticket_a)
     assert runs.read(two.a, two.ticket_a) is None
-    assert service_guard.run_is_from_here(two.a)
-    assert not service_guard.run_is_from_here(two.b)
+    assert not service_guard.run_from_elsewhere(two.a)
+    assert service_guard.run_from_elsewhere(two.b)
+
+
+def test_run_found_in_no_workspace_is_left_to_the_other_checks(two, monkeypatch):
+    """An unknown run id is not called another workspace's: the checks that need a live run refuse it."""
+    monkeypatch.setenv("ORCH_RUN", "r_unknown1")
+    assert not service_guard.run_from_elsewhere(two.b)
 
 
 def test_no_run_means_no_workspace_check(two, monkeypatch):

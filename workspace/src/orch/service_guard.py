@@ -102,27 +102,31 @@ _REFUSED = {  # these subcommands are refused (_ALL: the whole command)
     **dict.fromkeys(("resume", "update", "start", "stop", "restart", "uninstall"), _ALL),
 }
 OTHER_WORKSPACE = (
-    "This helper session was not started in this workspace: here it can read, but not start or claim work, "
+    "This helper session belongs to another workspace: here it can read, but not start or claim work, "
     "use keys or change settings. Run this in your own workspace, or use orch ask there to ask the person."
 )
 
 
-def run_is_from_here(root: Path) -> bool:
-    """The helper run this process says it is in (ORCH_RUN + ORCH_TICKET) is one of this workspace: the live
-    claim of that ticket, or a run the ticket keeps in its record. No ORCH_RUN: no run, so nothing to tell."""
-    run, tid = os.environ.get("ORCH_RUN"), os.environ.get("ORCH_TICKET")
-    if not run:
-        return True
-    if not tid or not re.fullmatch(r"t_[a-z0-9]{6,16}", tid):
-        return False
+def _run_is_of(ws: Path, run: str, tid: str) -> bool:
+    """The run is one of workspace `ws`: the live claim of that ticket, or a run the ticket has on record."""
     try:
-        rec = runs.read(root, tid)
+        rec = runs.read(ws, tid)
         if rec and rec.get("run") == run:
             return True
-        kept = tickets.load(root, tid).get("runs")
-    except Exception:  # noqa: BLE001 - no such ticket here, or it cannot be read
+        kept = tickets.load(ws, tid).get("runs")
+    except Exception:  # noqa: BLE001 - no such ticket there, or it cannot be read
         return False
     return isinstance(kept, list) and any(isinstance(r, dict) and r.get("id") == run for r in kept)
+
+
+def run_from_elsewhere(root: Path) -> bool:
+    """The helper run this process is in (ORCH_RUN + ORCH_TICKET) belongs to another workspace of this
+    computer, not to `root`. A run found nowhere (ended long ago, or made up) is not told apart from this
+    workspace's own: the checks that need a live run here refuse it with their own words."""
+    run, tid = os.environ.get("ORCH_RUN"), os.environ.get("ORCH_TICKET")
+    if not run or not tid or not re.fullmatch(r"t_[a-z0-9]{6,16}", tid) or _run_is_of(root, run, tid):
+        return False
+    return any(_run_is_of(ws, run, tid) for ws in _other_workspaces(root))
 
 
 def own_workspace(root: Path, cmd: str, sub: str | None = None) -> None:
@@ -136,7 +140,7 @@ def own_workspace(root: Path, cmd: str, sub: str | None = None) -> None:
         refused = refused or (
             sub in ("start", "stop", "restart") and cmd not in REMOTE_STOP and cmd in addons.active(root)
         )
-    if refused and not run_is_from_here(root):
+    if refused and run_from_elsewhere(root):
         raise Refused(OTHER_WORKSPACE)
 
 
