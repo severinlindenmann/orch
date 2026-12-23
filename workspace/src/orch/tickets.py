@@ -6683,12 +6683,12 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
     }
     if texts:  # R5.2: the same texts `orch ticket edit` scans; a patch of the status alone scans nothing
         no_secret(root, texts, "ticket")
+    _no_secret_in_wait(root, obj.get("waiting_on"))  # as given: its shape is checked just below
     w = obj.get("waiting_on")
     if "waiting_on" in obj and w is not None:
         if not isinstance(w, dict) or set(w) - {"kind", "until", "ref"}:
             raise Refused("waiting_on is {kind, until} or {kind, ref}, or null.")
         w = waiting_value(str(w.get("kind")), w.get("ref"), w.get("until"))
-        _no_secret_in_wait(root, w)
     if obj.get("superseded_by") and obj.get("status", "dropped") != "dropped":
         raise Refused("superseded_by goes with the status dropped (Won't do).")
     other = superseded_value(root, tid, obj.get("superseded_by")) if "superseded_by" in obj else None
