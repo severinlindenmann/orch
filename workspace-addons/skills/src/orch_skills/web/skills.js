@@ -212,12 +212,15 @@
   }
   const when = at => (window.UI?.stamp ? window.UI.stamp(at) : at) || '';
   const checked = () => model?.services_checked_at ? ' Last checked ' + when(model.services_checked_at) + '.' : '';
+  // ORCH-5057: adding a service or a login is one click to the helper, beside the command for who prefers the terminal.
+  // The mockup names its own Chat page on <html data-chat>.
+  const ASK = {label: 'Ask the helper', href: document.documentElement.dataset.chat || '/#chat', target: '_top'};
   // One master empty state (UI.state) per case, each with its one next step (SX-10, R7.2).
   const NONE = {
     skills: {title: 'No skills yet', text: 'A skill teaches your helpers one job, step by step.', action: {label: 'New skill', onClick: () => newSkill()}},
     instructions: {title: 'No instruction files yet', text: 'Helpers read files such as AGENTS.md here when they start. Add one in your workspace folder.', action: {label: 'Look again', onClick: () => load(true)}},
-    services: {title: 'No connected services yet', text: 'Services you connect in your helper tool show up here.', action: {label: 'Look again', onClick: () => load(true)}},
-    logins: {title: 'No logins yet', text: 'Keys you keep with orch (orch secret add in your terminal) show up here.', action: {label: 'Look again', onClick: () => load(true)}},
+    services: {title: 'No connected services yet', text: 'Services your helpers can use show up here. Ask the helper to add one, or run orch mcp add in your terminal.', action: ASK},
+    logins: {title: 'No logins yet', text: 'Keys you keep with orch show up here. Ask the helper how to add one, or run orch secret add in your terminal.', action: ASK},
   };
   function emptyList(o) { const d = h('div', {id: 'list'}); d.append(window.UI.state(Object.assign({kind: 'empty'}, o))); return d; }
   function clearSearch() { query = ''; draw(); document.querySelector('.list-tools input[type=search]')?.focus(); }
@@ -380,7 +383,7 @@
     const unsaved = h('div', {className: 'banner attn', role: 'status', hidden: true, 'data-unsaved': ''},
       h('p', {text: 'Your changes are not saved yet. Save them, or press Cancel to drop them.'}));
     const ctl = {};
-    let parts;
+    let main, more = null;
     if (item.mode === 'skill') {
       const f = item.fields || {};
       ctl.description = area(f.description, {rows: '4', maxlength: '1024'});
@@ -399,19 +402,23 @@
       }
       ctl['review-by'] = input(f['review-by'], {type: 'date'});
       for (const [k] of FORM) ctl[k] = input(f[k], {placeholder: FORM.find(x => x[0] === k)[2] || null});
-      ctl.body = area(item.body, {rows: '16', className: 'input mono', 'aria-label': 'Steps for the helper'});
-      parts = [
-        field('What it does and when to use it', ctl.description, 'Helpers read this in every session, so keep it short.'),
+      ctl.body = area(item.body, {rows: '8', className: 'input mono'});
+      // ORCH-5057: what a person came to change is first, with Save right under it; the header's other fields follow
+      main = [
+        field('What it does', ctl.description, 'Helpers read this in every session, so keep it short.'),
+        field('Steps', ctl.body),
+      ];
+      more = [
+        h('p', {className: 'eyebrow', text: 'More about this skill'}),
         h('div', {className: 'grid-2'}, field('State', ctl.status), field('Owner', ctl.owner)),
         h('div', {className: 'field'}, h('span', {text: 'Runs on'}), ctl.platforms),
         h('div', {className: 'grid-2'}, field('Needs these programs', ctl.requires), field('Needs these logins', ctl['requires-logins'])),
         h('div', {className: 'grid-2'}, field('Look at it again on', ctl['review-by']), field('Version', ctl.version)),
         h('div', {className: 'grid-2'}, field('Tags', ctl.tags), field('Use instead', ctl['replaced-by'])),
-        field('Steps for the helper', ctl.body),
       ];
     } else {
       ctl.text = area(item.text, {rows: '22', className: 'input mono', 'aria-label': 'What helpers read'});
-      parts = [field(it.kind === 'skill' ? 'The whole skill file' : 'What helpers read', ctl.text,
+      main = [field(it.kind === 'skill' ? 'The whole skill file' : 'What helpers read', ctl.text,
         it.kind === 'skill' ? 'Its header could not be shown as a form, so it is edited as text.' : 'Helpers in this workspace read this file at every start.')];
     }
     const payload = () => {
@@ -448,7 +455,10 @@
       banner.hidden = false;
       banner.scrollIntoView?.({block: 'nearest'});
     });
-    box.replaceChildren(banner, unsaved, ...parts, h('div', {className: 'sheet-actions'}, save, cancel));
+    // a skill's form ends lower down, so its buttons stand under the steps; a long one-text file keeps them at the foot
+    box.replaceChildren(banner, unsaved, ...main, ...(more
+      ? [h('div', {className: 'actions'}, cancel, save), h('section', {className: 'stack sheet-section', 'aria-label': 'More about this skill'}, more)]
+      : [h('div', {className: 'sheet-actions'}, save, cancel)]));
     (ctl.description || ctl.text).focus();
   }
 
@@ -489,7 +499,10 @@
       if (filter === 'all') u.searchParams.delete('show'); else u.searchParams.set('show', filter);
       history.replaceState(history.state, '', u);
     } catch (_) { /* the view still draws; only the address does not follow */ }
-    const intro = tab === 'services' ? h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use. Add one once for every helper tool with orch mcp add, sign in once with orch mcp signin.' + checked()}) : null;
+    // an empty tab says this in its empty state instead, so the sentence and the button are never there twice
+    const intro = tab === 'services' && items(tab).length ? h('div', {className: 'row'},
+      h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use. Ask the helper to add one, or add it once for every helper tool with orch mcp add and sign in once with orch mcp signin.' + checked()}),
+      h('a', {className: 'btn outline sm', href: ASK.href, target: ASK.target, text: ASK.label})) : null;
     $('loaded').replaceChildren(...[drawTabs(), intro, drawTools(), drawList()].filter(Boolean));
   }
   function show(which) {
