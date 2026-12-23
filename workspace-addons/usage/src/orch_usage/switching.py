@@ -551,7 +551,8 @@ def choose(
 ) -> Choice:
     """The first account in order that is good; else stay on the active one while it is under its limits; else the
     first one under its limits. all_at_limit when no account is good. An account left out only because a switch to it
-    failed (`skip`) still has room: the choice says that the switch failed, never that every account is full."""
+    failed (`skip`) still has room: the choice says that the switch failed, never that every account is full. With
+    no account to judge (none known yet, or none turned on) nothing is full either (ORCH-5289)."""
     by_key = {f.key: f for f in found}
     cands: list[Candidate] = []
     for a in accounts:  # store.load keeps them in order
@@ -561,6 +562,8 @@ def choose(
         if f is None:
             continue
         cands.append(judge(a, f, pace, ahead))
+    if not cands:
+        return Choice(None, None, why="no account to use yet")
     active = next((c for c in cands if c.use.active), None)
     good = [c for c in cands if c.good and c.account["id"] not in skip]  # skip: a switch to it just failed
     if good:

@@ -1443,7 +1443,7 @@ def _look_text(r: dict) -> str:
     # the account a failed switch went to: after the last one failed there is no target left to name
     missed = switching._names(r["failed"]) if r.get("failed") else r.get("target")
     text = {
-        "stay": f"Staying on {r.get('active')}.",
+        "stay": f"Staying on {r['active']}." if r.get("active") else "No account is in use.",
         "switched": f"Switched from {r.get('active')} to {r.get('target')}.",
         "would switch": f"Would switch from {r.get('active')} to {r.get('target')} (switching is off).",
         "per start": (
