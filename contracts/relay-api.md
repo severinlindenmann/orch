@@ -48,6 +48,11 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 Messages from workspaces and phones carry an Ed25519 envelope in the top-level field `envelope`: format, reading
 rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors/msgsig-v1.json`).
 
+**MCP sign-in** (ORCH-4620): `GET /mcp/client/<workspace>/<server>`, no sign-in: the client description a sign-in
+server reads to know orch with this relay's return address (`mcp-return.md`). Nothing is stored.
+**MCP sign-in answer** (ORCH-4621): the page `GET /mcp/return/<workspace>/<server>` and the workspace's
+`/v1/mcp/returns` (say which answer it waits for, fetch it, drop it): `mcp-return.md` section 6. Only in memory.
+
 **Relay partners** (relay to relay, ORCH-3383 on): the relay's own keys, its card at `GET /.well-known/orch-relay`
 (public, no sign-in) and the admin routes `GET /admin/api/relay-card` and `POST /admin/api/relay-keys/new` are in
 `relay-partners.md`.
