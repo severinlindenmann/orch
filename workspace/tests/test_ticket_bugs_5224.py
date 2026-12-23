@@ -85,6 +85,51 @@ def test_a_renamed_step_is_checked_for_secrets(proj, run, new_ticket):
     assert tickets.load(proj, tid)["checklist"][0]["text"] == "one, better"
 
 
+def test_what_a_step_covers_and_proves_is_checked_for_secrets(proj, run, new_ticket):
+    tid = new_ticket()
+    _step(run, tid)
+    _refused_as_secret(proj, run, tid, "check", "add", tid, "two", "--covers", f"x {TOKEN}", "--by", HELPER)
+    _refused_as_secret(proj, run, tid, "check", "edit", tid, "c1", "--covers", f"x {TOKEN}", "--by", HELPER)
+    _refused_as_secret(
+        proj,
+        run,
+        tid,
+        "check",
+        "done",
+        tid,
+        "c1",
+        "--note",
+        "did it",
+        "--proves",
+        f"x {TOKEN}",
+        "--by",
+        HELPER,
+    )
+    code, out, err = run(
+        "check", "done", tid, "c1", "--note", "did it", "--proves", "the page loads", "--by", HELPER
+    )
+    assert code == 0, out + err
+    assert tickets.load(proj, tid)["checklist"][0]["proves"] == ["the page loads"]
+
+
+def test_the_reason_of_a_wont_do_is_checked_for_secrets(proj, run, new_ticket):
+    tid = new_ticket()
+    _step(run, tid)
+    _refused_as_secret(proj, run, tid, "check", "wont-do", tid, "c1", "--reason", f"use {TOKEN}", "--by", ME)
+    assert run("check", "wont-do", tid, "c1", "--reason", "not needed", "--by", ME)[0] == 0
+
+
+def test_the_words_of_a_wait_are_checked_for_secrets(proj, run, new_ticket):
+    tid = new_ticket()
+    _refused_as_secret(proj, run, tid, "wait", tid, "--on", f"external:{TOKEN}", "--by", HELPER)
+    rev = str(tickets.load(proj, tid)["revision"])
+    wait = {"kind": "time", "until": "2099-01-05T08:00:00Z", "ref": f"the key {TOKEN} is valid"}
+    data = json.dumps({"status": "waiting", "waiting_on": wait})
+    _refused_as_secret(proj, run, tid, "ticket", "patch", tid, "--if-revision", rev, data, "--by", ME)
+    assert run("wait", tid, "--on", "external:the delivery", "--by", HELPER)[0] == 0
+    assert tickets.load(proj, tid)["waiting_on"] == {"kind": "external", "ref": "the delivery"}
+
+
 # 2: a tidy that keeps the title is still the one tidy -----------------------------------------------------
 
 

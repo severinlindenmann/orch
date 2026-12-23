@@ -4492,7 +4492,7 @@ def check_add(root: Path, tid: str, text: str, by: str, covers: str | None = Non
     if not text.strip():
         raise Refused("A checklist item needs text. Say what to do: orch check add <ticket> '<text>'")
     covers = _clean_covers(covers)
-    no_secret(root, {"text": text}, "task")
+    no_secret(root, {"text": text, "covers": covers}, "task")
 
     def op(ticket):
         item = {"id": _next_step_id(root, ticket), "text": text.strip(), "done": False, "evidence": []}
@@ -4658,6 +4658,8 @@ def check_done(
             "(also --url, --command, --pr, --commit)."
         )
     refuse_secret_in_evidence(root, evidence)
+    if proved:
+        no_secret(root, {"proves": "\n".join(proved)}, "task")  # R5.2: kept on the step like its text
     evs = [parse_evidence(e) for e in evidence]
     _item(ticket, cid)
 
@@ -4771,6 +4773,7 @@ def check_wont_do(root: Path, tid: str, cid: str, by: str, reason: str | None = 
     why = " ".join((reason or "").split())
     if len(why) > 200 or (why and not why.isprintable()):
         raise Refused("The reason is one line of at most 200 characters.")
+    no_secret(root, {"reason": why}, "task")  # R5.2
 
     def op(t):
         return _mark_wont_do(t, cid, by, why)
@@ -4973,8 +4976,7 @@ def check_edit(
     if text is not None and not text.strip():
         raise Refused("A checklist item needs text. Say what to do: orch check add <ticket> '<text>'")
     covers = _clean_covers(covers)
-    if text is not None:
-        no_secret(root, {"text": text}, "task")  # R5.2, as check_add
+    no_secret(root, {"text": text, "covers": covers}, "task")  # R5.2, as check_add
 
     def op(t):
         item = _item(t, cid)
@@ -6314,6 +6316,13 @@ def waiting_value(kind: str, ref: str | None = None, until: str | None = None) -
     return {"kind": kind, "ref": ref.strip()}
 
 
+def _no_secret_in_wait(root: Path, w: dict | None) -> None:
+    """R5.2: the words of a wait a person or helper typed (what it waits for outside, the reason of a time)
+    are ticket text. A ticket key and a pull request address have a fixed shape and are not scanned."""
+    if isinstance(w, dict) and w.get("kind") in ("external", "time") and isinstance(w.get("ref"), str):
+        no_secret(root, {"reason": w["ref"]}, "wait")
+
+
 def pr_ref(ticket: dict, url: str) -> dict | None:
     """The ticket's web reference to this pull request."""
     for r in ticket.get("refs") or []:
@@ -6398,6 +6407,7 @@ def wait(
 
         return apply_op(root, tid, op, by=by)[0]
     w, note = _new_wait(root, tid, until, on, event, workspace)
+    _no_secret_in_wait(root, w)
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)
@@ -6678,6 +6688,7 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
         if not isinstance(w, dict) or set(w) - {"kind", "until", "ref"}:
             raise Refused("waiting_on is {kind, until} or {kind, ref}, or null.")
         w = waiting_value(str(w.get("kind")), w.get("ref"), w.get("until"))
+        _no_secret_in_wait(root, w)
     if obj.get("superseded_by") and obj.get("status", "dropped") != "dropped":
         raise Refused("superseded_by goes with the status dropped (Won't do).")
     other = superseded_value(root, tid, obj.get("superseded_by")) if "superseded_by" in obj else None
