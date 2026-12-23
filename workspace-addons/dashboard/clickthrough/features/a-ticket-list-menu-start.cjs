@@ -2,6 +2,8 @@
 // Start choice. It closed the whole menu instead (components.js closed the menu the arrow sits in). Measured at 1280 and
 // at phone width: the choice is wholly in view with nothing over its Fresh start, the row's menu stays open, a press
 // outside closes both; Fresh start from the choice starts the helper.
+// MENU_START_SHOTS=<folder> keeps a picture of the open choice at each width.
+const path = require('node:path');
 const idOf = out => (/\[(t_[A-Za-z0-9]+)\]/.exec(out) || [])[1];
 
 /** the open row menu and the Start choice in it, as a person sees them (run in the page) */
@@ -42,6 +44,7 @@ module.exports = {
       const [l, t, r, b] = look.box || [];
       must(look.menu && look.choice, `the Start choice did not open in the row's menu at ${width}: ${JSON.stringify(look)}`);
       must(l >= 0 && t >= 0 && r <= look.w && b <= look.h && look.fresh, `the Start choice is not wholly in view at ${width}: ${JSON.stringify(look)}`);
+      if (process.env.MENU_START_SHOTS) await page.screenshot({ path: path.join(process.env.MENU_START_SHOTS, `row-menu-start-${width}.png`) });
       // a press outside closes both
       await page.mouse.click(Math.round(width / 2), 4);
       await page.waitForTimeout(300);
