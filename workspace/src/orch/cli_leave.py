@@ -42,6 +42,9 @@ def add_parsers(sub, common) -> None:
     p.add_argument("--no-cleanup", action="store_true", help="checks only")
     p.add_argument("--simulate", help=argparse.SUPPRESS)  # tests: a JSON file of probe results
     dsub.add_parser("soon", parents=[common], help="start a pass in the background when one is due")
+    dsub.add_parser(
+        "workspace", parents=[common], help="the setup check: is this workspace ready for helpers (read-only)"
+    )
     p = dsub.add_parser("setup", parents=[common], help="turn the scheduled checks on here from a JSON file")
     p.add_argument("file", nargs="?", help="the setup (JSON); without it: show the one in use")
     p.add_argument("--off", action="store_true", help="turn the scheduled checks off on this computer")
@@ -509,6 +512,20 @@ def _orch_home_row(root: Path) -> dict | None:
     return None
 
 
+def background_folder(root: Path) -> bool:
+    """Whether background services run from this folder, so where it lies matters."""
+    try:
+        return "services" in addons.active(root)
+    except (Refused, OSError, ValueError):
+        return False
+
+
+def folder_row(root: Path) -> dict | None:
+    from orch import macfolders
+
+    return macfolders.doctor_row(root, background_folder(root))
+
+
 def doctor(root: Path) -> dict:
     if not root.is_dir():
         raise Refused(f"{root} cannot be read. Open a terminal in your project folder and try again.")
@@ -555,13 +572,7 @@ def doctor(root: Path) -> dict:
         # what orch init no longer prints (ORCH-4900); its label column becomes "Label: fact"
         rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
         rows.append(_row("background work", True, procs.power_words(root)))  # ORCH-2407: the limits, in words
-    from orch import macfolders
-
-    try:
-        services_on = "services" in addons.active(root)
-    except (Refused, OSError, ValueError):
-        services_on = False
-    mac = macfolders.doctor_row(root, services_on)  # report r-1119-1255-ws-6: launchd jobs die in Documents
+    mac = folder_row(root)  # report r-1119-1255-ws-6: launchd jobs die in Documents
     if mac:
         rows.append(mac)
     if (root / ".orch").is_dir():
@@ -883,10 +894,18 @@ def _doctor_sub(args, root: Path) -> None:
         res = doctorpass.run_pass(root, sim=sim, apply=not args.dry_run, cleanup=not args.no_cleanup)
         _out(args, res, _pass_text(res))
     elif cmd == "soon":
+        from orch import toolhold
+
+        toolhold.release(root, look=True)  # ORCH-4729: once a minute, only while a start waits for the tool
         started = doctorpass.soon(root)
         _out(
             args, {"started": started}, "A pass started in the background." if started else "No pass is due."
         )
+    elif cmd == "workspace":
+        from orch import setupcheck
+
+        res = setupcheck.check(root)
+        _out(args, res, setupcheck.text(res))
     elif cmd == "setup":
         if args.off or args.file:  # what orch checks and cleans by itself here: a person's choice
             from orch import tickets
