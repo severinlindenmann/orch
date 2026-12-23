@@ -167,6 +167,8 @@ def _outer_workspaces(env, start: Path) -> list[Path]:
     return found
 
 
+# no test starts the workspace's permanent process by the way (orch.resident); its own tests take this away
+os.environ["ORCH_NO_RESIDENT"] = "1"
 if _OUTER_VAR not in os.environ:
     os.environ[_OUTER_VAR] = os.pathsep.join(map(str, _outer_workspaces(os.environ, Path.cwd())))
 _OUTER = [Path(p) for p in os.environ[_OUTER_VAR].split(os.pathsep) if p]

@@ -52,6 +52,17 @@ The profile change waits for the owner's approval. Then this skill is rewritten 
     orch publish file report-v2.pdf --replace <f_id>   # new content behind the same link (only on the computer that shared it)
 
 It prints the full link on its own line (it ends in `#k=` and a long key). Give the user that whole line.
+
+**The preview chats show is on by default and NOT encrypted**: a small copy of a photo or picture, else only the kind of
+file, never its name. Decide before you share:
+
+    orch publish file passport.jpg --no-preview        # IDs, contracts, medical, money, personal photos; when unsure
+    orch publish file flyer.pdf --preview page         # show the first page: only for something meant to be seen
+    orch publish file team.jpg --preview pixelate      # a rough mosaic of a picture
+    orch publish file flyer.pdf --preview-text "Summer party, 3 July"   # one line, readable by anyone with the link
+    orch publish preview <f_id> --off                  # take it away (a chat that showed it may keep it)
+
+Look at the picture whose path it prints, and put it on the ticket next to the link.
 {{/files}}
 {{#apps}}
 

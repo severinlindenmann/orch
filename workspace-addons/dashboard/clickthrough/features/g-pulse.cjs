@@ -44,17 +44,19 @@ print(json.dumps({"work": work["id"], "rev": rev["id"], "ask": ask["id"], "quiet
 module.exports = {
   name: 'Pulse: one trace per ticket, live; Needs you, filter, time range, Pause, a ticket\'s lines, quiet tickets',
   covers: ['page:pulse'],
-  async run({ page, open, reload, orch, python, must, shot }) {
+  async run({ page, open, reload, orch, python, must, shot, until }) {
     orch('addon', 'add', 'focus', '--yes');  // Pulse sits under Live, which shows while Focus is on
-    try { await pulseWalk({ page, open, reload, orch, python, must, shot }); }
+    try { await pulseWalk({ page, open, reload, orch, python, must, shot, until }); }
     finally { orch('addon', 'remove', 'focus'); }  // the add-ons start off for the next click-through (q-docs reads Off)
   },
 };
 
-async function pulseWalk({ page, open, reload, orch, python, must, shot }) {
+async function pulseWalk({ page, open, reload, orch, python, must, shot, until }) {
   {
     const seeded = JSON.parse(python(SEED).trim().split('\n').pop());
     await open('#pulse');
+    // seeded outside the page: the page's state takes the question in a moment later
+    await until(s => (s.tickets || []).some(t => t.id === seeded.ask && (t.questions || []).length), 'the open question');
     await reload();
     const link = page.locator('.sidebar a[href="#pulse"]');
     await link.waitFor({ timeout: 20000 }).catch(() => {});
@@ -65,8 +67,12 @@ async function pulseWalk({ page, open, reload, orch, python, must, shot }) {
       must(a && b && b.y > a.y && b.y - a.y < 60, 'Pulse is not right under Live in the menu');
     }
     await page.locator('[data-key="pulse-mon"]').waitFor({ timeout: 20000 });
+    await page.locator('[data-key="pulse-since"]', { hasText: /(question waits|questions wait) for you/ }).waitFor({ timeout: 20000 }).catch(() => {});
     const since = await page.locator('[data-key="pulse-since"]').innerText();
     must(/^(In the last hour|Since you left)/.test(since) && /(question waits|questions wait) for you/.test(since), 'the since-you-left line does not lead with the open question: ' + since);
+    // two rows show first: questions of other click-throughs on this server can stand before ours
+    const rest = page.locator('[data-pulse="needs-all"]');
+    if (await rest.count()) await rest.click();
     must(/Which login button should stay/.test(await page.locator('[data-key="pulse-needs"]').innerText()), 'the question is not in Needs you');
     const all = page.locator('[data-key="pulse-all"]');
     must(/All helpers/.test(await all.innerText()) && /\b9\b steps/.test(await all.innerText()), 'All helpers does not count the 9 steps: ' + await all.innerText());
