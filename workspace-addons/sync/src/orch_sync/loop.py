@@ -10,7 +10,7 @@ import time
 import traceback
 from datetime import UTC, datetime
 
-from . import orchcli, problems, repo, service
+from . import orchcli, problems, repo, safecopy, service
 from .settings import DEFAULTS, FILE, minutes
 
 POLL = 2.0  # seconds: how often a waiting loop looks for a wake or a stop request from another process
@@ -77,9 +77,11 @@ class Loop:
         if self.stop_asked():
             return "stopped on request"
         raw = service.read(self.root, FILE)
-        if not raw:
+        if safecopy.is_on(self.root):
+            pass  # the encrypted copy needs the loop, also with sync itself off
+        elif not raw:
             return "no readable sync settings here (counted as off)"
-        if (DEFAULTS | raw).get("mode") not in ("local", "remote"):
+        elif (DEFAULTS | raw).get("mode") not in ("local", "remote"):
             return "sync is set to off here"
         if orchcli.is_active(self.root) is False:
             return "the sync add-on is turned off here"
@@ -105,12 +107,25 @@ class Loop:
         """One step; nothing while a pause waits for the person, unless they asked to look again."""
         from . import cli, pause, step
 
+        if self.settings().get("mode") not in ("local", "remote"):
+            return None  # only the encrypted copy is on
         if pause.verified_pause(self.root, cli.read(self.root, "state")) and not pause.look_again_asked(
             self.root
         ):
             return None
         note(self.root, last_try=iso(self.clock()))
         return step.run_once(self.root, "timer")
+
+    def safe_copy(self):
+        """The daily encrypted copy, when it is due. Its problems are its own (orch sync copy status, Needs): they
+        never hold up sync, and a paused sync never holds up the copy."""
+        try:
+            if safecopy.due(self.root, self.clock()):
+                safecopy.run(self.root, self.clock(), stop=self.stop_asked)
+        except safecopy.Stopped:
+            pass
+        except Exception as e:  # noqa: BLE001 - kept in its state file; the loop goes on
+            self.log(f"sync: the encrypted copy failed ({type(e).__name__})")
 
     def woken(self):
         found = False
@@ -157,6 +172,7 @@ class Loop:
             except Exception as e:  # noqa: BLE001 - like the step's catch-all: a failing pass never ends the loop
                 result, error = None, f"Sync stopped: {type(e).__name__}"
                 self.log(f"sync: {error}", traceback.format_exc())
+            self.safe_copy()
             secs = self.delay(result, settings)
             try:
                 changes = {"last_error": error, "next_run": iso(self.clock() + secs)}

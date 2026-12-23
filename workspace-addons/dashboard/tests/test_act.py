@@ -957,6 +957,7 @@ def test_settings_state_has_agents_and_every_addon(ws, act_orch):
             "status": "found 2.1",
             "chosen": True,
             "models": None,  # an orch before ORCH-362 does not say whether the tool takes a model
+            "install_url": None,  # an orch before ORCH-4899 names no install page
         }
     ]
     assert [(a["name"], a["active"]) for a in s["addons"]] == [("alpha", True), ("beta", False)]

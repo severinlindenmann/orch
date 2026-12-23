@@ -4,7 +4,9 @@ Another workspace asks over the relay "please update orch". A helper shell canno
 helpers are at work (service_guard, ORCH-549: the helper itself is one), and a helper should not change the
 install anyway. So the helper only hands the request to orch and acknowledges it:
 
-    orch relay update-request <message id> [--ticket <the ticket of the request>]
+    orch relay update-request <message id> [--ticket <the ticket of the request>] [--dry-run]
+
+--dry-run makes the same checks and only says what would happen: nothing recorded, no card, no update.
 
 - With a live Always of that workspace for update requests (`orch relay always add <ws> update_orch`, or the
   person's "Always for <name>" on the card below), the request is allowed at once.
@@ -119,7 +121,9 @@ def _ticket_of(root: Path, mid: str, ticket: str | None) -> str | None:
 # ------------------------------------------------------------------ the helper hands a request over
 
 
-def request(root: Path, mid: str, ticket: str | None = None, by: str | None = None) -> dict:
+def request(
+    root: Path, mid: str, ticket: str | None = None, by: str | None = None, dry: bool = False
+) -> dict:
     """`orch relay update-request <message id>`: record the update request of that message (from the inbox
     here, so the sender is the one the relay delivered). Allowed by a live Always: orch updates at the next
     quiet moment. Else one card for the person on the ticket. The same message again changes nothing."""
@@ -136,6 +140,8 @@ def request(root: Path, mid: str, ticket: str | None = None, by: str | None = No
     tid = _ticket_of(root, mid, ticket)
     if g is None and tid is None:
         raise Refused("Say which ticket this request is on: add --ticket <key>.")
+    if dry:
+        return _preview(root, mid, frm, tid, g, peer)
 
     def add(items):
         for x in items:
@@ -160,6 +166,31 @@ def request(root: Path, mid: str, ticket: str | None = None, by: str | None = No
         qid = _ask(root, item, peer, who)
         item = _edit(lambda items: _set(items, item, qid=qid)) or item
     return {**item, "peer": peer, "new": new, "text": _said(item, peer)}
+
+
+def _preview(root: Path, mid: str, frm: str, tid: str | None, g: dict | None, peer: str) -> dict:
+    """What `request` would do with this message: reads only."""
+    old = next((x for x in _load() if x.get("id") == mid and x.get("root") == str(root)), None)
+    if old:
+        text = "this request is recorded already, so nothing would change."
+    elif g:
+        text = (
+            f"orch would update itself at the next quiet moment (your Always for {peer}) and tell {peer} "
+            "the old and the new version."
+        )
+    else:
+        text = "your person would get one card on the ticket (Update now / Always / Not now)."
+    state = old.get("state") if old else "allowed" if g else "asking"
+    return {
+        "id": mid,
+        "from": frm,
+        "ticket": tid,
+        "state": state,
+        "peer": peer,
+        "new": not old,
+        "dry_run": True,
+        "text": f"Dry run, nothing was changed: {text}",
+    }
 
 
 def _ask(root: Path, item: dict, peer: str, who: str) -> str:
