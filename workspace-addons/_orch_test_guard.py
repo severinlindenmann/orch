@@ -1,5 +1,5 @@
 """Shared by every add-on test tree (imported from each tests/conftest.py): no test may touch the real user's
-~/.orch-tool.
+~/.orch-tool, or the real workspace the run was started from (workspace/tests/workspace_guard.py).
 
 * `isolated_orch_home` (autouse): HOME/USERPROFILE and ORCH_HOME point into a private temp folder and
   ORCH_HOME_STRICT=1 for EVERY test (an unset ORCH_HOME is then an error, never a fallback to the real folder).
@@ -32,6 +32,8 @@ if "orch_agent_guard" not in sys.modules:
     sys.modules["orch_agent_guard"] = agent_guard
     _spec.loader.exec_module(agent_guard)
 agent_guard.hide_process_wide()
+# no test starts the workspace's permanent process by the way (orch.resident); its own tests take this away
+os.environ["ORCH_NO_RESIDENT"] = "1"
 
 _proc_spec = importlib.util.spec_from_file_location(
     "orch_proc_guard", Path(__file__).resolve().parents[1] / "workspace" / "tests" / "proc_guard.py"
@@ -48,6 +50,15 @@ svc_guard = sys.modules.get("orch_svc_guard") or importlib.util.module_from_spec
 if "orch_svc_guard" not in sys.modules:
     sys.modules["orch_svc_guard"] = svc_guard
     _svc_spec.loader.exec_module(svc_guard)
+
+_ws_spec = importlib.util.spec_from_file_location(
+    "orch_workspace_guard", Path(__file__).resolve().parents[1] / "workspace" / "tests" / "workspace_guard.py"
+)
+workspace_guard = sys.modules.get("orch_workspace_guard") or importlib.util.module_from_spec(_ws_spec)
+if "orch_workspace_guard" not in sys.modules:
+    sys.modules["orch_workspace_guard"] = workspace_guard
+    _ws_spec.loader.exec_module(workspace_guard)
+workspace_guard.start()  # ORCH-4788: a helper's ORCH_ROOT never reaches a test, writes there are refused
 
 
 def _real_home() -> Path:
@@ -117,7 +128,10 @@ def isolated_orch_home(tmp_path_factory, monkeypatch):
     if "orch.adapters" in sys.modules:
         agent_guard.wrap_find_binary(sys.modules["orch.adapters"])
     agent_guard.apply(monkeypatch, fake)  # never a real agent tool here (one unpacks ~350 MB per start)
+    workspace_guard.hits()
     yield
+    if real := workspace_guard.hits():
+        pytest.fail("; ".join(real))
     bad = agent_guard.check(fake)
     if bad:
         pytest.fail(f"this test reached a real agent tool: {bad}. Stub it (a fake program on PATH).")

@@ -216,7 +216,6 @@ def keep(
     """Keep `value` (a password or key the caller made) in the key store and return the card's id. Only the
     hidden value is secret: the title, the rows and "used by" are shown as they are and are checked for
     secrets like every chat text (a password in an address is refused)."""
-    from orch import tickets
 
     now = time.time()
     title = " ".join(str(title or "").split())
@@ -246,7 +245,6 @@ def keep(
     }
     if _shows(value, [title, label, used_by, *(c for r in shown["rows"] for c in r)]):
         raise Refused("The hidden value is also in the card's shown text. Take it out of the title and rows.")
-    tickets.no_secret(root, shown, "Chat card")
     doc = {
         "schema": SCHEMA,
         "id": "ck_" + secrets.token_hex(8),

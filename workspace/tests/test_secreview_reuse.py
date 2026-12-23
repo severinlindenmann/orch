@@ -483,8 +483,9 @@ def _call_world(tmp_path, monkeypatch, answer_body):
     monkeypatch.setattr(seccall, "_diff", lambda r, n, sha, since: ("+relay change", ["relay/a.rs"], ""))
     monkeypatch.setattr(tickets, "artifacts_dir", lambda r, t: tmp_path)
     monkeypatch.setattr(tickets, "log", lambda r, t, text, by: did.append(("log", text)) or {})
-    monkeypatch.setattr(tickets, "load", lambda r, t: {"id": t, "checks": [{"id": "c1", "done": False}]})
+    monkeypatch.setattr(tickets, "load", lambda r, t: {"id": t, "checklist": [{"id": "c1", "done": False}]})
     monkeypatch.setattr(tickets, "check_done", lambda r, t, c, ev, by, **k: did.append(("done", c)))
+    monkeypatch.setattr(tickets, "set_summary", lambda r, t, text, by: {})
     monkeypatch.setattr(tickets, "set_status", lambda r, t, s, by, **k: did.append(("status", s)))
     monkeypatch.setattr(runs, "start", lambda r, t, by, **k: did.append(("helper", t)))
     return root, did
@@ -499,6 +500,56 @@ def test_a_call_with_nothing_high_or_medium_records_ok_and_finishes(tmp_path, mo
     assert ("done", "c1") in did and ("status", "done") in did and not any(d[0] == "helper" for d in did)
     assert seccall.state(root, 2)["state"] == "ok"
     assert "Verdict: ok" in (tmp_path / "security-review.md").read_text()
+
+
+def _review_ticket(root):
+    """A review ticket on disk, made the way secreview._start makes it."""
+    from orch import tickets
+
+    (root / ".orch" / "tickets").mkdir(parents=True, exist_ok=True)
+    note = secreview.review_note(2, "https://github.com/o/r/pull/2", H, ["relay/a.rs"])
+    fields = {"note": note, "done_when": secreview.DONE_WHEN}
+    title = secreview.TITLE.format(n=2) + " a change"
+    tid = tickets.create(root, title, secreview.BY, fields=fields, ready=True)["id"]
+    tickets.check_add(root, tid, "Review the change and record the verdict", secreview.BY)
+    _keeper_state(root, reviewed(sha=H, call=True, tid=tid))
+    report = tickets.artifacts_dir(root, tid) / "security-review.md"
+    report.write_text("Verdict: ok\n", encoding="utf-8")
+    return tid, report
+
+
+OK_LOOK = {"verdict": "ok", "line": "nothing found", "findings": []}
+
+
+@pytest.mark.parametrize(("may_finish", "ends"), [(True, "done"), (False, "review")])
+def test_a_first_look_ok_ticks_the_task_and_closes_the_real_ticket(tmp_path, may_finish, ends):
+    """ORCH-4838: the task was looked for under the wrong name and Done was refused without a summary, so the
+    ticket stayed in To do. Where agents may not finish, an agent's Done goes to Review as everywhere."""
+    from orch import config, tickets
+
+    root = tmp_path / "ws"
+    tid, report = _review_ticket(root)
+    config.set_agents_may_finish(root, may_finish)
+    assert tickets.load(root, tid)["status"] == "ready"
+    assert seccall._finish_ok(root, tid, 2, H, "reviewer", OK_LOOK, report)
+    t = tickets.load(root, tid)
+    assert t["status"] == ends and "nothing found" in t["summary"]
+    assert [c["done"] for c in t["checklist"]] == [True]
+    assert "security-review.md" in t["checklist"][0]["evidence"][0]["ref"]
+    assert not any("not closed" in h["text"] for h in t["history"])
+
+
+def test_a_refused_close_is_written_on_the_ticket(tmp_path):
+    from orch import tickets
+
+    root = tmp_path / "ws"
+    tid, report = _review_ticket(root)
+    tickets.check_add(root, tid, "One more task", secreview.BY)  # still open: Done is refused
+    assert seccall._finish_ok(root, tid, 2, H, "reviewer", OK_LOOK, report)
+    t = tickets.load(root, tid)
+    assert t["status"] == "ready" and secreview.read_verdicts(root)["2"]["verdict"] == "ok"
+    lines = [h["text"] for h in t["history"] if "not closed" in h["text"]]
+    assert len(lines) == 1 and "The OK is recorded" in lines[0]
 
 
 @POSIX
