@@ -336,7 +336,7 @@ def _ask_owner(root: Path, item: dict, mins: int) -> bool:
 
 
 def run(root: Path, *, dry_run: bool = False, now: float | None = None, gh=None) -> dict:
-    """One pass: {"off"|"paused"|"busy", "merged", "asked", "limit", "reported", "watching", "unread",
+    """One pass: {"off"|"paused"|"busy", "merged", "asked", "limit", "reported", "watching", "read", "unread",
     "note"}. dry_run reads GitHub but writes nothing and merges nothing."""
     role_ref = role(root)
     if not role_ref:
@@ -367,7 +367,7 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
     items, later = due[:MAX_PULLS], due[MAX_PULLS:]
     res: dict = {"off": False, "paused": False, "role": role_key, "merge": merging, "merged": [], "asked": [],
                  "limit": [], "reported": [], "held": [], "watching": 0,
-                 "unread": len(later), "new": False, "errors": []}  # fmt: skip
+                 "read": len(items), "unread": len(later), "new": False, "errors": []}  # fmt: skip
     # a link not read in this pass keeps its record: its green clock runs on
     keep: dict = {i["url"]: pulls[i["url"]] for i in later if i["url"] in pulls}
     full, limit_row = _limit_room()
@@ -507,5 +507,6 @@ def text(res: dict, dry_run: bool = False) -> str:
     n = res.get("unread") or 0
     more = f" {n} more not read in this pass ({MAX_PULLS} per pass); the next passes read them." if n else ""
     if not res.get("note"):
-        return head + f"Nothing stuck: {res.get('watching', 0)} green pull request(s) watched.{more}{errs}"
+        watched = f"{res.get('watching', 0)} green pull request(s) watched, {res.get('read', 0)} read."
+        return head + f"Nothing stuck: {watched}{more}{errs}"
     return head + res["note"] + more + errs

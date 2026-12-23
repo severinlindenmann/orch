@@ -359,7 +359,7 @@ def test_every_link_gets_its_turn_and_unread_ones_keep_their_clock(proj, role, n
     gh = FakeGH({pull(n): view() for n in range(1, 6)})
     res = ub.run(proj, now=T0, gh=gh)
     assert gh.asked == [pull(5), pull(4)] and res["unread"] == 3
-    assert "3 more not read in this pass" in ub.text(res)
+    assert "2 green pull request(s) watched, 2 read. 3 more not read in this pass" in ub.text(res)
     ub.run(proj, now=T0 + 600, gh=gh)
     ub.run(proj, now=T0 + 1200, gh=gh)
     assert set(gh.asked) == {pull(n) for n in range(1, 6)}
