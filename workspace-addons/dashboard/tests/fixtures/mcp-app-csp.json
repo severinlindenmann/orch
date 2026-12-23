@@ -1,0 +1,39 @@
+{
+ "_note": "ORCH-4671: the app page policy for these _meta.ui values; pinned by tests/test_mcpapps.py",
+ "cases": [
+  {
+   "name": "nothing declared",
+   "ui": {},
+   "csp": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+  },
+  {
+   "name": "declared api and cdn",
+   "ui": {
+    "csp": {
+     "connectDomains": [
+      "https://api.example.org"
+     ],
+     "resourceDomains": [
+      "https://cdn.example.org"
+     ]
+    }
+   },
+   "csp": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https://cdn.example.org; style-src 'unsafe-inline' https://cdn.example.org; img-src data: https://cdn.example.org; font-src data: https://cdn.example.org; media-src data: https://cdn.example.org; connect-src https://api.example.org wss://api.example.org; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+  },
+  {
+   "name": "bad entries dropped",
+   "ui": {
+    "csp": {
+     "connectDomains": [
+      "http://127.0.0.1:8780",
+      "https://x.example.org; script-src *"
+     ],
+     "resourceDomains": [
+      "*"
+     ]
+    }
+   },
+   "csp": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+  }
+ ]
+}

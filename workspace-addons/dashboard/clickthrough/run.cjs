@@ -238,6 +238,8 @@ function recorder(page, base) {
     if (/Failed to load resource: the server responded with a status of 404/.test(t) && rec.offViews404 > 0) { rec.offViews404--; return; }
     if (/Failed to load resource: the server responded with a status of 503/.test(t) && rec.slow503 > 0) { rec.slow503--; return; }
     if (/Failed to load resource: the server responded with a status of 5\d\d/.test(t) && rec.fail5xx > 0) { rec.fail5xx--; return; }
+    // what the browser itself refused a page that tries to break out on purpose (blockedOk, ORCH-4671)
+    if (rec.blockedOk && /Content Security Policy|sandbox|cross-origin frame|blocked by CORS policy|net::ERR_BLOCKED|status of 403/i.test(t)) return;
     // name the address of a failed load (Chromium's line does not)
     rec.errors.push(`console error: ${t.slice(0, 300)}${/Failed to load resource/.test(t) && rec.failed.length ? ` (${rec.failed.at(-1)})` : ''}`);
   });
@@ -390,6 +392,9 @@ function tools(page, srv, rec, shots = null) {
       t.orchAsPerson('addon', 'remove', name);
       return t.until(s => !(s.addons || []).some(a => a.name === name), `${name} off again`);
     },
+    /** from here on the browser's own refusals (its policy and sandbox lines, a 403) are no errors: a page of this
+     *  click-through tries on purpose what it must not do */
+    blockedOk() { rec.blockedOk = true; },
     /** the page's own GET at `address` (such as '/addon/factory/api/home') may answer 503 while its first answer is
      *  still being built (the page says Try again); the click-through waits that out, so those 503s are no error.
      *  A RegExp names every address it matches (an order whose id is known only later) */

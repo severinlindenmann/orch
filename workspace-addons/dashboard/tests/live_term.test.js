@@ -238,7 +238,7 @@ test('served as a page module and loaded after the layer and the kit terminal', 
   const html = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/index.html'), 'utf8');
   const at = s => html.indexOf(s);
   assert.ok(at('kit/term.js') > 0 && at('kit/term.css') > 0);
-  assert.ok(at('pages/live-layer.js') < at('pages/liveterm.js') && at('pages/liveterm.js') < at('app.js'));
+  assert.ok(at('pages/live-layer.js') < at('pages/liveterm.js') && at('pages/liveterm.js') < at('src="app.js"'));
 });
 
 test('ORCH-1797: a one-step helper (Windows has no live screen) shows its log under one plain line, never an empty terminal', () => {
