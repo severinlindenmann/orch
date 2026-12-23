@@ -142,6 +142,8 @@ def _copy(root, args):
             text += f" Damaged or not possible here: {', '.join(r['failed'][:5])}" + (
                 f" and {len(r['failed']) - 5} more." if len(r["failed"]) > 5 else "."
             )
+        if r["starter_removed"]:
+            text += " The unused starter task made way for them."
         return r, f"{text}\n{set_again(root, r)}\nSee them: orch ticket list"
     result = safecopy.status(root)
     return result, copy_line(result)

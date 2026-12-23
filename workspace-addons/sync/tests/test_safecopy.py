@@ -454,3 +454,14 @@ def test_restore_says_what_to_set_again(work, empty, capsys, monkeypatch, synced
     assert "orch config set workspace.code ABC" in text
     assert "new recovery code" in text
     assert ("not verified here" in text) is synced
+
+
+def test_only_a_real_ticket_code_reaches_the_printed_command(empty):
+    folder = empty / ".orch/tickets"
+    folder.mkdir()
+    rels = []
+    for n, key in enumerate(["ABC-1", "X; rm -rf ~-2", "X; rm -rf ~-3", "$(id)-4"]):
+        (folder / f"t_aaaaa{n}.json").write_text(json.dumps({"key": key}), encoding="utf-8")
+        rels.append(f"tickets/t_aaaaa{n}.json")
+    (folder / "t_bbbbbb.json").write_text("[]", encoding="utf-8")
+    assert safecopy._old_code(empty, [*rels, "tickets/t_bbbbbb.json"]) == "ABC"
