@@ -217,6 +217,5 @@ def test_the_saved_words_claim_no_more_than_the_guard_does(proj, run):
         "config", "set", "workspace.protected_machines", "prod-db.example", "--by", "human:sam"
     )
     assert code == 0, err
-    assert (
-        "A Claude helper cannot connect to them by mistake" in out and "other helpers are not stopped" in out
-    )
+    assert "stopped from connecting to them by mistake" in out
+    assert "a helper with another tool is not stopped" in out

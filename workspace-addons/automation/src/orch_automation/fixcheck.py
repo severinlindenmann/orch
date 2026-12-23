@@ -186,8 +186,10 @@ def _git(root: Path, *args: str, data: bytes | None = None) -> subprocess.Comple
     write, and a program it names there (fsmonitor, a filter, a diff program) must not run in the automation's
     process. Not `safegit.run` itself: that one knows no `apply` and refuses a shallow clone, and without a status
     here a helper's edit would go unseen. None when git cannot run safely."""
-    from orch import safegit
-
+    try:
+        from orch import safegit
+    except ImportError:  # no core in this Python: nothing here to harden git with
+        return None
     try:
         exe, true = safegit.git_exe(root, root), safegit.trivial("true", root, root)
         drivers = safegit.driver_args(root, GIT_SECONDS, root)
@@ -266,12 +268,18 @@ def _git_state(root: Path) -> str | None:
     """One hash of what differs from the last commit outside .orch: the diff itself and every untracked file's
     content (at most MAX_SNAPSHOT files), so a helper's edit of a file that was changed already is seen too."""
     where = ("--", ".", ":(exclude).orch")
-    st = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", *where)
+    # a submodule is looked at on its own (below): git would run the filters its own config names
+    subs = "--ignore-submodules=dirty"
+    st = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", subs, *where)
     if st is None or st.returncode != 0:
         return None
     h = hashlib.sha256(st.stdout)
-    d = _git(root, "diff", "HEAD", "--binary", *where)
+    d = _git(root, "diff", "HEAD", "--binary", subs, *where)
     h.update(d.stdout if d is not None and d.returncode == 0 else b"?")
+    listed = _git(root, "ls-files", "--stage", "-z", *where)
+    for row in listed.stdout.split(b"\0") if listed is not None and listed.returncode == 0 else []:
+        if row.startswith(b"160000 "):  # a submodule: "160000 <commit> 0\t<path>"
+            h.update(row + (_git_state(root / os.fsdecode(row.split(b"\t", 1)[1])) or "?").encode())
     base = root.resolve()
     rows = [r for r in st.stdout.decode("utf-8", "replace").split("\0") if r.startswith("?? ")]
     for r in rows[:MAX_SNAPSHOT]:

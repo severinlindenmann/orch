@@ -181,7 +181,8 @@ def pending_agents(root: Path) -> list[dict]:
 
 def allow_agent(root: Path, name: str, key: str, by: str | None = None) -> str:
     """Approve exactly ONE entry, and only if it is still what was shown (its key matches now). Never
-    approves several entries."""
+    approves several entries. A person only: a helper could write the entry by hand and allow it itself."""
+    _person_only(by, "allows a helper command here")
     e = _raw_entries(root).get(name) if isinstance(name, str) else None
     if e is None:
         raise Refused("That agent is not in this workspace's settings (any more). Please look again.")

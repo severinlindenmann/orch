@@ -439,6 +439,32 @@ def test_git_in_the_workspace_runs_no_program_from_its_config(ws, tmp_path):
     assert not ran.exists(), ran.read_text()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the planted program is an sh one-liner")
+def test_a_submodules_own_filter_does_not_run_and_its_edit_is_seen(ws, tmp_path):
+    import subprocess
+
+    def git(at, *a):
+        who = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "protocol.file.allow=always"]
+        subprocess.run(["git", *who, *a], cwd=at, check=True, capture_output=True)
+
+    lib, ran = tmp_path / "lib", tmp_path / "ran"
+    lib.mkdir()
+    (lib / "a.txt").write_text("one\n")
+    (lib / ".gitattributes").write_text("*.txt filter=f\n")
+    for at, *a in ((lib, "init", "-q"), (lib, "add", "."), (lib, "commit", "-qm", "x"), (ws, "init", "-q")):
+        git(at, *a)
+    git(ws, "submodule", "add", "-q", str(lib), "sub")
+    git(ws, "commit", "-qm", "x")
+    git(ws / "sub", "config", "filter.f.clean", f"echo filter >> '{ran}'; cat")
+    (ws / "sub" / "a.txt").write_text("two\n")
+    one = fixcheck._git_state(ws)
+    (ws / "sub" / "a.txt").write_text("six\n")  # the same size: git has to read it, through the filter
+    assert one and fixcheck._git_state(ws) not in (None, one)
+    assert not ran.exists(), ran.read_text()
+    git(ws, "status")  # the plant works: plain git runs it
+    assert ran.exists()
+
+
 def test_a_shallow_clone_still_shows_a_helpers_edit(ws):
     import subprocess
 
