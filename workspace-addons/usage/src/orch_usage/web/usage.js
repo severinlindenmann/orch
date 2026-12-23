@@ -1202,7 +1202,8 @@
   function routeCard(m) {
     return h('section', {className: 'card', id: 'route'}, h('div', {className: 'card-row'},
       h('div', {className: 'grow'}, h('h3', {text: 'How helpers get an account'}),
-        h('p', {className: 'meta', text: 'One account per helper: each helper starts on an account with room and this computer\u2019s login stays. Switch the login: every running session moves to the next account.'})),
+        h('p', {className: 'meta', text: 'One account per helper: each helper starts on an account with room and this computer\u2019s login stays. Switch the login: every running session moves to the next account.'}),
+        m.route_blocked ? h('p', {className: 'meta', text: 'The account switcher here cannot run one helper alone (update it), so the login is switched for now.'}) : null),
       h('div', {className: 'segmented', role: 'group', 'aria-label': 'How helpers get an account'}, ROUTES.map(([val, text]) =>
         h('button', {type: 'button', className: 'btn', 'aria-pressed': String(val === m.route), 'data-f': 'route:' + val,
           onclick: e => { if (val !== model.route) act('route', val, e.currentTarget); }}, text)))));

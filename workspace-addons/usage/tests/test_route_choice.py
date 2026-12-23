@@ -22,7 +22,7 @@ def _page(ws):
 def test_the_page_names_the_setting(cli, per_start, ws):  # noqa: F811
     assert route.shown(ws) == "start"  # a new workspace: one account per helper
     assert jrun(cli, "route", "start", "--by", "human:owner")[0] == 0
-    assert _page(ws)["route"] == "start"
+    assert _page(ws)["route"] == "start" and _page(ws)["route_blocked"] is False
     assert jrun(cli, "route", "switch", "--by", "human:owner")[0] == 0
     assert _page(ws)["route"] == "switch"
 
@@ -42,6 +42,15 @@ def test_the_click_runs_the_route_command_as_the_person(cli, per_start, ws):  # 
     assert code == 0 and out["route"] == "switch" and route.setting(ws) == "switch"
     code, out = jrun(cli, "act", "route", "start", "--by", "human:Some Person")
     assert code == 0 and out["route"] == "start" and _page(ws)["route"] == "start"
+
+
+def test_the_page_says_when_one_account_per_helper_cannot_work(cli, fake_switcher, ws):
+    assert (
+        jrun(cli, "route", "start", "--by", "human:owner")[0] == 0
+    )  # this switcher cannot run one helper alone
+    assert _page(ws)["route_blocked"] is True
+    assert jrun(cli, "route", "switch", "--by", "human:owner")[0] == 0
+    assert _page(ws)["route_blocked"] is False
 
 
 @pytest.mark.parametrize("bad", ["", "both", "start ", "--help", "switch:on"])
