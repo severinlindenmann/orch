@@ -205,6 +205,8 @@ only that helper on the first one that opens (the account switcher's per-start r
 running sessions keep their account, and Usage never switches (not before a start, not in its loop). Each run keeps
 its account for all its steps. `switch`: the login is switched as described above. A workspace that used Usage before
 keeps `switch`; a new one gets `start`, used only while the account switcher can run one helper alone.
+The person changes it with one click on the Usage page ("How helpers get an account") or with the command; a helper
+is refused both ways, so name the page when you ask for it.
 
 The warnings "every account is at or near its limit" and "could not switch to an account" reach the person once each
 as a row in `orch usage needs` (Home shows it). The same warning shows again only after it was gone for 10 minutes
