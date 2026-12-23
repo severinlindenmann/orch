@@ -221,9 +221,9 @@ test('opening a workspace before the contacts load shows its name and a loading 
   let view = JSON.stringify(c.chatDmThread());
   assert.match(view, /Pilatus/); assert.match(view, /Loading…/); assert.doesNotMatch(view, /"Workspace"/);
   vm.runInContext("chatDm.loaded = true", c);
-  assert.match(JSON.stringify(c.chatDmThread()), /not in your contacts/);
+  assert.match(JSON.stringify(c.chatDmThread()), /cannot write to this workspace/);
   vm.runInContext(`chatDm.contacts = [{ws:'${WS}',name:'Pilatus',can:{chat:true}}]`, c);
-  assert.doesNotMatch(JSON.stringify(c.chatDmThread()), /not in your contacts|Loading…/);
+  assert.doesNotMatch(JSON.stringify(c.chatDmThread()), /cannot write to this workspace|Loading…/);
 });
 
 // ORCH-3018: one list newest first, like a messenger; ORCH-3954 (owner, 11 Dec): the workspace chats are pinned on

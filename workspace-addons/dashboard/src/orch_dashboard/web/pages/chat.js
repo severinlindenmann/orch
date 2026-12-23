@@ -1384,7 +1384,7 @@ function chatDmThread() {
         array(c?.tags).length ? h('p', {className:'chat-member-chips chat-tags'}, array(c.tags).slice(0, 6).map(t => chatText('small', 'chat-member-chip', clean(t)))) : null))),
     chatDm.error ? chatButton('Could not load messages · Try again', 'retry-dm') : null,
     h('div', {className:'chat-log', 'data-key':'log-' + ws, role:'log', 'aria-live':'polite'}, !c && !messages.length && !chatDm.error ?
-      (chatDm.loaded ? chatEmpty('This workspace is not in your contacts', 'Go back to your chats and pick one from the list.') : chatSkeleton()) : null,
+      (chatDm.loaded ? chatEmpty('You cannot write to this workspace', 'Go back to your chats and pick one from the list.') : chatSkeleton()) : null,
       c && !messages.length && !chatDm.error && chatDm.threads.has(ws) ? chatText('p', 'chat-empty', c.can?.chat ? 'No messages yet. Write the first one below.' : 'No messages yet.') : null,
       messages.map((m, i, all) => chatDmLine(m, messages[i - 1], c, title, i === messages.length - 1, chatDmById(all)))),
     !snapshot && c?.can?.chat ? h('div', {className:'chat-composer-area', 'data-key':'composer-' + ws}, chatBox(ws, {label:'Message ' + title, attach:false, max:2000})) : null);

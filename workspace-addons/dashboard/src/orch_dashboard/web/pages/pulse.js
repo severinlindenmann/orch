@@ -377,7 +377,7 @@ function pulsePage() {
   const win = pulseUi.list.filter(e => e.t >= from && e.t <= now + 60000);
   const needs = pulseNeedsItems(), needsIds = new Set(needs.map(i => i.ticket));
   const head = heading(PULSE_NAME, 'What happens in your workspace, live.', {});
-  if (snapshot) return fragment(head, window.UI.pageNotice({what:'Not in a shared copy.', still:'Open the dashboard on the computer to see what happens live.'}));
+  if (snapshot) return fragment(head, window.UI.pageNotice({what:'Not in a shared copy.', still:'Open the dashboard of this workspace to see what happens live.'}));
   const notice = pulseUi.state === 'offline' ? window.UI.pageNotice({what:'Not live.', still:'Trying again… Your tickets and helpers keep working.',
     action:h('button', {type:'button', className:'btn primary sm', 'data-pulse':'retry', 'data-key':'pulse-retry'}, 'Try again')}) : null;
   if (pulseUi.state === 'loading' && !pulseUi.list.length) return fragment(head, notice, window.UI.state({kind:'loading'}));

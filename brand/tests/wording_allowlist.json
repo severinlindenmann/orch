@@ -23,10 +23,8 @@
   "agent": 1
  },
  "workspace-addons/dashboard/src/orch_dashboard/actions.py": {
-  "Sign": 2,
   "agent": 3,
-  "agents": 1,
-  "signed": 1
+  "agents": 1
  },
  "workspace-addons/dashboard/src/orch_dashboard/notices.py": {
   "Agent": 1

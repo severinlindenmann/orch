@@ -3238,7 +3238,7 @@ function ticketStartWhenCard(t) {
 function ticketPlanFirstLine(t, planShown) {
   if (!t.plan_first || planShown || ['done', 'dropped'].includes(t.status)) return null;
   const planned = array(t.questions).some(q => String(q.text || '').startsWith('Plan ready') && q.answer != null);
-  return h('p', {className:'meta ticket-plan-first', 'data-key':'plan-first-' + t.id}, planned ? 'You asked to see the plan first. You have approved it.' : 'You asked to see the plan first. The helper waits for your OK before work starts.');
+  return h('p', {className:'meta ticket-plan-first', 'data-key':'plan-first-' + t.id}, planned ? 'You asked to see the plan first. You said yes to it.' : 'You asked to see the plan first. The helper waits for your OK before work starts.');
 }
 // W-029 (owner accepted, 28 Nov): Done from the Actions menu and from the state word go the same way as the command
 // line: with "I review the result" on and a result nobody accepted yet, the person sees the result with Looks good

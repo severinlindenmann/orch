@@ -182,7 +182,7 @@ function queueBody(d) {
 }
 
 function queuePage() {
-  if (snapshot) return window.UI.state({kind:'empty', title:'The queue is not in a shared copy', text:'Open the dashboard on the workspace’s computer to see what runs and what starts next.'});
+  if (snapshot) return window.UI.state({kind:'empty', title:'The queue is not in a shared copy', text:'Open the dashboard of this workspace to see what runs and what starts next.'});
   queueFollow();
   const d = qUi.data;
   if (!d && qUi.failed) return h('div', {className:'card', 'data-key':'queue-error'}, window.UI.state({kind:'error', title:'The queue did not load', text:'Your tickets and helpers are not touched. Load it again.', action:{label:'Load again', onClick:() => { qUi.failed = false; queueLoad(true); render(); }}}));
