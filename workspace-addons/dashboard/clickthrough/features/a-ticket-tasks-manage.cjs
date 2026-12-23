@@ -49,21 +49,23 @@ module.exports = {
     // one line per task, the state at the left
     const shape = await page.evaluate(() => [...document.querySelectorAll('#ticket-panel-tasks .task-row')].map(r => {
       const tick = r.querySelector('.task-check').getBoundingClientRect(), title = r.querySelector('.task-title').getBoundingClientRect();
-      return { h: Math.round(r.getBoundingClientRect().height), tickLeft: tick.right <= title.left, grip: !!r.querySelector('.menu-grip'), drag: r.getAttribute('draggable') };
+      return { h: Math.round(r.getBoundingClientRect().height), tickLeft: tick.right <= title.left, grip: !!r.querySelector('.menu-grip'), drag: r.querySelector('.menu-grip')?.getAttribute('draggable') };
     }));
     must(shape.length === 4 && shape.every(s => s.h <= 48), 'a task row is more than one line: ' + JSON.stringify(shape));
     must(shape.every(s => s.tickLeft && s.grip && s.drag === 'true'), 'a row lacks the tick at the left, its grip or dragging: ' + JSON.stringify(shape));
+    // ORCH-4519: a row is dragged by its grip only, so the words of a task can be marked with the mouse
+    must(await page.evaluate(() => !document.querySelector('#ticket-panel-tasks .task-row[draggable="true"]')), 'a whole task row is draggable: its words cannot be marked');
     must(/Glossy A2/.test(await row('Choose the paper').innerText()), 'the done task does not show what came out on its line');
 
     // drag "Hang them in the shops" to the very top
-    await row('Hang them in the shops').dragTo(row('Choose the paper'), { targetPosition: { x: 40, y: 3 } });
+    await row('Hang them in the shops').locator('.menu-grip').dragTo(row('Choose the paper'), { targetPosition: { x: 40, y: 3 } });
     await until(o => o[0] === 'Hang them in the shops', 'the dragged task is not on top');
     await reload(); await tasks();
     must((await order()).join('|') === 'Hang them in the shops|Choose the paper|Send to the printer|Pick them up', 'after a reload the order is ' + (await order()).join(' | '));
     // drag one down, below another (the lower half of the last row)
     await settle(); await page.waitForTimeout(500);
     const low = await row('Pick them up').boundingBox();
-    await row('Choose the paper').dragTo(row('Pick them up'), { targetPosition: { x: 40, y: Math.round(low.height) - 4 } });
+    await row('Choose the paper').locator('.menu-grip').dragTo(row('Pick them up'), { targetPosition: { x: 40, y: Math.round(low.height) - 4 } });
     await until(o => o.indexOf('Choose the paper') === 3, 'the task dragged below the last is not last');
 
     // the keyboard: Alt+↑ on a title moves it, and the keyboard stays on it

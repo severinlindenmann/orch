@@ -142,6 +142,8 @@ pub fn replace(
         // the row first, the swap last: a database step that fails leaves the old file as it was
         let tx = c.unchecked_transaction()?;
         db::update_file_size(&tx, id, size, stored)?;
+        // a preview shows the old content: the sender's computer sends a new one
+        db::delete_preview(&tx, id)?;
         db::s3_drop(&tx, "file", id, None)?;
         std::fs::rename(&tmp, blob_path(st, id))?;
         tx.commit()?;
@@ -219,7 +221,7 @@ pub fn remove(st: &State, id: &str) {
     }
 }
 
-fn state_of(st: &State, id: &str) -> ApiResult<FileRow> {
+pub(crate) fn state_of(st: &State, id: &str) -> ApiResult<FileRow> {
     let c = st.db.lock().unwrap();
     let f = db::get_file(&c, id)?.ok_or_else(|| ApiError::not_found("No such file."))?;
     // ORCH-4010: the file of a deleted workspace is gone even before its blob is cleaned up
@@ -247,7 +249,10 @@ pub async fn page(St(st): St<State>, Path(id): Path<String>) -> Response {
     let mut r = (
         status,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        web::FILE_HTML.replace("__FRAME_URL__", &crate::util::esc(&frame)),
+        // the chat tags last: nothing in them is looked at again
+        web::FILE_HTML
+            .replacen("__FRAME_URL__", &crate::util::esc(&frame), 1)
+            .replacen("__CHAT_TAGS__", &crate::preview::meta_tags(&st, &id), 1),
     )
         .into_response();
     let csp = if frame.is_empty() {
