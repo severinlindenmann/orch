@@ -479,6 +479,20 @@ def test_start_never_calls_a_stopped_addon_running():
     assert cli_status._service_line({"addon": "sync", "pid": 5}, 15) == "  sync           running (pid 5)"
 
 
+def test_status_line_says_running_and_how_to_open():
+    """ORCH-4900: no address (it only leads to the sign-in page) and no process number."""
+    from orch import cli_status
+
+    page = {"addon": "dashboard", "running": True, "pid": 5, "url": "http://127.0.0.1:28849"}
+    assert cli_status._status_line(page, 12, True) == "  dashboard   running   open it: orch login"
+    assert cli_status._status_line(page, 12) == "  dashboard   running"  # another workspace's page
+    assert (
+        cli_status._status_line({"addon": "monitor", "url": page["url"]}, 12, True) == "  monitor     running"
+    )
+    assert "not running" in cli_status._status_line({"addon": "sync", "running": False}, 12, True)
+    assert "did not start: x" in cli_status._status_line({"addon": "sync", "error": "x"}, 12, True)
+
+
 def test_ago_words():
     assert services.ago(None) == "never seen"
     from datetime import UTC, datetime, timedelta

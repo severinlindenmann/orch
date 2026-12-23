@@ -419,9 +419,9 @@ def _printable(v: object) -> str:
 
 def _workspace_root(root: Path) -> Path:
     if not (root / ".orch").is_dir():
-        raise Refused(
-            "No orch workspace here (no .orch/ folder). Go to your workspace folder, or run: orch init"
-        )
+        from orch import nextstep
+
+        raise Refused(nextstep.NOT_SET_UP)
     return root
 
 

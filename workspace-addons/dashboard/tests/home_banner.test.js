@@ -38,6 +38,13 @@ test('the row names what is not running and offers Start', () => {
   assert.equal(find(one, n => n.tag === 'button')[0].props['data-name'], 'automation', 'a button that names one starts that one (ORCH-5049)');
 });
 
+test('an add-on that never ran is not started yet, it has not stopped (ORCH-4912)', () => {
+  const one = page([{addon: 'automation', running: false, last_seen: null}]);
+  assert.match(text(one), /^Automation is not started yet\.Your tickets and everything else work without it\./);
+  const mixed = page([{addon: 'automation', running: false, last_seen: null}, {addon: 'sync', running: false, last_seen: '2026-12-22T10:00:00Z'}]);
+  assert.match(text(mixed), /have stopped\./);
+});
+
 test('a shared read-only copy has no Start button', () => {
   assert.equal(find(page([{addon: 'sync', running: false}], true), n => n.tag === 'button').length, 0);
 });
