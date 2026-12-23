@@ -125,7 +125,7 @@ def variants(name: str):
     if name == "orch-relay":
         keys = ["connected", "workspaces", "files", "delegate", "start", "phones", "webhooks"]
     elif name == "orch-publish":
-        keys = ["connected", "files", "apps", "permanent", "public"]
+        keys = ["connected", "files", "apps", "permanent", "public", "raw"]
     else:
         keys = list((skillrender.description_spec(SKILLS[name]) or {}).get("service_facts", {}))
     for vals in itertools.product([False, True], repeat=len(keys)):

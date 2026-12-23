@@ -423,7 +423,7 @@ def test_a_helper_hears_that_the_person_wrote_before_it_asked(tk, run, monkeypat
     out = ask(run, tid)
     assert "the ticket changed before you asked" in out and "--take-back q1" in out
     monkeypatch.setattr(runs, "unread_for_finish", lambda r, t: [])
-    assert "Hint" not in ask(run, tid, "Which colour?", ("Red", "Blue"))
+    assert "the ticket changed before you asked" not in ask(run, tid, "Which colour?", ("Red", "Blue"))
 
 
 def test_new_words_name_the_questions_asked_before_them(tk, run):
