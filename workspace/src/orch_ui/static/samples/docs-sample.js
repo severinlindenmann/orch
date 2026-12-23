@@ -3014,7 +3014,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A copy on another computer is a preview; sharing with a team is not there yet."
+    "A copy on another computer is a preview; sharing with a team is not there yet.",
+    "Encrypted copy: once a day into a folder you choose, with evidence and chats; only your recovery code opens it."
    ],
    "related": [],
    "tech": {
@@ -3026,6 +3027,10 @@ window.DOCS_SAMPLE = {
      [
       "orch sync now --json",
       "sync once now"
+     ],
+     [
+      "orch sync copy status",
+      "when was the last encrypted copy?"
      ]
     ],
     "files": [

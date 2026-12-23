@@ -388,7 +388,7 @@ def copy_act(root, verb, target, by=None):
     if verb in PEOPLE:
         person_only(verb, by)
     if verb == "copy-places":
-        return {"places": safecopy.places()}
+        return {"places": safecopy.places(), "example": safecopy.example()}
     if verb == "copy-code":
         return {"value": safecopy.recovery_code(root, seen=False)}
     if verb == "copy-on":

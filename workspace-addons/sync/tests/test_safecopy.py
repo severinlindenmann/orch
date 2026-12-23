@@ -546,4 +546,5 @@ def test_places_are_the_cloud_drives_and_disks_orch_can_write_to(tmp_path, monke
     cloud = (home / safecopy.ICLOUD).resolve()
     assert safecopy.place_name(cloud) == "iCloud Drive"
     assert safecopy.place_name(cloud / "Copies/orch") == "iCloud Drive, Copies/orch"
+    assert safecopy.place_name(disks / "Backup") == "Disk “Backup”"
     assert safecopy.place_name("/somewhere") == "/somewhere"

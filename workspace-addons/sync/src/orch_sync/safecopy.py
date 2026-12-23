@@ -231,15 +231,21 @@ def places():
     return out[:20]
 
 
+def example():
+    """How a whole path looks on this computer, for the field where the person types one."""
+    return str(Path.home() / "Documents" / "Copies")
+
+
 def place_name(folder):
     """The folder as a person knows it: "iCloud Drive", "iCloud Drive, Backup", else its path."""
     chosen = Path(folder)
     for o in places():
         base = Path(o["folder"]).resolve()
+        name = f"Disk “{o['name']}”" if o["kind"] == "disk" else o["name"]
         if chosen == base:
-            return o["name"]
+            return name
         if base in chosen.parents:
-            return f"{o['name']}, {chosen.relative_to(base).as_posix()}"
+            return f"{name}, {chosen.relative_to(base).as_posix()}"
     return str(folder)
 
 

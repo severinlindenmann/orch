@@ -18,7 +18,7 @@ document.querySelectorAll('dialog form[data-demo-form]').forEach(f=>f.onsubmit=e
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('details[open]').forEach(d=>d.open=false)});
 state(new URLSearchParams(location.search).get('state')||'loaded');
 </script><script src="../../../../workspace/src/orch_ui/static/state-controls.js"></script><script>
-// The encrypted copy (ORCH-5201). ?copy=off (default) | choose | picked | other | code | on | unwritten | busy | failed
+// The encrypted copy (ORCH-5201). ?copy=off (default) | choose | picked | other | code | on | change | known | unwritten | busy | failed
 (()=>{const host=document.getElementById('copy-host'),q=new URLSearchParams(location.search);
 const CODE='K7QM-2XVD-R4TN-6HPB-WZ3J-5CYF-LG7A-M2QE';
 const head=(status='')=>'<header class="card-h" data-key="copy-head"><h3 id="copy-title">Encrypted copy</h3>'+status+'</header>';
@@ -27,23 +27,23 @@ const btn=(label,go,cls='outline sm')=>'<button type="button" class="btn '+cls+'
 const WHAT='Once a day, your tickets with their files, evidence and chats go into a folder you choose. Only your recovery code opens them.';
 const place=(v,name,says,on)=>'<label class="card-row radio-row"><input type="radio" name="copy-place" value="'+v+'"'+(on?' checked':'')+' data-copy-go="'+(v==='other'?'other':'picked')+'"'+'><span class="radio-text"><span>'+name+'</span><span class="meta">'+says+'</span></span></label>';
 const foot=(text,label,off)=>'<div class="sync-review" role="group" aria-label="Turn on the encrypted copy"><p>'+text+'</p><div class="row">'+btn('Cancel','off','quiet')+btn(label,'code','primary').replace('>',off?' disabled>':'>')+'</div></div>';
-const choose=other=>head()+'<fieldset class="sync-where" aria-label="Folder for the encrypted copy">'+place('icloud','iCloud Drive','Also reaches your other Apple devices.',q.get('copy')==='picked')+place('onedrive','OneDrive','Also reaches your other computers.')+place('usb','USB disk “Backup”','Only copied while the disk is connected.')+place('other','Another folder','You type where it is, for example /Users/you/Documents/Copies.',other)+'</fieldset>'
+const choose=(other,change)=>head()+'<fieldset class="sync-where" aria-label="Folder for the encrypted copy">'+place('icloud','iCloud Drive','Also reaches your other Apple devices.',q.get('copy')==='picked')+place('onedrive','OneDrive','Also reaches your other computers.')+place('usb','Disk “Backup”','Only copied while the disk is connected.')+place('other','Another folder','You type where it is, for example /Users/you/Documents/Copies.',other)+'</fieldset>'
  +(other?'<div class="sync-sub"><div class="sync-field"><label class="meta" for="copy-path">Folder</label><div class="sync-field-line"><input type="text" class="input mono" id="copy-path" value="" placeholder="/Users/you/Documents/Copies" spellcheck="false" autocomplete="off"></div><span class="meta">The folder must exist already and not be inside this workspace.</span></div></div>':'')
- +foot('The first copy starts now, then once a day. Settings, passwords and keys stay out. You see your recovery code next: have a pen or your password manager ready.','Turn on',q.get('copy')==='choose');
+ +foot('The first copy starts now, then once a day. Settings, passwords and keys stay out. '+(change?'Your recovery code stays the same.':'You see your recovery code next: have a pen or your password manager ready.'),change?'Use this folder':'Turn on',q.get('copy')==='choose'||change);
 const on=(o={})=>head('<span class="sync-status"><span class="dot '+(o.failed?'you':o.busy?'live':'ok')+'" aria-hidden="true"></span>'+(o.failed?'Not copied, see below':o.busy?'Copying…':'Copied today 08:12')+'</span>')
  +(o.failed?'<div class="sync-warn" role="alert"><p>The folder is not there. Connect the disk or the cloud drive, then try again.</p><div class="row">'+btn('Try again','busy')+'</div></div>':'')
  +(o.unwritten?'<div class="sync-warn" role="alert"><p>Write down your recovery code. If this computer is lost, only this code opens the copy.</p><div class="row">'+btn('Show code','code')+'</div></div>':'')
  +row('copy-last',o.busy?'First copy':'Last good copy',o.busy?'It is being made now. You can keep working.':(o.failed?'19 Dec 08:12, 4 days ago':'Today 08:12')+' · 1,284 files · 312 MB. The last 14 days stay.',o.busy||o.failed?'':btn('Copy now','busy'))
- +row('copy-folder','Folder',o.failed?'USB disk “Backup”':'iCloud Drive',btn('Change','choose'))
- +(o.unwritten?'':row('copy-code','Recovery code','You said you wrote it down.',btn('Show code','code')))
+ +row('copy-folder','Folder',o.failed?'Disk “Backup”':'iCloud Drive',btn('Change','change'))
+ +(o.unwritten?'':row('copy-code','Recovery code','You said you wrote it down.',btn('Show code','known')))
  +row('copy-not','Not in the copy','Settings, passwords and keys. On a new computer you set these up again.')
  +row('copy-off','Stop the daily copy','What was copied stays in its folder, and your code still opens it.',btn('Turn off','off'));
-const codeBox=()=>'<dialog class="dialog dialog-fit ui-bottom-close" id="copy-dialog" aria-labelledby="copy-dialog-h"><h2 id="copy-dialog-h">Your recovery code</h2><div class="dialog-body stack"><p>Write it down or save it in your password manager, not only on this computer.</p><p class="code-show" data-key="copy-code-value">'+CODE+'</p><p class="meta">If this computer is lost, only this code opens the copy. orch can’t make it again.</p></div><div class="actions">'+'<button type="button" class="btn ghost" data-copy-go="unwritten">Later</button><button type="button" class="btn outline" autofocus>Copy code</button><button type="button" class="btn primary" data-copy-go="on">I wrote it down</button></div></dialog>';
+const codeBox=known=>'<dialog class="dialog dialog-fit ui-bottom-close" id="copy-dialog" aria-labelledby="copy-dialog-h"><h2 id="copy-dialog-h">Your recovery code</h2><div class="dialog-body stack"><p>Write it down or save it in your password manager, not only on this computer.</p><p class="code-show" data-key="copy-code-value">'+CODE+'</p><p class="meta">If this computer is lost, only this code opens the copy. orch can’t make it again.</p></div><div class="actions">'+'<button type="button" class="btn ghost" data-copy-go="'+(known?'on">Close':'unwritten">Later')+'</button><button type="button" class="btn outline" autofocus>Copy code</button>'+(known?'':'<button type="button" class="btn primary" data-copy-go="on">I wrote it down</button>')+'</div></dialog>';
 function show(st){const u=new URL(location);u.searchParams.set('copy',st);history.replaceState(null,'',u);q.set('copy',st);
- const body=st==='choose'||st==='picked'||st==='other'?choose(st==='other'):st==='on'||st==='code'?on():st==='unwritten'?on({unwritten:true}):st==='busy'?on({busy:true}):st==='failed'?on({failed:true}):head()+row('copy-what','Keep a copy outside this computer',WHAT,btn('Choose a folder','choose'));
+ const body=['choose','picked','other','change'].includes(st)?choose(st==='other',st==='change'):['on','code','known'].includes(st)?on():st==='unwritten'?on({unwritten:true}):st==='busy'?on({busy:true}):st==='failed'?on({failed:true}):head()+row('copy-what','Keep a copy outside this computer',WHAT,btn('Choose a folder','choose'));
  document.getElementById('sync-line').hidden=!['off'].includes(st);
- host.innerHTML='<div class="card sync-card" id="copy-card" aria-busy="false">'+body+'</div>'+(st==='code'?codeBox():'');
- const d=document.getElementById('copy-dialog');if(d){d.addEventListener('close',()=>{if(q.get('copy')==='code')show('unwritten')});(window.orch?.open||(x=>x.showModal()))(d)}}
+ host.innerHTML='<div class="card sync-card" id="copy-card" aria-busy="false">'+body+'</div>'+(st==='code'||st==='known'?codeBox(st==='known'):'');
+ const d=document.getElementById('copy-dialog');if(d){d.addEventListener('close',()=>{if(q.get('copy')==='code')show('unwritten');if(q.get('copy')==='known')show('on')});(window.orch?.open||(x=>x.showModal()))(d)}}
 host.addEventListener('click',e=>{const b=e.target.closest('[data-copy-go]');if(b)show(b.dataset.copyGo)});
 show(q.get('copy')||'off');
 })();
