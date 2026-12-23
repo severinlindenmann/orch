@@ -506,7 +506,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "A ticket with a draft, mockup or design always waits for you.",
-    "An epic whose sub-tickets are still open waits for them and comes to Check by itself when the last one is finished."
+    "Each ticket of an epic has its own helper, one after the other. The epic waits for them and comes to Check by itself when the last one is finished."
    ],
    "related": [
     "ticket-life",
@@ -730,8 +730,8 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "helper",
-     "text": "The space's lead helper may hold several tickets at once",
-     "detail": "It takes each one the same way every helper takes a ticket, so no ticket ever has two helpers. Its own session and every ticket it holds count as one helper.",
+     "text": "A lead you started by hand may hold several tickets at once",
+     "detail": "A lead that orch started takes none: it sends a helper off, so each ticket has its own session. No ticket ever has two helpers. The lead and every ticket it holds count as one helper.",
      "branch": [
       {
        "if": "The lead stops",
@@ -816,7 +816,7 @@ window.DOCS_SAMPLE = {
      ],
      [
       "orch space hold \"<space>\" <ticket>",
-      "the lead holds a ticket (release: lets it go)"
+      "a lead started by hand holds a ticket (release: lets it go)"
      ],
      [
       "orch space run \"<space>\" d1 d2 d3 --after d2=d1",
@@ -917,8 +917,22 @@ window.DOCS_SAMPLE = {
      "text": "A ticket is finished or only waits",
      "branch": [
       {
-       "if": "Its helper is idle",
-       "then": "The helper is closed so another can start"
+       "if": "Finished, quiet for 10 minutes",
+       "then": "It ends; the next starts fresh"
+      },
+      {
+       "if": "It only waits",
+       "then": "Closed after an hour; fresh after a day"
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "A helper crashed twice in a row",
+     "branch": [
+      {
+       "if": "Until you start it or write",
+       "then": "No start by itself that day"
       }
      ]
     },
@@ -1379,7 +1393,8 @@ window.DOCS_SAMPLE = {
       },
       {
        "who": "server",
-       "text": "Relay checks the two may talk"
+       "text": "Relay checks the two may talk",
+       "detail": "Another company's workspace too, texts only, while the admins of both relays have the link on."
       },
       {
        "who": "other",
@@ -1840,7 +1855,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Small web apps go online too: the server tests and starts the new version and keeps the old one running if it fails. Apps are not locked: they are private by link unless the admin allows public ones.",
-    "Pin the files and apps you open often: they stay on top of the Publish page. Pins are kept on this computer only, so they work while the server can't be reached; stopping a share takes its pin away."
+    "Pin the files and apps you open often: they stay on top of the Publish page. Pins are kept on this computer only, so they work while the server can't be reached; stopping a share takes its pin away.",
+    "Chats show a small preview of the link: a cropped picture, or the kind of file, never its name. The preview is not locked, the file is. Turn it off in Settings, or for one file."
    ],
    "related": [
     "safety"
@@ -1850,6 +1866,10 @@ window.DOCS_SAMPLE = {
      [
       "orch publish file report.pdf",
       "a private link, kept 7 days"
+     ],
+     [
+      "orch publish file <file> --no-preview",
+      "chats show no preview"
      ],
      [
       "orch publish app <folder>",
@@ -3082,8 +3102,8 @@ window.DOCS_SAMPLE = {
       "only when you ask"
      ],
      [
-      "orch usage pace on",
-      "use the subscription furthest behind its even weekly pace first"
+      "orch usage pace off",
+      "keep your own order of the subscriptions"
      ],
      [
       "orch usage show copilot on",

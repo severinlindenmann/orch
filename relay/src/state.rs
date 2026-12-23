@@ -253,6 +253,7 @@ impl App {
         crate::relaycard::ensure(&mut conn, &key, &cfg.public_url).map_err(|e| e.to_string())?;
         crate::partners::init(&conn).map_err(|e| e.to_string())?;
         crate::fed::init(&conn).map_err(|e| e.to_string())?;
+        crate::fedlinks::init(&conn).map_err(|e| e.to_string())?;
         if let Ok(Some(crate::relaycard::KeyState::Lost)) = crate::relaycard::load(&conn, &key) {
             tracing::warn!("this relay's keys are lost: no relay card is served; run `orch-relay admin keys new --confirm-lost`");
         }

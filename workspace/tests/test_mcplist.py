@@ -6,7 +6,7 @@ import tomllib
 
 import pytest
 
-from orch import adapters, config, mcplist, msgtrust, net, runs
+from orch import adapters, addons, config, mcplist, msgtrust, net, runs
 
 
 def _ws(root, servers):
@@ -180,6 +180,15 @@ def test_the_setting_is_a_persons(proj, run):
     assert run("config", "set", "workspace.tool_mcp", "on", "--by", "human:t")[0] == 0
     assert mcplist.tool_mcp(proj) == "on"
     assert run("config", "get", "workspace.tool_mcp")[1].strip().startswith("on")
+
+
+def test_the_answer_names_the_relay_admin_only_with_the_relay_on(proj, run, monkeypatch):
+    """ORCH-4849 (R1.1): a workspace that never turned the relay on hears nothing about it."""
+    off = ("config", "set", "workspace.tool_mcp", "off", "--by", "human:t")
+    code, out, _ = run(*off)
+    assert code == 0 and "helpers get only the workspace's MCP servers." in out and "relay" not in out
+    monkeypatch.setattr(addons, "active", lambda root: {"relay": {}})
+    assert "MCP servers and the ones the relay admin shared." in run(*off)[1]
 
 
 # ------------------------------------------------------------------------------------- the handover
