@@ -64,6 +64,14 @@ def test_the_name_of_an_element_is_no_secret(line):
         f"{{'data-key':{LETTERS}}}",
         "{'data-key':" + "hunter2}",
         "data-key: " + "sunshine",
+        '<div data-key="' + 'mabelitorunasedo">',  # 16 letters in one run: no word of a name
+        '<div data-key="card-' + 'mzkrtwqp">',  # eight consonants in a row
+        "{'data-key':'card-' + " + LETTERS + "}",
+        "{'data-key':" + "mzkrtwqpa}",
+        "{'data-key':" + "aXbYcZdWeQ}",
+        "[data-key=" + "mzkrtwqp]",
+        "data-key: '" + "blue-river-stone'",  # a line of settings, no page and no script
+        'data-key = "' + 'blue-river-stone"',
         f"""[data-key="card-' + {RANDOM} + '"]""",
         f"{{'data-key':'card', {RANDOM}}}",
         f"""{{'data-key':'card', "{RANDOM}"}}""",

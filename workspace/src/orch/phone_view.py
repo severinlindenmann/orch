@@ -295,17 +295,37 @@ _DOM_PLUS = re.compile(r"[ \t]*+\+[ \t]*+")
 _DOM_VAR = re.compile(r"[A-Za-z_$][\w$]{0,40}+(?:\??\.[A-Za-z_$][\w$]{0,40}+){0,5}+")
 _DOM_FIRST = re.compile(r"[a-z][A-Za-z]{0,11}+(?:\??\.[a-z][A-Za-z]{0,11}+){0,3}+(?=[ \t]*+[+},])")
 _DOM_GLUE = re.compile(rf"{_DOM_SEP}++")  # the `'-'` between two variables
+_DOM_LETTERS = re.compile(r"[A-Za-z]++")
+_DOM_CAMEL = re.compile(r"[A-Z]?[a-z]++|[A-Z]++")
 _DOM_NEXT = re.compile(r"[\s,;)\]}>\"'`]{0,20}+([A-Za-z0-9+/=_~-]*+)")
 
 
+def _dom_random(value: str) -> bool:
+    """Does a run of letters read like random ones: over 15 letters without a capital between, six consonants
+    in a row, or capitals all over (`aXbYcZdWeQ`)? A word of a name or a variable does not."""
+    for run in _DOM_LETTERS.findall(value):
+        parts = _DOM_CAMEL.findall(run)
+        if len(parts) > 5 or max(map(len, parts)) > 15 or secretscan._CONSONANTS.search(run):
+            return True
+    return False
+
+
 def _dom_name(text: str, head) -> int | None:
-    """Where the value of a `data-key` ends when it is the name of an element (see _DOM_NAME), else None."""
+    """Where the value of a `data-key` ends when it is the name of an element (see _DOM_NAME), else None. Only
+    as a page or a script writes it: `data-key=` with no blank, or the quoted `'data-key':`. A line of
+    settings (`data-key: x`, `data-key = "x"`) keeps the full rule."""
     if head.group(1) != "data-key":
         return None
+    script = head.group("sep") == ":" and head.group(2).lstrip("\\")[:1] in ("'", '"')
+    if not script and head.group(2) != "=":
+        return None
+    end = _dom_end(text, head, _DOM_FIRST.match(text, head.end()) if script else None)
+    return None if end is None or _dom_random(text[head.end() : end]) else end
+
+
+def _dom_end(text: str, head, first) -> int | None:
+    """Where the value ends by its form alone; `first` is the variable it starts with, if any."""
     pos = head.end()
-    first = None
-    if head.group("sep") == ":" and head.group(2)[:1] in ("'", '"'):
-        first = _DOM_FIRST.match(text, pos)
     if first is None and _DOM_QUOTE.match(text, pos) is None:
         # [data-key=device-link]: without quotes only in a selector
         m = _DOM_NAME.match(text, pos) if head.start() and text[head.start() - 1] == "[" else None
