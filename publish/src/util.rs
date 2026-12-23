@@ -59,6 +59,44 @@ fn name_delim(c: u8) -> bool {
     matches!(c, b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
 }
 
+/// ORCH-4843: refused access keys of one kind, for the server log: one line a minute at most, with how many since the
+/// last line, so probing shows and a flood of calls cannot fill the log. Never the value that was tried.
+pub struct Refusals {
+    last: Option<i64>,
+    count: u64,
+}
+
+impl Refusals {
+    #[allow(clippy::new_without_default)] // `const`, for a static
+    pub const fn new() -> Self {
+        Refusals {
+            last: None,
+            count: 0,
+        }
+    }
+
+    /// Count one refusal at `now` (seconds). `Some(n)`: write a line now, for `n` refusals.
+    pub fn hit(&mut self, now: i64) -> Option<u64> {
+        self.count += 1;
+        if self.last.is_some_and(|l| (0..60).contains(&(now - l))) {
+            return None;
+        }
+        self.last = Some(now);
+        Some(std::mem::take(&mut self.count))
+    }
+}
+
+/// Count a refused access key and write the log line when one is due. `what`: "admin" or "workspace".
+pub fn refused_key(seen: &std::sync::Mutex<Refusals>, what: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let due = seen.lock().unwrap_or_else(|e| e.into_inner()).hit(now);
+    if let Some(n) = due {
+        tracing::warn!("refused {n} {what} call(s) with a wrong access key since the last line");
+    }
+}
+
 /// Elements whose content is text, not markup (raw text / RCDATA).
 const RAW_TEXT: [&[u8]; 9] = [
     b"script",
@@ -378,6 +416,35 @@ fn too_many_marks(d: &str) -> bool {
         }
     }
     false
+}
+
+/// A name as one plain line for a chat preview: characters `good_char` refuses are left out, spaces joined, cut
+/// at `max` characters.
+pub fn plain_line(s: &str, max: usize) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let s: String = s
+        .nfc()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| good_char(*c))
+        .collect();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= max {
+        return s;
+    }
+    let cut: String = s.chars().take(max - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// Plain one-line text with the rules of a description, up to `max` characters.
+pub fn valid_line(d: &str, max: usize, field: &str) -> Result<String, String> {
+    use unicode_normalization::UnicodeNormalization;
+    let d: String = d.trim().nfc().collect();
+    if d.chars().count() > max || !d.chars().all(good_char) || too_many_marks(&d) {
+        return Err(format!(
+            "`{field}` must be plain text on one line, at most {max} characters."
+        ));
+    }
+    Ok(d)
 }
 
 /// Plain one-line text, up to 280 characters (own or admin-written).
@@ -892,5 +959,17 @@ mod health_tests {
         assert_eq!(health_line(Some("  ")), "ok");
         assert_eq!(health_line(Some("b3b88f76")), "ok b3b88f76");
         assert_eq!(health_line(Some("32 b3b88f76\n<x>")), "ok 32 b3b88f76x");
+    }
+
+    #[test]
+    fn refused_keys_make_one_log_line_a_minute() {
+        let mut r = super::Refusals::new();
+        assert_eq!(r.hit(1000), Some(1));
+        assert_eq!(r.hit(1001), None);
+        assert_eq!(r.hit(1059), None);
+        assert_eq!(r.hit(1060), Some(3));
+        assert_eq!(r.hit(1119), None);
+        // the clock was set back: a line, not silence
+        assert_eq!(r.hit(5), Some(2));
     }
 }

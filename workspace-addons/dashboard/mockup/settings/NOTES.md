@@ -1,5 +1,13 @@
 # settings redesign notes
 
+## Only what applies (ORCH-4899, the owner's pick A)
+
+- Safety rules (`settings-safety.html`): one plain sentence, then the closed line **For software projects** with
+  Protected machines and iPhone app builds; its small text names the rules and how many machines are protected.
+- Working copies: a folder with no saved earlier versions shows one sentence and no controls
+  (`settings-copies-none.html`); every other folder keeps the choices (`settings-copies.html`).
+- Your helper (`settings-helper.html`): a helper tool that is not found has a **How to install** link to its own page.
+
 ## The Marketplace (ORCH-4319, the owner's pick B on ORCH-3575)
 
 - The Add-ons tab (`settings.html`) is ONE list of every add-on, a card per tier from orch's marketplace index
@@ -66,7 +74,7 @@
 ## New parts (ORCH-4150 part B)
 
 - Limits starts with **Budget for this workspace**: one read-only line, "N % of this week's budget used, on pace"
-  while Usage reports the accounts, else "Each account has its own limit."; "Change in Usage" when Usage is on.
+  while Usage reports the accounts, else "Each account has its own stop or limit."; "Change in Usage" when Usage is on.
 - Your helper: **Model for each kind of work**, one row per kind (orch picks, or Small / Big / Biggest / Design
   model with the model's name). Only you. A model picked on a ticket still comes first.
 - What helpers may do: **When helpers ask you**, the list helpers read before they ask (`.orch/ask-when.md`);
@@ -370,9 +378,9 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 
 ## A check file that waits for the person (#1549)
 
-- `settings-helper.html` › What helpers need: "Databricks dev" says `Not approved yet` (warning tone) with one
-  `Approve` button; the window (`dialog-approve`) shows what the check runs with Copy, one line on what happens next,
-  `[Cancel] [Approve]`. Same window from the Home banner (`home.html?login=approve`).
+- `settings-helper.html` › What helpers need: "Databricks dev" says `Not allowed yet` (warning tone) with one
+  `Allow` button; the window (`dialog-approve`) shows what the check runs with Copy, one line on what happens next,
+  `[Cancel] [Allow]`. Same window from the Home banner (`home.html?login=approve`).
 
 ## Plain terminal switch in People, description once (ORCH-1684, 25 Nov)
 
@@ -442,7 +450,7 @@ tab the order is: what most people change first, rare things last.
 | Relay | Relay on or off · Remove | The add-on itself | `addon.set`, `addon.uninstall` | `addon_set_restart.test.js` | Relay tab, last (moved here: W-059) |
 | Add-ons › any add-on | On or off · Remove | The add-on itself | `addon.set`, `addon.uninstall` | `addon_set_restart.test.js`, `addon_names_catalogue.test.js` | That add-on's Settings page |
 | Add-ons › Backup | Where to keep a copy · address · Check connection · Sync every · Sync now | Where the backup goes | `addon.act` (sync verbs) | `sync_card.test.js`, `workspace-addons/sync/tests/test_cli.py` | Backup settings (moved from General and from the Backup page: W-058d) |
-| Add-ons › Publish | Owner shown · Shared pages: show workspace name and icon | How a shared page looks | `look.shared` | `test_look.py`, `settings_shared_pages.test.js` | Publish settings (moved from General: W-059) |
+| Add-ons › Publish | Owner shown · Shared pages: show workspace name and icon · show a preview in chats | How a shared page and its link in a chat look | `look.shared`, `look.previews` | `test_look.py`, `settings_shared_pages.test.js` | Publish settings (moved from General: W-059) |
 | Add-ons › Pull requests | Put new versions live without my click | A green release goes live by itself | `release_merge.set` | `test_act.py`, `test_release_switch.py` | Pull requests settings |
 | Add-ons › an add-on with a live screen | Let me type into the helper's screen | Typing into the helper's live screen | `typing.set` | `test_settings_ui.py` | That add-on's Settings page (a plain row, no "More settings") |
 | About & updates | Update · Update by itself · tools · companion download | The installed release and its updates | `update.auto`, update start | `auto_update.test.js`, `test_auto_update.py`, `test_selfupdate.py` | About & updates |
@@ -466,10 +474,17 @@ the page is new work, not a move, and was not built here.
   (invite: "Work here" / "Work here and manage people"); an invite link works once for 24 hours; the first-person
   setup link and a recovery link work once for 10 minutes.
 
+## A part that did not load (ORCH-4856)
+
+- Allowed without asking, Signed-in devices and Password sign-in: one row in the part's own card (`.card-row`,
+  role alert): one plain sentence ("The list of allowed commands could not be loaded.") and **Try again**. Never
+  "None yet" for a list that was not read. The page asks again by itself at most once a minute.
+- When neither Sign-in read answered, only Signed-in devices says it; its Try again asks for both.
+
 ## Inbox (ORCH-4002)
 
-- `settings-inbox.html`: Settings > Inbox, one switch and level per source, locked until 30 decisions, with the
-  accepted count. Made from the running dashboard on sample data.
+- `settings-inbox.html`: Settings > Inbox, one switch and level per source, open from the start (ORCH-4547),
+  with the accepted count. Mail is shown just turned on: a source from outside says its safety note once. Made from the running dashboard on sample data.
 
 ## Made here (ORCH-4321)
 
@@ -478,3 +493,5 @@ the page is new work, not a move, and was not built here.
   A helper made it here." with Look at it. Its open row is the card of the owner's pick B (ORCH-3575): made in this
   workspace by whom, what it adds, what it may touch, Turn on / Not now. A changed one shows "Changed", what changed
   (files and the diff) and Turn on again. The "Make your own" box of draft B is Later (concept section 9).
+- Turn on for such an add-on anywhere else (All add-ons, its settings page, its page while it is off) opens this card;
+  the click there turns it on (ORCH-4743).

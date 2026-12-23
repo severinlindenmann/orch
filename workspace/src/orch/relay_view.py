@@ -23,6 +23,7 @@ SENT_MAX = 400  # lines kept in the sent log
 SENT_PEER_DAYS = 30
 SENT_PEER_MAX = 10000  # a size bound only: far above the messages a workspace sends to others in 30 days
 SENT_TEXT_MAX = 20000  # a text's own limit on the wire (message.schema.json): the sent log keeps all of it
+SENT_LINES_MAX = 20  # newest messages to other workspaces `orch ticket show` lists for one ticket
 THREAD_MAX = 500  # newest relay items of one workspace's conversation in Chat (the stored thread's own cap)
 MESSAGE_ID = re.compile(r"m_[a-z0-9]{16}")
 KINDS = {
@@ -601,8 +602,11 @@ def _peer_items(
         at = str(m.get("created_at") or "")
         item: dict = {"id": str(m["id"]), "who": "them", "at": _stamp(at) or "-"}
         rto = m.get("reply_to")
-        if m["type"] in ("text", "file") and not note and isinstance(rto, str) and MESSAGE_ID.fullmatch(rto):
-            item["reply_to"] = rto  # what it answers (the conversation links the two)
+        result = note and body["update"]["kind"] == "result"  # ORCH-4711: the result of what we asked
+        answers_ours = m["type"] in ("text", "file") and (not note or result)
+        if answers_ours and isinstance(rto, str) and MESSAGE_ID.fullmatch(rto):
+            if not result:
+                item["reply_to"] = rto  # what it answers (the conversation links the two)
             key = (str(m["from"]), rto)
             if key not in answers or at < answers[key][1]:
                 answers[key] = (str(m["id"]), at)
@@ -673,12 +677,19 @@ def _peer_items(
             item["state"] = {"label": "Not sent yet", "tone": "warn"}
         elif (got.get(e["id"]) or {}).get("state") == "declined":  # ORCH-2189: their person said no
             item["state"] = {"label": relay.DECLINED, "tone": "warn"}
-        elif (st := (got.get(e["id"]) or {}).get("state")) in ("allowed", "failed", "result"):
+        elif (st := (got.get(e["id"]) or {}).get("state")) in (
+            "allowed",
+            "failed",
+            "result",
+            "not_delivered",
+        ):
             # ORCH-2530: their person allowed the task, their helper could not start, or the result came back
             item["state"] = {
                 "label": relay.receipt_label(got[e["id"]]),
-                "tone": "warn" if st == "failed" else "good",
+                "tone": "warn" if st in ("failed", "not_delivered") else "good",
             }
+        elif st == "undelivered":  # ORCH-3386: it never reached the other company
+            item["state"] = {"label": relay.NOT_DELIVERED, "tone": "warn"}
         elif answer:  # ORCH-3017: their reply names this message; the conversation links to it
             item["state"] = {"label": ANSWERED, "tone": "good"}
             item["answer"] = answer[0]
@@ -694,6 +705,37 @@ def _peer_items(
             item["state"] = {"label": "Sent", "tone": "good"}
         add(pid, at, item)
     return by_peer
+
+
+def sent_lines(root: Path, tid: str) -> list[str]:
+    """ORCH-4711: where each message sent to another workspace for ticket `tid` is now (`orch ticket show`):
+    "Reports: On their ticket RPT-12 - Can you check the numbers?". The state is the conversation's own
+    (_peer_items), so both say the same. Empty, and no other file read, when none was sent."""
+    mine = [e for e in _sent(root) if e.get("ticket") == tid and str(e.get("to", "")).startswith("ws_")]
+    mine = [e for e in mine if not e.get("update")][-SENT_LINES_MAX:]
+    if not mine:
+        return []
+    picked = {r["id"]: r for r in relay.pickups(root)}
+    handled = relay.seen(root, strict=False)
+    states = {
+        it["id"]: it
+        for rows in _peer_items(root, _received(root), mine, picked, handled).values()
+        for _, it in rows
+        if it["who"] == "you"
+    }
+    out = []
+    for e in mine:
+        it = states.get(str(e["id"]))
+        if it is None:
+            continue
+        label = it["state"]["label"]
+        where = next((d["value"] for d in it.get("detail") or [] if d.get("label") == "Delivered"), "")
+        if where and where != "Delivered":
+            label += f", {where[0].lower()}{where[1:]}"
+        out.append(
+            f"{plain(relay.name_of(root, e['to']), 60)}: {label} - {plain(e.get('preview') or '-', 80)}"
+        )
+    return out
 
 
 def thread(root: Path, ws: str) -> list[dict]:
@@ -796,17 +838,51 @@ def view(root: Path) -> dict:
 NEW_CONTACT_DAYS = 3
 
 
+def _set_aside_rows(root: Path, now: dt.datetime) -> list[dict]:
+    """ORCH-4802: a message orch could not handle and set aside, for relay.SET_ASIDE_DAYS: who sent it and
+    why. Not its words (they may be what was refused)."""
+    rows = []
+    for mid, rec in relay.set_aside(root).items():
+        try:
+            at = dt.datetime.fromisoformat(str(rec.get("at")).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if (
+            not re.fullmatch(r"m_[a-z0-9]{16}", mid)
+            or at.tzinfo is None
+            or now - at > dt.timedelta(days=relay.SET_ASIDE_DAYS)
+        ):
+            continue
+        who = plain(relay._shown_name(root, str(rec.get("from")), "another workspace"), 60)
+        why = plain(str(rec.get("why") or ""), 300)
+        rows.append(
+            {
+                "id": f"relay:set-aside:{mid}",
+                "source": "relay",
+                "kind": "relay:set-aside",
+                "ticket": None,
+                "title": f"A message from {who} was not handled",
+                "text": plain(f"{why} It was set aside so the next messages still arrive.", 480),
+                "tone": "warn",
+                "since": at.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "cli": f"orch relay done {mid}",
+                "actions": [{"label": "OK", "verb": "done", "target": mid}],
+            }
+        )
+    return rows
+
+
 def needs(root: Path, now: dt.datetime | None = None) -> list[dict]:
     """Home rows (contracts/needs.schema.json) for a workspace the admin paired and this one took in on its
     first message (RP3 A): one quiet line each, for three days; OK puts it off for the day. No network."""
     from orch import msgtrust
 
     now = now or dt.datetime.now(dt.UTC)
-    rows = []
+    rows = _set_aside_rows(root, now)
     try:
         known = msgtrust.contacts(root)
     except Refused:  # turned on but not connected to a relay yet: nobody new, and nothing wrong to say
-        return []
+        return rows
     for c in known:
         if c.get("kind") == "phone" and c.get("state") == "changed":
             name = plain(c.get("name") or "Your device", 60)

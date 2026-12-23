@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import drivers, onetime, service, store, watch
+from . import afterupdate, drivers, onetime, service, store, watch
 from .store import Refused
 
 START_WAIT_TRIES = 12  # after start / restart: look up to 12 x 0.25 s before saying it did not stay running
@@ -143,6 +143,7 @@ def _spec(root: Path, rec: dict, wid: str | None = None, strict: bool = True) ->
         log=log,
         auto=bool(rec.get("auto")),
         env=env,
+        closes_itself=rec.get("closes_itself") is True,
         external=ext["entry"] if ext else None,
         external_path=Path(ext["path"]) if ext and ext.get("path") else None,
     )
@@ -590,6 +591,8 @@ def cmd_add(args, root: Path) -> int:
         "auto": bool(args.auto),
         "created_at": store.now(),
     }
+    if args.closes_itself:
+        rec["closes_itself"] = True
     port = store.check_port(args.port)
     if port is not None:
         rec["port"] = port
@@ -1022,6 +1025,7 @@ def refresh_pass(root: Path) -> list[str]:
                     watch.note_own_start(root, drv, spec)  # a reload is no stop of its own
                 said.append(f"{rec['name']}: now runs at normal priority (its entry was from an older orch).")
         except Exception as e:  # noqa: BLE001 - one job never stops the others
+            afterupdate.owe(root, rec["id"])  # it may be stopped now: the next rounds start it (ORCH-4727)
             said.append(f"{rec['name']}: could not bring its entry up to date ({str(e)[:200]}).")
     return said
 
@@ -1071,7 +1075,10 @@ def run(args) -> int:
         def one_round() -> None:
             if fresh:
                 fresh.clear()
-                for line in refresh_pass(root):
+                for line in [*refresh_pass(root), *afterupdate.run(root, first=True)]:
+                    print(f"{store.now()} {line}", flush=True)
+            else:
+                for line in afterupdate.run(root):
                     print(f"{store.now()} {line}", flush=True)
             _checker_round(root)
 
@@ -1143,6 +1150,7 @@ def main(argv=None) -> int:
     s.add_argument("--cwd")
     s.add_argument("--auto", action="store_true")
     s.add_argument("--start", action="store_true")
+    s.add_argument("--closes-itself", action="store_true")
     s = p("share")
     s.add_argument("folder")
     s.add_argument("--ticket", required=True)

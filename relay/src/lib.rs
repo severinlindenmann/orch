@@ -6,6 +6,7 @@ pub mod crypto;
 pub mod error;
 pub mod fanout;
 pub mod fed;
+pub mod fedlinks;
 pub mod fedwire;
 pub mod feed;
 pub mod gateways;
@@ -15,6 +16,8 @@ pub mod listen;
 pub mod look;
 pub mod mac;
 pub mod macsig;
+pub mod mcpclient;
+pub mod mcpreturn;
 pub mod msgsig;
 pub mod msgv2;
 pub mod msgv2_api;
@@ -49,6 +52,7 @@ pub mod webhook_proof;
 pub mod webhooks;
 pub mod webpush;
 pub mod wipe;
+pub mod wslimits;
 
 use std::time::Duration;
 
@@ -63,7 +67,7 @@ pub fn spawn_purge(app: state::AppState) {
             loop {
                 let a = app.clone();
                 let n = tokio::task::spawn_blocking(move || {
-                    store::purge_batch(&a.db.lock().unwrap(), at)
+                    store::purge_batch(&a.db.lock().unwrap(), &a.key, at)
                 })
                 .await;
                 match n {
@@ -84,7 +88,7 @@ pub fn spawn_purge(app: state::AppState) {
             let a = app.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 let c = a.db.lock().unwrap();
-                match store::purge(&c, &a.cfg.data_dir, at) {
+                match store::purge(&c, &a.key, &a.cfg.data_dir, at) {
                     Ok((m, b)) if batched + m + b > 0 => {
                         tracing::info!("purged {} messages, {b} blobs", batched + m)
                     }

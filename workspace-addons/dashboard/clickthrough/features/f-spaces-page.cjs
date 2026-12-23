@@ -8,6 +8,10 @@ module.exports = {
     'space.remove', 'space.finish', 'space.reopen'],
   async run({ page, open, reload, act, must, seen }) {
     await open('#spaces');
+    await page.locator('#content h1', { hasText: 'Spaces' }).waitFor();
+    await page.locator('[data-key="spaces-loading"]').waitFor({ state: 'detached' });
+    // no open space yet: one New space button, on top
+    if (!await page.locator('a.space-card').count()) must(await page.locator('#content').getByRole('button', { name: /New space/ }).count() === 1, 'the empty list has more than one New space button');
     await page.getByRole('button', { name: 'New space' }).first().click();
     const dlg = page.locator('dialog[open]');
     await dlg.getByPlaceholder('Summer camp 2027').fill('Summer camp 2027');
@@ -16,6 +20,11 @@ module.exports = {
     await page.waitForFunction(() => /^#space\/s_[a-z0-9]+$/.test(location.hash));
     const where = await page.evaluate(() => location.hash);
     await seen(['Forty children, two weeks in July']);
+    // the name is the headline, the goal the line under it; the empty plan names no command
+    must((await page.locator('.space-head h1').innerText()).trim() === 'Summer camp 2027', 'the headline of the space is not its name');
+    must(await page.locator('.space-head .space-goal').isVisible(), 'the goal is not under the name');
+    must((await page.locator('[data-key="space-empty"]').innerText()).includes('make a new ticket in this space'), 'the empty plan does not say how to add work');
+    must(!(await page.locator('[data-key="space-empty"]').innerText()).includes('orch '), 'the empty plan names a command');
 
     // two tasks from the add line (Enter adds)
     const add = page.getByPlaceholder(/Add a task and press Enter/);
@@ -42,12 +51,12 @@ module.exports = {
     must((await later.innerText()).includes('Ask the parents for the forms'), 'the to-do is not under Later after a reload');
 
     // open it in place and write its note (saved when the box is left)
-    await page.getByRole('button', { name: 'Ask the parents for the forms' }).click();
+    await page.getByRole('button', { name: 'Ask the parents for the forms', exact: true }).click();
     const note = page.locator('textarea[data-sp-note]');
     await note.fill('Forms are on the school website.');
     await act('space.todo', () => note.evaluate(n => n.blur()));
     await reload();
-    await page.getByRole('button', { name: 'Ask the parents for the forms' }).click();
+    await page.getByRole('button', { name: 'Ask the parents for the forms', exact: true }).click();
     must(await page.locator('textarea[data-sp-note]').inputValue() === 'Forms are on the school website.', 'the note is gone after a reload');
 
     // rename the space from its ⋯ menu

@@ -120,6 +120,19 @@ def plain(cmd, result):
     return "\n".join(f"{k}: {_value(v)}" for k, v in result.items())
 
 
+def _guard_mac_file(root: Path, data: bytes) -> None:
+    """A file from the person's Mac never leaves the workspace (contracts/mac.md §2.1). An order's texts do: they
+    go to the phone as cards and to another workspace with a handed-over task."""
+    try:
+        from orch import errors, macheld
+    except ImportError:  # a standalone checkout of this package (its own tests): nothing came from a Mac
+        return
+    try:
+        macheld.refuse_if_held(root, data)
+    except errors.Refused as error:
+        raise Refused(str(error), "refused") from None
+
+
 def _guard_watcher_stop(root: Path) -> None:
     """Core skips its helper-shell guard for `orch factory stop` (a stop review is no service change); the watcher
     stop is one, so it is checked here, after parsing. Installed add-ons run inside orch's environment; only a
@@ -244,6 +257,7 @@ def main(argv=None):
                 if args.file
                 else b""
             )
+            _guard_mac_file(root, data)
             target = args.title if args.cmd == "idea" else args.order
             fn = {
                 "idea": commands.idea,
