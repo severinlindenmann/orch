@@ -16,9 +16,15 @@ struct StartView: View {
     /// Only the newest check writes its dots: an older, slower one never paints over it (ORCH-3999).
     @State private var checkRun = 0
     @State private var checkedAt: Date?
+    /// Hidden (N) is open (ORCH-4525); closed whenever the app starts.
+    @State private var awayOpen = false
 
     /// Only workspaces with a dashboard or a pinned page (ORCH-3999).
-    private var rows: [StartRow] { StartRules.shown(StartRules.rows(model.workspaces)) }
+    private var rows: [StartRow] { StartRules.listed(StartRules.rows(model.workspaces)) }
+    /// The ones the person hid, the same on every surface (ORCH-4525).
+    private var away: [StartRow] { StartRules.away(StartRules.rows(model.workspaces)) }
+    /// The workspaces whose dot is on the screen: the hint under the list explains only those.
+    private var dotIds: Set<String> { Set((rows + (awayOpen ? away : [])).map(\.id)) }
 
     var body: some View {
         NavigationStack {
@@ -28,12 +34,14 @@ struct StartView: View {
                     if model.workspaces.isEmpty {
                         Text("No workspaces yet. Add one in Settings.").themeFont(15).foregroundStyle(Theme.muted)
                             .accessibilityIdentifier("start-empty")
-                    } else if rows.isEmpty {
+                    } else if rows.isEmpty && away.isEmpty {
                         Text(StartRules.empty).themeFont(15).foregroundStyle(Theme.muted)
                             .accessibilityIdentifier("start-empty")
                     }
-                    ForEach(rows) { row in card(row) }
-                    if StartRules.showsPrivateHint(reach) {
+                    TapProblemLine()
+                    ForEach(rows) { row in hideable(row) }
+                    if !away.isEmpty { awayList }
+                    if StartRules.showsPrivateHint(reach.filter { dotIds.contains($0.key) }) {
                         Text(StartRules.privateHint).themeFont(13).foregroundStyle(Theme.muted)
                             .accessibilityIdentifier("start-private-hint")
                     }
@@ -42,7 +50,7 @@ struct StartView: View {
             .background(Theme.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .refreshable { await model.refresh(); Task { await checkAll() } }
-            .task(id: rows.compactMap(\.dashboard).map(\.absoluteString)) { await checkAll() }
+            .task(id: (rows + away).compactMap(\.dashboard).map(\.absoluteString)) { await checkAll() }
             // ORCH-3999: checked again whenever Start shows, the app comes back, or the network changes (the private
             // network turned on after the first check left every dot on "not reachable")
             .onAppear { if checkedAt.map({ Date().timeIntervalSince($0) > 10 }) ?? true { Task { await checkAll() } } }
@@ -58,13 +66,82 @@ struct StartView: View {
         }
     }
 
+    /// A card with Hide behind a swipe to the left and a long press; an older relay keeps no hidden ones: no Hide.
+    @ViewBuilder private func hideable(_ row: StartRow) -> some View {
+        if row.hidden == nil { card(row) } else {
+            card(row).swipeToHide(id: row.id) { setHidden(row, true) }
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+        }
+    }
+
+    private func setHidden(_ row: StartRow, _ hidden: Bool) { Task { await model.setHidden(row.id, hidden) } }
+
+    /// Hidden (N) at the end of the list: closed, one tap opens it; Show brings a workspace back (ORCH-4525).
+    private var awayList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { awayOpen.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: awayOpen ? "chevron.up" : "chevron.down").themeFont(12, .semibold)
+                    Text(StartRules.awayTitle(away.count)).themeFont(15)
+                    Spacer(minLength: 0)
+                }.foregroundStyle(Theme.muted).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(awayOpen ? "open" : "closed")
+            .accessibilityIdentifier("start-hidden")
+            if awayOpen {
+                VStack(spacing: 0) {
+                    ForEach(away) { row in
+                        if row.id != away.first?.id { Divider().overlay(Theme.border) }
+                        awayRow(row)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.border))
+            }
+        }
+    }
+
+    private func awayRow(_ row: StartRow) -> some View {
+        let r = reach[row.id] ?? .checking
+        return HStack(spacing: 12) {
+            WorkspaceBadge(name: row.name, icon: row.icon, color: row.color, size: 32, id: row.id)
+            if let url = row.dashboard {
+                Button { browsing = BrowserPage(url: url) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.name).themeFont(16, .semibold).foregroundStyle(Theme.text).lineLimit(1)
+                        HStack(spacing: 6) {
+                            Circle().fill(r == .reachable ? Theme.online : Theme.muted).frame(width: 8, height: 8)
+                            Text("Dashboard").themeFont(13)
+                            Image(systemName: "chevron.right").themeFont(10, .semibold)
+                        }.foregroundStyle(Theme.muted)
+                    }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open dashboard of \(row.name), \(r.label)")
+            } else {
+                Text(row.name).themeFont(16, .semibold).foregroundStyle(Theme.text).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button { setHidden(row, false) } label: {
+                Text("Show").themeFont(15, .semibold).foregroundStyle(Theme.text)
+                    .padding(.horizontal, 16).frame(minHeight: 44)
+                    .overlay(Capsule().stroke(Theme.borderStrong)).contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show \(row.name)")
+            .accessibilityIdentifier("start-show-\(row.id)")
+        }.padding(.vertical, 8)
+    }
+
     /// One workspace (ORCH-3999 look): its name with the dashboard as one button on the same line, then its pinned
     /// pages two to a row. No empty line: a workspace with nothing to open is not listed.
     private func card(_ row: StartRow) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 WorkspaceBadge(name: row.name, icon: row.icon, color: row.color, size: 36, id: row.id)
-                Text(row.name).themeFont(18, .semibold).lineLimit(1).layoutPriority(1)
+                nameLine(row)
                 Spacer(minLength: 8)
                 if let url = row.dashboard { dashboardButton(row, url) }
             }
@@ -79,6 +156,12 @@ struct StartView: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.border))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("start-\(row.id)")
+    }
+
+    /// The name carries Hide for VoiceOver: the card itself is a group of buttons, not one element.
+    @ViewBuilder private func nameLine(_ row: StartRow) -> some View {
+        let name = Text(row.name).themeFont(18, .semibold).lineLimit(1).layoutPriority(1)
+        if row.hidden == nil { name } else { name.accessibilityAction(named: "Hide") { setHidden(row, true) } }
     }
 
     /// The dashboard as a small button beside the name: a green dot when this phone gets there now, a grey one when
@@ -128,7 +211,7 @@ struct StartView: View {
     private func checkAll() async {
         checkRun += 1; checkedAt = Date()
         let run = checkRun
-        let targets = rows.compactMap { r in r.dashboard.map { (r.id, $0) } }
+        let targets = (rows + away).compactMap { r in r.dashboard.map { (r.id, $0) } }
         await withTaskGroup(of: (String, DashboardReach).self) { group in
             for (id, url) in targets { group.addTask { (id, await DashboardProbe.shared.reach(url)) } }
             for await (id, r) in group where run == checkRun && r != .checking { reach[id] = r }

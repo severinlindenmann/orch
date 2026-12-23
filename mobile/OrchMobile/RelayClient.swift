@@ -28,6 +28,8 @@ protocol RelayAPI: Sendable {
     /// Redeem an invitation code (an already paired phone gets more workspaces).
     func redeem(code: String) async throws -> RedeemResponse
     func setMute(workspace: String, mute: Mute) async throws -> Workspace
+    /// Hide or show a workspace in this person's lists (ORCH-4525); the mute stays as it is.
+    func setHidden(workspace: String, hidden: Bool) async throws -> Workspace
     func removeWorkspace(_ id: String) async throws
     func turnOffMobileMode(workspace: String) async throws
     func signOut() async throws
@@ -247,6 +249,11 @@ struct URLSessionRelayClient: RelayAPI {
             enum Key: String, CodingKey { case mutedUntil }
         }
         return try JSONCoding.decoder.decode(Workspace.self, from: try await request("PATCH", "/v1/phone/workspaces/\(workspace)", body: Req(mutedUntil: mute.wire)))
+    }
+    func setHidden(workspace: String, hidden: Bool) async throws -> Workspace {
+        guard BlobID.isValid(workspace) else { throw RelayError.api(status: 404, code: "not_found", message: "Workspace not found.") }
+        struct Req: Encodable { let hidden: Bool }   // only this field: the relay leaves the mute alone
+        return try JSONCoding.decoder.decode(Workspace.self, from: try await request("PATCH", "/v1/phone/workspaces/\(workspace)", body: Req(hidden: hidden)))
     }
     /// The "Turn off" of the Mobile mode banner: the relay hands a `mobile_mode_off` request to the workspace.
     func turnOffMobileMode(workspace: String) async throws {

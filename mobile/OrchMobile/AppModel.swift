@@ -818,15 +818,22 @@ final class AppModel {
     /// `generation`: a sign-out or new pairing while the requests ran drops their answers.
     private func load(_ generation: Int) async throws {
         do {
+            let hidesBefore = hideTaps
             async let w = client.workspaces()
             async let q = client.questions()
             let beforeUpdates = updates
             async let u = (try? await client.updates()) ?? beforeUpdates  // an older relay without /updates must not break the rest
             async let st = try? await client.settings()
             // Assign only what changed: an unchanged poll must not redraw (XCUITest idle, battery).
-            let newWorkspaces = try await w, newQuestions0 = try await q.deduplicated(), newUpdates = await u
+            var newWorkspaces = try await w
+            let newQuestions0 = try await q.deduplicated(), newUpdates = await u
             let newSettings = await st
             guard generation == dataGeneration else { return }
+            if hidesBefore != hideTaps {   // a Hide or Show was tapped meanwhile: this list may be from before it
+                for i in newWorkspaces.indices {
+                    if let now = workspace(newWorkspaces[i].id) { newWorkspaces[i].hidden = now.hidden }
+                }
+            }
             if workspaces != newWorkspaces { workspaces = newWorkspaces }
             await warmVerdicts(questions: newQuestions0)   // new ones are checked off the main thread
             let newQuestions = checkedQuestions(newQuestions0)   // after the workspaces: their listed keys are the hints
@@ -1465,6 +1472,30 @@ final class AppModel {
             tapFailed(error, TapRules.muteNotSaved) { [weak self] in await self?.setMute(workspaceId, mute) }
         }
     }
+    /// Hide or Show in the person's lists (ORCH-4525): on the tap, back when the relay says no. Chats, questions and
+    /// pushes of the workspace stay as they are.
+    func setHidden(_ workspaceId: String, _ hidden: Bool) async {
+        haptic(.tick)
+        let before = workspace(workspaceId)?.hidden
+        setLocalHidden(workspaceId, hidden)
+        let tap = hideTaps
+        hideLast[workspaceId] = tap
+        do {
+            let w = try await client.setHidden(workspace: workspaceId, hidden: hidden)
+            guard hideLast[workspaceId] == tap else { return }   // tapped again meanwhile: that tap decides
+            setLocalHidden(w.id, w.hidden ?? hidden)
+            message = nil; tapProblem = nil
+        } catch {
+            guard hideLast[workspaceId] == tap else { return }
+            setLocalHidden(workspaceId, before)
+            tapFailed(error, TapRules.hideNotSaved) { [weak self] in await self?.setHidden(workspaceId, hidden) }
+        }
+    }
+    private func setLocalHidden(_ workspaceId: String, _ hidden: Bool?) {
+        hideTaps += 1
+        guard let i = workspaces.firstIndex(where: { $0.id == workspaceId }), workspaces[i].hidden != hidden else { return }
+        workspaces[i].hidden = hidden
+    }
     private func setLocalMute(_ workspaceId: String, _ until: String?) {
         guard let i = workspaces.firstIndex(where: { $0.id == workspaceId }), workspaces[i].mutedUntil != until else { return }
         workspaces[i].mutedUntil = until
@@ -1472,6 +1503,9 @@ final class AppModel {
     /// Team chat step 2 (ORCH-1175): workspaces the person asked to add, per ticket chat, until the host lists them.
     /// When each was asked; an ask counts for `TeamChatRules.askWindow`, so a refused Add can be tried again.
     var teamAsked: [String: [String: Date]] = [:]
+    /// Counts Hide and Show taps: a list that was on its way meanwhile keeps what the person tapped (ORCH-4525).
+    @ObservationIgnored private var hideTaps = 0
+    @ObservationIgnored private var hideLast: [String: Int] = [:]
     func teamPending(_ workspace: String, _ ticket: String, members: [GroupMember], now: Date = Date()) -> Set<String> {
         TeamChatRules.pending(teamAsked[Self.teamKey(workspace, ticket)] ?? [:], members: members, now: now)
     }

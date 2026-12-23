@@ -29,6 +29,8 @@ struct StartRow: Equatable, Identifiable, Sendable {
     let color: String?
     let dashboard: URL?
     let tiles: [StartTile]
+    /// ORCH-4525: under Hidden (N). nil = an older relay that keeps none: no Hide.
+    var hidden: Bool? = nil
 }
 
 /// Whether the dashboard answers from this phone right now.
@@ -71,7 +73,7 @@ enum StartRules {
         workspaces.map { w in
             let tiles = (w.pins ?? []).prefix(maxTiles).enumerated().compactMap { tile($0.element, index: $0.offset, workspace: w.id) }
             return StartRow(id: w.id, name: w.displayName, icon: w.icon, color: w.color,
-                            dashboard: dashboard(w.dashboardUrl), tiles: tiles)
+                            dashboard: dashboard(w.dashboardUrl), tiles: tiles, hidden: w.hidden)
         }
     }
 
@@ -80,6 +82,12 @@ enum StartRules {
     static func shown(_ rows: [StartRow]) -> [StartRow] {
         rows.filter { $0.dashboard != nil || !$0.tiles.isEmpty }
     }
+
+    /// The cards, and the ones the person hid (ORCH-4525): under Hidden (N) every hidden workspace is listed, also one
+    /// with nothing to open here, so it can always be shown again.
+    static func listed(_ rows: [StartRow]) -> [StartRow] { shown(rows).filter { $0.hidden != true } }
+    static func away(_ rows: [StartRow]) -> [StartRow] { rows.filter { $0.hidden == true } }
+    static func awayTitle(_ count: Int) -> String { "Hidden (\(count))" }
 
     /// The private-network hint shows only when at least one dashboard did not answer.
     static func showsPrivateHint(_ reach: [String: DashboardReach]) -> Bool {

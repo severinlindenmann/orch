@@ -5,6 +5,7 @@ import Foundation
 /// Adding or removing a workspace and leaving the account keep their short wait: they cannot be shown as done before they are.
 enum TapRules {
     static let muteNotSaved = "Mute did not change."
+    static let hideNotSaved = "The list did not change."
     static let settingNotSaved = "That setting did not change."
 
     /// The settings as they read once the relay took `patch` (what the switch shows while it is on its way).
