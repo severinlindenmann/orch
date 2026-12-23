@@ -563,7 +563,10 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const isLive=it=>!!it&&it.cardKind==='put_live'&&!isOpt(it)&&(!it.okLabel||/^(merge|looks good|publish)$/i.test(it.okLabel));
  const sendsBack=it=>!!it&&(it.kind==='check'||it.noWords===true);/* its "no" is Send back, which needs words: the comment sheet, and no second Comment button */
  const noWord=it=>it.kind==='check'?(words(it)?'Keep working with your note':it.noLabel||'Keep working'):it.noLabel||(isOpt(it)?'None of these':"Don't do");/* ORCH-2593 (owner picked draft C): Keep working / Close it */
- const okWord=it=>{if(isIdeas(it)){const s=ideaSort(it);return s.keep.length+s.no.length+s.later.length===0||!s.left?'Save':'Save, '+s.left+' left for later'}if(isLive(it))return 'Put it live';if(!isOpt(it))return it.okLabel||'Looks good';const p=picked[it.id];return p?'Use '+p:'Pick one'};
+ /* ORCH-4892 (owner picked B): an option may be any length; a button or the Picked line names it only while it fits on
+    one line of a phone, else it says "this answer" (the option itself stands whole on the card, marked as picked) */
+ const pickName=s=>String(s).length>24?'this answer':String(s);
+ const okWord=it=>{if(isIdeas(it)){const s=ideaSort(it);return s.keep.length+s.no.length+s.later.length===0||!s.left?'Save':'Save, '+s.left+' left for later'}if(isLive(it))return 'Put it live';if(!isOpt(it))return it.okLabel||'Looks good';const p=picked[it.id];return p?'Use '+pickName(p):'Pick one'};
  const ansWord=a=>!a?'':isList(a.item)&&a.verdict==='ok'?'Closed '+a.item.rows.length+' tickets':a.verdict==='ok'&&a.note&&a.note.ideas?UI.ideasWord(a.note.ideas,(a.item.ideas||[]).length):a.verdict==='ok'&&ownAnswers(a.item)&&a.note?((ownAnswers(a.item).find(x=>x.picked===a.note.picked)||{}).label||a.note.picked):a.verdict==='ok'?(a.note&&a.note.picked?(a.item.oneTap===true&&!a.note.changes?a.note.picked:'Use '+a.note.picked)+(a.note.changes?' with changes':''):(a.item.okLabel||'Looks good')):a.verdict==='discard'?'Discarded':a.verdict==='no'?noWord(a.item):a.verdict==='talk'?(a.item.kind==='choice'?'Answered in your words':a.item.kind==='check'?'Keep working':'Sent back for changes'):'Later';
  /* previews */
  const hasPreview=it=>{const p=it&&it.preview;if(!p||typeof p!=='object'||!p.type)return false;if(p.type==='doc')return !!(p.heading||p.headline||p.chart||p.flow||p.diff||(p.chips||[]).length||p.progress||(p.paras||[]).length||(p.steps||[]).length);return true};
@@ -654,7 +657,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const pick=(it,id)=>{if(!it)return;if(id)picked[it.id]=id;else delete picked[it.id];
   host.querySelectorAll('.swipe-opt').forEach(b=>{const c=b.closest('.swipe-card,.swipe-viewer');if(c&&c.dataset.item===it.id)b.setAttribute('aria-pressed',String(b.dataset.opt===picked[it.id]))});
   host.querySelectorAll('.swipe-pair-ok').forEach(b=>{if(b.dataset.item===it.id)drawOk(b,it)});
-  syncWords();live.textContent=id?'Picked '+id:'Nothing picked'};
+  syncWords();live.textContent=id?'Picked '+pickName(id):'Nothing picked'};
  const words=it=>{const d=it&&drafts[it.id];return !!it&&(pins[it.id]||[]).length>0||!!d&&(!!String(d.text||'').trim()||(d.clips||[]).length>0||(d.files||[]).length>0)};/* a marked spot is a comment too */
  /* R4 A / R6 A: a comment that waits, or a part still open, makes Send back the filled button: Looks good never sends it along */
  const sugOf=it=>it&&sendsBack(it)&&(words(it)||it.blocked)?'no':it&&it.kind==='check'&&(it.checkSuggest==='ok'||it.checkSuggest==='no')?it.checkSuggest:it&&it.suggest&&!isOpt(it)?it.suggest:null;
@@ -873,7 +876,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const drawOk=(b,it)=>{const w=okWord(it),wait=w==='Pick one';b.className='btn '+(b.dataset.fill==='1'&&!wait?'primary':'outline')+' swipe-pair-ok';b.replaceChildren(...(wait?[]:[ic('check',16)]),el('span','',w))};
  const sideBar=(it,fill,op)=>{const bar=el('div','swipe-pair-bar'),t=el('p','swipe-then');thenLine(t,it);if(!t.hidden)bar.append(t);
   const row=el('div','swipe-pair-acts'),own=ownAnswers(it);
-  if(op){const u=btn('btn '+(fill?'primary':'outline'),[ic('check',16),el('span','','Use '+(optLetter(op)||op.title||op.id))]);u.onclick=()=>answerIn(it,'ok',op.id);row.append(u)}
+  if(op){const u=btn('btn '+(fill?'primary':'outline'),[ic('check',16),el('span','','Use '+pickName(optLetter(op)||op.title||op.id))]);u.onclick=()=>answerIn(it,'ok',op.id);row.append(u)}
   else{const lt=btn('btn ghost swipe-pair-later',['Later']),ans=el('div','swipe-pair-answers');lt.onclick=()=>answerIn(it,'later');row.append(lt,ans);
    if(own)own.forEach(a=>{const b=btn('btn outline',[a.label]);b.onclick=()=>answerIn(it,'ok',a.picked);ans.append(b)});
    else{if(!sendsBack(it)||it.kind==='check'){const c=btn('btn ghost',[ic('comment',16),el('span','','Comment')]);c.onclick=()=>answerIn(it,'talk');ans.append(c)}
@@ -1056,9 +1059,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   const setAbout=v=>{about.v=v;about.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v)));sync()};
   const ready=()=>!box||box.comp.files().every(f=>f.progress===100&&!f.failed);
   var sync=()=>{const has=(!!ta.value.trim()||(o.voice&&dr.clips.length)||!!(box&&box.comp.files().length))&&ready();dr.text=ta.value;back.disabled=use.disabled=!has;if(note)note.disabled=!has;
-   const opt=about&&about.v!=='all'?about.v:null;use.hidden=!opt;if(opt)use.textContent='Use '+opt+' with these changes';
+   const opt=about&&about.v!=='all'?about.v:null;use.hidden=!opt;if(opt)use.textContent='Use '+pickName(opt)+' with these changes';
    back.className=opt?'btn':'btn primary';
-   hint.textContent=opt?('“Send back” asks for new versions. “Use '+opt+'” builds '+opt+' with your changes.'):it.kind==='choice'?'The helper gets your words as the answer.':it.kind==='check'?'A helper starts on your words in this ticket. Nothing is closed.':'The helper gets your words and makes a new version. Nothing is approved.'+(note?' “Add note” only saves your words: the card stays and the work goes on.':'')};
+   hint.textContent=opt?('“Send back” asks for new versions. “Use '+pickName(opt)+'” builds '+(pickName(opt)===opt?opt:'it')+' with your changes.'):it.kind==='choice'?'The helper gets your words as the answer.':it.kind==='check'?'A helper starts on your words in this ticket. Nothing is closed.':'The helper gets your words and makes a new version. Nothing is approved.'+(note?' “Add note” only saves your words: the card stays and the work goes on.':'')};
   ta.addEventListener('input',sync);
   const close=()=>{box&&box.comp.recorder&&box.comp.recorder.stop();closeOverlay();reset(cur);syncWords()};cancel.onclick=close;/* kept words make Send back the filled button (R4 A) */
   const leave=(verdict,note)=>{box&&box.comp.recorder&&box.comp.recorder.destroy();closeOverlay();const c=cur;busy=true;if(c&&c.dataset.item===it.id)c.classList.add('leaving');
@@ -1134,8 +1137,8 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   pickRow.append(el('span','meta','Your pick'),seg,pickBtn,el('span','grow'),use);
   keys.textContent='Keys: ← → move · '+ops.map(optLetter).filter(Boolean).join(' ')+(ops.some(optLetter)?' pick · ':'')+'Esc close';
   const sync=()=>{const p=picked[it.id],op=ops.find(o=>o.id===p);seg.querySelectorAll('button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.opt===p)));
-   use.replaceChildren(op?'Use '+optName(op):'Pick one');use.classList.toggle('wait',!op);const t=tabs[at];pickBtn.hidden=!(t&&t.op)||(t&&t.op&&t.op.id===p);if(t&&t.op)pickBtn.textContent='Pick '+optName(t.op);
-   then.replaceChildren();if(it.then){then.append(el('b','',op?'If you use '+optName(op)+': ':'If you pick one: '),it.then)}};
+   use.replaceChildren(op?'Use '+pickName(optName(op)):'Pick one');use.classList.toggle('wait',!op);const t=tabs[at];pickBtn.hidden=!(t&&t.op)||(t&&t.op&&t.op.id===p);if(t&&t.op)pickBtn.textContent='Pick '+pickName(optName(t.op));
+   then.replaceChildren();if(it.then){then.append(el('b','',op?'If you use '+pickName(optName(op))+': ':'If you pick one: '),it.then)}};
   const drawPins=()=>{zm.querySelectorAll('.swipe-pin').forEach(p=>p.remove());list.replaceChildren();const t=tabs[at],all=pins[it.id]||[];
    all.forEach((pn,i)=>{if(pn.on===t.on)zm.append(pinEl(pn,i));const r=el('div','swipe-pin-note'),rm=btn('btn ghost icon xs',[ic('x',12)],'Remove comment '+(i+1));rm.onclick=()=>{all.splice(i,1);drawPins()};r.append(el('b','',String(i+1)),el('span','',(pn.on?'On '+pn.on+': ':'')+pn.text),rm);list.append(r)});
    const sp=picSide(t.pv);hint.hidden=!sp;hint.replaceChildren(ic('comment',14),el('span','',all.length?'Your comments go with your answer.':'Tap the picture where you want a change, then write what.'))};

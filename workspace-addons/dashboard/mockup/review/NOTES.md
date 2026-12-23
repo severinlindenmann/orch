@@ -285,3 +285,5 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   no picture, are one card (`?results=1`): a row per ticket with what you got, Look (that one as its own card), One by
   one, Close all N with the usual Undo. No Comment on it. The numbers on the page count its tickets, so they stay the
   menu badge's. Every finished result's row on the left names its ticket, never the helper's last words.
+- 22 Dec (ORCH-4892, owner picked B): an option may be any length and its row shows it whole; the answer button and the
+  Picked line name it only up to 24 characters, else they say "Use this answer" / "Picked this answer". Demo card: o4.

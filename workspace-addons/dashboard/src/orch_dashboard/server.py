@@ -27,6 +27,7 @@ from . import (
     copychanges,
     diagapi,
     framepass,
+    mcpapps,
     pwlogin,
     reffiles,
     relaylogin,
@@ -79,7 +80,14 @@ MAX_BODY = 16384  # every action but the ones below
 MAX_BIG_BODY = (
     140 * 1024 * 1024
 )  # a new ticket with files: at most 100 MB of files (newticket.js) as base64, plus the text
-LEAN_OPS = ("chat.send_ws", "chat.sync_ws", "workspace.propose", "session.pin", "session.name")
+LEAN_OPS = (
+    "chat.send_ws",
+    "chat.sync_ws",
+    "workspace.propose",
+    "session.pin",
+    "session.name",
+    "mcp-app.call",
+)
 # A message to a ticket's helper (ORCH-3531): the answer is the op's own result (saved, delivered, starting) on the
 # cached state at once; the ticket and its run follow in an urgent background build (these pages echo the words
 # themselves). Re-reading the ticket, its review cards and its runs first kept "Sending…" on screen for seconds.
@@ -122,7 +130,8 @@ WRITE_SLICE = 64 * 1024  # bytes per send of an answer (see _send)
 MID_BODY = (
     400 * 1024
 )  # an add-on click: a Save carries its text (at most 160 KB as UTF-8, escaped twice as JSON)
-MID_OPS = ("addon.act", "app.env.set")  # app.env.set: an 8 KB value may double when escaped as JSON
+# app.env.set: an 8 KB value may double when escaped as JSON; mcp-app.call: an app's arguments, 64 KB
+MID_OPS = ("addon.act", "app.env.set", "mcp-app.call")
 BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share", "inbox.drop")
 _BIG_READS = threading.BoundedSemaphore(1)
 # ORCH-3705: a big body waits at most BIG_WAIT s for the slot and must arrive within BIG_GRACE s plus 16 KB/s
@@ -142,6 +151,7 @@ def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, ra
     return ", ".join(parts)
 
 
+MCP_CLIENT = re.compile(r"/mcp/client/[0-9a-f]{32}")
 PING_PATH = "/api/ping"
 
 
@@ -949,6 +959,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return True
         if path == relaylogin.BACK:  # ORCH-3033: the way back from the outside sign-in page (its own checks)
             return True
+        if MCP_CLIENT.fullmatch(path):  # ORCH-4620: a sign-in server reads it; no data in it
+            return True
         if local and path == "/api/session-state":
             return (
                 True  # the sign-in chip's own state (signed in, view only, helper): no data, so it can say so
@@ -966,6 +978,19 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return path == "/" or (
             not path.startswith(_PRIVATE_PREFIXES) and path.lower().endswith((*STATIC_EXT, ".html"))
         )
+
+    def _mcp_client(self, path: str) -> None:
+        """This workspace's client description, only while it has an https name of its own."""
+        try:
+            from orch import mcpreturn
+        except ImportError:  # an older orch
+            doc = None
+        else:
+            doc = mcpreturn.document(self.root, path)
+        if doc is None:
+            return self._send(404, b"not found", "text/plain")
+        extra = {"Cache-Control": "public, max-age=300"}
+        return self._send(200, json.dumps(doc).encode(), "application/json", extra)
 
     def _signin_only(self) -> bool:
         """ORCH-3438: a browser that is not signed in gets the sign-in page alone (signin.html), never the dashboard's
@@ -1452,6 +1477,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return pwlogin.door_get(self)
         if path == relaylogin.BACK:  # back from the outside sign-in page (ORCH-3033)
             return relaylogin.back_get(self, query)
+        if MCP_CLIENT.fullmatch(path):  # how an MCP sign-in server knows orch (contracts/mcp-return.md)
+            return self._mcp_client(path)
         px = PROXY.fullmatch(path)
         if (
             px
@@ -1913,6 +1940,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 json.dumps(sessionlist.listing(self.root, self.orch_bin, m.group(1))).encode(),
                 "application/json",
             )
+        m = re.fullmatch(r"/api/mcp-app/([0-9a-f]{64})", path)
+        if m:  # ORCH-4671: an MCP server's app page, only inside the Chat page's sandboxed frame (mcpapps.py)
+            if not mcpapps.frame_request_ok(self.headers):
+                return self._send(403, b"forbidden", "text/plain")
+            code, body, ctype, extra, csp = mcpapps.page(self.root, m.group(1))
+            return self._send(code, body, ctype, extra, csp=csp or "default-src 'none'; sandbox")
         m = re.fullmatch(r"/api/chat-file/(t_[a-z0-9]{6,16})", path)
         if m:  # ORCH-4589: a workspace file the ticket's session touched, or the change of one of its steps
             q = parse_qs(query, keep_blank_values=True)
@@ -2182,7 +2215,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|queue|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|queue|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2963,6 +2996,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if path == "/session/end":  # Settings > Sign-in: sign out one device or every device (ORCH-3032)
                 return tokenlogin.end_post(self)
             return tokenlogin.logout_post(self)
+        if path == "/api/places/hidden":  # ORCH-4525: Hide and Show in the switcher
+            why = self._fence()
+            if why:
+                return self._send(403, why.encode(), "text/plain; charset=utf-8")
+            return relaylogin.places_hide_post(self)
         if path == "/api/term/keys":
             return self._term_keys()
         if path == "/api/term/confirm":
@@ -3309,6 +3347,10 @@ def act_reply(body: dict, extra) -> dict:
         reply["addon_link"] = extra
     if body.get("op") == "chat.send_ws" and isinstance(extra, dict):
         reply["chat_dm_result"] = extra
+    if body.get("op") == "mcp-app.call" and isinstance(
+        extra, dict
+    ):  # ORCH-4671: what the app's server answered
+        reply["mcp_app_result"] = extra
     if body.get("op") == "space.new" and isinstance(extra, dict) and isinstance(extra.get("space"), dict):
         sid = extra["space"].get("id")  # ORCH-4224: the page opens the new space
         if isinstance(sid, str) and re.fullmatch(r"s_[a-z0-9]{6,16}", sid):
