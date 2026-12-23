@@ -96,7 +96,7 @@
       if (!l.text) continue;
       const mine = l.sender === 'you', ws = l.sender.split(':')[1];
       const who = mine ? '' : l.sender === 'other' ? 'From your other device' : (g.names[ws] || 'Workspace');
-      items.push(`<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${who ? `<span class="msg-from">${esc(who)}</span>` : ''}<span class="thread-line-text">${esc(l.text)}</span><div class="x-foot"><span class="msg-time">${esc(when(l.at))}</span></div></div></div>`);
+      items.push(`<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${who ? `<span class="msg-from">${esc(who)}</span>` : ''}<span class="thread-line-text">${rich(l.text)}</span><div class="x-foot"><span class="msg-time">${esc(when(l.at))}</span></div></div></div>`);
     }
     // own texts the host has not echoed yet
     for (const it of D.messages) { const m = it.message; if (m.from === DEV.id && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => l.sender === 'you' && l.text === (m.body && m.body.text))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }

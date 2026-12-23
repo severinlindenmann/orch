@@ -8,8 +8,8 @@
 // - the password door (ORCH-3035), once someone here signs in with a password: name + password, then the
 //   authenticator code or a recovery code (UI.doorPassword). After a sign-in with a recovery code the page asks for a
 //   new authenticator at once. A setup or invite link (`#setup=`) opens the setup steps (UI.doorSetup).
-// - otherwise the sign-in card (UI.doorLogin): open the sign-in link you were sent in this browser, and whom to ask
-//   for one; the command that says how people sign in here (`orch login --status`) comes last, for that person.
+// - otherwise the sign-in card (UI.doorLogin): the owner first (run `orch login`), then whom a guest asks for a
+//   sign-in link (ORCH-4897).
 // A sign-in link (`#launch=`) keeps working as before. Login tokens, the profile choice after a token and the
 // /go/ bookmark are retired (ORCH-3034, Login 4): an old bookmark lands here with a note (`#signin=bookmark`).
 (() => {
@@ -33,9 +33,6 @@
     window.dispatchEvent(new CustomEvent('orch:person', {detail: window.orchBrowserPerson}));
   }
 
-  const COMMANDS = [
-    {command: 'orch login --status', text: 'says how people sign in here (a sign-in link comes from Settings > Sign-in).'},
-  ];
   const BOOKMARK = 'This sign-in bookmark no longer works. Ask the person who runs this workspace for a sign-in link, then bookmark the dashboard itself.';
 
   const keep = secret => { try { localStorage.setItem(KEY, secret || ''); sessionStorage.removeItem(KEY); return true; } catch (_) { return false; } };
@@ -153,7 +150,7 @@
     if (on?.relay && showRelay(on.relay, notice)) return;  // pinned by the owner: no other door is offered
     if (on?.password === true && showPassword(notice)) return;
     if ((kind === 'login' && !notice) || !window.UI?.doorLogin) return;  // a note (an old bookmark) is never lost
-    mount(UI.doorLogin({commands: COMMANDS, notice: typeof notice === 'string' ? notice : null}), 'login');
+    mount(UI.doorLogin({notice: typeof notice === 'string' ? notice : null}), 'login');
   }
 
   async function logout() {
