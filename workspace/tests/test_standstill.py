@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from orch import addons, brake, config, counts, holders, runs, runs_live, standstill, watchdog
+from orch import addons, brake, config, counts, holders, runs, runs_live, standstill, startask, watchdog
 
 HOUR = 3600
 
@@ -158,3 +158,18 @@ def test_the_watchdog_reads_the_same_line(proj, new_ticket, monkeypatch):
     monkeypatch.setattr(standstill, "passes_by_itself", lambda root: True)  # a usage limit, a busy computer
     seen, unknown = watchdog.look_now(proj, [], lambda argv, root: (0, "fine"))
     assert "line:" in unknown and not [p for p in seen if p["key"].startswith("line:")]
+
+
+def test_a_line_an_add_on_holds_passes_by_itself(proj, new_ticket, monkeypatch):
+    """Monitor says "Processor overloaded" (ORCH-4807): one more helper would make it worse."""
+    monkeypatch.setattr("orch.limitstop.held_words", lambda root: None)
+    monkeypatch.setattr("orch.dispatcher.budget_hold", lambda root: None)
+    monkeypatch.setattr(runs_live, "_load_words", lambda: None)
+    monkeypatch.setattr("orch.procs.helpers_busy", lambda root: None)
+    held, free = new_ticket("a"), new_ticket("b")
+    _queue(proj, held, ago=HOUR)
+    assert not standstill.passes_by_itself(proj)
+    startask.hold(proj, held, startask.Wait("hello", "Processor overloaded", None))
+    assert runs_live.waiting_line(proj) and standstill.passes_by_itself(proj)
+    _queue(proj, free, ago=HOUR)  # one in line that nobody holds: that one should have started
+    assert not standstill.passes_by_itself(proj)
