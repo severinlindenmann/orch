@@ -1254,6 +1254,7 @@ async fn del_person(
         "DELETE FROM person_recovery WHERE person=?1",
         "DELETE FROM signin_known WHERE person=?1",
         "DELETE FROM signin_codes WHERE person=?1",
+        "DELETE FROM person_devices WHERE person=?1",
         "UPDATE signin_flows SET step='done' WHERE person=?1 AND step!='done'",
     ] {
         tx.execute(t, [&id])?;
