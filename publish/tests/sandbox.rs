@@ -54,6 +54,7 @@ async fn one_reading_of_the_sandbox_setting_and_no_fall_back_to_plain() {
     let ran = d.path().join("ran");
     let cmd = format!("touch '{}'", ran.display());
     let spec = Spec {
+        limits: Default::default(),
         dir: d.path().into(),
         start: cmd.clone(),
         port: 1,
