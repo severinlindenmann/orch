@@ -112,6 +112,12 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
 """
 
 
+def _wrapping(tid):
+    """Is the wrapper of this ticket's run still at work? One that ended and waits to be reaped is not."""
+    ps = subprocess.run(["ps", "-axo", "stat=,command="], capture_output=True, text=True, check=True).stdout
+    return any("_wrap" in x and tid in x and not x.lstrip().startswith("Z") for x in ps.splitlines())
+
+
 @pytest.fixture
 def started(proj, run, subprocess_home, tmp_path, monkeypatch):
     """start(agent) -> the environment a fake tool of that name got from a real `orch run start`, in a
@@ -146,6 +152,9 @@ def started(proj, run, subprocess_home, tmp_path, monkeypatch):
         assert code == 0, err
         end = time.monotonic() + 30
         while time.monotonic() < end and (runs.read(root, tid) is not None or not report.exists()):
+            time.sleep(0.05)
+        while _wrapping(tid):  # it writes its last things after the record is gone
+            assert time.monotonic() < end, "the run's wrapper did not end"
             time.sleep(0.05)
         assert report.exists(), list((root / ".orch" / "run" / "logs").glob("*"))
         env = json.loads(report.read_text().splitlines()[-1])
