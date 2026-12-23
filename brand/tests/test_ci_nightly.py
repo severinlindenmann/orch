@@ -68,7 +68,8 @@ def test_the_ignored_real_engine_and_companion_tests_run_in_the_nightly():
     job = CI[start : start + re.search(r"\n  [a-z-]+:\n", CI[start:]).start()]
     assert "uses: ./.github/workflows/real-parts.yml" in job
     assert "(github.event_name == 'schedule' || inputs.nightly)" in job
-    assert "real-parts" in re.search(r"^    needs: \[(.*)\]$", CI[CI.index("\n  gate:\n") :], re.MULTILINE).group(1)
+    # the final check of the run: the one job that needs every other job
+    assert "real-parts" in max(re.findall(r"^    needs: \[(.*)\]$", CI, re.MULTILINE), key=len)
     wf = (ROOT / ".github" / "workflows" / "real-parts.yml").read_text()
     runs = {
         "publish/src/runner.rs": "cargo test --lib make_deletable -- --ignored",

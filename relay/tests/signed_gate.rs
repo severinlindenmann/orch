@@ -248,8 +248,8 @@ async fn switch_off_lets_unsigned_through_switch_on_refuses_it() {
     assert_eq!(ask().send().await.unwrap().status(), 401);
     let wrong = ask().header("X-Orch-Admin", "not-the-admin-key");
     assert_eq!(wrong.send().await.unwrap().status(), 401);
-    let (_, v) = t.admin_json("GET", "/admin/api/signing-keys", None).await;
-    assert_eq!(v["require_signed"], true, "still on");
+    // still on: the same send is refused as before
+    assert_eq!(t.send(&b, &a.id, "text", json!({"text": "x"})).await.0, 422);
 }
 
 fn rotate_body(old: Option<&SigningKey>, new: &SigningKey, ws: &Ws) -> Value {
