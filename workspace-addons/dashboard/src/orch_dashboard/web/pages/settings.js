@@ -1141,7 +1141,7 @@ function settingsPage() {
   // Layout M (ORCH-4149) with tabs like draft C (owner, q4): every page of Settings is a tab on the left, under four
   // headings (ORCH-5016); on a phone Settings opens as that list and a page has a way back to it. A wide window opens
   // on All add-ons (its home).
-  const panel = (id, body) => h('section', {className:'set-sec', id:'settings-panel-' + id, 'data-key':'settings-panel-' + id, 'aria-label':SETTINGS_PAGE_NAMES[id] || 'Settings', hidden:settingsTab !== id}, body);
+  const panel = (id, body) => h('section', {className:'set-sec', id:'settings-panel-' + id, 'data-key':'settings-panel-' + id, 'aria-label':(id !== 'home' && typeof SH_TAB_NAMES === 'object' && SH_TAB_NAMES[id]) || SETTINGS_PAGE_NAMES[id] || 'Settings', hidden:settingsTab !== id}, body);
   const detailAddon = settingsTab === 'addons' && settingsAddon ? array(settings.addons).find(a => a.name === settingsAddon && a.name !== 'dashboard') : null;
   // ORCH-4319: the add-on list is the Add-ons tab itself (one list, draft B): #settings/addons without an add-on, or
   // with one that is not here, shows it
