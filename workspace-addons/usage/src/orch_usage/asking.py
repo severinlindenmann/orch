@@ -17,6 +17,8 @@
    (`credit_ends`, a UTC time) or has nothing left (the amount the person set, `left`, minus what its spend reader
    counted since then). Off or removed only refuses a caller that spends on credits (`--provider` or `--name`): a
    subagent asking for a kind of work just skips that credit, as before. The next credit with room still wins.
+6. Only API keys (`orch usage only-keys on`): a subagent is never sent to a subscription either; when no key has room
+   it waits. A credit skill (`--provider` or `--name`) spends on its own credit, so nothing changes for it.
 
 Only labels, names, numbers and times: never a key or login.
 """
@@ -107,7 +109,10 @@ def ask(
         allowed = [a for a in allowed if a["type"] == "api-key" and a.get("provider") == provider]
     if name is not None:
         allowed = [a for a in allowed if name in store.credit_names(a)]
-    if not allowed:
+    only = not spends and routing.only_keys(root)  # ORCH-4314: as a helper start, never a subscription
+    if only:
+        allowed = [a for a in allowed if a.get("keyname") or a.get("gateway")]
+    if not allowed and not only:
         if not spends:
             routing._room_again(root, kind, at, "ask")
         return {"go": True}  # nothing set for this kind of work: do as today
@@ -165,6 +170,8 @@ def ask(
             if nxt:
                 wakes.append(nxt)
         # a helper tool runs helpers, not skills or subagents: it is not an answer here
+    if only and not reasons:
+        reasons.append(routing.ONLY_KEYS_WHY + ", and none can run this work")
     if not reasons:
         if not spends:
             routing._room_again(root, kind, at, "ask")
