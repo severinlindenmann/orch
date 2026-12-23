@@ -121,7 +121,9 @@ def _ticket_of(root: Path, mid: str, ticket: str | None) -> str | None:
 # ------------------------------------------------------------------ the helper hands a request over
 
 
-def request(root: Path, mid: str, ticket: str | None = None, by: str | None = None, dry: bool = False) -> dict:
+def request(
+    root: Path, mid: str, ticket: str | None = None, by: str | None = None, dry: bool = False
+) -> dict:
     """`orch relay update-request <message id>`: record the update request of that message (from the inbox
     here, so the sender is the one the relay delivered). Allowed by a live Always: orch updates at the next
     quiet moment. Else one card for the person on the ticket. The same message again changes nothing."""
