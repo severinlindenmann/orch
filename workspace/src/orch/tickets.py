@@ -6762,6 +6762,8 @@ def record_session(root: Path, tid: str, agent: str, sid: str, host: str) -> dic
                 elif s.get("earlier"):
                     s["earlier"] = [e for e in s["earlier"] if e.get("id") != sid]
                 s["id"], s["last_used"] = sid, now()
+                s.pop("ended", None)
+                s.pop("picked", None)
                 break
         else:
             sessions.append({"agent": agent, "id": sid, "host": host, "last_used": now()})
@@ -6840,6 +6842,51 @@ def _note_run_task(t: dict, cid: str) -> None:
     tasks = r["tasks"] if isinstance(r.get("tasks"), list) else []
     if cid not in tasks and len(tasks) < 200:
         r["tasks"] = [*tasks, cid]
+
+
+def end_sessions(root: Path, tid: str, keep_picked: bool = False) -> None:
+    """ORCH-4721: the ticket is finished, so its conversations are over: the next start is fresh from the
+    ticket. keep_picked: not one a person just picked to go on with (session_history.reopen)."""
+
+    def op(t):
+        if hidden_kind(t):
+            return NO_WRITE  # Chat and the Manager keep their conversation
+        rows = [
+            s
+            for s in t.get("sessions") or []
+            if isinstance(s, dict) and not s.get("ended") and not (keep_picked and s.get("picked"))
+        ]
+        if not rows:
+            return NO_WRITE
+        for s in rows:
+            s["ended"] = now()
+            s.pop("picked", None)
+
+    apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
+
+
+def pick_session(root: Path, tid: str, agent: str, sid: str, host: str) -> None:
+    """A person picked this conversation to go on with: the next start continues it, finished or not."""
+    record_session(root, tid, agent, sid, host)
+
+    def op(t):
+        for s in t.get("sessions") or []:
+            if s.get("agent") == agent and s.get("host") == host and s.get("id") == sid:
+                s["picked"] = True
+
+    apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
+
+
+def session_row(ticket: dict, agent: str, host: str) -> dict:
+    """The ticket's `sessions` row of this agent on this machine ({} when there is none)."""
+    return next(
+        (
+            s
+            for s in ticket.get("sessions") or []
+            if isinstance(s, dict) and s.get("agent") == agent and s.get("host") == host
+        ),
+        {},
+    )
 
 
 def sessions_for(root: Path, tid: str, ticket: dict, agent: str, host: str) -> str | None:
@@ -7262,7 +7309,8 @@ ATTACH_ORIGINALS = {
 # CSP) or hands it out as a download. The Inbox does the same for what a person puts on a ticket and for the
 # person's own drops (ORCH-4692, inbox_place.any_type). Files that run when a person opens them
 # (double-click) stay out: programs, installers, scripts Windows runs by itself, shortcuts, Office files with
-# macros. What is put on a ticket from outside with no person's click keeps the short lists above.
+# macros. What is put on a ticket from outside with no person's click keeps the short lists above (a
+# workspace's request may also bring a zip and text that is not UTF-8: relay._attach_request_file, ORCH-4967).
 ATTACH_REFUSED = frozenset(
     {
         *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
@@ -7406,6 +7454,7 @@ def attach(
     request: bool = False,
     originals: bool = False,
     any_type: bool = False,
+    outside: bool = False,
 ) -> dict:
     """The file is written under gate -> ticket lock; the history line (its own lock) comes after.
     Keep `data` as a file in .orch/tickets/<id>/artifacts/ (name picked by attach_name; a clash gets
@@ -7413,13 +7462,15 @@ def attach(
     without NUL bytes, a picture must start with its type's signature. One history line says what was
     attached. `exact` (an allowed file name made by orch itself): that name or nothing, an existing file
     means it was done before (returned with existed=True, nothing written). `request`: the file came with the
-    request (a new ticket's files): its name is kept in the ticket's `request.files`."""
+    request (a new ticket's files): its name is kept in the ticket's `request.files`. `outside`: the file came
+    from outside: it never gets the name of an agent's guide (adapters.outside_name)."""
     if folder not in (None, FEEDBACK_DIR):
         raise Refused("That folder is not allowed.")
     ticket_path(root, tid)
     with _locked(root, tid):
         _refuse_closed_agent(root, tid, by)  # before the file is written
-        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else (), originals, any_type)
+        sub = (folder,) if folder else ()
+        res = _attach_write(root, tid, hint, data, exact, sub, originals, any_type, outside)
     text = f"Attached {res['name']}"
     # done before: only the history line may be missing (an earlier call was refused as busy after the file
     # was written); add it if it is not there
@@ -7489,9 +7540,14 @@ def _attach_write(
     sub: tuple = (),
     originals: bool = False,
     any_type: bool = False,
+    outside: bool = False,
 ) -> dict:
     load(root, tid)  # the id has the shape of a ticket id and the ticket exists
     name = attach_name(exact or hint, originals, any_type)
+    if outside:
+        from orch import adapters
+
+        name = adapters.outside_name(name)
     if exact and name != exact:
         raise Refused("That file name is not allowed.")
     ext = _check_attach(name, data)

@@ -88,16 +88,20 @@ def _env_root() -> Path | None:
 
 
 def _walk_up() -> Path:
+    """Only .orch/ marks a workspace: many agent tools make an .agents/ folder, often in the home folder, and
+    a ticket must never land there (ORCH-4888)."""
     cwd = Path.cwd().resolve()
-    for p in (cwd, *cwd.parents):
-        if (p / ".orch").is_dir() or (p / ".agents").is_dir():
-            return p
-    return cwd
+    return next((p for p in (cwd, *cwd.parents) if (p / ".orch").is_dir()), cwd)
+
+
+def _needs_setup(root: Path) -> bool:
+    """No `orch init` here yet: a ticket made now would leave a workspace without the skill (ORCH-4888)."""
+    return not (root / ".orch").is_dir()
 
 
 def _find_root() -> Path:
     """The workspace root, always resolved (parent and child must agree on the string): ORCH_ROOT when set,
-    else the nearest folder upwards with .orch/ or .agents/, else the current folder."""
+    else the nearest folder upwards with .orch/, else the current folder."""
     global _noted
     env = _env_root()
     if env is None:
@@ -1290,8 +1294,8 @@ def _remaining_parsers(sub, common):
         metavar="COMMAND",
         help="one command the person runs with one click (Run it now); the card answers itself I ran it",
     )
-    g.add_argument("--changes", metavar="LINE", help="with --run (not an orch command): what it changes")
-    g.add_argument("--undo", metavar="LINE", help="with --run (not an orch command): how to undo it")
+    g.add_argument("--changes", metavar="LINE", help="with --run: what it changes (not for Run it now)")
+    g.add_argument("--undo", metavar="LINE", help="with --run: how to undo it (not for Run it now)")
     g.add_argument(
         "--login", action="store_true", help="with --run: a sign-in for the person (needs a terminal)"
     )
@@ -1777,6 +1781,8 @@ def run(args: argparse.Namespace) -> None:
 
         cli_chat.dispatch(args, root)
     elif cmd == "ticket" and sub == "new":
+        if _needs_setup(root):
+            raise Refused(nextstep.NOT_SET_UP)  # before anything is read or written
         if args.human_review == "no":
             _person_only_review_off(args)
         title = args.title
@@ -1915,19 +1921,16 @@ def run(args: argparse.Namespace) -> None:
             if args.status or args.all or args.ext or picked
             else sum(1 for t in everything if t["status"] in ("done", "dropped"))
         )
-        txt = (
-            "\n".join(
-                _line(t)
-                + (" - parent missing" if not args.ext and t.get("parent") and t["parent"] not in ids else "")
-                for t in ts
-            )
-            or "No open tickets."
-        )
+        txt = "\n".join(
+            _line(t)
+            + (" - parent missing" if not args.ext and t.get("parent") and t["parent"] not in ids else "")
+            for t in ts
+        ) or ("No orch workspace here yet." if _needs_setup(root) else "No open tickets.")
         if hidden and not args.json:
             txt += f"\n({hidden} finished - show them with: orch ticket list --all)"
         for name in getattr(args, "_broken_tickets", ()):  # ORCH-2019: never left out silently
             txt += "\n" + tickets.broken_file(name)
-        if picked and not args.json:
+        if picked and not args.json and not _needs_setup(root):
             txt = _picked_text(args, ts, txt)
         _out(args, ts, txt)
     elif cmd == "ticket" and sub == "show":
