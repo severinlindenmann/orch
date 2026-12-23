@@ -216,8 +216,6 @@ def install_tmux() -> bool:
 
 def live_view_on(root: Path) -> bool:
     """An active add-on shows every helper's live session: [page] live_session of its manifest."""
-    from orch import addons
-
     try:
         found = addons.active_manifests(root)
     except (Refused, OSError, ValueError):
