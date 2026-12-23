@@ -168,8 +168,9 @@ def test_the_next_looks_make_the_estimate_better(tree, monkeypatch):
     base = home / ".cache" / "uv"
     real = _many(base / "archive-v0", 200, 10)
     for i in range(4):
-        (base / "archive-v0" / f"p{i}" / "lib" / "big.bin").write_bytes(b"x" * 50_000)
-    real += 200_000
+        # still one file per folder: a walk cut inside a folder could else keep only part of it, at random
+        (base / "archive-v0" / f"p{i}" / "lib" / "a.bin").write_bytes(b"x" * 50_000)
+    real += 4 * (50_000 - 10)
     monkeypatch.setattr(catalogue, "SIZE_MAX_ENTRIES", 70)
     for _ in range(12):
         size = catalogue._size(base, remember=True)
