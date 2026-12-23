@@ -188,16 +188,25 @@ fn a_lone_backtick_or_double_star_is_plain_text() {
     let page = orch_publish::web::markdown_page("t", "Press the ` key, then type 2 ** 3.\n");
     assert!(!page.contains("<code>"), "{page}");
     assert!(!page.contains("<strong>"), "{page}");
-    assert!(page.contains("Press the ` key, then type 2 ** 3."), "{page}");
+    assert!(
+        page.contains("Press the ` key, then type 2 ** 3."),
+        "{page}"
+    );
     // pairs still work, also next to a lone one
     let page = orch_publish::web::markdown_page("t", "`a` and **b** and ` and **\n");
-    assert!(page.contains("<code>a</code> and <strong>b</strong> and ` and **"), "{page}");
+    assert!(
+        page.contains("<code>a</code> and <strong>b</strong> and ` and **"),
+        "{page}"
+    );
 }
 
 // 6. `web.rs` `markdown_page`: a numbered list came out as one run-on paragraph ("1. one 2. two").
 #[test]
 fn a_numbered_list_is_a_list() {
-    let page = orch_publish::web::markdown_page("t", "Steps:\n\n1. one\n2. **two**\n\nDone 1. not a list\n");
+    let page = orch_publish::web::markdown_page(
+        "t",
+        "Steps:\n\n1. one\n2. **two**\n\nDone 1. not a list\n",
+    );
     assert!(
         page.contains("<ol>\n<li>one</li>\n<li><strong>two</strong></li>\n</ol>\n"),
         "{page}"
