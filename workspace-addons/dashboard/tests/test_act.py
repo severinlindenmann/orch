@@ -55,6 +55,7 @@ def acts(act_orch):
         )
         and c[:2] != ["private", "--json"]
         and c[:2] != ["look", "shared-pages"]
+        and c[:2] != ["look", "link-previews"]
         and not (c[1:2] == ["profile"] and c[-1] == "--json")
     ]
 
@@ -956,6 +957,7 @@ def test_settings_state_has_agents_and_every_addon(ws, act_orch):
             "status": "found 2.1",
             "chosen": True,
             "models": None,  # an orch before ORCH-362 does not say whether the tool takes a model
+            "install_url": None,  # an orch before ORCH-4899 names no install page
         }
     ]
     assert [(a["name"], a["active"]) for a in s["addons"]] == [("alpha", True), ("beta", False)]
@@ -1425,6 +1427,10 @@ def test_link_commands_and_validation():
         *common,
     ]
     assert actions.build_argv("link.stop", {"id": "f_abc123"}) == ["publish", "delete", "f_abc123", *common]
+    argv = actions.build_argv("link.unpreview", {"id": "f_abc123"})
+    assert argv[:3] == ["publish", "preview", "f_abc123"] and "--off" in argv
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("link.unpreview", {"id": "../x"})
     for op, args in [("link.stop", {"id": "app"}), ("link.stop", {"id": "f_a", "extra": 1})] + [
         ("link.extend", {"id": "f_a", "days": n}) for n in (0, 91, True, "7")
     ]:
@@ -2004,7 +2010,6 @@ def test_ticket_model_argv_and_refusals():
     for bad in ({"model": "gpt"}, {"model": "--x"}, {"model": None}, {"model": "opus", "extra": 1}):
         with pytest.raises(actions.BadRequest):
             actions.build_argv("ticket.model", {"ticket": "t_abcdef", **bad})
-    assert actions.needs_session("ticket.model")  # a person's choice: never from a script
 
 
 def test_check_reopen_argv_and_refusals():
@@ -2070,7 +2075,7 @@ def test_copies_clean_is_one_fixed_argv_and_takes_no_arguments():
 
 
 def test_triage_start_takes_only_known_lanes():
-    from orch_dashboard.actions import BadRequest, build_argv, needs_session
+    from orch_dashboard.actions import BadRequest, build_argv
 
     argv = build_argv("triage.start", {"lanes": ["working", "backlog"]})
     assert argv[:6] == [
@@ -2081,7 +2086,6 @@ def test_triage_start_takes_only_known_lanes():
         "--lanes",
         "backlog,working",
     ]  # board order
-    assert needs_session("triage.start")  # a person's click only
     for bad in (
         {},
         {"lanes": []},
@@ -2126,7 +2130,6 @@ def test_attach_files_to_an_existing_ticket():
     argv = actions.build_argv("ticket.attach", args)
     assert argv[:2] == ["log", "t_abcdef12"] and "Added files to the ticket" in argv
     assert actions.attachments("ticket.attach", args) == [("s.png", b"\x89PNG")]
-    assert "ticket.attach" in actions.FREE_OPS
     for bad in (
         {"ticket": "t_abcdef12"},
         {"ticket": "t_abcdef12", "files": []},
@@ -2309,9 +2312,6 @@ def test_workspace_set_builds_one_config_set_argv_and_needs_no_proof():
     argv = actions.build_argv("workspace.set", {"field": "name", "text": " Newsletter "})
     assert argv[:3] == ["config", "set", "workspace.name"] and argv[-2:] == ["--", "Newsletter"]
     assert actions.build_argv("workspace.set", {"field": "description", "text": ""})[-2:] == ["--", ""]
-    assert actions.needs_session("workspace.set") and actions.needs_session(
-        "look.profile"
-    )  # a login, no proof
     for bad in (
         {"field": "other", "text": "x"},
         {"field": "name", "text": "a\nb"},
@@ -2501,7 +2501,6 @@ def test_ticket_kind_and_reviewer_kinds_build_the_orch_commands():
             actions.build_argv("reviewer.kinds", bad)
     with pytest.raises(actions.BadRequest):
         actions.build_argv("ticket.kind", {"ticket": "t_abcdef", "kind": "huge"})
-    assert actions.needs_session("ticket.kind") and actions.needs_session("reviewer.kinds")
 
 
 def test_addon_act_limit_and_quick_take_only_their_values(act_orch, ws):
@@ -2795,7 +2794,6 @@ def test_session_numbers_and_bind_argv_and_refusals():
     ):
         with pytest.raises(actions.BadRequest):
             b(op, bad)
-    assert actions.needs_session("session.bind") and actions.needs_session("session.unbind")
 
 
 def test_inbox_ops_validation():

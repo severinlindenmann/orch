@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import adapters, config, gateway, keystart, keystore, runs, tickets
+from orch import adapters, config, gateway, keystart, keystore, launchenv, runs, tickets
 from orch.errors import Refused
 
 TOKEN = "gwk-" + "0123456789abcdef" * 2  # made up
@@ -200,6 +200,8 @@ def _env(tool, kind):
     s = gateway.spec(adapters.load(tool), gateway.STYLE[kind])
     assert s, f"{tool} has no {kind} style"
     env = gateway.helper_env(s, cfg, STRAY)
+    handed = env.pop(launchenv.HANDED).split(",")  # ORCH-5165: the names it set, for a start made from inside
+    assert {s["url_env"], s["token_env"]} <= set(handed) and TOKEN not in ",".join(handed)
     assert [k for k, v in env.items() if TOKEN in v] == [s["token_env"]]  # only its own setting holds it
     return {k: v for k, v in env.items() if k != "PATH" and v != STRAY.get(k)}
 

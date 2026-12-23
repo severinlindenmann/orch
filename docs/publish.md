@@ -53,8 +53,11 @@ $ orch publish list  # server
 $ orch publish view --json  # server
 ```
 
+- **Without a terminal:** the dashboard's Publish page has Share a file: pick a file (as big as the publish server takes, 100 MB unless
+  its owner changed it), choose Keep it for 7, 30 or 90 days and add a note. Extend in the row's menu has the same three choices.
 - **Extend:** `orch publish extend <file id> --days 30` keeps the file longer under the same link. It is never shorter than now,
-  and a permanent file stays permanent.
+  and a permanent file stays permanent. You can extend again and again, also without the permanent right: a link lives as long
+  as its workspace keeps extending it.
 - **Replace:** `orch publish file report.csv --replace <file id>` puts new content under the same link and the same end date.
 - **Note:** `--note "..."` (up to 280 characters) is shown to the person who opens the link.
 - **Publish tab:** `orch publish view --json` is what the dashboard shows under Publish: your files and apps, no keys.
@@ -355,6 +358,16 @@ below a shared domain can set a cookie for that domain with JavaScript.
 
 ## Sandbox (`ORCH_PUBLISH_SANDBOX`)
 - unset: plain child process (development and tests). `systemd`: one transient unit per app (static, python, node).
+- `systemd` mode is only for a server with one workspace that has apps (ORCH-4841). Its apps, and their build and test
+  steps, use the server's own network: an app can open the port of every other app without that app's link, and reach
+  the admin port and the private network. So the server refuses the apps right for a second workspace (`409`; a new
+  workspace made without naming rights gets no apps right). A workspace counts as long as it has the right or still
+  owns a python or node app: to hand apps to another workspace, turn the right off and delete those apps first. On a
+  server that already has several such workspaces, only one keeps running apps: the oldest that owns a python or node
+  app (when none does, the oldest with the right). For the others deploy and move answer `403`, and an app that is not
+  started says why in its log. Their files and the static apps they already have stay online. Give this
+  mode only to a workspace you trust with the whole server; for several workspaces use `container`, the mode
+  `install.sh` sets.
 - Stopping an app (stop, redeploy, delete, sleep): it gets 5 s to end on SIGTERM, then it is killed (unit
   `TimeoutStopSec=5`, `docker stop -t 5`); a stop command that hangs longer than 15 s is followed by a kill
   (`systemctl kill --signal=SIGKILL`, `docker kill`), so `orch publish stop` always answers (ORCH-3189).
@@ -448,7 +461,7 @@ links stay the same. All settings empty = everything stays on this disk (today's
 
 | Setting | |
 |---|---|
-| `ORCH_PUBLISH_S3_ENDPOINT` | S3 address publish talks to, no path (`https://s3.internal.example`) |
+| `ORCH_PUBLISH_S3_ENDPOINT` | S3 address publish talks to, no path (`https://s3.internal.example`). `http://` only for this computer or a private address (`http://10.0.0.5:3900`, a container name); any other `http://` address stops the start |
 | `ORCH_PUBLISH_S3_BUCKET` | bucket; the key needs read, write, list and delete on it |
 | `ORCH_PUBLISH_S3_KEY_ID`, `ORCH_PUBLISH_S3_SECRET_FILE` | access key id, and a file (mode 600) that holds its secret; never the secret inline |
 | `ORCH_PUBLISH_S3_REGION` | default `garage` |
@@ -476,14 +489,41 @@ version gets new names, so a queued delete never hits a live object. A request r
 pointer: shared files and everything of private apps stream through publish (Range passed on).
 
 Delete, replace, expiry, app removal and a new app version delete the old objects (a queue, retried while the store is
-off). While the store cannot be reached, big uploads stay on the disk and move later; files already in S3 answer
-`503` "This file is temporarily unavailable. Try again in a few minutes." with `Retry-After`, and the file page says so.
+off). An upload to the store may take as long as it needs: it fails only after 60 seconds without progress, and is
+tried again on the next pass. A failed upload alone does not make files in S3 unavailable; one small call to the store
+then decides whether it is down. While the store cannot be reached, big uploads stay on the disk and move later; files
+already in S3 answer `503` "This file is temporarily unavailable. Try again in a few minutes." with `Retry-After`, and
+the file page says so.
 Once a day the mover lists the store and counts objects older than a day that publish no longer knows (leftovers):
 logged and shown in `GET /admin/api/storage`, never deleted by itself. `orch publish list` shows "in S3" per file
 and how many files of each app are on publish and in S3.
 
 Test against a real store by hand: `ORCH_TEST_S3_ENDPOINT=… ORCH_TEST_S3_BUCKET=… ORCH_TEST_S3_KEY_ID=…
 ORCH_TEST_S3_SECRET_FILE=… cargo test --test bigfiles real_store -- --ignored` (writes and deletes below `orch-test/`).
+
+## Plain download links (`orch publish file <file> --raw`)
+
+For a program that cannot open a private link, such as a print shop's that fetches a PDF by its address (ORCH-5069):
+
+    orch publish file book.pdf --raw --hours 24 --yes
+    https://publish.example.com/d/f_<26 characters>/book.pdf
+
+- **Not encrypted**: anyone with the link can download the file and the publish server can read it. The command says so
+  and does nothing without `--yes`; an agent asks the person first, for each file or for a batch with every file named.
+- Off for every workspace until the admin turns on "Plain download links" for it on the admin page. Turning it off stops
+  its links at once (on again within their time, they work again).
+- One file up to 200 MB (encrypted files stay at 100 MB), 1 to 168 hours, never longer: it cannot be extended, replaced
+  or made permanent. `orch publish delete <id>` stops it. A download that already runs is finished.
+- Always a download, never shown as a page. A download that broke off can go on (`Range`, `curl -C -`).
+- It counts against the workspace's files and MB like every other file, from the moment the upload starts.
+- Big ones move to the S3 store like other files and are still sent through publish. Stop and expiry (hourly clean-up)
+  delete the copy there too; the link itself ends on time.
+
+The proxy in front must let 200 MB through for `/v1/files/raw` only: see the two `request_body` lines in
+`publish/deploy/publish.caddy` (an existing server's Caddyfile needs them once, by hand). The address is the only
+protection of the file, so keep it out of every log: publish never writes it, and the Caddy block has no access log (if
+you turn one on, add `log_skip /d/*`). Caddy's own error log names it when publish does not answer: the comment in
+`publish.caddy` has the global `log` filter that drops the address.
 
 ## Not included
 Several admins, custom domains per app, app logs view, own databases beyond SQLite.
@@ -499,6 +539,24 @@ A workspace proposes its own description and tags with `PATCH /v1/me` (see contr
 - `orch publish file <path> --note "…"` adds a one-line note (up to 280 characters) to the **encrypted** header (`crypto.md`, vector `good_with_note`). The server never sees it; the browser shows it as text.
 - `orch publish list` follows the server's paging, so it shows every file, not only the first 100.
 - `orch publish view --json` is the read-only "Publish" tab of the dashboard: files and apps with name and expiry, links **without** a key, and a hint to use the CLI for copy, extend and delete.
+
+## Chat previews
+
+A file link pasted in a chat shows a card. By default orch makes a preview on this computer when it shares a file: a
+photo or picture shows a cropped copy, every other file a card with its kind ("A PDF from Finance", never the file name).
+**The preview is not encrypted**: anyone with the link and some chat apps can see it. The file stays encrypted.
+
+- `--no-preview`: chats show only "A private file from …". `--preview page` shows the first page of a PDF (macOS, or with
+  `pdftoppm` installed), `--preview pixelate` a rough mosaic of a picture, `--preview-text "…"` one line of text.
+- `orch publish file` prints what chats show and where the picture is kept (`.orch/run/previews/`, the last 50).
+- `orch publish preview f_… --off` takes a preview away; chat apps that already showed it may keep it. `--replace` keeps
+  the choice made for that link.
+- Settings → Add-ons → Publish → "Show a preview in chats" (or `orch look link-previews off`) turns it off for the
+  workspace and removes the previews of links shared before. Only a person can change it. The publish admin can remove any preview.
+- An ended link shows "This link has ended"; it stays a 410 answer, and some chat apps show no card for that.
+- An older publish server has no previews: the link works, and orch says that the admin should update it.
+
+Format and rules: `contracts/publish-api.md` "Chat preview cards".
 
 ## Previews
 
