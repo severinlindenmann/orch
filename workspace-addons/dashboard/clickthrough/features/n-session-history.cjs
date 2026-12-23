@@ -25,9 +25,9 @@ module.exports = {
       'for sid in (old, new): tickets.record_session(root, tid, name, sid, runs.host())\n' +
       'print(adapters.load(name)["adapter"])', workspace, tid, OLD, NEW, home).trim().split('\n').pop();
     // Reopen starts that tool, and orch starts no helper on a tool its last login check found signed out. The
-    // stand-in is signed out until a walk signs it in (j-renew), so this walk passed only while no check had
-    // saved "signed out" yet: red twice in one merge queue group on 23 Dec (ORCH-4837). Sign the stand-in in for
-    // this walk and check now; what was there comes back at the end.
+    // stand-in is signed out until a walk does its sign-in (j-renew), so this walk passed only while no check had
+    // saved "signed out" yet: red twice in one merge queue group on 23 Dec (ORCH-4837). The stand-in is signed in
+    // for this walk and checked now; what was there comes back at the end.
     const mark = path.join(home, `standin-logged-in-${tool}`), was = fs.existsSync(mark) ? fs.readFileSync(mark) : null;
     const back = () => { if (was === null) { fs.rmSync(mark, { force: true }); orch('logins'); } };
     if (was === null) fs.writeFileSync(mark, 'n-session-history\n');
