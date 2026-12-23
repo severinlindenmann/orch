@@ -12,7 +12,7 @@ against: a helper that breaks out with its own shell (same as today; said plainl
 
 ## Manifest (`workspace-addons/browse/src/orch_browse/orch-addon.toml`)
 `name = "browse"`, `recommended = false`, no `needs`, no `background`, no dashboard entry yet (the Browser page and
-the live view come with ORCH-1493/1494), `gitignore = [".orch/addons/browse/"]`. One pinned dependency:
+the live view come with ORCH-1493/1494), `gitignore = [".orch/addons/browse/"]`. Two pinned dependencies: `websockets==15.0.1` (the door) and
 `playwright==1.64.1` (its own Chromium build; an update is its own pull request with the wall tests).
 
 ## Commands (exit 0 ok, 2 refused with a plain line)
@@ -184,3 +184,43 @@ never orch's own line (the page chose them, ORCH-3854/ORCH-3873).
   (host, origin, no other site), the person's own session (page secret), never an add-on frame, JSON only, exact
   fields, 1 KB (take, give, send) / 32 KB (input). 200 + the broker's JSON, 409 + its refusal, 404 no browser. The list
   rows carry `control` (finishing, person, paused) and `asking`.
+
+## The real browser (ORCH-4534, concept ORCH-4531 option A; Linux, the Mac waits for ORCH-4533)
+One headed Chromium per workspace that keeps its logins; helpers attach to it at the same time. Everything above
+(one walled browser per ticket) stays as it is until the helpers move over (ORCH-4535) and is the later locked mode.
+
+- **Commands** (plumbing for the parts that attach, not in the usage text): `orch browse real start | stop | status
+  [--json]`; `attach [--ticket T] [--run NAME] [--json]` prints `{"endpoint", "ws", "ticket"}` with a new key (starts what
+  is needed; inside a helper only for its own ticket); `detach [--ticket T] [--run NAME]` ends the keys; `serve` is the
+  process itself.
+- **Files**: `<orch home>/browse/<workspace id>/` (0700, never in the workspace): `profile/` (every sign-in, as
+  sensitive as a password), `keys.json` (sha256 of each key, ticket, run, last use), `state.json` (`pid, port, state,
+  browser: open|closed, screen, headless?, why?`), `opened.jsonl` (`{t, ticket, host}` for what a ticket opened, `{t,
+  host, port, verdict, why}` for what was blocked; never a path), `browser.log`, `serve.log`, `broker.lock`.
+- **The process**: one per folder (file lock). With Services on it is the service `browser` (`closes_itself`: a stop
+  reaches this process only; signalling the browser's own processes at the same moment lost its newest logins, 5 of
+  5 tries); else a process of its own that ends when nobody has a key. The browser starts on the first attach, starts again
+  on the next use after a crash, closes after 30 minutes without a command. The door's port and the keys outlive
+  a restart, so a helper's address stays good. Ends when the add-on is turned off.
+- **The browser**: the system's Chromium package (never a snap), else Playwright's full Chromium (`orch browse setup`
+  downloads it on Linux). Started plainly with a free port orch picks: automation switches, port 0 and a pipe make sites
+  refuse it (ORCH-4533). Its own screen: `Xvfb -displayfd`, no network, own access cookie; no Xvfb = headless, and
+  `status` says some sites refuse it. Never `--no-sandbox`, never as root, no key or token in its environment.
+  `--restore-last-session` keeps session cookies; tabs of an earlier run are closed at the start. It is asked to close
+  first (`Browser.close`, SIGTERM, only then SIGKILL). A killed process's browser is ended the same way at the next
+  start, and only then are the profile's own locks removed.
+- **The door** (`door.py`, CDP on 127.0.0.1): `http://127.0.0.1:<port>/<key>` (`/json/version`) or
+  `ws://127.0.0.1:<port>/devtools/browser/<key>`; no tab list over HTTP; a request with an `Origin` or another `Host` is
+  refused. A key sees its ticket's tabs: the ones it opened and the ones a page of theirs opened. Whole-browser commands
+  are a fixed list, page commands a list of areas; `Target.*` and `Browser.*` on a page meet the same rules. Refused:
+  other tickets' tabs, wiping cookies or site data, more contexts, addresses other than web pages. Answered but not
+  done: download folder, window size, closing the browser. At most 12 tabs of tickets; a ticket without a key loses its
+  tabs; a key nobody used for 24 hours ends.
+- **The network** (`OpenFilter`): every site, this computer and the local network. Refused by address after the one
+  lookup: cloud metadata (`netcheck.METADATA`), and on this computer the browser's, the door's and the filter's own port.
+- **Limits, said plainly**: a program of the same user can read the profile and find the private port. Tickets share
+  logins, so one logging out logs out all. A popup's first moments are not seen by its helper. Downloads go to the
+  browser's own folder until ORCH-4535. A computer that reaches the web only through a company proxy is not supported yet.
+- **Tests**: `test_door.py` (the rules, against a stand-in browser), `test_open_filter.py`, `test_real_browser.py` (two
+  Playwright clients at once, logins over a close, a crash and a killed process, idle close, nothing left running;
+  skipped without Linux, Xvfb, a full Chromium and its sandbox).

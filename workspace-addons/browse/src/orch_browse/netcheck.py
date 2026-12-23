@@ -320,3 +320,49 @@ def nat64_prefixes(getaddrinfo=socket.getaddrinfo) -> list[NET]:
                 if net not in out:
                     out.append(net)
     return out
+
+
+# The cloud's own addresses that hand out a machine's keys: the only addresses the real browser refuses (ORCH-4534).
+METADATA = frozenset(
+    ipaddress.ip_address(a)
+    for a in (
+        "169.254.169.254",  # AWS, Google, Azure, Hetzner, DigitalOcean and others
+        "169.254.170.2",  # AWS containers
+        "169.254.170.23",
+        "100.100.100.200",  # Alibaba
+        "192.0.0.192",  # Oracle
+        "168.63.129.16",  # Azure's machine agent
+        "fd00:ec2::254",
+        "fd00:ec2::23",
+        "fd20:ce::254",  # Google over IPv6
+    )
+)
+
+
+def resolve_open(
+    host: str, port: int, own_port: bool, nat64: Iterable[NET] = (), getaddrinfo=socket.getaddrinfo
+) -> tuple[list[str], str]:
+    """The addresses the real browser may connect to for this name: every answer except cloud metadata, and on
+    orch's own ports (own_port) nothing on this computer. One lookup; the caller connects to exactly these."""
+    lit = literal_ip(host)
+    try:
+        infos = getaddrinfo(
+            str(lit) if lit else host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
+        )
+    except (OSError, UnicodeError):
+        return [], f"{host} does not resolve"
+    out: list[str] = []
+    for *_, sa in infos:
+        text = str(sa[0])
+        try:
+            ip = ipaddress.ip_address(text.split("%", 1)[0])
+        except ValueError:
+            continue
+        for a in (ip, *(embedded_v4(ip, nat64) if ip.version == 6 else ())):
+            if a in METADATA:
+                return [], f"{host} is a cloud metadata address"
+            if own_port and (a.is_loopback or a.is_unspecified):
+                return [], f"port {port} is orch's own"
+        if text not in out:
+            out.append(text)
+    return out, "allowed" if out else f"{host} does not resolve"

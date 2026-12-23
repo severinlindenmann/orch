@@ -23,6 +23,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the relay's, one per sign-in server and on the relay also per workspace, so no consent is shared between
   workspaces. Google: the Desktop client stays for the way back on the same computer; the https address needs a "Web
   application" client of the person's own, one per workspace. Contract `contracts/mcp-return.md`.
+- 2026-12-18 (ORCH-4531, owner on q2 and q3): **helpers get one real browser per workspace, with full access.** One
+  Chromium that keeps its logins, one profile per workspace, a VNC view in the dashboard; only the cloud metadata
+  address stays blocked, local addresses open. On a Mac its window starts minimised. Helpers never get its debugging
+  port: orch's own door shows each one its own ticket's tabs. The walled browser per ticket stays as the later locked mode.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.

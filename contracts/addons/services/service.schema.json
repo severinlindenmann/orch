@@ -35,6 +35,7 @@
     },
     "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
     "auto": { "type": "boolean", "description": "Starts by itself after this computer restarts (or the person logs in)." },
+    "closes_itself": { "type": "boolean", "default": false, "description": "A stop tells only the job's main program, which ends the programs it started (ORCH-4534: the workspace's browser writes its logins first). Linux: KillMode=mixed, 45 s. Other systems ignore it. Absent = false." },
     "important": { "type": "boolean", "default": false, "description": "The person relies on it: Stop on the Services page asks once before it stops (ORCH-641). Absent = false." },
     "made_by": {
       "description": "Who asked for this service.",
