@@ -146,7 +146,8 @@ STARTER_STEPS = (
 )
 STARTER_NOTE = """\
 orch added this task when the workspace was set up. Start it to let your helper fill in the workspace profile.
-You can change everything later in the dashboard (Settings > General > Workspace profile), or drop this task.
+You can change everything later in the dashboard (Settings > This workspace > Workspace profile),
+or drop this task.
 
 For the helper:
 - Read the folder (README, file names, a few files; never .orch/secrets/) to see what the work is about.
