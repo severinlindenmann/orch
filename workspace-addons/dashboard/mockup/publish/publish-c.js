@@ -62,10 +62,11 @@
       b.onclick = () => {
         if (/-(pin|unpin)$/.test(n)) { const r = rows.find(x => x.id === id); if (r) r.pinned = /-pin$/.test(n) ? ++order : 0; draw(); return; }
         if (n === 'link-stop') { stopping = id; document.getElementById('dialog-stop').showModal(); return; }
+        if (n === 'link-extend') { document.getElementById('title-extend').textContent = 'Extend ' + (rows.find(x => x.id === id)?.name || 'link'); document.getElementById('dialog-extend').showModal(); return; }
         if (n === 'app-settings') { document.getElementById('dialog-app').showModal(); return; }
         if (n === 'link-unpreview') { const r = rows.find(x => x.id === id); if (r) r.preview = false; draw(); return; }
         info({'link-copy': 'The share address is not available in this demo, so no link was copied.', 'app-copy': "The app's private link is not available in this demo, so no link was copied.",
-          'link-extend': 'Changing the end date is not available in this demo.', 'link-open': 'The shared page is not available in this demo.', 'app-open': 'Opening the app is not available in this demo.'}[n] || 'Not available in this demo.');
+          'link-open': 'The shared page is not available in this demo.', 'app-open': 'Opening the app is not available in this demo.'}[n] || 'Not available in this demo.');
       };
     });
   }

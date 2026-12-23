@@ -80,6 +80,7 @@ HELP = {  # the subcommands a person uses; the rest are for tools and hooks and 
     "allowed-list": "the commands helpers may run without asking here",
     "interrupt": "stop what the helper is doing now; the session stays",
     "stop": "stop the run on a ticket",
+    "done": "your piece of work is finished; also frees a ticket you claimed yourself (orch run claim)",
     "history": "the earlier sessions of a ticket",
     "tend": "look after every run in one pass",
 }
@@ -209,6 +210,11 @@ def add_parsers(sub, common) -> None:
                 action="store_true",
                 help="only prepare the ticket (title, description, done-when, estimate, steps), no work: it "
                 "stays in Backlog, marked Prepared, and a later start continues that conversation",
+            )
+            x.add_argument(
+                "--wait-signin",
+                action="store_true",
+                help="when the helper is signed out, start nothing: the ticket waits for the sign-in",
             )
             x.add_argument(
                 "--credit-keyname",
@@ -438,7 +444,7 @@ def _line_place(root: Path, tid: str, line: list[str]) -> dict:
     starts it by itself: {at, of, why, watched}."""
     why = None
     with contextlib.suppress(Exception):
-        why = runs_live._held(root)
+        why = runs_live._held(root) or runs_live._line_limit(root, tid)
         if not why and (hit := runs_live._full(root)):
             why = f"{hit} helpers are working at once, the most you allowed"
         if not why:
@@ -588,10 +594,27 @@ def _session_id(args, data: dict) -> str | None:
 
 
 def _done(args, root: Path, tid: str | None) -> None:
-    """A generic agent says it finished a piece of work (idle)."""
+    """A generic agent says it finished a piece of work (idle). A claim made by hand ends here (ORCH-5103):
+    no process of orch's stands behind it, so nothing else would free the ticket."""
     run = os.environ.get("ORCH_RUN")
     if not tid:
         raise Refused("Say which ticket: orch run done <ticket>")
+    rec, n = runs.read(root, tid), _name(root, tid)
+    if runs.is_hand(rec):
+        if not runs.own_hand_claim(rec, run):
+            raise Refused(
+                f"{_holder_line(rec, tid, root)} Only that session ends its claim. "
+                f"If it is finished, free the ticket: orch run release {n}"
+            )
+        res = runs.release(root, tid, rec["run"])
+        # still Working: To do again now, as run status would make it two minutes later
+        runs.settle(root, tid, rec["by"], say=False, ignore_input=True)
+        waits = " New input waits for whoever goes on with it." if res["pending"] else ""
+        _out(args, {"sent": 0, "released": res["released"]}, f"Your claim on {n} is over; it is free.{waits}")
+        return
+    if not rec and not run:
+        _out(args, {"sent": 0, "released": False}, f"Nobody holds {n}: there is no claim to end.")
+        return
     n = runs_live.event(root, "idle", run, tid, None)
     _out(
         args,
@@ -758,6 +781,7 @@ def dispatch(args, root: Path) -> bool:
             agent
             and os.environ.get("ORCH_TICKET")
             and tickets.resolve(root, os.environ["ORCH_TICKET"]) != tid
+            and not runs.own_hand_claim(runs.read(root, tid), run_env)  # it claimed this one too (ORCH-5103)
         ):
             raise Refused(f"This run works on {os.environ['ORCH_TICKET']}, not on {tid}.")
         text, n = runs_live.read_input(root, tid, run_env, agent)
@@ -852,6 +876,8 @@ def dispatch(args, root: Path) -> bool:
         )
     elif sub == "claim":
         name = args.agent or adapters.detect_env(os.environ) or _chosen_or_generic(root)
+        if not args.pid:  # a job with a process of its own is its own session
+            runs.one_ticket(root, tid)
         try:
             rec = runs.claim(
                 root,
@@ -917,6 +943,16 @@ def dispatch(args, root: Path) -> bool:
                 f"Preparing the ticket ({r['agent']}); it stays in Backlog. Run {r['run']}. Log: {r['log']}",
             )
             return True
+        if args.wait_signin:  # ORCH-4755: a start that can only fail never begins, as an answer's (ORCH-3774)
+            from orch import health
+
+            signed_out = health.signed_out(root, agent)
+            if signed_out and tickets.wait_for_signin(root, tid, signed_out["line"], "orch"):
+                # the saved check may be old: a sign-in since then goes on at once
+                health.soon(root, force=True)
+                r = {"ticket": tid, "started": False, "signin": True, "line": signed_out["line"]}
+                _out(args, r, f"Not started now. {signed_out['line']}; it starts after the sign-in.")
+                return True
         if args.reopen:
             if args.fresh:
                 raise Refused("Pick one: --fresh starts without a conversation, --session continues one.")
@@ -936,6 +972,7 @@ def dispatch(args, root: Path) -> bool:
             agent=agent,
             priority=args.priority or "normal",
             credit=_credit(args),
+            signin_first=True,
         )
         for note in r["notes"]:
             print(note, file=sys.stderr)

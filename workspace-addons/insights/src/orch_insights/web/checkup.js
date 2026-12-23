@@ -65,12 +65,24 @@
     return link;
   }
 
+  // `answered`: true = the helper said it is done, false = it ended without that, null = not known
+  const stopped = () => !view.running && !!view.last && view.last.answered === false;
+
+  function emptyLine() {
+    if (view.running) return 'The helper is looking for things to improve. What it finds shows up here.';
+    if (stopped()) return 'There is no result yet. Run it again to look for things to improve.';
+    if (view.last && view.last.answered) return 'Nothing to propose right now.';
+    return 'Run a health check to look for things to improve.';
+  }
+
   function lastLine() {
     const last = view.last;
+    if (view.running) return 'A health check is running';  // no result before there is one (ORCH-5050)
     if (!last) return 'No health check yet';
     // ORCH-1687: the runs and tickets the check read are an old count beside the tiles' current ones ("helpers worked
     // 4 times" above "Times helpers worked 5"); the line says only what the check found
     const bits = [];
+    if (stopped()) bits.push('stopped before it was finished');
     if (last.found !== null) bits.push(plural(last.found, 'proposal'));
     // ORCH-1694: only Run a health check writes this time (a weekly run does not), so beside a weekly switch that is
     // off it reads as that switch's run; say whose run it was
@@ -86,22 +98,28 @@
     box.disabled = view.weekly === 'unavailable' || busy;
     box.addEventListener('change', () => click('Saving…', () => act('checkup.weekly', {value: box.checked ? 'on' : 'off'})));
     row.append(box, node('span', 'Every Monday 07:00'));
-    if (view.weekly === 'unavailable') row.append(node('span', 'Needs the Automation add-on', 'meta'));
-    return row;
+    if (view.weekly !== 'unavailable') return row;
+    row.append(node('span', 'Needs the Automation add-on', 'meta'));
+    if (!prefix) return row;  // only the dashboard has the add-ons page
+    const both = node('div', undefined, 'row'), link = node('a', 'See add-ons', 'btn ghost sm');
+    link.href = '/#addons';
+    link.target = '_top';
+    both.append(row, link);  // beside the label, not in it: a click on it is no click on the switch
+    return both;
   }
 
   function head() {
     const section = node('div', undefined, 'card-h card-h-split');
     const title = node('div', undefined, 'grow');
     title.append(node('h2', 'Health check'), node('p', lastLine(), 'meta'));
-    const run = node('button', view.running ? 'Checking…' : 'Run a health check', 'btn');  // starts a paid helper: not the page's main action (ORCH-1694)
+    const run = node('button', view.running ? 'Checking…' : stopped() ? 'Run it again' : 'Run a health check', 'btn');  // starts a paid helper: not the page's main action (ORCH-1694)
     run.type = 'button';
     run.disabled = busy || view.running;
     run.addEventListener('click', () => click('Starting…', () => act('checkup.start', {}), result => {
       if (result.result === 'busy') say('A health check is already running.');
     }));
     section.append(title, weeklySwitch());
-    const link = view.running ? ticketLink(view.last && view.last.ticket) : null;
+    const link = view.running || stopped() ? ticketLink(view.last && view.last.ticket) : null;
     if (link) section.append(link);
     section.append(run);
     return section;
@@ -218,8 +236,7 @@
     if (view.proposals.length) {
       for (const proposal of view.proposals) card.append(proposal(proposal));
     } else {
-      card.append(node('p', view.last ? 'Nothing to propose right now.' : 'Run a health check to look for things to improve.',
-        'muted pad'));
+      card.append(node('p', emptyLine(), 'muted pad'));
     }
     host.replaceChildren(card, note);
   }

@@ -41,6 +41,7 @@ from orch.errors import Refused
 from orch.text import clean_untrusted
 
 OWN = ("computer", "phone")  # a person's own ways in: may name a ticket and start work
+KEEPS_GUIDE_NAMES = ("computer",)  # not a phone: it can be of a person who may not start work (ORCH-4702)
 OUTSIDE = ("tool", "mail", "webhook", "workspace")  # note only, leave after 14 days untouched
 SOURCES = OWN + OUTSIDE
 FILES = (".orch", "inbox", "files")
@@ -167,10 +168,10 @@ def _is_drop(e: dict) -> bool:
 def _check_limit(root: Path, rows: dict[str, dict], source: str, frm: str, n: int, size: int) -> None:
     """Per sender and day, and per source in total (SOURCE_TIMES the sender's cap: a new sender name
     gets no new room)."""
-    day = tickets.now()[:10]
+    day = tickets.local_day()
     items, nbytes, all_n, all_b = 0, 0, 0, 0
     for e in rows.values():
-        if not (_is_drop(e) and e.get("source") == source and e["came_at"][:10] == day):
+        if not (_is_drop(e) and e.get("source") == source and tickets.local_day(e["came_at"]) == day):
             continue
         size_e = sum(int(f.get("size") or 0) for f in e.get("files") or [])
         all_n, all_b = all_n + 1, all_b + size_e
@@ -228,13 +229,18 @@ def drop(
     by: str = "orch",
     _msg_ticket: str | None = None,
     _sent_for: str | None = None,
+    _relay_message: str | None = None,
 ) -> dict:
     """Keep words and files as Inbox items (one item per file, one for the words), in one group. Returns
     {batch, items: [{id, new, name?}], put?}. `ticket`: the sender named a ticket in its own field: a
     person's own way in puts the group there at once; an outside one gets it as a proposal only, and only when
     the sender is linked to that ticket (ORCH-4006, `linked`). `_sent_for`: the ticket the relay says a
     webhook
-    address was made for (only the relay pull passes it)."""
+    address was made for (only the relay pull passes it). `_relay_message`: the message of another
+    workspace these came in with (only the relay pull): its sender hears where it went and gets the result
+    (ORCH-4711)."""
+    from orch import adapters
+
     files = list(files or [])
     if source not in SOURCES:
         raise Refused(f"'{source}' is no Inbox source. Choose " + ", ".join(SOURCES) + ".")
@@ -262,7 +268,7 @@ def drop(
         mid = item_id(source, frm, "text", words.encode("utf-8"))
         parts.append((mid, {"summary_text": words}, "", None))
     for name, data in files:
-        nm = _safe_name(name)
+        nm = _safe_name(name) if source in KEEPS_GUIDE_NAMES else adapters.outside_name(_safe_name(name))
         mid = item_id(source, frm, "file", data)
         parts.append((mid, {}, nm, data))
     fresh = [p for p in parts if p[0] not in rows]
@@ -292,6 +298,8 @@ def drop(
         }
         if _sent_for and source == "webhook":
             line["sent_for"] = _sent_for
+        if _relay_message and source == "workspace":
+            line["relay_message"] = _relay_message
         if from_name:
             line["from_name"] = " ".join(clean_untrusted(from_name, 200).split())[:100]
         if data is None:
@@ -351,11 +359,12 @@ def drop(
 
 
 def linked(root: Path, source: str, frm: str, rows: dict[str, dict] | None = None) -> set[str]:
-    """ORCH-4006: the ticket ids an outside sender may be matched to (a proposal it names, a guess).
+    """ORCH-4006: the ticket ids an outside sender is linked to: it may name them in its own field, and
+    the model sees them first. (A guess may propose any open ticket to a mail, webhook or tool: ORCH-4499.)
     - another workspace: the tickets it sent us or we wrote to it about (the router's rule);
     - a webhook: the ticket its address was made for (the relay says it with each call), and
     - a webhook or a tool: the tickets a person already put its drops on.
-    Mail is linked to nothing: a From line can be forged, so a mail waits until a person puts it."""
+    Mail is linked to nothing: a From line can be forged."""
     if source == "workspace":
         from orch import inbox_suggest
 
@@ -513,6 +522,9 @@ def _note(root: Path, items: list[dict], attached: list[str], failed: list[str],
     return "\n".join(lines)
 
 
+SEVERAL = "Holds messages of several workspaces: no result goes back by itself. Answer each: orch relay send"
+
+
 def put(
     root: Path,
     refs: list[str],
@@ -559,8 +571,7 @@ def put(
         if how in ("guess", "agent") and e.get("secret"):  # a person decides where a secret goes (ORCH-4172)
             raise Refused(f"{e['id']} holds a secret: a person puts it on a ticket.")
         if how == "guess":
-            reach = inbox_suggest.reachable(root, e)
-            if reach is None or tid not in {x["id"] for x in reach}:
+            if not inbox_suggest.may_go_by_itself(root, e, tid):
                 raise Refused(f"The sender of {e['id']} may not reach {key}.")
         todo.append(e)
     have = set(((t.get("ext") or {}).get("relay") or {}).get("messages") or [])
@@ -592,6 +603,7 @@ def put(
                         BY,
                         originals=True,
                         any_type=inbox_place.any_type(e, how),
+                        outside=e.get("source") not in KEEPS_GUIDE_NAMES,
                     )["name"]
                 )
             except (Refused, OSError, ValueError) as err:
@@ -616,6 +628,11 @@ def put(
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), *new][-50:]
         tickets.add_history(tk, BY, note, VIA, chat=True)
+        senders = {e.get("from") for e in todo if e.get("source") == "workspace"}
+        asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
+        if asks and senders - {a.get("from") for a in asks}:  # ORCH-4711: now another workspace's too
+            r.pop("asks")
+            tickets.add_history(tk, BY, SEVERAL, VIA)
         wrote.extend(new)
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -665,6 +682,19 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         name = (words or f"{n} file{'s' if n != 1 else ''} from the Inbox")[:120]
     t = tickets.create(root, name, by)
     res = put(root, [e["id"] for e in items], t["id"], how="person", by=by, reason="new")
+    asked = [e for e in items if e["id"] in res["put"] and e.get("source") == "workspace"]
+    asked = [e for e in asked if isinstance(e.get("relay_message"), str)]
+    if asked:  # ORCH-4711: made from what another workspace sent: its result goes back there at Review
+        from orch import relay
+
+        def op(tk):
+            if len({e["from"] for e in asked}) > 1:  # what one sent is never told to another
+                tickets.add_history(tk, BY, SEVERAL, VIA)
+                return
+            r = tk.setdefault("ext", {}).setdefault("relay", {})
+            relay.add_ask(r, asked[0]["from"], asked[0]["relay_message"])
+
+        tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
     return {**res, "new": True, "title": t.get("title")}
 
 
@@ -754,13 +784,9 @@ def back_to_inbox(root: Path, refs: list[str], *, by: str) -> dict:
     return {"back": back}
 
 
-UNLOCK_AFTER = 30  # ORCH-3997 challenge: a source's level unlocks after about 30 of your decisions on it
-
-
 def decisions(rows: list[dict]) -> dict:
     """ORCH-4002: per source, how many proposals a person decided and how many of them they accepted (put
-    on the proposed ticket, or said right). Settings > Inbox shows "You accepted 41 of 44 proposals" and
-    unlocks a source's level after UNLOCK_AFTER decisions."""
+    on the proposed ticket, or said right). Settings > Inbox shows "You accepted 41 of 44 proposals"."""
     out: dict[str, dict] = {}
     for e in rows:
         g = e.get("guess")
@@ -773,13 +799,19 @@ def decisions(rows: list[dict]) -> dict:
 
 
 SORT_SOURCES = ("phone", "computer", "mail", "webhook", "tool", "workspace")  # the Inbox's sources
+# the owner's pick A on ORCH-4499: from these only a clear booking code goes by itself, never a sureness level
+CODE_ONLY = ("mail", "webhook", "tool")
+# ORCH-4547: said once, when a person turns a source from outside on (the same words: pages/inbox.js)
+OUTSIDE_NOTE = (
+    "A sender can be faked. What orch puts on a ticket stays marked as from outside, "
+    "and a helper on that ticket may read it."
+)
 
 
 def set_sort(root: Path, sources: list[str], on: bool, sure: int | None, *, by: str) -> dict:
     """ORCH-4002, Settings > Inbox: put a source's proposals on their ticket by itself (on/off) and how sure
-    orch must be. A person only. Turning it on or changing the level waits until the person decided
-    UNLOCK_AFTER proposals of these sources (ORCH-3997 challenge: the number must earn its meaning); off
-    always works."""
+    orch must be. A person only, for any source at any time (ORCH-4547, the owner: no 30 decisions first).
+    `outside`: one of these sources is from outside, so whoever turns it on is told OUTSIDE_NOTE."""
     from orch import config
 
     if not str(by).startswith("human:"):
@@ -790,22 +822,23 @@ def set_sort(root: Path, sources: list[str], on: bool, sure: int | None, *, by: 
     sources = list(dict.fromkeys(sources))
     if sure is not None and not config.SORT_SURE_MIN <= sure <= config.SORT_SURE_MAX:
         raise Refused(f"Give a level from {config.SORT_SURE_MIN} to {config.SORT_SURE_MAX}.")
-    if on or sure is not None:
-        d = decisions(inbox_sorted.items(root))
-        done = sum(d.get(x, {}).get("decided", 0) for x in sources)
-        if done < UNLOCK_AFTER:
-            raise Refused(f"Decide {UNLOCK_AFTER - done} more proposals first; then you can turn this on.")
     now = config.sort_on(root)
     want = [x for x in config.SORT_ON_SOURCES if (x in now and x not in sources) or (on and x in sources)]
     config.set_sort_on(root, ",".join(want) or "none", by=by)
     if on and config.sort_mode(root) != "suggest":
         config.set_sort_mode(root, "suggest", by=by)  # sorting by itself works only while orch proposes
-    if sure is not None:
+    leveled = [x for x in sources if x not in CODE_ONLY]  # the others have no level: none is kept for them
+    if sure is not None and leveled:
         lv = config.sort_sure_all(root)
-        for x in sources:
+        for x in leveled:
             lv["by_source"][x] = int(sure)
         config.set_sort_sure(root, config.sort_sure_text(lv), by=by)
-    return {"sources": sources, "on": on, "sure": config.sort_sure(root, sources[0])}
+    return {
+        "sources": sources,
+        "on": on,
+        "sure": config.sort_sure(root, (leveled or sources)[0]),
+        "outside": any(x in OUTSIDE for x in sources),
+    }
 
 
 def waiting_count(root: Path) -> int:
@@ -926,7 +959,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             tidy(root)
     now = _now()
     rows = [e for e in inbox_sorted.items(root) if _is_drop(e)]
-    day = tickets.now()[:10]
+    day = tickets.local_day()
     counts = {"waiting": 0, "bin": 0, "put_today": 0, "put_by_itself_today": 0}
     keep = []
     for e in rows:
@@ -936,7 +969,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             counts["waiting"] += 1
         elif in_bin:
             counts["bin"] += 1
-        elif on and str(e.get("at", ""))[:10] == day:
+        elif on and tickets.local_day(str(e.get("at", ""))) == day:
             counts["put_today"] += 1
             if e.get("reason") == "guess":
                 counts["put_by_itself_today"] += 1
@@ -975,7 +1008,6 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
         "groups": out,
         "counts": counts,
         "decisions": decisions(inbox_sorted.items(root)),
-        "unlock_after": UNLOCK_AFTER,
         "sure": {"default": sure["default"], "by_source": sure["by_source"]},
         "sort_on": config.sort_on(root),
     }

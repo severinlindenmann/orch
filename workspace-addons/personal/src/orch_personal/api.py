@@ -1136,8 +1136,8 @@ def to_orch_inbox(root: Path, who: Who, iid: str) -> dict:
     """ORCH-4006: Send to Inbox. The person copies one mail into the workspace's Inbox (from outside, source
     mail): the mail as a file (from, to, cc, date, subject, text) and its subject as the words. Read only: the
     mail source is only read (`show`), nothing is sent or changed there. A mail waits in the Inbox until a
-    person puts it on a ticket (it is never matched by itself: a From line can be forged) and never starts a
-    helper. The same mail again stays one item."""
+    person puts it on a ticket, or by itself when mail sorting is on and it names a clear booking code
+    (ORCH-4499: a From line can be forged, so nothing else counts), and never starts a helper. The same mail again stays one item."""
     need_person(who, "send a mail to the Inbox")
     try:
         from orch import inbox_drop
@@ -1869,16 +1869,22 @@ def meetings_service(
 ) -> dict:
     """Where orch Companion sends recordings: our transcription service (address and key), or the one the relay
     admin gives this workspace (relay). Only the person sets it."""
+    if url is None and not relay and not off:
+        return meetings_live.service_status(root)
     if relay:
         need_person(who, "use the transcription service from the relay")
-        return meetings_live.use_relay(root)
-    if off:
+        ans = meetings_live.use_relay(root)
+    elif off:
         need_person(who, "turn the transcription service off")
-        return meetings_live.remove_service(root)
-    if url is None:
-        return meetings_live.service_status(root)
-    need_person(who, "set where call recordings are sent")
-    return meetings_live.set_service(root, url, token or "")
+        ans = meetings_live.remove_service(root)
+    else:
+        need_person(who, "set where call recordings are sent")
+        ans = meetings_live.set_service(root, url, token or "")
+    # Companion hears of the change at once (the wanted file is renewed), not at the next look: a service that
+    # was turned off must not stay in that file, where the self-check would keep it.
+    with contextlib.suppress(Refused, OSError):
+        meetings_live.look(root)
+    return ans
 
 
 def meetings_now(root: Path, who: Who) -> dict:

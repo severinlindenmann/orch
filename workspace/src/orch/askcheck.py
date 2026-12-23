@@ -79,6 +79,31 @@ def line(key: str, asked: list[str]) -> str:
     )
 
 
+def open_tasks_line(root: Path, tid: str) -> str | None:
+    """ORCH-4721: the words that send a helper on when its turn ends while its ticket is still worked on with
+    open tasks, and it asked nothing and waits for nothing; else None. Never raises."""
+    try:
+        from orch import holders, tickets
+
+        t = tickets.load(root, tid)
+        if t.get("status") != "active" or tickets.hidden_kind(t) is not None:
+            return None
+        todo = [c for c in t.get("checklist") or [] if not c.get("done") and not c.get("wont_do")]
+        if not todo or open_questions(t) or tickets.waits_of(t) or holders.holder(root, tid) is not None:
+            return None
+        key = str(t.get("key") or tid)
+        shown = "; ".join(f"{c['id']} {str(c.get('text'))[:80]}" for c in todo[:MAX_SHOWN])
+        more = f" (+{len(todo) - MAX_SHOWN} more)" if len(todo) > MAX_SHOWN else ""
+        return (
+            f"orch: ticket {key} still has open tasks: {shown}{more}. Go on with them now. "
+            f'If you need the person, ask: orch ask {key} "<question>" --option A --option B --recommend A. '
+            f"If you wait for something, say so: orch wait {key} --on external:<what>. "
+            f'A task that is done needs its evidence: orch check done {key} <task> --note "<evidence>".'
+        )
+    except Exception:  # noqa: BLE001 - a hook never gets in the agent's way
+        return None
+
+
 def history_text(n: int) -> str:
     """The history line for a tool that cannot be sent back at the end of its turn."""
     what = "a question that is" if n == 1 else f"{n} questions that are"

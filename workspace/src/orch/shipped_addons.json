@@ -435,7 +435,8 @@
   "docs_pages": [
    {
     "good": [
-     "Other computers need a sign-in link; a read-only snapshot can be shared as a private link."
+     "Other computers need a sign-in link; a read-only snapshot can be shared as a private link.",
+     "Someone you invite works on tickets, chat and spaces. Running commands and changing the setup stay with the owner."
     ],
     "icon": "home",
     "id": "dashboard",
@@ -2425,6 +2426,7 @@
    {
     "good": [
      "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+     "With one account per helper the computer's login is never switched: each helper starts on the first account with room, and the page names the one the next helper starts on.",
      "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
     ],
     "icon": "bolt",
@@ -2481,8 +2483,8 @@
        "only when you ask"
       ],
       [
-       "orch usage pace on",
-       "use the subscription furthest behind its even weekly pace first"
+       "orch usage pace off",
+       "keep your own order of the subscriptions"
       ],
       [
        "orch usage show copilot on",
