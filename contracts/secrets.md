@@ -235,6 +235,11 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   a declaration (a space after `:`, a `--`/`$`/`@` name, a secret name first) keep the full text rule. Accepted: a
   short plain word in an attribute selector (`[data-password=hunter2]`) passes like a bare word in code; a quoted or
   random-looking value and every token pattern are still refused.
+- **The name of a page's element (ORCH-5094).** Every scan reads the attribute `data-key`, and only it, by its value:
+  a name of small plain words with at most two short numbers (`data-key="ideas-shown-q1"`, `[data-key=device-link]`),
+  also with a variable put in or joined on (`'data-key':'card-go-' + q.id`, `'data-key':key`), is no secret. Accepted:
+  a lower-case phrase there (`data-key="blue-river"`) passes too. A random-looking value, a word with digits
+  (`hunter2`), a value outside this shape and every other name (`data-token`, `data-api-key`) are refused as before.
 - **The profile's program is a full path.** `profile set` looks the program of `run` up once (the fixed system
   folders and the caller's safe `PATH` entries, never the workspace or cwd) and stores its absolute path; `exec` and the
   agent rule above never search `PATH` and refuse a stored name that is not a full path.
