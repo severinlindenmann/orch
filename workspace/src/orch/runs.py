@@ -1082,6 +1082,31 @@ def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool 
     return {"released": True, "pending": waiting}
 
 
+def is_hand(rec: dict | None) -> bool:
+    """A claim made by hand (`orch run claim`, a space lead's hold): no process of orch's works under it."""
+    return bool(rec and rec.get("hand")) and not isinstance(rec.get("pid"), int)
+
+
+def own_hand_claim(rec: dict | None, run: str | None) -> bool:
+    """ORCH-5103: this caller may act as the session that made this hand claim. That session has no ORCH_RUN
+    (claim never sets one), so a caller with none counts; one that carries the run id of ANOTHER run (the
+    Manager, a space's lead) counts only when it is the very process that made the claim."""
+    if not is_hand(rec):
+        return False
+    if not run or run == rec["run"]:
+        return True
+    pid = rec.get("claimant_pid")
+    return isinstance(pid, int) and claimant() == (pid, rec.get("claimant_started"))
+
+
+def free_finished_hand(root: Path, tid: str) -> bool:
+    """ORCH-5103: the ticket went to Review, closed or was reopened, so the piece of work a hand claim stood
+    for is over. Its session often lives on, and nothing else would free the claim (a run of orch's ends by
+    itself). Whoever goes on with the ticket claims or starts it again."""
+    rec = read(root, tid)
+    return is_hand(rec) and release(root, tid, rec["run"])["released"]
+
+
 def lead_of(rec: dict | None) -> str | None:
     """The space whose lead holds this claim (ORCH-4226), else None. Only a hold (a hand claim): the lead's
     own session carries the mark too (lead_space) but holds no ticket of the space."""
@@ -1649,8 +1674,47 @@ def _clip(text: str, n: int = 600) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+def _item_text(text: str, n: int = 1500) -> str:
+    """One queued item as a start or resume prompt shows it. Words from outside come line quoted ("> ",
+    R3.2), with orch's own lines before and after. ORCH-5164: joined into one line and cut at the end, the
+    quote marks stood mid-line and a long text pushed orch's lines (the reply line, the warnings) out. So an
+    item with quoted lines keeps its lines, and only what is too long is cut, the quoted words and orch's
+    lines each with their own room: no length of theirs removes a line of ours, and no line of theirs stands
+    unquoted."""
+    lines = [ln for ln in (" ".join(x.split()) for x in str(text).splitlines()) if ln]
+    if not any(ln.startswith(">") for ln in lines):
+        return _clip(text, n)
+    out: list[str] = []
+    room = {True: n, False: n}  # quoted, orch's own
+    cut = 0
+
+    def gap() -> None:
+        nonlocal cut
+        if cut:
+            out.append(f"(orch cut {cut} more characters of the quoted words here)")
+            cut = 0
+
+    for ln in lines:
+        quoted = ln.startswith(">")
+        if not quoted:
+            gap()
+        left = room[quoted] - 3  # the line break and indent count too: many short lines get no more room
+        shown = ln if len(ln) <= left else ln[: max(left - 1, 0)]
+        room[quoted] = left - len(shown) - (shown != ln)
+        if quoted:
+            cut += len(ln) - len(shown)
+        if shown.strip(">… "):
+            out.append(shown if shown == ln else shown + "…")
+        elif shown == ln:
+            out.append(ln)  # an empty quoted line of theirs
+        else:
+            room[quoted] = max(left, 0)  # nothing shown: nothing used
+    gap()
+    return "\n  ".join(out)  # indented: no line of an item starts like the next item
+
+
 def _items_text(items: list[dict]) -> str:
-    return "\n".join(f"- {i['by']}: {_clip(i['text'], 1500)}" for i in items)
+    return "\n".join(f"- {i['by']}: {_item_text(i['text'])}" for i in items)
 
 
 def _description_plan(ticket: dict) -> list[str]:
@@ -2076,7 +2140,7 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
     if hist:
         out.append(
             "What changed lately:\n"
-            + "\n".join(f"- {h.get('by', '?')}: {_clip(h.get('text', ''), 300)}" for h in hist)
+            + "\n".join(f"- {h.get('by', '?')}: {_item_text(h.get('text', ''), 300)}" for h in hist)
         )
     if items:
         out.append("New since the work was asked for:\n" + _items_text(items))
@@ -2232,7 +2296,7 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
             continue
         if h.get("by") == f"agent:{agent}" and not history.is_reserved_label(h.get("by")):
             continue
-        news.append(f"- {h.get('by', '?')}: {_clip(h.get('text', ''), 300)}")
+        news.append(f"- {h.get('by', '?')}: {_item_text(h.get('text', ''), 300)}")
     parts = _description_plan(ticket)
     if parts:
         parts.append(f"The person's description: {ticket['note']}")
@@ -3449,6 +3513,22 @@ def _ask_left_in_reply(root: Path, tid: str, out: str) -> None:
             tickets.log(root, tid, askcheck.history_text(len(found[1])), "orch")
 
 
+def _start_hint(root: Path, tid: str) -> str | None:
+    """The model this start runs on when it is not the ticket's own (model.start, written by
+    tickets.start_model: an add-on's answer, or the start's own choice such as the security review's Opus).
+    The wrapper plans every turn after the first itself; without this they ran on the ticket's own model.
+    None when the ticket has no such note any more (a person chose a model, or the ticket moved up)."""
+    with contextlib.suppress(Exception):
+        from orch import modelpick
+
+        ticket = tickets.load(root, tid)
+        start = (modelpick.chosen(ticket) or {}).get("start")
+        name = start.get("name") if isinstance(start, dict) else None
+        if name in modelpick.MODELS and not modelpick.by_person(ticket):
+            return name
+    return None
+
+
 def wrap(root: Path, run: str, tid: str, name: str, argv: list[str], **kw) -> int:
     """Run the agent, record its session on the ticket, deliver pending input once, release. A crash inside
     the turn loop (plan, record_session, release raising) still ends the agent, leaves the claim and settles
@@ -3554,7 +3634,7 @@ def _wrap(
                 tickets.log(root, tid, said + "started it again fresh.", "orch")
             p = plan(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
-                prepare=bool(rec.get("prepare")),
+                prepare=bool(rec.get("prepare")), model_hint=_start_hint(root, tid),
             )  # fmt: skip
             argv, stdin, new_session, resumed = p["argv"], p["stdin"], p["session"], False
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
@@ -3565,7 +3645,7 @@ def _wrap(
             # only "that session does not exist" starts fresh; the input of this turn goes in with it
             p = plan(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
-                prepare=bool(rec.get("prepare")),
+                prepare=bool(rec.get("prepare")), model_hint=_start_hint(root, tid),
             )  # fmt: skip
             argv, stdin, new_session = p["argv"], p["stdin"], p["session"]
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
@@ -3655,7 +3735,8 @@ def _wrap(
             return 0 if rc == 0 else rc
         with contextlib.suppress(Exception):
             tickets.resume_after_start_wait(root, tid, f"agent:{name}")  # the extra turn is work again
-        p = plan(root, tid, mode=mode, allow=allow, agent=name)  # input came in meanwhile: one more turn
+        # input came in meanwhile: one more turn, on the model this start runs on
+        p = plan(root, tid, mode=mode, allow=allow, agent=name, model_hint=_start_hint(root, tid))
         argv, stdin, resumed = p["argv"], p["stdin"], p["resumed"]
         env = _permission_env(root, tid, name, base_env, p.get("permissions"))
         new_session = None if p["resumed"] else p["session"]
