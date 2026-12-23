@@ -758,10 +758,12 @@ def _go(
         and not sub.use.active
         and not str(out.get("say", "")).startswith("Switched")
     ):
-        ran, why = (
-            _in_use(root, found) or a,
-            out.get("say") or why,
-        )  # no switch: it runs on the account in use
+        here = _in_use(root, found)  # no switch: it runs on the account in use, and the answer names that one
+        ran, why = here or a, out.get("say") or why
+        if here:
+            out["account"] = here["label"][:64]
+        else:
+            out.pop("account")  # an account Usage does not know: say none rather than the wrong one
     picker.routed(root, req, ran, kind, model or _family(req.get("model")), why, at)
     return out
 
@@ -856,6 +858,7 @@ def _switch_for(
             "at": switching._iso(at),
         }  # the loop keeps it (ORCH-3841)
         memory.pop("would", None)
+        switching.switch_worked(memory, a)
         switching.mark_active(memory, sub.use.key)  # the next start's last look knows it (ORCH-3870)
         switching._write(switching.memory_path(root), memory)
         store._append_history(root, [row])

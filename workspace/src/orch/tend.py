@@ -631,6 +631,11 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     ORCH-4787: it also moves the line for a free helper place, so a free place is filled within a minute;
     "queue" says who still waits in it."""
     now = time.time() if now is None else now
+    if not dry_run:  # ORCH-4802: `orch wait` sees that something here starts waiting tickets
+        with contextlib.suppress(OSError):
+            stamp = root.joinpath(".orch", *WAKES_PASS)
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
     held = limitstop.active(root, now) is not None  # nothing is woken while the limit holds
@@ -668,6 +673,18 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                     key = runs_live.ref(root, tid)
                     done.append({"ticket": tid, "key": key, "action": "start", "done": True})
     return {"paused": False, "actions": done, "queue": queue(root)}
+
+
+WAKES_PASS = ("run", "wakes-pass")  # under .orch/: when the last wake pass ran
+WAKES_RECENT = 300  # seconds; the pass runs once a minute
+
+
+def wakes_running(root: Path) -> bool:
+    """Something here starts waiting tickets (a wake pass ran just now)."""
+    try:
+        return time.time() - root.joinpath(".orch", *WAKES_PASS).stat().st_mtime < WAKES_RECENT
+    except OSError:
+        return False
 
 
 def wake_text(row: dict, root: Path | None = None) -> str:

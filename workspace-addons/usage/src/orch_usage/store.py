@@ -45,7 +45,7 @@ import os
 import re
 import secrets
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 SCHEMA = "orch.usage/1"
@@ -153,6 +153,19 @@ def local_text(at: str, tz=None) -> str:
         return to_time(at).astimezone(tz).strftime("%Y-%m-%d %H:%M %Z").strip()
     except (ValueError, TypeError):
         return str(at)[:16].replace("T", " ")
+
+
+def last_day(at, tz=None) -> str:
+    """The day a stored end names, as the person typed it ('YYYY-MM-DD'), in the workspace's zone `tz` (None:
+    this computer's). The end of a day is kept as the midnight after it: that is still the day before. Never
+    the first ten letters of the UTC time: at or west of UTC those are the day after."""
+    try:
+        t = to_time(str(at)).astimezone(tz)
+    except (ValueError, TypeError):
+        return str(at)[:10]
+    if (t.hour, t.minute) == (0, 0):
+        t -= timedelta(days=1)
+    return t.strftime("%Y-%m-%d")
 
 
 # The one rule for who did something is orch core's (orch.personid, ORCH-3473): agent:<tool> or human:<name or
@@ -425,7 +438,7 @@ def load(root: Path) -> dict:
             out["together"].append({"provider": t["provider"], "limit": t["limit"]})
         else:
             out["unreadable"] += 1
-    out["accounts"].sort(key=lambda a: (a["order"], a["label"].lower()))
+    _renumber(out["accounts"])  # in memory only; written with the next change
     return out
 
 
@@ -563,7 +576,9 @@ def change_all(root: Path):
 
 
 def _renumber(accounts: list[dict]) -> None:
-    accounts.sort(key=lambda a: (a["order"], a["label"].lower()))
+    """Places 1..n in the order kept. A removed account holds no place: it goes after the ones shown, so the
+    list has no gap and a move up or down never trades places with an account nobody sees."""
+    accounts.sort(key=lambda a: (bool(a.get("removed")), a["order"], a["label"].lower()))
     for i, a in enumerate(accounts, 1):
         a["order"] = i
 
@@ -585,7 +600,7 @@ def find(accounts: list[dict], ref: str) -> dict:
         if a["id"] == ref:
             return a
     hits = [a for a in accounts if a["label"].lower() == ref.lower()]
-    if not hits and ref.isdigit():  # the number `orch usage list` shows
+    if not hits and ref.isdecimal():  # the number `orch usage list` shows ("²" is a digit, and no number)
         hits = [a for a in accounts if a.get("order") == int(ref)]
     if not hits:
         hits = [a for a in accounts if a["label"].lower().startswith(ref.lower())] if ref else []
@@ -1071,7 +1086,7 @@ def set_model_stop(
     _rule_change(a, rows, who, what, rule, end)
 
 
-def limits_words(rule: dict | None, subscription: bool = False) -> str:
+def limits_words(rule: dict | None, subscription: bool = False, tz=None) -> str:
     """Where a rule stops, in a few words (docs/wording.md, ORCH-4914): a subscription 'stops at 90% (5 hours,
     default), 70% (week), 48% (Fable week)', an API credit or helper tool has a limit: '$100 per month' or 'no limit'.
     The 5 hours without a stop of their own say the default that applies then (ORCH-4848)."""
@@ -1093,7 +1108,7 @@ def limits_words(rule: dict | None, subscription: bool = False) -> str:
     for lim in (rule or {}).get("limits") or []:
         v = fmt_value(lim["value"], lim["unit"])
         parts.append(
-            f"{v} until {str(lim.get('until'))[:10]}"
+            f"{v} until {last_day(lim.get('until'), tz)}"
             if lim["period"] == "until"
             else f"{v} per {PERIOD_WORDS[lim['period']]}"
         )
@@ -1114,6 +1129,9 @@ def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = ""
         if not old.get("ends"):
             return
         a["rule"]["ends"] = None
+        # the place that was part of the temporary rule is the account's own now: left in the rule, a later
+        # rule with an end took the account back to it, and order by pace stayed off (it yields to `order`)
+        a["rule"].pop("order", None)
         rows.append(_line(who, "rule kept, no end", a, old, copy.deepcopy(a["rule"])))
         return
     a["rule"]["ends"] = end
@@ -1180,10 +1198,10 @@ def set_order(
     """Move an account to a place (1 = used first). With an end, or while its rule is temporary, the place is part
     of that temporary rule: when the rule ends the account goes back to its place before (expire)."""
     _renumber(accounts)
-    if not 1 <= place <= len(accounts):
+    n = len(accounts) if a.get("removed") else sum(1 for x in accounts if not x.get("removed"))
+    if not 1 <= place <= n:
         raise Refused(
-            f"There {'is' if len(accounts) == 1 else 'are'} {len(accounts)} account"
-            f"{'' if len(accounts) == 1 else 's'}. Pick a place from 1 to {len(accounts)}."
+            f"There {'is' if n == 1 else 'are'} {n} account{'' if n == 1 else 's'}. Pick a place from 1 to {n}."
         )
     old = a["order"]
     temporary = bool(end or a["rule"].get("ends"))
@@ -1205,7 +1223,7 @@ def set_order(
         if end:
             rule["ends"] = end
         a["rule"] = rule
-        what += f" until {a['rule']['ends'][:10]}"
+        what += f" until {last_day(a['rule']['ends'])}"
     accounts.remove(a)
     accounts.insert(place - 1, a)
     for i, x in enumerate(accounts, 1):
@@ -1331,7 +1349,13 @@ def add_account(
         )
     if any(a["label"].lower() == label.lower() for a in accounts):
         raise Refused(f"An account called '{label}' is already listed.")
-    if any(a.get("provider") == provider and a.get("source", {}).get("name") == name for a in accounts):
+    same = [a for a in accounts if a.get("provider") == provider and a.get("source", {}).get("name") == name]
+    if same and all(a.get("removed") for a in same):  # on no list: only bringing it back gets the person on
+        raise Refused(
+            f"'{same[0]['label']}', the account of {provider} with the name {name}, was removed. "
+            f'Bring it back: orch usage restore "{same[0]["label"]}".'
+        )
+    if same:
         raise Refused(f"An account of {provider} with the name {name} is already listed.")
     if tool is not None and not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", tool):
         raise Refused("A helper tool is named like it is in Settings, for example in small letters.")
