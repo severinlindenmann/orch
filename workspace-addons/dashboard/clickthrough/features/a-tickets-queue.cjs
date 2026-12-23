@@ -6,7 +6,7 @@
 module.exports = {
   name: 'Tickets: the Queue tab shows the line and its chains, changes start settings and waits',
   covers: ['page:tickets', 'setting.set', 'prepare.set', 'ticket.edit', 'ticket.wait', 'ticket.patch'],
-  async run({ page, open, reload, act, must, orchAsPerson, shot }) {
+  async run({ page, open, reload, act, must, orchAsPerson, python, shot }) {
     const id = (...w) => { const out = orchAsPerson(...w, '--json'); try { return JSON.parse(out).id; } catch (e) { return (out.match(/t_[a-z0-9]+/) || [])[0]; } };
     const k = key => page.locator(`[data-key="${key}"]`);
     const first = id('ticket', 'new', 'Queue: write the welcome text');
@@ -97,15 +97,15 @@ module.exports = {
     await k('queue-row-' + shop).waitFor({ timeout: 10000 });
     must((await k('queue-show-other').getAttribute('aria-expanded')) === 'true', 'Show did not open the reason');
     // long lists are short: 8 rows, then the rest with one click
-    const extra = Array.from({ length: 9 }, (_, i) => id('ticket', 'new', 'Queue: page ' + (i + 1)));
-    extra.forEach(x => orchAsPerson('ticket', 'status', x, 'ready'));
+    const many = (code, ...rest) => python('import sys, json; from pathlib import Path; from orch import tickets as c; r = Path.cwd(); a = sys.argv[1:]\ndef put(i, s): c.patch(r, i, c.load(r, i)["revision"], json.dumps({"status": s}), "human:Test")\n' + code, ...rest);
+    const extra = many('for n in range(9):\n    i = c.create(r, f"Queue: page {n + 1}", by="human:Test")["id"]; put(i, "ready"); print(i)').trim().split(/\s+/);
     await reload();
     await k('queue-rest-line').waitFor({ timeout: 15000 });
     must(await k('queue-card-next').locator('.queue-n').count() === 8, 'Next in line does not show 8 rows first');
     await k('queue-rest-line').click();
     must(await k('queue-card-next').locator('.queue-n').count() > 8, 'Show more did not show the rest');
     await shot('queue-waiting', k('queue-card-wait'));
-    [then, later, last, parked, shop, ...extra].forEach(x => orchAsPerson('ticket', 'status', x, 'open'));
+    many('for i in a: put(i, "open")', then, later, last, parked, shop, ...extra);  // one process, not one each
     // ORCH-4846: Don't start by itself, then Undo, on a ticket that waits for a time and for another ticket: both are back
     const timed = id('ticket', 'new', 'Queue: send the welcome text');
     orchAsPerson('wait', timed, '--on', 'ticket:' + first, '--event', 'done');
