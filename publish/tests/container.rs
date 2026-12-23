@@ -1,5 +1,6 @@
-//! Real-engine test (Kiri / Docker Engine). Ignored by default; run on a machine with the engine:
-//! `ORCH_PUBLISH_TEST_ENGINE=1 cargo test --test container -- --ignored`
+//! Real-engine test (Kiri / Docker Engine). Ignored by default; run on a machine with the engine, one at a time (they
+//! count each other's containers): `cargo test --test container -- --ignored --test-threads=1`. Another engine than
+//! Kiri: `ORCH_PUBLISH_ENGINE_SOCKET=/var/run/docker.sock`. The ci nightly runs them (real-parts.yml, ORCH-5030).
 mod common;
 use common::*;
 
@@ -21,12 +22,8 @@ const DOCKERFILE: &str =
     "FROM python:3.12-slim\nWORKDIR /srv\nCOPY main.py .\nCMD [\"python\", \"main.py\"]\n";
 
 #[tokio::test]
-#[ignore]
+#[ignore = "needs a container engine"]
 async fn container_python_and_docker_apps_deploy_redeploy_stop() {
-    if std::env::var("ORCH_PUBLISH_TEST_ENGINE").is_err() {
-        eprintln!("ORCH_PUBLISH_TEST_ENGINE not set; skipping");
-        return;
-    }
     std::env::set_var("ORCH_PUBLISH_SANDBOX", "container");
     std::env::set_var("ORCH_PUBLISH_DOCKER_APPS", "1");
     let t = setup_with(|c| {
@@ -133,12 +130,8 @@ async fn container_python_and_docker_apps_deploy_redeploy_stop() {
 
 /// Scale to zero on the real engine: the idle container is stopped, the next request starts it again.
 #[tokio::test]
-#[ignore]
+#[ignore = "needs a container engine"]
 async fn container_idle_app_sleeps_and_wakes_on_request() {
-    if std::env::var("ORCH_PUBLISH_TEST_ENGINE").is_err() {
-        eprintln!("ORCH_PUBLISH_TEST_ENGINE not set; skipping");
-        return;
-    }
     std::env::set_var("ORCH_PUBLISH_SANDBOX", "container");
     let t = setup_with(|c| {
         c.health_secs = 60;
@@ -196,11 +189,8 @@ async fn container_idle_app_sleeps_and_wakes_on_request() {
 /// its timeout). A request that wakes the app while the sweeper is still stopping the old container must get its
 /// answer, and the woken app must still run after the old stop has finished.
 #[tokio::test]
-#[ignore]
+#[ignore = "needs a container engine"]
 async fn container_request_during_the_sleep_stop_keeps_the_woken_app() {
-    if std::env::var("ORCH_PUBLISH_TEST_ENGINE").is_err() {
-        return;
-    }
     std::env::set_var("ORCH_PUBLISH_SANDBOX", "container");
     let t = setup_with(|c| {
         c.health_secs = 60;
@@ -255,11 +245,8 @@ async fn container_request_during_the_sleep_stop_keeps_the_woken_app() {
 
 /// A build step that plants links where the server later cleans up must not make it touch the target.
 #[tokio::test]
-#[ignore]
+#[ignore = "needs a container engine"]
 async fn container_build_cannot_aim_the_cleanup_at_another_folder() {
-    if std::env::var("ORCH_PUBLISH_TEST_ENGINE").is_err() {
-        return;
-    }
     std::env::set_var("ORCH_PUBLISH_SANDBOX", "container");
     let t = setup_with(|c| {
         c.health_secs = 60;

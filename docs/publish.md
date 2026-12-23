@@ -369,7 +369,7 @@ below a shared domain can set a cookie for that domain with JavaScript.
   a `Dockerfile`; the host builds `orch-app-<instance>-<name>:<version>-<random>`, runs it, and removes the old image after the switch.
   The Dockerfile may not use `--mount`, `--network`, `--security`, `--device` or parser directives; a built image with `dev.kiri.*` / `orch.*` labels or a `VOLUME` is refused. One image build runs at a time.
   Containers carry the labels `orch.publish.app` and `orch.publish.instance` (a hash of the data folder, so a second server on the same engine never touches them). At server start, before it answers requests, leftover step containers and containers of unknown apps of this instance are removed.
-  Real-engine test: `ORCH_PUBLISH_TEST_ENGINE=1 cargo test --test container -- --ignored`.
+  Real-engine test: `cargo test --test container -- --ignored --test-threads=1` (nightly in CI: `real-parts.yml`).
   Scale to zero: `ORCH_PUBLISH_IDLE_SECS` (default 900 in container mode, 0 = never; other modes never sleep) stops a python/node/docker
   app that got no request for that long (the sweeper looks every `ORCH_PUBLISH_SLEEP_SWEEP_SECS`, default 30). The next request starts it
   again (one start per app, other requests wait for it; health is polled every 25 ms) and is answered when the app is healthy; if it cannot

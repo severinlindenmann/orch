@@ -873,8 +873,9 @@ pub fn prep_perms(p: &Path) {
 }
 
 #[allow(clippy::too_many_arguments)]
-/// The command for `sh -c <script>` in `dir`: a plain child process, or a sandboxed transient unit.
+/// The command for `sh -c <script>` in `dir`: a plain child process, or a transient unit (`systemd`: [`sandboxed`]).
 fn make_cmd(
+    systemd: bool,
     script: &str,
     unit: &str,
     dir: &Path,
@@ -885,6 +886,7 @@ fn make_cmd(
     max_secs: Option<u64>,
 ) -> Command {
     make_cmd_env(
+        systemd,
         script,
         unit,
         dir,
@@ -902,6 +904,7 @@ fn make_cmd(
 /// `make_cmd` with the app's own variables: plain = in the child's environment (after orch's own, whose
 /// names cannot be set); sandbox = `EnvironmentFile=` (only the path is on the command line).
 fn make_cmd_env(
+    systemd: bool,
     script: &str,
     unit: &str,
     dir: &Path,
@@ -914,7 +917,7 @@ fn make_cmd_env(
     env_file: Option<&Path>,
 ) -> Command {
     let env = env_list(dir, port, base_path, data_dir, store);
-    if sandboxed() {
+    if systemd {
         use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(data_dir).ok();
         // only the dir itself; what the unit creates inside has UMask 0002
@@ -1088,6 +1091,7 @@ impl Runner {
             c
         } else {
             make_cmd_env(
+                sandboxed(),
                 &format!("exec {}", s.start),
                 &unit,
                 &s.dir,
@@ -1322,6 +1326,7 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
         c
     } else {
         make_cmd(
+            sandboxed(),
             cmd,
             &unit,
             dir,
@@ -1483,8 +1488,8 @@ mod tests {
         let dir = d.join("apps/demo/v1");
         let data = d.join("apps/demo/data");
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("ORCH_PUBLISH_SANDBOX", "systemd");
         let c = make_cmd(
+            true,
             "exec true",
             "orch-app-demo",
             &dir,
@@ -1495,7 +1500,7 @@ mod tests {
             Some(60),
         );
         let user_of = |u: &str| {
-            let c = make_cmd("true", u, &dir, 1, "/a/x", &data, "files", None);
+            let c = make_cmd(true, "true", u, &dir, 1, "/a/x", &data, "files", None);
             c.as_std()
                 .get_args()
                 .map(|a| a.to_string_lossy().into_owned())
@@ -1509,6 +1514,7 @@ mod tests {
         let own = vec![("TOKEN".to_string(), "s3cr3t".to_string())];
         let envf = d.join("app-env/demo.env");
         let withenv = make_cmd_env(
+            true,
             "true",
             "u",
             &dir,
@@ -1525,7 +1531,6 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        std::env::remove_var("ORCH_PUBLISH_SANDBOX");
         assert!(wargs.contains(&format!("EnvironmentFile={}", envf.display())));
         assert!(!wargs
             .iter()
@@ -1560,7 +1565,7 @@ mod tests {
         assert!(args.iter().any(|a| a == "PORT=9100"));
         let _ = std::fs::remove_dir_all(&d);
         // default: plain sh
-        let c = make_cmd("true", "u", &dir, 1, "/a/x", &data, "files", None);
+        let c = make_cmd(false, "true", "u", &dir, 1, "/a/x", &data, "files", None);
         assert_eq!(c.as_std().get_program(), "sh");
     }
 
@@ -1605,10 +1610,8 @@ mod tests {
             ("TOKEN".to_string(), "s3cr3t".to_string()),
             ("PORT".to_string(), "1".to_string()),
         ];
-        let c = make_cmd_env("true", "u", &d, 9100, "/a/x", &d, "files", None, &own, None);
-        if c.as_std().get_program() != "sh" {
-            return; // another test switched the sandbox on for a moment
-        }
+        let c = make_cmd_env(false, "true", "u", &d, 9100, "/a/x", &d, "files", None, &own, None);
+        assert_eq!(c.as_std().get_program(), "sh");
         let envs: Vec<(String, String)> = c
             .as_std()
             .get_envs()
@@ -1931,13 +1934,10 @@ mod tests {
         ));
     }
 
-    /// Real engine: `ORCH_PUBLISH_TEST_ENGINE=1 cargo test --lib make_deletable -- --ignored`
+    /// Real engine: `cargo test --lib make_deletable -- --ignored`
     #[tokio::test]
-    #[ignore]
+    #[ignore = "needs a container engine"]
     async fn make_deletable_frees_trees_the_app_locked() {
-        if std::env::var("ORCH_PUBLISH_TEST_ENGINE").is_err() {
-            return;
-        }
         set_roots(&[&std::env::temp_dir()]);
         let d = tempfile::tempdir().unwrap();
         group_writable_dir(d.path());

@@ -59,3 +59,28 @@ def test_the_ci_nightly_starts_the_other_nightlies_without_a_cron():
         on = wf[wf.index("\non:\n") :]
         assert "cron:" not in on.split("\njobs:")[0]
         assert re.search(r"^      nightly:\n", on, re.MULTILINE), name
+
+
+def test_the_ignored_real_engine_and_companion_tests_run_in_the_nightly():
+    # ORCH-5030: they were skipped without a word everywhere; every ignored Rust test of publish and relay runs here
+    start = CI.index("\n  real-parts:\n") + 1
+    job = CI[start : start + re.search(r"\n  [a-z-]+:\n", CI[start:]).start()]
+    assert "uses: ./.github/workflows/real-parts.yml" in job
+    assert "(github.event_name == 'schedule' || inputs.nightly)" in job
+    assert "real-parts" in re.search(r"^    needs: \[(.*)\]$", CI[CI.index("\n  gate:\n") :], re.MULTILINE).group(1)
+    wf = (ROOT / ".github" / "workflows" / "real-parts.yml").read_text()
+    runs = {
+        "publish/src/runner.rs": "cargo test --lib make_deletable -- --ignored",
+        "publish/tests/container.rs": "cargo test --test container -- --ignored",
+        "relay/tests/mac_companion.rs": "cargo test --test mac_companion -- --ignored",
+    }
+    found = {
+        p.relative_to(ROOT).as_posix()
+        for part in ("publish", "relay")
+        for d in ("src", "tests")
+        for p in (ROOT / part / d).rglob("*.rs")
+        if "#[ignore" in p.read_text(encoding="utf-8")
+    }
+    assert found == set(runs)
+    for command in runs.values():
+        assert command in wf

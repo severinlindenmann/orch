@@ -237,16 +237,19 @@ async fn switch_off_lets_unsigned_through_switch_on_refuses_it() {
     t.rules(json!([rule(&b, &a, [true, false, false, false])]))
         .await;
     assert_eq!(t.send(&b, &a.id, "text", json!({"text": "x"})).await.0, 422);
-    // only the admin turns it on or off
-    let (s, _) = t
-        .call(
-            &a,
-            "PUT",
-            "/admin/api/signing-keys/settings",
-            Some(json!({"require_signed": false})),
-        )
-        .await;
-    assert_ne!(s, 200);
+    // only the admin turns it on or off: the admin port refuses a workspace's own token and a wrong admin key
+    let ask = || {
+        t.http
+            .put(format!("{}/admin/api/signing-keys/settings", t.admin))
+            .header("X-Orch-Workspace", &a.id)
+            .header("Authorization", format!("Bearer {}", a.token))
+            .json(&json!({"require_signed": false}))
+    };
+    assert_eq!(ask().send().await.unwrap().status(), 401);
+    let wrong = ask().header("X-Orch-Admin", "not-the-admin-key");
+    assert_eq!(wrong.send().await.unwrap().status(), 401);
+    let (_, v) = t.admin_json("GET", "/admin/api/signing-keys", None).await;
+    assert_eq!(v["require_signed"], true, "still on");
 }
 
 fn rotate_body(old: Option<&SigningKey>, new: &SigningKey, ws: &Ws) -> Value {
