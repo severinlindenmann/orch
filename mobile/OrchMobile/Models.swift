@@ -63,6 +63,9 @@ struct Workspace: Codable, Sendable, Equatable, Identifiable {
     /// pinned in Publish (relay `dashboard_url`, `pins`). nil from an older relay = none.
     var dashboardUrl: String? = nil
     var pins: [WorkspacePin]? = nil
+    /// ORCH-4525: the person hid this workspace from their lists (kept on the relay, the same on every surface).
+    /// nil from an older relay = shown, and Hide is not offered.
+    var hidden: Bool? = nil
     var displayName: String { OrchMobile.displayName(name) }
     func isMuted(now: Date = Date()) -> Bool {
         MuteRules.isMuted(mutedUntil, now: now)
@@ -92,6 +95,7 @@ extension Workspace {
         outdated = try? c.decodeIfPresent(Bool.self, forKey: .outdated)
         dashboardUrl = try? c.decodeIfPresent(String.self, forKey: .dashboardUrl)
         pins = try? c.decodeIfPresent([WorkspacePin].self, forKey: .pins)
+        hidden = try? c.decodeIfPresent(Bool.self, forKey: .hidden)
     }
 }
 

@@ -48,6 +48,8 @@ the sign-in check is the existing `connection_check`. A new tool with such switc
 |---|---|
 | orch's and the admin's skills | the name goes on `.orch/skills-off.json` (local-files.md); the core's linking skips it |
 | this workspace's and this computer's skills | `.claude/settings.local.json` `skillOverrides: {"<name>": "off"}` |
+| this computer's skills while `workspace.personal_skills` is off | the name leaves the workspace's list in the orch home; helper runs get the off setting at their start (`personal_skills` in the adapter), sessions started by hand keep the skill |
+| the skills of the tool's account (row `skill:account:account-skills`, only while `workspace.personal_skills` is off) | the same list |
 | connected services | `.claude/settings.local.json` `permissions.deny: ["mcp__<server>__*"]`; for a service Codex has, also a marked block `[mcp_servers."<name>"] enabled = false` in the folder's `.codex/config.toml` (only when Codex trusts the folder; otherwise `tool_limit` says so) |
 | logins (key profiles) | `orch secret profile agents-disable <profile>`: helpers may use it only through its own command, or not at all when it has none. Kept in this workspace's key folder: **per workspace** |
 | your rules for every project (`~/.claude/CLAUDE.md`) | `.claude/settings.local.json` `claudeMdExcludes: ["<full path>"]` |
@@ -59,6 +61,11 @@ characters as dashes), the key in the variable of its name in capitals (`orch se
 as a file path, `orch secret file <profile>`), helper use on, `skills` = the skills whose `requires-logins` name it
 (`needed_by` on the row). The row then becomes that profile's row. A key whose name gives no profile name, or
 whose profile name is taken, stays `locked`.
+
+`workspace.personal_skills` (ORCH-4715) is a person's setting, kept per machine in the orch home (`copies.json`). No entry:
+every personal skill is there. Adding the second person to the people list sets it to off, unless a person chose before;
+a workspace that was already shared keeps what it has. A skill whose name the workspace also has stays on: the tools
+switch by name only. A tool without the `personal_skills` data still sees them.
 
 ## What Codex supports (Codex 0.170, checked 19 Nov 2026)
 Services: a per-folder switch in `.codex/config.toml`, honoured only in folders Codex trusts. Skills: none per folder

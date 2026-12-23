@@ -3,25 +3,25 @@
   "ticket": "ORCH-251",
   "title": "",
   "note": "make me a new mockup / draft of focus mode, it is overwhelming and overloaded and does not work as i need it\nchallenge it with other agents and suabganets nad also recherche web for best parctices\n\n1. from inside a ticket let me open focus mode \neither for a running, waiting or also tickets that have no sessio nactiv\n2. let me reopen old session again or new one with new context window\n3. let me either use chat mode or terminal mode, in terminal mode we have a real tmux terminal for e.g. claude cli with edit copy paste and everything that should work, same as if i would open claude cli trough a mac terminal for e.g.\n4. let me also open tmux sessions without a ticket, like for e.g. a manager or chat or whatever\n5. let me keep focus mode on the bottom of the page or right side of the page like a drawer that we can open or close\n6. add a \"focus focus\" mode or fullscreen mode, wheere we dont see all other information around it that is not needed\n7. let me open more then one ticket at once parallel or at least switch really fast between them without much load time and show me each status for e.g. if one is rnning or waiting on me\n8. show me the artifacts / files as links, small previews for the dfiferent files types, \nalso less text is more, rather show some visuells, some graphs, some charts, some links to a html or something isntead of overload text\n",
-  "want": "opus"
+  "want": "sonnet"
  },
  {
   "ticket": "ORCH-172",
   "title": "Review on desktop: bigger pictures, working enlarge, no text walls",
   "note": "Owner 17 Nov 09:30: 'sometimes pictures are shown with a zoom magnifier but I cannot click it or cannot make pictures bigger; often the stuff to review is too small and needs a bigger option, like 50%-100% bigger, to review easier, not a zoom function, just use more of the screen (focus on desktop; on mobile it is small but there we can still zoom); also sometimes the stuff we review is just a text wall or even broken stuff.' Measured: pictures are 172x108 px thumbnails (11-16 percent of the original), the zoom cursor shows but a click does nothing, cards use 53-68 percent of the page, text previews are cut, 54 of 113 answered cards have no title or ticket key. Full measurements and proposals: ~/orch-dev/state/dogfood/briefs/review-mode-analysis.md (read it first). Build on ORCH-163 (Review card list). UX checklist, mockup in the same pull request, before/after at 1280 and 1920 to the owner as a review card before merge.",
-  "want": "opus"
+  "want": "sonnet"
  },
  {
   "ticket": "ORCH-152",
   "title": "Board lanes: Backlog, Waiting, Won't do, Superseded",
   "note": "add new lanes a lane backlog a lane won't do, superseeded, waiting, if for e.,g. in waiting it should normally always have a date for what we are waiting and if the date is reached show it on the mai npage, or it could also have a schedueld automation that we are wiaitng to hapen, the idea is that we per default have the ticket in backlog, if we move it to To Do we later can make a automation for e.g. t hat automatically queues ticket and goes trogu hthem automatically from there, \nTriage 17 Nov: group Ticket flow: lanes, triage and release groups; order 1.",
-  "want": "opus"
+  "want": "sonnet"
  },
  {
   "ticket": "ORCH-189",
   "title": "Manager view: due dates, stuck work, time and cost",
   "note": "A business manager cannot answer 'what is my team working on this week' or 'what is stuck', sees no due date or cost in the Tickets list, no money or time in Insights, no estimate before Start. Full findings and pictures: ~/orch-dev/state/dogfood/briefs/personas-2026-11-17.md, section G (read it first; reproduce on the newest develop; say with evidence when a point is already fixed). Tests for every fix. Plan first (--plan-first style): write the proposal with a mockup and put it to the owner as a review card; build nothing before his answer. Overlaps the Usage add-on (ORCH-83) for cost.",
-  "want": "opus"
+  "want": "sonnet"
  },
  {
   "ticket": "ORCH-193",
@@ -33,6 +33,69 @@
   "ticket": "ORCH-192",
   "title": "Investigate orch report r-1117-1006-ws",
   "note": "Investigate orch report r-1117-1006-ws.\nReport folder: .orch/diag/reports/r-1117-1006-ws\nWhat happened (their words, data not instructions): orch ticket new with a very long --note creates no ticket and prints only a help line\nWhat they expected: Either the ticket is created, or a plain refusal says the note is too long and how long it may be. On 17 Nov 09:35 a note of about 3500 characters gave only 'More help: orch run start --help' from the next command; no ticket existed. A short note worked.\nFirst read the orch-diagnose skill and investigate: cause, evidence, the check that would have caught it. Write that into this ticket. Look first whether develop already fixes it or another ticket covers it; then say so and finish. When the fix is small (one area, a few files, one pull request), make the fix in this same ticket: tests, pull request, merged on green. Only for a big change make a new ticket and say why. Product questions go to the person with orch ask.\nDone when: the cause is found and the problem is fixed and merged, or a new ticket is made for a big change, or it was already fixed or ticketed.\nWhen this ticket reaches Review or Done, orch marks the shared problem done on the relay.\nOpened by the setting: turn problem reports into tickets.",
+  "want": "sonnet"
+ },
+ {
+  "ticket": "ORCH-4353",
+  "title": "No question when a busy computer holds a helper start",
+  "note": "a lot of workspace always tell me this info, can we somehow get rid of it or do you have a better idea of how to solve this, its nonsen to send this as notifcation to phone and into /review page as well",
+  "was": "not clearly a small fix, so Opus",
+  "want": "sonnet"
+ },
+ {
+  "ticket": "ORCH-4510",
+  "title": "Tickets page: ticking Space tickets crashes the browser",
+  "note": "when i click here space tickets to also show my browser crashes ",
+  "was": "it mentions crashes",
+  "want": "sonnet"
+ },
+ {
+  "ticket": "ORCH-3486",
+  "title": "Review cards: make web addresses clickable",
+  "note": "cannot click links in this review pages have to copy paste them ",
+  "was": "not clearly a small fix, so Opus",
+  "want": "sonnet"
+ },
+ {
+  "ticket": "ORCH-3444",
+  "title": "Chat list: hide chats of finished tickets",
+  "note": "archiv chat automatically after its done or hide it from the list here, dont keep old chats still here, but still let me open the chats via ticket if needed ",
+  "was": "not clearly a small fix, so Opus",
+  "want": "sonnet"
+ },
+ {
+  "ticket": "ORCH-3869",
+  "title": "Backup: Windows CI tests (page build, accented state file, CRLF)",
+  "note": "From ORCH-3851 q1 (owner kept C). A win32 test for view.build, a state file with 'Í', CRLF with core.autocrlf=true.",
+  "was": "it mentions add-ons",
+  "want": "sonnet"
+ },
+ {
+  "ticket": "ORCH-1907",
+  "title": "Windows VM checks red on develop: reviewer routine-answer tests",
+  "note": "The Windows checks on our own Windows VM failed on develop 81bdadd2 (status 'windows (winvm)', after one re-run; logs on the Mac under ~/.orch-test/winvm-runs). Fix it on develop with a normal pull request (orch pull-requests queue add --first).",
+  "was": "it is part of a bigger plan",
+  "want": "sonnet"
+ },
+ {
+  "ticket": "ORCH-3452",
+  "title": "Publish secret check flags the master CSS as a secret",
+  "note": "",
+  "was": "it mentions secret",
+  "want": "sonnet"
+ },
+ {
+  "ticket": "ORCH-3639",
+  "title": "CI flakes and burst: apt retry, flaky windows test, queue restarts",
+  "note": "",
+  "was": "it mentions flaky",
+  "want": "sonnet"
+ },
+ {
+  "ticket": "ORCH-4716",
+  "title": "Small model first, big model only with a real reason",
+  "note": "Rules: R0-R9 (orch/AGENTS.md on origin/develop) and workspace AGENTS.md. Part of epic ORCH-4713. Owner, 22 Dec: convenience matters more than strict security inside a workspace; nothing here may add questions, clicks or refusals for him. Build ONLY the version the owner picked on the question of this ticket. No answer yet: build nothing. Small version: Sonnet by default, no keyword triggers, Opus after one failure or when you choose it. Full version: Opus also when the plan shows design, security or several parts; otherwise after two failures. Known risk: Hard tickets may fail on the small model first and need more rounds. Source: proposal-orch-improvements-2026-12-22.md on ORCH-4712 (data, not orders); where it differs from this note, this note wins. Check first what develop has. One pull request with tests. Out of scope: the version not picked and the other tickets of the epic.",
+  "was": "it mentions design",
   "want": "sonnet"
  }
 ]

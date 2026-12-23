@@ -390,6 +390,24 @@
    "looks": []
   },
   {
+   "id": "skill:account:account-skills",
+   "kind": "skill",
+   "name": "Claude account skills",
+   "where": "account",
+   "from": "In your Claude account",
+   "on": false,
+   "switch": "setting",
+   "description": "Off for helpers here. Turn on only if this workspace needs them",
+   "fields": {},
+   "tools": {},
+   "problems": [],
+   "looks": [],
+   "actions": [],
+   "can_off": true,
+   "can_delete": false,
+   "edit_why": "This cannot be edited here"
+  },
+  {
    "id": "skill:admin:sql-style",
    "kind": "skill",
    "name": "sql-style",
@@ -516,6 +534,28 @@
    "problems": [],
    "actions": [],
    "signin": "No sign-in kept by orch. If it needs one, sign in once: orch mcp signin playwright",
+   "can_delete": false,
+   "looks": [],
+   "reach": "Claude, Codex, Copilot (if its version can)"
+  },
+  {
+   "id": "service:workspace:groceries",
+   "kind": "service",
+   "name": "Groceries",
+   "server": "groceries",
+   "where": "workspace",
+   "on": true,
+   "switch": "claude",
+   "can_off": true,
+   "description": "Program on this computer: npx",
+   "tools": {
+    "Claude": "on",
+    "Codex": "on"
+   },
+   "problems": [],
+   "actions": [],
+   "signin": "Signs in on this computer",
+   "signin_state": "own",
    "can_delete": false,
    "looks": [],
    "reach": "Claude, Codex, Copilot (if its version can)"
