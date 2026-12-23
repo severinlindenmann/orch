@@ -287,7 +287,12 @@ test('Separate copies card: one plain row with a switch; when, cap, setup and th
     const line = all(none, n => n.attrs?.['data-key'] === 'settings-copies-none');
     assert.equal(line.length, 1, 'one line without git, switch ' + mode);
     assert.equal(text(line[0]), 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.');
-    assert.doesNotMatch(text(none), /Needs saved earlier versions/);
+    // ORCH-4899: that sentence is the whole page, no switch, choice or button that would do nothing
+    assert.equal(text(none), text(line[0]));
+    assert.equal(all(none, n => ['button', 'select', 'input'].includes(n.tag)).length, 0, 'no live control without git, switch ' + mode);
+    // copies left on this computer (a moved project, a stuck one) can still be cleaned up from here
+    const left = vm.runInContext('copiesCard', c)({copies:mode, copies_possible:false, copies_disk:{copies:0, bytes:0, orphaned:[{copies:2}]}});
+    assert.deepEqual(all(left, n => n.tag === 'button').map(n => n.attrs['data-action']), ['copies-orphaned', 'copies-clean']);
   }
   assert.match(text(details), /Get each working copy ready with/);
   // the setup field follows the page's one editing pattern: the value and Edit, then the field with Save / Cancel
@@ -306,6 +311,19 @@ test('Separate copies card: one plain row with a switch; when, cap, setup and th
   const offSwitch = all(off, n => n.attrs?.['data-key'] === 'settings-switch-copies')[0];
   assert.equal(offSwitch.attrs['aria-checked'], false); assert.equal(offSwitch.attrs['data-mode'], 'together');
   });
+
+test('a helper tool that is not found links its own install page in a new tab, only a real web address (ORCH-4899)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
+  const start = src.indexOf('function installLink'), end = src.indexOf('function settingsPage');
+  const h = (tag, attrs, ...children) => ({tag, attrs, children});
+  const c = vm.createContext({h});
+  vm.runInContext(src.slice(start, end), c);
+  const a = c.installLink({name:'x', label:'Tool', install_url:'https://tool.example/install'});
+  assert.equal(a.tag, 'a'); assert.equal(a.attrs.href, 'https://tool.example/install'); assert.equal(a.attrs.target, '_blank');
+  assert.equal(a.attrs['aria-label'], 'How to install Tool'); assert.equal(a.children[0], 'How to install');
+  for (const install_url of [undefined, null, '', 'javascript:alert(1)', 'http://tool.example']) assert.equal(c.installLink({name:'x', label:'Tool', install_url}), null);
+  assert.match(src, /missing \? installLink\(agent\) : null/);
+});
 
 test('Copies on this computer line: count, size, "Counting…" then a real empty state, Clean up now button', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');

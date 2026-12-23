@@ -51,10 +51,6 @@ ALLOW = {
         "services": "ORCH-843: orch doctor names a macOS-protected workspace folder only while the services "
         "add-on is on (launchd jobs die there); follow-up like #837 (a manifest key instead of the name)",
     },
-    "orch/init.py": {
-        "dashboard": "ORCH-4891: the not-signed-in line of orch init names a Settings page only while the "
-        "dashboard is on; follow-up like #837 (a manifest key instead of the name)",
-    },
     "orch/cli_chat.py": {"sync": "core `orch chat sync` command; not the add-on"},
     "orch/whoami.py": {
         "dashboard": "r-1119-1255-ws-8: the names list stays where the dashboard kept it "

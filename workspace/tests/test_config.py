@@ -102,6 +102,9 @@ def test_orch_agents_lists_found_and_chosen(proj, run, fake_path):
     # ORCH-362: the Start choice offers a model only for a tool orch passes the ticket's model to
     assert rows["claude"]["models"] is True and rows["my-agent"]["models"] is False
     assert rows["copilot"]["models"] is True
+    # ORCH-4899: every built-in tool names its own install page, so Settings can link it while it is not found
+    assert all(rows[n]["install_url"].startswith("https://") for n in ("claude", "codex", "copilot"))
+    assert rows["my-agent"]["install_url"] is None
 
 
 def test_orch_agents_nothing_found_nothing_chosen(proj, run, fake_path):
@@ -116,10 +119,10 @@ def test_init_yes_takes_first_found(proj, run, fake_path):
     _stub(fake_path, "codex", "0.163.0")
     code, out, err = run("init", "--yes")
     # the output is in the message: run 46063443606 failed here with exit 2 and nothing to say why (ORCH-2395)
-    assert code == 0 and "Agent: Codex (found first)." in out, (code, out, err)
+    assert code == 0 and "Helper      Codex\n" in out, (code, out, err)
     assert config.agent_name(proj) == "codex"
     code, out, _ = run("init", "--yes")  # asked once: the second run keeps it
-    assert "Agent: Codex." in out and _toml(proj).count("agent =") == 1
+    assert "Helper      Codex\n" in out and _toml(proj).count("agent =") == 1
 
 
 def _signed_out_claude(bindir):
@@ -140,33 +143,19 @@ def test_init_yes_prefers_a_signed_in_helper(proj, run, fake_path):
     _signed_out_claude(fake_path)
     _stub(fake_path, "codex", "0.163.0")  # exits 0: its login check says signed in
     code, out, err = run("init", "--yes")
-    assert code == 0 and "Agent: Codex (signed in)." in out, (code, out, err)
+    assert code == 0 and "Helper      Codex\n" in out, (code, out, err)
     assert config.agent_name(proj) == "codex" and "not signed in yet" not in out
 
 
 @pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
 def test_init_yes_says_when_no_helper_is_signed_in(proj, run, fake_path):
-    """ORCH-4159: none signed in: init keeps the first found and ends with the one line that says so."""
+    """ORCH-4159: none signed in: init keeps the first found and says so after its name."""
     _signed_out_claude(fake_path)
     code, out, err = run("init", "--yes")
     assert code == 0 and config.agent_name(proj) == "claude", (code, out, err)
-    # ORCH-4891: no dashboard here, so the line names the command and no Settings page
-    line = "is not signed in yet: run claude auth login, or pick another helper: orch config agent <name>"
-    body = [x for x in out.splitlines() if not x.startswith("Next:")]
-    assert body[-1].endswith(line), out
-
-
-@pytest.mark.parametrize("on", [False, True])
-def test_the_signin_note_names_the_settings_page_only_with_the_dashboard_on(proj, monkeypatch, on):
-    """ORCH-4891: the page is called "Your helper" (settings-home.js); it exists only with the dashboard."""
-    from orch import addons, init
-
-    monkeypatch.setattr(addons, "active", lambda root: {"dashboard": {}} if on else {})
-    why = "Codex is not signed in yet: run x, or pick another helper"
-    monkeypatch.setitem(init._SIGNIN_NOTE, str(proj), why)
-    note = init.signin_note(proj)
-    assert note == why + (" in Settings > Your helper." if on else ": orch config agent <name>")
-    assert init.signin_note(proj) is None  # once
+    # ORCH-4891: the line names the command to pick another helper, and no Settings page (R1.1)
+    line = "(not signed in yet: run claude auth login, or pick another helper: orch config agent <name>)"
+    assert line in out and "Settings >" not in out, out
 
 
 def test_the_starter_task_names_the_settings_page_as_it_is_called():
@@ -177,7 +166,7 @@ def test_the_starter_task_names_the_settings_page_as_it_is_called():
 
 def test_init_nothing_found(proj, run, fake_path):
     code, out, _ = run("init", "--yes")
-    assert code == 0 and "No agent found yet. Optional: install one (orch agents lists them)" in out
+    assert code == 0 and "Helper      none found yet (optional: install one from orch agents, then" in out
     assert config.agent_name(proj) is None
 
 
@@ -189,12 +178,12 @@ def test_init_asks_found_agents_and_other(proj, run, fake_path, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     code, out, _ = run("init")
     assert code == 0
-    assert "Which agent does the work?" in out and "1) Claude  (found, 2.1.318)" in out
-    assert "2) Other: type its command" in out and "Agent: my-agent (starts fresh each run" in out
+    assert "Which helper does the work?" in out and "1) Claude  (found, 2.1.318)" in out
+    assert "2) Other: type its command" in out and "Helper      my-agent (starts fresh each run" in out
     assert config.agent_entries(proj)["my-agent"]["command"] == "my-agent --prompt {prompt}"
     assert config.agent_name(proj) == "my-agent"
     for word in ("add-on", "scheduler", "relay", "publish"):
-        assert word not in out.split("Which agent")[1].lower()
+        assert word not in out.split("Which helper")[1].lower()
 
 
 def test_command_from_settings_prints_its_notice_once(proj, run):
@@ -226,7 +215,7 @@ def test_init_other_asks_a_name_and_keeps_existing(proj, run, fake_path, monkeyp
     answers = iter(["y", "", "new {prompt}"])  # none found: yes to adding one by its command
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     code, _, err = run("init")
-    assert code == 2 and "already an agent called 'my-agent'" in err
+    assert code == 2 and "already a helper called 'my-agent'" in err
     assert config.agent_entries(proj)["my-agent"]["command"] == "old {prompt}"
 
 
