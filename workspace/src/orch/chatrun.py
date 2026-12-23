@@ -81,7 +81,6 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
     t = tickets.load(root, tid)
     tid = t["id"]
     line = check(text)
-    localrun._no_secret(root, line)  # noqa: SLF001
     if why := runcard.cardrun_blocked(root):
         raise Refused(why.replace("a card cannot run", "the chat cannot run"))
     cwd = str(Path(root).resolve())
@@ -101,7 +100,7 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
         d = localrun.jobs_dir(root, tid) / job
         d.mkdir(parents=True, mode=0o700)
         at = _now()
-        from orch import runs
+        from orch import phone_results, runs
 
         doc = {"id": job, "ticket": tid, "command": line, "by": by, "state": "waiting", "at": at,
                "t0": time.time(), "folder": cwd, "computer": runs.host(), "kind": KIND,
@@ -138,8 +137,9 @@ def open_window(root: Path, tid: str, by: str, text, *, person: bool) -> dict:
                 _guard(root, tid, job).unlink()
             raise
     with contextlib.suppress(Refused, OSError):
+        shown = phone_results.cut_hidden(root, line, 200)
         tickets.note_history(
-            root, tid, by, f"Opened a chat command in the terminal: {line[:200]}", tickets._env_via()
+            root, tid, by, f"Opened a chat command in the terminal: {shown}", tickets._env_via()
         )
     return {"ok": True, "terminal": term["id"], "job": job, "command": line}
 
@@ -323,12 +323,13 @@ def window(root: Path, tid: str, job: str, nonce: str | None, *, say=print, ask=
 
 def _tell(root: Path, tid: str, rec: dict, text: str, word: str) -> None:
     """The ticket's history line; the helper hears how it ended (live: a message, else at its next start)."""
-    from orch import runs_live, tickets
+    from orch import phone_results, runs_live, tickets
 
     cmd = rec["command"][:300]
     with contextlib.suppress(Exception):
+        shown = phone_results.cut_hidden(root, rec["command"], 200)
         tickets.note_history(
-            root, tid, rec["by"], f"You ran from the chat: {cmd[:200]} · {word}", runcard.SIGNIN_VIA
+            root, tid, rec["by"], f"You ran from the chat: {shown} · {word}", runcard.SIGNIN_VIA
         )
     tail = [x[:300] for x in text.rstrip("\n").split("\n")[-localrun.TAIL_LINES :]] if text.strip() else []
     body = "\n".join(tail) or "(no output)"
