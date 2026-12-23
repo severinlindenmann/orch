@@ -422,17 +422,20 @@ def send(root: Path, only: set[str] | None = None, force: bool = False) -> list[
         ).hexdigest()[:16]
         if mark == mine.get("mark") and not force:
             continue
-        st["rev"] += 1
+        # Saved from a fresh read, and only here: building and posting a view takes a while, and a `done`
+        # another process wrote meanwhile (_done, a phone's action) must not be put back to the old copy.
+        now = _load(root)
+        st["rev"] = now["rev"] = max(st["rev"], now["rev"]) + 1
         view["rev"] = st["rev"]
-        st["phones"][ph] = {**mine, "mark": mark, "sent": time.time()}
-        _save(root, st)  # first: never twice (an unreachable relay keeps it in the outbox)
+        kept = now["phones"].get(ph) if isinstance(now["phones"].get(ph), dict) else {}
+        now["phones"][ph] = {**kept, "mark": mark, "sent": time.time()}
+        _save(root, now)  # first: never twice (an unreachable relay keeps it in the outbox)
         body = {"text": _words(view), "general": True, "update": {"kind": "note"}, "inbox_view": view}
         try:
             relay._message(root, ph, "text", body)
             out.append(ph)
         except (Refused, OSError, ValueError) as exc:
             relay.log_send_failure(root, "the Inbox view for a phone", exc)
-    _save(root, st)
     return out
 
 

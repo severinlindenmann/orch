@@ -3055,6 +3055,19 @@ def sync_reviews(root: Path) -> list[str]:
 
 
 CARD_TRIES = 3  # a card the relay keeps refusing is given up after this many sends (the plain question stays)
+
+
+def _passing_fault(e: Exception) -> bool:
+    """A send that failed because the relay was away or busy (no answer, 429, 502-504), not because it
+    refused the card: such a try does not count towards CARD_TRIES, or three pulls during a short relay
+    fault would keep the card from the phones for good."""
+    if not isinstance(e, Refused):
+        return True  # OSError: the network or a file hiccup
+    if not hasattr(e, "status"):
+        return False  # orch's own refusal (held back): the same at every try
+    if e.status is None:
+        return not getattr(e, "blocked", False)
+    return e.status in (429, 502, 503, 504)
 _CARD_NAME = re.compile(
     r"[^./\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]"
     r"[^/\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]{0,254}"
@@ -3246,12 +3259,15 @@ def _send_card(root: Path, ticket: dict, q: dict, again: bool = False) -> bool:
             digest=digest if wire else None,
             phone_missing=missing,
         )
-    except (Refused, OSError):
+    except (Refused, OSError) as e:
+        passing = _passing_fault(e)
 
-        def undo(st, key=key, digest=digest):
+        def undo(st, key=key, digest=digest, passing=passing):
             rec = st.get("cards", {}).get(key)
             if rec and rec.get("digest") == digest and not rec.get("done"):
                 rec["digest"] = None  # retried at the next pull (up to CARD_TRIES)
+                if passing:  # the relay was away or busy: that is not the relay refusing this card
+                    rec["tries"] = max(0, rec.get("tries", 1) - 1)
 
         with contextlib.suppress(Refused):
             update_state(root, undo)

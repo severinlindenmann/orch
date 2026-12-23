@@ -78,7 +78,7 @@ def reason(p: dict) -> str:
     ref = p.get("ref")
     if ref == NOT_NOW:  # the question card's "Not now": the reason is the choice itself
         ref = None
-    if p["kind"] == "time":
+    if p["kind"] == "time" and isinstance(p.get("until"), str):  # hand-edited without a time: as "external"
         from orch.net import when
 
         return f"Until {when(p['until'])}" + (f": {ref}" if ref else "")

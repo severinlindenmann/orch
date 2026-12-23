@@ -85,6 +85,8 @@ def _line(r: dict, keys: dict[str, str]) -> str:
     if ans and r["ticket"]:
         opts = "  [" + " | ".join(ans.get("labels") or ans["options"]) + "]" if ans.get("options") else ""
         how = f'{pad}you answer: orch answer {who} {ans["question"]} "<your choice>"'
+        if ans.get("draft"):  # `orch answer` refuses a draft card: only a person picks it, on the review page
+            how = f"{pad}you pick this draft on the review page: orch review"
         return f"  {who:<10}  Question: {r['text']}{opts}{stale}\n{how}"
     extra = ""
     if ans and ans["options"]:

@@ -62,7 +62,7 @@ def _read_text(root: Path) -> str | None:
     try:
         if p.is_symlink() or not p.is_file() or p.stat().st_size > MAX_BYTES:
             return None
-        return p.read_text(encoding="utf-8")
+        return p.read_text(encoding="utf-8-sig")  # Notepad's byte order mark is not part of the first rule
     except (OSError, UnicodeDecodeError):
         return None
 
