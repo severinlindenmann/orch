@@ -144,11 +144,6 @@ def test_pin_ops_run_orch_publish_pin_and_unpin_and_check_their_target():
             actions.build_argv(op, args)
 
 
-def test_pin_ops_need_the_page_session():
-    for op in ("link.pin", "link.unpin", "app.pin", "app.unpin"):
-        assert actions.needs_session(op)
-
-
 @pytest.mark.parametrize("op", ["app.stop", "app.restart", "app.delete", "app.pin", "app.unpin", "app.set"])
 def test_an_app_name_never_starts_with_a_dash(op, monkeypatch):
     """ORCH-4981: the CLI would read such a name as an option."""

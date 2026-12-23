@@ -240,6 +240,8 @@ loginctl enable-linger "$USER"     # your services start at boot, not at your fi
 Change `my-workspace` to your workspace folder and the `orch` path to what `command -v orch` prints. One unit per
 workspace. If `loginctl enable-linger` is refused, ask the server's admin to run it once for your user.
 
+The whole way for a new workspace on a remote Linux machine, with the relay and sign-in: [docs/remote-linux.md](docs/remote-linux.md).
+
 </details>
 
 ## 📸 See it

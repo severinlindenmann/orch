@@ -2,6 +2,7 @@ pub mod admin;
 pub mod api;
 pub mod auth;
 pub mod cli;
+pub mod connect;
 pub mod crypto;
 pub mod error;
 pub mod fanout;

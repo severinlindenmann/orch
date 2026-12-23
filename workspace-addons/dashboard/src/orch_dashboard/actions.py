@@ -136,42 +136,6 @@ class NeedsPerson(Exception):
 SIGNIN = "Sign in to do this: run orch login in your own terminal, or click Open dashboard in the orch menu."
 
 
-# Ops any scripted request may do without a page session: they are what an agent can do through the CLI as
-# itself (a ticket, a task, a note, a reference), nothing that speaks or decides for the person. EVERY other op acts
-# as the person: the server refuses it without a page session (watch-only).
-FREE_OPS = frozenset(
-    {
-        "ticket.new",
-        "ticket.paste",
-        "ticket.attach",
-        "ticket.edit",
-        "ticket.field",
-        "ticket.patch",
-        "log",
-        "check.add",
-        "ref.add",
-        "ref.rm",
-        "config.agent.test",
-    }
-)
-
-
-def needs_session(op) -> bool:
-    return isinstance(op, str) and op not in FREE_OPS
-
-
-def turns_review_off(op, args) -> bool:
-    """ORCH-424: a ticket.new or ticket.edit that turns Human review needed off (also for a ticket inside an epic).
-    It lets work be accepted without the person, so it needs the page session even though the op is free."""
-    if op not in ("ticket.new", "ticket.edit") or not isinstance(args, dict):
-        return False
-    steps = args.get("steps") if isinstance(args.get("steps"), list) else []
-    # anything but true counts as off here, so the check never reads a value differently from the command
-    return any(
-        isinstance(x, dict) and "human_review" in x and x["human_review"] is not True for x in [args, *steps]
-    )
-
-
 def _tid(v) -> str:
     if not isinstance(v, str) or not TID.fullmatch(v):
         raise BadRequest("That is not a ticket id.")
@@ -3492,8 +3456,6 @@ def epic_new(root: Path, orch_bin: str | None, args: dict, session: bool) -> tup
         # ORCH-3708: refused here, before the epic exists (inside run_op they failed after it was made)
         if "steps" in step:
             raise BadRequest(f"Ticket {number} cannot hold tickets of its own.")
-        if "keep_key" in step and not session:  # storing a key is the signed-in person's click
-            raise NeedsPerson(SIGNIN)
         try:
             build_argv("ticket.new", {**step, "parent": "t_aaaaaa"}, root)
             attachments("ticket.new", step)
@@ -3682,16 +3644,12 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
 
         update.dismiss_check_card()
         return 200, "", None
-    if orch_bin == SELF and turns_review_off(op, args) and not session:  # ORCH-424: only the signed-in person
-        raise NeedsPerson(SIGNIN)
-    keeps = op in ("ticket.new", "ticket.edit") and isinstance(args, dict) and "keep_key" in args
-    if keeps and not session:  # storing a key is the signed-in person's click, never an add-on page's
+    # every op acts as the person (ORCH-4978): refused before anything is read or run
+    if orch_bin == SELF and not session:
         raise NeedsPerson(SIGNIN)
     if op == "ticket.new" and isinstance(args, dict) and "steps" in args:
         return epic_new(root, orch_bin, args, session)
     argv = build_argv(op, args, root)
-    if orch_bin == SELF and needs_session(op) and not session:  # before anything is read or run
-        raise NeedsPerson(SIGNIN)
     files = attachments(op, args)
     forget_static()  # a change may alter what the cached read-only answers say
     if not orch_bin:
