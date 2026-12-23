@@ -71,7 +71,7 @@ module.exports = {
     // a row opens its card
     await side.locator('[data-review-row]', {hasText:'Week 7'}).first().click();
     await page.locator('.swipe-card:not(.under):not(.under2)', {hasText:'Week 7'}).first().waitFor();
-    must((await side.locator('[data-review-row][aria-current="true"]').innerText()).includes('Week 7'), 'the row of the card on screen is marked');
+    must((await side.locator('[data-review-row][aria-current="true"]').innerText()).includes('menu for week 7'), 'the row of the card on screen is marked');
     await side.getByRole('button', {name:'First five'}).click();
     must(JSON.stringify(await shownRows()) === JSON.stringify(page1), 'First five does not show the first rows again');
     // W-003: answer one card: the menu badge, the heading, the Waiting tab and the list drop together at once (the
