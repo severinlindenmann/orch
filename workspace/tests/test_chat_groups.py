@@ -1947,7 +1947,10 @@ def test_stateful_checks_run_in_seq_order_early_messages_wait(proj, run, rel, me
     assert j["next_seq"] == 4 and j["seq_max"] == 3
 
 
-def test_out_of_order_buffer_is_bounded_and_the_gap_is_given_up(proj, run, rel, member):
+def test_out_of_order_buffer_is_bounded_and_the_gap_is_given_up(proj, run, rel, member, monkeypatch):
+    # a small limit: 52 looks at the inbox took 238 s on a slow Windows runner, over its time (ORCH-4837)
+    assert cg.BUF_MAX == 50
+    monkeypatch.setattr(cg, "BUF_MAX", 6)
     inbox(run, rel, _added(1))
     for i in range(cg.BUF_MAX):
         inbox(run, rel, from_host("text", {"text": f"m{i}"}, seq=3 + i, id=mid(f"b{i}")))
