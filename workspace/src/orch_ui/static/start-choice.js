@@ -6,7 +6,8 @@
    Logic in start-choice-state.js (StartChoiceState, tested without a browser). Plain DOM, textContent only.
 
    o: {ticket (id), name (key or title, for labels), label ('Start helper'), continueLabel ('Continue'), style ('outline' by default: a start costs, so it is never filled, UX D2 and ORCH-415; 'primary' only where a page has no other main action),
-       align ('start' opens the choice to the right), send(op, args) -> Promise<{ok, text}> (the page's act()),
+       align ('start' opens the choice to the right), layer (true: the choice opens in the top layer, placed by
+       components.js menu-layer and kept in the window: for a Start button inside a menu, ORCH-5362), send(op, args) -> Promise<{ok, text}> (the page's act()),
        sessions (GET /api/sessions/<ticket> answer, null while it loads), runs, settings, line (state.start_line),
        agents (settings.agents), model (the ticket's model), running (a helper works on it now),
        before(ops) -> ops to send first (Send and start: the message) or null to stop; it gets the start the person
@@ -356,7 +357,7 @@
           go(S.freshOps(o.ticket, pk, pk.tools.usual, pk.cur), 'fresh');
         });
       }
-      const menu = menuNow = el('details', 'menu');
+      const menu = menuNow = el('details', o.layer ? 'menu menu-layer' : 'menu');
       if (isOpen && !busyNow) menu.open = true;
       const sum = attr(el('summary', 'btn ' + o.style + ' sm'), {'aria-label': 'Other ways to start'});
       sum.append(attr(el('span', 'chev'), {'aria-hidden': 'true'}));
