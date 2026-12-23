@@ -139,6 +139,42 @@ def session_watchers(agent_pid: int | None, table: list | None = None) -> list[d
     return out
 
 
+_TOOL_GIT = "protocol.ext.allow=never"  # the agent tool starts every git of its own with `-c` this
+
+
+def _is_tool_git(cmd: str) -> bool:
+    words = cmd.split()
+    return (
+        bool(words)
+        and _base(words[0]).lower().removesuffix(".exe") == "git"
+        and ("-c", _TOOL_GIT) in zip(words, words[1:], strict=False)
+    )
+
+
+def tool_git(agent_pid: int | None, table: list | None = None) -> list[dict]:
+    """ORCH-4651: the git programs the agent tool started for itself (status, fetch, file watcher), anywhere
+    below the agent (also under an agent it runs), oldest first: [{"pid", "wrapper", "seconds"}], wrapper
+    = the parent. Never the shell around one, nor a git the helper runs; a git below a listed one goes with
+    it."""
+    if not isinstance(agent_pid, int) or agent_pid <= 0:
+        return []
+    kids: dict[int, list[tuple[int, int, int | None, str]]] = {}
+    for row in _table() if table is None else table:
+        kids.setdefault(row[1], []).append(row)
+    out, todo, seen = [], [agent_pid], {agent_pid}
+    while todo:
+        for pid, ppid, secs, cmd in kids.get(todo.pop(), []):
+            if pid in seen:
+                continue
+            seen.add(pid)
+            if _is_tool_git(cmd):
+                out.append({"pid": pid, "wrapper": ppid, "seconds": secs})
+            else:
+                todo.append(pid)
+    out.sort(key=lambda d: -(d["seconds"] or 0))
+    return out
+
+
 # The network steps that should end in minutes (review ORCH-4101: never a rebase --exec, bisect run, gc or a
 # slow clone of something big, never `gh auth login` or a download)
 _GIT_NET = {"push", "fetch", "pull", "ls-remote"}
@@ -251,10 +287,31 @@ def is_check_wait(cmd: str) -> bool:
     return False
 
 
+_LOOP = re.compile(r"\b(?:until|while|for)\b")
+_GITHUB_LOOK = re.compile(r"\bgh\s+(?:pr|run)\s|\borch\s+(?:ref|github|pull-requests)\s")
+
+
+def is_github_wait(shell: str, inner: str) -> bool:
+    """ORCH-4787: the step only waits for GitHub: `gh run watch`, `gh pr checks --watch`, or a loop that
+    looks at a pull request, a run or the merge queue and sleeps in between. `inner` is the program the shell
+    runs right now: anything but the look or the sleep (tests, a build after the loop) is work."""
+    words = inner.split()
+    prog = _base(words[0]).lower().removesuffix(".exe") if words else ""
+    if prog == "gh" and (
+        words[1:3] == ["run", "watch"] or (words[1:3] == ["pr", "checks"] and "--watch" in words)
+    ):
+        return True
+    if prog not in ("sleep", "gh"):
+        return False
+    script = shell.rpartition("eval ")[2]  # the helper's own line, without what its tool puts before it
+    return bool(_LOOP.search(script) and "sleep" in script and _GITHUB_LOOK.search(script))
+
+
 def only_waits_for_checks(agent_pid: int | None, table: list | None = None) -> bool:
-    """The agent runs commands, and every one of them is a wait on checks (is_check_wait)."""
+    """The agent runs commands, and every one of them only waits for checks, GitHub or the merge queue
+    (is_check_wait, is_github_wait)."""
     cmds = tool_commands(agent_pid, table)
-    return bool(cmds) and all(c["check_wait"] for c in cmds)
+    return bool(cmds) and all(c["check_wait"] or c.get("github_wait") for c in cmds)
 
 
 def runs_check_wait(agent_pid: int | None, table: list | None = None) -> bool:
@@ -291,6 +348,7 @@ def tool_commands(agent_pid: int | None, table: list | None = None) -> list[dict
                 "seconds": secs,
                 "pid": pid,
                 "check_wait": bool(inner) and is_check_wait(inner[3]),
+                "github_wait": bool(inner) and is_github_wait(cmd, inner[3]),
                 "hang_prone": bool(inner) and hang_prone(inner[3]),
                 "step_seconds": inner[2] if inner else secs,  # the program's own age (`tests && git push`)
             }
@@ -502,7 +560,7 @@ def limit_state(root: Path, tid: str, rec: dict | None = None, now: float | None
         except (TypeError, ValueError):
             pass
     now = time.time() if now is None else now
-    at = limitstop.until(data)  # the reset plus the short wait: when the watcher starts it again
+    at = limitstop.until(data, tid)  # the reset plus the short wait: when the watcher starts it again
     detail = f"Continues at {limitstop.clock(at)}" if at is not None and at > now else "Continues shortly"
     return {"state": "limit", "word": HELPER_WORDS["limit"], "detail": detail}
 

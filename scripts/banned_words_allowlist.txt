@@ -8,6 +8,8 @@ docs/wording.md                      # the wording table names the words
 brand/tests/wording_allowlist.json   # counts the never-use words still in UI text (a header name on the relay page)
 .github/workflows/rules.yml         # names the check
 .github/workflows/ci.yml             # the existing "gate" job
+scripts/quality_numbers.py           # reads the result of that "gate" job (ORCH-4636)
+brand/tests/test_quality_numbers.py  # same
 brand/tests/test_mac_runner.py       # checks that job does not wait for the Mac route
 workspace/tests/fixtures/prwait/*.json  # recorded GitHub check lists of this repository: they name that job
 workspace/tests/fixtures/fsmini/*  # an outside app copied unchanged for the publish scan (ORCH-2573): its own sign-in words
@@ -36,6 +38,12 @@ relay/src/macsig.rs                  # message signatures version 2 (P-256, a pe
 relay/src/mac.rs                     # a Mac's signed calls and signed results (ORCH-4450)
 relay/tests/mac.rs
 relay/tests/mac_vectors.rs
+workspace-addons/personal/src/orch_personal/maccrypto.py  # the workspace half of message signatures v2 and the Mac seal (ORCH-4452)
+workspace-addons/personal/src/orch_personal/mac.py        # This Mac: signed requests to a person's Mac, only signed answers count (ORCH-4452)
+workspace-addons/personal/tests/mac_testmac.py            # a test Mac that signs its answers like Companion (ORCH-4452)
+workspace-addons/personal/tests/test_mac.py
+workspace-addons/personal/tests/test_mac_crypto.py
+e2e/scenarios_mac.py                                      # e2e MAC1: signed Mac messages through the real relay (ORCH-4452)
 scripts/gen_mac_vectors.py
 contracts/vectors/msgsig-v2-p256.json
 contracts/vectors/mac-check-v1.json
@@ -59,6 +67,9 @@ relay/src/fed.rs                     # signed calls and sealed texts between par
 relay/src/fedwire.rs
 relay/tests/partners_deliver.rs
 contracts/validate_relay_fed.py
+relay/src/fedlinks.rs                # links between workspaces of two partners (ORCH-3386)
+relay/tests/partners_links.rs
+relay/tests/partner_relays/mod.rs
 # The phone on the one device feed (owner decision D4, 2 Dec 2026, message-standard.md §12.5; ORCH-2834): the phone
 # signs its answers, decisions and read marks with its own key for `POST /v1/feed/messages`.
 mobile/OrchMobile/MessageV2.swift

@@ -73,7 +73,10 @@ raw 32-byte Ed25519 key, the Mac's its 33-byte compressed P-256 key.
    workspace accepts the Mac's sign key only when B matches its own B for that round, within 10 minutes. A wrong B ends the
    round on the workspace side too, and both sides list the failed round.
 
-The relay gets one guess per round (1 in a million) on each side. A Mac that shows "does not match" never shows a code B,
+The relay gets one guess per round (1 in a million) on each side. So that it cannot collect rounds and pick the one that
+fits, the workspace keeps **one** round open, whatever Mac it is for (a new commit ends the one before), counts the 10
+minutes from the commit it received (a later reveal shows no code), and answers at most 5 commits an hour; a commit over
+that gets no nonce and leaves the open round as it is. A Mac that shows "does not match" never shows a code B,
 so there is nothing to type into the workspace by mistake, and two Macs cannot be mixed up (each round has its id). A
 changed sign key on either side stops all requests between the two until the person checks again. The result is kept by
 fingerprint: on the Mac per workspace, on the workspace per Mac. Vectors (`mac-check-v1.json`): four rounds, with a
@@ -123,6 +126,35 @@ never with the chat rows, and deletes the row when it is done and after 24 h at 
   hop only. A helper that quotes such text in a chat message is the same case as a helper that quotes a mail: the
   secret scan runs, and the helper rule says not to (data from the Mac is never sent on without the person asking).
   The workspace side builds this (ORCH-4452); the relay cannot see it.
+  The same hold covers the other ways out of the workspace: `orch publish` refuses such a file alone, in a shared
+  folder or in an app, and the sync add-on never pushes it to the sync remote (it stays on this computer).
+  A command that copies the **words** of a file into a ticket, a card or Chat checks the file first, because the
+  words then leave as part of the ticket. Every place where orch reads a file and something of it can leave:
+
+  | What reads the file | Where it goes | Held by |
+  |---|---|---|
+  | `relay send --file`, group files, voice, any other blob | relay | `relay.scan_blob` |
+  | proof files, named files, card pictures and pages, Inbox pictures with their small preview, place and camera | phone | `phone_view._scan_verdict`, `phone_inbox._item` |
+  | result documents (`.json` evidence) | phone | `phone_view.result_candidates` |
+  | `orch ask` with a `.md`, `.txt` or `.json` file (`--file`, `--before`, `--after`, `--option`) | card: phone, sync | `cli_review._read_small` |
+  | `orch check record --output` | ticket: phone, sync | `tickets._output_tail` (the whole file) |
+  | `ticket new` and `ticket edit --texts-stdin`, `ticket found`, `orch inbox drop --text-stdin` | ticket, Inbox: phone, sync | the piped bytes, in `cli.py` and `cli_inbox.py` |
+  | `orch chat points` | Chat card: phone | the file, in `cli_chat.py` |
+  | `orch factory idea`, `draft`, `propose`, `autopilot`, `change`, `stop` (file or stdin) | cards; another workspace | `orch_factory.cli` |
+  | `orch automation fix propose --diff` | card: phone | `fixcheck.propose` |
+  | problem reports, with added files | relay admin | `relay_problems.scan` |
+  | `orch publish`: file, folder, app and its `app.toml`, `env set` (file or stdin) | publish | `publish.py` |
+  | `orch services share` | other computers on the private network | `share_server` (404) |
+  | sync: ticket files; the choice "keep mine" | sync remote | `step.stage`, `pause.resolve` |
+
+  Not held, on purpose: what a helper types or quotes itself; `orch run send --file`, job tables and
+  `orch context add` (they stay in the workspace; context items must ask here before they are ever sent); a note or a mail draft in the
+  person's own account; a file the helper's own agent tool reads, or a reviewing model reads for the ticket; and what
+  goes sealed back to the person's own Mac. orch pushes no project files to git; a helper that does so with git
+  itself follows the helper rule. An empty file is never held.
+  The hold is by the exact bytes (SHA-256): a changed copy (another picture format, a crop, a zip, text copied into
+  a new file) is not held, only secret-scanned; the helper rule covers it. If the list of held files
+  (`.orch/local/mac-held.json`) is there but cannot be read, orch sends no file at all until it can (fail closed).
 
 ### 2.2 Ids and what the relay reads
 
@@ -148,7 +180,8 @@ The signed bytes of a **request** (strict reading, msgsig.md; exactly these fiel
 What the Mac opens (the **sealed plaintext** of a request, strict JSON, then the file bytes if any):
 `{"v": 1, "ticket": {"id": "t_…", "title": "…"}, "run": "r_…", "args": {…}}`. The id, sender, addressee and action
 are bound by the sealing (`info`, crypto.md) and by the outer signature, so they are not repeated inside. `ticket` and
-`run` are filled in by orch from the helper's own run, never from the helper's arguments (ORCH-4452).
+`run` are filled in by orch from the helper's own run, never from the helper's arguments (ORCH-4452). A request the
+person makes in the workspace's terminal has `run: ""`; `mac.check` and `mac.cancel` have `ticket: {"id": "", "title": ""}`.
 
 ### 2.3 Actions and permissions
 
@@ -163,7 +196,7 @@ Allowed). **The workspace** checks its own second lock before it sends. A helper
 | `mac.whats_open` | Ask | – | `{front_app, apps: [{name, windows: [title]}], front_tab?: {title, url}}` |
 | `mac.open_url` | Ask (Allowed per host the person allowed) | `{url}`, https only, at most 2048 | `{opened: true}` |
 | `mac.open_file` | Ask | `{put_id}` (a file put earlier, never in the same request) or `{app}` from the person's list, or `{reveal: {folder, path}}` | `{opened: true}` |
-| `mac.files_list` | Ask | `{folder, path?}` | `{items: [{name, kind, size, modified}]}`, at most 500 |
+| `mac.files_list` | Ask | `{folder, path?}`; no `folder`: the folders the person picked | `{items: [{name, kind, size, modified}]}`, at most 500; without `folder`: `{items: [{folder: "f_…", name}]}` |
 | `mac.files_find` | Ask | `{folder, words}` | `{items: [{path, size}]}`, at most 100 |
 | `mac.files_read` | Ask | `{folder, path}` | text up to 64 KB, or the text of a PDF, or a picture file |
 | `mac.files_get` | Ask | `{folder, path}` | the file, up to 25 MB |
@@ -173,14 +206,34 @@ Allowed). **The workspace** checks its own second lock before it sends. A helper
 | `mac.tell` | Allowed | `{text, options?}`: `text` up to 500 characters, `options` 2 to 4 | `{answer?}` |
 | `mac.cancel` | always | `{request}` | none: ends an open ask card |
 | `mac.check` | always | `{round: "kr_…", nw: "<32 bytes, base64url>"}`: the workspace's nonce of the key check (§2.6) | none |
+| `mac.session` | Off (Mouse and keyboard; Off or Ask only) | `{minutes: 1-15, apps: [bundle id] 1-5, sites: [host] 0-5, why ≤ 200}`; a browser needs sites | `{sid, ends_ms, apps, sites}` (sid starts with `ms_`) |
+| `mac.control` | inside the running session of this workspace and ticket | `{sid, steps: [step] 1-20, read_after?}` (steps: design note ORCH-4660 §3) | `{done, stopped?, failed?: {step, why}, screen?}` |
+| `mac.screen_read` | inside the session | `{sid, depth?: 1-30}` | `{app, window, address?, items: [{el, role, title?, value?, x, y, w, h}]}`, at most 1500 items, 64 KB |
+| `mac.session_end` | always | `{sid}` | `{ended: true}` |
 
-`mac.cancel` and `mac.check` are **not counted** in the relay's request limits (they have their own limit of 20 a minute per pair). `mac.check` needs reach rules 1 to 3 but not the
+`mac.cancel`, `mac.check` and `mac.session_end` are **not counted** in the relay's request limits (they have their own limit of 20 a minute per pair). `mac.control` and `mac.screen_read` count in their own bucket per pair (`ctl_per_minute`, `ctl_per_day`), not in the day count of the other actions. `mac.check` needs reach rules 1 to 3 but not the
 tick (the key check comes before it); every other action needs all four. The relay checks that the action is on this
 list and counts, it never reads args or results. The wave 1 rules for what each action may touch (folders by `f_…` id and
 never a typed path, no aliases, the block list, plain documents only for `open_file`, the ask card with no default
 button and a 1 s delay, `tell` in a labelled frame, "always for this ticket" as a 7-day grant bound to the workspace's sign key, the
 ticket, the action and the exact folder or host; a run that read something from the Mac asks again) are in the design
 note §3.2 and are built by ORCH-4451 and ORCH-4452.
+
+**Wave 2: the watched session (ORCH-4580, design note ORCH-4660).** Mouse and keyboard act only inside a session the
+person allowed on the Mac's own card (no "Always") or started in Companion's menu: at most 15 minutes, 1 to 5 apps by
+bundle id (a fixed never-list: terminals, code editors, System Settings, password managers, Companion, the system's
+sign-in windows), sites for a browser. It ends on Stop, on any key, click or scroll of the person or a mouse move of 4
+points, on lock, sleep or screen saver, on a never-listed app in front, when Companion cannot watch the input, after 60 s
+of secure input, or when the minutes are over; only the person may Resume within 30 s. A request for a session that is
+not running is refused `no_session`, one for a session that ended `stopped_<why>`.
+
+Both explicit screen reads and `read_after` collect accessibility text on a worker, leaving Stop and the input
+watcher responsive. Every attribute or single-child fetch checks cancellation and a 1.5-second deadline; at most
+1500 nodes are visited. A read that hits a limit returns what it has, with `cut` = `slow` or `long`. A stopped or changed session, app or window discards the result. In a browser, focus must
+be inside the active page's web area, whose full address must match the active tab before and after collection.
+An element whose role does not answer is left out, and a value whose label or subrole call failed is `[hidden]`.
+Browser controls, other tabs and embedded web areas are excluded; if the page cannot be identified, no text is
+returned. Only the separate cleaned address (without user info, query or fragment) is included as page metadata.
 
 ### 2.4 Life of a request
 

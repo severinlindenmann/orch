@@ -23,9 +23,10 @@ jobs:
         with:
           sparse-checkout: scripts/live_check.py
           sparse-checkout-cone-mode: false
-      # Exit 3: this GitHub machine got no connection to the servers at all (12 Dec 18:01, 21:01, 22:20: every
-      # IPv4 connection timed out, the next run passed). That says nothing about relay or publish, so the job
-      # below tries once more on a fresh machine and only its result counts. Any other failure is red here.
+      # Exit 3: this GitHub machine got no connection to the servers at all, which says nothing about relay or
+      # publish: 13 to 22 Dec, 35 of 49 checks from GitHub's Amazon machines and 9 of 204 from its Microsoft ones
+      # timed out, mostly while the next machine connected (ORCH-4689). So three fresh machines try at the same
+      # moment, and the run is red when none gets through (a real outage). Any other failure is red here.
       - name: Check from outside
         id: check
         run: |
@@ -33,7 +34,7 @@ jobs:
           rc=${PIPESTATUS[0]}
           if [ "$rc" = 3 ]; then
             echo "again=true" >> "$GITHUB_OUTPUT"
-            echo "::warning::No connection to the servers from this machine; trying once more on another one"
+            echo "::warning::No connection to the servers from this machine; trying on three others at once"
             exit 0
           fi
           exit "$rc"
@@ -49,17 +50,52 @@ jobs:
     if: ${{ needs.outside.outputs.again == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    outputs:
+      connected_1: ${{ steps.check.outputs.connected_1 }}
+      connected_2: ${{ steps.check.outputs.connected_2 }}
+      connected_3: ${{ steps.check.outputs.connected_3 }}
     steps:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: scripts/live_check.py
           sparse-checkout-cone-mode: false
       - name: Check from outside, on another machine
-        run: python3 scripts/live_check.py --where outside --out live-check.json | tee -a "$GITHUB_STEP_SUMMARY"
-        shell: bash -o pipefail {0}
+        id: check
+        env:
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          python3 scripts/live_check.py --where outside --out live-check.json | tee -a "$GITHUB_STEP_SUMMARY"
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" = 3 ]; then
+            echo "::warning::No connection to the servers from this machine either"
+            exit 0
+          fi
+          echo "connected_$MACHINE=true" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+        shell: bash {0}
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: live-check-again
+          name: live-check-again-${{ matrix.machine }}
           path: live-check.json
           retention-days: 14
+  outside-verdict:
+    needs: [outside, outside-again]
+    if: ${{ always() && needs.outside.outputs.again == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: At least one machine got through
+        env:
+          CONNECTED: ${{ needs.outside-again.outputs.connected_1 }}${{ needs.outside-again.outputs.connected_2 }}${{ needs.outside-again.outputs.connected_3 }}
+        run: |
+          if [ -z "$CONNECTED" ]; then
+            echo "::error::None of the four GitHub machines got a connection to the servers"
+            exit 1
+          fi
+          echo "At least one machine got through; its own result counts"
+        shell: bash {0}

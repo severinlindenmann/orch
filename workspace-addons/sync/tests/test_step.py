@@ -594,3 +594,23 @@ def test_a_secret_in_a_blob_scanned_clean_elsewhere_is_still_found(root):
     save(root, ART, b"token ghp_" + b"a" * 36)
     assert run(root)["last_error"]
     assert "ghp_" not in repo.git(root, "show", f"HEAD:{ART}").stdout.decode()
+
+
+def test_a_file_from_this_mac_stays_on_this_computer(root):
+    """Security review ORCH-4659 L1 (mac.md §2.1): sync never pushes a file from This Mac."""
+    from orch import macheld
+
+    configure(root)
+    save(root)
+    mac = "tickets/t_abc123/artifacts/mac-screenshot-1.png"
+    save(root, mac, b"\x89PNG\r\n\x1a\n" + b"\x00" * 40)
+    save(root, ART, b"plain")
+    macheld.add(root, b"\x89PNG\r\n\x1a\n" + b"\x00" * 40, "mac-screenshot-1.png")
+    state = success(root)
+    assert tracked(root) == {TICKET, ART}
+    assert state["skipped"] == [f"{mac}: {step.MAC_HELD}"]
+    (root / ".orch" / "local" / "mac-held.json").write_text("{broken", encoding="utf-8")
+    save(root, "tickets/t_abc123/artifacts/b.txt", b"new")
+    state = success(root)  # the list cannot be read: no new ticket file goes out
+    assert tracked(root) == {TICKET, ART}
+    assert macheld.UNREADABLE_TEXT in state["skipped"]

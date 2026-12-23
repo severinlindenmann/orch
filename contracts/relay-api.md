@@ -48,6 +48,11 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 Messages from workspaces and phones carry an Ed25519 envelope in the top-level field `envelope`: format, reading
 rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors/msgsig-v1.json`).
 
+**MCP sign-in** (ORCH-4620): `GET /mcp/client/<workspace>/<server>`, no sign-in: the client description a sign-in
+server reads to know orch with this relay's return address (`mcp-return.md`). Nothing is stored.
+**MCP sign-in answer** (ORCH-4621): the page `GET /mcp/return/<workspace>/<server>` and the workspace's
+`/v1/mcp/returns` (say which answer it waits for, fetch it, drop it): `mcp-return.md` section 6. Only in memory.
+
 **Relay partners** (relay to relay, ORCH-3383 on): the relay's own keys, its card at `GET /.well-known/orch-relay`
 (public, no sign-in) and the admin routes `GET /admin/api/relay-card` and `POST /admin/api/relay-keys/new` are in
 `relay-partners.md`.
@@ -1303,7 +1308,7 @@ a file once.
 | POST | `/admin/api/computers/<id>/signout` | – | `204`: the Mac's token ends at once; the person may sign it in again. `404 not_found` "No such Mac." |
 | POST | `/admin/api/computers/<id>/block` | – | `204`: signed out, **removed**, and its sign key remembered: its next sign-in is `403 blocked`, for any person and also after the person is removed, until the admin unblocks. `404` as above |
 | DELETE | `/admin/api/people/<id>/mac-blocks/<key>` | – | `204`; `<key>` = the blocked key as in `mac_blocks[].key`. `404` "No such blocked Mac." |
-| GET / PUT | `/admin/api/mac-limits` | PUT: any of `{pair_per_minute, pair_per_day, mac_per_day, bytes_per_day}` (whole numbers from 1 to 600, 100000, 100000 and 100 GiB; a field left out keeps its value) | `{pair_per_minute, pair_per_day, mac_per_day, bytes_per_day}`. `422 invalid` for a number outside its range. A history line `mac_limits` |
+| GET / PUT | `/admin/api/mac-limits` | PUT: any of `{pair_per_minute, pair_per_day, mac_per_day, bytes_per_day, ctl_per_minute, ctl_per_day}` (whole numbers from 1 to 600, 100000, 100000, 100 GiB, 600 and 100000; a field left out keeps its value; the last two count `mac.control` and `mac.screen_read` per pair, default 60 and 1500; one Mac takes at most twice `ctl_per_minute` and twice `ctl_per_day` from all workspaces together) | `{pair_per_minute, pair_per_day, mac_per_day, bytes_per_day, ctl_per_minute, ctl_per_day}`. `422 invalid` for a number outside its range. A history line `mac_limits` |
 
 The admin history (`GET /admin/api/history`) gets the kinds `mac_signin`, `mac_signout`, `mac_workspace` (a workspace
 turned This Mac on or off), `mac_switch`, `mac_block`, `mac_unblock` and `mac_limits`, each with a plain line. Requests

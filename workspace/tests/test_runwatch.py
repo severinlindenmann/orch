@@ -927,3 +927,29 @@ def test_session_watchers_lists_only_the_git_under_the_watcher_wrapper():
     assert runwatch.session_watchers(None, table) == []
     assert runwatch.session_watchers(999, table) == []
     assert runwatch.session_watchers(300, table) == []
+
+
+def test_tool_git_lists_only_the_agent_tools_own_git_anywhere_below_the_agent():
+    """ORCH-4651: tend ends these after 20 min, also under a busy helper; never the wrapper, the helper's own
+    git, a program that only names the marker, or another agent's git."""
+    own = "/opt/homebrew/bin/git -c protocol.ext.allow=never -c gc.auto=0"
+    table = [
+        (100, 1, 9000, "claude --session-id x"),
+        (101, 100, 1500, WATCHER_SH),
+        (102, 101, 1500, f"{own} status --porcelain"),
+        (103, 102, 1500, f"{own} submodule status"),  # goes with 102
+        (110, 100, 1600, f"/bin/zsh -c eval 'pgrep -f \"{own}\"'"),
+        (111, 110, 1600, "git push -u origin fix/x"),
+        (112, 110, 1600, "git log --grep protocol.ext.allow=never"),
+        (120, 100, 1800, "/bin/zsh -c eval 'claude -p hi'"),  # a helper of its own
+        (121, 120, 1800, "claude -p hi"),
+        (122, 121, 1700, f"{own} fetch origin"),
+        (200, 1, 9000, "claude --session-id other"),
+        (201, 200, 9000, f"{own} status"),
+    ]
+    assert runwatch.tool_git(100, table) == [
+        {"pid": 122, "wrapper": 121, "seconds": 1700},
+        {"pid": 102, "wrapper": 101, "seconds": 1500},
+    ]
+    assert runwatch.tool_git(None, table) == []
+    assert runwatch.tool_git(999, table) == []

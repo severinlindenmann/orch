@@ -24,3 +24,10 @@ def test_spaces_with_name_and_icon_finished_ones_marked(tmp_path):
 def test_no_spaces_folder_is_an_empty_list(tmp_path):
     (tmp_path / ".orch").mkdir()
     assert data.load_spaces(tmp_path) == []
+
+
+def test_one_space_says_its_helper_limit_and_the_places_taken(tmp_path):
+    """ORCH-4502: the Run now box forecasts who starts at once from the space's own limit (a setting)."""
+    (tmp_path / ".orch").mkdir()
+    trip = spaces.create(tmp_path, "World Trip 2026", "human:Severin")
+    assert data.load_space(tmp_path, trip["id"])["places"] == {"max": 3, "held": 0}

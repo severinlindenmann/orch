@@ -13,11 +13,11 @@ ended the turn: the tool then fires its failure hook instead of the normal one, 
 calls `orch run done`. Any number of live sessions per workspace, unless Settings > Helper > Helpers at
 once (workspace.live_max) sets a limit; then a start waits in line for a slot. A session idle (or
 waiting for a person) for an hour (workspace.live_idle_minutes: the tool's prompt cache is gone then; 10
-minutes once the ticket is in Review, Done or Dropped and the sessions are full, about five open, ORCH-3974;
-such a session does not count toward the limit, nor does one idle while it only waits for pull request checks)
-is closed on the next `orch run` call (there is no daemon), but never while it runs a wait on pull request
-checks (that wait merges on green, ORCH-221); its session id stays on the ticket, so the next start
-continues it.
+minutes once the ticket is in Review, Done or Dropped, ORCH-4721; such a session does not count toward the
+limit, nor does one idle while it only waits for pull request checks) is closed on the next `orch run` call
+(there is no daemon), but never while it runs a wait on pull request checks (that wait merges on green,
+ORCH-221) unless it was idle for a day; its session id stays on the ticket, so the next start continues it,
+unless the ticket was finished or a day passed (ORCH-4721).
 Nothing here reads the screen to decide anything, with one exception: a run still "starting" (no hook has
 fired) is checked against the adapter's live.screens (a screen the tool shows before it is up). The run's
 own wrapper passes the harmless first-run ones (theme, notes, trust of the `orch init` folder) with the
@@ -37,6 +37,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -320,15 +321,36 @@ def live_all(root: Path) -> list[dict]:
     ]
 
 
-def _only_waits_for_checks(rec: dict) -> bool:
-    """Idle at its prompt and every command it still runs is a wait on pull request checks (orch ref wait,
-    orch github wait): it uses no machine to speak of, so it does not hold a slot (ORCH-148)."""
-    if (rec.get("live") or {}).get("state") != "idle":
+SILENT_SECONDS = 2 * 60  # a conversation that stood still this long while a wait runs: the helper only waits
+
+
+def _transcript(root: Path, rec: dict) -> Path | None:
+    from orch import tend  # tend imports this module
+
+    return tend.transcript_of(root, rec)
+
+
+def _silent(root: Path, rec: dict) -> bool:
+    """Nothing was added to the session's saved conversation for SILENT_SECONDS. Unknown: False."""
+    with contextlib.suppress(Exception):
+        path = _transcript(root, rec)
+        return path is not None and time.time() - path.stat().st_mtime >= SILENT_SECONDS
+    return False
+
+
+def _only_waits_for_checks(root: Path, rec: dict) -> bool:
+    """Every command it runs only waits for pull request checks, GitHub or the merge queue
+    (runwatch.only_waits_for_checks), and it is idle at its prompt or in the middle of a turn that stands
+    still meanwhile (ORCH-4787): it uses no machine to speak of, so it does not hold a slot (ORCH-148)."""
+    state = (rec.get("live") or {}).get("state")
+    if state not in ("idle", "working"):
         return False
     from orch import runwatch  # runwatch imports this module
 
     with contextlib.suppress(Exception):
-        return runwatch.only_waits_for_checks(rec.get("agent_pid"))
+        return runwatch.only_waits_for_checks(rec.get("agent_pid")) and (
+            state == "idle" or (_silent(root, rec) and not _keeps_busy(root, rec))
+        )
     return False
 
 
@@ -372,8 +394,8 @@ def _keeps_busy(root: Path, rec: dict) -> bool:
 
 def live_alive(root: Path) -> list[dict]:
     """Live runs that count against the limit. A session that is idle or waiting for a person on a ticket in
-    Review, Done or Dropped does not (it closes by itself after FINISHED_IDLE_SECONDS), nor does one idle
-    while it only waits for pull request checks, nor one idle on a ticket that waits for a time, another
+    Review, Done or Dropped does not (it closes by itself after FINISHED_IDLE_SECONDS), nor does one
+    that only waits for pull request checks, nor one idle on a ticket that waits for a time, another
     ticket or something outside (ORCH-666); a working or starting one does. Both stay under the hard ceiling
     in _full (the limit plus HARD_EXTRA)."""
     return [
@@ -381,7 +403,7 @@ def live_alive(root: Path) -> list[dict]:
         for r in live_all(root)
         if not (
             ((r.get("live") or {}).get("state") in ("idle", "attention") and _finished(root, r["ticket"]))
-            or _only_waits_for_checks(r)
+            or _only_waits_for_checks(root, r)
             or _waits_on_time_or_work(root, r)
         )
     ]
@@ -530,14 +552,16 @@ def _pressure(root: Path) -> str | None:
 
 
 def _too_soon(root: Path) -> bool:
-    """No limit set: a helper that started a moment ago holds the next one back (one new helper per pass)."""
+    """No limit set: a helper that started a moment ago holds the next one back (one new helper per pass).
+    Its start counts, not the last change of its state: with ten helpers one ends a turn every few seconds,
+    and each of those held the whole line (ORCH-4787)."""
     if max_live(root) is not None:
         return False
     from datetime import datetime
 
     now = time.time()
     for r in live_all(root):
-        since = (r.get("live") or {}).get("since")
+        since = r.get("started_at") or (r.get("live") or {}).get("since")
         with contextlib.suppress(ValueError, TypeError, AttributeError):
             t = datetime.fromisoformat(since.replace("Z", "+00:00")).timestamp()
             if 0 <= now - t < PACE_SECONDS:
@@ -553,18 +577,36 @@ def _held(root: Path, by: str = "agent:tend") -> str | None:
         return why
     if by.startswith("human:"):
         return None
-    from orch import limitstop
-
-    limit = limitstop.held_words(root)  # ORCH-179: it would only stop on the limit again
-    if limit:
-        return limit
     from orch import dispatcher
 
+    limit = None
     with contextlib.suppress(Exception):  # ORCH-2878: every account full: wait for the first reset
         limit = dispatcher.budget_hold(root)
     if limit:
         return limit
     return "other helpers are just starting" if _too_soon(root) else None
+
+
+def limit_held(root: Path, start: dict | None = None) -> str | None:
+    """ORCH-179: why an automatic start in line waits for a usage limit, else None. ORCH-4784: only the limit
+    of what it would run on: the credit or tool it names, else the usual tool. When an add-on picks the
+    account, the start itself is asked (runs.start looks again at what was picked)."""
+    from orch import limitstop
+
+    start = start if isinstance(start, dict) else {}
+    credit = start["credit"] if isinstance(start.get("credit"), dict) else None
+    if credit is None and limitstop.picks_account(root):
+        return None
+    agent = start["agent"] if isinstance(start.get("agent"), str) else limitstop.usual(root)["agent"]
+    return limitstop.held_words(root, limitstop.source(agent, credit))
+
+
+def _line_limit(root: Path, tid: str) -> str | None:
+    """limit_held for a ticket waiting in line; None for a person's own start (R8.6)."""
+    items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+    if not items or brake.is_person(str(items[0].get("by") or "")):
+        return None
+    return limit_held(root, next((i["start"] for i in items if isinstance(i.get("start"), dict)), None))
 
 
 AUTO_WHERE = "Settings > Limits > Helpers working at once"
@@ -591,11 +633,34 @@ def quiet_long(root: Path, rec: dict, now: float | None = None) -> bool:
     return not _keeps_busy(root, rec)
 
 
+REST_SECONDS = 60  # at its prompt this long with its pull request open: it waits, it is not between turns
+
+
+def rests_on_pull(root: Path, rec: dict) -> bool:
+    """ORCH-4787: a live session at its prompt for REST_SECONDS with nothing running, on a ticket whose pull
+    request is still open: GitHub, the merge queue or a review has it, the helper does nothing. Like
+    quiet_long it only frees one of the places orch fills by itself."""
+    live = rec.get("live") or {}
+    if rec.get("mode") != "live" or live.get("state") != "idle":
+        return False
+    from orch import runwatch, stuck
+
+    with contextlib.suppress(Exception):
+        return (
+            time.time() - runs._parse(live["since"]) >= REST_SECONDS
+            and bool(stuck.open_pulls(tickets.load(root, rec["ticket"])))
+            and not runwatch.tool_commands(rec.get("agent_pid"))
+            and not _keeps_busy(root, rec)
+        )
+    return False
+
+
 def auto_alive(root: Path) -> list[dict]:
     """The helpers at work that `workspace.auto_max` (Helpers working at once) counts: every helper that holds
     a place, a person's own too, so orch makes room for them (ORCH-4530; before, only the ones no person
-    started). A session long quiet at its prompt is not at work (quiet_long)."""
-    return [r for r in helpers_alive(root) if not quiet_long(root, r)]
+    started). A session long quiet at its prompt is not at work (quiet_long), nor is one that waits for its
+    pull request (rests_on_pull)."""
+    return [r for r in helpers_alive(root) if not quiet_long(root, r) and not rests_on_pull(root, r)]
 
 
 def auto_hold(root: Path, tid: str, by: str) -> str | None:
@@ -640,11 +705,18 @@ def auto_hold(root: Path, tid: str, by: str) -> str | None:
 
 
 def line_hold(root: Path, tid: str) -> str | None:
-    """Why the start waiting in line on this ticket is held by auto_hold right now (it was no person's), else
-    None: `orch run status` and Home say it instead of "a place is free now"."""
+    """Why the start waiting in line on this ticket is held right now (it was no person's) by auto_hold or by
+    an add-on (startask.hold, ORCH-4807), else None: `orch run status` and Home say it instead of "a place is
+    free now"."""
     with contextlib.suppress(Exception):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        return auto_hold(root, tid, str(items[0].get("by") or "")) if items else None
+        by = str(items[0].get("by") or "") if items else ""
+        if not items or brake.is_person(by):
+            return None
+        why = auto_hold(root, tid, by)
+        if why is None and _start_held_by(root, tid):
+            why = str(tickets.load(root, tid)["waiting_on"].get("ref") or "").rstrip(".") or None
+        return why
     return None
 
 
@@ -712,7 +784,15 @@ def _queue_for_slot(
     """Put the ticket in line for a free slot. Queued again: the line keeps one place, the higher priority.
     prepare: the place is for a prepare-only run (ORCH-738); a real start queued meanwhile makes it one for
     the work (a person's Start always wins over Prepare).
-    start: how it starts (again()); queued again, the newer choices are added to the kept ones."""
+    start: how it starts (again()); queued again, the newer choices are added to the kept ones.
+    A closed ticket never starts from the line (waiting_line), so it is refused in plain words (ORCH-4787)."""
+    status = _status(root, tid)
+    if status in tickets.CLOSED:
+        n = ref(root, tid)
+        raise Refused(
+            f"No helper started: {n} is closed ({status.capitalize()}). To work on it again, open it first: "
+            f"orch ticket status {n} ready"
+        )
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
         mine = [i for i in items if i.get("via") == "slots" and not i.get("delivered_at")]
@@ -774,9 +854,11 @@ def start_live(
     hands it to the tool's process alone, never to tmux."""
     cur = runs.read(root, tid)
     mine = cur is not None and runs.state(cur) == "alive"
-    # the Manager and an urgent start (red develop, ORCH-699) never wait in line
-    hit = None if mine or over_limit or tickets.is_manager(root, tid) else _full(root)
-    held = None if (mine or hit) else _held(root, by)
+    # the Chat (ORCH-4785), the Manager and an urgent start (red develop, ORCH-699) never wait in line; the
+    # Chat not for a busy computer or a limit either, whoever started it: a person waits there for an answer
+    chat = tickets.is_general(root, tid)
+    hit = None if mine or over_limit or chat or tickets.is_manager(root, tid) else _full(root)
+    held = None if (mine or hit or chat) else _held(root, by)
     slot_text = busy_text or f"{by} asked for more work on this ticket."
     if held:
         _queue_for_slot(root, tid, by, slot_text, priority, start=start)
@@ -793,7 +875,7 @@ def start_live(
     with auto_place(
         root, tid, by,
         lambda why: _queue_for_slot(root, tid, by, slot_text, priority, start=start),
-        skip=mine or over_limit or tickets.is_manager(root, tid) or tickets.is_general(root, tid),
+        skip=mine or over_limit or chat or tickets.is_manager(root, tid),
     ):  # fmt: skip
         rec, copy_notes = runs.claim_routed(
             root, tid, by, name, "live", take_over=take_over, busy_text=busy_text, start_opts=start_opts,
@@ -1648,6 +1730,8 @@ def watch_submit(root: Path, tid: str, run: str, proc: subprocess.Popen, guard=N
             rec = runs.read(root, tid)
             if not rec or rec["run"] != run:
                 return
+            with guard if guard is not None else contextlib.nullcontext():
+                check_account(root, tid, run, memo, stop=stop)
             if rec.get("submit"):
                 check_submit(root, tid, run, end=proc.terminate, guard=guard, stop=stop)
             else:
@@ -1662,6 +1746,170 @@ def watch_submit(root: Path, tid: str, run: str, proc: subprocess.Popen, guard=N
                         check_tend(root, tid, run, memo)
         except Exception:  # never take the wrapper down
             continue
+
+
+# ORCH-4764: a look at the screen starts a tmux program, and every live session looked 1.4 times a second,
+# all day. The wrapper runs on the pane's own terminal, whose time says when the tool last drew, for free.
+SCREEN_QUIET = 1.0  # drawn within this: the tool is at work (a question that waits for a person stands still)
+SCREEN_BUSY = 10.0  # ... but a tool that never stops drawing is looked at this often
+SCREEN_SAME = 30.0  # nothing drawn since a look that found nothing: look again only this often
+# Linux moves a terminal's time only once per 8 seconds: a look this soon after it proves nothing about later
+PANE_GRAIN = 8.0 if sys.platform.startswith("linux") else 0.0
+_PANE_FD = 1  # the wrapper's own stdout: the pane
+
+
+def _pane_drawn() -> float | None:
+    """When something was last drawn on the pane (its terminal's time), with no program started. None when
+    there is no terminal to ask (Windows, a pipe): then every look happens."""
+    try:
+        return os.fstat(_PANE_FD).st_mtime if os.name != "nt" and os.isatty(_PANE_FD) else None
+    except OSError:
+        return None
+
+
+def _look_due(memo: dict, what: str, now: float) -> bool:
+    """May the wrapper read the screen now for `what`? True notes the look; the caller takes the note back
+    (_look_again) when it found something or could not read the screen, so its next look is not held back.
+    now: time.time(), the clock of the terminal's time."""
+    drawn = _pane_drawn()
+    if drawn is None:
+        return True
+    at, seen = memo.get(f"look_{what}") or (None, None)
+    if at is not None and now >= at:  # (a clock set back never holds a look back)
+        if drawn == seen and at - drawn >= PANE_GRAIN:
+            due = now - at >= SCREEN_SAME
+        else:
+            due = now - drawn >= SCREEN_QUIET or now - at >= SCREEN_BUSY
+        if not due:
+            return False
+    memo[f"look_{what}"] = (now, drawn)
+    return True
+
+
+def _look_again(memo: dict, what: str) -> None:
+    memo.pop(f"look_{what}", None)
+
+
+ACCOUNT_EVERY = 5.0  # the wrapper looks for the tool's account question this often
+ACCOUNT_KEYS = 6  # at most this many Down keys to reach the row to choose
+ACCOUNT_PERSON_SECONDS = 10.0  # a key pressed in a window this lately: a person may be answering it
+ACCOUNT_SETTLE = 1.5  # after the answer the tool redraws, or sends the held-back message by itself
+ACCOUNT_WAIT = 6.0  # ... and shows its prompt again within this
+
+
+def account_question(root: Path, rec: dict) -> dict | None:
+    """The tool's question "this session belongs to another account" (adapter `live.account_question`) on the
+    visible pane: {"on": the row to choose is the selected one, "held": a message sits right above the
+    question, the one that brought it up and was not sent}. None: no such question, or a doubt. The same
+    words quoted in the agent's output do not count: the question has its title on a row of its own, the row
+    to choose and a selected row under it, its footer at the bottom, and no prompt box below the title."""
+    rule = (adapters.load(rec["agent"], root).get("live") or {}).get("account_question")
+    if not rule or not session_exists(root, rec["ticket"]):
+        return None
+    pane = _screen_now(root, rec["ticket"])
+    if pane is None:
+        return None
+    lines = [ln for ln in pane.splitlines() if ln.strip()]
+    tops = [i for i, ln in enumerate(lines) if re.search(rule["title"], ln, re.IGNORECASE)]
+    if not tops:
+        return None
+    rows = lines[tops[-1] + 1 :]
+    if any(_BORDER.match(ln) for ln in rows) or not any(rule["footer"] in ln for ln in rows[-3:]):
+        return None
+    options = [_PROMPT_GLYPH.sub("", ln, count=1).strip() for ln in rows]
+    selected = [o for ln, o in zip(rows, options, strict=True) if _PROMPT_GLYPH.match(ln)]
+    if len(selected) != 1 or not any(o.startswith(rule["choose"]) for o in options):
+        return None
+    above = [ln for ln in lines[: tops[-1]] if not _BORDER.match(ln)][-1:]
+    held = any(_PROMPT_GLYPH.match(ln) and _PROMPT_GLYPH.sub("", ln, count=1).strip() for ln in above)
+    return {"on": selected[0].startswith(rule["choose"]), "held": held}
+
+
+def _account_run(root: Path, tid: str, run: str) -> dict | None:
+    rec = runs.read(root, tid)
+    if not rec or rec["run"] != run or rec.get("mode") != "live":
+        return None
+    return None if rec.get("closing") or rec.get("stop_requested") else rec
+
+
+def answer_account(root: Path, tid: str, run: str, stop=None, memo: dict | None = None) -> str | None:
+    """ORCH-4650: a live helper stopped on the tool's account question (account_question; the switch in the
+    adapter's run_env normally keeps it away, ORCH-3267). Usage moved the subscription, so the answer is
+    always: continue on the account in use now. One Down at a time, the screen read after each; Enter only
+    while the right row is selected (the first row ends the tool). Then the message the question held back
+    goes in (_send_held). Returns the ticket's history line, or None when nothing was answered. memo: the
+    wrapper's state between polls; a question that is there is looked at again on the next one."""
+    with runs.locked(root, tid):
+        rec = _account_run(root, tid, run)
+        q = account_question(root, rec) if rec else None
+        if q is not None and memo is not None:
+            _look_again(memo, "account")
+        if q is None or _client_idle(root, tid) < ACCOUNT_PERSON_SECONDS:
+            return None
+        for _ in range(ACCOUNT_KEYS):
+            if q["on"] or (stop is not None and stop.is_set()):
+                break
+            tmux(root, "send-keys", "-t", target(tid), "Down", timeout=QUICK)
+            time.sleep(PASTE_DELAY)
+            q = account_question(root, rec)
+            if q is None:
+                return None
+        if not q["on"] or (stop is not None and stop.is_set()) or not _enter(root, tid, QUICK):
+            return None
+        before = rec.get("live")
+        held = q["held"] or bool(rec.get("submit"))
+    _log_submit(root, tid, run, "answered the tool's account question: go on with the account in use")
+    _send_held(root, tid, run, before, held, stop)
+    label = adapters.load(rec["agent"], root)["label"]
+    return f"Answered {label}'s account question: the session goes on with the account in use now."
+
+
+def _send_held(root: Path, tid: str, run: str, before: dict | None, held: bool, stop=None) -> None:
+    """After the answer: the message that brought the question up was not sent. Still in the box: Enter. An
+    empty box: Up brings it back, then Enter; only when a message was held back (else Up would bring an old
+    one, sent twice). Nothing is pressed when the tool went on by itself (its hook
+    wrote a new state) or the screen is in any doubt. It waits outside the run lock: the hook takes it."""
+    time.sleep(ACCOUNT_SETTLE)
+    end = time.monotonic() + ACCOUNT_WAIT
+    while not (stop is not None and stop.is_set()):
+        with runs.locked(root, tid):
+            rec = _account_run(root, tid, run)
+            if rec is None or rec.get("live") != before:
+                return
+            rule, boxed = _dialog_rule(rec["agent"], root), _prompt_box(rec["agent"], root)
+            why = _hold_reason(root, tid, rule, boxed)
+            if why is None:
+                if not held:
+                    return
+                tmux(root, "send-keys", "-t", target(tid), "Up", timeout=QUICK)
+                time.sleep(PASTE_DELAY)
+                if _hold_reason(root, tid, rule, boxed) != "text":
+                    return
+            if why in (None, "text"):
+                if _enter(root, tid, QUICK) and rec.get("submit"):
+                    # the time at the question does not count against the notice (check_submit)
+                    rec["submit"] = {**rec["submit"], "at": tickets.now(), "unknown": 0}
+                    runs._write(root, rec)
+                return
+        if time.monotonic() >= end:
+            return
+        time.sleep(PASTE_DELAY)
+
+
+def check_account(root: Path, tid: str, run: str, memo: dict, now: float | None = None, stop=None) -> bool:
+    """In the pane's wrapper, every ACCOUNT_EVERY seconds: answer the account question at once, with no
+    repeat set up and before the waiting input is given up on. Nothing while automation is paused."""
+    now = time.monotonic() if now is None else now
+    if (stop is not None and stop.is_set()) or now - memo.get("account_at", -ACCOUNT_EVERY) < ACCOUNT_EVERY:
+        return False
+    memo["account_at"] = now
+    if brake.paused(root) is not None or not _look_due(memo, "account", time.time()):
+        return False
+    line = answer_account(root, tid, run, stop=stop, memo=memo)
+    if line:
+        with contextlib.suppress(Exception):
+            tickets.log(root, tid, line, AUTOMATION_BY)
+    return line is not None
 
 
 TEND_EVERY = 15.0  # the wrapper's own look at an idle helper with open steps (ORCH-2509)
@@ -1761,9 +2009,14 @@ def check_attention(root: Path, tid: str, run: str, memo: dict, now: float | Non
     ):
         memo.pop("attention_gone", None)
         return False
-    if (stop is not None and stop.is_set()) or not session_exists(root, tid):
+    if (stop is not None and stop.is_set()) or not _look_due(memo, "attention", t):
+        return False
+    if not session_exists(root, tid):
+        _look_again(memo, "attention")
         return False
     why = _hold_reason(root, tid, _dialog_rule(rec["agent"], root), _prompt_box(rec["agent"], root))
+    if why != "dialog":  # only a dialog that stands there is the same on an unchanged screen
+        _look_again(memo, "attention")
     if why in ("dialog", "unreadable", "scrolled"):
         memo.pop("attention_gone", None)
         return False
@@ -1986,9 +2239,13 @@ def check_confirm(root: Path, tid: str, run: str, memo: dict, now: float | None 
         return False
     if (stop is not None and stop.is_set()) or t - memo.get("confirm_look", 0.0) < CONFIRM_SECONDS:
         return False  # one look per CONFIRM_SECONDS, not one per poll of the wrapper
+    if not _look_due(memo, "confirm", t):
+        return False
     memo["confirm_look"] = t
     pane = _screen_now(root, tid)
     prompt = confirm_prompt(pane) if pane is not None else None
+    if pane is None or prompt is not None:
+        _look_again(memo, "confirm")
     if prompt is None:
         memo.pop("confirm_seen", None)
         return False
@@ -2675,10 +2932,11 @@ def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
 
 
 def cleanup(root: Path) -> list[str]:
-    """Close live sessions that have waited (idle, or for a person) for more than the limit, never only
-    because their ticket closed (ORCH-3974; no daemon: this runs on every `orch run` call), and remove tmux
-    sessions whose claim is gone. The limit is [workspace] live_idle_minutes, an hour by default: the tool's
-    prompt cache is gone by then. The session id stays on the ticket, so Continue resumes."""
+    """Close live sessions that have waited (idle, or for a person) for more than the limit, and remove tmux
+    sessions whose claim is gone (no daemon: this runs on every `orch run` call). The limit is [workspace]
+    live_idle_minutes, an hour by default (the tool's prompt cache is gone by then), and FINISHED_IDLE_SECONDS
+    once the ticket is in Review, Done or Dropped (ORCH-4721). The session id stays on the ticket: Continue
+    resumes it, unless the ticket was finished or it was idle for a day (runs._session_over)."""
     limit = idle_seconds(root)
     closed = []
     for rec in records(root):
@@ -2705,16 +2963,16 @@ def cleanup(root: Path) -> list[str]:
             idle = time.time() - runs._parse(live["since"])
         except (KeyError, ValueError):
             continue
-        # A finished ticket's idle session closes early only when the sessions are full; else it stays warm
-        # the full hour, so Continue on a Review ticket keeps its session (fb4). Attention keeps the hour.
-        short = live.get("state") == "idle" and _finished(root, tid) and _crowded(root)
+        # ORCH-4721 (owner, 22 Dec): a session ends at Review. The few minutes are for a quick word right
+        # after it; a later one starts fresh from the ticket. Attention (a dialog) keeps the hour.
+        short = live.get("state") == "idle" and _finished(root, tid)
         lim = min(limit, FINISHED_IDLE_SECONDS) if short else limit
-        # ORCH-3974: never closed only because its ticket closed; the cache keeps until the idle limit
         if not idle > lim:
             continue  # not due: the costly looks below (its transcript, up to 16 MB) wait (ORCH-3723)
-        if _runs_check_wait(rec):
+        over = idle > max(limit, runs.SESSION_IDLE_MAX)  # ORCH-4721: idle a day ends it whatever still runs
+        if not over and _runs_check_wait(rec):
             continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
-        if _keeps_busy(root, rec):
+        if not over and _keeps_busy(root, rec):
             continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
         if _claim_close(root, rec, short and idle <= limit):
             try:
@@ -2975,26 +3233,44 @@ def leave_line(root: Path, tid: str) -> bool:
         return True
 
 
-def start_waiting(root: Path) -> list[str]:
-    """Slots opened: start the tickets waiting in line, in priority order, while slots are free."""
+def _start_held_by(root: Path, tid: str) -> str | None:
+    """The add-on whose start hold the ticket waits on (startask.hold), else None."""
+    with contextlib.suppress(Exception):
+        t = tickets.load(root, tid)
+        return (t.get("waiting_on") or {}).get("hold") if t.get("status") == "waiting" else None
+    return None
+
+
+def start_waiting(root: Path, quick: bool = False) -> list[str]:
+    """Slots opened: start the tickets waiting in line, in priority order, while slots are free.
+    quick (the pass of every minute, ORCH-4787): once an add-on holds one start, the other tickets it holds
+    already are not asked about again, except every fifth minute (each question is a program of its own).
+    A Chat an older orch put in line goes first and needs no free slot (ORCH-4785)."""
     started: list[str] = []
+    quick = quick and int(time.time() // 60) % 5 != 0
+    said_no: set[str] = set()
     closed: list[str] = []
     line = waiting_line(root, closed)
     for tid in closed:  # a place an older orch left for a ticket that is Done: it goes (ORCH-2295)
         with contextlib.suppress(Exception):
             leave_line(root, tid)
-    for tid, _ in line:
-        if _full(root) or _held(root):
+    chats = {tid for tid, _ in line if tickets.is_general(root, tid)}
+    for tid in sorted((tid for tid, _ in line), key=lambda t: t not in chats):
+        if tid not in chats and (_full(root) or _held(root)):
             break
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.held(root, tid):
             continue
-        if auto_hold(root, tid, items[0]["by"]):
+        if tid not in chats and auto_hold(root, tid, items[0]["by"]):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
         if _status(root, tid) in ("done", "dropped"):
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
+        if quick and tid not in chats and _start_held_by(root, tid) in said_no:
+            continue
         if holders.holder(root, tid) is not None:
             continue  # ORCH-2510: a live session outside orch works it; it starts once that session ends
+        if _line_limit(root, tid):
+            continue  # ORCH-4784: its account is used up; one behind it on another account may go
         phone = items[0].get("phone")
         if phone and not people.phone_may_start(root, str(phone), items[0].get("at")):
             continue  # ORCH-1161: the phone that asked for it was cut, unpaired or tied again meanwhile
@@ -3021,6 +3297,8 @@ def start_waiting(root: Path) -> list[str]:
                     kw["credit"] = s["credit"]
                 runs.start(root, tid, items[0]["by"], **kw)
             started.append(tid)
+        if quick and tid not in started and (name := _start_held_by(root, tid)):
+            said_no.add(name)
     return started
 
 
@@ -3031,9 +3309,7 @@ def line_status(root: Path) -> dict | None:
     waiting = [tid for tid, _ in waiting_line(root)]
     if not waiting:
         return None
-    from orch import limitstop
-
-    why, limit = _pressure(root) or limitstop.held_words(root), None
+    why, limit = _pressure(root) or _line_limit(root, waiting[0]), None
     if why is None:
         limit = _full(root)
         why = f"{limit} helpers are working at once, the most you allowed" if limit else None

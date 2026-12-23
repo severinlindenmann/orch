@@ -246,12 +246,12 @@ function renewButton(item, opts = {}) {
 // not signed in: Home, Chat, ticket, New ticket, Live. It opens orch's own sign-in window (renewLogin) where orch can
 // start the tool's sign-in; for a tool it cannot start, the tool's row in Settings > Helper. Outlined: never the
 // page's one filled button. Usage (a framed add-on page) links to #sign-in, which opens the same window here.
-function signInAction(item, key) {
+function signInAction(item, key, look = 'outline') {  // look: Home's Start here card fills it while it is the next step (ORCH-4898)
   if (!item || typeof snapshot !== 'undefined' && snapshot) return null;
-  const own = renewButton(item, {key, look:'outline'});
+  const own = renewButton(item, {key, look});
   if (own) return own;
   // its own key (<key>-sign-in, as before): a row and its link never share one (s-home-blocked-first)
-  const a = h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':key ? key + '-sign-in' : null}, item.state === 'renew' ? 'Sign in' : 'See what to fix');
+  const a = h('a', {className:'btn ' + look + ' sm', href:'#settings/helper', 'data-key':key ? key + '-sign-in' : null}, item.state === 'renew' ? 'Sign in' : 'See what to fix');
   return a;
 }
 // The sentence and its action as one row (a banner of the kit): Chat, ticket, New ticket and Live draw it the same way.
