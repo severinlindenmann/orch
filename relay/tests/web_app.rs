@@ -517,6 +517,128 @@ async fn starts_from_one_address_are_limited() {
     assert_eq!(r.status(), 429);
 }
 
+/// One start as the proxy hands it on, from this client address: the status and the flow's page.
+async fn start_from(t: &T, addr: &str) -> (u16, String) {
+    let r = app_req(t, reqwest::Method::POST, "/app/signin/start", None)
+        .header("X-Forwarded-For", addr)
+        .json(&json!({"state": orch_relay::util::rand_token("", 16), "code_challenge": "a".repeat(43), "code_challenge_method": "S256"}))
+        .send()
+        .await
+        .unwrap();
+    let s = r.status().as_u16();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let path = v["url"].as_str().unwrap_or("").trim_start_matches(ORIGIN);
+    (s, path.to_string())
+}
+
+/// `n` app flows started a minute ago, 20 per site, as a flood leaves them.
+fn flood(t: &T, n: i64) {
+    let c = t.app.db.lock().unwrap();
+    let at = now() - 60;
+    let tx = c.unchecked_transaction().unwrap();
+    for i in 0..n {
+        c.execute(
+            "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,site)
+             VALUES(?1,'relay:app','s','n','c','r',?2,?3,?4)",
+            rusqlite::params![orch_relay::util::rand_id("sf_", 24), at, at + 600, format!("198.51.100.{}", i / 20)],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+}
+
+async fn page_status(t: &T, path: &str) -> u16 {
+    let r = http().get(format!("{}{path}", t.base)).send().await;
+    r.unwrap().status().as_u16()
+}
+
+/// ORCH-4844: a full list of sign-ins nobody opened never refuses the next person.
+#[tokio::test]
+async fn a_flood_of_starts_never_blocks_a_new_sign_in() {
+    let t = start().await;
+    let max = orch_relay::webapp::APP_FLOWS_OPEN;
+    let mut first = String::new();
+    for i in 0..max {
+        let addr = format!("198.51.100.{}", 1 + i / orch_relay::webapp::STARTS_PER_ADDR);
+        let (s, path) = start_from(&t, &addr).await;
+        assert_eq!(s, 201, "start {i}");
+        if i == 0 {
+            first = path;
+        }
+    }
+    let (s, path) = start_from(&t, "203.0.113.7").await;
+    assert_eq!(s, 201);
+    assert_eq!(page_status(&t, &path).await, 200);
+    assert_ne!(page_status(&t, &first).await, 200, "the oldest one went");
+    let n: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM signin_flows", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, max, "the table stays bounded");
+}
+
+/// ORCH-4844: a flood pushes out its own starts, never the older one of a person elsewhere; nor does an IPv6
+/// network that starts from a new /64 each time.
+#[tokio::test]
+async fn a_flood_does_not_end_the_sign_in_of_a_person_at_work() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Cleo", rights(&[(&a, "member")])).await;
+    let max = orch_relay::webapp::APP_FLOWS_OPEN;
+    let (_, waiting) = start_from(&t, "203.0.113.1").await;
+    let typed = app_start(&t).await;
+    let r = http()
+        .post(format!("{}{}/password", t.base, typed.flow_path))
+        .header("Origin", ORIGIN)
+        .form(&[("name", p.name.as_str()), ("password", PW)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 303);
+    // both are the oldest on the relay
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_flows SET created_at=created_at-300", [])
+        .unwrap();
+    flood(&t, max);
+    for i in 0..60 {
+        let (s, _) = start_from(&t, &format!("2001:db8:1:{i:x}::1")).await;
+        assert_eq!(s, 201);
+    }
+    assert_eq!(page_status(&t, &waiting).await, 200);
+    assert_eq!(page_status(&t, &typed.flow_path).await, 200);
+    // the /48 counts as one network: a list full of its starts from other /64s drops those, nobody else's
+    let own: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM signin_flows WHERE site='2001:db8:1::/48'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!((20..60).contains(&own), "{own}");
+}
+
+/// ORCH-4844: one IPv6 host holds a whole /64, so the /64 is what counts.
+#[tokio::test]
+async fn two_ipv6_addresses_of_one_64_share_a_counter() {
+    let t = start().await;
+    for i in 0..orch_relay::webapp::STARTS_PER_ADDR {
+        let (s, _) = start_from(&t, &format!("2001:db8:1:2::{i:x}")).await;
+        assert_eq!(s, 201);
+    }
+    assert_eq!(start_from(&t, "2001:db8:1:2:ffff::1").await.0, 429);
+    assert_eq!(start_from(&t, "2001:db8:1:3::1").await.0, 201);
+}
+
 #[tokio::test]
 async fn the_cookie_counts_only_from_the_app_itself_and_never_on_the_admin_listener() {
     let t = start().await;
