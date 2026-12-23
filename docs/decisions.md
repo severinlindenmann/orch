@@ -392,3 +392,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
+- 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
+  waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
+  in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
+  refused and forgotten. The ticket still says why it waits; a person's own start still goes ahead.
