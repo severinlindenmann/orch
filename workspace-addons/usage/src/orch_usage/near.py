@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import when
+from . import store, when
 
 NEAR_PCT = 80.0  # more than this share of a limit used: warn
 LIMIT_WORDS = {"5h": "5-hour", "week": "weekly", "month": "monthly"}
@@ -49,7 +49,7 @@ def _pick(accounts: list[dict], root: Path) -> tuple[str, str, dict | None] | No
     label = row["label"]
     word = LIMIT_WORDS.get(name)
     if name == "until" and lim and lim.get("until"):
-        what = f"its limit until {str(lim['until'])[:10]}"
+        what = f"its limit until {store.last_day(lim['until'], when.zone(root))}"
     else:
         what = f"its {word} limit" if word else "its limit"
     used = share * cap / 100.0
@@ -82,6 +82,17 @@ def _pick(accounts: list[dict], root: Path) -> tuple[str, str, dict | None] | No
         except (TypeError, ValueError):
             pass
     return text, "wait until it resets or add an API credit with orch usage add", None
+
+
+def taking_work(accounts: list[dict], starts: dict | None) -> list[dict]:
+    """ORCH-4911: the accounts a warning may be about. With one account per helper (`starts`, routing.next_start) a
+    full account holds nothing up while another one has room: only the last one with room is worth a warning."""
+    if not starts or not starts["account"]:
+        return accounts
+    last = starts["account"] if starts["rooms"] == 1 else None
+    return [
+        a for a in accounts if a.get("id") == last or not a.get("on")
+    ]  # an off one is a fix, never a warning
 
 
 def warning(accounts: list[dict], root: Path) -> str | None:

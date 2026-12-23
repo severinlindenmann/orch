@@ -211,8 +211,7 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
     if t.get("status") in tickets.CLOSED:
         raise Refused(f"{key} is closed. Open it again first, or pick another ticket: orch ticket list")
     if how == "guess":  # a guess never widens who may reach what (trust rules)
-        reach = inbox_suggest.reachable(root, item)
-        if reach is None or tid not in {x["id"] for x in reach}:
+        if not inbox_suggest.may_go_by_itself(root, item, tid):
             raise Refused(f"The sender of {mid} may not reach {key}.")
     if how == "person" and not str(by).startswith("human:"):
         raise ValueError("a person's put needs a person")

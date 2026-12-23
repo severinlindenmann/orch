@@ -498,7 +498,7 @@ if (typeof document !== "undefined") {
       b.addEventListener("click", function () { set(!pane.classList.contains("full")); });
       leave.addEventListener("click", function () { set(false); b.focus(); });
       document.addEventListener("keydown", function (e) {
-        if (e.metaKey || e.ctrlKey || e.altKey || (e.target.closest && e.target.closest("input,textarea,select"))) return;
+        if (!pane.isConnected || e.metaKey || e.ctrlKey || e.altKey || (e.target.closest && e.target.closest("input,textarea,select"))) return;
         if (e.key === "Escape" && pane.classList.contains("full")) { set(false); b.focus(); }
         else if (e.key === "f" || e.key === "F") set(!pane.classList.contains("full"));
       });
@@ -519,8 +519,9 @@ if (typeof document !== "undefined") {
     }
 
     // Builds the viewer. Returns the pane, or null when this kind has no preview. info(text) fills the small
-    // detail at the right of the footer (pages, pixels, lines ...).
-    function preview(r, k, name, info) {
+    // detail at the right of the footer (pages, pixels, lines ...). fail(text) is called when the browser turns out not to
+    // be able to play a video or sound (a codec it lacks), with the sentence to show instead.
+    function preview(r, k, name, info, fail) {
       const c = r.content;
       const pane = el("section", "pf-viewer");
       pane.id = "preview";
@@ -553,6 +554,10 @@ if (typeof document !== "undefined") {
         v.addEventListener("loadedmetadata", function () {
           const s = Math.round(v.duration);
           if (isFinite(s)) info(Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"));
+        });
+        v.addEventListener("error", function () {
+          fail(k.kind === "video" ? "This browser can’t play this video. Download the file to watch it."
+            : "This browser can’t play this sound. Download the file to listen to it.");
         });
         const box = el("div", "media-box");
         box.appendChild(v);
@@ -681,22 +686,34 @@ if (typeof document !== "undefined") {
         page.appendChild(d);
       }
 
-      const pane = preview(r, k, name, function (t) { infoEl.textContent = t; });
-      if (pane) {
-        actions.appendChild(fullControl(pane));
-        page.appendChild(pane);
-      } else {
-        const ext = (name.split(".").pop() || "").toLowerCase();
-        const what = OTHER[ext] || (name.indexOf(".") > 0 ? ext.toUpperCase() + " file" : "File");
+      const ext = (name.split(".").pop() || "").toLowerCase();
+      const what = OTHER[ext] || (name.indexOf(".") > 0 ? ext.toUpperCase() + " file" : "File");
+      // The card for a file that can't be shown here: what it is, one sentence why, one Download file button.
+      function otherCard(why) {
         const box = el("section", "pf-viewer pf-other");
         const card = el("div", "card other-card");
         const ic = el("div", "file-icon");
         ic.innerHTML = ICONS.file;
         const big = button("down", "Download file", "primary");
         big.addEventListener("click", function () { download(r, status); });
-        card.append(ic, el("h2", "", name), el("p", "", what + " · " + size(r.content.length)), el("p", "no-preview", "No preview for " + (OTHER[ext] ? what.replace(/ file$/, "") + " files" : "this kind of file") + " yet"), big);
+        card.append(ic, el("h2", "", name), el("p", "", what + " · " + size(r.content.length)), el("p", "no-preview", why), big);
         box.appendChild(card);
-        page.appendChild(box);
+        return box;
+      }
+      let full = null;
+      const pane = preview(r, k, name, function (t) { infoEl.textContent = t; }, function (why) {
+        if (!pane.isConnected) return;
+        if (pane.classList.contains("full")) full.click(); // leave full screen first
+        full.remove();
+        infoEl.textContent = "";
+        pane.replaceWith(otherCard(why));
+      });
+      if (pane) {
+        full = fullControl(pane);
+        actions.appendChild(full);
+        page.appendChild(pane);
+      } else {
+        page.appendChild(otherCard("No preview for " + (OTHER[ext] ? what.replace(/ file$/, "") + " files" : "this kind of file") + " yet"));
       }
       const made = el("a", "pf-made");
       made.href = REPO_URL;
