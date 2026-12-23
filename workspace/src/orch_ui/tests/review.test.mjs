@@ -297,6 +297,16 @@ test('answerRecord: title, verdict words, by · via · time, taken option, pins 
   assert.ok(rec.byClass('decision-verdict')[0].className.includes('ok'));
 });
 
+test('ORCH-4896: Put it live is the one name in Answered; Kept exactly only where a file or picture was shown', () => {
+  const {UI} = load();
+  const said = (d, extra) => UI.answerRecord(entry(d, extra), {now: NOW}).textContent;
+  const live = said({action: 'approve', allows: 'Merge'}, {card: {kind: 'link', title: 'Price list 2027', ok_label: 'Merge'}});
+  assert.match(live, /Put it live/); assert.doesNotMatch(live, /Merge/);
+  assert.match(said({action: 'approve', allows: 'Send it'}, {card: {kind: 'link', title: 'Mail', ok_label: 'Send it'}}), /Send it/);
+  const plain = said({action: 'use', picked: 'Seehaus'}, {shown: {}, card: {kind: 'choice', title: 'Which restaurant?', preview: {type: 'options', options: [{id: 'Seehaus', title: 'Seehaus'}]}}});
+  assert.match(plain, /Use Seehaus/); assert.doesNotMatch(plain, /Kept exactly/);
+});
+
 test('answerRecord: a plain question (options without pictures) shows no empty tiles and no doubled names (ORCH-110)', () => {
   const {UI} = load();
   const plain = {kind: 'choice', title: 'Which name for the export?', preview: {type: 'options', options: [{id: 'Export', title: 'Export'}, {id: 'Download', title: 'Download'}]}};

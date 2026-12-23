@@ -64,6 +64,10 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | the place a key is typed in | Key entry | - | Safe key entry, Vault |
 | private network | private network (VPN) | - | NetBird (any product name) |
 | the card for a ticket's result to look at (owner, 26 Nov, ORCH-2178) | Test results | `test_results` | Check result |
+| the card for a finished ticket no check ran on (owner, 22 Dec, ORCH-4896) | Result; asks "You decide: Is <ticket> done?"; "All N steps are done, each with evidence." ("tested" only when a check ran) | `result` | Document (for a finished ticket) |
+| the card with ideas to sort (owner, 22 Dec, ORCH-4896) | Ideas | `ideas` (`orch ask --idea`) | Document (for ideas) |
+| the click that puts something live on Review (owner, 22 Dec, ORCH-4896) | Put it live (button, the strip after the click, Answered) | `put_live`, stored answer `Merge` | Merge (on a Review card that puts something live) |
+| an answered Review card that showed a file or a picture (owner, 22 Dec, ORCH-4896) | Kept exactly as you saw it. (nothing on a plain question) | `shown` | - |
 
 Rules
 - Words are the same in sentences: "Needs you (2)", "Answered Yes · Marco · phone", "Evidence on this task".

@@ -66,7 +66,7 @@ def test_review_list_carries_them_in_take_your_time(proj, run, new_ticket):
     assert _ask(run, tid)[0] == 0
     item = next(c for c in review.stack(proj) if c["ticket"] == tid)
     assert item["ideas"] == IDEAS
-    assert item["card_kind"]["kind"] == "document"  # a page that cannot sort them shows the list
+    assert (item["card_kind"]["kind"], item["card_kind"]["name"]) == ("ideas", "Ideas")  # ORCH-4896
     assert item["card"]["preview"] == {"type": "doc", "steps": IDEAS}
     assert attention.group_of(item)["group"] == "time"
 
