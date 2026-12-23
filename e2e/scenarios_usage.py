@@ -158,7 +158,7 @@ def usg1(e):
         rc, out, err = e.sh([node, str(script), url, launch, "home", shots], env=env, timeout=300)
         check(rc == 0, f"browser half (home) failed: {(err or out)[-800:]}")
         check("Nothing needs you" in e.orch(ws, "usage", "needs")[1], "Got it on Home did not hide the warning")
-        check("warning seen" in _history(e, ws), "no history line for Got it")
+        check("Warning seen" in _history(e, ws), "no history line for Got it")
     finally:
         e.sh(["orch", "stop", "--all"], cwd=e.path_of(ws))
         if saved is None:
