@@ -374,6 +374,81 @@ def test_group_copies_status_notes_and_old_log_lines_are_never_asked_about(proj,
     assert relay.no_answer(proj) == [] and _no_answer_questions(proj, tid) == []
 
 
+def _answer(proj, run, rel, tid, n: int, days: float, text="Here they are") -> str:
+    """The other workspace wrote on the ticket `days` ago."""
+    mid = f"m_text000000000{n}"
+    rel.inbox.append(msg(mid, "text", {"text": text}, ticket=tid))
+    run("relay", "inbox")
+    p = relay._pickups_path(proj)
+    rows = json.loads(p.read_text("utf-8"))
+    at = dt.datetime.now(dt.UTC) - dt.timedelta(days=days)
+    rows[mid]["at"] = at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    p.write_text(json.dumps(rows), "utf-8")
+    return mid
+
+
+def _watched(proj, mid: str) -> bool:
+    return next(e for e in relay_view._sent(proj) if e["id"] == mid).get("watch") is True
+
+
+def test_a_thank_you_after_their_answer_asks_nothing(proj, run, rel, new_ticket):
+    """ORCH-5079: the closing thank-you came after the answer and nobody answers it: not a missing answer."""
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    first = _send(run, tid)
+    _age_sent(proj, first, 17)
+    _answer(proj, run, rel, tid, 180, 16.5)
+    thanks = _send(run, tid, "Thank you, received. See https://example.com/list?page=2")
+    _age_sent(proj, thanks, 16)
+    run("relay", "inbox")
+    assert relay.no_answer(proj) == [] and _no_answer_questions(proj, tid) == []
+
+
+def test_a_reply_to_their_message_asks_nothing(proj, run, rel, new_ticket):
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("They ask us")
+    _send(run, tid)
+    theirs = _answer(proj, run, rel, tid, 181, 1, "Which list do you mean?")
+    relay._pickups_path(proj).write_text("{}", "utf-8")  # the list is short: an old message drops out of it
+    code, out, err = run(
+        "relay", "send", PEER, "The one from May.", "--ticket", tid, "--reply-to", theirs, "--json"
+    )
+    assert code == 0, err
+    assert not _watched(proj, json.loads(out)["id"])
+
+
+def test_a_new_question_after_their_answer_is_still_asked_about(proj, run, rel, new_ticket):
+    """ORCH-5079: a second question stays watched, also when a line without a question follows it."""
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    first = _send(run, tid)
+    _age_sent(proj, first, 9)
+    _answer(proj, run, rel, tid, 182, 8)
+    # the question mark stands behind the 120 characters the short line of the sent log keeps
+    second = _send(run, tid, "Thank you. " + "The numbers look right to us. " * 6 + "Which month is missing?")
+    after = _send(run, tid, "We go on with the other months.")
+    assert _watched(proj, second) and not _watched(proj, after)
+    _age_sent(proj, second, 4.2)
+    _age_sent(proj, after, 4.1)
+    run("relay", "inbox")
+    (q,) = _no_answer_questions(proj, tid)
+    assert q["text"].startswith("No answer from Reports for 4 days.")
+
+
+def test_a_first_message_without_a_question_mark_is_still_asked_about(proj, run, rel, new_ticket):
+    _listed(rel)
+    connect(run, rel)
+    tid, other = new_ticket("Ask them"), new_ticket("Another one")
+    _answer(proj, run, rel, other, 183, 5)  # an answer on another ticket says nothing about this one
+    mid = _send(run, tid, "Please send us the numbers.")
+    _age_sent(proj, mid, 4.2)
+    run("relay", "inbox")
+    assert len(_no_answer_questions(proj, tid)) == 1
+
+
 # ---------------------------------------------------------------- Decline tells the sender (ORCH-2189, RP4 A)
 
 

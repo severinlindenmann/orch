@@ -147,6 +147,18 @@ def _sent_path(root: Path) -> Path | None:
     return p
 
 
+def _asks(text) -> bool:
+    """The words hold a question mark (one inside a web address does not count)."""
+    return re.search(r"[?？؟]", re.sub(r"https?://\S+", "", str(text or ""))) is not None
+
+
+def _after_theirs(root: Path, msg: dict) -> bool:
+    """That workspace wrote to us on this ticket already, or `msg` replies to a message of theirs."""
+    return bool(msg.get("reply_to")) or any(
+        p.get("from") == msg["to"] and p["ticket"] == msg["ticket"] for p in relay.pickups(root)
+    )
+
+
 def record_sent(root: Path, msg: dict) -> None:
     """Remember one message this workspace sent (the relay keeps no history for us). Never fails the send."""
     if msg.get("type") not in KINDS:
@@ -169,9 +181,11 @@ def record_sent(root: Path, msg: dict) -> None:
         and str(msg["to"]).startswith("ws_")
         and "ticket" in entry
         and not {"update", "group"} & set(body)
+        and (_asks(body.get("text")) or not _after_theirs(root, msg))
     ):
         # ORCH-2348: a text or file of ours to one workspace about a ticket: an answer is looked for (and the
         # person asked when none comes). Never a group copy or a status note, and no line from before this.
+        # ORCH-5079: nor a thank-you: after a message of theirs only one that asks something is watched.
         entry["watch"] = True
     if msg["type"] == "text" and str(msg["to"]).startswith("ws_") and not {"update", "group"} & set(body):
         # O-19 step 1 (owner, 28 Nov): the words as they were written. Chat shows a short line of a long
