@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from orch import addons, agentsdata, config
-from orch.home import personal_home
+from orch.home import leaves_test_home, personal_home
 
 ORDER = ["workspace", "admin", "harness"]
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -418,7 +418,7 @@ def harness_skill_dirs(account_home: Path | None = None) -> list[Path]:
     for adapter in agentsdata.load()["adapters"].values():
         for loc in adapter.get("skill_dirs", []):
             path = Path(loc.replace("{home}", str(home)))
-            if path not in dirs:
+            if path not in dirs and not (account_home is None and leaves_test_home(path)):
                 dirs.append(path)
     return dirs
 

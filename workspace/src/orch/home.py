@@ -209,7 +209,14 @@ def personal_home() -> Path:
     if not _under(os.path.realpath(env), prefix):
         return account
     own = os.environ.get("USERPROFILE" if _is_windows() else "HOME")
-    return Path(own if own and _under(os.path.realpath(own), prefix) else env)
+    return Path(os.path.realpath(own if own and _under(os.path.realpath(own), prefix) else env))
+
+
+def leaves_test_home(path: Path) -> bool:
+    """In a test instance: the path leads out of its personal home (a link back to the person's files). A
+    normal install is never one, so a person's own linked folders stay as they are."""
+    home = personal_home()
+    return home != account_home() and not _under(os.path.realpath(path), os.path.realpath(home))
 
 
 def guarded_home(root: Path) -> Path:
