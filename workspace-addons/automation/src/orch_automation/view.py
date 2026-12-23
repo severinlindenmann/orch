@@ -970,7 +970,8 @@ def build(root: Path, now: datetime | None = None) -> dict:
     }
     if pid and held:
         view.update(
-            notice="Automation is paused: nothing starts by itself. Turn it back on from Home.", notice_tone="warn"
+            notice="Automation is paused: nothing starts by itself. Turn it back on from Home.",
+            notice_tone="warn",
         )
     elif pid:
         nxt = events[0][0] if events else None

@@ -71,6 +71,10 @@ def _run_now_helper(root: Path, t: dict, by: str | None, sched: dict) -> dict:
         from .loop import time_limit
 
         roles.begin(root, t["id"], limit=time_limit(t))
+    elif n and r.get("line"):
+        from .loop import time_limit
+
+        roles.wait_in_line(root, t["id"], n, time_limit(t))
     return r
 
 
