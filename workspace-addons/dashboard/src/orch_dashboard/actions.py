@@ -3058,6 +3058,8 @@ def owner_only_why(op) -> str:
 # (BROWSER_ENV) open only for the OWNER_SIGNIN_OPS (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
 # that Run in terminal turns on first), nothing else that is the owner's alone (people list, web apps).
 OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | {"terminal-typing.set"}
+# ORCH-4621: a hash of the session of this request's browser: an MCP sign-in is confirmed where it was started
+REQUEST_SESSION: contextvars.ContextVar[str] = contextvars.ContextVar("orch_request_session", default="")
 REQUEST_OWNER: contextvars.ContextVar[bool] = contextvars.ContextVar("orch_request_owner", default=False)
 
 
@@ -3969,6 +3971,55 @@ def _checks_approve(a):
     return ["checks", "approve", _login_name(a)], ["--hash", h], []
 
 
+# ORCH-4619: the Sign in window of an MCP server (`orch mcp signin <name> --page ...`, workspace/src/orch/mcpweb.py)
+SERVER_NAME = re.compile(r"[a-z0-9_-]{1,64}")
+PAGE_ORIGIN = re.compile(r"https?://[A-Za-z0-9.:\[\]_-]{1,255}")  # location.origin
+SIGNIN_ID = re.compile(r"[0-9a-f]{16}")
+
+
+def _mcp_name(a) -> str:
+    v = a.get("name")
+    if not isinstance(v, str) or not SERVER_NAME.fullmatch(v) or v.startswith("-"):
+        raise BadRequest("That is not a service of this workspace.")
+    return v
+
+
+def _mcp_page(a, step: str) -> tuple[list, list]:
+    """The words and flags of one step on the attempt the page's window belongs to."""
+    if not isinstance(a.get("id"), str) or not SIGNIN_ID.fullmatch(a["id"]):
+        raise BadRequest("That sign-in is not known here. Press Sign in again.")
+    return ["mcp", "signin", _mcp_name(a)], ["--page", step, "--id", a["id"]]
+
+
+def _mcp_signin_start(a):
+    _only(a, ("name", "another", "at"))
+    if a.get("another") not in (None, True, False):
+        raise BadRequest("another is yes or no.")
+    at = a.get("at")
+    if at is not None and not (isinstance(at, str) and PAGE_ORIGIN.fullmatch(at)):
+        raise BadRequest("at is the address this page is open at.")
+    return (
+        ["mcp", "signin", _mcp_name(a)],
+        ["--page", "start", *(["--another"] if a.get("another") else []), *(["--at", at] if at else [])],
+        [],
+    )
+
+
+def _mcp_signin_status(a):
+    _only(a, ("name",))
+    return ["mcp", "signin", _mcp_name(a)], ["--page", "status"], []
+
+
+def _mcp_signin_keep(a):
+    _only(a, ("name", "id"))
+    return (*_mcp_page(a, "keep"), [])
+
+
+def _mcp_signin_cancel(a):
+    _only(a, ("name", "id"))
+    return (*_mcp_page(a, "cancel"), [])
+
+
 def _logins_renew(a):
     _only(a, ("name",))
     return ["logins", "renew", _login_name(a)], [], []
@@ -3988,6 +4039,11 @@ PERSON_GRANT_OPS = frozenset(
     {
         "logins.renew",
         "logins.status",
+        "mcp.signin.start",  # ORCH-4619: sign in to an MCP server, and say whose account it is
+        "mcp.signin.status",
+        "mcp.signin.paste",
+        "mcp.signin.keep",
+        "mcp.signin.cancel",
         "chat.key.delete",  # ORCH-4590: Delete and Undo on a card in Chat (chatkeys.delete: renew.person_only)
         "chat.key.show",  # Show and Copy (chat_key, through /api/chat/key)
         "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
@@ -4025,6 +4081,8 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         env.pop(
             BROWSER_ENV, None
         )  # the owner's own sign-in (ORCH-4350): the core's walls take it as the owner
+    if op in ("mcp.signin.start", "mcp.signin.keep") and REQUEST_SESSION.get():
+        env["ORCH_MCP_PAGE_SESSION"] = REQUEST_SESSION.get()
     fds: tuple[int, ...] = ()
     if op in PERSON_GRANT_OPS:
         if not session:
@@ -4032,7 +4090,11 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         from orch import renew
 
         try:
-            fd = renew.hand_over(env, renew.GRANT_ENV, renew.grant(root, reading=op == "logins.status"))
+            fd = renew.hand_over(
+                env,
+                renew.GRANT_ENV,
+                renew.grant(root, reading=op == "logins.status" or op == "mcp.signin.status"),
+            )
         except Exception:  # noqa: BLE001  no guarded orch home here: nothing to renew from this page
             raise Unavailable(
                 "orch cannot do this in this workspace."
@@ -4067,25 +4129,31 @@ def _run_with_fds(cmd, fds: tuple[int, ...], **kw):
 LOGIN_INPUT_OPS = {  # op: (argv after the name, what the value is called in a refusal)
     "logins.code": (["--code", "-"], "code"),
     "logins.replace": ([], "key"),
+    "mcp.signin.paste": ([], "address"),  # the last page of the sign-in: its address holds the one-time code
 }
 
 
 def login_input(
     root: Path, orch_bin: str | None, op: str, args, session: bool
 ) -> tuple[int, str, dict | None]:
-    """`orch logins renew <name> --code -` / `orch logins replace <name>` with the value on stdin."""
+    """`orch logins renew <name> --code -` / `orch logins replace <name>` / `orch mcp signin <name> --page paste` with
+    the value on stdin."""
     if not isinstance(args, dict):
         raise BadRequest("The arguments must be an object.")
-    _only(args, ("name", "value"))
+    mcp = op == "mcp.signin.paste"
+    _only(args, ("name", "id", "value") if mcp else ("name", "value"))
     if not session:
         raise NeedsPerson(SIGNIN)
-    name, value = _login_name(args), args.get("value")
+    name, value = _mcp_name(args) if mcp else _login_name(args), args.get("value")
     tail, what = LOGIN_INPUT_OPS[op]
     if not isinstance(value, str) or not value.strip() or len(value) > LOGIN_INPUT_MAX or "\x00" in value:
         raise BadRequest(f"Paste the {what} first.")
     if not orch_bin:
         raise Unavailable("The orch command is not available here.")
-    words = ["logins", "renew", name, *tail] if op == "logins.code" else ["logins", "replace", name]
+    if mcp:
+        words = [w for part in _mcp_page(args, "paste") for w in part]
+    else:
+        words = ["logins", "renew", name, *tail] if op == "logins.code" else ["logins", "replace", name]
     env, fds = _person_env(root, orch_bin, op, session)
     try:
         r = _run_with_fds(
@@ -4270,6 +4338,10 @@ OPS["checks.approve"] = _checks_approve
 OPS["logins.renew"] = _logins_renew
 OPS["logins.status"] = _logins_status
 OPS["logins.cancel"] = _logins_cancel
+OPS["mcp.signin.start"] = _mcp_signin_start
+OPS["mcp.signin.status"] = _mcp_signin_status
+OPS["mcp.signin.keep"] = _mcp_signin_keep
+OPS["mcp.signin.cancel"] = _mcp_signin_cancel
 OPS["chat.send_ws"] = _chat_send_ws
 
 OPS["chat.sync_ws"] = _chat_sync_ws
