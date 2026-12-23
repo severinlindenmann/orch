@@ -64,13 +64,13 @@ def _header(folder: Path) -> dict:
 
 
 def _home(account_home: Path | None) -> Path:
-    """The person's own home (the core's real_home: right under a test or a guarded orch home too)."""
+    """The person's own home (the core's personal_home: the account's, in a test instance the test's own)."""
     if account_home:
         return Path(account_home)
     try:
-        from orch import addons
+        from orch.home import personal_home
 
-        return Path(addons.real_home())
+        return Path(personal_home())
     except Exception:  # noqa: BLE001
         return Path(os.path.expanduser("~"))
 

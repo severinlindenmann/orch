@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from orch import addons, agentsdata, config
+from orch.home import personal_home
 
 ORDER = ["workspace", "admin", "harness"]
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -230,7 +231,7 @@ def _plugin_servers(spec: dict, fill, folder: str) -> dict[str, dict]:
 
 def _harness(root: Path, account_home: Path | None) -> dict[str, tuple[dict, str | None]]:
     """{name: (server, manage_in)}: manage_in names the tool that turns it on or off (None: orch can)."""
-    home = addons.real_home() if account_home is None else account_home
+    home = personal_home() if account_home is None else account_home
     folder = str(root.resolve())
 
     def fill(text: str) -> str:
@@ -412,7 +413,7 @@ def _skill_folders(base: Path, inside: Path | None = None) -> dict[str, Path]:
 
 def harness_skill_dirs(account_home: Path | None = None) -> list[Path]:
     """The agent tools' own skill folders of the account (agents/connections.json skill_dirs), read only."""
-    home = addons.real_home() if account_home is None else account_home
+    home = personal_home() if account_home is None else account_home
     dirs: list[Path] = []
     for adapter in agentsdata.load()["adapters"].values():
         for loc in adapter.get("skill_dirs", []):

@@ -547,10 +547,10 @@ def own_servers(
     spec: dict, folder: Path, account_home: Path | None = None, environ: dict | None = None
 ) -> dict[str, dict]:
     """The tool's own servers (`own` places of its mcp_handover), read only. Missing or odd files: none."""
-    from orch import addons
+    from orch.home import personal_home
 
     env = os.environ if environ is None else environ
-    home = addons.real_home() if account_home is None else account_home
+    home = personal_home() if account_home is None else account_home
     tool_home = None
     if spec.get("home_env") or spec.get("home"):
         tool_home = (
