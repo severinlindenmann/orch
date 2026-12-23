@@ -52,7 +52,7 @@ The command is kept only in this computer's settings (never in the ticket, never
 workspace folder; one run per ticket at a time. It runs only after a person allowed it on this computer: one a person
 adds is allowed; one you add waits until the person presses Allow this script on the repeat in the dashboard's
 Automation tab (it shows the command in full first), or clicks Run it now on a card you make with the line
-`script list` shows, whole (the card then shows the command; a long one, or one with shell signs, goes through the tab):
+`script list` shows, whole (the card then shows the command; a long one, or one with shell characters, goes through the tab):
 `orch ask <id> "Let the script <name> run?" --run "<that line>"`. Its output goes to `.orch/run/logs/<ticket>-script-*.log`; the run
 history shows Done or Stopped. A script that fails asks one question on the ticket (Try again / Leave it). When the person turned on Helper check (`orch automation fix-failed on`, off by default; `fix-failed off --ticket <id>` keeps one repeat out), a helper run is started on the ticket with a brief: it reads the output, changes nothing and ends with `orch automation fix propose <id> --script <name> --cause "..." [--fix "..." --diff <file>]`; the card then offers Fix now (orch applies exactly that diff, never a helper). Only add a
 script the person asked for.
