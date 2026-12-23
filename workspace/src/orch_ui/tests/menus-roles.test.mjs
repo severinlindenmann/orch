@@ -148,6 +148,17 @@ test('closing the outer menu closes the one inside; another menu that opens clos
   assert.deepEqual([outer.open, inner.open, other.open], [false, false, true]);
 });
 
+test('an inner menu the page drew anew while open: a press outside still closes the menu it sat in', () => {
+  const {inner, outer, outside, press, set} = nested();
+  set(outer, true);
+  set(inner, true);
+  outer.children[1].children.shift();
+  inner.parent = null;
+  inner.isConnected = false;
+  press(outside);
+  assert.equal(outer.open, false);
+});
+
 test('a top-layer menu fits the content viewport beside a reserved desktop scrollbar gutter', () => {
   const fs = require('node:fs'), vm = require('node:vm');
   const source = fs.readFileSync(new URL('../static/components.js', import.meta.url), 'utf8');
