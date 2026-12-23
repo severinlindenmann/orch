@@ -36,6 +36,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
 /// Drop delivery rows older than three days.
 pub fn purge(c: &Connection, at: i64) -> rusqlite::Result<usize> {
     c.execute("DELETE FROM sub_deliveries WHERE at<?1", [at - KEEP_SECS])
+        .inspect_err(|e| tracing::warn!("purge of subscriber deliveries failed: {e}"))
 }
 
 /// Forget every delivery row of a removed subscriber.

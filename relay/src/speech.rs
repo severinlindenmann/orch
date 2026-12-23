@@ -122,10 +122,18 @@ pub fn voice(lang: &str) -> &'static str {
 
 // ---------- Deepgram Aura ----------
 
+/// Why there is no audio. `unpaid` = the service surely made nothing (never reached, or it refused the text), so the
+/// use is given back; else (a timeout or a broken answer after the text was sent) it may have made and billed it.
+#[derive(Debug, Clone)]
+pub struct SpeakError {
+    pub message: String,
+    pub unpaid: bool,
+}
+
 #[async_trait]
 pub trait Speaker: Send + Sync {
     /// mp3 bytes for `text` in `voice`.
-    async fn speak(&self, api_key: &str, text: &str, voice: &str) -> Result<Vec<u8>, String>;
+    async fn speak(&self, api_key: &str, text: &str, voice: &str) -> Result<Vec<u8>, SpeakError>;
 }
 
 pub struct Aura {
@@ -170,7 +178,11 @@ fn test_base() -> Option<String> {
 
 #[async_trait]
 impl Speaker for Aura {
-    async fn speak(&self, api_key: &str, text: &str, voice: &str) -> Result<Vec<u8>, String> {
+    async fn speak(&self, api_key: &str, text: &str, voice: &str) -> Result<Vec<u8>, SpeakError> {
+        let no_audio = || SpeakError {
+            message: "The speech service sent no audio.".into(),
+            unpaid: false,
+        };
         let r = self
             .client
             .post(format!("{}/v1/speak", self.base))
@@ -179,20 +191,20 @@ impl Speaker for Aura {
             .json(&serde_json::json!({"text": text}))
             .send()
             .await
-            .map_err(|_| "Could not reach the speech service.".to_string())?;
+            .map_err(|e| SpeakError {
+                message: "Could not reach the speech service.".into(),
+                unpaid: e.is_connect(),
+            })?;
         let status = r.status();
         if !status.is_success() {
-            return Err(format!(
-                "The speech service refused the text ({}).",
-                status.as_u16()
-            ));
+            return Err(SpeakError {
+                message: format!("The speech service refused the text ({}).", status.as_u16()),
+                unpaid: true,
+            });
         }
-        let b = r
-            .bytes()
-            .await
-            .map_err(|_| "The speech service sent no audio.".to_string())?;
+        let b = r.bytes().await.map_err(|_| no_audio())?;
         if b.is_empty() {
-            return Err("The speech service sent no audio.".into());
+            return Err(no_audio());
         }
         Ok(b.to_vec())
     }
@@ -201,7 +213,7 @@ impl Speaker for Aura {
 /// Test double: (api key, text, voice) per call; answers with fixed bytes or an error.
 pub struct FakeSpeaker {
     pub calls: Mutex<Vec<(String, String, String)>>,
-    pub result: Mutex<Result<Vec<u8>, String>>,
+    pub result: Mutex<Result<Vec<u8>, SpeakError>>,
     /// Milliseconds each call takes (for concurrency tests).
     pub delay_ms: Mutex<u64>,
     /// Panic inside the call (to test cleanup).
@@ -225,7 +237,7 @@ impl Default for FakeSpeaker {
 
 #[async_trait]
 impl Speaker for FakeSpeaker {
-    async fn speak(&self, api_key: &str, text: &str, voice: &str) -> Result<Vec<u8>, String> {
+    async fn speak(&self, api_key: &str, text: &str, voice: &str) -> Result<Vec<u8>, SpeakError> {
         self.calls
             .lock()
             .unwrap()
@@ -480,7 +492,7 @@ pub async fn generate(
     };
     // The generation runs detached: once Deepgram is called it finishes, caches and keeps the charge even if the
     // phone hangs up (Deepgram bills us anyway). Per (message, language) one at a time; a second caller waits, then
-    // finds the cache. Only an explicit Deepgram error gives the reservation back.
+    // finds the cache. Only an error that surely cost nothing gives the reservation back (`SpeakError::unpaid`).
     let slot = PhoneSlot::take(phone)?;
     let (app, phone, settings) = (app.clone(), phone.to_string(), settings.cap());
     let (msg_id, lang_owned) = (msg_id.to_string(), lang.clone());
@@ -608,10 +620,14 @@ async fn make(
     let mp3 = match speaker.speak(&api_key, text, voice(lang)).await {
         Ok(m) => m,
         Err(e) => {
-            // Deepgram said no: nothing was made, give the reservation back
-            let c = db.lock().unwrap();
-            let _ = refund_usage(&c, phone, &month_of(at), cost);
-            return Err(tts_failed(e));
+            // Deepgram said no or was never reached: nothing was made, give the reservation back
+            if e.unpaid {
+                let c = db.lock().unwrap();
+                if let Err(e) = refund_usage(&c, phone, &month_of(at), cost) {
+                    tracing::warn!("read-aloud use of {phone} not given back: {e}");
+                }
+            }
+            return Err(tts_failed(e.message));
         }
     };
     let p = cache_path(data_dir, msg_id, lang);

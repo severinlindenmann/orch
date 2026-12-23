@@ -972,6 +972,52 @@ pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usiz
     Ok((m, ids.len()))
 }
 
+/// How old a file with no row must be before `purge_lost_files` deletes it (seconds).
+pub const LOST_FILE_SECS: i64 = 86400;
+
+/// Delete upload files (`b_…` and `b_….part`) that no row names, once they are older than a day (ORCH-5033): an
+/// upload is written before its row is saved, so a crash or a dropped request in between leaves the file alone, and
+/// `purge` lists rows only. A younger file may still get its row. The folder is read without the database; `db` is
+/// taken per file. Returns how many went.
+pub fn purge_lost_files(
+    db: &std::sync::Mutex<Connection>,
+    data_dir: &Path,
+    at: i64,
+) -> Result<usize, String> {
+    let mut n = 0;
+    for e in std::fs::read_dir(data_dir.join("blobs")).map_err(|e| e.to_string())? {
+        let e = e.map_err(|e| e.to_string())?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        let old = e
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .is_some_and(|d| at - d.as_secs() as i64 > LOST_FILE_SECS);
+        if !old || !name.starts_with("b_") {
+            continue;
+        }
+        // a part file never has a row of its own: its name is not an id
+        let named: bool = db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM blobs WHERE id=?1) OR EXISTS(SELECT 1 FROM problems WHERE blob_id=?1)",
+                [&name],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !named {
+            match std::fs::remove_file(e.path()) {
+                Ok(()) => n += 1,
+                Err(e) => tracing::warn!("lost upload file {name} not deleted: {e}"),
+            }
+        }
+    }
+    Ok(n)
+}
+
 // ---------- phone v3: mute, settings ----------
 
 /// Mute marker for "forever" in `phone_mutes.until`.

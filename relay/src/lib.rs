@@ -103,6 +103,15 @@ pub fn spawn_purge(app: state::AppState) {
             })
             .await;
             speech::purge(&app.cfg.data_dir, util::now(), store::RETENTION_SECS);
+            let a = app.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                match store::purge_lost_files(&a.db, &a.cfg.data_dir, util::now()) {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!("purged {n} upload files that no row names"),
+                    Err(e) => tracing::warn!("purge of lost upload files failed: {e}"),
+                }
+            })
+            .await;
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });

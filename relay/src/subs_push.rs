@@ -293,8 +293,10 @@ fn push_row(app: &AppState, c: &rusqlite::Connection, id: &str, due_only: bool) 
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .optional()
-        .ok()
-        .flatten();
+        .unwrap_or_else(|e| {
+            tracing::warn!("subscriber push {id}: cannot read the subscriber: {e}");
+            None
+        });
     let (Some(url), Some(sealed), state, cursor, fails, next_at) = row? else {
         return None;
     };
@@ -345,8 +347,13 @@ pub async fn round(app: &AppState, id: &str) {
                 return;
             };
             // Read right before this delivery: the current scope and kinds decide (subs::next_event).
-            let Ok(Some(page)) = subs::next_event(&c, &app.key, id, None, p.cursor) else {
-                return;
+            let page = match subs::next_event(&c, &app.key, id, None, p.cursor) {
+                Ok(Some(page)) => page,
+                Ok(None) => return,
+                Err(e) => {
+                    tracing::warn!("subscriber push {id}: cannot read the next event: {e}");
+                    return;
+                }
             };
             match page.items.into_iter().next() {
                 Some((seq, e)) => (p, seq, e),
@@ -449,7 +456,10 @@ fn due(app: &AppState) -> Vec<String> {
            AND (push_next_at IS NULL OR push_next_at<=?1)",
     )
     .and_then(|mut st| st.query_map([now()], |r| r.get(0))?.collect())
-    .unwrap_or_default()
+    .unwrap_or_else(|e| {
+        tracing::warn!("subscriber push: cannot read who is due: {e}");
+        vec![]
+    })
 }
 
 /// One pass over every due subscriber, waiting for all of them (tests call this directly).
