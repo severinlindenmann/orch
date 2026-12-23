@@ -74,9 +74,83 @@ def consent(settings):
     )
 
 
+def copy_line(c):
+    """The encrypted copy in one line; empty while it was never turned on."""
+    if not c["on"]:
+        return "Encrypted copy: off. Turn it on: orch sync copy on <folder>"
+    line = f"Encrypted copy: on, once a day, in {c['folder']}. Last copy: {local_when(c['last_ok']) if c['last_ok'] else 'none yet'}."
+    if c["last_ok"]:
+        line += f" {c['files']} files."
+    if c["left_out"]:
+        line += f" Left out: {c['left_out']} links or files named like a key."
+    if c["last_error"]:
+        line += f" Problem: {c['last_error']}"
+    if not c["code_seen"]:
+        line += " Write down your recovery code, without it nobody can read the copy: orch sync copy code"
+    return line
+
+
+def _copy(root, args):
+    """`orch sync copy ...`: (result for --json, the line a person reads)."""
+    import getpass
+
+    from . import loop, safecopy, service
+
+    if args.what == "on":
+        result = safecopy.turn_on(root, args.folder)
+        service.set_idle(root, False)
+        if running := service.running_pid(root) is not None:
+            loop.wake_up(root)
+        else:
+            running = service.ensure_running(root) is not None
+        text = copy_line(result) + (
+            " The first copy is made in the background."
+            if running
+            else " Nothing runs in the background here. Make the first copy: orch sync copy now"
+        )
+        return result, text
+    if args.what == "off":
+        result = safecopy.turn_off(root)
+        if (DEFAULTS | read(root, "settings"))["mode"] == "off":
+            service.set_idle(root, True)
+            if service.running_pid(root):
+                loop.wake_up(root)  # nothing left to do: it ends
+        return result, "The encrypted copy is off. What was copied stays in its folder."
+    if args.what == "now":
+        result = safecopy.run(root)
+        return result, copy_line(result)
+    if args.what == "code":
+        if not sys.stdout.isatty():  # never into a log, a chat or a file
+            raise repo.Refused(
+                "The recovery code is only shown in a terminal. Run it there yourself: orch sync copy code"
+            )
+        code = safecopy.recovery_code(root)
+        text = f"{code}\nWrite it down or put it in your password manager, not on this computer only."
+        return {"code": code}, text
+    if args.what == "restore":
+        if sys.stdin.isatty():
+            code = getpass.getpass("Recovery code: ")
+        else:
+            code = sys.stdin.readline()
+        r = safecopy.restore(root, args.folder, code, args.day)
+        text = (
+            f"Restored {r['tickets']} tickets, {r['files']} files in all, as of {local_when(r['made_at'])}."
+        )
+        if r["kept"]:
+            text += f" {len(r['kept'])} files were already here and stay as they are."
+        if r["failed"]:
+            text += f" Damaged or not possible here: {', '.join(r['failed'][:5])}" + (
+                f" and {len(r['failed']) - 5} more." if len(r["failed"]) > 5 else "."
+            )
+        return r, text + " See them: orch ticket list"
+    result = safecopy.status(root)
+    return result, copy_line(result)
+
+
 def status_line(s):
+    copy = f" {copy_line(s['copy'])}" if (s.get("copy") or {}).get("on") else ""
     if s["mode"] == "off":
-        return "Sync is off."
+        return "Sync is off." + copy
     if not s["running"]:
         run = "not running (orch sync start)"
     elif s.get("next_run"):
@@ -92,6 +166,7 @@ def status_line(s):
             if s.get("address_change")
             else ""
         )
+        + copy
     )
 
 
@@ -351,9 +426,9 @@ def apply_set(
         revoke_address(root)
     settings.update(mode=mode, kind=kind, interval=interval or settings["interval"])
     save_settings(root, settings)
-    from . import loop, service
+    from . import loop, safecopy, service
 
-    service.set_idle(root, mode == "off")
+    service.set_idle(root, mode == "off" and not safecopy.is_on(root))
     if service.running_pid(root):
         loop.wake_up(root)  # the loop reads the new settings now (and ends when set to off)
     elif mode != "off":
@@ -363,7 +438,7 @@ def apply_set(
 
 def status_result(root, settings):
     """`orch sync status --json`: the settings with the loop's and the last step's facts."""
-    from . import loop, service
+    from . import loop, safecopy, service
     from .pause import verified_pause
 
     state = read(root, "state")
@@ -380,6 +455,7 @@ def status_result(root, settings):
         "last_error": info.get("last_error") or state.get("last_error"),
         "paused": verified_pause(root, state) is not None,
         "next_run": info.get("next_run") if pid else None,
+        "copy": safecopy.status(root),
         "address_change": (
             {**change, "old": safe_address(change["old"]), "new": safe_address(change["new"])}
             if (change := address_change(root))
@@ -503,6 +579,23 @@ def main(argv=None):
     p.add_argument("--keep", action="store_true")
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("copy", help="an encrypted copy once a day, in a folder you choose")
+    what = p.add_subparsers(dest="what", required=True)
+    for name, words in (
+        ("on", "keep an encrypted copy in this folder, once a day"),
+        ("off", "stop it; what was copied stays"),
+        ("now", "make a copy now"),
+        ("status", "where it is and when it last worked"),
+        ("code", "show your recovery code, to write down"),
+        ("restore", "bring a copy back into an empty workspace"),
+    ):
+        w = what.add_parser(name, help=words)
+        if name in ("on", "restore"):
+            w.add_argument("folder")
+        if name == "restore":
+            w.add_argument("--day", metavar="YYYY-MM-DD", help="the copy of this day, not the newest")
+        w.add_argument("--by")
+        w.add_argument("--json", action="store_true")
     # what the dashboard's Sync card and Needs rows do: `orch sync act <verb> [--value V] -- <target>` (act.py)
     p = sub.add_parser("act")
     p.add_argument("verb", choices=ACT_VERBS)
@@ -525,6 +618,10 @@ def main(argv=None):
             result = act(root, settings, args)
             print(json.dumps(result) if args.json else result.get("text") or str(result))
             return 0
+        if args.cmd == "copy":
+            result, text = _copy(root, args)
+            print(json.dumps(result) if args.json else text)
+            return 2 if result.get("failed") else 0
         if args.cmd == "set":
             asked = args.mode
             settings, notice = apply_set(
@@ -633,10 +730,10 @@ def main(argv=None):
         elif args.cmd == "deleted":
             result = deleted(root, args.ticket, args.keep, args)
         elif args.cmd == "start":
-            from . import orchcli, service
+            from . import orchcli, safecopy, service
 
-            if (
-                settings["mode"] == "off"
+            if settings["mode"] == "off" and not safecopy.is_on(
+                root
             ):  # a normal state (orch start starts every add-on): quiet, not an error
                 service.set_idle(root, True)
                 result = {"running": False, "off": True, "message": "Sync is off here: nothing to start."}

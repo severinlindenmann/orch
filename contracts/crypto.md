@@ -128,3 +128,20 @@ Not end to end, on purpose: the admin must be able to read agent communication.
 ## 4. A person's Mac (ORCH-4450)
 
 Sealing and the key check between a workspace and a person's Mac: mac.md §1.
+
+## 5. The encrypted copy of a workspace (ORCH-4876)
+
+The sync add-on's daily copy into a folder the person picked. The folder's owner (a cloud drive) sees only sizes, times
+and the workspace's folder name. Code: `workspace-addons/sync/src/orch_sync/safecopy.py`.
+
+- Recovery code: 20 random bytes as base32, 8 groups of 4. The workspace keeps it in `.orch/secrets/sync-copy.json`; the
+  person writes it down. Lost code and lost workspace = the copy can't be read. No rotation in the prototype.
+- Keys: HKDF-SHA256(code bytes, no salt, info `orch-sync-copy-v1`, 64 bytes). First 32: AES-256-GCM. Last 32: names.
+- Every file in the folder: `"OSC1" | nonce, 12 random bytes | ciphertext+tag`. AAD = `"OSC1"` + the file's own name, so
+  files can't be swapped or renamed.
+- `parts/<first 2>/<name>`: at most 8 MiB of one file. `name` = HMAC-SHA256(names key, plain bytes), hex: the same
+  content is stored once.
+- `days/<YYYY-MM-DDTHHMMSSZ>.orchcopy`: zlib of the JSON `{"schema": "orch.sync-copy/1", "made_at", "workspace",
+  "files": [[path in .orch, size, [part names]], ...]}`, written last. The newest 14 stay; parts no day needs are removed.
+- In the copy: `ticket-counter.json`, `tickets/` (with files and evidence), `evidence/`, `chat/`. Never: `secrets/`,
+  settings, links, files named like a key (`.env`, `*.pem`, ...).

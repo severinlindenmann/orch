@@ -77,6 +77,8 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     sync/                         the sync add-on's records: every decision entry (choices, approved, ignored, checked-files,
                                   allow-delete) is a signed action record, held/* and the pause in state.json carry a local1 MAC
                                   (human-proof.md "Action records"); an entry that does not verify counts for nothing
+                                  copy.json {folder, since}, copy-state.json, copy-index.json: the encrypted copy (crypto.md
+                                  §5); its recovery code is in .orch/secrets/sync-copy.json
     resident/                     ORCH-4725: the workspace's one permanent process (orch.resident), which answers the commands
                                   the long-running add-ons ask again and again: run.lock (held as long as it lives, one per
                                   workspace), resident.json {pid, started} (used only while that process started then) and
