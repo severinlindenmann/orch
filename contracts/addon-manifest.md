@@ -160,7 +160,8 @@ Labelled "Made here, not checked by orch" (CLI `orch addon list`, Settings › A
   (git: author, commit, date, subject; or "not saved in git yet"), what it adds, `[permissions]`, the helper text.
   Only a person gives it: refused under a helper's tool, inside an orch run, and from the process of an add-on orch
   does not ship. Off a terminal it needs `--yes --expect <hash>` (the card's content hash); the dashboard's
-  `addon.link` op does `own_read` (the card) and `own_on` (exactly that hash).
+  `addon.link` op does `own_read` (the card) and `own_on` (exactly that hash), for the owner on any sign-in of theirs
+  (link, password, relay; ORCH-5304), and names the add-on by its folder, so it never reaches one from a link.
 - **What runs:** the folder is copied into the guarded home (`addonsnap`, the same snapshot rule as folder add-ons)
   and that copy runs: `<orch's python> -I <snapshot>/main.py <args>`, with the cleaned environment of an outside
   add-on. Installed list entry: `{"name", "source": "<snapshot>", "version", "hash", "folder":
