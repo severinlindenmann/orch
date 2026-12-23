@@ -4730,7 +4730,8 @@ a.plan-ask:hover{text-decoration:underline}
    the ending stays) or a link (.space-list-main: bold .space-list-title with a state .badge, .space-list-addr), the
    facts (.space-list-places: the ticket .space-list-ticket, for a link .space-list-from "where · who" and
    .space-list-also), size, time, then Download or Copy link (.space-list-act; Copy shows on hover or focus at a desk).
-   Space notes fold to one line with their first words (.space-notes-fold). */
+   Space notes fold to one line with their first words (.space-notes-fold); Settings > Safety rules folds its
+   software-only .card-row lines the same way, its small text wraps and names them (ORCH-4899). */
 .space-list-tools{margin:0;gap:var(--s3)}
 .space-list-count{white-space:nowrap;font-variant-numeric:tabular-nums}
 .space-list-find{display:flex;align-items:center;gap:var(--s2);margin-left:auto;min-width:0}
