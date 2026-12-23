@@ -70,7 +70,7 @@
 
   function emptyLine() {
     if (view.running) return 'The helper is looking for things to improve. What it finds shows up here.';
-    if (stopped()) return 'The last health check stopped before it was finished, so there is no result. Run it again.';
+    if (stopped()) return 'There is no result yet. Run it again to look for things to improve.';
     if (view.last && view.last.answered) return 'Nothing to propose right now.';
     return 'Run a health check to look for things to improve.';
   }
