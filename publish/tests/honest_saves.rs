@@ -218,7 +218,10 @@ async fn a_replace_happens_as_a_whole_or_not_at_all() {
         let r = t.api(&ws, "PUT", &uri, blob(99, 2)).await;
         assert_eq!(r.status, 500, "{}", r.text());
         assert_eq!(served(&t, &id).await, blob(64, 1));
-        assert_eq!(names(&t.dir.path().join("files")), [id.clone()]);
+        assert_eq!(
+            names(&t.dir.path().join("files")),
+            std::slice::from_ref(&id)
+        );
         mend(&t);
         assert_eq!(t.api(&ws, "PUT", &uri, blob(99, 2)).await.status, 200);
         assert_eq!(served(&t, &id).await, blob(99, 2));
