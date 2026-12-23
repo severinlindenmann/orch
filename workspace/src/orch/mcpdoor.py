@@ -575,7 +575,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             if call is not None:
                 lane = up.lane(self.pass_headers(), msg)
-                if not up.for_helpers(lane, tool):
+                if not up.for_helpers(lane, tool, self.beat if self.asked else None):
                     call.end("refused")
                     text = f"The tool {tool} of {up.name} is only for its own app, not for helpers."
                     return self.message(failed(msg, text)) if is_request(msg) else self.plain(202)

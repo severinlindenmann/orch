@@ -333,7 +333,18 @@ class Upstream:
                 self._whole = self._changes == before
             return True
 
-    def for_helpers(self, lane, tool: str) -> bool:
+    def _look_up(self, lane, beat) -> bool:
+        """list_tools for a helper's tool call: a sign-in that ran out waits for the person here too."""
+        try:
+            return self.list_tools(lane)
+        except Refused:
+            if beat is None or not self.ran_out():
+                raise
+        if self.wait_signin(beat) is None:
+            raise Refused(self.nobody())
+        return self.list_tools(lane)
+
+    def for_helpers(self, lane, tool: str, beat=None) -> bool:
         """May the helper call this tool? One orch has not seen in a list yet is looked up first; when that
         fails it raises, and the call is not made."""
         for _ in range(3):
@@ -341,7 +352,7 @@ class Upstream:
                 entry, whole = self.tools.get(tool), self._whole
             if entry is not None:
                 return mcpapps.visible_to(entry, "model")
-            if whole or not self.list_tools(lane):
+            if whole or not self._look_up(lane, beat):
                 return True  # the server lists no such tool: it says so itself
         raise Refused(f"{self.name} keeps changing its tools. Try again.")
 
