@@ -7,6 +7,7 @@ import contextlib
 import getpass
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -1593,7 +1594,9 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
     if args.summary and not args.text:
         raise Refused("--summary goes with a text: the summary first, the text opens under Details.")
     # ORCH-2539 (message-standard.md 4.1): a helper's text longer than a summary needs --summary
-    summary = msgsummary.require(args.text, args.summary)
+    summary = msgsummary.require(
+        args.text, args.summary, command=f"orch relay send {shlex.quote(str(args.workspace))}"
+    )
     text = f"{summary}\n\n{args.text}" if summary else args.text  # section 7: v1 text = summary, details
     if args.file:
         return relay.send_file(root, args.workspace, Path(args.file), text or None, t, args.reply_to)

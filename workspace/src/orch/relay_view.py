@@ -683,6 +683,8 @@ def _peer_items(
                 "label": relay.receipt_label(got[e["id"]]),
                 "tone": "warn" if st in ("failed", "not_delivered") else "good",
             }
+        elif st == "undelivered":  # ORCH-3386: it never reached the other company
+            item["state"] = {"label": relay.NOT_DELIVERED, "tone": "warn"}
         elif answer:  # ORCH-3017: their reply names this message; the conversation links to it
             item["state"] = {"label": ANSWERED, "tone": "good"}
             item["answer"] = answer[0]
