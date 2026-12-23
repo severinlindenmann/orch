@@ -23,7 +23,7 @@ import test_switch as ts
 from prpage_util import FakeGitHub as PageGitHub
 from prpage_util import add_ticket, gql_pr
 
-from orch_pull_requests import broken, checks, cli, poll, store, switch
+from orch_pull_requests import broken, checks, cli, poll, store
 
 PR = "https://github.com/acme/app/pull/{}"
 
@@ -95,7 +95,9 @@ def test_a_look_at_one_ticket_keeps_the_open_pull_requests_other_tickets_link(pr
     add_ticket(prws, "t_aaaaa2", [{"url": PR.format(9)}])
     github = PageGitHub({"acme/app": [gql_pr(1), gql_pr(2), gql_pr(9)]})
 
-    def fetch(repo, numbers=None):  # the repository has more open pull requests than one read lists (OPEN_MAX)
+    def fetch(
+        repo, numbers=None
+    ):  # the repository has more open pull requests than one read lists (OPEN_MAX)
         got = github(repo, numbers)
         return {**got, "open": [r for r in got["open"] if r["number"] != 9]}
 

@@ -119,9 +119,11 @@ def _newest_rows(rows: list[dict]) -> dict[str, dict]:
     from .runner import pr_key
 
     out: dict[str, dict] = {}
-    for r in rows:  # in file order: the last one per pull request wins
+    for r in rows:
         k = pr_key(r.get("url") or "")
-        if k:
+        # the entry that is not finished, else the last one in the file (store.find's rule). Never by place alone:
+        # an entry the runner put back to the front stands before the older, finished entry of the same pull request
+        if k and (k not in out or out[k].get("state") in FINISHED):
             out[k] = r
     return out
 

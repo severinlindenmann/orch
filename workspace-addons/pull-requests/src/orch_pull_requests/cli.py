@@ -590,5 +590,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:  # the core's Refused (ticket not found ...) is plain words too
         if e.__class__.__name__ == "Refused":
             print(str(e), file=sys.stderr)
+            if getattr(args, "json", False):  # the same contract as above: the refusal is on stdout too
+                print(json.dumps({"error": str(e)}))
             return 2
         raise
