@@ -485,6 +485,13 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   accepted that). Only a ticket made FROM the message, never one it was put on later, and only to a workspace of our
   own relay: another company is answered by hand (ORCH-3386). The sender sees Delivered, In their Inbox, On their
   ticket, Answered on its own ticket.
+- 2026-12-22 (ORCH-4720, owner pick S, the small version): **thanks and repeated pings start no helper.** A text from
+  another workspace that says thank you and nothing else (fixed phrases, `orch/thanks.py`, no model) is one line on the
+  ticket it answers: no new ticket, no question, no helper, a finished ticket stays finished. One other word, a question
+  mark, or an open question of ours it may answer, and it goes to a helper as before. Calls of one webhook for one ticket
+  are grouped: the first starts a helper at once, more within 10 minutes wait in the inbox and go together, the same call
+  is written once. A file sent up to 2 minutes before its text goes on that text's ticket. Not built (the full version):
+  a "for information" mark and a warning at five runs a day.
 - 2026-12-18 (ORCH-4531, owner on q2 and q3): **helpers get one real browser per workspace, with full access.** One
   Chromium that keeps its logins, one profile per workspace, a VNC view in the dashboard; only the cloud metadata
   address stays blocked, local addresses open. On a Mac its window starts minimised. Helpers never get its debugging
