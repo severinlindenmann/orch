@@ -308,7 +308,9 @@ def main(argv=None):
         print(json.dumps(result))
         return 0
     except (Refused, OSError) as error:
-        message = " ".join(str(error).split())
+        from orch.errors import disk_full
+
+        message = " ".join(str(disk_full(error) or error).split())
         print(f"Refused: {message}", file=sys.stderr)
         if "--json" in argv:
             print(json.dumps({"error": message, "code": getattr(error, "code", "not_available")}))

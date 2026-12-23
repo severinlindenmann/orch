@@ -219,6 +219,9 @@ def main(argv=None) -> int:
             return _index(args, root)
         return _serve(args, root) if args.cmd == "serve" else _manage(args, root)
     except (RuntimeError, OSError) as error:
+        from orch.errors import disk_full
+
+        error = disk_full(error) or error
         if getattr(args, "json", False):
             print(json.dumps({"error": str(error)}))
         else:

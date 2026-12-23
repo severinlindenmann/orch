@@ -223,6 +223,10 @@ def _emit(args, data, text: str) -> int:
 
 def _file_trouble(e: OSError) -> str:
     """One plain sentence for a file orch could not read or change."""
+    from orch.errors import disk_full
+
+    if full := disk_full(e):  # the core's sentence: no other program is in the way
+        return str(full)
     what = f" {Path(str(e.filename)).name}" if e.filename else ""
     why = e.strerror or type(e).__name__
     return (

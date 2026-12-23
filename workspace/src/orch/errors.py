@@ -1,4 +1,8 @@
+from __future__ import annotations
+
 import errno
+import json
+import sys
 
 
 class Refused(Exception):
@@ -43,3 +47,19 @@ def disk_full(e: BaseException) -> Refused | None:
         "The disk is full, so orch could not save this. Free some disk space (empty the trash, delete large "
         "files you no longer need), then try again."
     )
+
+
+def addon_main(main) -> int:
+    """The start of an add-on's own program (its `__main__`): a write that found the disk full ends in the
+    core's plain sentence and exit 2, as `orch` itself does. An add-on's command is a program of its own, so
+    the core's own edge never sees its errors. Any other error goes on as before."""
+    try:
+        return main()
+    except OSError as e:
+        full = disk_full(e)
+        if full is None:
+            raise
+        print(f"Refused: {full}", file=sys.stderr)
+        if "--json" in sys.argv:
+            print(json.dumps({"error": str(full)}, ensure_ascii=False))
+        return 2
