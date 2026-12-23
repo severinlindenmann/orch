@@ -42,7 +42,9 @@ SHORT = 16  # hex characters of the version a person sees and confirms (64 bits)
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MAX_TABLE = 32 * 1024  # a config override longer than this would not fit a command line everywhere
 RECORD = "mcp"  # the key-store record that holds the person's OKs: {"ok": {name: version}}
-SHAPE_KEYS = {"command", "args", "url", "type", "label", "blocked_tools"}  # anything else needs a key
+# what orch hands over; anything else needs a key. signin "computer": the program opens its own browser to
+# sign in (ORCH-4622), only shown, never handed over
+SHAPE_KEYS = {"command", "args", "url", "type", "label", "signin", "blocked_tools"}
 TOOL_RE = re.compile(r"^[A-Za-z0-9_./-]{1,128}\Z")  # one tool of a server, by its exact name; no patterns
 MAX_BLOCKED = 200
 KEY_KEYS = {"env", "headers", "profile", "http_headers", "env_http_headers", "bearer_token_env_var"}
@@ -218,6 +220,8 @@ def entries(root: Path) -> list[dict]:
                     e["label"] = raw["label"][:64]
                 if blocked(raw):
                     e["blocked_tools"] = blocked(raw)
+                if raw.get("signin") == "computer" and raw.get("command"):
+                    e["own_signin"] = True
             got, why = shape(raw)
             if not NAME_RE.match(name):
                 e.update(state="bad-name", why="a name uses lower-case letters, digits, dash and underscore")
@@ -307,6 +311,12 @@ def add(
         server["blocked_tools"] = list(dict.fromkeys(block)) if isinstance(block, list) else block
     if shape(server)[0] is None:
         raise Refused(f"This server cannot be added: {shape(server)[1]}.")
+    return put(root, name, server)
+
+
+def put(root: Path, name: str, server: dict) -> dict:
+    """Write one checked entry into the workspace list (add, and orch mcp import)."""
+    doc = _ws_doc(root)
     if name not in doc["servers"] and len(doc["servers"]) >= MAX_SERVERS:
         raise Refused(f"The workspace list holds at most {MAX_SERVERS} servers.")
     doc["servers"][name] = server
@@ -590,7 +600,7 @@ def left_out(
         return []
 
 
-LEFT_OUT_FIX = "Keep them: orch config set workspace.tool_mcp on, or add them with orch mcp add."
+LEFT_OUT_FIX = "Keep them: orch config set workspace.tool_mcp on, or move them into orch: orch mcp import."
 
 
 def left_out_fact(label: str, names: list[str]) -> str | None:

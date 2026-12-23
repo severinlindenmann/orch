@@ -297,6 +297,16 @@ test('answerRecord: title, verdict words, by · via · time, taken option, pins 
   assert.ok(rec.byClass('decision-verdict')[0].className.includes('ok'));
 });
 
+test('ORCH-4896: Put it live is the one name in Answered; Kept exactly only where a file or picture was shown', () => {
+  const {UI} = load();
+  const said = (d, extra) => UI.answerRecord(entry(d, extra), {now: NOW}).textContent;
+  const live = said({action: 'approve', allows: 'Merge'}, {card: {kind: 'link', title: 'Price list 2027', ok_label: 'Merge'}});
+  assert.match(live, /Put it live/); assert.doesNotMatch(live, /Merge/);
+  assert.match(said({action: 'approve', allows: 'Send it'}, {card: {kind: 'link', title: 'Mail', ok_label: 'Send it'}}), /Send it/);
+  const plain = said({action: 'use', picked: 'Seehaus'}, {shown: {}, card: {kind: 'choice', title: 'Which restaurant?', preview: {type: 'options', options: [{id: 'Seehaus', title: 'Seehaus'}]}}});
+  assert.match(plain, /Use Seehaus/); assert.doesNotMatch(plain, /Kept exactly/);
+});
+
 test('answerRecord: a plain question (options without pictures) shows no empty tiles and no doubled names (ORCH-110)', () => {
   const {UI} = load();
   const plain = {kind: 'choice', title: 'Which name for the export?', preview: {type: 'options', options: [{id: 'Export', title: 'Export'}, {id: 'Download', title: 'Download'}]}};
@@ -306,6 +316,14 @@ test('answerRecord: a plain question (options without pictures) shows no empty t
   assert.equal(UI.cardShown({card: plain, ticket: 'T-1'}), null, 'the ticket page shows no empty picture tiles either');
 });
 
+test('ORCH-4884: an ideas answer under Answered says how it was sorted, not "Looks good"', () => {
+  const {UI} = load();
+  vm.runInNewContext(read('widgets.js').match(/^UI\.ideasWord=.*$/m)[0], {UI});  // the page's own words (widgets.js)
+  const rec = d => UI.answerRecord(entry({action: 'approve', ...d}, {card: {kind: 'draft', title: 'Which ideas?'}}), {now: NOW}).byClass('decision-verdict')[0].textContent;
+  assert.equal(rec({ideas: {keep: ['A'], no: ['B'], later: ['C']}}), '1 kept, 1 no, 1 for later');
+  assert.equal(rec({ideas: {keep: ['A', 'B'], no: [], later: []}}), '2 kept, 0 no');
+  assert.equal(rec({}), 'Looks good');
+});
 test('answerRecord: words per action, text via textContent, relation lines', () => {
   const {UI} = load();
   const w = (a, k) => UI.review.verdictWord({card: k || {kind: 'draft', ok_label: 'Build it'}, decision: a});
@@ -817,4 +835,15 @@ test('ORCH-5059: with what really waits from the core the list groups by it, and
   const bad = UI.review.mapCard(card('b', {card_kind: ck, waits: {group: 'soon'}}), fakeApi([[]]), NOW);
   assert.equal(bad.laneName, 'Holds up work now', 'an unknown group is never trusted: the lane as before'); assert.equal(bad.waits, '');
   assert.equal(Object.values(UI.review.WAITS).join('|'), 'Work waits|Look at the result|Can wait');
+});
+
+test('ORCH-5059: the line under each number names what waits', () => {
+  const { UI } = load(), { waitsLine } = UI.review, c = (holds, key) => ({ holds, key });
+  assert.equal(waitsLine('work', [c('holds a release', 'A-1'), c('holds a release', 'A-1'), c('holds #59', 'A-2'), c('holds 3 tickets', 'A-3'), c('holds a task', 'A-4')]),
+    'Releases, pull request #59, 3 waiting tickets and open tasks on 1 ticket.');
+  assert.equal(waitsLine('work', [c('holds A-9', 'A-1'), c('work stopped', 'A-2')]), 'A-9 and stopped work.');
+  assert.equal(waitsLine('work', []), 'Nothing holds up work.');
+  assert.equal(waitsLine('result', ['A-1', 'A-2', 'A-3', 'A-4', 'A-5'].map(k => c('', k))), 'A-1, A-2, A-3 and 2 more.');
+  assert.equal(waitsLine('result', []), 'No result waits.');
+  assert.equal(waitsLine('can_wait', [c('', 'A-1')]), 'Nothing else waits on these.');
 });

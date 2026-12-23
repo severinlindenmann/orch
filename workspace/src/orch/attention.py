@@ -25,6 +25,7 @@ unanswered.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -89,7 +90,7 @@ def group_of(item: dict) -> dict:
     risky = [h for h in hits if h != VAGUE]
     if risky:
         return out("time", _WHY_HITS.get(risky[0], risky[0]))
-    if kind == "document" and _doc_words(card) > DOC_WORDS_LONG:
+    if kind in ("document", "result") and _doc_words(card) > DOC_WORDS_LONG:
         return out("time", "long to read")
     plain = bool(autoreview.PLAIN_TEXT.fullmatch(text)) and len(text) <= autoreview.AWAY_TEXT_MAX
     if plain and not hits and kind != "stuck":  # a vague go-ahead is not known to be small
@@ -133,8 +134,19 @@ def waits_of(item: dict, ticket: dict | None = None, waited_by: list[str] | None
         return out("work", f"holds {others[0]}" if len(others) == 1 else f"holds {len(others)} tickets")
     steps = [c for c in ticket.get("checklist") or [] if isinstance(c, dict)]
     if any(not c.get("done") for c in steps):
-        return out("work", "holds a step")
+        pr = _open_pr(ticket)
+        return out("work", f"holds {pr}" if pr else "holds a task")
     return out("can_wait")
+
+
+def _open_pr(ticket: dict) -> str:
+    """"#5925" for the ticket's first linked pull request that is not merged or closed, else ""."""
+    for r in ticket.get("refs") or []:
+        if isinstance(r, dict) and r.get("kind") == "github-pr" and r.get("status") not in ("merged", "closed"):
+            m = re.search(r"/pull/([0-9]+)", str(r.get("url") or ""))
+            if m:
+                return f"#{m.group(1)}"
+    return ""
 
 
 def waited_on(rows: list[dict]) -> dict[str, list[str]]:

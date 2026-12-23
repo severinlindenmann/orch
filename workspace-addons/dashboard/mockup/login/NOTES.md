@@ -1,11 +1,11 @@
 # Sign-in card (ORCH-1851; login tokens and the profile picker retired, ORCH-3034)
 
 - `login.html` shows what a browser sees when it is not signed in and this workspace has no password or relay sign-in:
-  "Sign in", "Open your sign-in link in this browser.", then "No sign-in link yet?": ask the person who sent you this
-  address for a sign-in link, just for you (it works once; then this browser stays signed in), and last, small, the
-  command for the person who runs the workspace (`orch login --status`: how people sign in here, a sign-in link comes
-  from Settings > Sign-in). `?state=link`: a sign-in link that was already used or has ended (notice above, the
-  heading turns to "Need a new link?"). `?state=bookmark`: an old `/go/` bookmark (retired in Login 4) lands here with
+  "Sign in", "Open your sign-in link in this browser.", then both cases, the owner first (ORCH-4897): "Is this your own
+  workspace?" (run `orch login` in the workspace folder) and "Did someone send you this address?" (ask that person for a
+  sign-in link, just for you; it works once, then this browser stays signed in). `?state=link`: a sign-in link that was
+  already used or has ended (notice above). `?state=cut`: a link whose code is cut off, too long or has other characters
+  (ORCH-4883). `?state=bookmark`: an old `/go/` bookmark (retired in Login 4) lands here with
   the note that it no longer works.
 - No token field and no "Who is using orch?" picker any more: every sign-in is a person (a link from orch, password
   and code, or the relay).

@@ -215,8 +215,12 @@ def test_what_waits_is_read_from_facts_not_from_the_card_kind():
     assert attention.waits_of(ask, open_step) == {
         "group": "work",
         "name": "Work waits",
-        "holds": "holds a step",
+        "holds": "holds a task",
     }
+    pr = {"kind": "github-pr", "url": "https://github.com/a/b/pull/59", "status": "open"}
+    assert attention.waits_of(ask, {**open_step, "refs": [pr]})["holds"] == "holds #59"
+    merged = {**pr, "status": "merged"}
+    assert attention.waits_of(ask, {**open_step, "refs": [merged]})["holds"] == "holds a task"
     assert attention.waits_of(ask, all_done, ["DEM-4"])["holds"] == "holds DEM-4"
     assert attention.waits_of(ask, all_done, ["DEM-4", "DEM-5"])["holds"] == "holds 2 tickets"
     # orch's own hold, work that stopped and a release are work; a new request starts nothing yet
@@ -263,7 +267,7 @@ def test_review_list_orders_by_what_waits(proj, run, new_ticket):
     assert [(c["ticket"], c["waits"]["group"]) for c in cards] == [(busy, "work"), (idle, "can_wait")]
     code, out, _ = run("review", "list")
     lines = out.splitlines()
-    assert code == 0 and lines[1] == "Work waits" and lines[2].endswith("(holds a step)")
+    assert code == 0 and lines[1] == "Work waits" and lines[2].endswith("(holds a task)")
     assert lines[3] == "Can wait" and "Use four groups?" in lines[4]
     # a ticket that waits on the idle one makes its question hold work
     assert run("wait", busy, "--on", f"ticket:{idle}", "--by", "agent:x")[0] == 0

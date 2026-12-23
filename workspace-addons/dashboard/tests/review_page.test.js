@@ -436,6 +436,29 @@ test('What the Reviewer did: each decision says who and what, and Undo takes it 
   const keys = nodes(c.reviewAcceptedCard()).map(n => n.attrs?.['data-key']).filter(k => /^review-accepted-t_/.test(k || '') && !/-(send|undo)$/.test(k));
   assert.equal(new Set(keys).size, keys.length, 'one key per row');
 });
+test('Done by itself: one line per thing orch did, with its one way back (ORCH-4904)', async () => {
+  const rows = [
+    {ticket:'t_aaaa11', key:'O-120', title:'Release keeper', itself:true, question:'q7', at:'2026-12-22T10:00:00Z', undo:'itself', undo_label:'Release anyway',
+      why:'Releases wait: the security review of pull request #5670 found a problem. They go out when it is fixed.', facts:['High: no sign-in']},
+    {ticket:'t_bbbb22', key:'O-9', title:'Usage rules', itself:true, question:'q2', at:'2026-12-22T09:00:00Z', undo:'itself', undo_label:'Undo', why:'Usage rule changed as you said: "x".', facts:[]},
+    {ticket:'t_aaaa11', key:'O-120', title:'Release keeper', itself:true, question:'q6', at:'2026-12-22T08:00:00Z', undo:null, over:'it no longer holds the release', why:'Releases wait: b', facts:[]},
+  ];
+  const c = ctx({review:{cards:[], accepted:rows}});
+  assert.equal(c.reviewAcceptedCard(), null, 'not under What the Reviewer did');
+  const card = c.reviewItselfCard();
+  const t = text(card);
+  assert.match(t, /^Done by itself/);
+  assert.match(t, /pull request #5670 found a problem/);
+  assert.match(t, /High: no sign-in/);
+  assert.match(t, /Settled: it no longer holds the release/);
+  assert.match(text(c.reviewReviewerLine()), /^orch did 3 things by itself\.Look/);
+  const buttons = nodes(card).filter(n => n.tag === 'button');
+  assert.deepEqual(buttons.map(text), ['Release anyway', 'Undo']);
+  await buttons[0].onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(c.acts)), [['review.undo', {ticket:'t_aaaa11', question:'q7'}]]);
+  assert.match(text(c.reviewItselfCard()), /You chose: Release anyway/);
+  assert.deepEqual(nodes(c.reviewItselfCard()).filter(n => n.tag === 'button').map(text), ['Undo']);
+});
 test('ORCH-420 follow-up: files of an answer go in the ticket\'s feedback folder, so the Check card does not change under the answer', async () => {
   const calls = [];
   const c = ctx({review:{cards:[CARD]}}, {FEEDBACK_BOX:{accept:['png'], voice:true, maxBytes:1}, ticketTalkText:t => t,
@@ -601,6 +624,19 @@ test('What the Reviewer did: an earlier verdict of a ticket says so and has no b
   const card = ctx({review:{cards:[], accepted:rows}}).reviewAcceptedCard();
   assert.match(text(card), /Earlier verdict: a newer one counts/);
   assert.equal(nodes(card).filter(n => n.tag === 'button' && text(n) === 'Keep working').length, 0);
+});
+test('the line under the list comes when its data arrives after the cards (ORCH-4904)', () => {
+  const state = {review:{cards:[CARD], accepted:[]}}, c = ctx({}, {state, mounts:new Map()}), queue = h('div');
+  queue.childNodes = queue.children;
+  const main = {querySelector:() => null, querySelectorAll:sel => sel === '[data-review-queue]' ? [queue] : []};
+  const line = () => /by itself\. ?Look/.test(text(queue));
+  c.reviewDrawSide(queue, listDeck(3)); queue.childNodes = queue.children;
+  assert.equal(line(), false);
+  state.review.accepted = [{ticket:'t_aaaa11', title:'Release keeper', itself:true, question:'q7', at:'2026-12-22T10:00:00Z', undo:'itself', undo_label:'Release anyway', why:'Releases wait: a'}];
+  c.mountReview(main);
+  assert.equal(line(), true, 'the same cards wait: the paint draws the new line');
+  const drawn = queue.children; queue.childNodes = drawn; c.mountReview(main);
+  assert.equal(queue.children, drawn, 'nothing changed: not drawn again');
 });
 test('ORCH-1804: "Open ticket" shows the card\'s ticket beside the deck (#review?ticket=), the ticket page itself, in place of All cards', () => {
   const at = hash => ({location:{hash}, snapshot:false, array:v => Array.isArray(v) ? v : [], history:{state:null, replaceState(){}},
@@ -916,7 +952,7 @@ const WAIT = (group, holds = '') => ({group, name:{work:'Work waits', result:'Lo
 test('ORCH-5059: the subtitle counts what really waits, and its two numbers add up to the badge', () => {
   const ask = (n, waits) => ({...CARD, id:'core:q:t_abcdef:q' + n, key:'q' + n, card_kind:{family:'answer', kind:'question', name:'Question', lane:'holds_up'}, waits});
   const look = {...CARD, id:'core:review:t_abcdef', key:'review', card:{kind:'check', title:'Done'}, card_kind:{family:'look', kind:'document', name:'Document', lane:'look'}, waits:WAIT('result')};
-  assert.equal(ctx({review:{cards:[ask(1, WAIT('work', 'holds a step')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait')), look]}}).reviewSubtitle(), '1 answer gets work moving again. The other 3 can wait.');
+  assert.equal(ctx({review:{cards:[ask(1, WAIT('work', 'holds a task')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait')), look]}}).reviewSubtitle(), '1 answer gets work moving again. The other 3 can wait.');
   assert.equal(ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('work')), look]}}).reviewSubtitle(), '2 answers get work moving again. One other can wait.');
   assert.equal(ctx({review:{cards:[ask(1, WAIT('work'))]}}).reviewSubtitle(), '1 answer gets work moving again.');
   assert.equal(ctx({review:{cards:[ask(1, WAIT('can_wait')), look]}}).reviewSubtitle(), '2 things need you. Nothing holds up work.');
@@ -926,7 +962,8 @@ test('ORCH-5059: the subtitle counts what really waits, and its two numbers add 
 });
 test('ORCH-5059: three numbers over the cards on a wide page; none for one card, or when the core does not say what waits', () => {
   const ask = (n, waits) => ({...CARD, id:'core:q:t_abcdef:q' + n, key:'q' + n, waits});
-  const tiles = c => { const t = c.reviewWaitsTiles(); return t ? nodes(t).filter(n => n.attrs?.['data-review-tile']).map(n => n.attrs['data-review-tile'] + ':' + text(n)) : null; };
+  const reviewKit = {}; vm.runInContext(fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8'), vm.createContext({window:reviewKit}));
+  const tiles = c => { c.window.UI = {...c.window.UI, review:reviewKit.UI.review}; const t = c.reviewWaitsTiles(); return t ? nodes(t).filter(n => n.attrs?.['data-review-tile']).map(n => n.attrs['data-review-tile'] + ':' + text(n)) : null; };
   assert.deepEqual(tiles(ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait'))]}})),
     ['work:Work waits1Answer these first.', 'result:Results to look at0No result waits.', 'can_wait:Can wait2Nothing else waits on these.']);
   assert.equal(tiles(ctx({review:{cards:[ask(1, WAIT('work'))]}})), null);
@@ -935,7 +972,7 @@ test('ORCH-5059: three numbers over the cards on a wide page; none for one card,
 test('ORCH-5059: the list stands under Work waits, Look at the result and Can wait, and a row under Work waits says what it holds', () => {
   const c = ctx({}), queue = h('div');
   const it = (id, ticketId, waits, more = {}) => ({id, title:'Card ' + id, ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits}, ...more});
-  const items = [it('a', 't1', WAIT('work', 'holds a release')), it('b', 't2', WAIT('work', 'holds a step')), it('c', 't3', WAIT('result')), it('d', 't4', WAIT('can_wait')), it('e', 't5', WAIT('can_wait'))];
+  const items = [it('a', 't1', WAIT('work', 'holds a release')), it('b', 't2', WAIT('work', 'holds a task')), it('c', 't3', WAIT('result')), it('d', 't4', WAIT('can_wait')), it('e', 't5', WAIT('can_wait'))];
   c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
   const heads = nodes(queue).filter(n => n.attrs?.['data-review-waits']).map(n => n.attrs['data-review-waits'] + ':' + text(n.children[0]));
   assert.deepEqual(heads, ['work:Work waits2 cards', 'result:Look at the result1 card', 'can_wait:Can wait2 cards']);
@@ -949,7 +986,7 @@ test('ORCH-5059 (pick B): the cards of one ticket are one row with Open; each ca
   const c = ctx({}), queue = h('div');
   const it = (id, ticketId, title, waits) => ({id, title, ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits}});
   const hold = n => 'The security review of pull request #' + n + ' found a problem.';
-  const items = [it('h1', 't1', hold(1), WAIT('work', 'holds a release')), it('h2', 't1', hold(2), WAIT('work', 'holds a release')), it('x', 't2', 'Which colour?', WAIT('work', 'holds a step')),
+  const items = [it('h1', 't1', hold(1), WAIT('work', 'holds a release')), it('h2', 't1', hold(2), WAIT('work', 'holds a release')), it('x', 't2', 'Which colour?', WAIT('work', 'holds a task')),
     it('p1', 't3', 'Four groups?', WAIT('can_wait')), it('p2', 't3', 'Which words?', WAIT('can_wait')), it('y', 't4', 'Four groups?', WAIT('can_wait'))];
   const deck = listDeck(0, {items, index:0});
   c.document.querySelector = () => queue;
