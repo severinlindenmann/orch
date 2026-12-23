@@ -3659,6 +3659,13 @@ dialog .actions .actions-note{flex:1;min-width:0}
 .swipe-facts li{overflow-wrap:anywhere}
 .swipe-more>.menu{top:auto;bottom:calc(100% + 4px);min-width:200px}
 @media (max-width:720px){.swipe-fact{margin:0 var(--s4) var(--s3)}}
+/* ORCH-5197: a joint card's rows: what each question is about, and Answer alone */
+.swipe-joint{display:grid;margin:0;padding:0;list-style:none}
+.swipe-joint-row{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) 0;border-top:1px solid var(--border);min-width:0}
+.swipe-joint-row:first-child{border-top:0}
+.swipe-joint-text{flex:1;margin:0;min-width:0;font-size:15px;line-height:22px;color:var(--text);overflow-wrap:anywhere}
+.swipe-alone{flex:none;color:var(--brand)}
+@media (max-width:720px){.swipe-joint-row{flex-wrap:wrap;gap:0 var(--s3)}.swipe-joint-text{flex-basis:100%}.swipe-alone{margin-left:auto}}
 /* ORCH-2186 (Focused review E): ideas to sort, one row each, Keep / Later / No on the right (full width on a phone) */
 .swipe-ideas{display:grid;gap:var(--s2);margin:0 var(--s5) var(--s4);min-width:0}
 .swipe-idea{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);padding-top:var(--s2);border-top:1px solid var(--border)}
