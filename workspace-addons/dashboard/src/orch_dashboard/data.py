@@ -17,7 +17,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor as _Executor
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from . import look, mobile, people, phone_delivery
 
@@ -2298,17 +2298,6 @@ def _prepare_cost(root: Path) -> str:
         return ""
 
 
-def _usage_stops(root: Path, orch_bin: str | None, rows) -> dict | None:
-    """ORCH-4397: Settings > Your helper, Subscriptions: where each subscription stops taking new helpers, per window
-    and per model (`orch usage stops`), only while the Usage add-on is on; None when it is off or cannot say."""
-    on = any(
-        isinstance(r, dict) and r.get("name") == "usage" and r.get("active") is True
-        for r in _addon_rows(rows)
-    )
-    d = run_orch(orch_bin, ["usage", "stops", "--json"], root, timeout=10.0) if on else None
-    return d if isinstance(d, dict) and isinstance(d.get("accounts"), list) else None
-
-
 def load_settings(root: Path, orch_bin: str | None) -> dict:
     """What the Settings page shows: agents and the full add-on installation catalog."""
     # the four `orch ... --json` reads side by side (one after the other they took seconds with helpers running)
@@ -2413,7 +2402,6 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
-        "usage_stops": _usage_stops(root, orch_bin, rows),  # ORCH-4397: Your helper, Subscriptions
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",
         "ws_description": workspace_description(root) or "",
@@ -3408,6 +3396,9 @@ def _links_from(root: Path, raw: dict) -> dict:
             and re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+/[!-~]*", url.split("#", 1)[0])
         )
         link = url.split("#", 1)[0] + "#k=" + key if ok else None
+        name = f.get("name")
+        if f.get("raw") is True and base and isinstance(name, str) and name:  # no key (ORCH-5069)
+            link = f"{base}/d/{f['id']}/{quote(name, safe='')}"
         links.append(
             {
                 "id": f["id"],

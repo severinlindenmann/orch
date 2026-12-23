@@ -491,3 +491,21 @@ async fn a_body_that_does_not_match_its_signed_digest_is_refused_after_the_signa
     let (st, _, _) = post(&b, &s, &bd).await;
     assert_eq!(st, 200);
 }
+
+/// ORCH-4843: a text to a partner under an id another workspace used is refused as such, not with a server error.
+#[tokio::test]
+async fn a_partner_text_under_another_workspaces_message_id_is_refused() {
+    let (a, b) = (relay().await, relay().await);
+    linked(&a, &b).await;
+    let (s, v, id) = a.send(WS_A, WS_B, SECRET_TEXT).await;
+    assert_eq!(s, 201, "{v}");
+    a.sql(&format!(
+        "UPDATE messages SET from_addr='ws_somebodyel', digest='x' WHERE id='{id}'"
+    ));
+    let signed = signed_text(&id, WS_A, WS_B, "Other words");
+    let m = json!({"schema": "orch.msg/1", "id": id, "from": WS_A, "to": WS_B, "type": "text",
+        "created_at": orch_relay::util::fmt_time(orch_relay::util::now()), "body": signed["body"],
+        "envelope": seal_msg(&ws_key(WS_A), &signed)});
+    let (s, v) = a.ws_call(WS_A, "POST", "/v1/messages", Some(m)).await;
+    assert_eq!(s, 409, "{v}");
+}
