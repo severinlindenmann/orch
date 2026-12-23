@@ -9,9 +9,22 @@
    "profile": "weather",
    "label": "Weather"
   },
+  "groceries": {
+   "command": [
+    "npx",
+    "mcp-remote",
+    "https://groceries.example/mcp"
+   ],
+   "signin": "computer"
+  },
   "crm": {
    "url": "https://mcp.crm.example/sse",
-   "profile": "crm"
+   "type": "sse",
+   "profile": "crm",
+   "blocked_tools": [
+    "delete_contact",
+    "files.create"
+   ]
   }
  },
  "allow": {
