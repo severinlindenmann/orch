@@ -564,6 +564,123 @@ def test_files_put_takes_only_the_own_tickets_files_or_plain_workspace_files(ws,
         cli_mac._put_bytes(ws, who, ".ORCH/tickets/t_other1/artifacts/secret-plan.md")
 
 
+def test_the_page_shows_the_mac_code_a_and_the_switches_and_takes_code_b(ws, rig):
+    """ORCH-4453: the This Mac part of the Personal page reads and writes through the page server."""
+    from orch_personal import server
+
+    relay, pub, _ = rig
+    page = server._mac_page(ws)
+    assert page["on"] is True and [f["id"] for f in page["features"]] == list(mac.FEATURES)
+    assert [f["id"] for f in page["features"] if not f["on"]] == ["control"]  # wave 2 is off until turned on
+    assert page["features"][1]["label"] == "Screenshot"
+    b = _check(ws, relay, pub)
+    page = server._mac_page(ws)
+    assert page["code"]["code_a"] and page["macs"][0]["checked"] is False
+    with pytest.raises(mac.Refused, match="six digits"):
+        server._act(ws, "mac_code_b", {"code": "12ab"})
+    assert server._act(ws, "mac_code_b", {"code": b})["checked"] is True
+    assert server._mac_page(ws)["macs"][0]["checked"] is True
+    page = server._act(ws, "mac_feature", {"feature": "clipboard", "on": False})
+    assert {f["id"]: f["on"] for f in page["features"]}["clipboard"] is False
+    with pytest.raises(mac.Refused):
+        server._act(ws, "mac_feature", {"feature": "clipboard", "on": "no"})
+    with pytest.raises(mac.Refused):
+        server._act(ws, "mac_feature", {"feature": "mouse", "on": True})
+
+
+def test_the_page_shows_this_mac_off_without_asking_the_relay(ws):
+    from orch_personal import server
+
+    page = server._mac_page(ws)
+    assert page["on"] is False and page["macs"] == [] and len(page["features"]) == len(mac.FEATURES)
+
+
+def test_a_helper_cannot_change_the_second_lock_through_the_page(ws, rig, monkeypatch):
+    from orch_personal import server
+
+    helper(monkeypatch)
+    monkeypatch.setattr(server, "_person", api.who_from_env)
+    with pytest.raises(mac.Refused, match="Only the person"):
+        server._act(ws, "mac_feature", {"feature": "clipboard", "on": False})
+    with pytest.raises(mac.Refused, match="Only the person"):
+        server._act(ws, "mac_code_b", {"code": "123456"})
+
+
+def test_a_checked_mac_with_another_key_needs_a_new_check_on_the_page_and_home(ws, rig):
+    """ORCH-4453: the page and Home say which Mac changed, and a new check clears it."""
+    from orch_personal import server
+
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    mid = relay.mac.id
+    was = mac.load(ws)["macs"][mid]["fingerprint"]
+    with mac.locked(ws) as st:  # the Mac shows another key than the one the person checked
+        st["macs"][mid]["sign_key"] = "AAAA"
+    m = server._mac_page(ws)["macs"][0]
+    assert m["checked"] is False and m["changed_ms"] and m["was"] == was and m["was_checked_at"]
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    tile = next(t for t in home["parts"] if t["part"] == "mac")
+    assert tile["state"] == "stopped" and tile["status"] == "1 of 1 stopped"
+    assert any(
+        n["part"] == "mac" and n["tone"] == "bad" and "needs a new check" in n["title"]
+        for n in home["needs_you"]
+    )
+    import hashlib
+
+    with mac.locked(ws) as st:  # a new round for the Mac as it is now (the Mac side is covered by _check)
+        now = mac._now_ms()
+        st["rounds"]["mr_again"] = {
+            "state": "codes",
+            "mac": mid,
+            "at_ms": now,
+            "codes_ms": now,
+            "code_a": "111111",
+            "code_b": hashlib.sha256(b"orch-mac-b222222").hexdigest(),
+            "sign_key": st["macs"][mid]["sign_key"],
+        }
+    assert server._mac_page(ws)["code"]["until_ms"] == now + mac.ROUND_MS
+    server._act(ws, "mac_code_b", {"code": "222 222"})
+    m = server._mac_page(ws)["macs"][0]
+    assert m["checked"] is True and not m.get("changed_ms") and not m.get("was")
+
+
+def test_the_page_lists_what_helpers_asked_the_mac_and_home_shows_the_macs(ws, rig, monkeypatch):
+    from orch_personal import server
+
+    relay, pub, _ = rig
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    tile = next(t for t in home["parts"] if t["part"] == "mac")
+    assert tile["state"] == "attn"  # no Mac checked yet
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    r = mac.send(ws, who, "mac.screenshot", {"target": "window"})
+    relay.mac_answers(pub)
+    mac.wait_for(ws, r["id"], 5)
+    monkeypatch.delenv("ORCH_RUN")
+    page = server._mac_page(ws)
+    assert page["workspace"] == "Pilatus" and page["code"] is None
+    row = page["lately"][0]
+    assert row["what"] == "Screenshot" and row["ended"] == "done" and row["ticket"] == "t_abc123"
+    assert not any(x.get("action") for x in page["lately"])  # never the raw request
+    store.update_settings(ws, lambda d: d["parts"]["mac"].setdefault("features", {}).update(files_put=False))
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    tile = next(t for t in home["parts"] if t["part"] == "mac")
+    assert tile["macs"][0]["name"] and tile["uses"].endswith("off here: Put a file, Mouse and keyboard")
+
+
+def test_odd_saved_rounds_and_requests_never_break_home_or_the_page(ws, rig):
+    from orch_personal import server
+
+    with mac.locked(ws) as st:
+        st["rounds"]["mr_bad"] = {"state": "codes", "codes_ms": mac._now_ms()}  # no Mac, no code A
+        st["rounds"]["mr_none"] = {"state": "codes", "at_ms": None, "mac": "ph_x", "code_a": "111111"}
+        st["requests"]["mq_odd"] = {"action": "mac.nothing", "at_ms": mac._now_ms()}
+    home = api.today(ws, api.Who(helper=False, by="human:anna"))
+    assert any(t["part"] == "mac" for t in home["parts"])
+    page = server._mac_page(ws)
+    assert page["code"] is None and page["lately"] == []
+
+
 # ---------------------------------------------------------------- wave 2: a watched session (ORCH-4580)
 
 
@@ -575,6 +692,17 @@ def test_mouse_and_keyboard_are_off_here_until_the_person_turns_them_on(ws, rig,
         mac.send(ws, who, "mac.session", {"minutes": 5, "apps": ["com.apple.iWork.Numbers"]})
     mac.set_feature(ws, "control", True)
     mac.send(ws, who, "mac.session", {"minutes": 5, "apps": ["com.apple.iWork.Numbers"]})
+
+
+def test_the_page_shows_a_session_as_one_row_not_each_step(ws, rig):
+    from orch_personal import server
+
+    with mac.locked(ws) as st:
+        for i, action in enumerate(
+            ["mac.session", *["mac.control"] * 25, "mac.screen_read", "mac.session_end"]
+        ):
+            st["requests"][f"mq_{i}"] = {"action": action, "at_ms": mac._now_ms(), "state": "done"}
+    assert [r["what"] for r in server.mac_lately(ws)] == ["Mouse and keyboard"]
 
 
 def test_a_helper_runs_a_session_steps_and_screen_land_on_its_ticket(ws, rig, monkeypatch, capsys):

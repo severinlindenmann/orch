@@ -62,6 +62,14 @@ def test_a_restarted_loop_goes_on_with_the_plan(ws, capped):
     assert Scheduler(ws).tick(T(8, 5)) == [TID]
 
 
+def test_a_try_an_add_on_holds_keeps_its_new_wait(ws, capped):
+    """ORCH-4807 with ORCH-4722: core put the try in line, so the ticket keeps saying why it waits."""
+    (ws / f"capped-{TID}").unlink()
+    (ws / f"lined-{TID}").write_text("")
+    assert capped.tick(T(8, 5)) == []
+    assert tk(ws)["status"] == "waiting" and tk(ws)["waiting_on"]["hold"] == "monitor" and asks(ws) == []
+
+
 @pytest.mark.parametrize("wrote", [False, True])
 def test_a_try_that_a_restarted_loop_lost_sight_of_is_not_lost(ws, capped, wrote):
     (ws / f"capped-{TID}").unlink()

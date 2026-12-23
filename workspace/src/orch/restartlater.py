@@ -39,7 +39,7 @@ def main(argv: list[str]) -> int:
     if job:
         addonjob.helper(job)  # touch it: the restart grace counts from now
     try:
-        lines = addons._restart_updated(root, only=_only(argv[2:]))
+        lines = addons._restart_updated(root, only=_only(argv[2:]), again=False)
         lines += addons._start_added(root, [n for n in argv[2:] if addons.NAME_RE.fullmatch(n)])
     except Exception:
         if job:
