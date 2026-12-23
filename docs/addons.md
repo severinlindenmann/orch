@@ -130,6 +130,7 @@ sandbox) and the names inside a zip file. Opt-in, marked Preview until it is fin
 $ orch addon add files --yes
 $ orch files search "price check" --json    # helpers find files the same way, no AI call
 $ orch files index                          # bring the index up to date now
+$ orch files open                           # the page, in the dashboard (it needs the sign-in there)
 ```
 
 The index is one SQLite file in `.orch/cache/files/` (full-text, trigram): names first, then the text; after that

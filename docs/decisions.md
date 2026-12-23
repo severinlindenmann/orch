@@ -13,9 +13,16 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
   tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
   and Chat are never ended by this, and a person's own session is never refused.
+- 2026-12-23 (ORCH-5069, owner pick on q1, the small version): **publish may make plain, unencrypted download links**
+  for one file (`--raw`), as an exception to R5.1 "publish files are end-to-end encrypted": off until the admin allows
+  it per workspace, 200 MB, at most 168 hours, always a download, only after the person's yes. No S3 presigned links,
+  no own host name, no cap on downloads.
 - 2026-12-23 (ORCH-5021): **no page is written for a test that reads the commands named in README and docs/.** It
   is a check, not a feature a person uses; ORCH-4855 adds the parser test it would extend.
 - 2026-12-23 (ORCH-5021, owner on q1): the docs say proof once, as "proof, called Evidence in orch", then Evidence.
+- 2026-12-23 (ORCH-5203, owner pick A on q1): **a key a person pastes into an answer is kept as a stored key, with no
+  refusal and no extra click**; the ticket says `[key <name>]`. This stays inside ORCH-4718: answers are never
+  refused, and only a key of a known make is taken.
 - 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
   person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
   release shows.
@@ -422,6 +429,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4461, from the setup of a remote Linux workspace): **a workspace on another machine joins the relay
+  with a one-time connect code; keys are never copied.** The new machine makes both of its keys itself; a
+  code for a connected workspace must be asked for as a move and disconnects the old computer when it is used. A
+  workspace can have up to 5 dashboard addresses for sign-in with the relay, each matched exactly; the first is the
+  one lists and phones show.
 - 2026-12-22 (ORCH-4702, owner picked F): **a file does not change how a workspace's request starts.** A request with a
   file gets its own ticket with the file on it, like a text: it starts by itself when that workspace may open new
   requests here, else it waits on one card, which now also offers "Always start theirs" (a person's answer; it gives

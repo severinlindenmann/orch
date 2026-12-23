@@ -201,9 +201,10 @@ def test_late_addon_answers_from_its_fresh_saved_answer_and_refreshes(na, proj, 
     _rows(run)
     (proj / "rows.json").write_text(json.dumps([_row(key="new")]), encoding="utf-8")
     (proj / "mode.txt").write_text("late")
-    t0 = time.monotonic()
     rows = compute(proj)
-    assert time.monotonic() - t0 < needs_mod.FAST_BUDGET + 0.5
+    # "hello:x" is the saved answer: a call that had waited for the add-on would show "hello:new". No
+    # stopwatch here: on loaded Windows runners the call took 1.8 and 2.0 s against a limit of 1.1 s
+    # (ORCH-4837, merge queue groups of 22 and 23 Dec), as in the next test (ORCH-2395)
     assert [(r["id"], r["stale"]) for r in rows] == [("hello:x", False)]
     assert na.spawned == ["hello"]
     assert needs_mod.refresh(proj, "hello") is True  # what the detached `orch needs --refresh-addon` does
