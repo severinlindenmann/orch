@@ -468,6 +468,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
+- 2026-12-22 (ORCH-4618, owner pick C on ORCH-4617): **a helper never gets an MCP server or its sign-in, only orch's own
+  door.** One local address per server for each run; orch starts programs, signs in, renews, blocks tools and logs calls
+  in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.
+  Known limit: a helper runs as the same user, so it could swap the files of a local server program and get that one
+  program's key.
 - 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
