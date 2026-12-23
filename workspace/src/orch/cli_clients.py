@@ -7,6 +7,7 @@ import contextlib
 import getpass
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -72,12 +73,16 @@ def _run_profile(args, mod, out) -> None:
 _COMMON: list = []
 
 
-def _add_invite(svc, common, server: str):
+def _add_invite(svc, common, server: str, remote: bool = False):
     x = svc.add_parser(
         "invite", parents=[common], help=f"admin: add a new workspace on this {server} and connect its folder"
     )
     x.add_argument("name", help="the new workspace's name")
-    x.add_argument("--folder", required=True, help="the new workspace's folder (made when missing)")
+    x.add_argument(
+        "--folder",
+        required=not remote,
+        help="the new workspace's folder on this computer (made when missing)",
+    )
     x.add_argument("--admin-url", required=True, help="the admin page's address (private network)")
     return x
 
@@ -100,6 +105,20 @@ def _invite_text(r: dict, server: str) -> str:
     return (
         f"Added {r['name']} ({r['id']}) on the {server} and connected {r['folder']}.\n"
         "Its token went straight into that folder; nothing secret was shown."
+    )
+
+
+def _code_text(r: dict) -> str:
+    head = (
+        f"A connect code for {r['name']} ({r['id']}). Its old computer is disconnected when the code is used."
+        if r["moved"]
+        else f"Added {r['name']} ({r['id']}) on the relay. It waits for its computer."
+    )
+    return (
+        f"{head}\nOn the other computer, in the workspace's folder:\n"
+        f"  orch addon add relay --yes\n  orch relay connect {r['url']} --code\n"
+        f"When it asks for the code, paste: {r['code']}\n"
+        "The code works once, for one hour. It is shown only now."
     )
 
 
@@ -131,6 +150,15 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--ticket", help="the ticket this file belongs to (key or id), shown on the Publish page")
     x.add_argument(
         "--replace", metavar="ID", help="swap the content of this file (f_...), the link stays the same"
+    )
+    x.add_argument(
+        "--raw",
+        action="store_true",
+        help="a plain download link for a program such as a print shop's: not encrypted, needs --yes",
+    )
+    x.add_argument("--hours", type=int, help="with --raw: the link ends after N hours (1-168, default 24)")
+    x.add_argument(
+        "--yes", action="store_true", help="with --raw: the person agreed to share this file unencrypted"
     )
     g = x.add_mutually_exclusive_group()
     g.add_argument(
@@ -245,7 +273,23 @@ def add_parsers(sub, common) -> None:
         action="store_true",
         help="read the whole text from your admin on standard input; orch finds the connect line itself",
     )
-    _add_invite(rel, common, "relay").add_argument("--group", help="the group it joins (id or name)")
+    x.add_argument(
+        "--code",
+        action="store_true",
+        help="use a one-time connect code from your admin (typed hidden, or on standard input)",
+    )
+    x = _add_invite(rel, common, "relay", remote=True)
+    x.add_argument("--group", help="the group it joins (id or name)")
+    x.add_argument(
+        "--code",
+        action="store_true",
+        help="for a folder on another computer: print a one-time connect code (works once, for one hour)",
+    )
+    x.add_argument(
+        "--move",
+        action="store_true",
+        help="with --code: the workspace is on the relay already; its old computer is disconnected",
+    )
     rel.add_parser("whoami", parents=[common], help="show who you are and which phones are paired")
     rel.add_parser("status", parents=[common], help="is this folder connected to a relay, and does it answer")
     rel.add_parser(
@@ -261,6 +305,9 @@ def add_parsers(sub, common) -> None:
     rel.add_parser(
         "needs", parents=[common], help="Home lines: a new contact your admin connected (no network)"
     )
+    x = rel.add_parser("act", parents=[common], help="what a button of a Home line does")
+    x.add_argument("verb", choices=("done",))
+    x.add_argument("target", help="message id")
     _add_profile(rel)
     _add_contacts(rel, common)
     x = rel.add_parser("inbox", parents=[common], help="pull new messages")
@@ -279,8 +326,9 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--started", metavar="MESSAGE", help="automation: record the run that took this message")
     x.add_argument("--run", help="with --started: the run id")
     x.add_argument("--not-started", help="with --started: why no run could take it (plain words)")
-    t = argparse.ArgumentParser(add_help=False)
-    t.add_argument("--ticket")
+    ticket_only = argparse.ArgumentParser(add_help=False)
+    ticket_only.add_argument("--ticket")
+    t = argparse.ArgumentParser(add_help=False, parents=[ticket_only])  # only for what honours --dry-run
     t.add_argument("--dry-run", action="store_true", help="show what would leave this machine; send nothing")
     x = rel.add_parser("send", parents=[common, t], help="send a message or file to a workspace or phone")
     x.add_argument("workspace")
@@ -359,9 +407,10 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--all", action="store_true", help="list: taken-back ones too")
     x = rel.add_parser(
         "update-request",
-        parents=[common, t],
+        parents=[common, ticket_only],
         help="hand another workspace's update request to orch (it updates itself; never run orch update)",
     )
+    x.add_argument("--dry-run", action="store_true", help="only say what would happen; change nothing")
     x.add_argument("id", help="the message that asks for the update")
     rel.add_parser("refresh", parents=[common], help="update settings and the workspace list")
     x = rel.add_parser("download", parents=[common], help="save the file of a file message")
@@ -396,7 +445,7 @@ def add_parsers(sub, common) -> None:
     w = rel.add_parser("webhook", help="addresses that turn outside calls into messages").add_subparsers(
         dest="wsub", required=True
     )
-    x = w.add_parser("new", parents=[common, t], help="make a webhook address (shown once)")
+    x = w.add_parser("new", parents=[common, ticket_only], help="make a webhook address (shown once)")
     g = x.add_mutually_exclusive_group(required=True)
     g.add_argument("--once", action="store_true")
     g.add_argument("--permanent", action="store_true")
@@ -594,11 +643,19 @@ def run_group(args, root: Path, out) -> None:
         r = cg.ask_to_add(root, tid, ws, by)
         out(args, r, f"Asked the person to add {r['name']} ({r['question']}). Only their Add adds it.")
     elif sub == "remove":
+        if _as_person(args) is None:  # like add: the other workspace loses the chat, a person's step
+            raise Refused(
+                "A helper cannot remove a workspace from a chat. Ask the person to remove it in the chat, "
+                f"or to run: orch relay group remove {args.ticket} {args.workspace}"
+            )
         r = cg.remove_member(root, tid, ws, by)
         out(args, r, "Removed from the group.")
     elif sub == "ask":
         m = cg.ask(root, tid, ws, args.question, by)
-        out(args, m, _sent_line(root, m, "Question sent to {}."))
+        line = "Question sent to {}."
+        if tickets._helper_tool():  # ORCH-5171: the person did not choose this workspace for their question
+            line += " Its answer is kept as a note on the ticket; the question stays open for the person."
+        out(args, m, _sent_line(root, m, line))
     elif sub == "share":
         click, sha = False, None  # the downgraded action: confined to the workspace, no click
         if args.click:  # a person shares a file with the group: the proof binds the file's CONTENT
@@ -670,13 +727,13 @@ def _paste_hint() -> None:
         )
 
 
-def _read_token() -> str:
-    """The relay token without the command line (ORCH-2748): asked for with hidden typing at a terminal,
-    else the first line on standard input (a script: `orch relay connect … < token.txt`). The hint never
-    suggests a command line that holds the token (shell history, an agent's command log)."""
+def _read_token(what: str = "token", ask: str = "Workspace token from your admin") -> str:
+    """The relay token (or connect code) without the command line (ORCH-2748): asked for with hidden typing
+    at a terminal, else the first line on standard input (a script: `orch relay connect … < token.txt`).
+    The hint never suggests a command line that holds the token (shell history, an agent's command log)."""
     if term.is_terminal(sys.stdin):
         try:
-            token = getpass.getpass("Workspace token from your admin (typing stays hidden): ")
+            token = getpass.getpass(f"{ask} (typing stays hidden): ")
         except (EOFError, KeyboardInterrupt):
             token = ""
     else:
@@ -685,7 +742,7 @@ def _read_token() -> str:
     token = token.strip().strip("`'\"")
     if not token:
         raise Refused(
-            "No token given. Run this command in a terminal and paste the token when asked "
+            f"No {what} given. Run this command in a terminal and paste the {what} when asked "
             "(typing stays hidden)."
         )
     return token
@@ -733,7 +790,11 @@ def _run_publish(args, root: Path, out) -> None:
             "Secret check passed. Nothing was uploaded."
             + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else ""),
         )
+    elif sub == "file" and args.raw:
+        _run_raw(args, root, out)
     elif sub == "file":
+        if args.hours is not None or args.yes:
+            raise Refused("--hours and --yes only go with --raw. Use --days for a normal link.")
         with net.working(f"Encrypting and uploading {Path(args.path).name}"):
             r = publish.share_file(
                 root,
@@ -815,6 +876,7 @@ def _run_publish(args, root: Path, out) -> None:
             pin = "  (pinned)" if f.get("pinned") else ""
             # only when the server keeps big files in S3 (ORCH-4026)
             where = "  in S3" if f.get("stored") == "s3" else ""
+            where += "  plain link, not encrypted" if f.get("raw") else ""
             lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{where}{pin}")
         for a in r["apps"]:
             vis = publish.describe(a)
@@ -892,6 +954,30 @@ def _run_publish(args, root: Path, out) -> None:
         out(args, {"ok": True, "deleted": args.id}, f"Deleted the {kind} {args.id}.")
     elif sub == "env":
         _run_env(args, root, out)
+
+
+def _run_raw(args, root: Path, out) -> None:
+    """orch publish file <path> --raw: a plain link (ORCH-5069)."""
+    for flag, given in (
+        ("--days", args.days is not None),
+        ("--permanent", args.permanent),
+        ("--note", args.note),
+        ("--replace", args.replace),
+        ("--preview", args.preview),
+        ("--no-preview", args.no_preview),
+        ("--preview-text", args.preview_text),
+    ):
+        if given:
+            raise Refused(f"{flag} does not go with --raw. A plain link takes only --hours and --ticket.")
+    with net.working(f"Uploading {Path(args.path).name}"):
+        r = publish.share_raw(root, Path(args.path), args.hours, args.ticket, args.yes)
+    out(
+        args,
+        r,
+        f"Shared {r['name']} ({_size(r['size'])}), {_exp(r['expires_at'])}. "
+        f"Plain download link:\n{r['link']}\n"
+        f"{publish.RAW_WORDS} Stop it: orch publish delete {r['id']}",
+    )
 
 
 def _preview_line(p: dict, ident: str) -> str:
@@ -1162,8 +1248,28 @@ def _run_relay(args, root: Path, out) -> None:
         return run_contacts(args, root, out)
     if sub == "invite":
         cardtext.server_address(args.admin_url)
+        if bool(args.code) == bool(args.folder) or (args.move and not args.code):
+            raise Refused(
+                "Say where the workspace is: --folder <folder> on this computer, or --code for another "
+                "computer (with --move when the relay has the workspace already)."
+            )
+        if args.code:
+            r = relay.invite_code(
+                root, args.name, args.group, args.admin_url, _admin_token("relay"), args.move
+            )
+            return out(args, r, _code_text(r))
         r = relay.invite(root, args.name, args.folder, args.group, args.admin_url, _admin_token("relay"))
         out(args, r, _invite_text(r, "relay"))
+    elif sub == "connect" and args.code:
+        if not args.url or args.workspace or args.token or args.paste:
+            raise Refused(
+                "With a connect code give only the relay's address: orch relay connect <address> --code"
+            )
+        cardtext.server_address(args.url)
+        who, line = relay.connect_code(
+            root, args.url, _read_token("connect code", "Connect code from your admin")
+        )
+        out(args, who, f"Connected as {who['name']}.\n{_connect_line(root, line)}")
     elif sub == "connect":
         if args.paste:
             _paste_hint()
@@ -1331,9 +1437,17 @@ def _run_relay(args, root: Path, out) -> None:
                 f"{len(waiting)} message(s) wait for the sender's key; the next pull checks them again. "
                 "Next: orch relay refresh"
             )
+        if held := relay.held_back(root):  # ORCH-4802: said in one line, its words are not quoted
+            shown.append(
+                f"{held} message(s) could not be handled yet. orch tries again at the next pull; one that "
+                "keeps failing is set aside and shown on Home. Next: orch relay inbox"
+            )
         if not shown:  # ORCH-4288: a reply another reader passed on to a ticket: say where it went
             shown = _passed_on_lines(root)
         out(args, data, "\n".join(shown) or "No new messages.")
+    elif sub == "act":  # ORCH-4802: OK on the Home line of a message that was set aside
+        r = relay.done(root, args.target)
+        out(args, r, "Done.")
     elif sub == "done":
         r = relay.done(root, args.id)
         txt = "Marked as handled." if r["new"] else "That message was already handled."
@@ -1425,7 +1539,7 @@ def _run_relay(args, root: Path, out) -> None:
     elif sub == "update-request":
         from orch import updaterequest
 
-        r = updaterequest.request(root, args.id, t, getattr(args, "by", None))
+        r = updaterequest.request(root, args.id, t, getattr(args, "by", None), dry)
         out(args, {k: v for k, v in r.items() if k != "text"}, r["text"])
     elif sub == "refresh":
         line = relay.refresh(root)
@@ -1582,7 +1696,9 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
     if args.summary and not args.text:
         raise Refused("--summary goes with a text: the summary first, the text opens under Details.")
     # ORCH-2539 (message-standard.md 4.1): a helper's text longer than a summary needs --summary
-    summary = msgsummary.require(args.text, args.summary)
+    summary = msgsummary.require(
+        args.text, args.summary, command=f"orch relay send {shlex.quote(str(args.workspace))}"
+    )
     text = f"{summary}\n\n{args.text}" if summary else args.text  # section 7: v1 text = summary, details
     if args.file:
         return relay.send_file(root, args.workspace, Path(args.file), text or None, t, args.reply_to)
@@ -1760,6 +1876,7 @@ def _dropped_line(root: Path, d: dict, refused: bool = False) -> str:
 
 def _inbox_line(i: dict, root: Path) -> str:
     m, b = i["message"], i["message"].get("body", {})
+    b = b if isinstance(b, dict) else {}  # ORCH-4802: a message set aside may hold anything
     kind = {
         "text": "Message",
         "file": "File",
@@ -1769,6 +1886,7 @@ def _inbox_line(i: dict, root: Path) -> str:
         "refresh-hint": "Update",
         "webhook": "Webhook",
         "answer": "Answer",
+        "control": "Note",
     }.get(m["type"], m["type"])
     at = f" ({net.when(m['created_at'])})" if m.get("created_at") else ""
     head = f"{kind} from {relay.name_of(root, m['from'])}{at}"

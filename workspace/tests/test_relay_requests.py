@@ -58,7 +58,11 @@ def test_a_new_request_waits_for_the_person_and_yes_starts_it(proj, run, rel):
     assert relay.pickups(proj, waiting=True) == []
     t = tickets.load(proj, row["ticket"])
     (q,) = t["questions"]
-    assert q["kind"] == "relay:request" and q["options"] == [relay.REQUEST_YES, relay.REQUEST_NO]
+    assert q["kind"] == "relay:request" and q["options"] == [
+        relay.REQUEST_YES,
+        relay.REQUEST_ALWAYS,
+        relay.REQUEST_NO,
+    ]
     assert '"Please check our invoice"' in q["text"]
     # E2E r12 #21: Review lists it, marked as a new request (it holds up no work until the person says
     # Work on it)

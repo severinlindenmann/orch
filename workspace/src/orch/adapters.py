@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -73,6 +74,16 @@ _warned: set[str] = set()
 AGENT_CONTROL_NAMES = frozenset({".claude", ".codex", "claude.md", "claude.local.md"})
 # The guide files agents read in a project, in the order a profile proposal reads them (profile_propose.py).
 GUIDE_FILES = ("AGENTS.md", "CLAUDE.md")
+# Every file name (case-folded) an agent tool reads as its own guide, in any folder it works in.
+GUIDE_NAMES = AGENT_CONTROL_NAMES | {g.lower() for g in GUIDE_FILES} | {"agents.override.md", "gemini.md"}
+
+
+def outside_name(name: str) -> str:
+    """The name a file from outside is saved under: one an agent tool would read as its guide gets
+    `received-` in front (ORCH-4702). Give it the FINAL name, after all cleaning: a name checked before the
+    cleaning can still turn into a guide's. Compared as a file system that ignores case sees it."""
+    seen = unicodedata.normalize("NFKC", name).casefold().strip(" .")
+    return f"received-{name}" if seen in GUIDE_NAMES else name
 
 
 def builtin_names() -> list[str]:
@@ -279,7 +290,7 @@ def find_binary(binary: str | None) -> str | None:
     if found or os.path.basename(binary) != binary:
         return found
     home = Path.home()
-    folders = [home / ".local" / "bin", home / ".npm-global" / "bin", home / ".bun" / "bin"]
+    folders = [home / ".local" / "bin", *launchenv.npm_dirs(home), home / ".bun" / "bin"]
     nvm = Path(os.environ.get("NVM_DIR") or home / ".nvm") / "versions" / "node"
     with contextlib.suppress(OSError):
         folders += [d / "bin" for d in sorted(nvm.iterdir(), reverse=True) if d.is_dir()]
@@ -490,12 +501,12 @@ def check_start_folder(name: str, root: Path) -> None:
 
 
 def permission_line(root: Path) -> str:
-    """One plain line saying what agents may do without asking here."""
+    """One plain line saying what helpers may do without asking here."""
     mode = config.permissions(root)
     words = {
-        "ask": "agents ask before editing files or running commands",
-        "auto": "agents work on their own and the tool checks risky steps",
-        "full": "agents never ask, even for risky steps",
+        "ask": "helpers ask before editing files or running commands",
+        "auto": "helpers work on their own and the tool checks risky steps",
+        "full": "helpers never ask, even for risky steps",
     }
     return f"Permissions {mode}: {words[mode]} (change: orch config set workspace.permissions ask|auto|full)"
 
@@ -709,7 +720,19 @@ def _is_orch_copy(p: Path) -> bool:
     return worktrees.is_orch_copy(p)
 
 
-def trust_folder(name: str, root: Path, environ: Mapping[str, str] | None = None) -> str:
+def _is_copy_folder_of(p: Path, workspace: Path | None) -> bool:
+    """`p` is exactly the ticket copy folder `workspace` has for the ticket `p` is named after."""
+    from orch import worktrees
+
+    if workspace is None:
+        return False
+    group = worktrees.group_for(workspace, p.name)
+    return group is not None and group.resolve() == p.resolve()
+
+
+def trust_folder(
+    name: str, root: Path, environ: Mapping[str, str] | None = None, *, copy_of: Path | None = None
+) -> str:
     """Before a live start: tell the tool this folder is trusted, when its adapter declares how (live.trust).
     Returns "set", "already", "none" (nothing declared) or "skipped" (file missing, unreadable or changing).
 
@@ -719,8 +742,10 @@ def trust_folder(name: str, root: Path, environ: Mapping[str, str] | None = None
     if not t:
         return "none"
     # only the workspace the person set up with `orch init` (its consent), or a separate copy of it that orch
-    # made (it has no .orch/tickets of its own: the copy leaves the tracked .orch out), never any other folder
-    if not (orch_folder(root) or _is_orch_copy(root)):
+    # made (it has no .orch/tickets of its own: the copy leaves the tracked .orch out), never another one.
+    # ORCH-5188: with `copy_of`, the ticket's own copy folder of that several-projects workspace, which is
+    # in no registry while it is still empty (worktrees.group_for checks its place and owner)
+    if not (orch_folder(root) or _is_orch_copy(root) or _is_copy_folder_of(root, copy_of)):
         return "skipped"
     env = os.environ if environ is None else environ
     base = Path(env.get(t.get("dir_env") or "", "") or env.get("HOME") or Path.home())
@@ -1024,14 +1049,22 @@ RUN_ENV = ("ORCH_AGENT", "ORCH_RUN", "ORCH_TICKET", "ORCH_VIA")
 def human_environ(environ: Mapping[str, str]) -> dict:
     """environ without anything that says "an agent is running": every tool's detect variables and the run's
     ORCH_AGENT/RUN/TICKET/VIA. Used for what a person (a page click) or orch itself (a restart) starts, so
-    orch never counts it as the agent's. Add-ons call this one helper (no copies that drift apart)."""
-    names, prefixes = set(RUN_ENV), []
-    for a in _registry().values():
-        d = a.get("detect") or {}
+    orch never counts it as the agent's. Add-ons call this one helper (no copies that drift apart).
+    A tool's `env_settings` stay only when nothing says that tool is running: inside it they may be the run's
+    own (its key), so its whole prefix goes (ORCH-5286)."""
+    names, detects = set(RUN_ENV), [a.get("detect") or {} for a in _registry().values()]
+    for d in detects:
         names.update(d.get("env_any") or [])
-        if d.get("env_prefix"):
-            prefixes.append(d["env_prefix"])
-    return {k: v for k, v in environ.items() if k not in names and not k.startswith(tuple(prefixes))}
+    running = tuple(d["env_prefix"] for d in detects if any(_prefix_says_running(d, k) for k in environ))
+    return {k: v for k, v in environ.items() if k not in names and not k.startswith(running)}
+
+
+def _prefix_says_running(d: dict, name: str) -> bool:
+    """Whether a variable of this name says the tool (its `detect`) is running, by env_prefix. The settings a
+    person puts in their own shell (`env_settings`, such as a config folder) do not; any other name under the
+    prefix does, so a marker a newer version of the tool adds still counts (ORCH-5286)."""
+    prefix = d.get("env_prefix")
+    return bool(prefix) and name.startswith(prefix) and name not in (d.get("env_settings") or [])
 
 
 def detect_env(environ: Mapping[str, str]) -> str | None:
@@ -1042,8 +1075,7 @@ def detect_env(environ: Mapping[str, str]) -> str | None:
         d = a.get("detect") or {}
         if any(environ.get(k) for k in d.get("env_any") or []):
             return name
-        prefix = d.get("env_prefix")
-        if prefix and any(k.startswith(prefix) for k in environ):
+        if any(_prefix_says_running(d, k) for k in environ):
             return name
     return None
 

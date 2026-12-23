@@ -74,7 +74,7 @@
     if (control) control.disabled = true;
     const r = await ask({type: 'orch.act', verb: a.verb, target: a.target}, 60000);
     busy = false;
-    if (r.ok) say((WHAT[a.verb] || 'Done') + '. Monitor writes it on the ticket.');
+    if (r.ok) say((WHAT[a.verb] || 'Done') + '.');
     else say(r.error || 'That did not work. Nothing was changed.', 'error');
     await load(true);
   }
@@ -201,15 +201,16 @@
   }
   function rulesCard(r) {
     const rows = r.rows.map(x => h('div', {className: 'mon-rule'},
-      h('span', {className: 'pill ' + (x.pill_tone || ''), text: x.pill}),
-      h('div', null, h('p', {text: x.title}),
+      h('div', null, h('h3', {text: x.title}),
         x.then ? h('p', {className: 'mon-then', text: x.then}) : null,
         x.last ? h('p', {className: 'mon-then'}, 'Last: ' + stamp(x.last.at) + ', ', ...withKeys(x.last.text)) : null,
         x.who ? h('p', {className: 'mon-then'}, ...withKeys(x.who)) : null),
-      x.action ? button(x.action, 'btn ghost sm') : null));
+      h('div', {className: 'mon-rule-act'}, h('span', {className: 'pill ' + (x.pill_tone || ''), text: x.pill}),
+        x.action ? button(x.action, 'btn outline sm') : null)));
     if (!rows.length) rows.push(h('div', {className: 'mon-rule'}, h('p', {className: 'muted', text: 'No rules yet.'})));
     return h('section', {className: 'card', id: 'rules'},
-      h('div', {className: 'card-h'}, h('h2', {text: 'Rules'}), h('span', {className: 'grow'}), h('span', {className: 'meta', text: r.meta})), rows);
+      h('div', {className: 'card-h'}, h('h2', {text: 'Rules'}), h('span', {className: 'grow'}), h('span', {className: 'meta', text: r.meta})), rows,
+      r.more ? h('div', {className: 'mon-rule-more'}, h('p', {className: 'meta', text: r.more})) : null);
   }
   function overview(m) {
     const cards = m.overview.map(c => {
@@ -239,7 +240,8 @@
       parts.push(sentenceCard(v.sentence), numbersCard(v),
         h('div', {className: 'mon-grid'},
           h('div', {className: 'mon-col'}, helpersCard(v.helpers, sel === 'this' ? '' : m.computers.find(c => c.id === sel)?.name), canGoCard(v.can_go)),
-          h('div', {className: 'mon-col'}, feedCard(v.feed), rulesCard(m.rules))));
+          h('div', {className: 'mon-col'}, feedCard(v.feed))),
+        rulesCard(m.rules));
     }
     const keep = document.activeElement && root.contains(document.activeElement) ? document.activeElement.textContent : null;
     root.replaceChildren(...parts.filter(Boolean));
@@ -250,17 +252,22 @@
     for (const id of ['loading', 'error', 'loaded']) $(id).hidden = id !== which;
     $('view-region').setAttribute('aria-busy', String(which === 'loading'));
   }
+  // the sentence for a failed read, never the server's raw answer or the browser's own words (ORCH-4856)
+  const failText = (status, said, other) => window.UI?.failText ? window.UI.failText(status, said, other) : other || 'orch did not answer. Try again in a moment.';
   async function load(fresh) {
+    let status = 0, said = '';
     try {
       const r = await fetch(P + '/api/page' + (fresh ? '?fresh=1' : ''), {cache: 'no-store'});
-      if (!r.ok) throw new Error((await r.text()).slice(0, 300) || 'No answer.');
+      status = r.status;
+      if (!r.ok) { said = await r.text(); throw new Error('refused'); }
       model = await r.json();
       seenAt = Date.now();
       draw(model);
       show('loaded');
     } catch (e) {
       if (model) return;  // keep the last good page; the next look tries again
-      $('error-text').textContent = (e.message || 'No answer.') + ' Try again in a moment; Monitor keeps checking meanwhile.';
+      console.error(e);
+      $('error-text').textContent = failText(status, said) + ' Monitor keeps checking meanwhile.';
       show('error');
     }
   }

@@ -1428,6 +1428,37 @@ def test_helper_reply_without_a_relay_is_kept_in_the_chat(proj, run, monkeypatch
     assert last["text"] == "Four." and last["via"] == "helper" and last["by"] != "you"
 
 
+def test_helper_reply_takes_every_option_its_prompt_names(proj, run, monkeypatch):
+    """ORCH-4839: the prompt asks for --follow and the card's --about, --done-when and --step; the helper's own
+    command check must let them through, and the saved answer carries them."""
+    gid = _helper(proj, monkeypatch)
+
+    def last():
+        return chat.read_day(proj, chat.day_key(proj))["messages"][-1]
+
+    code, out, err = run(
+        "chat", "reply", "Two wait.", "--ticket", gid, "--follow", "Which ones?", "--follow", "Since when?"
+    )
+    assert code == 0, (out, err)
+    assert last()["follow"] == ["Which ones?", "Since when?"]
+    code, out, err = run(
+        *("chat", "reply", "Ready. Shall I make this a ticket?", "--ticket", gid),
+        *("--ref", "proposal:Fix the form", "--about", "It sends to an old address."),
+        *("--done-when", "A test message arrives.", "--step", "Change the address", "--step", "Send a test"),
+    )
+    assert code == 0, (out, err)
+    card = next(r for r in last()["refs"] if r["kind"] == "proposal")
+    assert card["title"] == "Fix the form" and card["about"] == "It sends to an old address."
+    assert card["done_when"] == "A test message arrives."
+    assert card["steps"] == ["Change the address", "Send a test"]
+    # every option the prompt puts on `orch chat reply` is on the list
+    prompt = chat.helper_prompt(proj, tickets.load(proj, gid), [], "")
+    allowed = chat.HELPER_COMMANDS[("chat", "reply")][1]
+    for flag in ("--reply-to", "--ref", "--summary", "--follow", "--about", "--done-when", "--step"):
+        assert flag in prompt and flag[2:].replace("-", "_") in allowed, flag
+    assert run("chat", "reply", "x", "--ticket", gid, "--by", "human:marco")[0] == 2  # the rest stays refused
+
+
 def test_helper_reply_keeps_its_own_short_line_with_the_whole_text(proj, run, monkeypatch):
     """O-19: `orch chat reply --summary` in the workspace Chat: the day's message keeps the text as written and
     the helper's own short line beside it."""
@@ -1515,17 +1546,12 @@ def test_a_drive_qualified_name_is_refused_even_when_such_a_file_is_there(proj, 
     assert chat.chat_files(proj, gid, ["agenda.txt"]) == [{"name": "agenda.txt", "size": 7}]
 
 
-def test_say_scans_the_file_names_for_secrets_like_the_words(proj, run):
-    """ORCH-2218 (R5.2): a file name goes into the Chat history and the helper's input, so it is scanned too.
-    A hit refuses with one sentence that names the kind, never the value; nothing is written."""
+def test_say_names_a_missing_file_and_checks_no_password(proj, run):
+    """ORCH-4718: a file name is not checked for passwords; a file that is not in the Chat is still refused."""
     gid = _chat_file(proj, run)
     secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
     code, out, err = run("chat", "say", "--by", "human:marco", "--json", f"--file={secret}.txt", "--", "hi")
-    assert (
-        code != 0 and "The Chat file has a GitHub token in its name at column 1, so nothing was saved." in err
-    ), err
-    assert secret not in err and secret not in out
-    assert len(err.strip().splitlines()) == 1
+    assert code != 0 and "not in the Chat" in err and "token" not in err.replace(secret, ""), err
     assert chat.read_day(proj, chat.day_key(proj))["messages"][-1]["text"] == "first"
     assert not any(secret in json.dumps(h) for h in tickets.load(proj, gid)["history"])
 
