@@ -250,5 +250,7 @@ above it (orch did not check it, or a sudo command asks for the password), the c
 Stop in the terminal's header, the password typed in the terminal line. When it ends the block folds to one line
 ("Ran at 11:42 · exit 0", Show output); a failure adds one plain sentence and the helper is told. A command the helper
 offers only as a fallback ("If ...", "only if") gets "Only if needed" and an outlined button. States: `?state=typed|running|
-password|done|failed|stopped`. Drafts B and C were removed with the build; they live in the git history of the draft
+password|done|failed|stopped`. Several commands in a row (ORCH-5216): a bash code block with one command per line is one
+block with one Run here; a line above it says how many and that it stops at the first that fails (`?state=row-typed|
+row-done|row-failed`). Drafts B and C were removed with the build; they live in the git history of the draft
 branch draft/chat-run-in-place. Master: `.live-here`, `.live-runbtns` in widgets.css.

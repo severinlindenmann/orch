@@ -4082,6 +4082,16 @@ for prefix in ("valid-", "invalid-"):
     if not any(f.name.startswith(prefix) for f in cg_files):
         fails.append(f"vectors/chat-groups: needs at least one {prefix}* vector")
 
+# The phone tests read copies of some vector files (the test bundle cannot reach this folder). A copy
+# that is not the same file tests an older contract and stays green (ORCH-3693 added speech cases the
+# copy never got), so every copy with a file of the same name here must be that file.
+_phone_copies = HERE.parent / "mobile" / "OrchMobileTests" / "Fixtures"
+for _copy in sorted(_phone_copies.glob("*.json")):
+    _src = HERE / "vectors" / _copy.name
+    if _src.exists() and _copy.read_bytes() != _src.read_bytes():
+        fails.append(f"vectors/{_copy.name}: the phone copy in mobile/OrchMobileTests/Fixtures differs "
+                     f"(copy the file there and run the phone tests)")
+
 # Message envelope v1 (msgsig.md): the phone tests read a copy that must be the same file,
 # and every case family the contract names is there. The behaviour itself runs in the three languages' tests.
 _sig_path = HERE / "vectors" / "msgsig-v1.json"

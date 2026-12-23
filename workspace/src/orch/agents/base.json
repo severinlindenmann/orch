@@ -70,7 +70,7 @@
       "label": "Codex",
       "install_url": "https://learn.chatgpt.com/docs/codex/cli",
       "provider": "openai",
-      "detect": { "binary": "codex", "env_prefix": "CODEX_" },
+      "detect": { "binary": "codex", "env_prefix": "CODEX_", "env_settings": ["CODEX_HOME", "CODEX_SQLITE_HOME", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_INSTALL_DIR", "CODEX_NON_INTERACTIVE"] },
       "prompt_via": "arg",
       "api_key": { "env": "CODEX_API_KEY", "drop": ["OPENAI_API_KEY"], "spend": "turn-tokens" },
       "gateway": { "openai": { "url_env": "OPENAI_BASE_URL", "token_env": "CODEX_API_KEY", "drop": ["OPENAI_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"] } },
@@ -80,8 +80,8 @@
       },
       "live": null,
       "permissions": {
-        "ask": { "args": ["-c", "sandbox_mode=\"workspace-write\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files.", "note": "Codex can change files only in this folder and has no network at this permission level: no other folders, no GitHub. A person can allow it with: orch config set workspace.permissions full" },
-        "auto": { "args": ["-c", "sandbox_mode=\"workspace-write\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files.", "note": "Codex can change files only in this folder and has no network at this permission level: no other folders, no GitHub. A person can allow it with: orch config set workspace.permissions full" },
+        "ask": { "args": ["-c", "sandbox_mode=\"workspace-write\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files.", "note": "Codex can change files only in this folder and has no network at this permission level (no GitHub, printer or online tools). A person can allow it: orch config set workspace.permissions full" },
+        "auto": { "args": ["-c", "sandbox_mode=\"workspace-write\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files.", "note": "Codex can change files only in this folder and has no network at this permission level (no GitHub, printer or online tools). A person can allow it: orch config set workspace.permissions full" },
         "full": { "args": ["-c", "sandbox_mode=\"danger-full-access\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files." }
       },
       "permission_choices": [{ "mode": "ask", "label": "This folder only" }, { "mode": "full", "label": "Full access" }],
