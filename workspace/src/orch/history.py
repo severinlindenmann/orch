@@ -48,7 +48,12 @@ RESERVED_AGENT_LABELS = ("sync",)
 OWN_LINES = (".orch", "run", "own-lines")  # local-only (run/ is never synced); one MAC'd file per ticket
 SYNC_REPO = (".orch", ".git")  # the sync add-on's state repository
 SYNC_RUN = (".orch", "run", "sync")  # the sync add-on's local records
-SYNC_CHOICE_ONLY = frozenset({"idle", "settings.json"})  # written while sync is left off; never shows use
+# written while sync is left off, never shows use: the person's choice, the background process and the encrypted
+# copy (ORCH-4876), which only ever sends out. A step that can fetch writes the enabled record first (enable_sync).
+SYNC_CHOICE_ONLY = frozenset(
+    {"idle", "settings.json", "process.json", "stop", "wake", "wakes", "loop.json", "loop.lock", "loop.log"}
+    | {"copy.json", "copy-state.json", "copy-index.json", "copy.lock"}
+)
 ENABLED_DIR = "sync-enabled"  # guarded orch home: <sha256("path:"+realpath)>.json and <sha256("ws:"+id)>.json
 OWN_MAX = 20_000  # digests kept per kind and ticket (the oldest go first)
 OWN_BYTES = 4 * 1024 * 1024  # a larger store file verifies nothing for THAT ticket only
@@ -315,8 +320,8 @@ def _state_key(root: Path) -> tuple:
 
 
 def sync_run_used(root: Path) -> bool:
-    """The sync add-on's local records show it was used. A folder holding only the person's choice (sync left
-    off: SYNC_CHOICE_ONLY) does not: nothing was ever fetched (ORCH-2114). Anything else (an empty folder
+    """The sync add-on's local records show it was used. A folder holding only what is there while sync is
+    left off (SYNC_CHOICE_ONLY) does not: nothing was ever fetched (ORCH-2114). Anything else (an empty folder
     too) or a folder that cannot be listed counts (fail closed)."""
     p = Path(root, *SYNC_RUN)
     if not os.path.lexists(p):
@@ -324,7 +329,7 @@ def sync_run_used(root: Path) -> bool:
     try:
         if os.path.islink(p) or not p.is_dir():
             return True
-        names = os.listdir(p)
+        names = [n for n in os.listdir(p) if not n.startswith(".tmp-")]  # half a write, gone in a moment
     except OSError:
         return True
     return not names or not set(names) <= SYNC_CHOICE_ONLY

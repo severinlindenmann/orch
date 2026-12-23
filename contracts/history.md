@@ -44,8 +44,9 @@ The verdict checker and the Won't do ledger are read once per call (`shown_json`
 
 ## When it applies
 
-Only once sync is enabled for the workspace (`history.sync_enabled`): `.orch/.git` exists, or `.orch/run/sync/` (one holding only `idle` and `settings.json`, the
-person's "left off" choice, does not count: `history.sync_run_used`), or
+Only once sync is enabled for the workspace (`history.sync_enabled`): `.orch/.git` exists, or `.orch/run/sync/` (one holding only what is there while
+sync is left off, `history.SYNC_CHOICE_ONLY`: the person's choice, the background process's files and the encrypted copy's
+files, does not count: `history.sync_run_used`), or
 the enabled record in the guarded orch home (`sync-enabled/<sha256("path:" + real path)[:32]>.json` and
 `sync-enabled/<sha256("ws:" + workspace id)[:32]>.json`, local1 MAC; either one counts), or a ticket shows sync's
 traces (`ext.sync`, or a line by the reserved label `agent:sync`). The sync add-on calls `history.enable_sync` first

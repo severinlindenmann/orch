@@ -142,6 +142,8 @@ and the workspace's folder name. Code: `workspace-addons/sync/src/orch_sync/safe
 - `parts/<first 2>/<name>`: at most 8 MiB of one file. `name` = HMAC-SHA256(names key, plain bytes), hex: the same
   content is stored once.
 - `days/<YYYY-MM-DDTHHMMSSZ>.orchcopy`: zlib of the JSON `{"schema": "orch.sync-copy/1", "made_at", "workspace",
-  "files": [[path in .orch, size, [part names]], ...]}`, written last. The newest 14 stay; parts no day needs are removed.
-- In the copy: `ticket-counter.json`, `tickets/` (with files and evidence), `evidence/`, `chat/`. Never: `secrets/`,
-  settings, links, files named like a key (`.env`, `*.pem`, ...).
+  "synced", "files": [[path in .orch, size, [part names]], ...]}`, written last. The newest 14 stay; parts no day needs are removed.
+- `synced`: sync was on once in this workspace, so it may hold another computer's history lines; a restore then shows them
+  as unverified, as before (history.md). Missing counts as true.
+- In the copy: `ticket-counter.json`, `tickets/` (with files and evidence), `evidence/`, `chat/`, `run/own-lines/`. Never: `secrets/`,
+  settings, links, files and folders named like a key (`.env`, `*.pem`, ...).

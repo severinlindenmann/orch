@@ -32,6 +32,7 @@ def work(root, tmp_path):
         "config.toml": b"# SETTING-SECRET\n",
         "me/me.md": b"PRIVATE",
         f"tickets/{T}/artifacts/.env": b"ENV-SECRET",
+        f"tickets/{T}/artifacts/credentials/note.txt": b"FOLDER-SECRET",
         f"tickets/{T}.lock": b"lock",
     }
     for rel, data in (files | never).items():
@@ -74,7 +75,7 @@ def test_a_copy_restored_into_an_empty_workspace_is_the_same(work, empty):
     assert (r["tickets"], r["files"], r["failed"], r["kept"]) == (1, len(files), [], [])
     assert not list((empty / ".orch").glob(".tmp-*"))
     assert not (empty / ".orch/secrets").exists() and not (empty / ".orch/config.toml").exists()
-    assert safecopy.status(root)["left_out"] == 1  # the .env file
+    assert safecopy.status(root)["left_out"] == 2  # .env and the credentials folder
 
 
 def test_the_folder_shows_no_content_no_names_and_no_code(work):
@@ -107,6 +108,57 @@ def test_a_workspace_with_tickets_is_never_restored_over(work):
     with pytest.raises(repo.Refused, match="already has tickets"):
         safecopy.restore(root, folder, code)
     assert files.items() <= content(root).items()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file rights")
+def test_restored_files_are_private(work, empty):
+    _, _, folder = work
+    _, code = made(work)
+    safecopy.restore(empty, folder, code)
+    assert {(empty / ".orch" / f).stat().st_mode & 0o777 for f in content(empty)} == {0o600}
+
+
+def test_another_computers_history_line_stays_unverified_after_a_restore(root, empty, tmp_path):
+    """Sync was on: a line that came from elsewhere must not read as this person's own in the restored workspace."""
+    from orch import history, tickets
+    from test_step import NOW as AT
+    from test_step import configure, save, success, ticket
+
+    configure(root)
+    save(root, value=ticket())
+    success(root)
+    tickets.log(root, T, "my words", "human:lindenmann")
+    p = root / f".orch/tickets/{T}.json"
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    doc["history"].append({"at": AT, "by": "human:lindenmann", "text": "forged elsewhere"})
+    p.write_text(json.dumps(doc), encoding="utf-8")
+    before = history.lines(root, doc)
+    assert before[-1]["by"] == history.SYNC_BY and before[-2]["by"] == "human:lindenmann"
+    (tmp_path / "drive").mkdir()
+    safecopy.turn_on(root, tmp_path / "drive")
+    safecopy.run(root, NOW)
+    service.set_idle(empty, True)  # as `orch addon add sync` leaves it
+    safecopy.restore(empty, tmp_path / "drive", safecopy.recovery_code(root))
+    assert history.lines(empty, doc) == before
+    repo.ensure(empty)  # sync turned on later adopts nothing
+    history._ENABLED.clear()
+    assert history.lines(empty, doc) == before
+
+
+def test_the_copy_alone_never_makes_a_workspace_count_as_synced(work, empty, monkeypatch):
+    """Else every line the person wrote would read "not verified here", here and after a restore."""
+    from orch import history
+
+    root, _, folder = work
+    monkeypatch.setattr(orchcli, "is_active", lambda r: True)
+    service.set_idle(root, True)
+    assert cli.main(["--dir", str(root), "copy", "on", str(folder)]) == 0
+    held = service.announce(root)
+    assert loop.Loop(root, clock=lambda: NOW).run_forever(once=True) == "one pass done"
+    service.forget(root, held)
+    safecopy.restore(empty, folder, safecopy.recovery_code(root))
+    history._ENABLED.clear()
+    assert not history.sync_enabled(root) and not history.sync_enabled(empty)
 
 
 def test_a_file_already_here_stays(work, empty):

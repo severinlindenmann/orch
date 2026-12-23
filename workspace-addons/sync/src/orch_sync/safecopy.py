@@ -23,7 +23,7 @@ import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import net, procs, statefile
+from orch import history, net, procs, statefile
 
 from . import paths, repo
 
@@ -34,7 +34,8 @@ INDEX = (
 )
 LOCK = "run/sync/copy.lock"
 KEY = "sync-copy.json"  # in .orch/secrets/: {id, code, seen}
-TOPS = ("tickets", "evidence", "chat")
+# own-lines: which history lines this computer's person wrote (orch.history), so they read the same after a restore
+TOPS = ("tickets", "evidence", "chat", "run/own-lines")
 COUNTER = "ticket-counter.json"
 PART = 8 * 1024 * 1024  # a file is read and encrypted in parts of this size, never whole
 KEEP = 14  # how many daily copies stay
@@ -262,8 +263,13 @@ def _put(path, data):
         Path(tmp).unlink(missing_ok=True)
 
 
+def _never(name):
+    """A file or folder named like a key (.env, *.pem, ...) or git's own: Backup never copies these."""
+    return bool(paths.SECRET.fullmatch(name)) or name.lower() == ".git"
+
+
 def _local_only(name):
-    """Locks and temp files, and the file names Backup never copies (keys, .env)."""
+    """Locks and temp files."""
     low = name.lower()
     return low.endswith((".lock", ".tmp")) or low.startswith((".lock-", ".tmp-"))
 
@@ -284,12 +290,14 @@ def _files(root, left_out):
             continue
         for folder, dirs, names in os.walk(start, onerror=failed):
             here = Path(folder)
-            dirs[:] = sorted(d for d in dirs if not repo.is_link(here / d))
+            skipped = [d for d in dirs if _never(d) or repo.is_link(here / d)]
+            left_out.extend((here / d).relative_to(base).as_posix() for d in skipped)
+            dirs[:] = sorted(set(dirs) - set(skipped))
             for name in sorted(names):
                 p = here / name
                 if _local_only(name):
                     continue
-                if paths.SECRET.fullmatch(name) or repo.is_link(p):
+                if _never(name) or repo.is_link(p):
                     left_out.append(p.relative_to(base).as_posix())
                     continue
                 yield p.relative_to(base).as_posix(), p
@@ -417,7 +425,13 @@ def _copy(root, now, stop):
             continue
         files.append([rel, size, ids])
         marks[rel] = [mark, ids]
-    doc = {"schema": SCHEMA, "made_at": _iso(now), "workspace": Path(root).resolve().name, "files": files}
+    doc = {
+        "schema": SCHEMA,
+        "made_at": _iso(now),
+        "workspace": Path(root).resolve().name,
+        "synced": history.sync_enabled(Path(root)),
+        "files": files,
+    }
     name = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H%M%SZ") + ".orchcopy"
     _put(
         target / "days" / name, box.lock(zlib.compress(json.dumps(doc).encode()), name)
@@ -479,9 +493,8 @@ def _good_path(rel):
         return True
     parts = rel.split("/")
     return (
-        len(parts) > 1
-        and parts[0] in TOPS
-        and all(p not in ("", ".", "..") and "\0" not in p for p in parts)
+        any(rel.startswith(f"{top}/") for top in TOPS)
+        and all(p not in ("", ".", "..") and "\0" not in p and not _never(p) for p in parts)
         and not (
             os.name == "nt"
             and any(re.search(r'[\\:*?"<>|]|[. ]$', p) or paths.RESERVED.fullmatch(p) for p in parts)
@@ -492,7 +505,10 @@ def _good_path(rel):
 def _fetch(box, target, size, ids, out):
     """Write one file from its parts; False when a part is damaged."""
     done = 0
-    with open(out, "wb") as f:
+    fd = os.open(
+        out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600
+    )  # private, as chats are
+    with os.fdopen(fd, "wb") as f:
         for name in ids:
             data = box.open(_part(target, name).read_bytes(), name)
             if data is None:
@@ -542,22 +558,22 @@ def restore(root, folder, code, day=None):
                 failed.append(rel)
         # the tickets themselves last: a ticket never shows up before its files
         ready.sort(key=lambda r: (r[0] == COUNTER, bool(paths.TICKET.fullmatch(r[0]))))
-        from orch import syncgate
-
-        with syncgate.hold(root, "copy-restore"):
-            if any(base.glob("tickets/t_*.json")):
-                raise repo.Refused("A ticket was made here meanwhile. Restore into a new, empty workspace.")
-            for rel, tmp in ready:
-                try:
-                    place = repo.safe(root, rel)
-                    if rel != COUNTER and place.exists():
-                        kept.append(rel)
-                        continue
-                    place.parent.mkdir(parents=True, exist_ok=True)
-                    procs.replace(tmp, place)
-                    moved.append(rel)
-                except (OSError, repo.Refused):
-                    failed.append(rel)
+        if any(base.glob("tickets/t_*.json")):
+            raise repo.Refused("A ticket was made here meanwhile. Restore into a new, empty workspace.")
+        if doc.get("synced") is not False:
+            # before any ticket is here: another computer's lines never turn into this person's own
+            history.enable_sync(root, adopt=False)
+        for rel, tmp in ready:
+            try:
+                place = repo.safe(root, rel)
+                if rel != COUNTER and place.exists():
+                    kept.append(rel)
+                    continue
+                place.parent.mkdir(parents=True, exist_ok=True)
+                procs.replace(tmp, place)
+                moved.append(rel)
+            except (OSError, repo.Refused):
+                failed.append(rel)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return {
