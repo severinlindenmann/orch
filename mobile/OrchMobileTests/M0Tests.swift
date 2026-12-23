@@ -139,6 +139,9 @@ final class V3ClientTests: XCTestCase {
         _ = try await c.setMute(workspace: "ws_pilatus001", mute: .off)
         let mb = try JSONSerialization.jsonObject(with: StubProtocol.seenBodies.last!) as! [String: Any]
         XCTAssertTrue(mb.keys.contains("muted_until")); XCTAssertTrue(mb["muted_until"] is NSNull, "null is sent to unmute")
+        _ = try await c.setHidden(workspace: "ws_pilatus001", hidden: true)
+        let hb = try JSONSerialization.jsonObject(with: StubProtocol.seenBodies.last!) as! [String: Any]
+        XCTAssertEqual(hb["hidden"] as? Bool, true); XCTAssertEqual(hb.count, 1, "the mute is not touched")
         StubProtocol.handler = { _ in (410, Data(#"{"error":"gone","message":"used"}"#.utf8)) }
         do { _ = try await c.redeem(code: "pc_x"); XCTFail() } catch let RelayError.api(st, code, _) { XCTAssertEqual(st, 410); XCTAssertEqual(code, "gone") }
     }
