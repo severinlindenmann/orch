@@ -1,3 +1,6 @@
+import errno
+
+
 class Refused(Exception):
     """An action orch refuses; the message is plain words. Exit code 2."""
 
@@ -14,3 +17,20 @@ class SecretInTicket(Refused):
     def __init__(self, plain: str, hint: str):
         super().__init__(f"{plain} {hint}")
         self.plain = plain
+
+
+_DISK_FULL = {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}
+_DISK_FULL_WINDOWS = {39, 112}  # ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL
+
+
+def disk_full(e: BaseException) -> Refused | None:
+    """The plain sentence for a write that found no space left (or a used up disk quota); None for any other
+    error. For the edges that answer a person: the writers just raise, their temp files and locks go first."""
+    if not isinstance(e, OSError):
+        return None
+    if e.errno not in _DISK_FULL and getattr(e, "winerror", None) not in _DISK_FULL_WINDOWS:
+        return None
+    return Refused(
+        "The disk is full, so orch could not save this. Free some disk space (empty the trash, delete large "
+        "files you no longer need), then try again."
+    )
