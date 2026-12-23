@@ -622,6 +622,9 @@ def _login(args, root: Path) -> None:
         None,
     )
     if row is None:
+        page = pagelaunch.LAUNCH_SERVERS[0]
+        if page not in addons.active(root):  # orch status and orch start know of no page either: a circle
+            raise Refused(f"The {page} is not turned on in this workspace. Turn it on: orch addon add {page}")
         raise Refused(
             "No page runs in this workspace, so there is nothing to sign in to. See why: orch status"
         )

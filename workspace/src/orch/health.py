@@ -984,16 +984,22 @@ def _never_asked(root: Path, agent: str) -> bool:
     return not any(isinstance(r, dict) and r.get("name") == helper for r in rows)
 
 
-def refuse_signed_out(root: Path, agent: str, again: str) -> None:
-    """ORCH-4887: a start somebody asked for on a helper tool that is signed out is refused with the waiting
-    line and its next step (again: the start command). The saved result can be older than a sign-in just done
-    in a terminal, so this one login is asked again first (its status command, no AI call). It is also asked
-    when nothing is saved about it yet: the first start right after orch init (ORCH-5285)."""
+def ask_again(root: Path, agent: str) -> None:
+    """Ask this tool's login now (its status command, no AI call) when the saved result says signed out,
+    or nothing is saved about it yet: the person may have signed in in a terminal since. Else nothing runs."""
     if not signed_out(root, agent) and not _never_asked(root, agent):
         return
     if not os.environ.get("ORCH_NO_HEALTH_CHECK"):  # tests: never the real tools
         with contextlib.suppress(Exception):  # a check that cannot run leaves the saved result
             check(root, only=adapters.load(agent, root)["adapter"], go_on=False)
+
+
+def refuse_signed_out(root: Path, agent: str, again: str) -> None:
+    """ORCH-4887: a start somebody asked for on a helper tool that is signed out is refused with the waiting
+    line and its next step (again: the start command). The saved result can be older than a sign-in just done
+    in a terminal, so this one login is asked again first (its status command, no AI call). It is also asked
+    when nothing is saved about it yet: the first start right after orch init (ORCH-5285)."""
+    ask_again(root, agent)
     out = signed_out(root, agent)
     if not out:
         return

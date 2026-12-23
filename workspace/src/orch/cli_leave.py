@@ -378,9 +378,15 @@ def background_checks(root: Path) -> list[dict]:
 
 def login_checks(root: Path) -> list[dict]:
     """ORCH-3403: a helper login (or another check of `orch logins`) that stopped working, from the same saved
-    result dashboard Home shows. Doctor runs no tool here; `orch logins` checks again."""
+    result dashboard Home shows. Only the chosen helper's login is asked again, when it is saved as signed out
+    or was never asked: doctor says "sign in, then run orch doctor again", so the second run must see it."""
     from orch import health, phone_alerts
 
+    try:
+        if chosen := adapters.chosen(root):
+            health.ask_again(root, chosen)
+    except Exception:  # noqa: BLE001  no usable helper chosen: the saved result is all there is
+        pass
     try:
         items = phone_alerts.known(root, (health.last(root) or {}).get("items") or [])
     except Exception:  # noqa: BLE001  no guarded home or no saved result: nothing to say
