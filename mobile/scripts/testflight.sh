@@ -31,7 +31,7 @@ export ASC_KEY_PATH=$KP ASC_KEY_ID=$KEY_ID ASC_ISSUER_ID=$ISS
 D=$(mktemp -d "${TMPDIR:-/tmp}/tf-XXXXXX")
 [ -d "$WT" ] || git -C "$REPO" worktree add -q --detach "$WT" "$SHA"
 git -C "$WT" checkout -q --detach "$SHA"
-BN=$(uv run --quiet --with pyjwt --with cryptography python "$HERE/tf-next-build.py")
+BN=$(uv run --quiet --with-requirements "$HERE/testflight-requirements.txt" python "$HERE/tf-next-build.py")
 echo "build $BN from $SHA (work dir $D)"
 cat > "$D/export.plist" <<E
 <?xml version="1.0" encoding="UTF-8"?>
@@ -50,5 +50,5 @@ BUILD="cd '$WT/mobile' && xcodebuild archive -scheme OrchMobile -destination 'ge
 # shellcheck disable=SC2086
 $HEAVY sh -c "$BUILD"
 tail -3 "$D/export.log"
-uv run --quiet --with pyjwt --with cryptography python "$HERE/testflight_asc.py" "$BN" "$WTT"
+uv run --quiet --with-requirements "$HERE/testflight-requirements.txt" python "$HERE/testflight_asc.py" "$BN" "$WTT"
 echo "done: build $BN, work dir $D, worktree $WT"
