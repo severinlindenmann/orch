@@ -120,6 +120,8 @@ publish/
 
 ## Tests
 - T0: `cargo test --test files -- upload` (one test file per area: files, apps, admin, auth).
+  On a computer that several helpers share, wait for a test slot first (in `publish/`):
+  `python3 -I ../workspace/src/orch/hostslots.py run tests publish -- cargo test --test files`.
 - Previews in a real browser (local, not in CI): `node e2e/walkthrough/publish-previews.mjs [out dir]` builds and starts
   the server on 127.0.0.1, shares one file of each kind (html, folder, png, pdf, md, py, csv, docx), checks the
   preview and the sandbox, and saves a screenshot of each. Embedded YouTube and Vimeo with and without a frame address:
