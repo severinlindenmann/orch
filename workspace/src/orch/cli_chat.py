@@ -57,7 +57,7 @@ def add_parsers(sub, common) -> None:
         metavar="KIND:ID",
         help="a pick from the @ list (ticket, space, workspace, person, helper), repeat",
     )
-    x.add_argument("--on", metavar="KIND:ID", help="a new chat works on this ticket or space")
+    x.add_argument("--on", metavar="KIND:ID", help="a new chat works on this ticket (or its key) or space")
     x.add_argument(
         "--anyway", action="store_true", help="with --on: someone else's ticket, the person said yes"
     )
@@ -330,7 +330,7 @@ def dispatch(args, root: Path) -> bool:
                 r,
                 "Put back."
                 if args.action == "undo"
-                else "Deleted from the key store. Undo: orch chat kept <id> undo",
+                else "Deleted from the key store. Undo is on its card in Chat for one minute.",
             )
     elif args.sub == "make-ticket":
         # the phone path calls chat.make_ticket in this process with the relay-authenticated sender instead
@@ -396,8 +396,8 @@ def dispatch(args, root: Path) -> bool:
             files=args.file,
             chat=args.chat,
             mid=args.mid,
-            mentions=[_kind_id(m) for m in args.mention],
-            on={**_kind_id(args.on), "anyway": args.anyway} if args.on else None,
+            mentions=[_kind_id(root, m) for m in args.mention],
+            on={**_kind_id(root, args.on), "anyway": args.anyway} if args.on else None,
             model=args.model,
             fresh=args.fresh,
         )
@@ -430,10 +430,12 @@ CHAT_LIST_SUBS = (
 )
 
 
-def _kind_id(value: str) -> dict:
-    """KIND:ID from the command line ({kind, id}); a bare ticket key or id is a ticket."""
+def _kind_id(root: Path, value: str) -> dict:
+    """KIND:ID from the command line ({kind, id}); a bare key or id is a ticket; a key becomes its id."""
     kind, sep, ref = str(value or "").partition(":")
-    return {"kind": kind, "id": ref} if sep else {"kind": "ticket", "id": kind}
+    if not sep:
+        kind, ref = "ticket", kind
+    return {"kind": kind, "id": tickets.resolve(root, ref) if kind == "ticket" else ref}
 
 
 def _dispatch_work(args, root: Path, who: str | None) -> None:

@@ -131,21 +131,43 @@ def _walk_names(root: Path, deadline: float) -> list[str]:
 
 
 def last_event(root: Path) -> float | None:
-    """Time (epoch seconds) of the newest ticket event of this workspace; else when orch was set up here."""
-    from orch import tickets
-    from orch.runs import _parse
+    """Time (epoch seconds) of the newest ticket event of this workspace; else when orch was set up here.
+
+    From the ticket index (ORCH-4802: this runs before every message to a helper, and reading and parsing
+    every ticket took over a second at 3,000). A file the index has no row or no time for is read here."""
+    from orch import ticketindex
 
     best = 0.0
-    for t in tickets.list_all(root, include_general=True):
-        stamps = [t.get("created_at"), t.get("updated_at"), *[h.get("at") for h in t.get("history") or []]]
-        for s in stamps:
-            with contextlib.suppress(Exception):
-                best = max(best, _parse(s))
+    with ticketindex.reuse():
+        unknown = ticketindex.without_row(root)
+        for r in ticketindex.rows(root, include_hidden=True):
+            at = r.get("event_at", "")  # a row without it says nothing (another orch version wrote the index)
+            if at is None or isinstance(at, int | float):
+                best = max(best, at or 0.0)
+            else:
+                unknown.append(f"{r['id']}.json")
+        for name in unknown:
+            best = max(best, _file_event(root, name) or 0.0)
     if best:
         return best
     try:
         return (root / ".orch" / ".gitignore").stat().st_mtime
     except OSError:
+        return None
+
+
+def _file_event(root: Path, name: str) -> float | None:
+    """The newest event of a ticket file without an index row, when tickets.list_all would still list it."""
+    from orch import ticketindex, tickets
+
+    try:
+        t = json.loads(tickets.read_text(tickets.tickets_dir(root) / name))
+        if not isinstance(t, dict) or f"{t.get('id')}.json" != name:
+            return None
+        if tickets.newer_format(t) or tickets.shape_problem(t):
+            return None
+        return ticketindex.event_at(tickets.fill_missing(t))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         return None
 
 
@@ -361,7 +383,8 @@ def input_notice(environ) -> str | None:
 
 def stop_notice(environ, payload: dict | None, names: dict | None = None) -> str | None:
     """ORCH-1760: at the end of a turn of the run named by ORCH_RUN/ORCH_TICKET in ORCH_ROOT, the nudge line
-    when the last reply asks the person something and the ticket has no open question; else None. Once per
+    when the last reply asks the person something and the ticket has no open question, or (ORCH-4721) when
+    tasks are open and nothing is asked or waited for; else None. Once per
     turn: a turn the hook already sent back (`stop_hook_active`) ends as it is, and the same reply never
     gets a second nudge. Only the questions the helper itself wrote go back to it."""
     run, tid, base = environ.get("ORCH_RUN"), environ.get("ORCH_TICKET"), environ.get("ORCH_ROOT")
@@ -384,7 +407,7 @@ def stop_notice(environ, payload: dict | None, names: dict | None = None) -> str
             )
         found = askcheck.nudge(root, tid, text)
         if not found:
-            return None
+            return _tasks_notice(root, tid, run, rec)
         sig = hashlib.sha256(f"stop|{run}|{text}".encode("utf-8", "replace")).hexdigest()
         if not first_time(root, sig):
             return None
@@ -393,6 +416,34 @@ def stop_notice(environ, payload: dict | None, names: dict | None = None) -> str
         return askcheck.line(*found)
     except Exception:  # noqa: BLE001 - a hook never gets in the agent's way
         return None
+
+
+def _tasks_notice(root: Path, tid: str, run: str, rec: dict) -> str | None:
+    """ORCH-4721: the line that sends a helper on when it ends its turn with open tasks and asked nothing.
+    Not while a command or a helper of its own still runs (it is waiting on purpose), a person talks to it
+    in its window, or automation is paused. Once per run and state of the tasks: a helper that stops again
+    with nothing done is the watcher's (tend)."""
+    from orch import askcheck, bgwork, brake, runs_live, runwatch, tickets
+
+    line = askcheck.open_tasks_line(root, tid)
+    if not line or brake.paused(root) is not None:
+        return None
+    if (
+        bgwork.subagents(root, rec)
+        or bgwork.talking(root, rec)
+        or runwatch.tool_commands(rec.get("agent_pid"))
+    ):
+        return None
+    steps = [
+        (c.get("id"), bool(c.get("done")), len(c.get("evidence") or []))
+        for c in tickets.load(root, tid).get("checklist") or []
+    ]
+    sig = hashlib.sha256(f"tasks|{run}|{steps}".encode("utf-8", "replace")).hexdigest()
+    if not first_time(root, sig):
+        return None
+    with contextlib.suppress(Exception):  # a live run works on, as with a question left in the reply
+        runs_live.hold_for_nudge(root, tid, run)
+    return line
 
 
 def step_answer(tool: str, text: str) -> str | None:

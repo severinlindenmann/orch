@@ -9,7 +9,8 @@ chat starts at a person's message with `convo_start`, else the first message eve
 
 What the person does to a chat (name, pin, delete with Undo, Good / Not good on an answer, read marks, the
 ticket, space or epic it became) is kept in `.orch/chat/chats.json` under the Chat lock. Deleting a chat only
-takes it off the list (Undo puts it back); its words stay in the day files, as History always did.
+takes it off the list (Undo puts it back); its words stay in the day files, as History always did. A message
+that would land in a deleted chat goes to a new one (`next` on the deleted chat's row, ORCH-4845).
 """
 
 from __future__ import annotations
@@ -130,16 +131,33 @@ def newest_chat(root: Path, messages: list[dict] | None = None, person_only: boo
 def chat_for_record(root: Path, mid: str, by: str, via: str, convo_start: bool, reply_to: str | None) -> str:
     """The chat a message that is being recorded belongs to (chat.record calls this under the Chat lock).
     A new conversation starts its own chat; an answer goes to the chat of the message it answers, else to the
-    chat the person wrote in last (the helper answers what they asked); anything else joins the newest chat."""
+    chat the person wrote in last (the helper answers what they asked); anything else joins the newest chat.
+    Never a deleted chat, which nobody sees: the message starts a new one instead (_not_deleted)."""
     if by == "you" and convo_start:
         return mid
     recent = _all(root, 7)
     if reply_to and (c := chat_of(root, reply_to, recent)):
-        return c
+        return _not_deleted(root, c, mid)
     if by == "helper" or via == "helper":
         if c := newest_chat(root, recent, person_only=True):
-            return c
-    return newest_chat(root, recent) or mid
+            return _not_deleted(root, c, mid)
+    return _not_deleted(root, newest_chat(root, recent) or mid, mid)
+
+
+def _not_deleted(root: Path, cid: str, mid: str) -> str:
+    """`cid`, or for a deleted chat the one its later messages go to: the first of them (mid) starts it, the
+    next ones join it. Called under the Chat lock."""
+    d = read_meta(root)
+    seen: list[str] = []
+    while (d["chats"].get(cid) or {}).get("deleted_at"):
+        seen.append(cid)
+        after = d["chats"][cid].get("next")
+        cid = after if isinstance(after, str) and after and after not in seen else mid
+    if cid == mid and seen:
+        for old in seen:
+            d["chats"][old]["next"] = mid
+        _write_meta(root, d)
+    return cid
 
 
 @functools.lru_cache(maxsize=4096)
@@ -234,7 +252,7 @@ def messages(root: Path, cid: str, by: str | None = None) -> dict:
     from orch import inbox_chat
 
     shown = []
-    for m in inbox_chat.attach(root, msgs):
+    for m in inbox_chat.attach(root, chat.live_cards(root, msgs)):
         fb = meta["feedback"].get(m["id"])
         shown.append({**m, **({"feedback": fb} if fb in FEEDBACK else {})})
     return {

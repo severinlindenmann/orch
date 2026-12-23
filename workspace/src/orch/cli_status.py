@@ -80,7 +80,9 @@ def _home_path(p: str) -> str:
         return p
 
 
-def _service_line(r: dict, w: int = 12) -> str:
+def _service_line(r: dict, w: int = 12, here: bool = False) -> str:
+    """One background add-on. here: a row of the workspace the person is in, so its dashboard says how to
+    open it signed in; the bare address only shows the Sign in page (ORCH-4897)."""
     w = max(w, len(r["addon"]) + 2)
     if r.get("error"):
         return f"  {r['addon']:<{w}}did not start: {r['error']}"
@@ -92,7 +94,18 @@ def _service_line(r: dict, w: int = 12) -> str:
         seen = services.ago(r["last_seen"])
         return f"  {r['addon']:<{w}}not running (last seen {seen}) - start it: orch start"
     url = services.local_url(r.get("url"))
-    return f"  {r['addon']:<{w}}" + (url or f"running (pid {r.get('pid')})")
+    how = " - open it: orch login" if here and url and r["addon"] == pagelaunch.LAUNCH_SERVERS[0] else ""
+    return f"  {r['addon']:<{w}}" + (url + how if url else f"running (pid {r.get('pid')})")
+
+
+def _status_line(r: dict, w: int = 12, here: bool = False) -> str:
+    """One add-on in `orch status`: running or not, in words; addresses and process numbers are in --json.
+    `here`: this workspace's rows, where `orch login` opens the page people sign in to."""
+    if r.get("error") or r.get("running") is False:
+        return _service_line(r, w)
+    line = f"  {r['addon']:<{max(w, len(r['addon']) + 2)}}running"
+    opens = here and r["addon"] == pagelaunch.LAUNCH_SERVERS[0] and services.local_url(r.get("url"))
+    return line + ("   open it: orch login" if opens else "")
 
 
 def _pick(running: list[dict]) -> list[Path]:
@@ -191,7 +204,7 @@ def _services_cmd(args, root: Path) -> None:
         else:
             print(f"Started in {root.name}:")
             w = addons.name_width(r["addon"] for r in rows)
-            print("\n".join(_service_line(r, w) for r in rows))
+            print("\n".join(_service_line(r, w, here=True) for r in rows))
             print("Stop: orch stop")
             if hint := restart_hint():
                 print(hint)
@@ -226,7 +239,8 @@ def _services_cmd(args, root: Path) -> None:
         for w in ws:
             lines.append(f"{w['name']}  ({_home_path(w['workspace'])})")
             width = addons.name_width(a["addon"] for a in w["addons"])
-            lines += [_service_line(a, width) for a in w["addons"]] or ["  nothing running"]
+            here = (root / ".orch").is_dir() and w["workspace"] == str(root.resolve())
+            lines += [_status_line(a, width, here) for a in w["addons"]] or ["  nothing running"]
         if (root / ".orch").is_dir() and not args.json:  # git notes for this workspace (a plain line each)
             from orch import cli_config
 
