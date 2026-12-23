@@ -262,7 +262,7 @@ async fn sign_in(t: &T, p: &Person) -> String {
 async fn the_sign_in_answer_does_not_wait_for_the_pushes() {
     let t = start().await;
     let a = t.add_ws("Alpha").await;
-    let p = person(&t, "Ada", rights(&[(&a, "answer")])).await;
+    let p = person(&t, "Ada", rights(&[(&a, "member")])).await;
     for tok in ["tok1", "tok2"] {
         let ph = t.pair_phone(&[&a]).await;
         t.app

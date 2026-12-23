@@ -979,11 +979,7 @@ pub const LOST_FILE_SECS: i64 = 86400;
 /// upload is written before its row is saved, so a crash or a dropped request in between leaves the file alone, and
 /// `purge` lists rows only. A younger file may still get its row. The folder is read without the database; `db` is
 /// taken per file. Returns how many went.
-pub fn purge_lost_files(
-    db: &std::sync::Mutex<Connection>,
-    data_dir: &Path,
-    at: i64,
-) -> Result<usize, String> {
+pub fn purge_lost_files(db: &crate::state::Db, data_dir: &Path, at: i64) -> Result<usize, String> {
     let mut n = 0;
     for e in std::fs::read_dir(data_dir.join("blobs")).map_err(|e| e.to_string())? {
         let e = e.map_err(|e| e.to_string())?;
