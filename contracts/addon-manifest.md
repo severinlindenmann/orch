@@ -200,7 +200,8 @@ An active add-on with `background = true` runs one process per workspace, starte
 - `orch start` (core, in a workspace) calls `start` on every active background add-on, prints one line per add-on (its `url`, or
   `running (pid N)`), opens the first `url` in the browser when run in a terminal (`--no-open`), and records each in
   `running.json` in the user's orch folder: `[{"workspace", "name", "addon", "pid", "url"?, "started_at"}]`.
-  Entries whose pid is gone are dropped whenever the file is read.
+  Entries whose pid is gone are dropped whenever the file is read. With `--json` it prints one document,
+  `{"workspace", "addons": [{"addon", "running", "error"?, ...}], "error"?}`: `error` (and exit 2) when an add-on did not start.
 - `orch stop`: in a workspace → that workspace; outside one (or `--pick`) → the running workspaces as a numbered list, the user
   picks a number or `all`; `orch stop <path|name>` / `--all` without asking. It calls `stop` on each active background add-on there.
   An add-on that is no longer on there is never run; its process ends by itself.

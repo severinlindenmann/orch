@@ -205,7 +205,10 @@ def test_a_stopped_background_part_is_one_problem_with_orch_start(proj, run, mon
     rows = [{"addon": "dashboard", "name": "dashboard", "running": False, "last_seen": None}]
     monkeypatch.setattr(services, "workspace_rows", lambda root: rows)
     r = _only(proj, "background of dashboard")
-    assert "dashboard" in r["fact"] and "not running" in r["fact"] and r["next"] == "Run: orch start"
+    assert "dashboard" in r["fact"] and "not running" in r["fact"]
+    assert r["next"].startswith("Run: orch start (if it does not start")
+    # ORCH-5109: a step for when that start fails too
+    assert "orch report problem" in r["next"] and "orch addon remove dashboard" in r["next"]
     code, out, _ = run("doctor")
     assert "1 thing to fix." in out and "Nothing wrong." not in out, out
     assert [ln for ln in out.splitlines() if "dashboard" in ln and "orch start" in ln], out
@@ -284,7 +287,7 @@ def test_a_background_add_on_with_no_process_reads_from_the_real_list(proj, run,
     monkeypatch.setattr(addons, "active_manifests", lambda root: {"dashboard": {"background": True}})
     monkeypatch.setattr(services, "running", lambda **_: [])
     r = _only(proj, "background of dashboard")
-    assert r["next"] == "Run: orch start"
+    assert r["next"].startswith("Run: orch start (if it does not start")
     here = str(proj.resolve())
     rows = [{"addon": "dashboard", "workspace": here, "pid": 1}]
     monkeypatch.setattr(services, "running", lambda **_: rows)

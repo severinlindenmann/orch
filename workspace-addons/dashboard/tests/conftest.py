@@ -182,6 +182,11 @@ if mode == "held":  # ORCH-3412: another session holds the ticket (core runs.ref
 if mode == "ended" and a[:2] == ["run", "start"]:
     print(json.dumps({{"ok": True, "run": "r_abc12345", "holder_ended": "The earlier session of agent:claude on this ticket has ended (last write 19:46, 85 min ago)."}}))
     sys.exit(0)
+if mode == "startfail" and a[:1] == ["start"]:  # ORCH-5109: one add-on did not start
+    print(json.dumps({{"workspace": "/w", "addons": [{{"addon": "monitor", "running": False, "error": "See .orch/run/monitor/monitor.log"}},
+                       {{"addon": "hello", "running": True, "pid": 5}}], "error": "monitor did not start."}}))
+    sys.stderr.write("Refused: monitor did not start.\\n")
+    sys.exit(2)
 if mode == "refuse":
     print(json.dumps({{"error": "Nope, not allowed."}}))
     sys.stderr.write("Refused: Nope, not allowed.\\n")
