@@ -1245,7 +1245,7 @@ A failed rule is `403 not_reachable` ("This Mac cannot be reached from this work
 | Method | Path | Request | Response |
 |---|---|---|---|
 | POST | `/v1/computer/signin` | `{code_challenge, code_challenge_method: "S256", state, name, sign_key, proof}`. `code_challenge`: 43 of base64url; `state`: 22-128 of `[A-Za-z0-9_-]`; `name`: the Mac's name, 1-60 printable characters (no control, direction or zero-width characters); `sign_key`: 33 bytes SEC1 compressed P-256, base64url; `proof`: base64url of 64 bytes, the sign key's signature over `"orch-mac-signin" 0x00 <relay origin> 0x00 <code_challenge> 0x00 <state>` (msgsig.md "Version 2"). The seal key is not sent here: the device id is not known yet (see `PUT /v1/computer/seal-key`) | `201 {flow: "sf_…", url: "<public origin>/signin/sf_…", expires}` (10 min). `422 invalid` for a bad field; `401 bad_proof` when the proof does not match the key (a flow cannot carry a key the caller does not hold); `429 rate_limited` after 10 starts per address in an hour (no `retry_after`) |
-| POST | `/v1/computer/token` | `{code, code_verifier}` | `200 {device: "ph_…", token: "mc_…", person: {id, name}}`. The code works once, for 60 s, only with the verifier; it is spent on the first try. Any problem with the code (unknown, used, ended, not a Mac flow, wrong verifier, no authenticator code typed in this sign-in): `400 invalid_grant`. After a good code: `403 devices_off` (the person's phones and browsers are off), `403 blocked` (the admin blocked this key), `409 other_person` (this key is signed in for another person) |
+| POST | `/v1/computer/token` | `{code, code_verifier}` | `200 {device: "ph_…", token: "mc_…", person: {id, name}}`. The code works once, for 60 s, only with the verifier; it is spent on the first try. Any problem with the code (unknown, used, ended, not a Mac flow, wrong verifier, no authenticator code typed in this sign-in): `400 invalid_grant`. After a good code: `403 devices_off` (the person's phones and browsers are off), `403 blocked` (the admin blocked this key), `409 other_person` (this key is signed in for another person now; after a sign-out another person may sign in and the Mac gets a new device id, ORCH-4851) |
 
 The sign key is registered here and nowhere else. Signing in again with a known key of the same person **keeps the
 device id** (new token, new name, the old token ends), so the key checks stay valid. A Mac that was removed earlier
@@ -1360,6 +1360,7 @@ a file once.
 | POST | `/admin/api/computers/<id>/signout` | – | `204`: the Mac's token ends at once; the person may sign it in again. `404 not_found` "No such Mac." |
 | POST | `/admin/api/computers/<id>/block` | – | `204`: signed out, **removed**, and its sign key remembered: its next sign-in is `403 blocked`, for any person and also after the person is removed, until the admin unblocks. `404` as above |
 | DELETE | `/admin/api/people/<id>/mac-blocks/<key>` | – | `204`; `<key>` = the blocked key as in `mac_blocks[].key`. `404` "No such blocked Mac." |
+| GET | `/admin/api/mac-blocks` | – | `{items: [{key, name, fingerprint, at, person}]}`: the blocked Macs whose person was removed (`person` = the removed person's id, for the `DELETE` above). Additive, ORCH-4851 |
 | GET / PUT | `/admin/api/mac-limits` | PUT: any of `{pair_per_minute, pair_per_day, mac_per_day, bytes_per_day, ctl_per_minute, ctl_per_day}` (whole numbers from 1 to 600, 100000, 100000, 100 GiB, 600 and 100000; a field left out keeps its value; the last two count `mac.control` and `mac.screen_read` per pair, default 60 and 1500; one Mac takes at most twice `ctl_per_minute` and twice `ctl_per_day` from all workspaces together) | `{pair_per_minute, pair_per_day, mac_per_day, bytes_per_day, ctl_per_minute, ctl_per_day}`. `422 invalid` for a number outside its range. A history line `mac_limits` |
 
 The admin history (`GET /admin/api/history`) gets the kinds `mac_signin`, `mac_signout`, `mac_workspace` (a workspace
@@ -1375,6 +1376,7 @@ Fields added to older objects:
   was seen in the last 60 s (`GET /v1/mac/devices` has the live value). `phones`
   of a person never lists a Mac.
 - **Phones** (`GET /admin/api/phones`): a Mac is an item with `kind: "computer"`, `paired` = signed in, `workspaces: []`.
+  A signed-out Mac counts as `offline` in `counts` and `state`, never as `waiting`.
   `DELETE /admin/api/phones/<id>` removes it like any device; use Block to refuse its key too.
 
 **What the relay sees, and what it does not.** It sees which workspace uses which Mac, the action name, the times,
