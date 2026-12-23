@@ -12,7 +12,7 @@ import json
 import re
 from pathlib import Path
 
-from orch import net, relay, tickets
+from orch import net, relay, thanks, tickets
 from orch.errors import Refused
 from orch.text import at_word, clean_untrusted
 
@@ -170,6 +170,7 @@ def record_sent(root: Path, msg: dict) -> None:
         and str(msg["to"]).startswith("ws_")
         and "ticket" in entry
         and not {"update", "group"} & set(body)
+        and not thanks.only_thanks(body.get("text"))  # ORCH-4720: nobody answers a thank-you
     ):
         # ORCH-2348: a text or file of ours to one workspace about a ticket: an answer is looked for (and the
         # person asked when none comes). Never a group copy or a status note, and no line from before this.
