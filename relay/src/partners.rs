@@ -167,7 +167,17 @@ pub fn read_statement(
         return Err(StmtError::BadField("created_ms"));
     }
     for (k, v) in &m {
-        if !matches!(k.as_str(), "v" | "created_ms") && !v.is_string() {
+        let ok = match k.as_str() {
+            "v" | "created_ms" => true,
+            // ORCH-3386: the number of a link statement
+            "ver" => {
+                v.is_i64()
+                    && v.as_i64()
+                        .is_some_and(|n| (1..=msgsig::MAX_SAFE_INT).contains(&n))
+            }
+            _ => v.is_string(),
+        };
+        if !ok {
             return Err(StmtError::BadField("fields"));
         }
     }
@@ -259,6 +269,9 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     )?;
     // ORCH-3728: a Remove note their relay did not get yet (sent again by `retry_notes`)
     let _ = c.execute("ALTER TABLE partners ADD COLUMN pending_note TEXT", []);
+    // ORCH-5026: the same for pause and resume (due since `note_due_at`) and for our accept (due since `accept_due_at`)
+    let _ = c.execute("ALTER TABLE partners ADD COLUMN note_due_at INTEGER", []);
+    let _ = c.execute("ALTER TABLE partners ADD COLUMN accept_due_at INTEGER", []);
     Ok(())
 }
 
@@ -331,6 +344,7 @@ pub fn blocked_at(c: &Connection, key: &[u8]) -> rusqlite::Result<Option<i64>> {
 pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
     clean_log(c)?;
     expire_waiting(c)?;
+    crate::fedlinks::sweep(c)?;
     crate::fed::sweep(c)
 }
 
@@ -608,7 +622,7 @@ pub(crate) fn me(app: &AppState, c: &Connection) -> Res<Me> {
     })
 }
 
-fn sign(me: &Me, purpose: &str, bytes: &[u8]) -> String {
+pub(crate) fn sign(me: &Me, purpose: &str, bytes: &[u8]) -> String {
     b64(&me
         .sign
         .sign(&relaycard::signature_input(purpose, bytes))
@@ -711,7 +725,11 @@ async fn fetch_card(inv: &InviteText) -> Result<(Card, Vec<u8>), ApiError> {
 }
 
 /// POST a statement to the other relay. `Ok((status, answer))` when it answered at all.
-async fn post_to(origin: &str, path: &str, body: &Value) -> Result<(u16, Value), String> {
+pub(crate) async fn post_to(
+    origin: &str,
+    path: &str,
+    body: &Value,
+) -> Result<(u16, Value), String> {
     // ORCH-3988: a refusal before anything went out is marked, so a caller knows it changed nothing there
     let not_sent = |e: String| format!("{NOT_SENT} ({e})");
     let u = reachable(&format!("{origin}{path}")).map_err(not_sent)?;
@@ -747,63 +765,110 @@ fn never_sent(e: &str) -> bool {
     e == NO_CONNECT || e.starts_with(NOT_SENT)
 }
 
-/// A Remove note is sent again (`retry_notes`) for this long after the Remove.
+/// A note or accept their relay did not get is sent again (`retry_notes`) for this long after the admin's click.
 pub const NOTE_RETRY_TTL: i64 = 7 * 86400;
 
-/// ORCH-3728: send every Remove note their relay has not got yet again (called by the idle sweep), so a relay that
-/// was down when its partner was removed still learns it. Each note gets a new, later time.
+/// One signed note (or accept) ready to send.
+struct Note {
+    origin: String,
+    path: &'static str,
+    typ: &'static str,
+    body: Value,
+    /// The time in a state note (`us_note_ms`), 0 for an accept.
+    ms: i64,
+}
+
+/// The accept (`accept` true) or the state note this partner still has to get, if one is due, with a new time.
+fn due_note(app: &AppState, id: &str, accept: bool) -> Res<Option<Note>> {
+    let c = app.db.lock().unwrap();
+    let since = now() - NOTE_RETRY_TTL;
+    let typ = if accept {
+        c.query_row(
+            "SELECT 'accept' FROM partners WHERE id=?1 AND state!='removed' AND accept_due_at>?2",
+            params![id, since],
+            |r| r.get::<_, String>(0),
+        )
+    } else {
+        c.query_row(
+            "SELECT pending_note FROM partners WHERE id=?1 AND ((state='removed' AND pending_note='removed'
+                AND ended_at>?2) OR (state='active' AND pending_note IN ('paused','resumed') AND note_due_at>?2))",
+            params![id, since],
+            |r| r.get(0),
+        )
+    }
+    .optional()?;
+    let Some(typ) = typ else { return Ok(None) };
+    let me = me(app, &c)?;
+    let Some(r) = get_row(&c, &app.key, id)? else {
+        return Ok(None);
+    };
+    let Some(origin) = r.card.as_ref().map(|c| c.origin.clone()) else {
+        return Ok(None);
+    };
+    if accept {
+        return Ok(Some(Note {
+            origin,
+            path: "/fed/v1/accept",
+            typ: "accept",
+            body: accept_body(&me, &r),
+            ms: 0,
+        }));
+    }
+    let typ = NOTE_STATES
+        .into_iter()
+        .find(|s| *s == typ)
+        .ok_or_else(|| internal("note state"))?;
+    let ms = now_ms().max(r.us_note_ms + 1);
+    c.execute(
+        "UPDATE partners SET us_note_ms=?2 WHERE id=?1",
+        params![id, ms],
+    )?;
+    Ok(Some(Note {
+        origin,
+        path: "/fed/v1/state",
+        typ,
+        body: state_body(&me, &r, typ, ms),
+        ms,
+    }))
+}
+
+/// ORCH-3728, ORCH-5026: send every accept, pause, resume and Remove note their relay has not got yet again (called
+/// by the idle sweep), so a relay that was down for a moment still learns it and both sides agree. The accept goes
+/// first: their relay takes a pause only from a connected partner.
 pub async fn retry_notes(app: &AppState) {
-    let jobs: Vec<(String, String, Value)> = {
+    let ids: Vec<String> = {
         let c = app.db.lock().unwrap();
-        let Ok(me) = me(app, &c) else { return };
-        let ids: Vec<String> = match c
-            .prepare("SELECT id FROM partners WHERE state='removed' AND pending_note IS NOT NULL AND ended_at>?1")
-            .and_then(|mut st| {
-                st.query_map([now() - NOTE_RETRY_TTL], |r| r.get(0))?
-                    .collect::<Result<_, _>>()
-            }) {
+        match c
+            .prepare("SELECT id FROM partners WHERE pending_note IS NOT NULL OR accept_due_at IS NOT NULL")
+            .and_then(|mut st| st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>())
+        {
             Ok(v) => v,
             Err(e) => {
                 tracing::warn!("partner notes: {e}");
                 return;
             }
-        };
-        let mut jobs = vec![];
-        for id in ids {
-            let Ok(Some(r)) = get_row(&c, &app.key, &id) else {
-                continue;
-            };
-            let Some(origin) = r.card.as_ref().map(|c| c.origin.clone()) else {
-                continue;
-            };
-            let ms = now_ms().max(r.us_note_ms + 1);
-            if c.execute(
-                "UPDATE partners SET us_note_ms=?2 WHERE id=?1",
-                params![id, ms],
-            )
-            .is_err()
-            {
-                continue;
-            }
-            jobs.push((id, origin, state_body(&me, &r, "removed", ms)));
         }
-        jobs
     };
-    for (id, origin, body) in jobs {
-        deliver(app, &id, &origin, "/fed/v1/state", body, "removed").await;
+    for id in ids {
+        for accept in [true, false] {
+            match due_note(app, &id, accept) {
+                Ok(Some(n)) => {
+                    // An accept they did not get: a state note would not arrive either, the next sweep sends both.
+                    if !deliver(app, &id, n).await && accept {
+                        break;
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!("partner notes: {}", e.message),
+            }
+        }
     }
 }
 
 /// Send a signed state note (or accept) and record how it went on the partner row.
-async fn deliver(
-    app: &AppState,
-    id: &str,
-    origin: &str,
-    path: &str,
-    body: Value,
-    typ: &str,
-) -> bool {
-    let res = post_to(origin, path, &body).await;
+async fn deliver(app: &AppState, id: &str, n: Note) -> bool {
+    let typ = n.typ;
+    let res = post_to(&n.origin, n.path, &n.body).await;
     let c = app.db.lock().unwrap();
     let (ok, why) = match &res {
         Ok((200, _)) => (true, String::new()),
@@ -818,19 +883,28 @@ async fn deliver(
         ),
         Err(e) => (false, e.clone()),
     };
-    // A Remove note stays due until their relay answered it for good (taken, or they hold no such partner).
-    // Not sent, busy, down and a clock refusal are sent again (ORCH-3988: a 401 "clock" is not final).
-    if typ == "removed" {
-        let again = match &res {
-            Err(_) => true,
-            Ok((s, v)) => {
-                matches!(*s, 408 | 429) || *s >= 500 || (*s == 401 && peer_code(v) == "clock")
-            }
+    // It is due from the admin's click and stays due until their relay answered it for good (taken, or they hold no
+    // such partner). Not sent, busy, down and a clock refusal are sent again (ORCH-3988: a 401 "clock" is not
+    // final), and so is a pause that came before our accept (409 "wrong_state").
+    let again = match &res {
+        Err(_) => true,
+        Ok((s, v)) => {
+            matches!(*s, 408 | 429)
+                || *s >= 500
+                || (*s == 401 && peer_code(v) == "clock")
+                || (*s == 409 && peer_code(v) == "wrong_state")
+        }
+    };
+    if !again {
+        let _ = if typ == "accept" {
+            c.execute("UPDATE partners SET accept_due_at=NULL WHERE id=?1", [id])
+        } else {
+            // Only the newest note settles it: a click during this send has its own note, still due.
+            c.execute(
+                "UPDATE partners SET pending_note=NULL, note_due_at=NULL WHERE id=?1 AND us_note_ms=?2",
+                params![id, n.ms],
+            )
         };
-        let _ = c.execute(
-            "UPDATE partners SET pending_note=?2 WHERE id=?1",
-            params![id, again.then_some("removed")],
-        );
     }
     if ok {
         let _ = c.execute(
@@ -1030,6 +1104,7 @@ pub fn router(app: AppState) -> Router<AppState> {
         .route("/fed/v1/hello", post(hello))
         .route("/fed/v1/accept", post(accept))
         .route("/fed/v1/state", post(state_note))
+        .route(crate::fedlinks::LINK_PATH, post(crate::fedlinks::link_note))
         .layer(DefaultBodyLimit::max(MAX_FED_BODY))
         // ORCH-3385: deliver has its own body cap (1 MiB); the same gate stands in front of it
         .merge(crate::fed::router())
@@ -1415,7 +1490,7 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
 
 /// The common checks of a statement from a partner (accept, state): body, the live partner it names, block list,
 /// signature by its pinned key, addressed to us, its connection, its time.
-fn partner_statement(
+pub(crate) fn partner_statement(
     app: &AppState,
     c: &Connection,
     body: &[u8],
@@ -1600,6 +1675,18 @@ async fn state_note(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>
         }
     }
     log(&c, Some(&row.id), "in", st, "ok", "");
+    // ORCH-3386: our linked workspaces see it, and texts of a removed partner end
+    if row.state == "active" {
+        crate::fedlinks::hint(&app, &c, &row.id)?;
+    }
+    if st == "removed" {
+        crate::fed::sweep(&c)?;
+        crate::fed::tell_senders(&app, &c)?;
+    }
+    drop(c);
+    if st == "resumed" {
+        crate::fed::wake(&app, &row.id);
+    }
     Ok(Json(json!({"ok": true})))
 }
 
@@ -1616,6 +1703,14 @@ pub fn admin_router() -> Router<AppState> {
         .route("/admin/api/partners/accept", post(admin_accept_invite))
         .route("/admin/api/partners/log.csv", get(admin_log_csv))
         .route("/admin/api/partners/:id", get(admin_get))
+        .route(
+            "/admin/api/partners/:id/links",
+            post(crate::fedlinks::admin_share),
+        )
+        .route(
+            "/admin/api/partners/:id/links/:link",
+            post(crate::fedlinks::admin_change),
+        )
         .route("/admin/api/partners/:id/:action", post(admin_action))
 }
 
@@ -1670,8 +1765,12 @@ async fn admin_list(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
     let items: Vec<Value> = rows
         .iter()
         .filter(|r| seen.insert(r.relay_id.clone()))
-        .map(|r| row_json(r, &code))
-        .collect();
+        .map(|r| {
+            let mut v = row_json(r, &code);
+            v["offers"] = crate::fedlinks::offers(&c, r)?.into(); // links their admin offers (ORCH-3386)
+            Ok(v)
+        })
+        .collect::<rusqlite::Result<_>>()?;
     let invites: Vec<Value> = c
         .prepare(
             "SELECT id, label, created_at, expires_at, used_at, cancelled_at, tries FROM partner_invites
@@ -1997,6 +2096,7 @@ async fn admin_get(
     let r = get_row(&c, &app.key, &id)?.ok_or_else(|| not_found("No such partner."))?;
     let mut v = row_json(&r, &our_code(&app, &c));
     v["log"] = log_lines(&c, Some(&id), 20)?.into();
+    v["links"] = crate::fedlinks::list_json(&c, &r)?.into();
     v["items"] = crate::fed::counts(&c, &id);
     Ok(Json(v))
 }
@@ -2143,7 +2243,7 @@ async fn admin_action(
             )?;
             Ok(ms)
         };
-        let what: Option<(&str, &str)> = match action.as_str() {
+        let what: Option<(&'static str, &'static str)> = match action.as_str() {
             "confirm" => {
                 if !live {
                     return Err(conflict(
@@ -2161,8 +2261,8 @@ async fn admin_action(
                 }
                 let active = r.theirs_ok;
                 c.execute(
-                    "UPDATE partners SET ours_ok=1, state=?2, accepted_at=COALESCE(accepted_at, ?3) WHERE id=?1",
-                    params![id, if active || r.state == "active" { "active" } else { "waiting" }, active.then_some(t)],
+                    "UPDATE partners SET ours_ok=1, state=?2, accepted_at=COALESCE(accepted_at, ?3), accept_due_at=?4 WHERE id=?1",
+                    params![id, if active || r.state == "active" { "active" } else { "waiting" }, active.then_some(t), t],
                 )?;
                 log(&c, Some(&id), "admin", "confirm", "ok", "codes match");
                 Some(("/fed/v1/accept", "accept"))
@@ -2174,12 +2274,14 @@ async fn admin_action(
                     ));
                 }
                 let p = action == "pause";
+                let st = if p { "paused" } else { "resumed" };
+                // ORCH-5026: like Remove, the note is due before it is sent; it takes the place of an older one
                 c.execute(
-                    "UPDATE partners SET paused_us=?2 WHERE id=?1",
-                    params![id, p as i64],
+                    "UPDATE partners SET paused_us=?2, pending_note=?3, note_due_at=?4 WHERE id=?1",
+                    params![id, p as i64, st, t],
                 )?;
                 log(&c, Some(&id), "admin", &action, "ok", "");
-                Some(("/fed/v1/state", if p { "paused" } else { "resumed" }))
+                Some(("/fed/v1/state", st))
             }
             "remove" => {
                 if !live {
@@ -2216,15 +2318,26 @@ async fn admin_action(
         };
         // ORCH-3385: texts waiting for a partner that was just removed or blocked are dropped at once
         crate::fed::sweep(&c)?;
+        crate::fed::tell_senders(&app, &c)?;
+        if r.state == "active" {
+            crate::fedlinks::hint(&app, &c, &id)?; // ORCH-3386
+        }
         match (what, me) {
             (None, _) => None,
             (Some((path, typ)), Ok(me)) => {
-                let body = if path == "/fed/v1/accept" {
-                    accept_body(&me, &r)
+                let (body, ms) = if path == "/fed/v1/accept" {
+                    (accept_body(&me, &r), 0)
                 } else {
-                    state_body(&me, &r, typ, next_ms(&c)?)
+                    let ms = next_ms(&c)?;
+                    (state_body(&me, &r, typ, ms), ms)
                 };
-                Some((origin, path, body, typ))
+                Some(Note {
+                    origin,
+                    path,
+                    typ,
+                    body,
+                    ms,
+                })
             }
             (Some((_, typ)), Err(e)) => {
                 let why = format!("this relay cannot sign: {}", e.message);
@@ -2238,7 +2351,7 @@ async fn admin_action(
         }
     };
     let told = match note {
-        Some((origin, path, body, typ)) => deliver(&app, &id, &origin, path, body, typ).await,
+        Some(n) => deliver(&app, &id, n).await,
         None => false,
     };
     let c = app.db.lock().unwrap();

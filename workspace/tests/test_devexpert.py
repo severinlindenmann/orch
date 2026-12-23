@@ -181,7 +181,7 @@ def test_judgement_lines_and_stable_fingerprint():
         "merge": {"count": 3, "median_h": 7.5, "max_h": 9},
     }
     lines = de.judgement(s)
-    assert lines[0] == "PR 1 open 30 h (draft)"  # a title written by a person is never copied
+    assert lines[0] == "open over a day: PR 1 (30 h, draft)"  # a title written by a person is never copied
     assert any("PR 4 conflicts with develop" in x for x in lines)
     assert any("A-1 and A-2 wait on each other" in x for x in lines)
     assert any("open-to-merge took 7.5 h" in x for x in lines)
@@ -334,7 +334,7 @@ def test_review_ticket_once_a_day_on_the_small_model(proj, role, starts):
     assert (
         modelpick.pick(tickets.load(proj, rv["id"]))[0] == "sonnet"
     )  # findings ("flaky?") stay out of the note
-    assert any("PR 1 open" in x for x in _notes(proj, rv["id"]))
+    assert any("open over a day: PR 1 (" in x for x in _notes(proj, rv["id"]))
     # a new finding the same day: a line on the open review ticket, no second ticket
     gh.prs_.append({"number": 2, "createdAt": "2026-11-15T10:00:00Z", "title": "older"})
     _pass(proj, gh, "2026-11-17T12:00:00Z")
@@ -668,8 +668,8 @@ def test_overlap_one_line_per_cluster_and_skips_shared_files():
         11: ["workspace/src/orch/tickets.py", "workspace-addons/dashboard/src/orch_dashboard/actions.py"],
         12: ["workspace-addons/dashboard/src/orch_dashboard/actions.py"],
         13: ["workspace/src/orch/tickets.py"],
-        20: ["contracts/relay-api.md"],
-        21: ["contracts/relay-api.md", "DESIGN.md"],
+        20: ["relay/src/main.rs"],
+        21: ["relay/src/main.rs", "DESIGN.md"],
         30: ["workspace/src/orch_ui/static/gallery.html", "a/DESIGN.md", "b/SKILL.md"],
         31: ["workspace-addons/dashboard/src/orch_dashboard/static/app.js", "x/data.py", "b/SKILL.md"],
         32: ["workspace-addons/dashboard/src/orch_dashboard/static/app.js", "x/data.py"],
@@ -684,7 +684,7 @@ def test_overlap_one_line_per_cluster_and_skips_shared_files():
             ],
             "count": 2,
         },
-        {"prs": [20, 21], "files": ["contracts/relay-api.md"], "count": 1},
+        {"prs": [20, 21], "files": ["relay/src/main.rs"], "count": 1},
     ]
     s = {"stale_prs": [], "overlaps": ov, "conflicting": [], "reruns": [], "duplicates": [], "waiting": [],
          "cancel_streaks": [], "branch": "develop", "merge": None}  # fmt: skip
@@ -692,5 +692,95 @@ def test_overlap_one_line_per_cluster_and_skips_shared_files():
     assert lines == [
         "PRs 10, 11, 12 and 13 overlap in 2 file(s), e.g. workspace/src/orch/tickets.py, "
         "workspace-addons/dashboard/src/orch_dashboard/actions.py: bundle them or merge in order",
-        "PRs 20 and 21 overlap in 1 file(s), e.g. contracts/relay-api.md: bundle them or merge in order",
+        "PRs 20 and 21 overlap in 1 file(s), e.g. relay/src/main.rs: bundle them or merge in order",
     ]
+
+
+# ---------------------------------------------------------------- fewer false findings (ORCH-4523)
+
+
+def _pr(n, at="2026-11-17T08:00:00Z", **kw):
+    return {"number": n, "createdAt": at, "headRefName": f"feat/{n}", "mergeable": "MERGEABLE", **kw}
+
+
+class Line:
+    """The merge queue as the pass reads it (mergequeue.Queue)."""
+
+    def __init__(self, *numbers):
+        self.waiting = {f"https://github.com/acme/app/pull/{n}" for n in numbers}
+
+
+OLD = "2026-11-15T09:00:00Z"
+
+
+def test_overlap_ignores_files_everybody_touches():
+    shared = ["workspace/src/orch/cli.py", "x/samples/docs-sample.js", "docs/decisions.md", "contracts/a.md"]
+    assert de.overlaps({1: shared, 2: shared}) == []
+    # a file four pull requests change links none of them; the pair that shares its own file stays
+    files = {1: ["hub.py", "own.py"], 2: ["hub.py", "own.py"], 3: ["hub.py"], 4: ["hub.py"]}
+    assert de.overlaps(files) == [{"prs": [1, 2], "files": ["own.py"], "count": 1}]
+
+
+def test_pull_requests_in_the_merge_queue_are_no_finding():
+    gh = FakeGH()
+    gh.prs_ = [
+        _pr(1, OLD, mergeable="CONFLICTING"),
+        _pr(2, OLD),
+        _pr(3, OLD, headRefName="orch-queue/g1", mergeable="CONFLICTING"),
+    ]
+    gh.files = {1: ["a.py"], 2: ["a.py"], 3: ["a.py"]}
+    s = de.survey(gh, [], 0, T, Line(1))
+    assert de.judgement(s) == ["open over a day: PR 2 (48 h)"]
+    assert s["queued"] == [1] and s["open_prs"] == 3
+    assert "3 open PR(s), 1 of them in the merge queue" in de.note_text(s, [], [], T)
+
+
+def test_a_merge_queue_that_cannot_be_read_is_a_note_line():
+    class Broken:
+        @property
+        def waiting(self):
+            raise Refused("The merge queue could not be read.")
+
+    gh = FakeGH()
+    gh.prs_ = [_pr(1, OLD)]
+    s = de.survey(gh, [], 0, T, Broken())
+    assert s["errors"] == ["The merge queue could not be read."] and len(s["stale_prs"]) == 1
+
+
+def test_sub_tickets_of_one_parent_are_no_duplicates():
+    title = "Make the %s page reopen under one second on GitHub machines"
+    rows = [
+        {"key": "A-1", "title": title % "Insights", "status": "open", "parent": "t_p"},
+        {"key": "A-2", "title": title % "Factory", "status": "open", "parent": "t_p"},
+        {"key": "A-3", "title": title % "Personal", "status": "open"},
+        {"key": "A-4", "title": title % "Personal", "status": "open"},
+    ]
+    pairs = [d["tickets"] for d in de.duplicates(rows)]
+    assert ["A-1", "A-2"] not in pairs and ["A-3", "A-4"] in pairs
+
+
+def test_a_closed_ticket_with_an_open_pull_request_is_one_finding(proj, role, starts, new_ticket):
+    url = "https://github.com/acme/app/pull/"
+    lost, dropped, held, helped = (new_ticket(x) for x in ("Lost", "Dropped", "Held", "Helped"))
+    for tid, n in ((lost, 1), (dropped, 2), (held, 3), (held, 4), (helped, 4), (lost, 5)):
+        tickets.ref_add(proj, tid, f"{url}{n}{'/files' if n == 2 else ''}", "human:t")
+    for tid, status in ((lost, "done"), (dropped, "dropped"), (held, "done")):
+        t = tickets.load(proj, tid)
+        t["status"] = status
+        (proj / ".orch" / "tickets" / f"{tid}.json").write_text(json.dumps(t), encoding="utf-8")
+    gh = FakeGH()
+    gh.prs_ = [_pr(1, OLD, mergeable="CONFLICTING"), _pr(2), _pr(4), _pr(5), _pr(6)]
+    gh.files = {1: ["a.py"], 4: ["a.py"]}
+    s = de.survey(gh, de._rows(proj), 0, T, Line(5))
+    k = {x: tickets.load(proj, x)["key"] for x in (lost, dropped)}
+    # 4 has an open ticket too, 5 waits in the merge queue, 6 has no ticket: no finding; 1 is said once
+    assert de.judgement(s) == [
+        f"PR 1 is still open but {k[lost]} is closed, and it conflicts with develop: merge it or close it",
+        f"PR 2 is still open but {k[dropped]} is closed: merge it or close it",
+    ]
+
+
+def test_a_burst_of_waiting_jobs_older_than_a_day_is_no_finding():
+    old, new = {"n": 38, "at": "2026-11-16T02:00:00+00:00"}, {"n": 25, "at": "2026-11-17T02:00:00+00:00"}
+    assert de.recent_peak({"2026-11-16": old, "2026-11-17": new}, T) == new
+    assert de.recent_peak({"2026-11-16": old}, T) is None

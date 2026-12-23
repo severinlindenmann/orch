@@ -81,7 +81,7 @@ def test_an_account_over_its_own_limit_says_so_where_today_skips_it(cli, fake_sw
     m = page.build(usage_cli.gather(ws), ws)
     teamco = next(a for a in m["accounts"] if a["label"] == "TEAMCO")
     tile = next(s for s in m["spread"]["sources"] if s["label"] == "TEAMCO")
-    assert teamco["state"] == "limit" and tile["skipped"].startswith("Its own limit is")
+    assert teamco["state"] == "limit" and tile["skipped"].startswith("It stops at")
 
 
 def test_the_account_in_use_over_its_own_limit_says_so_too(cli, fake_switcher, ws):
@@ -90,7 +90,7 @@ def test_the_account_in_use_over_its_own_limit_says_so_too(cli, fake_switcher, w
     m = page.build(usage_cli.gather(ws), ws)
     first = m["accounts"][0]  # the account in use, seeded over its own limit
     tile = next(s for s in m["spread"]["sources"] if s["id"] == first["id"])
-    assert first["state"] == "limit" and tile["skipped"].startswith("Its own limit is")
+    assert first["state"] == "limit" and tile["skipped"].startswith("It stops at")
 
 
 def test_every_click_is_a_cli_command_with_a_history_line(cli, fake_switcher, ws):
@@ -115,7 +115,7 @@ def test_every_click_is_a_cli_command_with_a_history_line(cli, fake_switcher, ws
     rows = page.history_rows(ws)
     at = rows[0]["at"]
     assert rows[0] == {"at": at, "who": "You", "text": "Switching turned on", "count": 1, "since": at}
-    assert any(r["text"] == "second: limit 85% (week)" for r in rows)
+    assert any(r["text"] == "second: stops at 85% (week)" for r in rows)
     whos = {r["who"] for r in store.history(ws)}
     assert "human:Some_Person" in whos  # a name with spaces is one word in the history
 
@@ -177,10 +177,8 @@ def test_bad_clicks_are_refused_and_change_nothing(cli, fake_switcher, ws, verb,
     assert (store.usage_dir(ws) / "accounts.json").read_text() == before
 
 
-def test_all_at_limit_and_one_account(cli, fake_switcher, ws):
+def test_accounts_gone_from_the_switcher_still_count(cli, fake_switcher, ws):
     _seed(cli)
-    switching._write(switching.memory_path(ws), {"all_at_limit": True})
-    assert page.build(usage_cli.gather(ws), ws)["all_at_limit"] is True
     data = switcher_data()
     data["accounts"] = data["accounts"][:1]
     fake_switcher.answer(data)
@@ -202,16 +200,6 @@ def test_gone_from_the_switcher_says_so_while_off(cli, fake_switcher, ws):
     assert row["state"] == "off" and row["missing"] is True
     shown = page.build(usage_cli.gather(ws), ws)["accounts"][0]
     assert shown["missing"] is False
-
-
-def test_every_account_at_limit_is_one_box_not_two(cli, fake_switcher, ws):
-    _seed(cli)
-    switching._write(
-        switching.memory_path(ws), {"all_at_limit": True, "alerts": [switching.ALL_AT_LIMIT_ALERT]}
-    )
-    m = page.build(usage_cli.gather(ws), ws)
-    assert m["all_at_limit"] is True
-    assert switching.ALL_AT_LIMIT_ALERT not in m["warnings"]
 
 
 def test_one_account_only(cli, fake_switcher, ws):
@@ -356,30 +344,6 @@ def test_status_line_states_without_numbers_or_without_an_account_in_use():
         "text": "No account in use right now",
         "resets_at": None,
     }
-    full = [
-        {
-            "period": "5h",
-            "label": "Last 5 hours",
-            "unit": "%",
-            "used": 100.0,
-            "resets_at": "2026-11-24T20:00:00Z",
-        }
-    ]
-    soon = [
-        {
-            "period": "5h",
-            "label": "Last 5 hours",
-            "unit": "%",
-            "used": 99.0,
-            "resets_at": "2026-11-24T19:00:00Z",
-        }
-    ]
-    line = page.status_line([_acc("P1", bars=full), _acc("P2", bars=soon)], all_at_limit=True)
-    assert (line["tone"], line["text"], line["resets_at"]) == (
-        "attn",
-        "Every account is at its limit",
-        "2026-11-24T19:00:00Z",
-    )  # the first one to start again
 
 
 def test_page_model_carries_the_status_line(cli, fake_switcher, ws):

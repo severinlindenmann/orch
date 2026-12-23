@@ -15,6 +15,48 @@ use rusqlite::{params, params_from_iter, Connection};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
+const PORTAL: &str = include_str!("../web/portal.html");
+
+/// ORCH-4843: the admin page runs only its own files and its one inline script (named by its hash, so a changed page
+/// needs no edit here), and nothing may frame it.
+fn portal_csp() -> &'static str {
+    static CSP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CSP.get_or_init(|| {
+        use base64::Engine;
+        use sha2::Digest;
+        let hashes: String = PORTAL
+            .split("<script>")
+            .skip(1)
+            .filter_map(|p| p.split_once("</script>"))
+            .map(|(js, _)| {
+                let h = sha2::Sha256::digest(js.as_bytes());
+                let h = base64::engine::general_purpose::STANDARD.encode(h);
+                format!(" 'sha256-{h}'")
+            })
+            .collect();
+        format!(
+            "default-src 'none'; script-src 'self'{hashes}; style-src 'self'; img-src 'self' data: blob:; \
+             connect-src 'self'; font-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+        )
+    })
+}
+
+/// On every answer of the admin listener: no framing, no type guessing, no address passed on.
+async fn shut_in(mut r: axum::response::Response) -> axum::response::Response {
+    use axum::http::HeaderValue;
+    let h = r.headers_mut();
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    r
+}
+
 pub fn router(app: AppState) -> Router {
     Router::new()
         .route("/health", get(|| async { crate::util::health_text() }))
@@ -24,7 +66,12 @@ pub fn router(app: AppState) -> Router {
         )
         .route(
             "/admin",
-            get(|| async { Html(include_str!("../web/portal.html")) }),
+            get(|| async {
+                (
+                    [(header::CONTENT_SECURITY_POLICY, portal_csp())],
+                    Html(PORTAL),
+                )
+            }),
         )
         .route(
             "/admin/style.css",
@@ -176,6 +223,7 @@ pub fn router(app: AppState) -> Router {
             (StatusCode::NOT_FOUND, Html(crate::api::not_available())).into_response()
         })
         .layer(DefaultBodyLimit::max(21 * 1024 * 1024))
+        .layer(axum::middleware::map_response(shut_in))
         .with_state(app)
 }
 
@@ -339,9 +387,20 @@ async fn add_ws(
     })?;
     let desc = parse_description(&v["description"])?;
     let lk = crate::look::parse(&v)?;
-    let id = rand_id("ws_", 10);
     let token = rand_token("orn_", 32);
     let mut c = app.db.lock().unwrap();
+    // ORCH-3386: never an id a partner's linked workspace has
+    let id = loop {
+        let id = rand_id("ws_", 10);
+        let used: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM fed_links WHERE remote_ws=?1)",
+            [&id],
+            |r| r.get(0),
+        )?;
+        if !used {
+            break id;
+        }
+    };
     // One transaction: a bad group (or a taken new group name) creates nothing.
     let tx = c.transaction()?;
     let grp = match (v.get("group"), v.get("new_group")) {
@@ -594,6 +653,7 @@ async fn del_ws(
         "DELETE FROM phone_mutes WHERE ws=?1",
         // sign in with the relay (signin.rs): rights on it, its flows and codes
         "DELETE FROM person_rights WHERE workspace=?1",
+        "DELETE FROM person_hidden WHERE workspace=?1",
         "DELETE FROM signin_flows WHERE workspace=?1",
         "DELETE FROM signin_codes WHERE workspace=?1",
         // its own keys of shared model gateways (gateways.rs)
