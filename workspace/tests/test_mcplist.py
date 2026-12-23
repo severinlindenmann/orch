@@ -260,6 +260,7 @@ def _on_door(name):
         "url": f"http://r_1.orch-mcp-door.invalid/{name}",
         "enabled": True,
         "bearer_token_env_var": "ORCH_MCP_KEY",
+        "tool_timeout_sec": 600,  # a call may wait for the person to sign in again (ORCH-4619)
     }
 
 
