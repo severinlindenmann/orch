@@ -214,7 +214,7 @@ def _existing(root: Path, folder: Path) -> dict | None:
     return None
 
 
-def _argv(folder: Path, port: int, mark: str) -> list[str]:
+def _argv(folder: Path, port: int, mark: str, workspace: Path) -> list[str]:
     # this Python (it has the add-on), -I -P: no folder, PYTHON* variable or user site can plant a module
     return [
         sys.executable,
@@ -228,6 +228,8 @@ def _argv(folder: Path, port: int, mark: str) -> list[str]:
         str(port),
         "--mark",
         mark,
+        "--workspace",
+        str(workspace),
     ]
 
 
@@ -299,7 +301,7 @@ def cmd_share(args, root: Path) -> int:
             "schema": store.SCHEMA,
             "id": sid,
             "name": store.clean_name(f"Share {folder.name}"[:80]),
-            "command": _argv(folder, port, mark),
+            "command": _argv(folder, port, mark, root),
             "cwd": ".",
             "auto": False,
             "created_at": store.now(),

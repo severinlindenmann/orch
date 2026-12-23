@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import struct
+import sys
 import tarfile
 import tomllib
 from pathlib import Path
@@ -17,7 +18,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from orch import macheld, net, secretscan, term
+from orch import locks, macheld, net, secretscan, term
 from orch.errors import Refused
 
 MAGIC = b"OPF1"
@@ -698,11 +699,27 @@ def share_file(
     note: str | None = None,
     replace: str | None = None,
     ticket: str | None = None,
+    preview: str | None = None,
+    preview_text: str | None = None,
 ) -> dict:
+    """`preview`: None = the workspace's switch decides (on unless turned off), "off" = none for this share,
+    "on", "page" or "pixelate" = asked for."""
+    from orch import linkpreview, look
+
     note = _note(note)
+    said = _preview_text(preview_text)
+    if preview == "off" and said:
+        raise Refused("--preview-text needs the preview. Leave out --no-preview.")
+    linkpreview.check_mode(path, preview)
+    if (preview not in (None, "off") or said) and not look.link_previews(root):
+        raise Refused(
+            "Chat previews are turned off for this workspace. The person can turn them on in Settings."
+        )
     tid = _ticket_of(root, ticket, path)
     if note:  # R5.2: the note leaves inside the file header; the one scanner first, like the file itself
         secretscan.refuse_if_secret_in(root, {"text": note}, "note")
+    if said:  # leaves unencrypted
+        secretscan.refuse_if_secret_in(root, {"text": said}, "preview text")
     key = None
     if replace:
         _file_id(replace)
@@ -718,6 +735,15 @@ def share_file(
     shown: dict = {}
     content, mime = _file_content(root, path, shown)
     name = path.resolve().name if path.is_dir() else path.name
+    if preview is None and replace:  # what was chosen for this link stays: off, the first page, a mosaic
+        preview = _ledger(root)["files"].get(replace, {}).get("preview")
+        if preview == "off" and said:  # a text was asked for: on again
+            preview = "on"
+    keep = preview or "on"
+    try:
+        linkpreview.check_mode(path, preview)
+    except Refused:  # the new file is of another kind: only its kind now, the choice stays for the next one
+        preview = "on"
     if replace:
         # same key, so the link keeps working; a fresh random IV for the new content
         blob, key = encrypt(content, name, mime, key=key, note=note)
@@ -743,12 +769,41 @@ def share_file(
         note=note,
         ticket=tid,
         **({} if replace else {"shared_at": _now_iso()}),
+        preview=keep,
     )
     res["link"] = f"{res['url']}#k={k}"
     res["name"] = name
     if path.is_dir():
         res["files"], res["skipped"] = shown["files"], shown["skipped"]
+    # last, and never a reason to fail: the file is shared and its link works
+    if preview == "off" or not look.link_previews(root):
+        res["preview"] = {"on": False}
+    else:
+        mode = preview if preview in linkpreview.MODES else None
+        res["preview"] = linkpreview.send(root, _cfg(root), res["id"], path, content, mode, said)
     return res
+
+
+def _preview_action(ident: str) -> dict:
+    return {"label": "Remove preview", "action": {"op": "link.unpreview", "args": {"id": ident}}}
+
+
+def _preview_text(text: str | None) -> str | None:
+    from orch import linkpreview
+
+    text = " ".join((text or "").split())
+    if len(text) > linkpreview.TEXT_MAX:
+        raise Refused(f"The preview text is longer than {linkpreview.TEXT_MAX} characters.")
+    return text or None
+
+
+def preview_off(root: Path, ident: str) -> dict:
+    """Take the chat preview of one link away; the link stays and shows the private card."""
+    _file_id(ident)
+    _api(root, "DELETE", f"/v1/files/{ident}/preview")
+    if ident in _ledger(root)["files"]:
+        _remember(root, ident, preview="off")
+    return {"id": ident, "name": net.read_json(_names_path(root), {}).get(ident), "preview": {"on": False}}
 
 
 def extend(root: Path, ident: str, days: int) -> dict:
@@ -939,6 +994,8 @@ def view(root: Path) -> dict:
         if f.get("shared_at"):
             detail.append({"label": "Shared", "value": _plain(_cap(net.when(f["shared_at"])))})
         detail.append({"label": "End", "value": end})
+        if f.get("preview"):
+            detail.append({"label": "Preview in chats", "value": "On"})
         rows.append(
             (
                 {"pin": marks.get(("file", f["id"])), "at": f.get("shared_at"), "ends": f.get("expires_at")},
@@ -955,6 +1012,7 @@ def view(root: Path) -> dict:
                         {"label": "Copy link", "action": {"op": "link.copy", "args": {"id": f["id"]}}},
                         {"label": "Extend", "action": {"op": "link.extend", "args": {"id": f["id"]}}},
                         _pin_action("link", "id", f["id"], pinned),
+                        *([_preview_action(f["id"])] if f.get("preview") else []),
                         {
                             "label": "Stop sharing",
                             "tone": "bad",
@@ -1650,12 +1708,20 @@ def deploy(
 ) -> dict:
     m = read_manifest(folder)
     q = [x for x in (_life(days, permanent), "new_token=1" if new_token else "") if x]
-    res = _api(
-        root,
-        "PUT",
-        f"/v1/apps/{m['name']}" + (f"?{'&'.join(q)}" if q else ""),
-        pack(folder, reach, auth, root, m["name"]),
-    )
+    # helpers take turns per app (ORCH-4723). app.toml is read again once it is this helper's turn: another
+    # helper may have changed it during the wait, and the answer must say who can open the app that went up
+    with locks.during(root, f"deploy:{m['name']}", say=lambda line: print(line, file=sys.stderr, flush=True)):
+        name, m = m["name"], read_manifest(folder)
+        if m["name"] != name:
+            raise Refused(
+                f"The app's name changed from {name} to {m['name']} while waiting. Deploy it again."
+            )
+        res = _api(
+            root,
+            "PUT",
+            f"/v1/apps/{m['name']}" + (f"?{'&'.join(q)}" if q else ""),
+            pack(folder, reach, auth, root, m["name"]),
+        )
     needs_link = auth if auth is not None else manifest_auth(m)
     res.setdefault("reach", reach or m.get("reach", "public"))
     res["auth"] = needs_link

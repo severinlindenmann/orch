@@ -246,6 +246,10 @@ window.SWIPE_ITEMS=[
   why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'1 step is left',text:'Book the table',fill:'Book the table'},suggest:'no',
   then:'Closes with 1 step not done. Nothing else starts.',/* ORCH-2593: an open step no longer turns Close it off */
   preview:{type:'doc',progress:{done:1,total:2},steps:['Done: Ask the team what they want','Open: Book the table']}},
+ /* ORCH-4615: a result over open sub-tickets: how many are open, and a closing button that says it leaves them open */
+ {id:'d10',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-50',ticketId:'DT-50',ticketTitle:'Summer party',when:'today 09:28',need:'2 of 3 sub-tickets still open',title:'The plan for the day is split into three sub-tickets',
+  okLabel:'Close, leave 2 open',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'2 of 3 sub-tickets still open',text:'Order the food; Send the invitations'},suggest:'no',
+  then:'The ticket is done. Its 2 open sub-tickets stay open.',preview:{type:'doc',progress:{done:1,total:1},steps:['Split the plan into sub-tickets']}},
  {id:'d6',kind:'draft',kindLabel:'Draft',icon:'image',ticket:'DT-29',ticketId:'DT-29',ticketTitle:'Invoice export',task:'d6',about:'Design the export screen',when:'Thu 16:20',title:'Invoice export screen',
   why:'New screen for the October export.',okLabel:'Build it',
   then:'The helper builds the screen. You check it before it is used.',

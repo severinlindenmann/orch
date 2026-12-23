@@ -578,10 +578,18 @@ def put(
         for name, p in _saved(root, e):
             try:
                 res["files"].append(
-                    tickets.attach(root, tid, name, p.read_bytes(), BY, originals=True)["name"]
+                    tickets.attach(
+                        root,
+                        tid,
+                        name,
+                        p.read_bytes(),
+                        BY,
+                        originals=True,
+                        any_type=inbox_place.any_type(e, how),
+                    )["name"]
                 )
             except (Refused, OSError, ValueError) as err:
-                res["failed"].append(f"{name} ({str(err).splitlines()[0][:80]})")
+                res["failed"].append(f"{name} ({str(err).splitlines()[0][:300]})")
                 bad = True  # the item stays waiting in the Inbox with its file: nothing is lost
         for f in e.get("files") or []:
             if not (files_dir(root, e["id"]) / str(f.get("name"))).is_file():

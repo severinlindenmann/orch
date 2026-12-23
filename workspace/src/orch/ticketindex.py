@@ -393,6 +393,16 @@ def children_counts(all_rows: list[dict]) -> dict[str, dict]:
     return out
 
 
+def children(root: Path, tid: str) -> list[dict]:
+    """The rows of one ticket's sub-tickets, by creation time, hidden tickets left out (as rows()). One pass
+    over the look, and only these rows are copied and sorted: rows() copies and sorts every row, 13 ms at
+    10,000 tickets, and every Review card asks for its sub-tickets (ORCH-4889)."""
+    found = (f["row"] for f in _fresh(root).values())
+    out = [dict(r) for r in found if isinstance(r, dict) and r.get("parent") == tid and not r.get("hidden")]
+    out.sort(key=lambda r: (str(r.get("created_at") or ""), r["id"]))
+    return out
+
+
 def no_children() -> dict:
     return {"total": 0, "closed": 0, "open": 0}
 

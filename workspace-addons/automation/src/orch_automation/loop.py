@@ -24,6 +24,7 @@ from .runner import history, load_config, load_state, sdir, update_state
 SORT_PER_PASS = 3  # ORCH-3059: guesses per inbox pass (each one is a short model call)
 OPEN = ("open", "ready", "active", "waiting", "review")
 CLOSED = ("done", "dropped")  # core refuses an agent's write here: nothing to try, or it fails on every pass
+LINE_AGAIN = 31  # seconds to the next pass while the line moves: just over core's pace between two starts
 WAITS_AGAIN = timedelta(minutes=10)  # ORCH-4298: a wait core did not start is asked about again after this
 REPORT_STARTS = 2  # helpers started on new problem-report tickets per pass (the old watcher: 2)
 
@@ -322,6 +323,7 @@ class Scheduler:
         self.last_skill_review: datetime | None = None
         self.wake = threading.Event()  # the listener sets it when something arrived
         self.watch: dict[str, dict] = {}  # tid -> {t0, at, log, hist} for runs started in the last moments
+        self.line_moves = False  # core started a ticket from the line for a free place and more wait in it
         self.last_start: dict = {}  # the last orchcli.run_start answer (its run id)
         sdir(root)
 
@@ -833,23 +835,37 @@ class Scheduler:
         workspace (before, only a full `orch run tend` repeat set up by hand did it). One core call only when a
         wait looks over (startwaits.due); core starts each ticket once. When core started nothing (the usage limit
         holds, a run is still on record), the same waits are asked about again only after WAITS_AGAIN, not every
-        pass. A failure never stops the pass. Returns the ids core started."""
+        pass. A failure never stops the pass. Returns the ids core started.
+        ORCH-4787: the same call moves the line for a free helper place, so it is made on every pass while a
+        ticket stands in line (before, a free place could stay empty until the next full `orch run tend`)."""
         try:
-            due = sorted(startwaits.due(read_tickets(self.root) if rows is None else rows, now))
+            rows = read_tickets(self.root) if rows is None else rows
+            due = sorted(startwaits.due(rows, now))
+            line = startwaits.line_waits(self.root, rows)
+            self.line_moves = False
             if not due:
                 self._waits_idle = None
-                return []
             idle = getattr(self, "_waits_idle", None)
-            if idle and idle[0] == due and now - idle[1] < WAITS_AGAIN:
+            if not line and (not due or (idle and idle[0] == due and now - idle[1] < WAITS_AGAIN)):
                 return []
             res = orchcli.call(self.root, "run", "tend", "--wakes")
             acts = res.get("actions") if isinstance(res, dict) else None
+            # one start at a time (core's pace): with more in line, the next pass comes sooner
+            self.line_moves = bool(
+                isinstance(res, dict)
+                and res.get("queue")
+                and any(isinstance(a, dict) and a.get("action") == "start" for a in acts or [])
+            )
             woke = [
                 a["ticket"]
                 for a in acts or []
                 if isinstance(a, dict) and a.get("done") and a.get("action") == "wake"
             ]
-            self._waits_idle = None if acts else (due, now)
+            if due:
+                other = any(
+                    isinstance(a, dict) and a.get("action") not in ("start", "end") for a in acts or []
+                )
+                self._waits_idle = None if other else (due, now)
             return woke
         except Exception as error:  # noqa: BLE001 - ORCH-3795: one broken look never stops the pass
             print(f"start-after waits: pass failed: {type(error).__name__}: {error}", flush=True)
@@ -1258,6 +1274,8 @@ class Scheduler:
                 if once:
                     return
                 secs = min(self.cfg["interval"], 5) if self.watch else self.cfg["interval"]
+                if self.line_moves:
+                    secs = min(secs, LINE_AGAIN)
                 if sleep is not None:
                     sleep(secs)
                 else:

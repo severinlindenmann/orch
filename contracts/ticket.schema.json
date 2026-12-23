@@ -541,7 +541,7 @@
         "agent": { "$ref": "#/$defs/agent_name" },
         "started": { "$ref": "#/$defs/time" },
         "ended": { "$ref": "#/$defs/time", "description": "Optional. When the run ended. Absent while it runs, or when it never said it ended (its process died)." },
-        "minutes": { "type": "integer", "minimum": 0, "description": "Optional, with ended: whole minutes from started to ended, rounded." },
+        "minutes": { "type": "integer", "minimum": 0, "description": "Optional, with ended: the helper's working time in whole minutes, rounded (pauses left out; from started to ended where the agent tool keeps no conversation)." },
         "tasks": { "type": "array", "maxItems": 200, "items": { "type": "string", "pattern": "^c[0-9]{1,4}$" }, "description": "Optional. The checklist items this run finished (orch check done inside the run), in the order it finished them, each once." }
       }
     },

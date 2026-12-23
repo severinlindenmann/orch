@@ -50,6 +50,22 @@
       "description": "The order of the rows on the space's page: ticket ids and to-do ids, first to last. Rows it does not name come after.",
       "items": { "anyOf": [{ "$ref": "#/$defs/tid" }, { "$ref": "#/$defs/todo" }] }
     },
+    "line": {
+      "type": "array",
+      "maxItems": 200,
+      "description": "Optional (ORCH-4502). Tickets of the space that wait for a free helper of the space, first to start first. A person asked for each start (Run now); orch starts them by itself while the space has room.",
+      "items": {
+        "type": "object",
+        "required": ["ticket", "by"],
+        "additionalProperties": false,
+        "properties": {
+          "ticket": { "$ref": "#/$defs/tid" },
+          "by": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "model": { "type": ["string", "null"], "maxLength": 40 },
+          "at": { "$ref": "#/$defs/time" }
+        }
+      }
+    },
     "log": {
       "type": "array",
       "maxItems": 300,

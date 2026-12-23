@@ -673,6 +673,11 @@ HINTS = {
     "ext unset": _on_ticket,
     "needs": _needs,
     "counts": _counts,
+    "lock take": lambda data, args: (
+        f"use it, then give it back at once: orch lock free {(data or {}).get('name')}"
+    ),
+    "lock free": "go on with your ticket",
+    "lock list": "wait for one and use it alone: orch lock take <name>",
     "tokens": "keep working: orch ticket list",
     "changes": "keep working: orch ticket list",
     "triage": _triage,
@@ -710,6 +715,7 @@ HINTS = {
         "orch publish app <path>" if (d or {}).get("kind") == "app" else "orch publish file <path>"
     ),
     "publish file": "orch publish list  (your shared links and when they end)",
+    "publish preview": "orch publish list",
     "publish extend": "orch publish list",
     "publish app": "orch publish list",
     "publish settings": "orch publish list  (the app's link and settings now)",

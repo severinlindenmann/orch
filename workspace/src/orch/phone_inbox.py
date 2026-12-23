@@ -28,7 +28,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import filemeta, inbox_drop, net, tickets
+from orch import filemeta, inbox_drop, macheld, net, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -205,6 +205,13 @@ def _proposal(root: Path, items: list[dict], cache: dict) -> dict | None:
     return None
 
 
+def _from_mac(root: Path, mid: str, name: str) -> bool:
+    try:
+        return macheld.file_held(root, inbox_drop.file_path(root, mid, name))
+    except (OSError, Refused, ValueError):
+        return True  # cannot be checked
+
+
 def _item(root: Path, it: dict, st: dict, cache: dict, thumbs: bool) -> dict:
     out: dict = {
         "id": it["id"],
@@ -220,9 +227,12 @@ def _item(root: Path, it: dict, st: dict, cache: dict, thumbs: bool) -> dict:
         w = line(it.get("text") if not f else it.get("summary"), 160)
         if w and (not f or w != line(f.get("name"), 160)):
             out["words"] = w
-        if f and (m := _meta(f.get("meta"))):
+        # mac.md §2.1: of a file from This Mac the phone gets its name only, nothing read from it
+        picture = f and f.get("here") and str(f.get("mime") or "").startswith("image/")
+        held = bool(picture) and _from_mac(root, it["id"], str(f.get("name")))
+        if f and not held and (m := _meta(f.get("meta"))):
             out["meta"] = m
-        if thumbs and (th := _thumb(root, it, st)):
+        if thumbs and not held and (th := _thumb(root, it, st)):
             out["thumb"] = th
     if out["where"] == "ticket":
         t = _ticket(root, it["ticket"]["id"], cache)

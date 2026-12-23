@@ -1063,3 +1063,63 @@ def test_delete_them_takes_the_other_computers_removal(machines):
     assert all(repo.safe(b, p).exists() for p in files[6:])
     success(a)
     success(b)
+
+
+def test_keep_mine_never_sends_a_file_from_this_mac(machines):
+    """mac.md §2.1: a choice puts the bytes into the synced copy itself, so it asks too."""
+    from orch import macheld
+
+    a, b, bare = both(machines)
+    save(a, ART, b"base")
+    success(a)
+    success(b)
+    save(a, ART, b"remote")
+    save(b, ART, b"from the mac")
+    success(a)
+    assert run(b)["paused"]["files"] == [ART]
+    macheld.add(b, b"from the mac", "x")
+    tip = remote_sha(bare)
+    with pytest.raises(repo.Refused, match="came from your Mac"):
+        pause.resolve(b, ART, "mine", now=NOW)
+    assert remote_sha(bare) == tip and repo.safe(b, ART).read_bytes() == b"from the mac"
+    result = pause.resolve(b, ART, "theirs", now=NOW)
+    assert not result.get("paused") and not result.get("last_error"), result
+    assert repo.safe(b, ART).read_bytes() == b"remote"
+    kept = [p for p in repo.safe(b, ART).parent.iterdir() if p.read_bytes() == b"from the mac"]
+    assert len(kept) == 1 and not any("(mine" in p for p in tracked(b))  # kept here, not synced
+
+
+@pytest.mark.parametrize("keep", ["mine", "theirs"])
+def test_a_mac_file_the_other_computer_removed_is_not_sent_again(machines, keep):
+    from orch import macheld
+
+    a, b, bare = both(machines)
+    save(a, ART, b"from the mac")
+    success(a)
+    success(b)
+    names = [f"tickets/t_abc123/artifacts/x{n}.txt" for n in range(5)]
+    for name in names:
+        save(a, name, b"more")
+    success(a)
+    success(b)
+    repo.git(a, "rm", "--", ART, *names)
+    hostile(a, bare, ["commit", "-m", "remove"])
+    assert ART in run(b)["paused"]["files"]
+    macheld.add(b, b"from the mac", "x")
+    with pytest.raises(repo.Refused, match="give yours another name"):
+        pause.resolve(b, ART, keep, now=NOW)
+    assert repo.safe(b, ART).read_bytes() == b"from the mac"
+
+
+def test_a_mac_file_never_blocks_a_synced_file_of_the_same_name(machines):
+    from orch import macheld
+
+    a, b, _bare = both(machines)
+    macheld.add(b, b"from the mac", "x")
+    save(b, ART, b"from the mac")
+    save(a, ART, b"remote")
+    success(a)
+    result = run(b)
+    assert not result.get("paused") and not result.get("last_error"), result
+    assert repo.safe(b, ART).read_bytes() == b"from the mac"
+    assert any("kept as it is" in s for s in result["skipped"]), result
