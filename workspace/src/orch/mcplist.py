@@ -835,7 +835,7 @@ def hand_over(
                 if not strict or not own:
                     return argv, note
                 # the tool's own servers stay off all the same (a cloned project's file can hold many)
-                text = _toml({n: {"enabled": False} for n in own})
+                text = _toml({n: _off(server) for n, server in own.items()})
                 if len(text) > MAX_TABLE:
                     raise OwnServersStay(
                         f"{label} has too many MCP servers of its own here to turn them off, so it was not "

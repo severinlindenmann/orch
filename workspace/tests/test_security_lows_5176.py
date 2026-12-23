@@ -61,10 +61,14 @@ def test_accents_and_whole_words_of_another_alphabet_stay_readable(text):
 
 
 def test_a_too_long_list_still_turns_the_tools_own_servers_off(proj, monkeypatch):
-    _admin(proj, {f"s{i}": {"command": "npx", "args": ["y" * 1900]} for i in range(20)})
-    _codex_own(proj, monkeypatch, '[mcp_servers.own1]\ncommand = "x"\n[mcp_servers.s1]\ncommand = "x"\n')
+    _admin(proj, {f"s{i}": {"command": "npx"} for i in range(20)})
+    own = '[mcp_servers.own1]\ncommand = "x"\n[mcp_servers.s1]\nurl = "https://mcp.example.com"\n'
+    _codex_own(proj, monkeypatch, own)
+    monkeypatch.setattr(mcplist, "MAX_TABLE", 200)  # room for the two of its own, not for the 20 beside them
     argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
-    assert _table(argv) == {"own1": {"enabled": False}, "s1": {"enabled": False}}
+    # each with a stand-in program or address: an entry with neither stops Codex from starting (ORCH-4618)
+    off = {"own1": {"enabled": False, "command": "off"}, "s1": {"enabled": False, "url": "http://127.0.0.1"}}
+    assert _table(argv) == off
     assert "too long" in note
 
 

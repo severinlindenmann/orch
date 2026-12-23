@@ -376,8 +376,7 @@ def test_codex_table_survives_too_many_own_servers(proj, monkeypatch):
     with pytest.raises(mcplist.Refused, match="too many MCP servers of its own"):
         mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
     mcplist.set_tool_mcp(proj, "on")  # they may stay: only a note
-    many_ours = {f"s{i}": {"command": "x" * 290, "args": ["y" * 1900]} for i in range(20)}
-    _admin(proj, many_ours)
+    monkeypatch.setattr(mcplist, "MAX_TABLE", 40)  # shorter than the workspace's one server
     argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
     assert argv == CODEX and "too long" in note
 
