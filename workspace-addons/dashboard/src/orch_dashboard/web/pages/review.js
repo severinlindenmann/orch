@@ -737,7 +737,7 @@ function reviewWaitsTiles() {
   const n = reviewWaitsCount(cards);
   const tile = (g, label, line) => h('div', {className:'stat-tile', 'data-review-tile':g}, h('span', {className:'stat-label'}, label), h('span', {className:'stat-value'}, String(n[g])), h('span', {className:'stat-delta'}, line));
   return h('div', {className:'stat-row', 'data-key':'review-waits', role:'group', 'aria-label':'What waits'},
-    tile('work', 'Work waits', n.work ? 'Your answer gets work moving again.' : 'Nothing holds up work.'),
+    tile('work', 'Work waits', n.work ? 'Answer these first.' : 'Nothing holds up work.'),
     tile('result', 'Results to look at', n.result ? 'Finished work, ready for your check.' : 'No result waits.'),
     tile('can_wait', 'Can wait', n.can_wait ? 'Nothing else waits on these.' : 'Nothing is put off.'));
 }

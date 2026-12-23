@@ -215,13 +215,13 @@ def test_what_waits_is_read_from_facts_not_from_the_card_kind():
     assert attention.waits_of(ask, open_step) == {
         "group": "work",
         "name": "Work waits",
-        "holds": "holds the next step",
+        "holds": "holds a step",
     }
-    assert attention.waits_of({**ask, "task": "c1"}, open_step)["holds"] == "holds its step"
     assert attention.waits_of(ask, all_done, ["DEM-4"])["holds"] == "holds DEM-4"
     assert attention.waits_of(ask, all_done, ["DEM-4", "DEM-5"])["holds"] == "holds 2 tickets"
     # orch's own hold, work that stopped and a release are work; a new request starts nothing yet
-    assert attention.waits_of({**ask, "asked_by": "agent:release-keeper"}, all_done)["holds"] == "holds a release"
+    keeper = {**ask, "asked_by": "agent:release-keeper"}
+    assert attention.waits_of(keeper, all_done)["holds"] == "holds a release"
     assert attention.waits_of({"card_kind": {"kind": "put_live", "lane": "click"}})["group"] == "work"
     assert attention.waits_of({"card_kind": {"kind": "stuck", "lane": "holds_up"}})["holds"] == "work stopped"
     assert attention.waits_of({**ask, "new_request": True}, open_step)["group"] == "can_wait"
@@ -251,8 +251,8 @@ def test_review_list_orders_by_what_waits(proj, run, new_ticket):
     """Work waits first, then results, then what can wait; the list says what a card holds."""
 
     def ask(tid, text):
-        args = ["ask", tid, text, "--option", "Yes", "--option", "No", "--recommend", "Yes", "--by", "agent:x"]
-        assert run(*args)[0] == 0
+        answers = ["--option", "Yes", "--option", "No", "--recommend", "Yes"]
+        assert run("ask", tid, text, *answers, "--by", "agent:x")[0] == 0
 
     idle = new_ticket("Rename the settings groups")  # no step: nothing waits on its question
     ask(idle, "Use four groups?")
@@ -263,7 +263,7 @@ def test_review_list_orders_by_what_waits(proj, run, new_ticket):
     assert [(c["ticket"], c["waits"]["group"]) for c in cards] == [(busy, "work"), (idle, "can_wait")]
     code, out, _ = run("review", "list")
     lines = out.splitlines()
-    assert code == 0 and lines[1] == "Work waits" and lines[2].endswith("(holds the next step)")
+    assert code == 0 and lines[1] == "Work waits" and lines[2].endswith("(holds a step)")
     assert lines[3] == "Can wait" and "Use four groups?" in lines[4]
     # a ticket that waits on the idle one makes its question hold work
     assert run("wait", busy, "--on", f"ticket:{idle}", "--by", "agent:x")[0] == 0

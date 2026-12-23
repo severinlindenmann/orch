@@ -278,7 +278,14 @@ window.SWIPE_ONE={id:'one1',kind:'choice',kindLabel:'Choose',icon:'cards',ticket
  const put=list=>list.forEach(it=>{const [n,i,l]=of(it);it.kindLabel=n;it.icon=i;it.lane=l;it.laneName=LANE[l];
   if(it.kind==='check'&&it.preview&&it.preview.headline){it.title=it.preview.headline;delete it.preview.headline}});
  put(window.SWIPE_ITEMS);if(window.SWIPE_ONE)put([window.SWIPE_ONE]);
- window.SWIPE_ITEMS=window.SWIPE_ITEMS.map((it,i)=>[it,i]).sort((a,b)=>ORDER.indexOf(a[0].lane)-ORDER.indexOf(b[0].lane)||a[1]-b[1]).map(x=>x[0])})();
+ /* ORCH-5059: the list goes by what really waits (orch/attention.py waits_of: the asking ticket has an open step, another
+    ticket waits on it, or orch holds a release). Here: a card that says what it holds up is "Work waits", a result is
+    "Look at the result", a question nothing waits on is "Can wait". */
+ const WAITS={work:'Work waits',result:'Look at the result',can_wait:'Can wait'},WORDER=Object.keys(WAITS);
+ const waits=it=>it.lane==='look'?'result':it.kind==='stuck'||it.lane==='click'||it.need?'work':'can_wait';
+ const wput=list=>list.forEach(it=>{it.waits=waits(it);it.laneName=WAITS[it.waits];it.holds=it.waits==='work'?it.kind==='stuck'?'work stopped':it.lane==='click'?'holds a release':'holds a step':''});
+ wput(window.SWIPE_ITEMS);if(window.SWIPE_ONE)wput([window.SWIPE_ONE]);
+ window.SWIPE_ITEMS=window.SWIPE_ITEMS.map((it,i)=>[it,i]).sort((a,b)=>WORDER.indexOf(a[0].waits)-WORDER.indexOf(b[0].waits)||ORDER.indexOf(a[0].lane)-ORDER.indexOf(b[0].lane)||a[1]-b[1]).map(x=>x[0])})();
 
 /* Focused review C (ORCH-2184, owner's words of 26 Nov): each card's attention group as orch/attention.py gives it
    (Take your time: puts something live, you try it yourself, or its words name money, deleting, sending out, logins;

@@ -132,10 +132,8 @@ def waits_of(item: dict, ticket: dict | None = None, waited_by: list[str] | None
     if others:
         return out("work", f"holds {others[0]}" if len(others) == 1 else f"holds {len(others)} tickets")
     steps = [c for c in ticket.get("checklist") or [] if isinstance(c, dict)]
-    if item.get("task") and any(c.get("id") == item["task"] and not c.get("done") for c in steps):
-        return out("work", "holds its step")
     if any(not c.get("done") for c in steps):
-        return out("work", "holds the next step")
+        return out("work", "holds a step")
     return out("can_wait")
 
 

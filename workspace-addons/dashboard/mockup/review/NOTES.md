@@ -281,3 +281,10 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 17 Dec (ORCH-2408, owner said yes): the decision-first card is the default here and in the product
   (`workflow.decision_first` on by default; `orch config set workflow.decision_first off` brings the old card back).
   `review.html` shows it without a parameter; `?decide=0` shows the old card.
+
+- 23 Dec (ORCH-5059, prepared, waits for the owner's answer on that ticket): Review in one look. The list and the
+  deck go by what really waits: Work waits, Look at the result, Can wait (`orch/attention.py` `waits_of`, facts only:
+  the asking ticket has an open step, another ticket waits on it, or orch holds a release). The sentence under Review
+  reads "N answers get work moving again. The other M can wait.", and a wide page shows three numbers over the cards
+  (kit `.stat-row`, `UI.stat`); a phone keeps the sentence alone. A row under Work waits says what it holds. In the
+  product's list the cards of one ticket are one row with Open (each card keeps its own answer).

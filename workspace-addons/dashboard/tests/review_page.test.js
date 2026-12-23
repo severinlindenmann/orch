@@ -916,7 +916,7 @@ const WAIT = (group, holds = '') => ({group, name:{work:'Work waits', result:'Lo
 test('ORCH-5059: the subtitle counts what really waits, and its two numbers add up to the badge', () => {
   const ask = (n, waits) => ({...CARD, id:'core:q:t_abcdef:q' + n, key:'q' + n, card_kind:{family:'answer', kind:'question', name:'Question', lane:'holds_up'}, waits});
   const look = {...CARD, id:'core:review:t_abcdef', key:'review', card:{kind:'check', title:'Done'}, card_kind:{family:'look', kind:'document', name:'Document', lane:'look'}, waits:WAIT('result')};
-  assert.equal(ctx({review:{cards:[ask(1, WAIT('work', 'holds the next step')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait')), look]}}).reviewSubtitle(), '1 answer gets work moving again. The other 3 can wait.');
+  assert.equal(ctx({review:{cards:[ask(1, WAIT('work', 'holds a step')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait')), look]}}).reviewSubtitle(), '1 answer gets work moving again. The other 3 can wait.');
   assert.equal(ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('work')), look]}}).reviewSubtitle(), '2 answers get work moving again. One other can wait.');
   assert.equal(ctx({review:{cards:[ask(1, WAIT('work'))]}}).reviewSubtitle(), '1 answer gets work moving again.');
   assert.equal(ctx({review:{cards:[ask(1, WAIT('can_wait')), look]}}).reviewSubtitle(), '2 things need you. Nothing holds up work.');
@@ -928,14 +928,14 @@ test('ORCH-5059: three numbers over the cards on a wide page; none for one card,
   const ask = (n, waits) => ({...CARD, id:'core:q:t_abcdef:q' + n, key:'q' + n, waits});
   const tiles = c => { const t = c.reviewWaitsTiles(); return t ? nodes(t).filter(n => n.attrs?.['data-review-tile']).map(n => n.attrs['data-review-tile'] + ':' + text(n)) : null; };
   assert.deepEqual(tiles(ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait'))]}})),
-    ['work:Work waits1Your answer gets work moving again.', 'result:Results to look at0No result waits.', 'can_wait:Can wait2Nothing else waits on these.']);
+    ['work:Work waits1Answer these first.', 'result:Results to look at0No result waits.', 'can_wait:Can wait2Nothing else waits on these.']);
   assert.equal(tiles(ctx({review:{cards:[ask(1, WAIT('work'))]}})), null);
   assert.equal(tiles(ctx({review:{cards:[ask(1), ask(2)]}})), null);
 });
 test('ORCH-5059: the list stands under Work waits, Look at the result and Can wait, and a row under Work waits says what it holds', () => {
   const c = ctx({}), queue = h('div');
   const it = (id, ticketId, waits, more = {}) => ({id, title:'Card ' + id, ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits}, ...more});
-  const items = [it('a', 't1', WAIT('work', 'holds a release')), it('b', 't2', WAIT('work', 'holds the next step')), it('c', 't3', WAIT('result')), it('d', 't4', WAIT('can_wait')), it('e', 't5', WAIT('can_wait'))];
+  const items = [it('a', 't1', WAIT('work', 'holds a release')), it('b', 't2', WAIT('work', 'holds a step')), it('c', 't3', WAIT('result')), it('d', 't4', WAIT('can_wait')), it('e', 't5', WAIT('can_wait'))];
   c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
   const heads = nodes(queue).filter(n => n.attrs?.['data-review-waits']).map(n => n.attrs['data-review-waits'] + ':' + text(n.children[0]));
   assert.deepEqual(heads, ['work:Work waits2 cards', 'result:Look at the result1 card', 'can_wait:Can wait2 cards']);
@@ -949,7 +949,7 @@ test('ORCH-5059 (pick B): the cards of one ticket are one row with Open; each ca
   const c = ctx({}), queue = h('div');
   const it = (id, ticketId, title, waits) => ({id, title, ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits}});
   const hold = n => 'The security review of pull request #' + n + ' found a problem.';
-  const items = [it('h1', 't1', hold(1), WAIT('work', 'holds a release')), it('h2', 't1', hold(2), WAIT('work', 'holds a release')), it('x', 't2', 'Which colour?', WAIT('work', 'holds the next step')),
+  const items = [it('h1', 't1', hold(1), WAIT('work', 'holds a release')), it('h2', 't1', hold(2), WAIT('work', 'holds a release')), it('x', 't2', 'Which colour?', WAIT('work', 'holds a step')),
     it('p1', 't3', 'Four groups?', WAIT('can_wait')), it('p2', 't3', 'Which words?', WAIT('can_wait')), it('y', 't4', 'Four groups?', WAIT('can_wait'))];
   const deck = listDeck(0, {items, index:0});
   c.document.querySelector = () => queue;
