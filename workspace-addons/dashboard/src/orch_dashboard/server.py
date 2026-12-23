@@ -3763,13 +3763,16 @@ def make_server(
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
-    srv.remote_servers, srv.remote_error = [], None
+    srv.remote_servers, srv.remote_error, srv.remote_failed = [], None, []
     for where in [remote] if isinstance(remote, tuple) else remote or []:
         try:
             other = _RemoteServer(where, handler)
         except OSError as e:
             why = f"could not listen on {where[0]} port {where[1]} ({e.strerror or e})"
             srv.remote_error = f"{srv.remote_error}; {why}" if srv.remote_error else why
+            srv.remote_failed.append(
+                (where[0], where[1], e)
+            )  # said by start, remote status, doctor (ORCH-4446)
         else:
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes
