@@ -350,6 +350,21 @@ def test_a_start_that_would_wait_in_line_stops_the_pass(proj, calm, monkeypatch)
     assert dispatcher.run(proj, now=NOW)["started"] == [] and len(tried) == 1
 
 
+def test_a_ticket_an_add_on_holds_lets_the_next_pick_start(proj, calm, monkeypatch):
+    """ORCH-4807: Usage may hold one kind of work only; the held ticket waits in line, the next one starts."""
+    _on(proj, 1)
+    held = _ticket(proj, "Held", "ready")
+    nxt = _ticket(proj, "Next", "ready")
+
+    def start(root, tid, by, **kw):
+        if tid == held:
+            raise runs.Busy("waits in line", {"pending": True, "held": "No room", "hold": "usage"})
+        return {"run": "r_fresh0001"}
+
+    monkeypatch.setattr(runs, "start", start)
+    assert [c["ticket"] for c in dispatcher.run(proj, now=NOW)["started"]] == [nxt]
+
+
 def test_the_watcher_pass_runs_the_dispatcher_after_the_line(proj, calm, starts, monkeypatch):
     monkeypatch.setattr(tend, "plan", lambda root, now=None: [])
     monkeypatch.setattr(runs_live, "start_waiting", lambda root: [])

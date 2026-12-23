@@ -29,8 +29,15 @@ from its 30-second look); core never reads an add-on's own files. Schema `orch.b
 
     {"schema": "orch.budget/1", "at": "<UTC ISO>", "accounts": [
         {"week_used": 40.0, "week_cap": 100.0, "week_resets_at": "<UTC ISO>",
-         "short_used": 12.0, "short_cap": 100.0, "short_resets_at": "<UTC ISO>", "active": true}]}
+         "short_used": 12.0, "short_cap": 100.0, "short_resets_at": "<UTC ISO>", "active": true,
+         "account": "<label>", "provider": "<name>", "read_at": "<UTC ISO>"}],
+     "tools": [{"agent": "<helper tool>", "used": 27.0, "read_at": "<UTC ISO>"}],
+     "more": [{"account": "<label>"}]}
 
+`account`, `provider`, `read_at` (when the numbers were read at the provider) and `tools` (helper tools on
+their own login, their fullest window) are optional (ORCH-4784): they end a usage-limit hold early
+(limitstop._room) and never change the pace. `more` (accounts without a week, such as an API credit, that a
+helper can run on) keeps budget_hold from holding every start while one of them may have room.
 `short_resets_at` is optional (ORCH-2878). A window whose reset time has passed has room again until the next
 reading says otherwise, so starts resume by themselves at the reset even when the numbers lag.
 A file older than BUDGET_FRESH_SECONDS counts as unknown. Every start is a line in the ticket's history.
@@ -87,8 +94,10 @@ def _num(v: object) -> float | None:
 # ---------------------------------------------------------------- budget
 
 
-def budget_accounts(root: Path, now: float | None = None) -> list[dict]:
-    """Every fresh account row from `.orch/addons/*/budget.json`; [] when none is fresh (budget unknown)."""
+def budget_accounts(root: Path, now: float | None = None, part: str = "accounts") -> list[dict]:
+    """Every fresh account row from `.orch/addons/*/budget.json`; [] when none is fresh (budget unknown).
+    part "tools" (helper tools on their own login) and "more" (other accounts a helper can run on): rows that
+    never count for the pace."""
     now = time.time() if now is None else now
     out: list[dict] = []
     base = root / ".orch" / "addons"
@@ -104,11 +113,21 @@ def budget_accounts(root: Path, now: float | None = None) -> list[dict]:
         at = _ts(data.get("at"))
         if at is None or not 0 <= now - at <= BUDGET_FRESH_SECONDS:
             continue
-        rows = data.get("accounts")
+        rows = data.get(part)
+        number = {"accounts": "week_used", "tools": "used"}.get(part)
         for a in rows if isinstance(rows, list) else []:
-            if isinstance(a, dict) and _num(a.get("week_used")) is not None:
+            if isinstance(a, dict) and (number is None or _num(a.get(number)) is not None):
                 out.append(a)
     return out
+
+
+def at_limit(a: dict) -> bool:
+    """The account row's last reading is at its weekly or 5-hour limit."""
+    for used, cap in (("week_used", "week_cap"), ("short_used", "short_cap")):
+        u, c = _num(a.get(used)), _num(a.get(cap))
+        if u is not None and u >= (100.0 if c is None or c <= 0 else min(c, 100.0)):
+            return True
+    return False
 
 
 def in_use(accounts: list[dict]) -> list[dict]:
@@ -186,13 +205,20 @@ def free_at(accounts: list[dict], now: float) -> float | None:
     return best
 
 
-def budget_hold(root: Path, now: float | None = None) -> str | None:
+def _more(root: Path, now: float) -> bool:
+    """ORCH-4784: an add-on has more than the accounts it reports (an API credit a helper can run on): it says
+    at the start itself whether that one has room."""
+    return bool(budget_accounts(root, now, "more"))
+
+
+def budget_hold(root: Path, now: float | None = None, own_login: bool = False) -> str | None:
     """ORCH-2878: why no helper may start by itself now because every account is at its weekly or 5-hour limit
-    (plain words, with the first reset when known), else None. Unknown budget never holds."""
+    (plain words, with the first reset when known), else None. Unknown budget never holds.
+    own_login: the start asks no add-on (Prepare), so an account beside the subscriptions is no way out."""
     now = time.time() if now is None else now
     accounts = budget_accounts(root, now)
     p = pace(accounts, now)
-    if p is None or not p["none_free"]:
+    if p is None or not p["none_free"] or (not own_login and _more(root, now)):
         return None
     when = free_at(accounts, now)
     tail = f" until {datetime.fromtimestamp(when).astimezone().strftime('%a %H:%M')}" if when else ""
@@ -571,7 +597,9 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
             break  # a start now would only wait in line
         try:
             runs.start(root, c["ticket"], BY)
-        except runs.Busy:
+        except runs.Busy as e:
+            if e.extra.get("hold"):
+                continue  # an add-on holds this one (it waits in line now); the next pick may start
             break
         except Exception as e:  # noqa: BLE001 - the reason goes into the history; the next pick may start
             with contextlib.suppress(Exception):

@@ -334,7 +334,38 @@
     return setting === 'always' || !!body.speak;
   }
 
-  const api = { ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
+  // A text cut into plain pieces and links (ORCH-4941). Only https addresses become links; punctuation that ends the
+  // sentence, or a bracket that was opened before the address, is not part of it.
+  function linkParts(text) {
+    const s = String(text == null ? '' : text), out = [];
+    const re = /https:\/\/[^\s<>"'`]+/gi;
+    const PAIR = { ')': '(', ']': '[', '}': '{' };
+    let at = 0, m;
+    while ((m = re.exec(s))) {
+      if (m.index && /[\p{L}\p{N}+]/u.test(s[m.index - 1])) continue; // inside another word or scheme
+      // Each bracket is counted once and the count goes down as the end is cut, so a long run of closing brackets
+      // costs one pass, not one pass per bracket (ORCH-4998: 64 KiB of ")" kept the page busy for 18 s).
+      const left = { '(': 0, ')': 0, '[': 0, ']': 0, '{': 0, '}': 0 };
+      for (let i = 0; i < m[0].length; i++) if (m[0][i] in left) left[m[0][i]]++;
+      let end = m[0].length;
+      for (; end > 0; end--) {
+        const c = m[0][end - 1], open = PAIR[c];
+        if (open && left[c] > left[open]) left[c]--;
+        else if (!/[.,;:!?*…»“”‘’]/.test(c)) break;
+      }
+      const url = m[0].slice(0, end);
+      let ok = false;
+      try { const u = new URL(url); ok = u.protocol === 'https:' && !!u.hostname && !u.username && !u.password; } catch (_) { /* not an address */ }
+      if (!ok) continue;
+      if (m.index > at) out.push({ text: s.slice(at, m.index) });
+      out.push({ text: url, href: url });
+      at = m.index + url.length;
+    }
+    if (at < s.length) out.push({ text: s.slice(at) });
+    return out;
+  }
+
+  const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

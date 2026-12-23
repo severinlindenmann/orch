@@ -71,12 +71,13 @@ module.exports = {
       // 1. an old bookmark
       await page.goto(`${base}/go/${'b'.repeat(43)}`);
       const door = page.locator('[data-testid="login-door"]');
-      await door.waitFor({ timeout: 20000 });
+      // the card can open a moment before its note and is then replaced by the one with the note
+      await door.locator('.door-notice').waitFor({ timeout: 20000 }).catch(() => {});
       const text = await door.innerText();
       must(/This sign-in bookmark no longer works/.test(text), 'an old bookmark gives no note');
-      must(/Ask the person who sent you this address/.test(text) && /sign-in link/.test(text), 'the sign-in card does not say whom to ask');
+      must(/Ask that person/.test(text) && /sign-in link/.test(text), 'the sign-in card does not say whom to ask');
       must(!/token/i.test(text) && !(await door.locator('input').count()), 'the sign-in card still asks for a token');
-      must(text.indexOf('orch login --status') > text.indexOf('Ask the person'), 'the command comes before the human route');
+      must(/run orch login\b/.test(text) && text.indexOf('Is this your own workspace?') < text.indexOf('Did someone send you this address?'), 'the sign-in card does not tell the owner first to run orch login');
       must(!/signin=bookmark|\/go\//.test(page.url()), `the old address stays in the address bar: ${page.url()}`);
       // 2. a browser that logged in with a token before the update
       const old = JSON.parse(python(LEGACY, workspace));

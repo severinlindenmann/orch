@@ -2,7 +2,8 @@
 //! every workspace the person has a right on, with its name, icon, colour, dashboard address and whether it was
 //! heard from lately. Used by
 //! - the web app's home "Your workspaces" (`GET /app/places`, the person's own browser: also pins and the local
-//!   dashboard port, `local_port`, which a workspace sends in `X-Orch-Local-Port`),
+//!   dashboard port, `local_port`, which a workspace sends in `X-Orch-Local-Port`; both only for a workspace the
+//!   web app may open for this person, ORCH-4842),
 //! - the dashboards' switcher (`POST /v1/signin/places`, workspace auth): only for a live sign-in of that person
 //!   on the asking workspace, named by the hand-over id the exchange gave (`handover`). Never pins, ports or the
 //!   rights of others: a workspace learns names and dashboard addresses of the other workspaces of a person who is
@@ -85,13 +86,20 @@ pub fn local_port(h: &HeaderMap) -> Option<i64> {
 }
 
 /// The person's workspaces (a right on each), sorted by name: `{id, name, icon, color, dashboard_url, online,
-/// last_seen, web_app}` plus, with `own` (the person's own browser), `local_port` (only while online) and `pins`.
+/// last_seen, web_app}` plus, with `own` (the device id of the person's own browser), `local_port` (only while
+/// online) and `pins`, both only for a workspace that browser reaches.
 pub fn places_of(
     c: &Connection,
     key: &crate::crypto::Key,
     person: &str,
-    own: bool,
+    own: Option<&str>,
 ) -> rusqlite::Result<Vec<Value>> {
+    // pins and the port only for what this browser reaches (ORCH-4842): `[]` and `null` where the web app is off or
+    // vetoed, while the person's "Phones and browsers" is off, or where the workspace and this browser parted
+    let reach = match own {
+        Some(dev) => crate::webapp::reach_of(c, dev)?.unwrap_or_default(),
+        None => vec![],
+    };
     let mut st = c.prepare(
         "SELECT w.id, w.name, w.last_seen, w.dashboard_url, w.local_port,
                 COALESCE(w.web_app=1 AND w.web_app_veto=0, 0)
@@ -124,10 +132,16 @@ pub fn places_of(
         let mut item = json!({"id": id, "name": name, "dashboard_url": dash, "online": online,
             "last_seen": last.map(fmt_time), "web_app": web_app});
         crate::look::add_to(c, &mut item, false);
-        if own {
-            item["local_port"] = if online { port.into() } else { Value::Null };
-            crate::pins::add_to_phone_card(c, key, &mut item);
-            // add_to_phone_card wrote dashboard_url again from the same column: same value
+        if own.is_some() {
+            item["local_port"] = Value::Null;
+            item["pins"] = json!([]);
+            if reach.contains(&id) {
+                if online {
+                    item["local_port"] = port.into();
+                }
+                crate::pins::add_to_phone_card(c, key, &mut item);
+                // add_to_phone_card wrote dashboard_url again from the same column: same value
+            }
         }
         out.push(item);
     }
@@ -188,7 +202,7 @@ pub async fn workspace_places(
     let Some(person) = live_handover(&c, &ws, id)? else {
         return Err(handover_ended());
     };
-    let items: Vec<Value> = places_of(&c, &app.key, &person, false)?
+    let items: Vec<Value> = places_of(&c, &app.key, &person, None)?
         .into_iter()
         .map(|mut it| {
             it["current"] = (it["id"].as_str() == Some(ws.as_str())).into();
@@ -211,7 +225,7 @@ pub async fn app_places(State(app): State<AppState>, h: HeaderMap) -> Res<Json<V
         .optional()?
         .flatten();
     let person = person.ok_or_else(unauthorized)?;
-    let items = places_of(&c, &app.key, &person, true)?;
+    let items = places_of(&c, &app.key, &person, Some(&dev))?;
     Ok(Json(json!({ "items": items })))
 }
 
@@ -220,7 +234,7 @@ pub fn app_router() -> Router<AppState> {
     Router::new().route("/app/places", get(app_places))
 }
 
-/// `GET /login`: the web app, whose home is "Your workspaces".
+/// `GET /login` and the bare address `GET /`: the web app, whose home is "Your workspaces".
 pub async fn login() -> Response {
     (
         StatusCode::SEE_OTHER,
