@@ -80,6 +80,18 @@ def test_a_ticket_made_from_an_outside_item_stays_in_backlog(proj, calm, starts,
     assert _pass(proj) == [] and _status(proj, tid) == "open" and starts == []
 
 
+def test_a_ticket_that_owes_its_sender_the_result_stays_in_backlog(proj, calm, starts, made):  # noqa: F811
+    """ORCH-4711: the ticket notes whom to answer at Review. That note never takes the mark away."""
+    _refill_on(proj)
+    got = inbox_drop.drop(
+        proj, text="Please check", source="workspace", frm=PEER, by="orch", _relay_message="m_asked1"
+    )
+    tid = inbox_drop.new(proj, [got["items"][0]["id"]], by=ME)["ticket"]
+    r = tickets.load(proj, tid)["ext"]["relay"]
+    assert r["asks"] == [{"from": PEER, "message": "m_asked1"}] and r["outside"] is True
+    assert made == [True] and _pass(proj) == [] and _status(proj, tid) == "open" and starts == []
+
+
 @pytest.mark.parametrize("source", ["computer", "phone"])
 def test_a_ticket_made_from_the_persons_own_item_still_moves(proj, calm, starts, source):  # noqa: F811
     _refill_on(proj)

@@ -174,10 +174,10 @@ def _is_drop(e: dict) -> bool:
 def _check_limit(root: Path, rows: dict[str, dict], source: str, frm: str, n: int, size: int) -> None:
     """Per sender and day, and per source in total (SOURCE_TIMES the sender's cap: a new sender name
     gets no new room)."""
-    day = tickets.now()[:10]
+    day = tickets.local_day()
     items, nbytes, all_n, all_b = 0, 0, 0, 0
     for e in rows.values():
-        if not (_is_drop(e) and e.get("source") == source and e["came_at"][:10] == day):
+        if not (_is_drop(e) and e.get("source") == source and tickets.local_day(e["came_at"]) == day):
             continue
         size_e = sum(int(f.get("size") or 0) for f in e.get("files") or [])
         all_n, all_b = all_n + 1, all_b + size_e
@@ -235,13 +235,16 @@ def drop(
     by: str = "orch",
     _msg_ticket: str | None = None,
     _sent_for: str | None = None,
+    _relay_message: str | None = None,
 ) -> dict:
     """Keep words and files as Inbox items (one item per file, one for the words), in one group. Returns
     {batch, items: [{id, new, name?}], put?}. `ticket`: the sender named a ticket in its own field: a
     person's own way in puts the group there at once; an outside one gets it as a proposal only, and only when
     the sender is linked to that ticket (ORCH-4006, `linked`). `_sent_for`: the ticket the relay says a
     webhook
-    address was made for (only the relay pull passes it)."""
+    address was made for (only the relay pull passes it). `_relay_message`: the message of another
+    workspace these came in with (only the relay pull): its sender hears where it went and gets the result
+    (ORCH-4711)."""
     from orch import adapters
 
     files = list(files or [])
@@ -301,6 +304,8 @@ def drop(
         }
         if _sent_for and source == "webhook":
             line["sent_for"] = _sent_for
+        if _relay_message and source == "workspace":
+            line["relay_message"] = _relay_message
         if from_name:
             line["from_name"] = " ".join(clean_untrusted(from_name, 200).split())[:100]
         if data is None:
@@ -523,6 +528,9 @@ def _note(root: Path, items: list[dict], attached: list[str], failed: list[str],
     return "\n".join(lines)
 
 
+SEVERAL = "Holds messages of several workspaces: no result goes back by itself. Answer each: orch relay send"
+
+
 def put(
     root: Path,
     refs: list[str],
@@ -628,6 +636,11 @@ def put(
         if any(not is_own(e) for e in todo):
             r["outside"] = True  # never started by itself from Backlog (dispatcher.refill)
         tickets.add_history(tk, BY, note, VIA, chat=True)
+        senders = {e.get("from") for e in todo if e.get("source") == "workspace"}
+        asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
+        if asks and senders - {a.get("from") for a in asks}:  # ORCH-4711: now another workspace's too
+            r.pop("asks")
+            tickets.add_history(tk, BY, SEVERAL, VIA)
         wrote.extend(new)
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -679,6 +692,19 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
     ext = tickets.outside_ext() if any(not is_own(e) for e in items) else None
     t = tickets.create(root, name, by, ext=ext)
     res = put(root, [e["id"] for e in items], t["id"], how="person", by=by, reason="new")
+    asked = [e for e in items if e["id"] in res["put"] and e.get("source") == "workspace"]
+    asked = [e for e in asked if isinstance(e.get("relay_message"), str)]
+    if asked:  # ORCH-4711: made from what another workspace sent: its result goes back there at Review
+        from orch import relay
+
+        def op(tk):
+            if len({e["from"] for e in asked}) > 1:  # what one sent is never told to another
+                tickets.add_history(tk, BY, SEVERAL, VIA)
+                return
+            r = tk.setdefault("ext", {}).setdefault("relay", {})
+            relay.add_ask(r, asked[0]["from"], asked[0]["relay_message"])
+
+        tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
     return {**res, "new": True, "title": t.get("title")}
 
 
@@ -943,7 +969,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             tidy(root)
     now = _now()
     rows = [e for e in inbox_sorted.items(root) if _is_drop(e)]
-    day = tickets.now()[:10]
+    day = tickets.local_day()
     counts = {"waiting": 0, "bin": 0, "put_today": 0, "put_by_itself_today": 0}
     keep = []
     for e in rows:
@@ -953,7 +979,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             counts["waiting"] += 1
         elif in_bin:
             counts["bin"] += 1
-        elif on and str(e.get("at", ""))[:10] == day:
+        elif on and tickets.local_day(str(e.get("at", ""))) == day:
             counts["put_today"] += 1
             if e.get("reason") == "guess":
                 counts["put_by_itself_today"] += 1
