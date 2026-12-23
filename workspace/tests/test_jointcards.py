@@ -1,5 +1,5 @@
-"""Same-worded questions of one ticket are one card (ORCH-5197, pick A of ORCH-5059): which ones join, and which
-never do. The rule must never join two different questions."""
+"""Same-worded questions of one ticket are one card (ORCH-5197, pick A of ORCH-5059): which ones join, and
+which never do. The rule must never join two different questions."""
 
 import pytest
 

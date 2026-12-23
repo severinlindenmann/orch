@@ -1,17 +1,18 @@
 """Same-worded questions of one ticket as one card (ORCH-5059, owner picked A on 23 Dec; ORCH-5197).
 
-A program's rule, no AI call. `tag` puts `joint` on the stack items (`orch review list`) that may be answered
-together; the Review page draws them as one card with a row each and one answer for all. Every question stays its
-own question with its own digest, and is answered through the normal answer path.
+A program's rule, no AI call. `tag` puts `joint` on the stack items (`orch review list`) that may be
+answered together; the Review page draws them as one card with a row each and one answer for all. Every
+question stays its own question with its own digest, and is answered through the normal answer path.
 
 Questions join only when all of this holds:
 
 - same ticket, and each is a plain question with answers to pick;
-- the same answers in the same order, the same suggested answer, asked by the same one, for the same task, with
-  the same deadline;
-- the same words. The one thing that may differ is which pull request, issue or ticket they are about: a pull
-  request or issue named with # and its number ("issue 50 vouchers" is an amount) or its GitHub address, or a ticket key of this workspace. It is one per
-  question. Any other number (an amount, a step, a version, a date) is a different question;
+- the same answers in the same order, the same suggested answer, asked by the same one, for the same task,
+  with the same deadline;
+- the same words. The one thing that may differ is which pull request, issue or ticket they are about: a
+  pull request or issue named with # and its number ("issue 50 vouchers" is an amount) or its GitHub
+  address, or a ticket key of this workspace. It is one per question. Any other number (an amount, a step,
+  a version, a date) is a different question;
 - the reason and the "If you wait" line are the same in the same way. Facts may differ: the row shows them.
 
 Never joined, because one look does not cover several of them:
@@ -89,8 +90,8 @@ def _read(q: dict, prefix: str) -> tuple[str, dict]:
 
 
 def _parts(read: list[dict]) -> list[dict] | None:
-    """Per question {name, noun, words}, or None when more than one thing differs. `words` are the pieces around
-    the one thing that differs (a thing every question names stays in the words)."""
+    """Per question {name, noun, words}, or None when more than one thing differs. `words` are the
+    pieces around the one thing that differs (a thing every question names stays in the words)."""
     rows = []
     for w in read:
         mine, out = set(), {}
@@ -115,9 +116,9 @@ def _said(ref: tuple[str, str]) -> str:
 
 
 def tag(items: list[dict], tickets: dict) -> list[dict]:
-    """Puts `joint` {key, name, noun, words} on the stack items that are one question asked several times, and gives
-    them one attention group (the one that needs most time). `tickets` maps a ticket id to the ticket. The
-    items, their order and their digests stay. Returns the same list."""
+    """Puts `joint` {key, name, noun, words} on the stack items that are one question asked several times,
+    and gives them one attention group (the one that needs most time). `tickets` maps a ticket id to the
+    ticket. The items, their order and their digests stay. Returns the same list."""
     groups: dict[tuple, list] = {}
     for it in items:
         t = tickets.get(it.get("ticket")) or {}
