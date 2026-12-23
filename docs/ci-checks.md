@@ -448,7 +448,7 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   minutes. With it off, three runs right after the switch still had a stall of some minutes each (10-12 minutes per
   shard); shorter ones can still happen, cause not proven. **Capacity at GitHub speed: ONE workspace shard at a
   time** (4 workers, 4.0 minutes); two at once are about 10 % slower than GitHub, three at once 25-45 % slower.
-  Never turn a runner off to get there: pull request 5828 picks orch edge only when EVERY runner is online and free.
+  Never turn a runner off to get there: the queue setting above picks orch edge only when EVERY runner is online and free.
 - **Several runners, a develop push only when all are idle**: orch edge runs 3 runners side by side (each one job at
   a time), so one run's 12 jobs share them. A develop push goes to orch edge only when EVERY runner there is idle;
   one busy runner means an earlier run is still there and the push goes to GitHub's machines, which run its jobs
