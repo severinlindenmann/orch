@@ -949,51 +949,62 @@ pub async fn env_change(
     crate::appenv::save(&st.cfg, name, &v)
         .map_err(|_| ApiError::internal("The variables could not be saved."))?;
     let status = if a.status == "running" {
-        start_existing(st, &a).await
+        start_existing(st, &a).await.map_err(|e| ApiError {
+            message: "The variables are saved, but the app still runs with the old ones. Restart the app in a few minutes.".into(),
+            ..e
+        })?
     } else {
         "stopped"
     };
     Ok(json!({"name": name, "vars": crate::appenv::names(&v), "status": status}))
 }
 
-/// (re)starts the stored version of an app. Caller holds app_lock.
-async fn start_existing(st: &State, a: &AppRow) -> &'static str {
+/// (re)starts the stored version of an app. Caller holds app_lock. The row is saved before anything is stopped
+/// or started (ORCH-5028): when that fails, the app stays as it was and the caller hears it.
+async fn start_existing(st: &State, a: &AppRow) -> ApiResult<&'static str> {
+    let docker_off = a.stack == "docker" && !crate::runner::docker_apps_enabled();
+    let dir = PathBuf::from(&a.code_dir);
+    let mut row = a.clone();
+    row.status = "running".into();
+    row.updated_at = util::now();
+    let start = if a.stack == "static" || docker_off {
+        None
+    } else {
+        match (parse_manifest(&dir), choose_port(st)) {
+            (Ok(m), Ok(port)) => {
+                row.port = port;
+                Some((m, port))
+            }
+            _ => None,
+        }
+    };
+    let put = db::put_app(&st.db.lock().unwrap(), &row, &util::now());
+    put.map_err(|e| {
+        ApiError::not_saved(
+            e,
+            "The restart could not be saved, so the app is as it was. Try again in a few minutes.",
+        )
+    })?;
     st.runner.stop(&a.name).await;
     st.sleep.sleeping.lock().unwrap().remove(&a.name);
     st.sleep.cooldown.lock().unwrap().remove(&a.name);
     touch(st, &a.name);
-    if a.stack == "docker" && !crate::runner::docker_apps_enabled() {
+    if docker_off {
         // keep the reason where the owner looks: the app's log
         let _ = std::fs::write(
             st.cfg.log_path(&a.name),
             "This server doesn't run apps with their own Dockerfile.\n",
         );
-        let mut row = a.clone();
-        row.status = "running".into();
-        let _ = db::put_app(&st.db.lock().unwrap(), &row, &util::now());
-        return "failed";
+        return Ok("failed");
     }
-    let mut row = a.clone();
-    row.status = "running".into();
-    if a.stack != "static" {
-        let dir = PathBuf::from(&a.code_dir);
-        let ok = match (parse_manifest(&dir), choose_port(st)) {
-            (Ok(m), Ok(port)) => {
-                row.port = port;
-                start_and_check(st, &a.name, &a.name, &dir, &m, port, 150)
-                    .await
-                    .is_ok()
-            }
-            _ => false,
-        };
-        if !ok {
-            let _ = db::put_app(&st.db.lock().unwrap(), &row, &util::now());
-            return "failed";
-        }
+    if a.stack == "static" {
+        return Ok("running");
     }
-    row.updated_at = util::now();
-    let _ = db::put_app(&st.db.lock().unwrap(), &row, &util::now());
-    "running"
+    let Some((m, port)) = start else {
+        return Ok("failed");
+    };
+    let started = start_and_check(st, &a.name, &a.name, &dir, &m, port, 150).await;
+    Ok(if started.is_ok() { "running" } else { "failed" })
 }
 
 /// The app under the lock, and (for a workspace's own call) still owned by it: a move or a delete may have
@@ -1008,29 +1019,105 @@ fn locked_app(st: &State, name: &str, owner: Option<&str>) -> ApiResult<AppRow> 
 pub async fn restart(st: &State, name: &str, owner: Option<&str>) -> ApiResult<Value> {
     let _g = st.app_lock.lock().await;
     let a = locked_app(st, name, owner)?;
-    let status = start_existing(st, &a).await;
+    let status = start_existing(st, &a).await?;
     Ok(json!({"name": name, "status": status}))
 }
 
 pub async fn stop(st: &State, name: &str, owner: Option<&str>) -> ApiResult<Value> {
     let _g = st.app_lock.lock().await;
     let mut a = locked_app(st, name, owner)?;
+    a.status = "stopped".into();
+    let put = db::put_app(&st.db.lock().unwrap(), &a, &util::now());
+    put.map_err(|e| {
+        ApiError::not_saved(
+            e,
+            "The app could not be stopped and still runs. Try again in a few minutes.",
+        )
+    })?;
     st.runner.stop(name).await;
     st.sleep.sleeping.lock().unwrap().remove(name);
-    a.status = "stopped".into();
-    db::put_app(&st.db.lock().unwrap(), &a, &util::now())?;
     Ok(json!({"name": name, "status": "stopped"}))
 }
 
-/// Stops and deletes an app with its code and data. Caller holds app_lock.
-pub async fn remove(st: &State, name: &str) {
+/// The folder of an app being deleted: `.gone-<app name>-<random>` in the apps folder.
+const GONE: &str = ".gone-";
+
+/// Finishes deletes a crash cut off (ORCH-5028): the folder set aside goes when the app's row is gone too, and goes
+/// back when the row is still there without a folder. Runs at start and in the hourly sweep.
+pub async fn finish_deletes(st: &State) {
+    let _g = st.app_lock.lock().await;
+    let Ok(rd) = std::fs::read_dir(&st.cfg.apps_dir) else {
+        return tracing::error!("the apps folder cannot be read");
+    };
+    for e in rd.flatten() {
+        let file = e.file_name().to_string_lossy().into_owned();
+        let Some((name, _)) = file.strip_prefix(GONE).and_then(|r| r.rsplit_once('-')) else {
+            continue;
+        };
+        let row = db::get_app(&st.db.lock().unwrap(), name);
+        let Some(row) = db::read_or_log("the app of a deleted folder", row) else {
+            return;
+        };
+        let root = st.cfg.app_root(name);
+        if row.is_some() && !root.exists() {
+            if let Err(e) = std::fs::rename(e.path(), &root) {
+                tracing::error!(app = %name, "the app's folder could not be put back: {e}");
+            }
+        } else {
+            rm_tree(&e.path()).await;
+        }
+    }
+}
+
+/// Stops and deletes an app with its code and data. Caller holds app_lock. When the delete cannot be saved, the app
+/// stays as it was, running and with its files, and the caller hears it (ORCH-5028).
+pub async fn remove(st: &State, name: &str) -> ApiResult<()> {
     // the name feeds a path: only the plain charset (routes also look the app up first)
     if name.is_empty()
         || !name
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
-        return;
+        return Ok(());
+    }
+    // the row, its files in S3 and the names of its folder and variables go in one step (the big-files mover
+    // checks the row under the same lock). Folder and variables are set aside before the row is gone: the next app
+    // of this name, maybe another workspace's, never finds them, whatever fails after this.
+    let root = st.cfg.app_root(name);
+    let aside = st
+        .cfg
+        .apps_dir
+        .join(format!("{GONE}{name}-{}", util::rand_id(8)));
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut delete = || -> ApiResult<usize> {
+        let c = st.db.lock().unwrap();
+        let tx = c.unchecked_transaction()?;
+        db::delete_app(&tx, name)?;
+        let queued = db::s3_drop(&tx, "app", name, None)?;
+        match std::fs::rename(&root, &aside) {
+            Ok(()) => moved.push((root.clone(), aside.clone())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        moved.extend(crate::appenv::set_aside(&st.cfg, name)?);
+        tx.commit()?;
+        Ok(queued)
+    };
+    let deleted = delete();
+    let queued = deleted.map_err(|e| {
+        for (from, to) in &moved {
+            if let Err(e) = std::fs::rename(to, from) {
+                tracing::error!(app = %name, "{} could not be put back to {}: {e}", to.display(), from.display());
+            }
+        }
+        ApiError {
+            message: "The app could not be deleted and is still there. Try again in a few minutes."
+                .into(),
+            ..e
+        }
+    })?;
+    for (_, to) in moved.iter().filter(|(from, _)| *from != root) {
+        let _ = std::fs::remove_file(to);
     }
     st.runner.stop(name).await;
     st.sleep.sleeping.lock().unwrap().remove(name);
@@ -1040,18 +1127,13 @@ pub async fn remove(st: &State, name: &str) {
     if container_mode() {
         crate::runner::remove_images(name, None).await;
     }
-    rm_tree(&st.cfg.app_root(name)).await;
+    rm_tree(&aside).await;
     let _ = std::fs::remove_file(st.cfg.log_path(name));
     let _ = crate::appenv::remove(&st.cfg, name);
-    // the row and its files in S3 go in one step (the big-files mover checks the row under the same lock)
-    let queued = {
-        let c = st.db.lock().unwrap();
-        let _ = db::delete_app(&c, name);
-        db::s3_drop(&c, "app", name, None).unwrap_or(0)
-    };
     if queued > 0 {
         crate::bigfiles::nudge(st);
     }
+    Ok(())
 }
 
 /// Hands an app to another workspace (admin only, ORCH-2844). Its name, code, data and variables stay where
@@ -1144,14 +1226,19 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
 /// apps that are not in the database (this instance only).
 pub async fn startup_sweep(st: &State) {
     if container_mode() {
-        let apps = db::all_apps(&st.db.lock().unwrap()).unwrap_or_default();
+        let apps = db::all_apps(&st.db.lock().unwrap());
+        // not read is not "no apps": then nothing is removed
+        let Some(apps) = db::read_or_log("the apps at start", apps) else {
+            return;
+        };
         let known = apps.iter().map(|a| a.name.clone()).collect();
         crate::runner::sweep_containers(&known).await;
     }
 }
 
 pub async fn resume_all(st: &State) {
-    let apps = db::all_apps(&st.db.lock().unwrap()).unwrap_or_default();
+    let apps = db::all_apps(&st.db.lock().unwrap());
+    let apps = db::read_or_log("the apps to start again", apps).unwrap_or_default();
     for a in apps
         .into_iter()
         .filter(|a| a.status == "running" && a.stack != "static")
@@ -1162,7 +1249,9 @@ pub async fn resume_all(st: &State) {
             continue;
         }
         let _g = st.app_lock.lock().await;
-        start_existing(st, &a).await;
+        if let Err(e) = start_existing(st, &a).await {
+            tracing::error!(app = %a.name, "app not started again: {}", e.message);
+        }
     }
 }
 
@@ -2169,7 +2258,8 @@ pub async fn sleep_sweep(st: &State) {
     if st.cfg.idle_secs == 0 {
         return;
     }
-    let apps = db::all_apps(&st.db.lock().unwrap()).unwrap_or_default();
+    let apps = db::all_apps(&st.db.lock().unwrap());
+    let apps = db::read_or_log("the apps that may sleep", apps).unwrap_or_default();
     for a in apps
         .into_iter()
         .filter(|a| a.status == "running" && a.stack != "static")

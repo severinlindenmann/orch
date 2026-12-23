@@ -87,6 +87,13 @@ pub struct AppRow {
     pub cap_nonce: String,
 }
 
+/// A read in a background job: an error is logged and gives None, so the job skips this round instead of taking
+/// the error for "nothing there" (ORCH-5028).
+pub fn read_or_log<T>(what: &str, r: rusqlite::Result<T>) -> Option<T> {
+    r.map_err(|e| tracing::error!("{what} cannot be read, tried again on the next run: {e}"))
+        .ok()
+}
+
 pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
     let c = Connection::open(path)?;
     c.execute_batch(
