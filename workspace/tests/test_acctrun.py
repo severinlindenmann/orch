@@ -209,3 +209,75 @@ def test_a_start_with_no_subscription_named_has_none_on_its_run(proj, gen, asker
     runs.start(proj, tid, "agent:automation")
     assert "subscription" not in (runs.read(proj, tid) or {})
     _wait(proj, tid)
+
+
+# ---- ORCH-5417: a conversation is continued only where the run's account keeps it --------------------------
+
+SID = "f88ec2ca-0930-42dd-9d5e-00fbbd59067d"
+PROFILES = {"homes": [".switcher/sessions"], "name": "{slot}-*"}
+
+
+@pytest.fixture
+def homes(proj, tmp_path, monkeypatch):
+    """The tool's usual folder and the switcher's own folder of account 2, each able to hold conversations of
+    this workspace: (save in the usual one, save in the account's, the account's folder)."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(acctrun, "runner", lambda name, root=None: {**RUNNER, "profile": PROFILES})
+    folder = "".join(c if c.isalnum() else "-" for c in str(proj.resolve()))
+    usual = home / ".claude" / "projects" / folder
+    own = home / ".switcher" / "sessions" / "2-someone" / "projects" / folder
+
+    def save(where):
+        where.mkdir(parents=True, exist_ok=True)
+        (where / f"{SID}.jsonl").write_text("{}\n", encoding="utf-8")
+
+    return (lambda: save(usual)), (lambda: save(own)), own
+
+
+def test_a_conversation_the_account_does_not_hold_is_not_saved_there(proj, homes):
+    usual, own, folder = homes
+    usual()
+    assert acctrun.transcript_exists("claude", None, SID, proj) is True  # the computer's login: as before
+    assert acctrun.transcript_exists("claude", SUBS[0], SID, proj) is True  # the account has no history yet
+    folder.mkdir(parents=True)  # the account keeps its own history (the switcher did not share it)
+    assert acctrun.transcript_exists("claude", SUBS[0], SID, proj) is False
+    assert acctrun.transcript_exists("claude", SUBS[1], SID, proj) is True  # another account: no folder
+    own()
+    assert acctrun.transcript_exists("claude", SUBS[0], SID, proj) is True
+
+
+def test_a_shared_history_is_found_through_the_accounts_folder(proj, homes, tmp_path):
+    if os.name == "nt":
+        pytest.skip("the account runner is posix only")
+    usual, _own, folder = homes
+    usual()
+    folder.parent.parent.mkdir(parents=True)
+    folder.parent.symlink_to(tmp_path / "home" / ".claude" / "projects", target_is_directory=True)
+    assert acctrun.transcript_exists("claude", SUBS[0], SID, proj) is True
+
+
+def test_a_run_on_another_account_starts_fresh_when_the_conversation_is_not_there(proj, new_ticket, homes):
+    """ORCH-4876, ORCH-5305: the conversation was held on the computer's login, Usage started the next run on
+    another account whose folder has its own history: `--resume` found nothing there and ended at once."""
+    usual, own, folder = homes
+    usual()
+    folder.mkdir(parents=True)
+    tid = new_ticket()
+    tickets.record_session(proj, tid, "claude", SID, runs.host())
+    assert runs.plan(proj, tid, agent="claude")["resumed"] is True  # on the computer's login it is continued
+    rec = runs.claim(proj, tid, "human:t", "claude", "oneshot", pid=os.getpid())
+    runs.keep_subscription(proj, tid, rec["run"], SUBS[0], "agent:automation")
+    p = runs.plan(proj, tid, agent="claude")
+    assert p["resumed"] is False and p["session"] != SID and "--resume" not in p["argv"]
+    assert p["fresh_why"] == "Started fresh from the ticket: the earlier conversation is not kept on second."
+    own()  # held on that account: continued there
+    p = runs.plan(proj, tid, agent="claude")
+    assert p["resumed"] is True and p["session"] == SID and p["argv"][:5] == ["/bin/switcher", "run", "2", "--alone", "--"]
+    runs.release(proj, tid, rec["run"])
+
+
+def test_the_claude_adapter_says_where_the_switcher_keeps_an_accounts_folder():
+    p = adapters.load("claude")["account_runner"]["profile"]
+    assert ".claude-swap-backup/sessions" in p["homes"] and p["name"] == "{slot}-*"
