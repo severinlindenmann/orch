@@ -519,11 +519,13 @@ def make(
         if kind == "space":
             space = spaces.create(root, name[:60], who, goal=None)
         note = _note(msgs, root)
+        outside = chat._outside_before(root, msgs[-1]["id"])
         t = tickets.create(
             root,
             name,
             who,
             fields={"note": note[:2000]},
+            ext=tickets.outside_ext() if outside else None,
             epic=kind == "epic",
             space=space["id"] if space else None,
         )
@@ -555,7 +557,9 @@ def make(
         children = []
         if kind == "epic":
             for s in clean_steps:
-                children.append(tickets.create(root, s, who, parent=t["id"])["id"])
+                # marked themselves too: the ticket above them may be dropped
+                ext = tickets.outside_ext() if outside else None
+                children.append(tickets.create(root, s, who, parent=t["id"], ext=ext)["id"])
         if children:
             made["children"] = children
         meta["chats"].setdefault(cid, {})["made"] = made
