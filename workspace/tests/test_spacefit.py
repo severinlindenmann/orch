@@ -66,6 +66,20 @@ def test_note_counts_too(proj, run):
     assert t["space"] == sup["id"]
 
 
+def test_one_word_of_a_todo_or_a_ticket_title_is_not_enough(proj, run):
+    """ORCH-4837: the ticket went into an unrelated space and was gone from the Tickets list."""
+    trip = space(run, "School trip", "--goal", "A day out with the kids")
+    ok(run, "space", "todo", trip["id"], "Order the food")
+    new(run, "Print the forms", "--space", trip["id"])
+    for i in range(20):  # a rare word weighs more the more tickets there are
+        new(run, f"Chore number{i}")
+    assert "space" not in new(run, "Order the cake for Friday", "--space", "auto")
+    assert "space" not in new(run, "Print the posters", "--space", "auto")
+    # two shared words, or one of the name or goal, still are
+    assert new(run, "Order more food", "--space", "auto")["space"] == trip["id"]
+    assert new(run, "Pay for the trip", "--space", "auto")["space"] == trip["id"]
+
+
 def test_finished_space_is_never_picked(proj, run):
     web, _, _ = seed(run)
     ok(run, "space", "finish", web["id"])
