@@ -118,7 +118,12 @@ def answer_here(root, tid, question):
 
         raw = tickets.load(root, tid)
         stored = next(
-            (q for q in raw.get("questions") or [] if isinstance(q, dict) and q.get("id") == question.get("id")), None
+            (
+                q
+                for q in raw.get("questions") or []
+                if isinstance(q, dict) and q.get("id") == question.get("id")
+            ),
+            None,
         )
         if stored is None or stored.get("answer") != question.get("answer"):
             return False

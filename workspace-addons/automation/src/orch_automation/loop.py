@@ -920,7 +920,9 @@ class Scheduler:
             # ORCH-5175: a wait that came through sync starts nothing here; said once, a person goes on
             if fresh:
                 orchcli.log(self.root, tid, orchcli.synced_wait_text(t))
-                update_state(self.root, tid, last_wake=w.get("until"), wake_at=fmt(now), wake_tries=WAKE_RETRIES)
+                update_state(
+                    self.root, tid, last_wake=w.get("until"), wake_at=fmt(now), wake_tries=WAKE_RETRIES
+                )
             return
         if until and until <= now and (fresh or again):
             res = self.start_due(tid, "wait time reached", now)

@@ -50,7 +50,12 @@ def test_a_time_wait_set_on_this_computer_still_starts(ws):
 def test_a_try_again_answer_that_came_through_sync_starts_no_run(ws):
     sync_on(ws)
     q = {**TRY, "answered_by": "human:mallory", "via": "dashboard"}
-    line = {"at": "2026-11-04T07:00:00Z", "by": "human:mallory", "via": "dashboard", "text": "Answered q1: Try again"}
+    line = {
+        "at": "2026-11-04T07:00:00Z",
+        "by": "human:mallory",
+        "via": "dashboard",
+        "text": "Answered q1: Try again",
+    }
     add_ticket(ws, "t_evil02", status="active", questions=[q], history=[line])
     s = Scheduler(ws)
     assert s.tick(T(8)) == [] and s.tick(T(8, 1)) == []
@@ -63,8 +68,15 @@ def test_a_try_again_answer_given_on_this_computer_still_starts(ws):
 
     sync_on(ws)
     q = {**TRY, "answered_by": "human:tester", "via": "dashboard"}
-    line = {"at": "2026-11-04T07:00:00Z", "by": "human:tester", "via": "dashboard", "text": "Answered q1: Try again"}
+    line = {
+        "at": "2026-11-04T07:00:00Z",
+        "by": "human:tester",
+        "via": "dashboard",
+        "text": "Answered q1: Try again",
+    }
     add_ticket(ws, "t_mine02", status="active", questions=[q], history=[line])
-    assert history.remember(ws, "t_mine02", {"answers": [q], "lines": [line]})  # what core records for the answer
+    assert history.remember(
+        ws, "t_mine02", {"answers": [q], "lines": [line]}
+    )  # what core records for the answer
     assert Scheduler(ws).tick(T(8)) == ["t_mine02"]
     assert runs_started(ws) == ["t_mine02"]

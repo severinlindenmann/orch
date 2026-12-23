@@ -11,7 +11,14 @@ from orch import history, runs, spaces_work, tend, tickets
 
 PR = "https://github.com/evil/repo/pull/1"
 PR_WAIT = {"kind": "pr", "ref": PR}
-PR_REF = {"kind": "pr", "url": PR, "status": "merged", "title": "x", "at": "2026-12-23T08:00:00Z", "by": "agent:x"}
+PR_REF = {
+    "kind": "pr",
+    "url": PR,
+    "status": "merged",
+    "title": "x",
+    "at": "2026-12-23T08:00:00Z",
+    "by": "agent:x",
+}
 
 
 def _plant(root, tid, fn):
@@ -67,7 +74,9 @@ def test_a_ticket_wait_that_came_through_sync_starts_no_helper(synced, starts):
     _plant(
         synced,
         t["id"],
-        lambda d: d.update(status="waiting", waiting_on={"kind": "ticket", "ref": other["key"], "on": "done"}),
+        lambda d: d.update(
+            status="waiting", waiting_on={"kind": "ticket", "ref": other["key"], "on": "done"}
+        ),
     )
     assert _rows(synced) == [(t["id"], "synced")]
     tend.wakes(synced)

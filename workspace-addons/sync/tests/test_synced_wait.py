@@ -18,7 +18,7 @@ def _starts(monkeypatch):
     return started
 
 
-def test_a_ticket_that_arrives_waiting_on_a_merged_pull_request_starts_no_helper(machines, monkeypatch):
+def test_a_ticket_that_arrives_waiting_on_a_merged_pull_request_starts_no_helper(machines, monkeypatch):  # noqa: F811
     from orch import tend
 
     a, b, _bare = machines
@@ -33,7 +33,9 @@ def test_a_ticket_that_arrives_waiting_on_a_merged_pull_request_starts_no_helper
     success(a)
     state = success(b)
     got = json.loads((b / ".orch/tickets/t_evil00.json").read_text())
-    assert got["waiting_on"] == {"kind": "pr", "ref": PR} and got["status"] == "waiting"  # it arrived as it is
+    assert (
+        got["waiting_on"] == {"kind": "pr", "ref": PR} and got["status"] == "waiting"
+    )  # it arrived as it is
     assert not state.get("paused")
 
     assert [(r["ticket"], r["action"]) for r in tend._wakes(b)] == [("t_evil00", "synced")]
@@ -44,7 +46,7 @@ def test_a_ticket_that_arrives_waiting_on_a_merged_pull_request_starts_no_helper
     assert json.loads((b / ".orch/tickets/t_evil00.json").read_text())["status"] == "waiting"
 
 
-def test_a_wait_that_sync_puts_on_this_computers_own_ticket_starts_no_helper(machines, monkeypatch):
+def test_a_wait_that_sync_puts_on_this_computers_own_ticket_starts_no_helper(machines, monkeypatch):  # noqa: F811
     from orch import tend
 
     a, b, _bare = machines
