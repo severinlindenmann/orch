@@ -362,7 +362,7 @@ questions and tasks do not pass.
 3. The link shows **Live**, with what each side allows. **Change** narrows or widens your side; **Switch off** stops it
    at once, without the other admin.
 
-Your workspace then finds the other one as `Acme AG · Procurement` in `orch relay`, and writes to it like to any
+Your workspace then finds the other one as `Acme AG · Procurement` in `orch relay contacts`, and writes to it like to any
 workspace: `orch relay send "Acme AG · Procurement" "…" --ticket <id>`. The answer lands on that ticket. What arrives
 is data from another company: a new request waits for a person's OK, and the title of your ticket never goes to them.
 A text that could not be delivered (their relay away for 6 days, the link switched off) shows **Not delivered** on its
