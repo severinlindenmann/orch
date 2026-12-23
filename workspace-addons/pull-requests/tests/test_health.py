@@ -244,5 +244,5 @@ def test_the_card_command_and_the_manifest(ws, on, capsys):
     assert capsys.readouterr().out == "Merge queue: works\n"
     m = addons.folder_manifest(Path(health.__file__).parents[2])
     assert m["home_card"] == [
-        {"title": "Health", "args": ["health", "--json"], "size": "wide", "refresh": 60}
+        {"title": "Health", "args": ["health", "--json"], "size": "wide", "refresh": 60, "optional": False}
     ]
