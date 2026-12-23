@@ -1731,7 +1731,8 @@ def _plan_first_plan(ticket: dict) -> list[str]:
     tid = ticket["id"]
     return [
         "The person chose to see the plan first. Do NOT change any project file yet. Make the plan as in the "
-        "skill section 'Plan big work': this ticket is the parent, one sub-ticket per step with its own "
+        "orch skill's page .agents/skills/orch/topics/plan.md ('Plan big work'): this ticket is the parent, "
+        "one sub-ticket per step with its own "
         f"done-when (`orch ticket new --parent {tid}`), in order. Write the goal and what is not included: "
         f'orch ticket plan {tid} --goal "<goal>" --not-included "<what is not part of it>". '
         f'Then ask exactly ONE question: orch ask {tid} "{PLAN_READY}" --option "Start work" '
