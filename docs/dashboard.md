@@ -40,7 +40,11 @@ https://<gateway address>`; every printed and sent link then names the gateway. 
 orch saved as its default (no `listen_all`) now listens on the private network address and on 127.0.0.1 at the same
 port, never the local network; the start and `orch dashboard remote status` say so and name the command that sets it
 yourself. Restart it
-(`orch stop`, `orch start`). `orch login --status` then names `http://<name>:8791` (or the gateway). Before the sign-in, another
+(`orch stop`, `orch start`). An address that cannot be opened (another program has the port, the private network is
+off) never stops the dashboard: the start and restart, `orch dashboard remote status` and `orch doctor` name the
+address and port, the program that holds it when this user can see it, and what to do. A change of how it listens is
+an update note (`workspace/src/orch/update_notes.json`): `orch update` shows it with the command that keeps the old
+way, before and after the update. `orch login --status` then names `http://<name>:8791` (or the gateway). Before the sign-in, another
 computer gets only the empty page: no tickets, no actions, whatever address it uses. `orch dashboard remote off` turns
 it off again.
 
