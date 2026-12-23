@@ -176,7 +176,11 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   if(st==='done'){const l=lines(res&&res.output);if(l.length)l.forEach(x=>b.append(el('div','ok',x)));else b.append(el('div','','(it printed nothing)'))}
   if(st==='failed')lines(res&&res.output).forEach(x=>b.append(el('div','run-err',x)));
   t.append(b);return t};
- function draw(){root.dataset.state=st;typingWas=typingOn();const body=[];body.push(UI.commandCopy(cmd,{scroll:true}),el('p','meta run-where','Runs in '+cwd));
+ /* ORCH-5316: a redraw puts the live terminal into a new box, and the browser takes the keyboard from a node that is
+    moved. The keyboard goes back to where it was in the terminal: the click that turns typing on redraws the card
+    (typing.watch), and the Enter after it went to the page. */
+ const keysIn=()=>{const a=typeof document==='object'&&document?document.activeElement:null;return a&&hostEl&&hostEl.contains&&hostEl.contains(a)?a:null};
+ function draw(){root.dataset.state=st;typingWas=typingOn();const keys=keysIn(),body=[];body.push(UI.commandCopy(cmd,{scroll:true}),el('p','meta run-where','Runs in '+cwd));
   if(r.changes||r.undo){const dl=el('dl','run-facts');if(r.changes)fact(dl,'Changes',r.changes);if(r.undo)fact(dl,'Undo',null,r.undo);body.push(dl)}
   if(st==='ready'||st==='opening'||st==='failed')body.push(el('p','run-help','orch did not check this command: read it first. Run in terminal types it into the terminal on this page. Press Enter there and type your password when it asks. The card answers itself when it ends well.'));
   if(st==='live'){const s=el('p','run-help','Typed into the terminal on this page. Press Enter there and type your password when it asks. The card answers itself when it ends well.');s.setAttribute('role','status');body.push(s)}
@@ -198,7 +202,8 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   if(row.children&&row.children.length||row.childNodes&&row.childNodes.length)body.push(row);
   if(st==='done'){const l=el('p','meta run-result');l.append(el('strong','',okLabel),' \u00b7 You ran it'+(at?' at '+at:'')+' \u00b7 what it printed is saved as evidence'+(o.ticket?' on '+o.ticket:'')+' (never the password)');body.push(l)}
   if(st==='left'){const d=el('div','run-row'),p=el('span','pill done');p.append(UI.statusIcon?UI.statusIcon('done'):'',el('span','',noLabel));d.append(p,el('span','meta','You answered'+(at?' at '+at:'')));body.push(d)}
-  root.replaceChildren(...body)}
+  root.replaceChildren(...body);
+  if(keys&&keys.focus&&document.activeElement!==keys&&hostEl&&hostEl.contains(keys))keys.focus()}
  draw();return root};
 /* Helpers list (ORCH-61): one row per live helper, the same on dashboard Home and in Focus. The state comes from the core
    (orch run status "helper": working | starting | you | waiting | idle | stuck | limit); the page never words it itself.
