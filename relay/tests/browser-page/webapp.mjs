@@ -178,7 +178,9 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
 
   // a refused sign-in says why (ORCH-5287): a sign-in that does not fit keeps the page's own words, and with her
   // Phones and browsers off the page shows the relay's sentence, not "Sign-in did not work"
-  const ctx3 = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  // from an address of its own (like history.mjs): the relay takes 20 sign-in starts per address in 10 minutes, and
+  // all scripts of run.sh share one relay
+  const ctx3 = await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.41' } });
   const p3 = await ctx3.newPage();
   p3.on('pageerror', (e) => errors.push(String(e)));
   const refused = p3.locator('[data-signin-error]');
