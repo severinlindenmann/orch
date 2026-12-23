@@ -259,7 +259,11 @@ fn candidates(st: &State) -> Vec<Candidate> {
             workspace: f.workspace.clone(),
             version: String::new(),
             rel: String::new(),
-            key: format!("{}/files/{}/{}", f.workspace, f.id, util::rand_id(8)),
+            // the id of a plain file is its whole secret: not in object names, so not in any log (ORCH-5069)
+            key: match f.raw_name {
+                Some(_) => format!("{}/plain/{}", f.workspace, util::rand_id(24)),
+                None => format!("{}/files/{}/{}", f.workspace, f.id, util::rand_id(8)),
+            },
             path: p,
             ctype: "application/octet-stream",
         });

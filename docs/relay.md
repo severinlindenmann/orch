@@ -42,6 +42,18 @@ the relay, turns the relay on in that folder and connects it. The new workspace'
 nothing secret is printed. `--group` takes a group's name or id. If the folder cannot be connected, the new workspace
 is taken back. The admin token never follows a redirect. `orch publish invite` does the same for publish.
 
+### Add or move a workspace on another computer
+
+`--code` instead of `--folder` prints a one-time connect code. The other computer uses it with
+`orch relay connect <relay address> --code` and makes its own keys; no key file is copied. With `--move` the code is for
+a workspace the relay has already. The whole flow for a Linux machine: [remote-linux.md](remote-linux.md).
+
+```sh
+$ orch relay invite "Finance" --code --admin-url https://relay-admin.example  # skip
+```
+
+### The key each workspace makes
+
 Connecting also makes the workspace's own signing key. The private key stays on this computer in orch's protected
 folder; it is never shown or sent. The relay keeps only the public key. `orch relay key` shows the fingerprint, eight
 groups of four characters, so another workspace or your phone can check they have the right one.
@@ -417,6 +429,11 @@ Workspace upload limits (ORCH-4009): 4 uploads are held at a time over all works
 trickle of bytes cannot hold a slot. 32 KB/s is about 0.26 Mbit/s: when honest workspaces sit on a weak uplink, lower
 it (0 turns the floor off) or raise the grace time (1 to 3600 s). Two workspaces sending just above the floor can
 still hold all 4 slots for up to 900 s; set the share to 1 when that matters more than parallel uploads.
+
+Per workspace (ORCH-4843): `ORCH_RELAY_SENDS_PER_MINUTE` (600) messages and file uploads a minute,
+`ORCH_RELAY_FILES_GB_PER_WORKSPACE` (10) of files and `ORCH_RELAY_MESSAGES_GB_PER_WORKSPACE` (2) of messages kept
+(both leave after 90 days). Over the rate → 429, over a space → 507; the workspace keeps the message and tries
+again. Size the two spaces to the server's disk. A workspace downloads at most 4 files at once.
 
 Public Linux binaries, SHA-256 checksums and the deploy folder are published in
 [relay releases](https://github.com/severinlindenmann/orch/releases) under `relay-v*` tags.

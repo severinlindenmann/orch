@@ -55,7 +55,9 @@ STATUS_WORDS = {
 def changes_asked(t: dict) -> bool:
     """True while a person's Send back is still open: the ticket is back on the list (Ready) and a task
     made from their words (origin change_request) is neither done nor set aside. Derived, never stored:
-    Undo and finishing the task clear it by themselves."""
+    Undo and finishing the task clear it by themselves. A ticket index row carries the answer itself."""
+    if "checklist" not in t and "changes_asked" in t:
+        return bool(t["changes_asked"])
     return t.get("status") == "ready" and any(
         c.get("origin") == "change_request" and not c.get("done") and not c.get("wont_do")
         for c in t.get("checklist") or []
@@ -1391,7 +1393,8 @@ def history_line(text: str, checklist: list[dict] | None = None) -> str:
         return "Asked a question"
     if m := re.fullmatch(r"Answered q\d+: (.*)", t, re.DOTALL):
         return f"Answered a question: {m.group(1)}"
-    if m := re.fullmatch(r"Status (\w+) -> (\w+)", t):
+    # the page's Close it and Reopen patch the status alone: the same words as orch ticket status (ORCH-5106)
+    if m := re.fullmatch(r"(?:Status (\w+) -> |Patched status \(status \w+ -> )(\w+)\)?", t):
         return f"Moved to {STATUS_WORDS.get(m.group(2), m.group(2))}"
     if m := re.fullmatch(r"Edited ([a-z_, ]+)(?: \(was: .* \| now: .*\))?", t, re.DOTALL):
         if (f := _fields_text(m.group(1))) is not None:
@@ -3476,6 +3479,7 @@ def set_auto_title(root: Path, tid: str, title: str, by: str, description: str |
         raise Refused("A title needs 1 to 200 characters. Give it a title in that range and try again.")
     if description is not None:
         clean_field("note", description)  # the same plain-text rules and 2000 characters
+    no_secret(root, {"title": title, "description": description}, "ticket")  # R5.2, as tidy
 
     def op(ticket):
         if not ticket.get("title_auto"):
@@ -3496,6 +3500,7 @@ def set_auto_title(root: Path, tid: str, title: str, by: str, description: str |
 
 
 TIDY_LINE = "Title tidied from: "
+TIDY_KEPT = "Ticket tidied: the title stays"
 
 
 def tidied(root: Path, ticket: dict) -> bool:
@@ -3996,15 +4001,11 @@ def tidy(
             ticket[k] = more[k]
             add_history(ticket, by, PREPARE_FIELDS[k] + ": " + _field_words(root, k, more[k]))
         kinded = bool(kind_name and not kind(ticket) and _put_kind(ticket, kind_name, by))
-        if (
-            (title == old or edited)
-            and not filled
-            and not wrote
-            and not estimated
-            and not added
-            and not kinded
-        ):
-            add_history(ticket, by, "Ticket tidied: nothing to change")
+        if title == old or edited:
+            # no "Title tidied from" line: this line is then what marks the ticket as tidied (tidied()), or
+            # every later start is told to tidy it again and a second tidy renames it
+            some = filled or wrote or estimated or added or kinded
+            add_history(ticket, by, TIDY_KEPT if some else "Ticket tidied: nothing to change")
 
     return apply_op(root, tid, op, by=by)[0]
 
@@ -4390,6 +4391,7 @@ def set_plan(root: Path, tid: str, goal: str, not_included: str | None, by: str)
     ni = (not_included or "").strip()
     if not goal or len(goal) > 500 or len(ni) > 500:
         raise Refused("The goal needs 1 to 500 characters, 'Not included' at most 500.")
+    no_secret(root, {"goal": goal, "not included": ni}, "plan")  # R5.2
 
     def op(ticket):
         ticket["plan"] = {"goal": goal, **({"not_included": ni} if ni else {}), "by": by[:100]}
@@ -4482,7 +4484,7 @@ def _item(ticket: dict, cid: str) -> dict:
     """The task named `cid`. A plain number N is the task c<N> (checks are named c1, c2, ...)."""
     cid = str(cid)
     ids = [c["id"] for c in ticket["checklist"]]
-    if cid not in ids and cid.isdigit() and f"c{int(cid)}" in ids:
+    if cid not in ids and cid.isdecimal() and f"c{int(cid)}" in ids:
         cid = f"c{int(cid)}"
     item = next((c for c in ticket["checklist"] if c["id"] == cid), None)
     if item is None:
@@ -4521,7 +4523,7 @@ def check_add(root: Path, tid: str, text: str, by: str, covers: str | None = Non
     if not text.strip():
         raise Refused("A checklist item needs text. Say what to do: orch check add <ticket> '<text>'")
     covers = _clean_covers(covers)
-    no_secret(root, {"text": text}, "task")
+    no_secret(root, {"text": text, "covers": covers}, "task")
 
     def op(ticket):
         item = {"id": _next_step_id(root, ticket), "text": text.strip(), "done": False, "evidence": []}
@@ -4687,6 +4689,8 @@ def check_done(
             "(also --url, --command, --pr, --commit)."
         )
     refuse_secret_in_evidence(root, evidence)
+    if proved:
+        no_secret(root, {"proves": "\n".join(proved)}, "task")  # R5.2: kept on the step like its text
     evs = [parse_evidence(e) for e in evidence]
     _item(ticket, cid)
 
@@ -4805,6 +4809,7 @@ def check_wont_do(root: Path, tid: str, cid: str, by: str, reason: str | None = 
     why = " ".join((reason or "").split())
     if len(why) > 200 or (why and not why.isprintable()):
         raise Refused("The reason is one line of at most 200 characters.")
+    no_secret(root, {"reason": why}, "task")  # R5.2
 
     def op(t):
         return _mark_wont_do(t, cid, by, why)
@@ -4902,7 +4907,8 @@ def check_record(
     line = " ".join(clean_untrusted(cmd or "", 500).split())
     if not line:
         raise Refused('Say what ran, e.g. --cmd "uv run pytest -q".')
-    _item(load(root, tid), cid)  # a wrong ticket or task is refused before anything is read
+    # a wrong ticket or task is refused before anything is read; so is a step a person set aside
+    _refuse_if_wont_do(_item(load(root, tid), cid), tid, cid)
     ev: dict = {"type": "command", "ref": line}
     if exit_code is not None:
         ev["exit"] = exit_code
@@ -4919,6 +4925,7 @@ def check_record(
 
     def op(t):
         item = _item(t, cid)
+        _refuse_if_wont_do(item, tid, cid)  # as check_note: its run would read as a failed task
         add_evidence(item, [ev], trim=True)
         add_history(
             t,
@@ -4983,6 +4990,18 @@ def check_exists(root: Path, tid: str, cid: str) -> None:
     _item(load(root, tid), cid)
 
 
+def check_takes_evidence(
+    root: Path, tid: str, cid: str, evidence: list[str], proves: list[str] | None = None
+) -> None:
+    """Before `orch check done` copies a file: the step exists, no person set it aside, every other evidence
+    of the call is well-formed and `proves` holds no secret. A refusal after the copy left the file in
+    evidence/ with no step."""
+    _refuse_if_wont_do(_item(load(root, tid), cid), tid, cid)
+    no_secret(root, {"proves": "\n".join(proves or [])}, "task")
+    for e in evidence:
+        parse_evidence(e)
+
+
 def check_edit(
     root: Path,
     tid: str,
@@ -4998,6 +5017,7 @@ def check_edit(
     if text is not None and not text.strip():
         raise Refused("A checklist item needs text. Say what to do: orch check add <ticket> '<text>'")
     covers = _clean_covers(covers)
+    no_secret(root, {"text": text, "covers": covers}, "task")  # R5.2, as check_add
 
     def op(t):
         item = _item(t, cid)
@@ -5182,7 +5202,7 @@ def ref_remove(root: Path, tid: str, target: str, by: str) -> tuple[dict, dict]:
 
     t = load(root, tid)
     wanted = None
-    if not target.isdigit():
+    if not target.isdecimal():
         try:
             wanted = refs.detect(root, t["id"], target, check_exists=False)
         except Refused:  # a file that became a link is refused by detect: match its stored text instead
@@ -5205,7 +5225,7 @@ def ref_remove(root: Path, tid: str, target: str, by: str) -> tuple[dict, dict]:
                 if isinstance(r, dict)
                 and (
                     n == int(target)
-                    if target.isdigit()
+                    if target.isdecimal()
                     else all(r.get(k) == v for k, v in wanted.items() if k != "kind")
                 )
             ),
@@ -5238,7 +5258,7 @@ def ref_set(root: Path, tid: str, target: str, status: str, by: str) -> tuple[di
     t = load(root, tid)
     key = t.get("key") or t["id"]
     wanted = None
-    if not target.isdigit():
+    if not target.isdecimal():
         try:
             wanted = refs.detect(root, t["id"], target, check_exists=False)
         except Refused:
@@ -5255,7 +5275,7 @@ def ref_set(root: Path, tid: str, target: str, status: str, by: str) -> tuple[di
                 if isinstance(r, dict)
                 and (
                     n == int(target)
-                    if target.isdigit()
+                    if target.isdecimal()
                     else wanted is not None and all(r.get(k) == v for k, v in wanted.items() if k != "kind")
                 )
             ),
@@ -6153,6 +6173,14 @@ def answer(
     text = text.strip()
 
     person_click = by.startswith("human:") and (via != "cli" or not agent_tool())
+    kept = None  # ORCH-5203: the name of the key a person pasted into this answer, kept for the ticket
+    if person_click and decision is None:
+        from orch import keepkey
+
+        found = keepkey.in_answer(root, text)
+        if found and _new_to_question(root, tid, qid, found[1]):
+            if keepkey.keep_answer(root, found[0], found[1], tid, by):
+                kept, text = found[0], found[2]  # the ticket, its history and the helper see the name only
 
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
@@ -6195,6 +6223,13 @@ def answer(
             q["decision"], q["at"] = dict(decision), now()
         _release_wait(root, tid, ticket, qid)
         add_history(ticket, by, f"Answered {qid}: {ans}", via)
+        if kept:
+            add_history(
+                ticket,
+                by,
+                f"Kept {kept} as a key for this ticket: the answer says [key {kept}] where it was. "
+                f"The helper uses it with: orch secret env {kept} -- <command>",
+            )
         _ideas_left(ticket, q, decision, by)
         history.created("answers", q)  # the answer point: this question, as answered, is core's own
         # A click on the dashboard or a phone is a person even when that server was started from a helper's
@@ -6220,6 +6255,8 @@ def answer(
     except BaseException:
         if adding:
             chat_groups.add_done(root, tid, qid)
+        if kept and not _answer_names(root, tid, qid, kept):  # written already: the key stays
+            keepkey.drop_answer(root, kept, resolve(root, tid))
         raise
     q = res[1] if isinstance(res, tuple) else res
     if str(by).startswith("human:") and isinstance(q, dict):
@@ -6241,6 +6278,29 @@ def answer(
 
         startwhen.after_answer(root, tid, q, by)
     return res
+
+
+def _new_to_question(root: Path, tid: str, qid: str, value: str) -> bool:
+    """Is `qid` there, still without an answer, and without `value` in its own text or options? Asked before
+    a pasted key is kept for it (ORCH-5203): a key the question shows is on the ticket already."""
+    try:
+        t = load(root, resolve(root, tid))
+    except (Refused, OSError, ValueError):
+        return False
+    q = next((x for x in t.get("questions", []) if x.get("id") == qid), None)
+    if not isinstance(q, dict) or q.get("answer") is not None:
+        return False
+    return value not in json.dumps(q, ensure_ascii=False)
+
+
+def _answer_names(root: Path, tid: str, qid: str, name: str) -> bool:
+    """Does the saved answer of `qid` say [key <name>]? Unreadable counts as yes: a key is never lost."""
+    try:
+        t = load(root, resolve(root, tid))
+    except (Refused, OSError, ValueError):
+        return True
+    q = next((x for x in t.get("questions", []) if x.get("id") == qid), None)
+    return f"[key {name}]" in str((q or {}).get("answer") or "")
 
 
 def _asks_to_add(root: Path, tid: str, qid: str) -> bool:
@@ -6368,6 +6428,13 @@ def waiting_value(kind: str, ref: str | None = None, until: str | None = None) -
     return {"kind": kind, "ref": ref.strip()}
 
 
+def _no_secret_in_wait(root: Path, w: dict | None) -> None:
+    """R5.2: what a wait names is ticket text, whatever its kind: the outside thing and the reason of a time
+    are free words, and a patch takes any words as a ticket or a question too."""
+    if isinstance(w, dict) and isinstance(w.get("ref"), str):
+        no_secret(root, {"reason": w["ref"]}, "wait")
+
+
 def pr_ref(ticket: dict, url: str) -> dict | None:
     """The ticket's web reference to this pull request."""
     for r in ticket.get("refs") or []:
@@ -6452,6 +6519,7 @@ def wait(
 
         return apply_op(root, tid, op, by=by)[0]
     w, note = _new_wait(root, tid, until, on, event, workspace)
+    _no_secret_in_wait(root, w)
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)
@@ -6474,7 +6542,7 @@ def wait(
             ticket["status"] = "waiting"
             line = note + (f", and {'; '.join(wait_words(x) for x in keep)}" if keep else "")
             if gone:
-                replaced["words"] = "; ".join(wait_words(x) for x in gone)
+                replaced["words"] = "; ".join(wait_words(x, root) for x in gone)
                 line += f" (it replaced the wait {replaced['words']}: a ticket keeps one time)"
             add_history(ticket, by, line)
             return
@@ -6484,7 +6552,7 @@ def wait(
         gone = [x for x in old if _wait_id(x) != _wait_id(w)]
         if gone:
             # ORCH-4626: the waits it replaces are said, never dropped in silence (--also keeps them)
-            replaced["words"] = "; ".join(wait_words(x) for x in gone)
+            replaced["words"] = "; ".join(wait_words(x, root) for x in gone)
             add_history(ticket, by, f"{note} (it replaced the wait {replaced['words']})")
         else:
             add_history(ticket, by, note)
@@ -6674,8 +6742,9 @@ def settle_waits(ticket: dict) -> None:
     ticket["waits"] = ws
 
 
-def wait_words(w: dict) -> str:
-    """A wait in plain words: 'until Wed 23 Dec 08:55' or 'on external wh_ab12'."""
+def wait_words(w: dict, root: Path | None = None) -> str:
+    """A wait in plain words: 'until Wed 23 Dec 08:55' or 'on external wh_ab12'. root: the workspace, so a
+    ticket of it is named by its key, not its internal id (ORCH-5106)."""
     if w.get("kind") == "time":
         from .net import when as _local_when
 
@@ -6683,7 +6752,11 @@ def wait_words(w: dict) -> str:
             return f"until {_local_when(w.get('until'))}"
         except Exception:  # noqa: BLE001 - a stored time that does not parse is shown as it is
             return f"until {w.get('until')}"
-    return f"on {w.get('kind')} {w.get('ref') or ''}".strip()
+    ref = w.get("ref") or ""
+    if root is not None and w.get("kind") == "ticket" and not w.get("workspace"):
+        with contextlib.suppress(Refused, ValueError, OSError):
+            ref = load(root, ref).get("key") or ref
+    return f"on {w.get('kind')} {ref}".strip()
 
 
 def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wait cleared") -> bool:
@@ -6740,6 +6813,12 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
     for k in ("owner", "due", "note", "done_when", "summary"):
         if k in obj:
             clean_field(k, obj[k])
+    texts = {
+        k: obj[k] for k in ("title", "owner", "note", "done_when", "summary") if isinstance(obj.get(k), str)
+    }
+    if texts:  # R5.2: the same texts `orch ticket edit` scans; a patch of the status alone scans nothing
+        no_secret(root, texts, "ticket")
+    _no_secret_in_wait(root, obj.get("waiting_on"))  # as given: its shape is checked just below
     w = obj.get("waiting_on")
     if "waiting_on" in obj and w is not None:
         if not isinstance(w, dict) or set(w) - {"kind", "until", "ref"}:

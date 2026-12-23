@@ -12,6 +12,9 @@ pub struct Rights {
     pub permanent: bool,
     #[serde(default)]
     pub public: bool,
+    /// plain, unencrypted download links (`rawfiles`, ORCH-5069); off unless the admin turned it on
+    #[serde(default)]
+    pub raw: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +66,8 @@ pub struct FileRow {
     pub size: i64,
     pub created_at: String,
     pub expires_at: Option<String>,
+    /// Set for a plain download link (`rawfiles`): the file's name. None = an encrypted file.
+    pub raw_name: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -159,6 +164,8 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
         }
         tx.commit()?;
     }
+    // Older databases: every file so far is an encrypted one (no plain name; ORCH-5069).
+    let _ = c.execute("ALTER TABLE files ADD COLUMN raw_name TEXT", []);
     // Older databases: own domains get the proof re-check (ORCH-3687). Old verified rows have no proof_checked_at,
     // so the next sweep looks their proof up.
     for col in [
@@ -363,23 +370,26 @@ fn file_from(r: &Row) -> rusqlite::Result<FileRow> {
         size: r.get(2)?,
         created_at: r.get(3)?,
         expires_at: r.get(4)?,
+        raw_name: r.get(5)?,
     })
 }
+const FILE_COLS: &str = "id,workspace,size,created_at,expires_at,raw_name";
 
 /// Inserts the file only while its workspace exists (a workspace deleted during the upload gets no file):
 /// `false` when the workspace is gone.
 /// `stored` is the blob's length on disk (the quota counts it, never the claimed `size`).
 pub fn insert_file(c: &Connection, f: &FileRow, stored: i64) -> rusqlite::Result<bool> {
     let n = c.execute(
-        "INSERT INTO files(id,workspace,size,created_at,expires_at,stored)
-         SELECT ?1,?2,?3,?4,?5,?6 WHERE EXISTS(SELECT 1 FROM workspaces WHERE id=?2)",
+        "INSERT INTO files(id,workspace,size,created_at,expires_at,stored,raw_name)
+         SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE EXISTS(SELECT 1 FROM workspaces WHERE id=?2)",
         params![
             f.id,
             f.workspace,
             f.size,
             f.created_at,
             f.expires_at,
-            stored
+            stored,
+            f.raw_name
         ],
     )?;
     Ok(n == 1)
@@ -433,7 +443,7 @@ pub fn app_count(c: &Connection, workspace: &str) -> rusqlite::Result<i64> {
 
 pub fn get_file(c: &Connection, id: &str) -> rusqlite::Result<Option<FileRow>> {
     c.query_row(
-        "SELECT id,workspace,size,created_at,expires_at FROM files WHERE id=?1",
+        &format!("SELECT {FILE_COLS} FROM files WHERE id=?1"),
         [id],
         file_from,
     )
@@ -543,14 +553,14 @@ pub fn list_files(
     limit: usize,
     after: Option<i64>,
 ) -> rusqlite::Result<(Vec<FileRow>, Option<String>)> {
-    let mut st = c.prepare(
-        "SELECT id,workspace,size,created_at,expires_at,rowid FROM files
-         WHERE rowid<?1 AND (?2 IS NULL OR workspace=?2) ORDER BY rowid DESC LIMIT ?3",
-    )?;
+    let mut st = c.prepare(&format!(
+        "SELECT {FILE_COLS},rowid FROM files
+         WHERE rowid<?1 AND (?2 IS NULL OR workspace=?2) ORDER BY rowid DESC LIMIT ?3"
+    ))?;
     let rows = st
         .query_map(
             params![after.unwrap_or(i64::MAX), workspace, limit + 1],
-            |r| Ok((file_from(r)?, r.get::<_, i64>(5)?)),
+            |r| Ok((file_from(r)?, r.get::<_, i64>(6)?)),
         )?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(page(rows, limit, |t| t.1).map_items(|t| t.0))
@@ -567,7 +577,7 @@ pub fn expired_files(c: &Connection, now: &str) -> rusqlite::Result<Vec<String>>
 
 /// Every file row (the big-files mover walks them).
 pub fn all_files(c: &Connection) -> rusqlite::Result<Vec<FileRow>> {
-    let mut st = c.prepare("SELECT id,workspace,size,created_at,expires_at FROM files")?;
+    let mut st = c.prepare(&format!("SELECT {FILE_COLS} FROM files"))?;
     let v = st
         .query_map([], file_from)?
         .collect::<Result<Vec<_>, _>>()?;

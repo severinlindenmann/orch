@@ -816,3 +816,117 @@ async fn app_backups_go_to_s3_and_come_back_from_there() {
         "a very private order"
     );
 }
+
+/// ORCH-5069: a plain download link of `body` behind a path of this server, and its id.
+async fn plain(t: &T, ws: &(String, String), body: &[u8]) -> (String, String) {
+    let (auth, len) = (format!("Bearer {}", ws.1), body.len().to_string());
+    let h = [
+        ("x-orch-workspace", ws.0.as_str()),
+        ("authorization", auth.as_str()),
+        ("content-length", len.as_str()),
+    ];
+    let uri = "/v1/files/raw?name=book.pdf&hours=2";
+    let r = call(&t.public, "POST", uri, &h, body.to_vec()).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    (format!("/d/{id}/book.pdf"), id)
+}
+
+fn varied(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i * 31 % 251) as u8).collect()
+}
+
+#[tokio::test]
+async fn a_plain_link_works_from_s3_and_its_end_removes_the_copy_there() {
+    let (t, f) = with_s3().await;
+    let rights = serde_json::json!({"raw": true});
+    let ws = t.workspace("A", rights).await;
+    let body = varied(300_000);
+    for stop in [true, false] {
+        let (path, id) = plain(&t, &ws, &body).await;
+        assert_eq!(bigfiles::pass(&t.st).await.moved, 1);
+        assert!(!t.dir.path().join("files").join(&id).exists());
+        let key = f.lock().unwrap().objects.keys().next().unwrap().clone();
+        assert!(!key.contains(&id), "the id is the link's secret: {key}");
+        let r = call(&t.public, "GET", &path, &[], vec![]).await;
+        assert_eq!(r.status, 200, "through publish, never a redirect");
+        assert!(r.body == body);
+        assert_eq!(r.headers["cache-control"], "no-store");
+        assert!(r.headers["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;"));
+        let h = [("range", "bytes=299990-")];
+        let r = call(&t.public, "GET", &path, &h, vec![]).await;
+        assert_eq!(r.status, 206);
+        assert_eq!(r.body, body[299_990..]);
+        f.lock().unwrap().down = true;
+        let r = call(&t.public, "GET", &path, &[], vec![]).await;
+        assert_eq!(r.status, 503);
+        assert!(!r.headers.contains_key("content-disposition"));
+        f.lock().unwrap().down = false;
+        t.st.s3.as_ref().unwrap().reset_down();
+        if stop {
+            let r = t
+                .api(&ws, "DELETE", &format!("/v1/files/{id}"), vec![])
+                .await;
+            assert_eq!(r.status, 204);
+        } else {
+            {
+                let c = t.st.db.lock().unwrap();
+                orch_publish::db::update_file_expiry(&c, &id, "2026-01-01T00:00:00Z").unwrap();
+            }
+            let r = call(&t.public, "GET", &path, &[], vec![]).await;
+            assert_eq!(r.status, 410, "ended before the clean-up");
+            orch_publish::sweep::sweep(&t.st).await;
+        }
+        let r = call(&t.public, "GET", &path, &[], vec![]).await;
+        assert_eq!(r.status, 404);
+        bigfiles::pass(&t.st).await;
+        assert!(f.lock().unwrap().objects.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_plain_download_that_runs_while_the_file_moves_stays_whole() {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let (t, _f) = with_s3().await;
+    let ws = t.workspace("A", serde_json::json!({"raw": true})).await;
+    let body = varied(3_000_000);
+    let (path, id) = plain(&t, &ws, &body).await;
+    let req = axum::http::Request::get(&path)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let r = t.public.clone().oneshot(req).await.unwrap();
+    let mut b = r.into_body();
+    let mut got = b
+        .frame()
+        .await
+        .unwrap()
+        .unwrap()
+        .into_data()
+        .unwrap()
+        .to_vec();
+    assert!(got.len() < body.len());
+    assert_eq!(bigfiles::pass(&t.st).await.moved, 1);
+    assert!(!t.dir.path().join("files").join(&id).exists());
+    while let Some(x) = b.frame().await {
+        got.extend_from_slice(&x.unwrap().into_data().unwrap());
+    }
+    assert!(got == body);
+    // and requests at any moment of a move all get the whole file
+    let (path, _) = plain(&t, &ws, &body).await;
+    let mover = tokio::spawn({
+        let st = t.st.clone();
+        async move { bigfiles::pass(&st).await }
+    });
+    let mut n = 0;
+    while !mover.is_finished() || n < 3 {
+        let r = call(&t.public, "GET", &path, &[], vec![]).await;
+        assert_eq!(r.status, 200);
+        assert!(r.body == body);
+        n += 1;
+    }
+    assert_eq!(mover.await.unwrap().moved, 1);
+}
