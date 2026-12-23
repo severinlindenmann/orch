@@ -327,7 +327,7 @@ pub fn app_router() -> Router<AppState> {
         .route("/app/places/hidden", post(app_hide))
 }
 
-/// `GET /login`: the web app, whose home is "Your workspaces".
+/// `GET /login` and the bare address `GET /`: the web app, whose home is "Your workspaces".
 pub async fn login() -> Response {
     (
         StatusCode::SEE_OTHER,

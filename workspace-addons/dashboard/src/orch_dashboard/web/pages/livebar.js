@@ -33,7 +33,7 @@ const LIVEBAR_NEW = [
 // (Settings > People, "Let me type into the plain terminal"); without that it could only be watched.
 const LIVEBAR_PAID = 'uses paid helper time';
 function liveBarNewKinds(settings) {
-  return LIVEBAR_NEW.filter(n => n.kind !== 'terminal' || settings?.terminal_typing_on === true);
+  return LIVEBAR_NEW.filter(n => n.kind !== 'terminal' || (settings?.terminal_typing_on === true && (typeof window !== 'object' || window.orchLogin?.may?.('session.new', {kind:'terminal'}) !== false)));
 }
 const liveBarNewCost = kind => kind === 'terminal' ? 'no helper time' : LIVEBAR_PAID;
 
@@ -80,7 +80,7 @@ const liveBarModel = typeof liveBarRows === 'function' ? liveBarRows : require('
 function liveTicketSession(t, run, helperState) {
   if (!t || !t.id || t.status === 'dropped' || !run) return null;
   const hs = helperState(run, t);
-  if (hs) return {s:hs.state === 'you' ? 'wait' : hs.state === 'idle' ? 'idle' : 'run'};  // ORCH-2347: on hold is a running session (Watch), never In line
+  if (hs) return {s:hs.state === 'you' ? 'wait' : hs.state === 'idle' ? 'idle' : 'run'};  // ORCH-2347: a waiting helper is a running session (Watch), never In line
   return run.hold ? {s:'queue'} : null;
 }
 // The word on a ticket's session button (draft D feature 3, "the button on every ticket"): Answer when it needs you, Watch while its helper works, Open
