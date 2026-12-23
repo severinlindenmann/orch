@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4980, owner pick on q1): **a person who signs in to the dashboard under their own name works on
+  tickets; the owner runs the computer.** Everything that runs a command or changes helpers, add-ons, relay, publish,
+  updates and settings is owner only. One rule with one list of what everyone may do, not rights per action (R4.1).
 - 2026-12-22 (ORCH-4721, owner picked the full version): **a helper session ends.** Ten quiet minutes after its
   ticket reaches Review, Done or Dropped, or after a day idle; the next start is fresh from the ticket (this replaces
   ORCH-3974, "a closed ticket's session stays until its cache runs out"). After two crashes in a row orch starts the
