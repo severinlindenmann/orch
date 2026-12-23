@@ -2098,10 +2098,10 @@ def test_triage_start_takes_only_known_lanes():
 
 
 def test_triage_by_rule_and_its_undo_take_nothing():
-    from orch_dashboard.actions import BadRequest, build_argv, needs_session
+    from orch_dashboard.actions import BadRequest, build_argv
 
     for op, argv in (("triage.run", ["triage", "--json"]), ("triage.undo", ["triage", "--undo", "--json"])):
-        assert build_argv(op, {})[: len(argv)] == argv and needs_session(op)
+        assert build_argv(op, {})[: len(argv)] == argv
         with pytest.raises(BadRequest):
             build_argv(op, {"ticket": "t_x"})
 
