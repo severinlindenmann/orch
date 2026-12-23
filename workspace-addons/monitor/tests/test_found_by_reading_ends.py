@@ -10,6 +10,7 @@ import calendar
 import time
 
 import pytest
+
 from orch_monitor import loop, rules
 
 RULE = {

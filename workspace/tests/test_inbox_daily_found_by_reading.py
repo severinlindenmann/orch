@@ -1,4 +1,4 @@
-"""Found by reading (the daily card of what was sorted): "N on tickets" counted items that are on no ticket."""
+"""Found by reading (the daily card of what was sorted): "N on tickets" counted items on no ticket."""
 
 from __future__ import annotations
 

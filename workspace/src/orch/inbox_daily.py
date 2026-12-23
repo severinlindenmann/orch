@@ -47,10 +47,10 @@ BIN = ("deleted", "expired")
 
 
 def _how(e: dict) -> str:
-    """How the item got where it is now: rules (on a ticket by the program on arrival), guess (on a ticket by a
-    guess), hand (put on a ticket by a person or a helper), suggested (a guess it was not moved for), bin
-    (deleted, or nobody touched it), refused (not let in), waits (no ticket, no guess). Only an item that is on
-    a ticket counts as rules, guess or hand: one a person deleted or kept in Chat is on none."""
+    """How the item got where it is now: rules (on a ticket by the program on arrival), guess (on a ticket by
+    a guess), hand (put on a ticket by a person or a helper), suggested (a guess it was not moved for), bin
+    (deleted, or nobody touched it), refused (not let in), waits (no ticket, no guess). Only an item that is
+    on a ticket counts as rules, guess or hand: one a person deleted or kept in Chat is on none."""
     g = e.get("guess") or {}
     t = e.get("ticket") or {}
     on = bool(t.get("key") or t.get("id"))
@@ -124,8 +124,8 @@ def advice(root: Path, by_source: dict) -> str:
 
 
 def card(root: Path, day: str, rows: list[dict] | None = None) -> dict:
-    """The card for one Chat day: {day, came, counts (rules, guess, hand, suggested, waits, bin, refused), items
-    (newest first, at most SHOWN), more, guesses (every day), by_source, sort {mode, on}, next}."""
+    """The card for one Chat day: {day, came, counts (rules, guess, hand, suggested, waits, bin, refused),
+    items (newest first, at most SHOWN), more, guesses (every day), by_source, sort {mode, on}, next}."""
     rows = inbox_sorted.items(root) if rows is None else rows
     mine = [e for e in rows if _day_of(root, e["came_at"]) == day]
     counts = {k: 0 for k in ("rules", "guess", "hand", "suggested", "waits", "bin", "refused")}

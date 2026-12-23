@@ -85,9 +85,16 @@ def build_team(answer, me=None):
         _count(answer.get("finished")),
     )
     each = None
-    if finished:
+    # the finished tickets' own cost and time (`finished_use`): the totals hold the open tickets too, so one
+    # small finished ticket beside nine big open ones read as ten times its cost. An older orch: the totals.
+    own = answer.get("finished_use")
+    if isinstance(own, dict):
+        n, c, s = _count(own.get("tickets")), _number(own.get("cost")) or 0, _count(own.get("seconds"))
+    else:
+        n, c, s = finished, cost, seconds
+    if n:
         # only the parts that were recorded: never "about – and 2 min each"
-        bits = [w for w in (_money(cost / finished), _seconds_words(seconds // finished)) if w != "–"]
+        bits = [w for w in (_money(c / n), _seconds_words(s // n)) if w != "–"]
         if bits:
             each = "about " + " and ".join(bits) + " each"
     # ORCH-410: tickets nobody owns count for the person chosen as "You" (me); the same name is one row.
