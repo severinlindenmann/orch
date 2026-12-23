@@ -13,6 +13,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
   tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
   and Chat are never ended by this, and a person's own session is never refused.
+- 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
+  person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
+  release shows.
 - 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
   cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
   Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.
@@ -40,6 +43,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   rule that a workspace in another network is never listed. Places from a link are kept only after a tap; local
   addresses stay in their browser. Owner picked option A and draft A and approved "Saved places", "Add place",
   "Share my places".
+- 2026-12-22 (ORCH-4525, owner): **a person hides workspaces from their own lists**, kept on the relay per person ("Hide
+  per person", ORCH-4249 q4), so the dashboard switcher, Your workspaces and the phone show the same list. Words
+  approved with the look (ORCH-4810 q1): Hide, Hidden (N), Show. Only the list changes: rights, chats, notifications and
+  the count of what needs the person stay, and a hidden workspace still opens.
 - 2026-11-21 (ORCH-1121, owner): The orch monorepo is licensed under the Apache License 2.0 (was PolyForm
   Noncommercial 1.0.0). The copyright line lives in `NOTICE`.
 - 2026-11-19 (ORCH-853): A moved workspace folder keeps its saved keys only through `orch workspace move-here`, run by
@@ -388,6 +395,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-17 (ORCH-2408, owner yes on q1): **the focused review is the default.** `workflow.decision_first` is on
   by default: Review cards, the orch review page and the phone lead with "You decide", "If you wait" and "What
   matters" (slices A-F, ORCH-2182..2187). `orch config set workflow.decision_first off` brings the old card back.
+- 2026-12-22 (ORCH-4896, owner yes on q1): **words on Review cards.** A finished ticket is a Result and an ideas question
+  is Ideas (no longer Document); a finished ticket asks "Is <ticket> done?" and says tested only when a check ran; Put it
+  live is the one name for that click; "Kept exactly as you saw it." only where a file or picture was shown; Undo leaves
+  when its time is over.
 - 2026-12-17 (ORCH-3998, owner 11 Dec on ORCH-3997): **file metadata is kept everywhere.** No part of orch removes
   a file's metadata (place, time, camera, Exif, XMP, PNG text chunks, colour profile) on purpose. The phone sends a
   picked photo as the file it is (a larger or odd kind becomes a JPEG with its metadata copied over), a video keeps
