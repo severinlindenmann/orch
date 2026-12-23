@@ -770,7 +770,8 @@ def test_page_script_never_writes_html():
     js = (Path(__file__).resolve().parents[1] / "src/orch_factory/web/factory.js").read_text(encoding="utf-8")
     assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|srcdoc|eval\(|new Function", js)
     for target in re.findall(r"""['"](/#[a-z]+)""", js):
-        assert target in ("/#ticket", "/#chat", "/#settings"), target
+        assert target in ("/#ticket", "/#chat", "/#settings", "/#home"), target
+    assert js.count("/#home") == 1  # the paused notice: Home has the Turn on (ORCH-5113)
     # the one Settings link goes to Factory's own part of Settings (D6, ORCH-2315)
     assert "'/#settings/addons/factory'" in js
 
@@ -1298,7 +1299,7 @@ def test_a_paused_workspace_says_so_at_once_on_the_list_and_the_order(ws, run, s
     paused = {"reason": "Disk almost full"}
     monkeypatch.setattr(pageapi, "_paused", lambda root: paused)
     order, _ = started(ws, run)
-    both = lambda: [_home_row(srv, order)["waiting"], get(srv, f"/api/order/{order}")[1]["waiting"]]  # noqa: E731
+    both = lambda: [_home_row(srv, order)["waiting"], get(srv, f"/api/order/{order}")[1]["waiting"]]
     assert both() == [{"kind": "paused"}] * 2  # at once, before any start was refused
     assert get(srv, "/api/home")[1]["paused"] == paused
     assert _home_row(srv, order)["next_stop_at"] is None
