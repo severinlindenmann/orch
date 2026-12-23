@@ -39,6 +39,19 @@ test('a 404 of another add-on or another address is still an error', () => {
   assert.match(rec.errors[0], /404 GET \/api\/addon\/automation/);
 });
 
+test('a preparation put off on a busy computer (422) is no error; a refused Start still is (ORCH-4837)', () => {
+  const page = fakePage(), rec = recorder(page, BASE);
+  const refused = args => {
+    page.emit('response', { status: () => 422, url: () => BASE + '/api/act', text: async () => 'busy',
+      request: () => ({ method: () => 'POST', headers: () => ({}), postData: () => JSON.stringify({ op: 'run.start', args }) }) });
+    page.consoleError('Failed to load resource: the server responded with a status of 422 (Unprocessable Content)');
+  };
+  refused({ ticket: 't_1', prepare: true });
+  assert.deepEqual(rec.errors, []);
+  refused({ ticket: 't_1' });
+  assert.equal(rec.errors.length, 1);
+});
+
 test('a failed step names the line of the click-through it waited on', () => {
   const file = path.join(__dirname, '..', 'clickthrough', 'features', 'f-session-new.cjs');
   const e = new Error('locator.waitFor: Timeout 20000ms exceeded.');
@@ -88,6 +101,26 @@ test('more failures than the limit are a real break: none is tried again', async
   assert.equal(fresh, 0);
   assert.equal(results.filter(r => r.problems.length).length, 3);
   assert.match(log.join('\n'), /3 click-throughs failed: more than 2/);
+});
+
+test('five failures get a second try, one that fails twice stays red; nine are a real break (ORCH-4837)', async () => {
+  const { verdict } = require('../clickthrough/run.cjs');
+  const todo = n => Array.from({ length: n }, (_, i) => ct(`w${i}.cjs`));
+  const run = async (n, broken) => {
+    const tried = [];
+    const { results, secondTry } = await runAll(todo(n), { first: async c => fail(c), log: () => {},
+      fresh: async c => { tried.push(c.file); return broken.includes(c.file) ? fail(c) : pass(c); } });
+    return { tried, secondTry, v: verdict(results, null) };
+  };
+  const chance = await run(5, []);
+  assert.equal(chance.tried.length, 5, 'all five are tried again');
+  assert.equal(chance.v.code, 0);
+  const real = await run(5, ['w2.cjs']);
+  assert.equal(real.secondTry.length, 4);
+  assert.equal(real.v.code, 1, 'the run is red');
+  assert.deepEqual(real.v.failed.map(r => r.c.file), ['w2.cjs']);
+  const broken = await run(9, []);
+  assert.deepEqual([broken.tried.length, broken.v.code], [0, 1]);
 });
 
 test('a known unsteady failure does not count toward the limit and is not tried again (ORCH-1629, ORCH-1652)', async () => {
