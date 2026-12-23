@@ -7,7 +7,7 @@ import json
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 WS = "ws_pilatus001"
 
@@ -104,8 +104,10 @@ def make_publish() -> Fake:
     add_profile(
         f,
         {
-            "rights": {"files": True, "apps": True, "permanent": False, "public": False},
+            "rights": {"files": True, "apps": True, "permanent": False, "public": False, "raw": False},
             "max_file_mb": 100,
+            "raw_max_mb": 200,
+            "raw_max_hours": 168,
             "default_days": 7,
             "max_days": 90,
         },
@@ -126,6 +128,24 @@ def make_publish() -> Fake:
         }
 
     f.route("POST", "/v1/files", post_file)
+
+    def post_raw(m, q, body):
+        if not f.me["rights"]["raw"]:
+            return 403, {"error": "forbidden", "message": "This workspace may not make plain download links."}
+        fid = "f_" + hashlib.sha256(body).hexdigest()[:26]
+        name = q["name"][0]
+        f.files[fid], f.file_sizes[fid], f.raw[fid] = body, len(body), {k: v[0] for k, v in q.items()}
+        return 201, {
+            "id": fid,
+            "raw": True,
+            "name": name,
+            "url": f"{f.url}/d/{fid}/{quote(name, safe='')}",
+            "size": len(body),
+            "expires_at": "2099-11-11T10:05:00Z",
+        }
+
+    f.raw = {}
+    f.route("POST", "/v1/files/raw", post_raw)
     f.route(
         "GET",
         "/v1/files",
@@ -139,6 +159,7 @@ def make_publish() -> Fake:
                         "created_at": "2026-11-04T10:05:00Z",
                         "expires_at": None,
                         "preview": f.previews.get(i),
+                        **({"raw": True, "name": f.raw[i]["name"]} if i in f.raw else {}),
                     }
                     for i, v in f.files.items()
                 ],
