@@ -71,7 +71,12 @@ def add_parsers(sub, common) -> None:
         metavar="SOURCE|on|off",
         help="one or more sources as Settings > Inbox names them, then on or off",
     )
-    x.add_argument("--sure", type=int, default=None, help="how sure orch must be, 50 to 100 (default 80)")
+    x.add_argument(
+        "--sure",
+        type=int,
+        default=None,
+        help="how sure orch must be, 50 to 100 (default 80); not for mail, webhook, tool",
+    )
 
 
 def _out(args, data, text: str) -> None:
@@ -164,5 +169,11 @@ def dispatch(args, root: Path) -> bool:
         r = inbox_drop.set_sort(root, sources, word == "on", args.sure, by=who)
         state = "on" if r["on"] else "off"
         names = ", ".join(r["sources"])
-        _out(args, r, f"Put by itself for {names}: {state}, when at least {r['sure']}% sure.")
+        when = [f"when at least {r['sure']}% sure"] if set(r["sources"]) - set(inbox_drop.CODE_ONLY) else []
+        if codes := [x for x in r["sources"] if x in inbox_drop.CODE_ONLY]:
+            when.append("only a clear booking code" + (f" for {', '.join(codes)}" if when else ""))
+        text = f"Put by itself for {names}: {state}, {'; '.join(when)}."
+        if r["on"] and r["outside"]:
+            text += "\n" + inbox_drop.OUTSIDE_NOTE
+        _out(args, r, text)
     return True

@@ -600,7 +600,7 @@ def warning_text(fc: dict, kinds: list[str], tz: tzinfo | None) -> tuple[str, st
         by_time.setdefault(short_when(r["until"], at, tz), []).append(r["word"])
     if by_time:
         text += " " + "; ".join(f"{_and(n)}: until {w}" for w, n in by_time.items()) + "."
-    text += " Raise a limit, turn on another account or give the work more accounts in Usage."
+    text += " Raise a stop or limit, turn on another account or give the work more accounts in Usage."
     return title[:200], text[:500]
 
 

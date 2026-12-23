@@ -493,6 +493,8 @@ WIRE_CALLERS = {
     ("publish.py", "profile"): "net.profile scans the body (refuse_if_secret_in) before the PATCH",
     ("relay.py", "_post_message"): "posts the outbox bytes after _message / _flush_outbox scanned them",
     ("relay.py", "transcribe"): "scans the recording itself (scan_blob) before the POST",
+    ("relay.py", "connect_code"): "sends the one-time code and the access key orch just made, "
+    "over https, never after a redirect; no text or file of the person",
 }
 
 

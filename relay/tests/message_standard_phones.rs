@@ -435,8 +435,9 @@ async fn a_phones_decision_reaches_a_workspace_that_takes_only_commands_and_the_
     };
     let (s, v) = post(&t, &a, &allowed(&a.id, &b.id)).await;
     assert_eq!(s, 403, "{v}");
+    // a workspace that never had the command hears that there is none (ORCH-4843)
     let (s, v) = post(&t, &c, &allowed(&c.id, &b.id)).await;
-    assert_eq!(s, 403, "{v}");
+    assert_eq!(s, 404, "{v}");
     // the real one: stored as v2 for the workspace although it lists no `message` action. The phone need not
     // name its person: the relay sets it from the sign-in
     let mut d = decision(&p.0, sha, "allow_once");

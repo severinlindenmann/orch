@@ -224,6 +224,19 @@ def read_vouch_key(root: Path, create: bool = False) -> str | None:
     return hmac.new(key.encode(), b"orch-page-read", hashlib.sha256).hexdigest()
 
 
+def vouched_for(root: Path, headers, act: bool = False) -> bool:
+    """For an add-on page server behind the dashboard: did the dashboard vouch for this request? A read passes
+    with either word, an action (`act`) only with the person's. No key made yet: nobody is vouched for."""
+    key = vouch_key(root)
+    if key is None:
+        return False
+
+    def same(name: str, want: str | None) -> bool:
+        return bool(want) and hmac.compare_digest((headers.get(name) or "").encode(), want.encode())
+
+    return same(VOUCH_HEADER, key) or (not act and same(READ_VOUCH_HEADER, read_vouch_key(root)))
+
+
 def _say(line: str) -> None:
     """One diagnostic line on stderr; a closed stderr (detached start) must not stop a start."""
     try:

@@ -6,7 +6,8 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],P=n
 if(!document.body.querySelector('.ticket-page'))return;
 const mk=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
 const TICKETS={'ORCH-12':{key:'ORCH-12',title:'Pricing page for the spring sale',status:'Working'},'ORCH-15':{key:'ORCH-15',title:'Check the supplier price list',status:'Review'},
-  'ORCH-18':{key:'ORCH-18',title:'Translate the catalogue to French',status:'To do'},'ORCH-21':{key:'ORCH-21',title:'Photos for the new chairs',status:'Needs you'}};
+  'ORCH-18':{key:'ORCH-18',title:'Translate the catalogue to French',status:'To do'},'ORCH-21':{key:'ORCH-21',title:'Photos for the new chairs',status:'Needs you'},
+  'ORCH-24':{key:'ORCH-24',title:'Newsletter pictures',status:'Waiting'}};  // ORCH-5104: ?ref=ORCH-24, a ticket that itself only waits
 const EVENTS={review:'is in Review',done:'is Done'};
 const s=['waiting','other','dropped'].includes(P.get('s'))?P.get('s'):'waiting';
 const ref=TICKETS[P.get('ref')]||TICKETS['ORCH-12'],on=EVENTS[P.get('on')]?P.get('on'):'review';

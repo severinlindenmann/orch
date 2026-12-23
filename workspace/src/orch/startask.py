@@ -14,9 +14,10 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from orch import addons, tickets
+from orch import addons, history, tickets
 
 TIMEOUT = 15.0  # seconds; an add-on may switch an account before it answers
 MAX_OUT = 64 * 1024
@@ -24,6 +25,7 @@ WHY_MAX = 200
 SAY_MAX = 200
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")  # a key-store name (keystore.NAME_RE)
 
 
@@ -51,11 +53,16 @@ def request(
 ) -> dict:
     """What the add-on gets on stdin: the ticket's plain facts (no history, no note), the start and the
     choices. A start on an API key also names its credit (the label only, never the key's name)."""
-    from orch import adapters, modelpick
+    from orch import adapters, limitstop, modelpick
 
     t = tickets.load(root, tid)
     cur = modelpick.chosen(t)
     active = set(addons.active_manifests(root))
+    empty = [
+        {**e, "until": time.strftime(_ISO, time.gmtime(e["until"]))}
+        for e in limitstop.empties(root)
+        if e["agent"]
+    ]
     return {
         "schema": "orch.before-start/1",
         "ticket": t["id"],
@@ -73,6 +80,7 @@ def request(
         "model_up": modelpick.moved_up(t),
         "providers": adapters.providers(agents, root),
         "chosen": {"agent": agent_given, "model": bool(cur) and modelpick.by_person(t)},
+        **({"empty": empty[:20]} if empty else {}),
         **({"credit": {"account": str(credit.get("account") or "")[:64]}} if credit else {}),
     }
 
@@ -179,18 +187,32 @@ def hold(root: Path, tid: str, w: Wait) -> None:
     """The ticket shows Waiting with the reason. With a time, the usual time wake starts it again. Without
     one the wait is a start hold (ORCH-4047): it names the add-on that said wait, when, and the status the
     ticket had, so the add-on can lift it when its reason ends (lift); `orch run tend` lifts it once it is
-    older than HOLD_S (expire) and the next start asks again."""
+    older than HOLD_S (expire) and the next start asks again.
+    A held start waits in line (ORCH-4807), so it is asked about again every few minutes: the same add-on
+    saying the same with other numbers ("load 1.2" after "load 1.1") changes nothing, and another reason of
+    it keeps where the ticket goes back to."""
+    before = tickets.load(root, tid)
+    ref = str((before.get("waiting_on") or {}).get("ref") or "")
+    if ref == w.why:
+        return  # already waiting for this reason: one history line, not one per try
+    prev = held_by(before)
+    again = bool(prev) and prev[0] == w.name
+    if again and not w.until and _NUMBER.sub("#", ref) == _NUMBER.sub("#", w.why):
+        return
     if w.until:
         until = w.until
 
         def op(ticket):
             ticket["status"] = "waiting"
             ticket["waiting_on"] = {"kind": "time", "until": until, "ref": w.why}
+            history.created("waits", ticket["waiting_on"])  # ORCH-5175: set on this computer
             tickets.add_history(ticket, f"agent:{w.name}", f"Waiting: {w.why}")
     else:
 
         def op(ticket):
             was = ticket.get("status")
+            if again and was == "waiting":
+                was = (ticket.get("waiting_on") or {}).get("was")
             ticket["status"] = "waiting"
             ticket["waiting_on"] = {
                 "kind": "external",
@@ -201,9 +223,6 @@ def hold(root: Path, tid: str, w: Wait) -> None:
             }
             tickets.add_history(ticket, f"agent:{w.name}", f"Waiting: {w.why}")
 
-    w_now = (tickets.load(root, tid).get("waiting_on") or {}).get("ref")
-    if w_now == w.why:
-        return  # already waiting for this reason: one history line, not one per try
     tickets.apply_op(root, tid, op, by=f"agent:{w.name}")
 
 
@@ -241,8 +260,6 @@ def held_by(
         return name, _ts(w.get("at"))
     if not names or root is None or not isinstance(w.get("ref"), str):
         return None
-    from orch import history
-
     want = f"Waiting: {w['ref']}"
     for h in reversed(history.lines(root, ticket)):
         by = str(h.get("by") or "")

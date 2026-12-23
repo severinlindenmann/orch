@@ -201,6 +201,11 @@ An active add-on with `background = true` runs one process per workspace, starte
   `running (pid N)`), opens the first `url` in the browser when run in a terminal (`--no-open`), and records each in
   `running.json` in the user's orch folder: `[{"workspace", "name", "addon", "pid", "url"?, "started_at"}]`.
   Entries whose pid is gone are dropped whenever the file is read.
+- `orch start --install-service` (Linux): the same start, installed as the systemd user unit
+  `~/.config/systemd/user/orch-workspace-<workspace id>.service` (oneshot, `ExecStart=orch start --no-open`,
+  `ExecStop=orch stop`, the installing terminal's cleaned PATH plus the agent tools' folders) and lingering turned on;
+  `--json` adds `"service": {"unit", "path", "admin_line"}` (`admin_line`: what an admin still runs, else null). Refused
+  on macOS and Windows. `orch stop --remove-service` and `orch uninstall` remove the unit.
 - `orch stop`: in a workspace → that workspace; outside one (or `--pick`) → the running workspaces as a numbered list, the user
   picks a number or `all`; `orch stop <path|name>` / `--all` without asking. It calls `stop` on each active background add-on there.
   An add-on that is no longer on there is never run; its process ends by itself.
@@ -300,7 +305,8 @@ Any add-on can say which helper tool, model and account a start uses, or that th
   plain facts without history or note, `ext` of active add-ons only, who starts it, the tool it would use, the tools
   found here, `providers` (whose sign-in each of those tools runs on, from the tool's `provider` in agents.json),
   the ticket's model, `model_up` (orch or the helper moved it up to the big model), and `chosen`: what a person or
-  the caller set). 15 seconds at most.
+  the caller set). 15 seconds at most. `empty` names the accounts whose helper just stopped on their usage limit, with
+  the time they have room again: do not pick one of them before that, whatever its numbers say.
 - Answer `{"go": true, "agent"?, "model"?, "account"?, "say"?}`: the core uses `agent` only when no tool was given for
   this start and it is one of the tools found here, `model` only when a person did not set the ticket's model, shows
   `say` as a note. The first add-on that names a tool or model wins. `account` is a label, never a key or login.
@@ -308,8 +314,9 @@ Any add-on can say which helper tool, model and account a start uses, or that th
   start run on that credit like a start on an API key (keystart.py: one step at a time, spend counted); a json key
   shaped like a model gateway (workspace/src/orch/gateway.py) runs the tool through that gateway. A key the core
   cannot use here leaves the start as usual, with a note (ORCH-2795).
-- Answer `{"go": false, "why", "until"?}`: an automatic start does not happen and is refused with "Not started: <why>";
-  the ticket shows Waiting with `why` (`waiting_on` kind `time` with `until`, so the usual time wake starts it again;
+- Answer `{"go": false, "why", "until"?}`: an automatic start waits in line with its priority, like one that finds
+  no free helper place ("<ticket> waits in line: <why>.", `pending: true`, `held`, `hold` = the add-on; ORCH-4807), and
+  starts from there once the add-on says go; the ticket shows Waiting with `why` (`waiting_on` kind `time` with `until`, so the usual time wake starts it again;
   without `until` kind `external`), one history line per reason. A person's own start goes ahead with
   "Started anyway: <why>" as a note.
 - No answer in time, exit not 0, or not an answer: the start goes on as before, with one note. No add-on with the key:
@@ -408,6 +415,8 @@ optional `[offline] text` is used while the fact `connected` is false. `descript
 A skill can declare its own boolean tags in the same file: for example, `[service_facts]` with
 `webhooks = "relay"` makes `webhooks` true when the workspace has a relay connection. The only service
 values are `"relay"` and `"publish"`; each checks the saved connection locally, without contacting the service.
+Keep `SKILL.md` short: rare parts go in `topics/<page>.md` next to it, and `SKILL.md` says when to read which page. Pages
+may hold the same tags; a page that renders empty (its feature is off) is not installed.
 Core renders it (`skillrender`) when an add-on is added or removed and when the relay or publish connection changes;
 it writes only on change and prints "Skills updated; they apply from the next agent session." A skill with no
 `{{` is copied as is. Every skill has the parts "When to use", "Recipes", "Rules"; the AGENTS block is a heading plus at
