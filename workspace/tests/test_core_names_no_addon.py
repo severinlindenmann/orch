@@ -96,6 +96,10 @@ ALLOW = {
         "(a folder in the tool home, not the add-on package) so its helpers are carried on; "
         "follow-up like #837"
     },
+    "orch/runs_live.py": {
+        "focus": "ORCH-5137: `orch run attach` names `orch focus open` only while the focus add-on is on "
+        "(before, the hint named it in every workspace, where the command is refused); follow-up like #837",
+    },
     "orch/winfinish.py": {"services": _KEY},
     "orch/workrules.py": {"services": "ORCH-4724: a heading of the workspace rules file; not the add-on"},
     "orch/skills.py": {"skills": _SKILLS},

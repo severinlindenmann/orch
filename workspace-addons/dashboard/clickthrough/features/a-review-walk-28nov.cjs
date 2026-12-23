@@ -6,19 +6,25 @@
 // - O-04 / W-042: at phone width the card comes first and the list after it in the same page;
 // - W-039: Esc closes the ticket beside the card and the page stays where it was;
 // - W-043: a paused automation is one line on top; "Turn on" turns it on again (orch resume) with one click.
+const fs = require('node:fs');
+const path = require('node:path');
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
 module.exports = {
   name: 'Review: card first, five rows with Next five and All, no Compare, the paused line with Turn on',
   covers: ['pause.resume', 'page:review'],
-  async run({page, open, reload, act, orch, orchAsPerson, python, until, must, shot}) {
+  async run({page, open, reload, act, orch, orchAsPerson, python, until, must, shot, workspace}) {
     const made = [];
     try { await walk(); } finally { tidy(); }
     // the tickets made here are closed again, so later click-throughs find the lists they expect
     function tidy() { for (const tid of made) { try { orchAsPerson('ticket', 'status', tid, 'dropped'); } catch (e) { /* already closed */ } } }
     async function walk() {
+    // each menu has a picture: results with nothing to look at would stand as one card (ORCH-4902), and this walk is about the list
+    fs.writeFileSync(path.join(workspace, 'menu-walk.png'), PNG);
     for (let i = 1; i <= 8; i++) {
       const tid = python('import sys; from pathlib import Path; from orch import tickets; print(tickets.create(Path.cwd(), sys.argv[1], "agent:standin")["id"])', 'Walk ' + i + ': menu for week ' + i).trim();
       orch('check', 'add', tid, 'Write the menu');
-      orch('check', 'done', tid, 'c1', '--note', 'Menu ' + i + ' written.');
+      orch('check', 'done', tid, 'c1', '--note', 'Menu ' + i + ' written.', '--file', 'menu-walk.png');
       orch('ticket', 'summary', tid, 'Week ' + i + ' has six dishes with seasonal vegetables.');
       orch('ticket', 'status', tid, 'done');
       made.push(tid);
@@ -65,7 +71,7 @@ module.exports = {
     // a row opens its card
     await side.locator('[data-review-row]', {hasText:'Week 7'}).first().click();
     await page.locator('.swipe-card:not(.under):not(.under2)', {hasText:'Week 7'}).first().waitFor();
-    must((await side.locator('[data-review-row][aria-current="true"]').innerText()).includes('Week 7'), 'the row of the card on screen is marked');
+    must((await side.locator('[data-review-row][aria-current="true"]').innerText()).includes('menu for week 7'), 'the row of the card on screen is marked');
     await side.getByRole('button', {name:'First five'}).click();
     must(JSON.stringify(await shownRows()) === JSON.stringify(page1), 'First five does not show the first rows again');
     // W-003: answer one card: the menu badge, the heading, the Waiting tab and the list drop together at once (the

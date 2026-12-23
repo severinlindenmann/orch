@@ -115,6 +115,32 @@ pub fn parse_apps(spec: &str) -> Result<HashMap<String, Option<u64>>, String> {
     Ok(out)
 }
 
+/// ORCH-4843: plain http only where it stays on this computer or a private network: `localhost`, a loopback or
+/// private IP, or a name no public DNS answers (no dot, as in a container network, or a reserved private ending).
+fn https_or_private(endpoint: &str) -> bool {
+    let Some(rest) = endpoint.strip_prefix("http://") else {
+        return endpoint.starts_with("https://");
+    };
+    if rest.contains('@') {
+        return false; // a name before the host would hide the real one
+    }
+    let host = match rest.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => rest.split(':').next().unwrap_or(""),
+    }
+    .to_ascii_lowercase();
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => crate::listen::private_ip(ip),
+        // an all-digit name is another way to write an IPv4 address (http://134744072)
+        Err(_) if !host.contains('.') => {
+            host.starts_with(|c: char| c.is_ascii_alphabetic()) && !host.contains(':')
+        }
+        Err(_) => [".internal", ".local", ".lan", ".home.arpa", ".localhost"]
+            .iter()
+            .any(|e| host.ends_with(e)),
+    }
+}
+
 /// Reads the S3 settings. Ok(None) when the endpoint is empty (store off). Anything half set or invalid is an error
 /// the server stops with (fail closed).
 pub fn from_env(var: impl Fn(&str) -> Option<String>) -> Result<Option<S3Config>, String> {
@@ -153,6 +179,9 @@ pub fn from_env(var: impl Fn(&str) -> Option<String>) -> Result<Option<S3Config>
     let endpoint = endpoint.trim_end_matches('/').to_string();
     if !url_ok(&endpoint) {
         return Err("ORCH_PUBLISH_S3_ENDPOINT must be an http(s) address without a path (form: https://s3.example.com).".into());
+    }
+    if !https_or_private(&endpoint) {
+        return Err("ORCH_PUBLISH_S3_ENDPOINT must start with https:// (http:// is taken only for this computer or a private address like http://10.0.0.5:3900): files and signed requests would cross the network readable.".into());
     }
     let public_url = get("S3_PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string());
     if let Some(u) = &public_url {
@@ -1040,6 +1069,40 @@ mod tests {
         let mut bad = base.clone();
         bad[0].1 = "https://s3.example/path".into();
         assert!(from_env(env(&bad)).is_err());
+    }
+
+    #[test]
+    fn plain_http_only_on_this_computer_or_a_private_network() {
+        for ok in [
+            "https://s3.example.com",
+            "http://127.0.0.1:3900",
+            "http://localhost:3900",
+            "http://10.0.0.5:3900",
+            "http://100.64.1.2",
+            "http://[::1]:3900",
+            "http://[fd00::5]:3900",
+            "http://garage:3900",
+            "http://s3.office.internal",
+        ] {
+            assert!(https_or_private(ok), "{ok}");
+        }
+        for bad in [
+            "http://s3.example.com",
+            "http://8.8.8.8:3900",
+            "http://[2001:db8::1]:3900",
+            "http://134744072",
+            "http://localhost@s3.example.com",
+            "http://internal.example.com",
+            "http://",
+        ] {
+            assert!(!https_or_private(bad), "{bad}");
+        }
+        // the start stops, and says which setting
+        let e = from_env(env(&[("S3_ENDPOINT", "http://s3.example".into())])).unwrap_err();
+        assert!(
+            e.contains("ORCH_PUBLISH_S3_ENDPOINT") && e.contains("https"),
+            "{e}"
+        );
     }
 
     #[test]

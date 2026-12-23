@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import jsonschema
 import pytest
@@ -27,9 +28,26 @@ from orch_factory.store import Store
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
-def request(srv, path, method="GET", headers=None, host=None):
+@pytest.fixture(autouse=True)
+def _vouch_key(monkeypatch):
+    """The workspace's private vouch key, without a real key folder (its own tests: test_vouched_for in core)."""
+    from orch import pagesession
+
+    monkeypatch.setattr(
+        pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30
+    )
+
+
+def reader():
+    """What the dashboard sends for a signed-in person who only reads."""
+    from orch import pagesession
+
+    return {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(Path())}
+
+
+def request(srv, path, method="GET", headers=None, host=None, signed_in=True):
     port = srv.server_address[1]
-    h = {"Host": host or f"127.0.0.1:{port}", **(headers or {})}
+    h = {"Host": host or f"127.0.0.1:{port}", **(reader() if signed_in else {}), **(headers or {})}
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     c.request(method, path, headers=h)
     r = c.getresponse()
@@ -400,6 +418,28 @@ def test_an_order_whose_helper_ended_without_a_draft_offers_start_helper(ws, srv
     assert _home_row(srv, order)["needs_helper"] is False  # the draft waits for the person instead
 
 
+def test_a_draft_says_when_your_helper_plans_the_run(ws, run, srv):
+    """ORCH-5116: after Plan the run the card said the helper works on the draft."""
+    order = run("idea", "Idea", "--file", "-", data=b"v1")["order"]
+    _set_status(ws, order, "active")
+    (ws / "live-runs").write_text(order)
+    plan, change = "Now plan the run: propose the whole run", "Change the draft: shorter"
+    for sent, planning in (
+        ([], False),
+        ([plan], True),
+        ([plan, "And a map please"], True),
+        ([plan, change], False),
+        ([change, plan], True),
+    ):
+        (ws / "sent-input").write_text(json.dumps(sent))
+        row = _home_row(srv, order)
+        assert row["working"] is True and row["planning"] is planning, sent
+    (ws / "live-runs").write_text("")  # its run ended: nobody plans
+    assert _home_row(srv, order)["planning"] is False
+    js = _page_js()  # the server reads the words the page sends
+    assert f"'{pageapi.PLAN_WORDS} " in js and f"'{pageapi.CHANGE_WORDS} '" in js
+
+
 def test_working_is_only_looked_up_for_drafts(ws, run, srv, proposal):
     """A proposed or started order keeps core's word (Working = an agent on it): no extra run status call."""
     order = run("idea", "Idea", "--file", "-", data=b"v1")["order"]
@@ -574,6 +614,21 @@ def test_bad_host_is_403(srv):
         assert request(srv, "/api/home", host=host)[0] == 403, host
         assert request(srv, "/", host=host)[0] in (200, 403)  # pages follow the shared rule; api never passes
     assert request(srv, "/api/home", host=f"localhost:{srv.server_address[1]}")[0] == 200
+
+
+def test_reads_need_the_dashboards_word_on_this_computer_too(srv):
+    """ORCH-4975: a program on this computer sets Host and Sec-Fetch-Site freely; only the vouch opens /api/."""
+    order = "/api/order/t_abc123"
+    paths = ("home", "autopilot", "reach")
+    for path in (*("/api/" + p for p in paths), order, order + "/draft/1", order + "/file/a.png",
+                 order + "/stop/1/scan", order + "/result/t_abc124/a.png"):  # fmt: skip
+        code, body, _ = request(srv, path, signed_in=False)
+        assert code == 403 and body.startswith(b"Sign in to "), path
+        guess = {"X-Orch-Reader": "guess", "X-Orch-Person": "guess"}
+        assert request(srv, path, headers=guess, signed_in=False)[0] == 403, path
+        assert request(srv, path)[0] != 403, path
+    for path in ("/", "/web/factory.js", "/kit/tokens.css"):
+        assert request(srv, path, signed_in=False)[0] == 200, path
 
 
 def test_cross_site_api_read_is_403(srv):
@@ -760,8 +815,8 @@ def test_status_and_start_return_the_page_url(ws, run, monkeypatch):
         status = run("status")
         assert status["url"] == out["url"] and status["pid"] == out["pid"]
         assert service.page_url(ws) == out["url"]
-        code, home, _ = http_get(out["url"], "/api/home")
-        assert code == 200 and home["watcher"] is True
+        assert http_get(out["url"], "/api/home") == 403  # its own address, no sign-in (ORCH-4975)
+        assert pageapi.home(ws)["watcher"] is True
         view = run("view")
         assert any(
             b.get("title") == "Factory page" and b["items"][0]["link"] == "addon:" for b in view["blocks"]
@@ -777,8 +832,7 @@ def http_get(url, path):
     host = url.removeprefix("http://")
     c = http.client.HTTPConnection(host, timeout=10)
     c.request("GET", path, headers={"Host": host})
-    r = c.getresponse()
-    return r.status, json.loads(r.read()), r
+    return c.getresponse().status
 
 
 def test_page_url_needs_a_verified_watcher(ws):
@@ -909,6 +963,13 @@ def test_handover_crew_rows_use_one_plain_word_mapping(ws, run, srv):
 
 
 # ---- fix wave b5: the page frame first, the newest draft, the draft's questions as cards ----------------------
+
+
+def test_opened_without_the_sign_in_the_page_says_where_to_open_it():
+    """ORCH-4975: a 403 is not "did not answer in time" with a Try again that can never work."""
+    js = _page_js()
+    assert "{status: response.status}" in js and "error.status === 403" in js
+    assert "'Sign in to see Factory'" in js
 
 
 def _page_js():
@@ -1318,12 +1379,10 @@ def test_a_stopped_factory_names_the_workspace_and_viewing_starts_nothing(ws, ru
 
 
 def test_the_workspace_s_own_name_is_shown_when_it_has_one(ws, run, srv, monkeypatch):
-    import types
+    from orch import config
 
     order, _ = started(ws, run)
-    config = types.SimpleNamespace(workspace_name=lambda root: "Acme marketing")
-    monkeypatch.setitem(sys.modules, "orch", types.SimpleNamespace(config=config))
-    monkeypatch.setitem(sys.modules, "orch.config", config)
+    monkeypatch.setattr(config, "workspace_name", lambda root: "Acme marketing")
     assert get(srv, "/api/home")[1]["workspace"] == "Acme marketing"
     assert _home_row(srv, order)["waiting"] == {"kind": "watcher", "workspace": "Acme marketing"}
 
@@ -1700,13 +1759,14 @@ def test_looks_are_refused_off_taste_items_twice_named_or_too_long(ws, run, item
     assert words in run("stop", order, "--file", "-", data=json.dumps(data).encode(), code=2)["error"]
 
 
-def test_look_cards_on_a_tiny_dom():
+@pytest.mark.parametrize("name", ["look-cards-dom.test.mjs", "draft-actions-dom.test.mjs"])
+def test_the_page_on_a_tiny_dom(name):
     import shutil
     from pathlib import Path
 
     if not shutil.which("node"):
         pytest.skip("node is not installed")
-    test = Path(__file__).with_name("look-cards-dom.test.mjs")
+    test = Path(__file__).with_name(name)
     out = subprocess.run(["node", "--test", str(test)], check=False, capture_output=True, encoding="utf-8")
     assert out.returncode == 0, out.stdout + out.stderr
 

@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-23 (ORCH-5290, owner pick A on q1): **a test instance has its own personal skills folder.** A dev or
+  test install with `ORCH_HOME_STRICT` and `ORCH_HOME` under `<account home>/.orch-test` shows and changes the agent
+  tools' personal files of its own `HOME` there, never the account's. Every other start keeps the account's home.
 - 2026-12-22 (ORCH-4980, owner pick on q1): **a person who signs in to the dashboard under their own name works on
   tickets; the owner runs the computer.** Everything that runs a command or changes helpers, add-ons, relay, publish,
   updates and settings is owner only. One rule with one list of what everyone may do, not rights per action (R4.1).
@@ -13,6 +16,16 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
   tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
   and Chat are never ended by this, and a person's own session is never refused.
+- 2026-12-23 (ORCH-5069, owner pick on q1, the small version): **publish may make plain, unencrypted download links**
+  for one file (`--raw`), as an exception to R5.1 "publish files are end-to-end encrypted": off until the admin allows
+  it per workspace, 200 MB, at most 168 hours, always a download, only after the person's yes. No S3 presigned links,
+  no own host name, no cap on downloads.
+- 2026-12-23 (ORCH-5021): **no page is written for a test that reads the commands named in README and docs/.** It
+  is a check, not a feature a person uses; ORCH-4855 adds the parser test it would extend.
+- 2026-12-23 (ORCH-5021, owner on q1): the docs say proof once, as "proof, called Evidence in orch", then Evidence.
+- 2026-12-23 (ORCH-5203, owner pick A on q1): **a key a person pastes into an answer is kept as a stored key, with no
+  refusal and no extra click**; the ticket says `[key <name>]`. This stays inside ORCH-4718: answers are never
+  refused, and only a key of a known make is taken.
 - 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
   person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
   release shows.
@@ -32,6 +45,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
+- 2026-12-23 (ORCH-4747, owner): **a whole agent session may run on the owner's spare computers.** The only secret it may
+  bring is an Anthropic API key with a spend limit, never a subscription login. Push and pull requests stay on the home
+  computer.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
@@ -49,6 +65,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   rule that a workspace in another network is never listed. Places from a link are kept only after a tap; local
   addresses stay in their browser. Owner picked option A and draft A and approved "Saved places", "Add place",
   "Share my places".
+- 2026-12-23 (ORCH-4876, owner pick A on q1, then "Start work"): **Backup keeps an encrypted copy in a folder the
+  person chooses, opened by a recovery code they write down.** The code also stays in `.orch/secrets/` (R4.1). Tickets,
+  files, evidence and chats are in the copy; keys and settings never. It extends the Backup add-on, not restic (R8.5).
 - 2026-12-22 (ORCH-4525, owner): **a person hides workspaces from their own lists**, kept on the relay per person ("Hide
   per person", ORCH-4249 q4), so the dashboard switcher, Your workspaces and the phone show the same list. Words
   approved with the look (ORCH-4810 q1): Hide, Hidden (N), Show. Only the list changes: rights, chats, notifications and
@@ -398,6 +417,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   again from the inbox file. A held message with a key is refused, never held. The phone keeps the value in memory
   only (never in its outbox file) and offers Keep only to a workspace whose ticket pages say `keeps_keys`; an older
   one gets Remove only. The relay holds the message like every other (the A1 risk the owner accepted).
+- 2026-12-22 (ORCH-4902, owner picked A on q1): **finished results close in one list.** Two or more finished tickets that
+  orch suggests closing, with every step done and shown and no picture, are one Review card: a row per ticket, Look
+  opens one as its own card, Close all closes them with the usual Undo. A picture, a draft, an open step, a pull request
+  not merged or a ticket sent back before keeps its own card. Nothing closes by itself. A result's row in the list
+  names its ticket.
 - 2026-12-17 (ORCH-2408, owner yes on q1): **the focused review is the default.** `workflow.decision_first` is on
   by default: Review cards, the orch review page and the phone lead with "You decide", "If you wait" and "What
   matters" (slices A-F, ORCH-2182..2187). `orch config set workflow.decision_first off` brings the old card back.
@@ -411,6 +435,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4461, from the setup of a remote Linux workspace): **a workspace on another machine joins the relay
+  with a one-time connect code; keys are never copied.** The new machine makes both of its keys itself; a
+  code for a connected workspace must be asked for as a move and disconnects the old computer when it is used. A
+  workspace can have up to 5 dashboard addresses for sign-in with the relay, each matched exactly; the first is the
+  one lists and phones show.
 - 2026-12-22 (ORCH-4702, owner picked F): **a file does not change how a workspace's request starts.** A request with a
   file gets its own ticket with the file on it, like a text: it starts by itself when that workspace may open new
   requests here, else it waits on one card, which now also offers "Always start theirs" (a person's answer; it gives
@@ -447,11 +476,19 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   accepted that). Only a ticket made FROM the message, never one it was put on later, and only to a workspace of our
   own relay: another company is answered by hand (ORCH-3386). The sender sees Delivered, In their Inbox, On their
   ticket, Answered on its own ticket.
+- 2026-12-18 (ORCH-4531, owner on q2 and q3): **helpers get one real browser per workspace, with full access.** One
+  Chromium that keeps its logins, one profile per workspace, a VNC view in the dashboard; only the cloud metadata
+  address stays blocked, local addresses open. On a Mac its window starts minimised. Helpers never get its debugging
+  port: orch's own door shows each one its own ticket's tabs. The walled browser per ticket stays as the later locked mode.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
+- 2026-12-22 (ORCH-4914, owner pick A on q1): **one word and one place for where a subscription stops.** A percent of a
+  subscription is a stop ("stops at 90%", "no stop"), dollars of an API credit stay a limit. The stop is set in Change
+  rules on the Usage page; Settings, Your helper only links there. "How work is spread" is not shown until helper
+  starts use it. The command keeps its name (`orch usage limit`).
 - 2026-12-22 (ORCH-4499, owner pick A on q1): **outside Inbox items get a proposed ticket; only a clear booking code
   goes by itself.** A mail, webhook or tool item may be proposed any open ticket. With sorting on for its source, it
   goes there by itself only when a clear code (6 or more capital letters and digits, really mixed) stands on exactly
@@ -468,6 +505,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
+- 2026-12-22 (ORCH-4652, part of ORCH-4528, owner): **the dispatcher may fill Ready from Backlog, off by default.** With
+  `workflow.ready_low` set (0 = off) and fewer tickets than that ready to start, one pass moves up to
+  `workflow.ready_fill` (default 8) from Backlog to Ready. It skips a person's ticket, titles that start with later,
+  draft, plan, experiment or feature wish, sub-tickets of a plan that waits for a yes, Factory runs and work from
+  outside (another workspace, a mail, a call, a webhook, a tool), and moves a ticket only once, so a person moving it back wins. Without the setting ORCH-2502
+  holds as before: nothing in Backlog starts by itself.
 - 2026-12-22 (ORCH-4618, owner pick C on ORCH-4617): **a helper never gets an MCP server or its sign-in, only orch's own
   door.** One local address per server for each run; orch starts programs, signs in, renews, blocks tools and logs calls
   in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.
@@ -477,3 +520,14 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
   refused and forgotten. The ticket still says why it waits; a person's own start still goes ahead.
+- 2026-12-23 (ORCH-5175, security review s4, R3.2): **with Backup to another computer on, only a wait set on this
+  computer starts a helper by itself.** A wait on a pull request, a ticket or a time, and a 'Try again' answer, that
+  arrived or changed through sync start nothing here: the ticket says so once and a person goes on with
+  `orch run start` (or sets the wait here again). Core records the waits it set in its local store
+  (`history.wait_here`, contracts/history.md). Without sync nothing changes. Left open: the words of a ticket that
+  waits here can still be changed by the other computer.
+- 2026-12-23 (ORCH-5298, second look r41, R3.2): **the same for every other start orch makes by itself.** With
+  Backup to another computer on, the dispatcher starts only a ticket this computer made or set to Ready
+  (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
+  and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
+  or was moved through sync waits for a person (`orch run start`, or its status set here again).

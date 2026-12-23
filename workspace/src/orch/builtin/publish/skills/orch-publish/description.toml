@@ -21,6 +21,10 @@ when = ["public"]
 text = "give an app an open public link"
 
 [[online.part]]
+when = ["raw"]
+text = "give a print shop or another program a plain download link to one big file"
+
+[[online.part]]
 when = ["permanent"]
 text = "keep a share without an end date"
 

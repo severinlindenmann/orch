@@ -37,6 +37,13 @@ When the ticket reaches Review, orch sends its summary and files to the person b
 
 To tell the person something on the ticket (it shows in the ticket's history): `orch chat reply --ticket <id> "<one or two sentences>"`. Longer than 200 characters needs `--summary "<what the person must know or do, at most 200 characters>"` (orch refuses it without one): the chat shows your line first and opens the whole text under Details.
 
+Commands the person should run themselves go in your message, never only in a step note (nothing there can be clicked):
+- One command: alone on its own line in backticks. The chat gives it Run here.
+- Several that belong together: one ```bash block, one whole command per line, no comments, `;`, `||` or `$` in front. The chat gives the block one Run here; the commands run in order and stop at the first that fails. Say above the block what it does. More than one block only when the person must look at something in between.
+- Only if something goes wrong: start the line above it with "If ...".
+- A command for another computer: say which one, in words above it. Run here runs on the computer orch is on.
+- Values to type somewhere else (DNS records, a form) go in a table, one row per value, never in a command block.
+
 A password or key you made for the person (a remote screen, a sign-in, a service key) never goes in a chat text or a note: keep it in the key store with the value on stdin, `printf '%s' "$PW" | orch chat keep "<what it is>" --kind screen|login|key --row "Address=<address>" --row "User=<user>" [--until 18:00] [--used-by "<who uses it>"]`, then answer in Chat with `--ref connection:<id>`: the person sees a card with Copy on each row and Show (30 seconds) and Copy for the hidden value. When the connection stops working: `orch chat kept <id> end`. Show, Copy and Delete are the person's own clicks on the card.
 
 Limits of `orch chat reply`:

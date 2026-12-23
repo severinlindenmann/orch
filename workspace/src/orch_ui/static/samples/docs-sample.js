@@ -1862,7 +1862,8 @@ window.DOCS_SAMPLE = {
    "good": [
     "Small web apps go online too: the server tests and starts the new version and keeps the old one running if it fails. Apps are not locked: they are private by link unless the admin allows public ones.",
     "Pin the files and apps you open often: they stay on top of the Publish page. Pins are kept on this computer only, so they work while the server can't be reached; stopping a share takes its pin away.",
-    "Chats show a small preview of the link: a cropped picture, or the kind of file, never its name. The preview is not locked, the file is. Turn it off in Settings, or for one file."
+    "Chats show a small preview of the link: a cropped picture, or the kind of file, never its name. The preview is not locked, the file is. Turn it off in Settings, or for one file.",
+    "A program such as a print shop's can get a plain download link: one file, up to 200 MB, for up to 7 days. It is not locked: anyone with the link can download it. The publish admin turns this on for a workspace."
    ],
    "related": [
     "safety"
@@ -3019,7 +3020,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A copy on another computer is a preview; sharing with a team is not there yet."
+    "A copy on another computer is a preview; sharing with a team is not there yet.",
+    "Encrypted copy: once a day into a folder you choose, with evidence and chats; only your recovery code opens it."
    ],
    "related": [],
    "tech": {
@@ -3031,6 +3033,10 @@ window.DOCS_SAMPLE = {
      [
       "orch sync now --json",
       "sync once now"
+     ],
+     [
+      "orch sync copy status",
+      "when was the last encrypted copy?"
      ]
     ],
     "files": [
@@ -3053,11 +3059,11 @@ window.DOCS_SAMPLE = {
    "id": "usage",
    "icon": "bolt",
    "title": "Usage",
-   "one": "The accounts helpers spend on, their limits and order, and switching before one runs out.",
+   "one": "The accounts helpers spend on, where each one stops, their order, and switching before one runs out.",
    "steps": [
     {
      "who": "you",
-     "text": "You set limits and the order"
+     "text": "You set where each one stops and the order"
     },
     {
      "who": "orch",
@@ -3065,7 +3071,7 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Keeps the first account that is under its limit and stays under for 10 more minutes"
+     "text": "Keeps the first account that is under its stop and stays under for 10 more minutes"
     },
     {
      "who": "orch",
@@ -3083,12 +3089,12 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "All near their limit: one warning on Home",
+     "text": "All full or near their stop: one warning on Home",
      "end": true
     }
    ],
    "good": [
-    "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+    "Usage keeps only names, numbers and rules, never a login. Where a subscription stops is a percent, set with Change rules on the Usage page; an empty 5 hours field means 90%.",
     "With one account per helper the computer's login is never switched: each helper starts on the first account with room, and the page names the one the next helper starts on.",
     "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
    ],
@@ -3099,7 +3105,7 @@ window.DOCS_SAMPLE = {
     "cmds": [
      [
       "orch usage list",
-      "accounts, limits and order"
+      "accounts, where each one stops, and the order"
      ],
      [
       "orch usage history",
