@@ -345,7 +345,8 @@ function liveAskModel(t) {
   // ORCH-1643 (draft D): a suggested answer is highlighted only with the helper's reason; without one, nothing is
   const because = typeof q.because === 'string' ? q.because.trim() : '';
   const suggest = because && options.includes(q.recommended) ? q.recommended : '';
-  return {id:q.id, digest:q.digest, text:String(q.text || ''), options, plain:q.kind == null, suggest, because:suggest ? because : ''};
+  const merge = typeof mergeAsk === 'function' && mergeAsk(q);
+  return {id:q.id, digest:q.digest, text:String(q.text || ''), options, plain:q.kind == null && !merge, suggest, because:suggest ? because : '', ...(merge ? {merge} : {})};
 }
 // The line under a question with a suggested answer: "The helper suggests “Keep the old name”: links keep working."
 function liveAskWhy(q) {
@@ -1091,7 +1092,8 @@ function liveAskItem(box, id, q, i, started = false) {
     discard.disabled = false;
     (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not discard this question.');
   });
-  if (!q.plain) { wrap.append(h('div', {className:'live-ask-opts'}, h('a', {className:'btn outline sm', href:'#ticket/' + encodeURIComponent(id), 'data-key':key('open')}, 'Answer on the ticket'), discard)); return wrap; }
+  // ORCH-5315: a merge card goes straight to its card, where Merge and Not now are
+  if (!q.plain) { wrap.append(h('div', {className:'live-ask-opts'}, h('a', {className:'btn outline sm', href:q.merge ? '#review?card=' + encodeURIComponent('core:q:' + id + ':' + q.id) : '#ticket/' + encodeURIComponent(id), 'data-key':key('open')}, q.merge ? 'Look and answer' : 'Answer on the ticket'), discard)); return wrap; }
   const row = h('div', {className:'live-ask-opts'});
   // at most one filled button per pane, as in draft D (ORCH-1357): the suggested choice when it has a reason (ORCH-1643);
   // the own answer's Send stays outlined (the message box's Send is always outlined)

@@ -8,7 +8,11 @@ pub fn now() -> String {
 }
 
 pub fn in_days(days: i64) -> String {
-    (chrono::Utc::now() + chrono::Duration::days(days))
+    in_hours(days.saturating_mul(24))
+}
+
+pub fn in_hours(hours: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::hours(hours))
         .format("%Y-%m-%dT%H:%M:%SZ")
         .to_string()
 }
