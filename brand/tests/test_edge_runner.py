@@ -621,3 +621,71 @@ def test_every_job_sets_up_uv_through_the_action_that_tries_again():
     for wf in sorted(WF.glob("*.yml")):
         assert "uses: astral-sh/setup-uv" not in wf.read_text(), wf.name
     assert "uses: astral-sh/setup-uv@" in (ROOT / ".github" / "actions" / "setup-uv" / "action.yml").read_text()
+
+
+# --- the root disk without online discard (ORCH-4957) --------------------------------------------------------------
+
+FSTAB = ("# /etc/fstab: static file system information\n"
+         "PARTUUID=1234 / ext4 rw,discard,errors=remount-ro,x-systemd.growfs 0 1\n"
+         "PARTUUID=5678 /boot/efi vfat defaults,discard 0 0\n")
+
+
+def _disk(tmp_path, call, mounted="rw,relatime,discard", journal="1024M"):
+    """Run one of setup.sh's or uninstall.sh's disk functions against a copy of fstab, with stand-ins for the tools."""
+    setup, uninstall = (RUNNER / "setup.sh").read_text(), (RUNNER / "uninstall.sh").read_text()
+    funcs = "".join(re.search(rf"^{name}\(\) \{{.*?^\}}\n", text, re.M | re.S).group(0) for name, text in
+                    (("no_online_discard", setup), ("journal_warning", setup), ("restore_fstab", uninstall)))
+    opts, log = tmp_path / "mounted", tmp_path / "log"
+    opts.write_text(mounted + "\n")
+    stubs = textwrap.dedent(f"""
+        set -euo pipefail
+        FSTAB='{tmp_path / "fstab"}'; FSTAB_COPY='{tmp_path / "fstab.copy"}'
+        findmnt() {{ case "$2" in OPTIONS) cat '{opts}';; SOURCE) echo /dev/vda1;; esac; }}
+        mount() {{ echo "mount $*" >> '{log}'
+                   case "$2" in *nodiscard) echo rw,relatime > '{opts}';; *) echo rw,relatime,discard > '{opts}';; esac; }}
+        systemctl() {{ echo "systemctl $*" >> '{log}'; }}
+        dumpe2fs() {{ printf 'Filesystem state: clean\\nTotal journal size:       {journal}\\n'; }}
+    """)
+    done = subprocess.run(["bash", "-c", stubs + funcs + call], capture_output=True, text=True, check=True)
+    return done.stdout + done.stderr, opts.read_text().strip(), (log.read_text() if log.exists() else "")
+
+
+def test_setup_turns_online_discard_off_and_uninstall_puts_the_copy_back(tmp_path):
+    fstab = tmp_path / "fstab"
+    fstab.write_text(FSTAB)
+    out, mounted, log = _disk(tmp_path, "no_online_discard")
+    assert mounted == "rw,relatime" and "online discard is off" in out and "warning" not in out
+    assert "systemctl enable --now fstrim.timer" in log
+    lines = fstab.read_text().splitlines()
+    assert lines[1].split() == ["PARTUUID=1234", "/", "ext4", "rw,errors=remount-ro,x-systemd.growfs,nodiscard",
+                                "0", "1"]
+    assert [lines[0], lines[2]] == [FSTAB.splitlines()[0], FSTAB.splitlines()[2]]  # nothing else changes
+    assert (tmp_path / "fstab.copy").read_text() == FSTAB
+    # a second run finds the mount without discard: it changes nothing and keeps the first copy
+    assert _disk(tmp_path, "no_online_discard", mounted=mounted)[0] == ""
+    assert (tmp_path / "fstab.copy").read_text() == FSTAB
+
+    out, mounted, _ = _disk(tmp_path, "restore_fstab", mounted=mounted)
+    assert fstab.read_text() == FSTAB and "discard" in mounted and not (tmp_path / "fstab.copy").exists()
+
+
+def test_a_host_without_online_discard_is_left_alone(tmp_path):
+    fstab = tmp_path / "fstab"
+    fstab.write_text(FSTAB)
+    out, _, log = _disk(tmp_path, "no_online_discard; restore_fstab", mounted="rw,relatime")
+    assert out == "" and log == "" and fstab.read_text() == FSTAB and not (tmp_path / "fstab.copy").exists()
+
+
+@pytest.mark.parametrize("journal,warns", [("64M", True), ("128M", True), ("256M", False), ("1024M", False),
+                                           ("1G", False)])
+def test_setup_warns_about_a_small_journal(tmp_path, journal, warns):
+    out = _disk(tmp_path, "journal_warning", journal=journal)[0]
+    assert ("warning" in out and "256 MB" in out) is warns
+
+
+def test_setup_and_uninstall_call_the_disk_steps():
+    setup, uninstall = (RUNNER / "setup.sh").read_text(), (RUNNER / "uninstall.sh").read_text()
+    assert "stop_all\nno_online_discard\njournal_warning\n" in setup
+    assert "\nrestore_fstab\n" in uninstall
+    for line in ("FSTAB=/etc/fstab\n", "FSTAB_COPY=/etc/fstab.orch-edge-runner"):
+        assert line in setup and line in uninstall

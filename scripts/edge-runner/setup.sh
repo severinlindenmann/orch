@@ -23,6 +23,8 @@
 # - job hooks: before each job they refuse anything but develop pushes, the nightly run, manual runs and release pull
 #   requests; after each job they stop leftovers. Each job gets a throwaway home with its own download caches (Rust,
 #   uv, Python, browsers, npm): no job leaves a program for the next one.
+# - the root disk without ext4 online discard (ORCH-4957): nodiscard in /etc/fstab (a copy stays for the undo), a
+#   remount and the weekly fstrim.timer; a warning when the root journal is under 256 MB
 # - several runners side by side (ORCH_RUNNER_COUNT, default 3; manager 22 Nov: one runner made a develop run take
 #   40+ minutes), each with all of the above on its own: runner 1 is user orch-ci with /usr/local/orch-edge-runner/job,
 #   creds and orch-edge-runner(-loop).service; runner K>=2 is user orch-ci-K with job-K, creds-K and
@@ -59,6 +61,37 @@ sfx_of() { if [ "$1" = 1 ]; then echo ""; else echo "-$1"; fi; }
 stop_all() {  # every runner and loop, also of runners above the count (a lower count after a higher one)
   local k s
   for k in 1 2 3 4 5 6 7 8 9; do s=$(sfx_of "$k"); systemctl stop "orch-edge-runner-loop$s.service" "orch-edge-runner$s.service" 2>/dev/null || true; done
+}
+
+# The root disk without ext4 online discard (ORCH-4957, the stall of 22 Dec; docs/ci-checks.md): every round deletes
+# a lot, and with `discard` every write that must be safe on disk waits behind the discards. fstrim.timer (weekly)
+# still gives the free space back.
+FSTAB=/etc/fstab
+FSTAB_COPY=/etc/fstab.orch-edge-runner   # the file as it was; uninstall.sh puts it back
+no_online_discard() {
+  case ",$(findmnt -no OPTIONS /)," in (*,discard,*) ;; (*) return 0;; esac
+  [ -f "$FSTAB_COPY" ] || cp -a "$FSTAB" "$FSTAB_COPY"
+  cp -a "$FSTAB" "$FSTAB.new"   # keeps owner and mode
+  awk '$1 !~ /^#/ && $2 == "/" { n = split($4, o, ","); s = ""
+         for (i = 1; i <= n; i++) if (o[i] != "discard" && o[i] != "nodiscard") s = s o[i] ","
+         $4 = s "nodiscard" }
+       { print }' "$FSTAB" > "$FSTAB.new"
+  mv -f "$FSTAB.new" "$FSTAB"
+  mount -o remount,nodiscard /
+  systemctl enable --now fstrim.timer
+  echo "  root disk: online discard is off now (nodiscard in $FSTAB, the old file is $FSTAB_COPY); fstrim.timer is on"
+  awk '$1 !~ /^#/ && $2 == "/" { found = 1 } END { exit !found }' "$FSTAB" ||
+    echo "  warning: $FSTAB has no line for /; online discard may come back after a restart" >&2
+}
+journal_warning() {   # a small ext4 journal fills under the rounds' many small writes; setup only says so
+  local mb
+  mb=$(LC_ALL=C dumpe2fs -h "$(findmnt -no SOURCE /)" 2>/dev/null |
+       awk '/^(Total journal|Journal) size:/ { v = $NF; n = v + 0
+              if (v ~ /G$/) n *= 1024; else if (v ~ /k$|K$/) n /= 1024
+              print int(n); exit }') || true
+  if [ -n "$mb" ] && [ "$mb" -lt 256 ]; then
+    echo "  warning: the root file system's journal is only $mb MB (under 256 MB); writes may stall under load" >&2
+  fi
 }
 
 if [ "${1:-}" = register ]; then
@@ -107,6 +140,8 @@ if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -x Runner.Worker >/dev/null 2>&1; t
 fi
 # nothing of the runners runs while setup changes them (each loop also holds a lock, runner-loop.sh)
 stop_all
+no_online_discard
+journal_warning
 
 # Memory: the machine minus 1.5 GB (relay, publish and hub test services, the system) for the runners. A job's user
 # services (only the Services run starts some, one job per run) get a cap of their own, outside the runners': 1.5 GB
