@@ -3874,7 +3874,7 @@ def _set_wrong_by_helper(ticket: dict) -> bool:
     )
 
 
-def _kind_yes(ticket: dict, q: dict, ans: str) -> str | None:
+def _kind_yes(root: Path, ticket: dict, q: dict, ans: str) -> str | None:
     """The kind a person's yes sets: only the exact question _put_kind tells helpers to ask, with a yes
     option, and only while the kind is still the one it was when the question was asked (ORCH-4726)."""
     m = re.fullmatch(r"Change the kind to (.+?)\??", str(q.get("text") or "").strip(), re.IGNORECASE)
@@ -3886,7 +3886,9 @@ def _kind_yes(ticket: dict, q: dict, ans: str) -> str | None:
     ]
     if name is None or not yeses or ans.strip().casefold() not in {*yeses, "yes"}:
         return None
-    lines = [str(h.get("text", "")) for h in ticket.get("history", [])]
+    lines = [
+        str(h.get("text", "")).removeprefix(history.SYNCED_UNVERIFIED) for h in history.lines(root, ticket)
+    ]
     asked = next(
         (i for i, x in enumerate(lines) if re.match(rf"Asked {re.escape(str(q.get('id')))}\b", x)), None
     )
@@ -6214,7 +6216,7 @@ def answer(
                 item = None  # ORCH-5120: the step was removed meanwhile: the answer is kept, nothing to mark
             if item is not None and not item.get("done") and not item.get("wont_do"):
                 _mark_wont_do(ticket, item["id"], by, f"Answered yes to {qid}")
-        if person_click and (to := _kind_yes(ticket, q, ans)):
+        if person_click and (to := _kind_yes(root, ticket, q, ans)):
             _put_kind(ticket, to, by, said_yes=True)
         return q
 
