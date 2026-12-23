@@ -446,7 +446,7 @@ def test_claude_names_its_own_servers_an_empty_list_leaves_out(proj):
     argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
     assert "--strict-mcp-config" in argv  # the setting stays as the owner chose it
     assert "Claude does not get its own MCP servers in helper runs (calendar, gmail)" in note
-    assert "orch config set workspace.tool_mcp on" in note and "orch mcp add" in note
+    assert "orch config set workspace.tool_mcp on" in note and "orch mcp import" in note
 
 
 def test_claude_project_and_folder_servers_count_and_orch_list_names_do_not(proj):
