@@ -107,6 +107,8 @@ WRITE_WORDS = {"never": "Never", "add": "Add new notes", "change": "Add and chan
 ACTIVITY_KEEP = 500
 _LOCKS: dict[str, threading.Lock] = {}  # one thread lock per file: the page server answers clicks in threads
 _LOCKS_GUARD = threading.Lock()
+_FILE_BUSY = os.name == "nt"  # Windows only: elsewhere a PermissionError is a real one
+FILE_BUSY_SECONDS = 5.0
 
 
 def base(root: Path) -> Path:
@@ -125,23 +127,30 @@ def _atomic_write(path: Path, data: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(data)
-        from orch import procs
-
-        # Windows: the page server and a helper's CLI read these files all the time; a reader holding the file
-        # makes the replace refuse for a moment, which is waited out instead of failing the save
-        procs.replace(tmp, path)
+        _busy_wait(lambda: os.replace(tmp, path))
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
 
 
+def _busy_wait(op):
+    """Windows refuses to replace a file while a reader holds it, and to open one while a writer swaps it in (the
+    page server and a helper's CLI use the same files all the time): try again briefly, so a save does not fail
+    and a busy file is never called a broken one. Like orch.procs.replace, kept here because this module is
+    also loaded by a Python without the core."""
+    end = time.monotonic() + FILE_BUSY_SECONDS
+    while True:
+        try:
+            return op()
+        except PermissionError:
+            if not _FILE_BUSY or time.monotonic() > end:
+                raise
+            time.sleep(0.005)
+
+
 def _read_json(path: Path, default):
     try:
-        from orch import procs
-
-        # Windows: a writer swapping a new file in makes the open refuse for a moment; a busy file is not a
-        # broken one, so wait that out before saying "fix or delete it"
-        data = json.loads(procs._wait_free(lambda: path.read_text(encoding="utf-8")))
+        data = json.loads(_busy_wait(lambda: path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         return default
     except (OSError, ValueError):

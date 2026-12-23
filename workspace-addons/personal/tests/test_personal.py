@@ -367,11 +367,9 @@ def test_a_busy_settings_file_on_windows_is_waited_out_not_called_broken(tmp_pat
     import os
     from pathlib import Path
 
-    from orch import procs
-
     from orch_personal import store
 
-    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    monkeypatch.setattr(store, "_FILE_BUSY", True)
     real_replace, replaces = os.replace, []
 
     def busy_replace(src, dst, **kw):
