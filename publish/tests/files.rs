@@ -512,6 +512,10 @@ async fn extend_sets_new_expiry_and_checks_days() {
     }
     let l = t.api(&ws, "GET", "/v1/files", vec![]).await.json();
     assert_eq!(l["items"][0]["expires_at"], r.json()["expires_at"]);
+    // again and again, also without the permanent right (docs/publish.md, ORCH-4843)
+    let r3 = t.api(&ws, "PATCH", &uri, br#"{"days":90}"#.to_vec()).await;
+    assert_eq!(r3.status, 200, "{}", r3.text());
+    assert!(r3.json()["expires_at"].as_str().unwrap() > r.json()["expires_at"].as_str().unwrap());
 }
 
 #[tokio::test]
@@ -889,4 +893,32 @@ async fn blob_answers_one_byte_range() {
     .await;
     assert_eq!(b.status, 200);
     assert_eq!(b.body, blob);
+}
+
+/// ORCH-4802: a database step that fails after the write leaves no file behind, and changes no file.
+#[tokio::test]
+async fn a_failing_row_leaves_no_file_behind() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    let blobs = t.dir.path().join("files");
+    let count = || std::fs::read_dir(&blobs).unwrap().count();
+    let sql = |q: &str| t.st.db.lock().unwrap().execute_batch(q).unwrap();
+
+    sql("CREATE TRIGGER no_insert BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'no'); END");
+    let r = t.api(&ws, "POST", "/v1/files", vector_blob()).await;
+    assert_eq!(r.status, 500, "{}", r.text());
+    assert_eq!(count(), 0);
+    sql("DROP TRIGGER no_insert");
+
+    let id = t.api(&ws, "POST", "/v1/files", vector_blob()).await.json()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut other = vector_blob();
+    other.extend_from_slice(b"changed");
+    sql("CREATE TRIGGER no_update BEFORE UPDATE ON files BEGIN SELECT RAISE(ABORT, 'no'); END");
+    let r = t.api(&ws, "PUT", &format!("/v1/files/{id}"), other).await;
+    assert_eq!(r.status, 500, "{}", r.text());
+    assert_eq!(count(), 1);
+    assert_eq!(std::fs::read(blobs.join(&id)).unwrap(), vector_blob());
 }

@@ -34,6 +34,7 @@ REASONS = {
     "reply": "a reply to a message sent from the ticket",
     "their_ticket": "their ticket is linked to it",
     "waiting": "the one ticket waiting on them",
+    "together": "sent together with their request",
     "new": "named no ticket: a new ticket",
     "chat": "named no ticket: kept in Chat",
     "refused": "not let in",
@@ -243,6 +244,7 @@ def place(root: Path, item: dict, ticket: dict | None, reason: str, *, by: str) 
         "batch",
         "secret",
         "sent_for",
+        "relay_message",
     ):
         if k in item:
             entry[k] = item[k]
@@ -274,6 +276,7 @@ def add_drop(root: Path, entry: dict) -> dict | None:
         "batch",
         "secret",
         "sent_for",
+        "relay_message",
     ):
         if k in entry:
             line[k] = entry[k]

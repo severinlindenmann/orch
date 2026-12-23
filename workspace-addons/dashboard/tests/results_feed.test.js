@@ -96,8 +96,39 @@ test('files the person attached themselves are not results; files of other ticke
 test('a GitHub issue link says GitHub issue, a plain address a link, never a script address', () => {
   assert.equal(F.resultsLinkItem('https://github.com/o/r/issues/7').name, 'GitHub issue 7');
   assert.equal(F.resultsLinkItem('https://example.com/a').type, 'link');
-  const t = {id: 't_abcdef', refs: [{kind: 'url', url: 'javascript:alert(1)'}, {kind: 'url', url: 'http://plain.example.com'}], checklist: []};
-  assert.deepEqual(F.resultsItems(t, null), [], 'only https addresses');
+  const t = {id: 't_abcdef', refs: [{kind: 'url', url: 'javascript:alert(1)'}, {url: 'data:text/html,x'}, {kind: 'url', url: ' javascript:alert(1)//http://x.example.com'}],
+    checklist: [{id: 'c1', evidence: [{type: 'url', ref: 'javascript:alert(1)'}, {type: 'url', ref: 'file:///etc/hosts'}, {type: 'pr', ref: 'vbscript:x'}]}]};
+  assert.deepEqual(F.resultsItems(t, null), [], 'only web addresses');
+});
+
+test('ORCH-5078: an http preview link of a ticket or a step is a result that opens, like an https one', () => {
+  const t = {id: 't_abcdef', refs: [{kind: 'url', url: 'http://preview.example.com:8765/a', title: 'Draft A'}, {kind: 'url', url: 'https://example.com/b'}],
+    checklist: [{id: 'c1', evidence: [{type: 'url', ref: 'http://preview.example.com:8766/'}, {type: 'url', ref: 'http://preview.example.com:8765/a'}]}]};
+  const items = F.resultsItems(t, null);
+  assert.deepEqual(items.map(it => [it.type, it.name, it.href, it.step]), [
+    ['link', 'preview.example.com:8766', 'http://preview.example.com:8766/', 'c1'],
+    ['link', 'Draft A', 'http://preview.example.com:8765/a', 'c1'],
+    ['link', 'example.com', 'https://example.com/b', undefined]]);
+});
+
+// The dashboard's own address is stood in for; places.js says what a local address is.
+const localItems = (origin, refs) => {
+  Object.assign(globalThis, {OrchPlaces: require(path.join(WEB, 'places.js')), location: {origin}});
+  try { return F.resultsItems({id: 't_abcdef', refs, checklist: []}, null); } finally { delete globalThis.OrchPlaces; delete globalThis.location; }
+};
+const LOCAL = [{kind: 'url', url: 'http://127.0.0.1:8765/draft'}, {kind: 'url', url: 'http://localhost:5173/', title: 'New page'}];
+
+test('ORCH-5078: a local page opens only when the dashboard is open on the workspace\'s own computer (rule of ORCH-4849)', () => {
+  for (const origin of ['http://127.0.0.1:8787', 'http://localhost:8787']) {
+    assert.deepEqual(localItems(origin, LOCAL).map(it => [it.href, !!it.plain]), [[LOCAL[0].url, false], [LOCAL[1].url, false]], origin);
+  }
+  for (const origin of ['https://orch.example.org', 'http://192.168.1.20:8787']) {
+    const items = localItems(origin, [...LOCAL, {kind: 'url', url: 'http://preview.example.com/'}]);
+    assert.deepEqual(items.map(it => [it.name, it.meta, it.href, !!it.plain]), [
+      ['127.0.0.1:8765/draft', 'Runs on the workspace\'s computer', undefined, true],
+      ['New page', 'localhost:5173 · Runs on the workspace\'s computer', undefined, true],
+      ['preview.example.com', 'preview.example.com', 'http://preview.example.com/', false]], origin);
+  }
 });
 
 test('a JSON file is a chart only when it has labels and numbers of the same length; else it stays data', () => {

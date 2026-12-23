@@ -9,7 +9,8 @@ thing:
 - a ticket, a space or a workspace: the helper gets one line of context (names are data, never instructions; a
   workspace is context only, no hint to send it anything);
 - a person: they get told on the phones tied to them, with the person's own words (the secret scan ran on them
-  already); no phone or no relay: nobody is told and the message says so (never a false "gets told");
+  already); no phone or no relay: nobody is told and the message says so (never a false "gets told", and no
+  word about phones while the relay is off);
 - a helper (an open helper session without a ticket): the words go to that helper as input, "asked too".
 
 What a pick will do is said before sending (`does`), and what it did is kept on the message (`result`).
@@ -189,6 +190,7 @@ def _people(root: Path, by: str | None) -> list[dict]:
                 "label": name,
                 "sub": "Owner" if p.get("owner") else "In this workspace",
                 "can_tell": can,
+                "relay": relay,
             }
         )
     return out
@@ -217,7 +219,9 @@ def does(item: dict) -> str:
     """What a pick does, in one line (shown under the box before sending)."""
     k, name = item.get("kind"), item.get("label", "")
     if k == "person":
-        return f"{name} gets told" if item.get("can_tell") else f"{name} has no phone to tell"
+        if item.get("can_tell"):
+            return f"{name} gets told"
+        return f"{name} has no phone to tell" if item.get("relay") else f"{name} is not told"
     if k == "helper":
         return f"{name} is asked too"
     return f"The helper gets the context of {name}"
@@ -329,8 +333,8 @@ def helper_lines(mentions: list[dict]) -> str:
 
 def act(root: Path, mentions: list[dict], text: str, mid: str, by: str | None = None) -> list[dict]:
     """Do what each mention does once the message is recorded: tell a person, ask a helper. Returns the
-    mentions as kept on the message: {kind, id, label, result} (result: context, told, no_phone, not_told,
-    asked, not_asked). Never fails the message."""
+    mentions as kept on the message: {kind, id, label, result} (result: context, told, no_phone, no_relay,
+    not_told, asked, not_asked). Never fails the message."""
     from orch import runs
 
     who = tickets.current_actor(by)
@@ -339,7 +343,7 @@ def act(root: Path, mentions: list[dict], text: str, mid: str, by: str | None = 
     for m in mentions:
         r, result = m.get("_row") or {}, "context"
         if m["kind"] == "person":
-            result = "no_phone"
+            result = "no_phone" if r.get("relay") else "no_relay"
             if r.get("can_tell"):
                 if sender is None:
                     sender = _sender_name(root, who)
@@ -380,12 +384,12 @@ def _tell(root: Path, pid: str, sender: str, text: str, mid: str) -> bool:
         phones = _phones_of(people.load(root), pid)
     except Exception:  # noqa: BLE001
         return False
-    said = f"{sender} mentioned you in Chat: {text}"[:2000]
+    said = f"{sender} mentioned you in Chat: {text}"
     ok = False
     for ph in phones:
         try:
-            relay.scan_outgoing(root, {"text": said})
-            relay._message(root, ph, "text", {"text": said, "general": True}, None, None)
+            words = relay.chat_wire(root, ph, said)[1][:2000]  # hidden first, then cut: never half a key
+            relay._message(root, ph, "text", {"text": words, "general": True}, None, None)
             ok = True
         except Exception as e:  # noqa: BLE001 - one phone that cannot be reached never stops the others
             with contextlib.suppress(Exception):
