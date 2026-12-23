@@ -43,6 +43,8 @@ Both entries of a name are listed; the loser has `shadowed: true`. Usage shows b
 
 - **This workspace** (`.orch/mcp.json`, may be committed): `servers.<name>` = `{command: [argv], profile?, label?}` or
   `{url: "https://…", profile?, label?}`. No `env`, no headers: a key comes only through `profile`.
+  `blocked_tools?` (ORCH-4595): exact names of tools helpers do not get. An admin entry may carry it too. A helper tool
+  that cannot block single tools is not handed that server.
 - **Starting.** Every connection orch passes to an agent (workspace and admin) starts as
   `orch secret exec <profile> -- <argv>` (or with no profile, `<argv>` directly), so no key sits in a config file or on a
   command line. Harness connections are started by the agent tool itself, as before.

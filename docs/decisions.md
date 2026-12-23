@@ -373,6 +373,14 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4718, owner picked "Full version" on q1): **no password check on what is written in a chat or a
+  question.** Chat texts, chat names, chat cards, commands typed in a chat, questions with their options and answers
+  and Run cards are saved as written, also with a publish link, a token or a password in them. A ticket made from
+  such a chat leaves that line out. A chat text to the phones is never refused: a password leaves this computer only
+  as [hidden]. This narrows R5.2 for these texts only: ticket texts, evidence, files, relay sends to other
+  workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
+  Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
+  computer that wrote it stays as written, and sync does not pause for it.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
@@ -389,3 +397,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   ticket's details are in Settings, This workspace, and belong to orch itself (the `insights.*` settings keep their names
   and values). Insights ends as an add-on. A workspace that had only Insights gets one row on Home; orch never turns
   Usage on by itself.
+- 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
+  waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
+  in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
+  refused and forgotten. The ticket still says why it waits; a person's own start still goes ahead.

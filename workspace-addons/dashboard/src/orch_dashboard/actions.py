@@ -3412,6 +3412,28 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             return 200, "", {"prefs": sessionprefs.set_name(root, args.get("session"), args.get("name"))}
         except sessionprefs.BadPref as e:
             raise BadRequest(str(e)) from None
+    if (
+        op == "mcp-app.call"
+    ):  # an MCP server's app in Chat calls its own server (ORCH-4671): the core checks and logs
+        from orch import mcpapps
+
+        if not isinstance(args, dict):
+            raise BadRequest("The arguments must be an object.")
+        if not session:  # it uses the workspace's connection to that server
+            raise NeedsPerson(SIGNIN)
+        try:
+            got = mcpapps.call(
+                root,
+                args.get("app"),
+                args.get("method"),
+                args.get("name"),
+                args.get("arguments"),
+                yes=args.get("yes") is True,
+                by=actor(root),
+            )
+        except mcpapps.Refused as e:
+            raise BadRequest(str(e)) from None
+        return 200, "", got
     if op == "update.note.dismiss":  # Home: "Got it" on the note after an automatic update; nothing runs
         if not session:
             raise NeedsPerson(SIGNIN)
