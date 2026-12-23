@@ -160,7 +160,9 @@ def test_without_sync_the_dispatcher_starts_as_before(proj, on, starts):
 
 def test_a_question_asked_here_counts_until_it_is_answered_or_changed(synced):
     t = tickets.create(synced, "Asks", "human:tester")
-    q = tickets.ask(synced, t["id"], "A or B?", ["A", "B"], None, "agent:automation", kind="automation:failure")[1]
+    q = tickets.ask(
+        synced, t["id"], "A or B?", ["A", "B"], None, "agent:automation", kind="automation:failure"
+    )[1]
     now = tickets.load(synced, t["id"])
     stored = now["questions"][0]
     assert stored["id"] == q["id"] and history.asked_here(synced, now, stored)
@@ -174,13 +176,19 @@ def test_a_question_asked_here_counts_until_it_is_answered_or_changed(synced):
 
 def test_a_question_that_came_through_sync_was_not_asked_here(synced):
     t = tickets.create(synced, "Asks", "human:tester")
-    q = {"id": "q1", "kind": "automation:failure", "answer": None, "text": "Automation is paused", "options": []}
+    q = {
+        "id": "q1",
+        "kind": "automation:failure",
+        "answer": None,
+        "text": "Automation is paused",
+        "options": [],
+    }
     _plant(synced, t["id"], lambda d: d.update(questions=[q]))
     now = tickets.load(synced, t["id"])
     assert not history.asked_here(synced, now, now["questions"][0])
 
 
-# ------------------------------------------------------------------------------------- the sign-in works again
+# ------------------------------------------------------------------------------------- the sign-in works
 
 
 @pytest.fixture

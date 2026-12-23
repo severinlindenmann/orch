@@ -455,14 +455,14 @@ class Scheduler:
 
     def own_questions(self, t: dict, answered: bool, words=None, skip=None):
         """The ticket's automation:failure questions this loop may act on: open ones (answered False) or answered
-        ones, with words(text) true and an id not in skip() when given. THE one place every pass that starts a run
+        ones, with words(text) true and an id not in skip when given. THE one place every pass that starts a run
         for a question takes them from (ORCH-5175, ORCH-5298): with sync on, an open question counts only when it
         was asked on this computer and an answer only when it was given here; one that came through sync is left
         as it is, for a person."""
         for q in t.get("questions") or []:
             if not isinstance(q, dict) or q.get("kind") not in KINDS or (q.get("answer") is None) == answered:
                 continue
-            if (words and not words(q.get("text"))) or (skip and q.get("id") in skip()):
+            if (words and not words(q.get("text"))) or (skip and q.get("id") in skip):
                 continue
             if syncapproval.question_here(self.root, t["id"], q):
                 yield q
@@ -532,8 +532,8 @@ class Scheduler:
         for t in read_tickets(self.root):
             sched = (t.get("ext") or {}).get("automation") or {}
             acted = [a for a in sched.get("acted") or [] if isinstance(a, str)]
-            for q in self.own_questions(t, answered=True, skip=lambda: acted):
-                acted = (acted + [q["id"]])[-50:]
+            for q in self.own_questions(t, answered=True, skip=acted):
+                acted[:] = (acted + [q["id"]])[-50:]  # in place: own_questions reads it for the next one
                 if not orchcli.set_ext(self.root, t, acted=acted):
                     break  # the ticket changed: look again next pass
                 t["revision"] = (t.get("revision") or 0) + 1

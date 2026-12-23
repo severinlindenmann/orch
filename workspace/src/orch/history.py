@@ -60,7 +60,13 @@ OWN_BYTES = 4 * 1024 * 1024  # a larger store file verifies nothing for THAT tic
 _TID_RE = re.compile(r"t_[a-z0-9]{6,16}")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 KINDS = ("lines", "evidence", "refs", "steps", "answers", "waits", "asked", "status")
-_OPTIONAL_KINDS = ("steps", "answers", "waits", "asked", "status")  # in the store file only once they hold a digest
+_OPTIONAL_KINDS = (
+    "steps",
+    "answers",
+    "waits",
+    "asked",
+    "status",
+)  # in the store file only once they hold a digest
 _FOLLOW_KINDS = ("waits", "status", "asked")  # recorded only while the ticket holds them (register_written)
 _REF_LOOSE = ("title", "status", "thumb")  # an add-on or a person edits these later; not part of the digest
 # a step's "doing" mark (tickets.check_start), bound to the step's CONTENT (text, covers): a rewritten
@@ -496,8 +502,8 @@ def remember(root: Path, tid, found: dict[str, list], held_now: dict[str, set] |
     """Record these objects of ticket `tid` (per kind) as made by this core. The caller holds the ticket's
     lock. False when nothing could be recorded (they then show as not verified here: fail closed). A store
     that cannot be trusted is started again (what it held shows as not verified).
-    held_now (the write path gives it): per kind that follows the ticket (waits, status, asked), the digests of what
-    the ticket holds now; a recorded one that is not among them is forgotten."""
+    held_now (the write path gives it): per kind that follows the ticket (waits, status, asked), the digests
+    of what the ticket holds now; a recorded one that is not among them is forgotten."""
     if not isinstance(tid, str) or not _TID_RE.fullmatch(tid):
         return False
     new = {k: [d for d in (_digest(k, o) for o in found.get(k) or []) if d] for k in KINDS}

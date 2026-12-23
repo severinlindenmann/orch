@@ -990,7 +990,9 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
         was_review = ticket.get("status") == "review"
         wont_before = _wont_view(ticket)
         result = fn(ticket)
-        if ticket.get("status") != eff_status and history.status_here(root, {"id": tid, "status": eff_status}):
+        if ticket.get("status") != eff_status and history.status_here(
+            root, {"id": tid, "status": eff_status}
+        ):
             # ORCH-5298: a move core makes from a status that was this computer's is this computer's too.
             # One made from a status that came through sync is not (only a status set here by hand is)
             history.created("status", ticket)

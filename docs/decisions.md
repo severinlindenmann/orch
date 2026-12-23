@@ -486,3 +486,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   `orch run start` (or sets the wait here again). Core records the waits it set in its local store
   (`history.wait_here`, contracts/history.md). Without sync nothing changes. Left open: the words of a ticket that
   waits here can still be changed by the other computer.
+- 2026-12-23 (ORCH-5298, second look r41, R3.2): **the same for every other start orch makes by itself.** With
+  Backup to another computer on, the dispatcher starts only a ticket this computer made or set to Ready
+  (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
+  and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
+  or was moved through sync waits for a person (`orch run start`, or its status set here again).
