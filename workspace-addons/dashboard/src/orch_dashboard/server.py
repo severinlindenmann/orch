@@ -15,7 +15,6 @@ import threading
 import time
 from functools import partial
 from http.client import HTTPConnection
-from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
@@ -1058,12 +1057,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from orch import dashlogin
 
             names.append(dashlogin.cookie_name(self.root))
-        try:
-            jar = SimpleCookie(self.headers.get("Cookie") or "")
-        except CookieError:
-            return ""
-        sent = "\n".join(f"{n}={jar[n].value}" for n in names if n in jar)
-        return hashlib.sha256(b"mcp-signin\n" + sent.encode()).hexdigest()[:32] if sent else ""
+        with contextlib.suppress(ImportError):  # only the core reads the cookie
+            from orch.pagesession import browser_tag
+
+            return browser_tag(self.headers, names)
+        return ""
 
     def _view_key_ok(self, kv) -> bool:
         return ticketfiles.view_key_ok(kv.group(1), kv.group(2), self._signin_tag())
