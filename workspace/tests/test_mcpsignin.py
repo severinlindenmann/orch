@@ -473,6 +473,13 @@ def test_a_server_that_needs_no_sign_in_says_so(two, web):
         mcpoauth.start(two, "docs", port=40123)
 
 
+def test_an_open_server_whose_details_cannot_be_read_says_it_may_need_no_sign_in(two, web):
+    place = "https://docs.example/.well-known/oauth-protected-resource/mcp"
+    web({("POST", SERVER): (200, {}, {"jsonrpc": "2.0"}), ("GET", place): (403, {}, b"")})
+    with pytest.raises(Exception, match=r"may need none.*answered 403"):
+        mcpoauth.start(two, "docs", port=40123)
+
+
 def test_a_given_client_from_an_orch_key(two, web):
     keystore.add(
         two, "docs-client", "json", json.dumps({"client_id": "mine", "client_secret": "s3cret-value"})
@@ -484,6 +491,60 @@ def test_a_given_client_from_an_orch_key(two, web):
     mcpoauth.finish(two, "docs", f"http://127.0.0.1:40123/callback?code=c&state={q['state']}")
     assert f.calls[-1][2]["Authorization"].startswith("Basic ")
     assert "s3cret-value" in keystore.all_needles(two).values()
+
+
+GOOGLE = "https://accounts.google.com"
+
+
+def _google(first):
+    """Google's MCP servers (ORCH-4594): no registration, the details at the well-known place only."""
+    return {
+        ("POST", SERVER): first,
+        ("GET", "https://docs.example/.well-known/oauth-protected-resource/mcp"): (
+            200,
+            {},
+            {
+                "resource": SERVER,
+                "authorization_servers": [GOOGLE + "/"],
+                "scopes_supported": ["drive.readonly"],
+            },
+        ),
+        ("GET", GOOGLE + "/.well-known/openid-configuration"): (
+            200,
+            {},
+            {
+                "issuer": GOOGLE,
+                "authorization_endpoint": GOOGLE + "/o/oauth2/v2/auth",
+                "token_endpoint": "https://oauth2.googleapis.com/token",
+                "code_challenge_methods_supported": ["plain", "S256"],
+            },
+        ),
+    }
+
+
+def _google_client(root):
+    keystore.add(root, "g-client", "json", json.dumps({"client_id": "g-1", "client_secret": "s3cret-value"}))
+
+
+def test_google_is_asked_for_a_sign_in_that_renews(two, web):
+    _google_client(two)
+    web(_google((401, {"WWW-Authenticate": "Bearer"}, b"")))
+    q = _q(mcpoauth.start(two, "docs", port=40123, client_key="g-client")["url"])
+    assert q["access_type"] == "offline" and q["prompt"] == "consent"
+    assert q["client_id"] == "g-1" and q["scope"] == "drive.readonly"
+
+
+def test_other_sign_in_servers_get_no_google_parameters(two, web):
+    web()
+    q = _q(mcpoauth.start(two, "docs", port=40123)["url"])
+    assert "access_type" not in q and "prompt" not in q
+
+
+def test_a_server_that_answers_without_a_token_but_names_its_sign_in_is_signed_in_to(two, web):
+    _google_client(two)
+    web(_google((200, {}, {"jsonrpc": "2.0"})))
+    got = mcpoauth.start(two, "docs", port=40123, client_key="g-client")
+    assert got["url"].startswith(GOOGLE + "/o/oauth2/v2/auth?")
 
 
 def test_a_program_server_cannot_use_the_browser_flow(two, web):

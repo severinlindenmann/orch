@@ -307,6 +307,29 @@ def test_what_the_person_typed_is_left_out_of_what_is_kept():
     assert runcard._unecho(b"\r\nAll stored.\r\n", typed) == b"\r\nAll stored.\r\n" and not typed
 
 
+@POSIX
+@pytest.mark.parametrize("kind", ["label", "stored"])
+def test_the_saved_output_never_holds_a_password_from_the_command(tk, run, here, kind):
+    """ORCH-4804: a card may hold a password (ORCH-4718); the file it leaves on the ticket is synced."""
+    from orch import keystore
+
+    root, tid = tk
+    value = "Blue" + "Harbour" + "77kite"
+    if kind == "stored":
+        keystore.add(Path(root), "planted", "token", value)
+    option = f"--password={value}" if kind == "label" else value
+    q = _card(run, tid, f"{_script(root, 'exit 0')} {option}")
+    _open(root, tid, q["id"])
+    fake, seen = _fake(0, b"Key made.\r\n")
+    assert runcard.termrun(Path(root), tid, q["id"], _nonce(here), say=lambda s: None, ask=lambda: "",
+                           run_argv=fake) == 0  # fmt: skip
+    assert seen["argv"][1] == option  # what ran is the command as written
+    name = _q(root, tid, q["id"])["decision"]["ran"]["file"]
+    text = (Path(root) / ".orch" / "tickets" / tid / "artifacts" / name).read_text()
+    assert value not in text and "(hidden: looks like a secret)" in text
+    assert "exit 0" in text and "Key made." in text
+
+
 # ------------------------------------------------------------------ any orch command (ORCH-4903)
 
 FIX = "orch review security 5670 fixed-by 5728"

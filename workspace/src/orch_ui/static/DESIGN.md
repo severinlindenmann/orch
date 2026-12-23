@@ -487,6 +487,8 @@ done: … · 14:21"); the helper's words are `.live-chat-msg` on the left (`surf
 (`data-w=y`, `brand-soft`), each with "Helper · 14:38" or "You · 14:55" above, and its links (`.live-links`) inside.
 The waiting question is never a message: it is the orange card (`.live-ask`, `needs-you` edge, `warning-soft`) above
 the chat, answered there with its options or own words.
+A helper without a ticket (Manager, Chat helper, Empty helper) shows the same card (ORCH-4704); it has no ticket page, so
+a plan it asks about is read in the card (`.live-ask-doc`, scrolls after a few rows).
 
 A subagent the helper started (Claude's `<task-notification>`, other engines through `orch_dashboard/notices.py`) is
 never a "You" message: it is one small card on the left (`UI.subagent`, ORCH-3564): status icon, name, engine chip,
