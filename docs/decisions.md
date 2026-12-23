@@ -39,6 +39,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
+- 2026-12-23 (ORCH-4747, owner): **a whole agent session may run on the owner's spare computers.** The only secret it may
+  bring is an Anthropic API key with a spend limit, never a subscription login. Push and pull requests stay on the home
+  computer.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
@@ -405,6 +408,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   again from the inbox file. A held message with a key is refused, never held. The phone keeps the value in memory
   only (never in its outbox file) and offers Keep only to a workspace whose ticket pages say `keeps_keys`; an older
   one gets Remove only. The relay holds the message like every other (the A1 risk the owner accepted).
+- 2026-12-22 (ORCH-4902, owner picked A on q1): **finished results close in one list.** Two or more finished tickets that
+  orch suggests closing, with every step done and shown and no picture, are one Review card: a row per ticket, Look
+  opens one as its own card, Close all closes them with the usual Undo. A picture, a draft, an open step, a pull request
+  not merged or a ticket sent back before keeps its own card. Nothing closes by itself. A result's row in the list
+  names its ticket.
 - 2026-12-17 (ORCH-2408, owner yes on q1): **the focused review is the default.** `workflow.decision_first` is on
   by default: Review cards, the orch review page and the phone lead with "You decide", "If you wait" and "What
   matters" (slices A-F, ORCH-2182..2187). `orch config set workflow.decision_first off` brings the old card back.
@@ -454,11 +462,19 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   accepted that). Only a ticket made FROM the message, never one it was put on later, and only to a workspace of our
   own relay: another company is answered by hand (ORCH-3386). The sender sees Delivered, In their Inbox, On their
   ticket, Answered on its own ticket.
+- 2026-12-18 (ORCH-4531, owner on q2 and q3): **helpers get one real browser per workspace, with full access.** One
+  Chromium that keeps its logins, one profile per workspace, a VNC view in the dashboard; only the cloud metadata
+  address stays blocked, local addresses open. On a Mac its window starts minimised. Helpers never get its debugging
+  port: orch's own door shows each one its own ticket's tabs. The walled browser per ticket stays as the later locked mode.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
   design, several parts) from its own plan and moves the ticket up; two failures move it up as before. Chat's Auto
   keeps its words (one message, no plan). This replaces "when unsure: Opus" of ORCH-252.
+- 2026-12-22 (ORCH-4914, owner pick A on q1): **one word and one place for where a subscription stops.** A percent of a
+  subscription is a stop ("stops at 90%", "no stop"), dollars of an API credit stay a limit. The stop is set in Change
+  rules on the Usage page; Settings, Your helper only links there. "How work is spread" is not shown until helper
+  starts use it. The command keeps its name (`orch usage limit`).
 - 2026-12-22 (ORCH-4499, owner pick A on q1): **outside Inbox items get a proposed ticket; only a clear booking code
   goes by itself.** A mail, webhook or tool item may be proposed any open ticket. With sorting on for its source, it
   goes there by itself only when a clear code (6 or more capital letters and digits, really mixed) stands on exactly
@@ -475,6 +491,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
+- 2026-12-22 (ORCH-4652, part of ORCH-4528, owner): **the dispatcher may fill Ready from Backlog, off by default.** With
+  `workflow.ready_low` set (0 = off) and fewer tickets than that ready to start, one pass moves up to
+  `workflow.ready_fill` (default 8) from Backlog to Ready. It skips a person's ticket, titles that start with later,
+  draft, plan, experiment or feature wish, sub-tickets of a plan that waits for a yes, Factory runs and work from
+  outside (another workspace, a mail, a call, a webhook, a tool), and moves a ticket only once, so a person moving it back wins. Without the setting ORCH-2502
+  holds as before: nothing in Backlog starts by itself.
 - 2026-12-22 (ORCH-4618, owner pick C on ORCH-4617): **a helper never gets an MCP server or its sign-in, only orch's own
   door.** One local address per server for each run; orch starts programs, signs in, renews, blocks tools and logs calls
   in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.

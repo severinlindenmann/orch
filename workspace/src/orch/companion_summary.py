@@ -212,6 +212,7 @@ def summarize(wid: str, key: str, rec: str) -> dict:
     body = markdown(title, notes)
     try:
         tickets.no_secret(root, {"summary": body}, "file")
+        tickets.mark_outside(root, tid)
         res = tickets.attach(root, tid, notes_name, body.encode("utf-8"), cw.ACTOR, exact=notes_name)
         if not res.get("existed"):
             tickets.apply_op(root, tid, lambda t: tickets.add_history(t, cw.ACTOR, HISTORY_LINE), by=cw.ACTOR)
@@ -243,6 +244,7 @@ def add_todos(wid: str, key: str, rec: str) -> dict:
     have = {str(c.get("text") or "").strip().lower() for c in tickets.load(root, tid).get("checklist") or []}
     added = []
     try:
+        tickets.mark_outside(root, tid)  # what people said in a call becomes the ticket's steps
         for t in todos:
             if t.lower() in have:
                 continue

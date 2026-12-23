@@ -111,7 +111,7 @@ def pick(m: dict, at: datetime | None = None, moves: bool = False, starts: dict 
             "kind": "waiting",
             "tone": "attn",
             "title": f"Work for {kinds} waits",
-            "text": f"{' '.join(dict.fromkeys(w['why'] for w in waiting))} Raise a limit or allow another account for {kinds} with Change rules.".strip(),
+            "text": f"{' '.join(dict.fromkeys(w['why'] for w in waiting))} Raise a stop or limit, or allow another account for {kinds} with Change rules.".strip(),
         }
     stuck = in_use is None or full(in_use, at)  # nothing takes the work until the person or a reset helps
     room = [a for a in subs if a is not in_use and _room(a, at)]
@@ -140,7 +140,7 @@ def pick(m: dict, at: datetime | None = None, moves: bool = False, starts: dict 
             "tone": "attn",
             "title": None,
             "text": re.sub(r" Fix: .*$", "", m["near"]),
-            "button": {"do": "raise", "words": f"Raise it to {fix['value']}", "value": fix},
+            "button": {"do": "raise", "words": f"Raise the stop to {fix['value']}", "value": fix},
         }
     soon = m.get("runs_out")
     if soon:
