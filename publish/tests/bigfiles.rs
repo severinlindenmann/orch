@@ -361,7 +361,7 @@ async fn store_down_keeps_files_local_and_answers_temporarily_unavailable() {
     let r = call(&t.public, "GET", &format!("/f/{moved}/blob"), &[], vec![]).await;
     assert_eq!(r.status, 503);
     assert_eq!(r.headers["retry-after"], "60");
-    assert_eq!(r.json()["error"]["code"], "temporarily_unavailable");
+    assert_eq!(r.json()["error"], "temporarily_unavailable");
     // back on: after the short pause the file is served and the waiting one moves
     f.lock().unwrap().down = false;
     t.st.s3.as_ref().unwrap().reset_down();

@@ -1,10 +1,10 @@
 //! Admin API and portal. Own listener (private network only); admin token required.
 use crate::api::Q;
 use crate::db::{self, Rights, Workspace};
-use crate::err::{ApiError, ApiResult};
+use crate::err::{ApiError, ApiResult, Query};
 use crate::{apps, files, sweep, util, web, State};
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State as St};
+use axum::extract::{Path, State as St};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};

@@ -479,9 +479,7 @@ pub fn unavailable(json_body: bool) -> Response {
     let mut r = if json_body {
         (
             StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(
-                json!({"error": {"code": "temporarily_unavailable", "message": UNAVAILABLE}}),
-            ),
+            axum::Json(json!({"error": "temporarily_unavailable", "message": UNAVAILABLE})),
         )
             .into_response()
     } else {

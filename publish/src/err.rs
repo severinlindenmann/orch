@@ -69,6 +69,32 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// The values after `?`, as `axum::extract::Query` reads them, but a value that does not fit (`?limit=many`)
+/// is answered in the API's own error form (contracts/common.md), not with the framework's line of plain text.
+pub struct Query<T>(pub T);
+
+#[axum::async_trait]
+impl<T, S> axum::extract::FromRequestParts<S> for Query<T>
+where
+    T: serde::de::DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        axum::extract::Query::<T>::try_from_uri(&parts.uri)
+            .map(|q| Query(q.0))
+            .map_err(|_| {
+                ApiError::invalid(
+                    "A value after the ? in the address is not valid: limit, days and size are whole numbers.",
+                )
+            })
+    }
+}
+
 impl From<rusqlite::Error> for ApiError {
     fn from(e: rusqlite::Error) -> Self {
         ApiError::internal(e)
