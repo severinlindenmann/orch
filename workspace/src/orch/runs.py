@@ -1081,6 +1081,31 @@ def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool 
     return {"released": True, "pending": waiting}
 
 
+def is_hand(rec: dict | None) -> bool:
+    """A claim made by hand (`orch run claim`, a space lead's hold): no process of orch's works under it."""
+    return bool(rec and rec.get("hand")) and not isinstance(rec.get("pid"), int)
+
+
+def own_hand_claim(rec: dict | None, run: str | None) -> bool:
+    """ORCH-5103: this caller may act as the session that made this hand claim. That session has no ORCH_RUN
+    (claim never sets one), so a caller with none counts; one that carries the run id of ANOTHER run (the
+    Manager, a space's lead) counts only when it is the very process that made the claim."""
+    if not is_hand(rec):
+        return False
+    if not run or run == rec["run"]:
+        return True
+    pid = rec.get("claimant_pid")
+    return isinstance(pid, int) and claimant() == (pid, rec.get("claimant_started"))
+
+
+def free_finished_hand(root: Path, tid: str) -> bool:
+    """ORCH-5103: the ticket went to Review, closed or was reopened, so the piece of work a hand claim stood
+    for is over. Its session often lives on, and nothing else would free the claim (a run of orch's ends by
+    itself). Whoever goes on with the ticket claims or starts it again."""
+    rec = read(root, tid)
+    return is_hand(rec) and release(root, tid, rec["run"])["released"]
+
+
 def lead_of(rec: dict | None) -> str | None:
     """The space whose lead holds this claim (ORCH-4226), else None. Only a hold (a hand claim): the lead's
     own session carries the mark too (lead_space) but holds no ticket of the space."""

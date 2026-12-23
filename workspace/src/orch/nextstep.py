@@ -140,6 +140,22 @@ def _run_start(data, args) -> str:
     return f"watch it: orch run status {n}"
 
 
+def _run_claim(data, args) -> str:
+    """ORCH-5103: the first step on the ticket, and how the claim ends when the work stops before Review."""
+    return f"{_on_ticket(data, args)}  (stopping before Review? free the ticket: orch run done {_one(args)})"
+
+
+def _run_done(data, args) -> str | None:
+    """Only after a claim made by hand ended; a helper orch started just waits for its next input."""
+    d = data if isinstance(data, dict) else {}
+    if "released" not in d:
+        return None
+    t = _load(args)
+    if t and t.get("status") in ("review", *tickets.CLOSED):
+        return work_on(t)
+    return f"to go on with it later: orch run claim {_one(args)}"
+
+
 def _check_add(data, args) -> str:
     c = (data or {}).get("id", "<task>")
     return f'do the step, then record its evidence: orch check done {_key(args)} {c} --note "<evidence>"'
@@ -565,6 +581,8 @@ HINTS = {
     "session bind": "the session works on that ticket now; see it: orch session list",
     "session unbind": "bind it again any time: orch session bind <ticket> --session <kind> [number]",
     "run start": _run_start,
+    "run claim": _run_claim,
+    "run done": _run_done,
     "run status": _run_status,
     "run list": "look at one: orch run status <ticket>",
     "run attach": lambda d, a: f"orch run status {_one(a)}",
