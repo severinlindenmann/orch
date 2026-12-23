@@ -1058,6 +1058,16 @@ def copies_possible(root: Path) -> bool:
         return False
 
 
+def _had_project_copy(root: Path, ticket: str) -> bool:
+    """ORCH-5252: the ticket's record names a project copy made before. The record is for people and an agent
+    can write it: it only decides whether the ticket's own, empty copy folder is made again."""
+    try:
+        folders = (tickets.load(root, ticket).get("work") or {}).get("folders") or []
+        return any(isinstance(f, dict) and f.get("project") for f in folders)
+    except (OSError, ValueError, AttributeError, TypeError, Refused):
+        return False
+
+
 def _group(root: Path, ticket: str) -> tuple[Path | None, str]:
     """The copy folder of `ticket` in a several-projects workspace, made empty when it is not there (lock held
     by the caller): (folder, "") or (None, why)."""
@@ -1114,7 +1124,17 @@ def make_project_copy(root: Path, ticket: str, project: str) -> tuple[Path, bool
         group = group_for(root, ticket)
         if group is None and config.copies_mode(root) == "off":
             raise Refused("Separate copies are turned off here: change the project in its own folder.")
+        if group is None and _had_project_copy(root, ticket):  # ORCH-5252: reopened, the helper kept running
+            _, why = _group(root, ticket)
+            group = group_for(root, ticket)
+            if group is None:
+                raise Refused(why or f"orch cannot use the copy folder of ticket {ticket}.")
         if group is None:
+            if config.copies_mode(root) == "together" and not sharedfolder.alive_in(root, root, ticket):
+                raise Refused(
+                    "No other helper works in this workspace, so no copy is made: change the project in "
+                    "its own folder."
+                )
             raise Refused(
                 f"Ticket {ticket} has no copy folder yet: it is made when its helper starts. Start the "
                 "helper again, then run this once more."
@@ -3305,6 +3325,13 @@ def _route(root: Path, ticket: str) -> tuple[Path, list[str], list]:
         # registered but gone from the disk: make it again below (same path, same branch)
     mode = config.copies_mode(root)
     if mode == "off" and not reg:
+        return root, [], []
+    if not reg and _had_project_copy(root, ticket) and several_projects(root):
+        # ORCH-5252: its copies were taken back (Done) and it is open again: the folder comes back with the
+        # start, also for a helper that is alone here, so the tool may write it and orch copy make works
+        group, why = _group(root, ticket)
+        if group is None:
+            _note(root, ticket, why)
         return root, [], []
     if not reg and mode == "together" and not sharedfolder.alive_in(root, root, ticket):
         return root, [], []
