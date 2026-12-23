@@ -925,7 +925,7 @@ def _copies_set(a):
     v = a[key]
     if key == "mode":
         if v not in COPY_MODES:
-            raise BadRequest("Pick Off, When agents work together, or Every time.")
+            raise BadRequest("Pick Off, When helpers work together, or Every time.")
         return ["config", "set", "workflow.copies", v], [], []
     if key == "max":
         if type(v) is not int or not 1 <= v <= 20:
@@ -2036,7 +2036,7 @@ def addon_review_target(
 
 def _agent_name(v) -> str:
     if not (isinstance(v, str) and AGENT.fullmatch(v)):
-        raise BadRequest("That is not an agent name (lowercase letters, digits and -).")
+        raise BadRequest("That is not a helper name (lowercase letters, digits and -).")
     return v
 
 
@@ -2102,7 +2102,7 @@ def _private_allow(a):
     """Allow ONE settings command, bound to what the person saw: the name and the key (hash) of the entry."""
     _only(a, ("name", "key"))
     if not (isinstance(a.get("name"), str) and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", a["name"])):
-        raise BadRequest("Pick the agent.")
+        raise BadRequest("Pick the helper.")
     if not (isinstance(a.get("key"), str) and re.fullmatch(r"[0-9a-f]{64}", a["key"])):
         raise BadRequest("Look at the command again.")
     return ["private", "allow", a["name"], "--key", a["key"]], [], []
@@ -3744,7 +3744,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise BadRequest("That helper is not set up. Set it up in Settings > Helper first.")
     if op == "config.agent.add" and _agent_exists(root, orch_bin, args["name"]):
         raise BadRequest(
-            "An agent with that name is already set up. Pick another name (changing one is done in the terminal)."
+            "A helper with that name is already set up. Pick another name (changing one is done in the terminal)."
         )
     if op == "addon.act" and args.get("review") is True:
         # phase 1: what the person will confirm; nothing runs (with any orch, a test fake too)

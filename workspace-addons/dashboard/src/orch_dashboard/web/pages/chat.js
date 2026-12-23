@@ -494,7 +494,7 @@ function chatTicketCard(ref, key, readOnly, made = false) {
 function chatTask(task, g, readOnly) {
   const member = chatObjects(g.members).find(m => m.ws === task.ws) || {name:task.name};
   const who = clean(task.name || member.name) || 'Workspace';
-  const labels = {waiting_start:'Waiting for ' + who + ' to start', waiting_approval:'Waiting for approval', queued:'Queued', working:'Working', 'done':'Done', failed:'Failed', denied:'Said no'};
+  const labels = {waiting_start:'Waiting for ' + who + ' to start', waiting_approval:'Waiting for your OK', queued:'Queued', working:'Working', 'done':'Done', failed:'Failed', denied:'Said no'};
   return h('div', {className:'chat-card chat-task'}, chatText('strong', '', 'Task for ' + who),
     h('div', {className:'chat-task-title'}, chatAvatar(member), chatText('strong', '', [task.key, task.title].filter(Boolean).join(' · '))),
     h('span', {className:'chat-status ' + (task.status === 'working' ? 'chat-working' : '')}, clean(labels[task.status] || task.status || 'Queued'), task.status === 'done' && task.result?.text ? ' · ' + clean(task.result.text) : ''),
@@ -503,7 +503,7 @@ function chatTask(task, g, readOnly) {
     h('div', {className:'chat-actions'}, task.can_open && chatHttp(task.url) ? h('a', {className:'chat-button', href:chatHttp(task.url), target:'_blank', rel:'noopener noreferrer'}, 'Open ', clean(task.key), ' ›') : null,
       null));
 }
-const chatTaskWord = status => ({waiting_start:'waiting to start', waiting_approval:'waiting for approval', queued:'queued', working:'working', done:'done', failed:'failed', denied:'said no'}[status] || '');
+const chatTaskWord = status => ({waiting_start:'waiting to start', waiting_approval:'waiting for your OK', queued:'queued', working:'working', done:'done', failed:'failed', denied:'said no'}[status] || '');
 function chatApproval(m, g, index, readOnly) {
   const ev = m.group_event, member = m.member || ev.member || ev, ws = member.ws || ev.ws || m.task?.ws;
   const delegate = member.delegate || ev.delegate || m.task?.delegate || m.delegate;

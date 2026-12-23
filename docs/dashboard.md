@@ -189,7 +189,7 @@ Settings > General > **Workspace look** holds the icon and colour of this worksp
 the picker: group chips (Recent, Suggested, then the ten groups of 100 icons), 12 colours plus Automatic (the colour comes from the
 name), and a preview (dashboard, phone, browser tab; dark and light). Save applies it at once: the dashboard, the browser tab
 (favicon and title "<name> · orch"), the phone, the relay and publish show it. An agent may pick a look too until a person has;
-a person's pick is never replaced by an agent. **Description**: Edit sends a proposal; it shows "Waiting for approval" until the owner approves it
+a person's pick is never replaced by an agent. **Description**: Edit sends a proposal; it shows "Waiting for the Relay owner’s OK" until the owner approves it
 in the relay (or publish) admin page. **Show workspace name and icon on shared pages** is on by default and only a person can change it.
 The workspace box in the sidebar is a switcher: it lists the workspaces `orch status` knows on this computer (the ones running), with
 their badges; another one opens its dashboard in this tab. The dashboard only calls `orch look show|set|shared-pages|link-previews`,
