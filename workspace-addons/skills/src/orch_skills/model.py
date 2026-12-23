@@ -665,7 +665,6 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
 ACCOUNT_OFF = "Off for helpers here, like all account connectors"
 REACH_WORDS = {
     "version": "if its version can",
-    "no-signin": "without its sign-in for now",
     "no": "not supported yet",
 }
 
@@ -717,7 +716,7 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         it["problems"].append(look["detail"])
         it["looks"].append(look)
     got = [t for t, r in reach.items() if r == "yes"]
-    partly = [f"{t} ({REACH_WORDS[r]})" for t, r in reach.items() if r in ("version", "no-signin")]
+    partly = [f"{t} ({REACH_WORDS[r]})" for t, r in reach.items() if r == "version"]
     if got or partly:
         it["reach"] = ", ".join(got + partly)
     missing = [t for t, r in reach.items() if r == "no"]

@@ -907,9 +907,14 @@ def start_live(
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     # never blocks a start: a screen the tool still shows is explained by check_starting
     with contextlib.suppress(Exception):
+        from orch import worktrees
+
         adapters.trust_folder(name, root)
         if work != root:
             adapters.trust_folder(name, work)
+        elif group := worktrees.group_for(root, tid):
+            # ORCH-5188: given to the tool with --add-dir (runs.store_access): untrusted, it asks about it
+            adapters.trust_folder(name, group, copy_of=root)
     hooks_path = runs.run_dir(root) / f"hooks-{run}.json"
     try:
         hooks = adapters.hooks_doc(name, run, root)
@@ -1378,7 +1383,8 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
     holds the ticket (run == the claim's run, not being stopped): that read marks the input delivered. For a
     live session it is the sign the notice was taken; a one-step run (#1268) reads what arrived while it
     works, so a person's message reaches it at its next step and it can finish the ticket. When no run holds
-    the ticket (none, or it ended), the agent working on it now reads and marks it (ORCH-914). A person (no
+    the ticket (none, or it ended), the agent working on it now reads and marks it (ORCH-914). A claim made by
+    hand is read by the session that made it, which has no ORCH_RUN (ORCH-5103). A person (no
     agent environment) only looks: nothing is marked, nothing changes for the run. Anyone else is refused."""
     if not _TID.fullmatch(tid):
         raise Refused("Say which ticket: orch run input <ticket id>")
@@ -1395,9 +1401,10 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             rec = None
         else:
             mode = rec.get("mode") or "oneshot"
-            if not run or rec["run"] != run or mode not in ("live", "oneshot"):
+            hand = runs.own_hand_claim(rec, run)
+            if not hand and (not run or rec["run"] != run or mode not in ("live", "oneshot")):
                 raise Refused(f"Only the run working on {tid} reads its input.")
-            if mode == "oneshot" and runs.state(rec) != "alive":
+            if not hand and mode == "oneshot" and runs.state(rec) != "alive":
                 raise Refused(f"Only the run working on {tid} reads its input.")
             if rec.get("stop_requested"):
                 raise Refused(f"The run on {tid} is closing; the input waits for the next start.")

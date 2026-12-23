@@ -341,6 +341,15 @@ UI.pageNotice=o=>{o=o||{};const b=el('div','banner page-notice '+(o.tone==='erro
  const p=el('p','grow');if(o.what)p.append(el('strong','',o.what));if(o.what&&o.still)p.append(' ');if(o.still)p.append(o.still);b.append(p);
  if(o.action)b.append(o.action instanceof Node?o.action:stepButton(o.action));
  return b};
+/* The sentence an add-on page shows when its own data did not load (ORCH-4856, R8.4). The server's plain sentence is kept,
+   also out of {"error": "..."}; raw JSON, a web page, a program's trace, a path on the disk, a system error or the
+   browser's own words never are: one plain sentence instead. status 0 = no answer. Never pass an exception's message. */
+UI.failText=(status,body,fallback)=>{let s=String(body==null?'':body).trim();
+ if(/^[[{"]/.test(s)){try{const j=JSON.parse(s);s=j&&typeof j.error==='string'?j.error.trim():''}catch(e){s=''}}
+ const raw=!s||s.length>300||/<\/?[a-z!][^>]*>/i.test(s)||/Traceback \(most recent|^\s*File "/m.test(s)||/\[(Errno|WinError) /.test(s)
+  ||/\b[A-Z][A-Za-z]*(Error|Exception)\b|Failed to fetch|Load failed/.test(s)
+  ||/(^|[\s'"(:=])(~?\/[\w.-]|[A-Za-z]:[\\/]|\\\\|\.orch[\\/])/.test(s);
+ return raw?fallback||(!status||status<400||status>=500?'orch did not answer. Try again in a moment.':'That did not work. Try again.'):s};
 UI.settingsButton=o=>{o=o||{};const link=!!o.href||!o.onClick,a=el(link?'a':'button','btn outline sm page-settings settings-btn');if(link){a.href=o.href||'#settings/addons';if(o.top)a.target='_top'}else a.type='button';
  if(o.onClick)a.addEventListener('click',o.onClick);a.dataset.key=o.dataKey||'page-settings';
  a.append(svg('ic','<circle cx="12" cy="12" r="3"/><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>'),el('span','',o.label||'Settings'));return a};
