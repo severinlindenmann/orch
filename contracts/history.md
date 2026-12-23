@@ -25,11 +25,11 @@ proof. Every other value is shown as written only when this core proves it **her
    (sha256 of canonical JSON of `[kind, object]`; a ref without `title`, `status`, `thumb`; a step only as
    `{id, state, by, at}`) of every marked object that is in the ticket it writes, in
    `.orch/run/own-lines/<ticket id>.json`
-   (`{"schema": "orch.own-lines/2", "ticket", "lines", "evidence", "refs", "steps", "answers", "waits", "mac"}`,
-   `steps`, `answers` and `waits` only once they hold a digest, `mac` = the core's local1 MAC over the file but `schema` and `mac`, human-proof.md "Local
-   records"). The old file is NEVER diffed against the new one: an object core did not create
-   in this process is never recorded, whatever the file's encoding or form. A store that cannot be written, read or
-   verified proves nothing (fail closed).
+   (`{"schema": "orch.own-lines/2", "ticket", "lines", "evidence", "refs", "steps", "answers", "waits"}`, `steps`,
+   `answers` and `waits` only once they hold a digest). The file holds plain digests, no key of one computer, so
+   lines restored from the encrypted copy (crypto.md §5) are still proven on a new computer. The old file is NEVER
+   diffed against the new one: an object core did not create in this process is never recorded, whatever the file's
+   encoding or form. A store that cannot be written, read or parsed proves nothing (fail closed).
    **Waits (ORCH-5175).** A wait set on this computer (`orch wait`, a new ticket's start-after, a patch of
    `waiting_on`, a start an add-on holds until a time, a wait put back after a start that failed) is marked and recorded the same way (`waits`: the wait object as it is). Unlike the other kinds
    the record follows the ticket: on every core write a recorded wait the ticket no longer holds is forgotten, so
@@ -54,8 +54,9 @@ The verdict checker and the Won't do ledger are read once per call (`shown_json`
 
 ## When it applies
 
-Only once sync is enabled for the workspace (`history.sync_enabled`): `.orch/.git` exists, or `.orch/run/sync/` (one holding only `idle` and `settings.json`, the
-person's "left off" choice, does not count: `history.sync_run_used`), or
+Only once sync is enabled for the workspace (`history.sync_enabled`): `.orch/.git` exists, or `.orch/run/sync/` (one holding only what is there while
+sync is left off, `history.SYNC_CHOICE_ONLY`: the person's choice, the background process's files and the encrypted copy's
+files, does not count: `history.sync_run_used`), or
 the enabled record in the guarded orch home (`sync-enabled/<sha256("path:" + real path)[:32]>.json` and
 `sync-enabled/<sha256("ws:" + workspace id)[:32]>.json`, local1 MAC; either one counts), or a ticket shows sync's
 traces (`ext.sync`, or a line by the reserved label `agent:sync`). The sync add-on calls `history.enable_sync` first
