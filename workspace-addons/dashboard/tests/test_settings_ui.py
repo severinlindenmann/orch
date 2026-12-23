@@ -351,6 +351,21 @@ def test_settings_merge_queue_only_with_the_addon_on_and_never_a_value_the_queue
     assert data.load_settings(ws, "orch")["merge_queue"]["max_group"] == 5
 
 
+def test_the_merge_queue_and_usage_choices_become_the_addons_own_act_commands():
+    """ORCH-5019: the three clicks are the generic addon.act, the value always after `--`."""
+    from orch_dashboard import actions
+
+    for addon, verb, target in (
+        ("pull-requests", "group-size", "12"),
+        ("pull-requests", "group-check", "local"),
+        ("usage", "route", "start"),
+    ):
+        argv = actions.build_argv("addon.act", {"addon": addon, "verb": verb, "target": target})
+        assert argv[:3] == [addon, "act", verb] and argv[-2:] == ["--", target]
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("addon.act", {"addon": "pull-requests", "verb": "group-size", "target": "-5"})
+
+
 def test_settings_pending_carries_every_hashed_field_in_full(ws, monkeypatch):
     from orch_dashboard import data
 
