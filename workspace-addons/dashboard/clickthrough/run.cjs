@@ -241,6 +241,8 @@ function recorder(page, base) {
     if (/Failed to load resource: the server responded with a status of 404/.test(t) && rec.offViews404 > 0) { rec.offViews404--; return; }
     if (/Failed to load resource: the server responded with a status of 503/.test(t) && rec.slow503 > 0) { rec.slow503--; return; }
     if (/Failed to load resource: the server responded with a status of 5\d\d/.test(t) && rec.fail5xx > 0) { rec.fail5xx--; return; }
+    // what the browser itself refused a page that tries to break out on purpose (blockedOk, ORCH-4671)
+    if (rec.blockedOk && /Content Security Policy|sandbox|cross-origin frame|blocked by CORS policy|net::ERR_BLOCKED|status of 403/i.test(t)) return;
     // name the address of a failed load (Chromium's line does not)
     rec.errors.push(`console error: ${t.slice(0, 300)}${/Failed to load resource/.test(t) && rec.failed.length ? ` (${rec.failed.at(-1)})` : ''}`);
   });
@@ -394,6 +396,9 @@ function tools(page, srv, rec, shots = null) {
       t.orchAsPerson('addon', 'remove', name);
       return t.until(s => !(s.addons || []).some(a => a.name === name), `${name} off again`);
     },
+    /** from here on the browser's own refusals (its policy and sandbox lines, a 403) are no errors: a page of this
+     *  click-through tries on purpose what it must not do */
+    blockedOk() { rec.blockedOk = true; },
     /** the page's own GET at `address` (such as '/addon/factory/api/home') may answer 503 while its first answer is
      *  still being built (the page says Try again); the click-through waits that out, so those 503s are no error.
      *  A RegExp names every address it matches (an order whose id is known only later) */
@@ -463,9 +468,11 @@ function problemLine(e) {
  *  no copy could be made: red in about a second, only when both landed on the same lane) and the copy settings of
  *  this computer (orch home copies.json: when, how many, what runs in a new copy, the debug log switch).
  *  Also the workspace Chat's day files: a message one click-through wrote hides the empty Chat of the next one.
- *  And who "You" is, and the open Spaces (ORCH-4837): c-person left You: Anna, so e-chat-work was not asked about
- *  "Anna's ticket"; an open Space that shares words with a later click-through's new ticket takes that ticket in
- *  (New ticket's Space: Automatic), and the Tickets list hides Space tickets.
+ *  Also (ORCH-4758, group 5717 red twice) the workspace settings (f-rules-page left Away mode on: Auto Review never said
+ *  Off in p-review-propose), who the person is (c-person left Anna: e-chat-work's ticket of Anna was "mine", so nothing
+ *  was asked) and open Spaces (New ticket on Automatic put b-answer's and new-ticket's ticket into a Space an earlier
+ *  one left open, and the Tickets list hides tickets of a Space). And helpers still running: with three of them Save
+ *  ticket's own helper start is refused (422) in the next one.
  *  seedState reads them right after the server started; restoreSeed puts them back after each click-through of the
  *  first round and names what it put back, so a click-through never depends on which ones ran before it on its lane
  *  (each passes alone on a fresh server: that is the second try). */
@@ -473,33 +480,57 @@ function seedState(srv) {
   const read = f => { try { return fs.readFileSync(f); } catch (_) { return null; } };
   const copies = path.join(srv.dir, 'orch', 'copies.json');
   const chat = path.join(srv.dir, 'Pilatus', '.orch', 'chat');
-  // who "You" is: the choice (this computer) and the names (the workspace), orch/whoami.py
-  const people = [path.join(srv.dir, 'orch', 'people.json'), path.join(srv.dir, 'Pilatus', '.orch', 'run', 'dashboard', 'people.json')]
-    .map(file => ({ file, text: read(file) }));
   return { git: fs.existsSync(path.join(srv.dir, 'Pilatus', '.git')), copies, copiesText: read(copies), read,
-    chat, chatDays: chatDays(chat), people };
+    chat, chatDays: chatDays(chat), files: SEED_FILES.map(([what, ...at]) => ({ what, file: path.join(srv.dir, ...at), was: read(path.join(srv.dir, ...at)) })),
+    spaces: openSpaces(srv) };
 }
 
-/** finish every open Space (the demo is seeded with none): its tickets stay, but it takes no new ticket in. Written
- *  as `orch space finish` leaves the file, which itself refuses while a stand-in helper still runs. How many. */
-function finishSpaces(srv) {
+/** small files put back whole after each click-through: [what the log calls it, path in the throw-away home] */
+const SEED_FILES = [
+  ['the workspace settings', 'Pilatus', '.orch', 'config.toml'],
+  ['who the person is', 'orch', 'people.json'],
+  ['the list of names', 'Pilatus', '.orch', 'run', 'dashboard', 'people.json'],
+];
+
+/** the ids of the workspace's open Spaces */
+function openSpaces(srv) {
   const dir = path.join(srv.dir, 'Pilatus', '.orch', 'spaces');
-  let names = [], n = 0;
-  try { names = fs.readdirSync(dir); } catch (_) { return 0; }
-  for (const name of names) {
-    if (!/^s_[a-z0-9]+\.json$/.test(name)) continue;
-    const file = path.join(dir, name);
-    let sp = null;
-    try { sp = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { continue; }
-    if (sp.finished_at) continue;
-    sp.finished_at = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-    sp.revision += 1;
-    delete sp.line;
-    fs.writeFileSync(file + '.ct', JSON.stringify(sp, null, 2) + '\n');
-    fs.renameSync(file + '.ct', file);
-    n++;
-  }
-  return n;
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  return names.filter(n => /^s_[a-z0-9]+\.json$/.test(n)).filter(n => {
+    try { return !JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')).finished_at; } catch (_) { return false; }
+  }).map(n => n.slice(0, -5));
+}
+
+/** the tickets whose stand-in helper still runs (its record names a live process) */
+function liveHelpers(srv) {
+  const dir = path.join(srv.dir, 'Pilatus', '.orch', 'run', 'tickets');
+  const alive = pid => { try { return Number.isInteger(pid) && pid > 1 && process.kill(pid, 0); } catch (_) { return false; } };
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  return names.filter(n => /^t_[a-z0-9]+\.json$/.test(n)).filter(n => {
+    try { const r = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); return !!r.run && (alive(r.pid) || alive(r.agent_pid)); } catch (_) { return false; }
+  }).map(n => n.slice(0, -5));
+}
+
+/** Stop the helpers left running (a stop lets the next one in line start, so look again), then finish the Spaces. */
+const TIDY = `
+import sys
+from pathlib import Path
+from orch import runs, runs_live, spaces
+root = Path.cwd()
+for _ in range(8):
+    live = [p.stem for p in (runs.run_dir(root) / "tickets").glob("t_*.json") if runs.running(root, p.stem)]
+    if not live:
+        break
+    for tid in live:
+        runs_live.stop(root, tid)
+for sid in sys.argv[1:]:
+    spaces.finish(root, sid, "human:clickthrough")
+`;
+function tidyUp(srv, spaces) {
+  execFileSync('env', [...envArgs(runEnv(srv.dir)), ...UV_RUN, 'python', '-I', '-c', TIDY, ...spaces],
+    { cwd: path.join(srv.dir, 'Pilatus'), stdio: ['ignore', 'ignore', 'pipe'], timeout: 60000 });
 }
 
 /** the workspace Chat's day files (`.orch/chat/<day>.json`, one level): name -> content */
@@ -514,7 +545,7 @@ function chatDays(dir) {
   return out;
 }
 
-function restoreSeed(srv, seed, file, log = console.log) {
+function restoreSeed(srv, seed, file, log = console.log, tidy = tidyUp) {
   const put = [];
   const dotGit = path.join(srv.dir, 'Pilatus', '.git');
   if (!seed.git && fs.existsSync(dotGit)) {
@@ -542,17 +573,24 @@ function restoreSeed(srv, seed, file, log = console.log) {
     }
     if (changed) put.push('put the Chat back as it was');
   }
-  let you = false;
-  for (const p of seed.people || []) {
-    const text = seed.read(p.file);
-    if (text === null ? p.text === null : p.text !== null && text.equals(p.text)) continue;
-    if (p.text === null) fs.rmSync(p.file, { force: true });
-    else { fs.mkdirSync(path.dirname(p.file), { recursive: true }); fs.writeFileSync(p.file, p.text); }
-    you = true;
+  for (const { what, file: f, was } of seed.files) {
+    const is = seed.read(f);
+    if (is === null ? was === null : was !== null && is.equals(was)) continue;
+    if (was === null) fs.rmSync(f, { force: true });
+    else { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, was); }
+    put.push(`put ${what} back`);
   }
-  if (you) put.push('put back who You is');
-  const spaces = finishSpaces(srv);
-  if (spaces) put.push(`finished ${spaces} open Space${spaces > 1 ? 's' : ''}`);
+  const left = openSpaces(srv).filter(id => !seed.spaces.includes(id));
+  const helpers = liveHelpers(srv);
+  if (left.length || helpers.length) {
+    try {
+      tidy(srv, left);
+      if (helpers.length) put.push(`stopped ${helpers.length} helper${helpers.length > 1 ? 's' : ''} it left running`);
+      if (left.length) put.push(`finished ${left.length} Space${left.length > 1 ? 's' : ''} it left open`);
+    } catch (e) {  // said, never thrown: the next click-through still runs
+      log(`        after ${file}: helpers or Spaces it left could not be ended: ${String(e.stderr || e.message).trim().split('\n').pop()}`);
+    }
+  }
   if (put.length) log(`        after ${file}: ${put.join(', ')}`);
   return put;
 }
@@ -757,8 +795,10 @@ async function browse(all, picked, o, started) {
       lanes: nLanes,
       first: async (c, k) => {
         const r = await runOne(ctxs[k], servers[k], c, o);
-        restoreSeed(servers[k], seeds[k], c.file);
+        const put = restoreSeed(servers[k], seeds[k], c.file);
         ctxs[k] = await stayLoggedIn(ctxs[k], servers[k].base, () => signIn(browser, servers[k]), c.file);
+        // the server reads what was put back now, not in its next background build under the next click-through
+        if (put.length) await ctxs[k].request.get(`${servers[k].base}/api/state?fresh=1`).catch(() => {});
         return r;
       },
       between: async () => {
