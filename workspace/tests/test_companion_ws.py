@@ -286,8 +286,27 @@ def test_new_ticket_is_idempotent_per_recording_and_checks_the_title(tmp_path, f
     assert again["key"] == res["key"] and again["already"] is True
     assert cw.new_ticket(wid, "Follow up with the client", "recB")["key"] != res["key"]
     assert len(tickets.list_all(root)) == 2
-    for bad in ("ab", "  ", "x" * 121, "bad\x07title"):
+    for bad in ("ab", "  ", "\u00a0 a \u00a0", "bad\x07title"):
         assert cw.new_ticket(wid, bad, "recC")["error"] == "bad_title"
+
+
+def test_new_ticket_takes_the_title_companion_builds_from_a_calendar_name(tmp_path, fake):
+    """Companion sends "<calendar title up to 120> <date>" and never cuts it: a long title, or one with a
+    no-break space (French "Point : budget"), was refused on every try, so the meeting never got a ticket."""
+    root, wid = _wid(tmp_path, fake)
+    long_title = "Quartalsplanung " * 7 + "23 Dec 2026 14:00"  # 129 characters
+    res = cw.new_ticket(wid, long_title, "recL")
+    assert res.get("ok"), res
+    title = tickets.load(root, tickets.resolve(root, res["key"]))["title"]
+    assert len(title) <= 120 and title.startswith("Quartalsplanung Quartalsplanung") and title.endswith("…")
+    odd = "Point\u00a0: budget\u202f2027 23 Dec 2026 14:00"
+    res = cw.new_ticket(wid, odd, "recN")
+    assert res.get("ok"), res
+    assert (
+        tickets.load(root, tickets.resolve(root, res["key"]))["title"]
+        == "Point : budget 2027 23 Dec 2026 14:00"
+    )
+    assert cw.new_ticket(wid, odd, "recN")["already"] is True
 
 
 def test_new_ticket_made_again_when_the_ticket_is_gone(tmp_path, fake, monkeypatch):

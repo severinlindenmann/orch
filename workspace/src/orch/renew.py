@@ -46,7 +46,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import adapters, health, net, runs, tickets
+from orch import adapters, health, history, net, runs, tickets
 from orch.errors import Refused
 
 SCHEMA = "orch.renew/1"
@@ -66,6 +66,12 @@ RUN_MARKS = ("ORCH_RUN", "ORCH_TICKET", "ORCH_JOB", "ORCH_AGENT")  # set inside 
 PERSON_ONLY = (
     "Only a person renews a login or replaces a key, with Renew or Replace on the dashboard warning. "
     "In a terminal, sign in with the tool's own login command, then run orch logins."
+)
+# ORCH-5203: the same refusal for a stored key says how a person goes on (the login words above did not)
+KEY_PERSON_ONLY = (
+    "Only a person saves, replaces or removes a key, and this terminal was started by a helper, so orch "
+    "cannot tell that it is you. Open a new terminal window and run the same line there. Or, on the "
+    "dashboard, write the key into the ticket's note and choose Keep it as a key."
 )
 STATUS_LIFE = 30  # seconds a read-only status grant stays good (a keyed stamp, no file per poll)
 _GRANTED: set[str] = set()  # workspaces this process was granted for (one grant serves one orch call)
@@ -105,11 +111,12 @@ def _take_secret(key: str) -> str:
     return plain
 
 
-def not_helper(by: str | None = None) -> None:
+def not_helper(by: str | None = None, why: str = PERSON_ONLY) -> None:
     """Refuse an agent actor, an agent tool's environment and a process inside a helper run. No grant needed:
-    for steps a person may also do at a terminal (stored keys, a tool-check recipe)."""
+    for steps a person may also do at a terminal (stored keys, a tool-check recipe). why: the refusal's
+    words (KEY_PERSON_ONLY for a stored key)."""
     if (by or "").startswith("agent:") or tickets.agent_tool() or any(os.environ.get(k) for k in RUN_MARKS):
-        raise Refused(PERSON_ONLY)
+        raise Refused(why)
 
 
 def person_only(root: Path, by: str | None = None, reading: bool = False) -> None:
@@ -483,6 +490,13 @@ def _prepare_waits_for_signin(t: dict) -> bool:
     return t.get("status") == "open" and p.get("state") == "waiting" and p.get("signin") is True
 
 
+def _set_here(root: Path, t: dict) -> bool:
+    """ORCH-5298: the wait for the sign-in (the ticket's wait, or its Prepare's) was set on this computer
+    (history.wait_here; without sync always). One that arrived through sync is left for a person."""
+    w = t.get("prepare") if _prepare_waits_for_signin(t) else t.get("waiting_on")
+    return history.wait_here(root, t, w)
+
+
 def go_on(root: Path, helper: str | None) -> list[str]:
     """Tickets that wait only because this tool's login stopped (a start that failed for no login, or a live
     session that shows the tool's login screen): end what is left of the run and start it again, continuing
@@ -494,6 +508,8 @@ def go_on(root: Path, helper: str | None) -> list[str]:
     went = []
     for t in tickets.list_all(root):
         try:
+            if not _set_here(root, t):
+                continue  # ORCH-5298: a wait for the sign-in that came through sync starts nothing here
             if _prepare_waits_for_signin(t):
                 if adapters.load(adapters.chosen(root), root)["adapter"] == helper:
                     runs.start(root, t["id"], runs_live.AUTOMATION_BY, prepare=True)

@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from orch import addons, tickets
+from orch import addons, history, tickets
 
 TIMEOUT = 15.0  # seconds; an add-on may switch an account before it answers
 MAX_OUT = 64 * 1024
@@ -205,6 +205,7 @@ def hold(root: Path, tid: str, w: Wait) -> None:
         def op(ticket):
             ticket["status"] = "waiting"
             ticket["waiting_on"] = {"kind": "time", "until": until, "ref": w.why}
+            history.created("waits", ticket["waiting_on"])  # ORCH-5175: set on this computer
             tickets.add_history(ticket, f"agent:{w.name}", f"Waiting: {w.why}")
     else:
 
@@ -259,8 +260,6 @@ def held_by(
         return name, _ts(w.get("at"))
     if not names or root is None or not isinstance(w.get("ref"), str):
         return None
-    from orch import history
-
     want = f"Waiting: {w['ref']}"
     for h in reversed(history.lines(root, ticket)):
         by = str(h.get("by") or "")
