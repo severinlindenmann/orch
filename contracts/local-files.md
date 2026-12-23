@@ -77,6 +77,10 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     sync/                         the sync add-on's records: every decision entry (choices, approved, ignored, checked-files,
                                   allow-delete) is a signed action record, held/* and the pause in state.json carry a local1 MAC
                                   (human-proof.md "Action records"); an entry that does not verify counts for nothing
+    resident/                     ORCH-4725: the workspace's one permanent process (orch.resident), which answers the commands
+                                  the long-running add-ons ask again and again: run.lock (held as long as it lives, one per
+                                  workspace), resident.json {pid, started} (used only while that process started then) and
+                                  resident.log (its last start). Without it every caller runs its commands itself
     <add-on name>/                runtime files of an add-on's background process (pid, port, nonce, log).
                                   Never trusted alone: a pid is used only when > 1 and its identity is checked (addon-manifest.md, Background)
   record/                         GITIGNORED. What agents did: runs/<run>.jsonl, detail/, jobs/, counts/, proposals/, outbox-usage/
@@ -151,7 +155,7 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
 - **Helpers orch starts by itself** (ORCH-2502): a start no person made (a repeat, a wait that is over, a role of
   orch's own, a problem report, the dispatcher: every `orch run start` whose `--by` is not a person) passes one check
   in core. At most `auto_max` such helpers work at once (default 2); none starts while the computer's 5-minute load per
-  processor core is over `background_load`; and one starts at a time, 30 seconds apart, so the work that became due
+  processor core is over `background_load` (over at once when the 1-minute load is back under it, ORCH-4787); and one starts at a time, 30 seconds apart, so the work that became due
   during a pause or a night starts one after the other. A start that is held keeps one place in the line
   (`.orch/run/pending/<ticket>.jsonl`, `via: "slots"`) and starts by itself when a place is free; `orch run status`
   says why it waits. A person's own start is never held by this, nor is more input for a helper already at work, the

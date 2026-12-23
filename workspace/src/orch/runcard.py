@@ -385,7 +385,6 @@ def parse(root: Path, command, changes=None, undo=None, *, login: bool = False) 
         _refuse("The command has a hidden or control character.")
     if any(c in _SHELL for c in command):
         _refuse("One command only, no shell operators (; | & < > $ ` or backslash).")
-    _no_secret(root, command)
     try:
         argv = shlex.split(command, posix=True)
     except ValueError:
@@ -441,17 +440,6 @@ def other_words(argv: list[str]) -> tuple[str, str | None]:
     if tuple(argv[:2]) == ("brew", "upgrade"):
         return f"Updates {', '.join(argv[2:])} to the newest version with Homebrew", None
     return "Runs " + " ".join(argv), None  # a shape a test adds (runcard.OTHER_OPS)
-
-
-def _no_secret(root: Path, text: str) -> None:
-    from orch import secretscan
-
-    try:
-        found = secretscan.find(text, root)
-    except Exception:  # noqa: BLE001  fail closed
-        found = [{"kind": "unchecked"}]
-    if found:
-        _refuse("The command looks like it holds a password or key. A card never carries one.")
 
 
 def _line(v, what: str) -> str | None:
@@ -585,6 +573,9 @@ def _tail(text: str, n: int = TAIL_LINES) -> str:
 
 
 def _log(root: Path, row: dict) -> None:
+    line = " ".join(row.get("argv") or [])
+    if line and (hidden := masked(root, line)) != line:
+        row = {**row, "argv": [hidden]}  # ORCH-4718: a card may hold a password, a log never does (R5.2)
     with contextlib.suppress(OSError):
         d = root / ".orch" / "logs"
         d.mkdir(parents=True, exist_ok=True)
@@ -1480,9 +1471,9 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         saved = None
         with contextlib.suppress(Refused, OSError, ValueError):
             head = f"$ {spec['command']}\n# in {spec['cwd']}, exit 0, {round(secs, 1)} s, run by {by}\n\n"
-            saved = tickets.attach(root, tid, f"card-run-{qid}.txt", (head + text).encode("utf-8"), by).get(
-                "name"
-            )
+            # ORCH-4804: the command may hold a password (ORCH-4718), a file of the ticket never does (R5.2)
+            data = masked(root, head + text).encode("utf-8")
+            saved = tickets.attach(root, tid, f"card-run-{qid}.txt", data, by).get("name")
         d = {
             "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
             "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,

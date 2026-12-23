@@ -593,6 +593,40 @@ def test_changed_addons_names_only_what_the_reinstall_replaced():
     assert addons._changed_addons(None, before) is None and addons._changed_addons(before, None) is None
 
 
+def test_code_id_changes_with_the_code_not_with_a_reinstall(tmp_path, monkeypatch):
+    """ORCH-4727: the same files installed again are no update; one changed file anywhere is; a missing file
+    list (an install being written) or a source checkout has no answer."""
+    import sysconfig
+
+    monkeypatch.setattr(sysconfig, "get_path", lambda name: str(tmp_path))
+
+    def install(name, sha, url="{}"):
+        d = tmp_path / f"{name}-0.1.0.dist-info"
+        d.mkdir(exist_ok=True)
+        (d / "METADATA").write_text(f"Name: {name.replace('_', '-')}\nVersion: 0.1.0\n")
+        (d / "direct_url.json").write_text(url)
+        (d / "RECORD").write_text(
+            f"{name}/data.py,sha256={sha},9\n{d.name}/direct_url.json,sha256=x{url!r},2\n"
+        )
+        return d
+
+    both = ("orch-workspace", "orch-dashboard")
+    install("orch_workspace", "a")
+    assert addons.code_id(both) is None
+    d = install("orch_dashboard", "b")
+    first = addons.code_id(both)
+    assert first
+    install("orch_dashboard", "b", '{"url": "other"}')
+    install("orch_usage", "u")
+    assert addons.code_id(both) == first
+    install("orch_dashboard", "c")
+    assert addons.code_id(both) not in (None, first)
+    (d / "RECORD").unlink()
+    assert addons.code_id(both) is None
+    install("orch_dashboard", "b", '{"dir_info": {"editable": true}}')
+    assert addons.code_id(both) is None
+
+
 def test_tool_files_reads_this_env_and_names_the_addons():
     snap = addons._tool_files()
     assert snap and "orch_workspace" in snap
@@ -614,7 +648,7 @@ def test_adding_a_new_addon_restarts_only_what_changed(tmp_path, monkeypatch):
     snaps = iter([old, {**old, **_snap(orch_dashboard=("d1", ("dashboard",)))}])
     monkeypatch.setattr(addons, "_tool_files", lambda: next(snaps))
     seen = []
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, only=None: seen.append(only) or [])
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, only=None, **_: seen.append(only) or [])
     addons._reinstall([], save=True, then=[], root=tmp_path, done="x", start=["dashboard"])
     assert seen == [set()]
     snaps = iter([old, {**old, **_snap(orch_workspace=("c2", ()))}])
@@ -634,7 +668,7 @@ def test_restart_later_hands_the_changed_addons_to_the_helper(tmp_path, monkeypa
     seen = []
     monkeypatch.setattr(restartlater.time, "sleep", lambda s: None)
     monkeypatch.setattr(services, "pid_alive", lambda pid: False)
-    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, only=None: seen.append(only) or [])
+    monkeypatch.setattr(addons, "_restart_updated", lambda root=None, only=None, **_: seen.append(only) or [])
     monkeypatch.setattr(addons, "_start_added", lambda root, names: [])
     assert restartlater.main([str(tmp_path), "4242", "dashboard", "--only="]) == 0
     assert seen == [set()]

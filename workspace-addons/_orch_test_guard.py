@@ -32,6 +32,8 @@ if "orch_agent_guard" not in sys.modules:
     sys.modules["orch_agent_guard"] = agent_guard
     _spec.loader.exec_module(agent_guard)
 agent_guard.hide_process_wide()
+# no test starts the workspace's permanent process by the way (orch.resident); its own tests take this away
+os.environ["ORCH_NO_RESIDENT"] = "1"
 
 _proc_spec = importlib.util.spec_from_file_location(
     "orch_proc_guard", Path(__file__).resolve().parents[1] / "workspace" / "tests" / "proc_guard.py"
