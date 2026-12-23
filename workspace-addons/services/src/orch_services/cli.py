@@ -143,6 +143,7 @@ def _spec(root: Path, rec: dict, wid: str | None = None, strict: bool = True) ->
         log=log,
         auto=bool(rec.get("auto")),
         env=env,
+        closes_itself=rec.get("closes_itself") is True,
         external=ext["entry"] if ext else None,
         external_path=Path(ext["path"]) if ext and ext.get("path") else None,
     )
@@ -590,6 +591,8 @@ def cmd_add(args, root: Path) -> int:
         "auto": bool(args.auto),
         "created_at": store.now(),
     }
+    if args.closes_itself:
+        rec["closes_itself"] = True
     port = store.check_port(args.port)
     if port is not None:
         rec["port"] = port
@@ -1147,6 +1150,7 @@ def main(argv=None) -> int:
     s.add_argument("--cwd")
     s.add_argument("--auto", action="store_true")
     s.add_argument("--start", action="store_true")
+    s.add_argument("--closes-itself", action="store_true")
     s = p("share")
     s.add_argument("folder")
     s.add_argument("--ticket", required=True)
