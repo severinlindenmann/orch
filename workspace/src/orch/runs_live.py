@@ -752,10 +752,16 @@ def line_hold(root: Path, tid: str) -> str | None:
 
 
 def line_why(root: Path, tid: str) -> Hold | None:
-    """Why the ticket waiting in line does not start now (may_start for its place), else None."""
+    """Why the ticket waiting in line does not start now (may_start for its place, else the add-on that holds
+    its start: line_hold), else None."""
     with contextlib.suppress(Exception):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        return may_start(root, tid, str(items[0].get("by") or ""), line=True) if items else None
+        if not items:
+            return None
+        hold = may_start(root, tid, str(items[0].get("by") or ""), line=True)
+        if hold is None and (why := line_hold(root, tid)):
+            hold = Hold(why, whole_line=False)
+        return hold
     return None
 
 

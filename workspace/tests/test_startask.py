@@ -487,3 +487,4 @@ def test_the_line_says_what_an_add_on_waits_for(proj, held_start):
     tid = _new(proj)
     held_start(tid)
     assert runs_live.line_status(proj) == {"waiting": [tid], "why": BUSY.rstrip("."), "limit": None}
+    assert runs_live.line_why(proj, tid).why == BUSY.rstrip(".")  # `orch run status` says the same
