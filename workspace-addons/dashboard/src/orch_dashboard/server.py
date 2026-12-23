@@ -151,6 +151,7 @@ def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, ra
     return ", ".join(parts)
 
 
+MCP_CLIENT = re.compile(r"/mcp/client/[0-9a-f]{32}")
 PING_PATH = "/api/ping"
 
 
@@ -958,6 +959,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return True
         if path == relaylogin.BACK:  # ORCH-3033: the way back from the outside sign-in page (its own checks)
             return True
+        if MCP_CLIENT.fullmatch(path):  # ORCH-4620: a sign-in server reads it; no data in it
+            return True
         if local and path == "/api/session-state":
             return (
                 True  # the sign-in chip's own state (signed in, view only, helper): no data, so it can say so
@@ -975,6 +978,19 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return path == "/" or (
             not path.startswith(_PRIVATE_PREFIXES) and path.lower().endswith((*STATIC_EXT, ".html"))
         )
+
+    def _mcp_client(self, path: str) -> None:
+        """This workspace's client description, only while it has an https name of its own."""
+        try:
+            from orch import mcpreturn
+        except ImportError:  # an older orch
+            doc = None
+        else:
+            doc = mcpreturn.document(self.root, path)
+        if doc is None:
+            return self._send(404, b"not found", "text/plain")
+        extra = {"Cache-Control": "public, max-age=300"}
+        return self._send(200, json.dumps(doc).encode(), "application/json", extra)
 
     def _signin_only(self) -> bool:
         """ORCH-3438: a browser that is not signed in gets the sign-in page alone (signin.html), never the dashboard's
@@ -1390,6 +1406,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                     )
                     page_csp = r.getheader("Content-Security-Policy")
                     where = r.getheader("Location")
+                    encoded = r.getheader("Content-Encoding")
                 finally:
                     conn.close()
                 break
@@ -1408,6 +1425,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if len(data) > PROXY_MAX_REPLY:
             return self._send(502, b"That page is too large.", "text/plain; charset=utf-8")
         extra = {"X-Revision": rev} if rev else {}
+        if encoded and encoded.lower() != "identity":  # packed by the add-on: the browser must be told
+            extra.update({"Content-Encoding": encoded, "Vary": "Accept-Encoding"})
         moved_to = _proxy_location(where, name, port) if 300 <= r.status < 400 else None
         if moved_to:  # an add-on's redirect keeps its place, under this server's address (ORCH-3709)
             extra["Location"] = moved_to
@@ -1425,9 +1444,49 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # agent's SVG or HTML), no script runs in it, so nothing in it can use a pass (ORCH-186 review H1)
             csp = FILE_CSP
         extra["Referrer-Policy"] = "no-referrer"  # a picture or file address may carry the frame pass
-        if method == "GET" and r.status == 200 and rest.lower().endswith(STATIC_EXT):
+        static = method == "GET" and r.status == 200 and rest.lower().endswith(STATIC_EXT)
+        if static:
             extra = {**extra, "Cache-Control": "private, max-age=60"}
+        if method == "GET" and r.status == 200:
+            # only a fixed file is tagged: an answer under /api/ or /page/ depends on who asks and when
+            fixed = static and not rest.lower().startswith(("/api/", "/page/"))
+            data, extra, unchanged = self._packed(data, ctype, extra, fixed)
+            if unchanged:
+                return self._send(304, b"", ctype, extra, csp=csp)
         self._send(r.status, data, ctype, extra or None, csp=csp)
+
+    def _packed(self, data: bytes, ctype: str, extra: dict, fixed: bool):
+        """(body, headers, unchanged) of an add-on's answer, sent on as the dashboard sends its own (ORCH-4802:
+        the add-ons' files went raw, 1.8 MB for the Files page): text compressed when the browser takes it, and a
+        fixed file tagged by its content, so asking again after its minute gets "unchanged" instead of the file.
+        Left as it is: pictures, fonts and other packed files, an event stream, an answer the add-on packed
+        itself, and a request for a part."""
+        kind = ctype.split(";")[0].strip().lower()
+        text = kind.startswith(GZIP_TYPES + ("application/javascript",)) and kind != "text/event-stream"
+        if (
+            text
+        ):  # also when this answer goes plain: a cache must not hand it to the next asker as the only one
+            extra = {**extra, "Vary": "Accept-Encoding"}
+        pack = (
+            text
+            and len(data) > GZIP_MIN
+            and "Content-Encoding" not in extra
+            and not self.headers.get("Range")
+            and _accepts_gzip(self.headers.get("Accept-Encoding"))
+        )
+        tag = content_tag(data) if fixed else ""
+        if fixed:
+            extra = {**extra, "ETag": f'"{tag}-gz"' if pack else f'"{tag}"'}
+            asked = {t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")}
+            if "*" in asked or extra["ETag"] in asked:
+                return b"", extra, True
+        if pack:
+            import gzip
+
+            # a file once per content, an answer (it changes) each time, quickly and without filling that store
+            data = _gzipped(tag, data) if fixed else gzip.compress(data, 3)
+            extra = {**extra, "Content-Encoding": "gzip"}
+        return data, extra, False
 
     def _same_origin(self) -> bool:
         origin = self.headers.get("Origin")
@@ -1461,6 +1520,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return pwlogin.door_get(self)
         if path == relaylogin.BACK:  # back from the outside sign-in page (ORCH-3033)
             return relaylogin.back_get(self, query)
+        if MCP_CLIENT.fullmatch(path):  # how an MCP sign-in server knows orch (contracts/mcp-return.md)
+            return self._mcp_client(path)
         px = PROXY.fullmatch(path)
         if (
             px
@@ -2978,6 +3039,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if path == "/session/end":  # Settings > Sign-in: sign out one device or every device (ORCH-3032)
                 return tokenlogin.end_post(self)
             return tokenlogin.logout_post(self)
+        if path == "/api/places/hidden":  # ORCH-4525: Hide and Show in the switcher
+            why = self._fence()
+            if why:
+                return self._send(403, why.encode(), "text/plain; charset=utf-8")
+            return relaylogin.places_hide_post(self)
         if path == "/api/term/keys":
             return self._term_keys()
         if path == "/api/term/confirm":
@@ -3468,6 +3534,8 @@ def act_reply(body: dict, extra) -> dict:
     ):
         # the new ticket's id: New ticket and Triage open it by id, never by guessing from the title
         reply["created"] = {"id": extra["id"][:40]}
+    if body.get("op") == "inbox.new" and isinstance(extra, dict) and isinstance(extra.get("ticket"), str):
+        reply["created"] = {"id": extra["ticket"][:40]}  # ORCH-4702: Make ticket and start starts it by id
     steps = extra.get("steps") if body.get("op") == "ticket.new" and isinstance(extra, dict) else None
     if isinstance(steps, dict):  # ORCH-185: the tickets of an epic made in the same request, by position
         made, failed = steps.get("made"), steps.get("failed")
