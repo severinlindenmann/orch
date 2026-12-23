@@ -3048,11 +3048,11 @@ window.DOCS_SAMPLE = {
    "id": "usage",
    "icon": "bolt",
    "title": "Usage",
-   "one": "The accounts helpers spend on, their limits and order, and switching before one runs out.",
+   "one": "The accounts helpers spend on, where each one stops, their order, and switching before one runs out.",
    "steps": [
     {
      "who": "you",
-     "text": "You set limits and the order"
+     "text": "You set where each one stops and the order"
     },
     {
      "who": "orch",
@@ -3060,7 +3060,7 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Keeps the first account that is under its limit and stays under for 10 more minutes"
+     "text": "Keeps the first account that is under its stop and stays under for 10 more minutes"
     },
     {
      "who": "orch",
@@ -3078,12 +3078,12 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "All near their limit: one warning on Home",
+     "text": "All full or near their stop: one warning on Home",
      "end": true
     }
    ],
    "good": [
-    "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+    "Usage keeps only names, numbers and rules, never a login. Where a subscription stops is a percent, set with Change rules on the Usage page; an empty 5 hours field means 90%.",
     "With one account per helper the computer's login is never switched: each helper starts on the first account with room, and the page names the one the next helper starts on.",
     "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
    ],
@@ -3094,7 +3094,7 @@ window.DOCS_SAMPLE = {
     "cmds": [
      [
       "orch usage list",
-      "accounts, limits and order"
+      "accounts, where each one stops, and the order"
      ],
      [
       "orch usage history",

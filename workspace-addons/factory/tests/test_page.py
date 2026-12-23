@@ -400,6 +400,28 @@ def test_an_order_whose_helper_ended_without_a_draft_offers_start_helper(ws, srv
     assert _home_row(srv, order)["needs_helper"] is False  # the draft waits for the person instead
 
 
+def test_a_draft_says_when_your_helper_plans_the_run(ws, run, srv):
+    """ORCH-5116: after Plan the run the card said the helper works on the draft."""
+    order = run("idea", "Idea", "--file", "-", data=b"v1")["order"]
+    _set_status(ws, order, "active")
+    (ws / "live-runs").write_text(order)
+    plan, change = "Now plan the run: propose the whole run", "Change the draft: shorter"
+    for sent, planning in (
+        ([], False),
+        ([plan], True),
+        ([plan, "And a map please"], True),
+        ([plan, change], False),
+        ([change, plan], True),
+    ):
+        (ws / "sent-input").write_text(json.dumps(sent))
+        row = _home_row(srv, order)
+        assert row["working"] is True and row["planning"] is planning, sent
+    (ws / "live-runs").write_text("")  # its run ended: nobody plans
+    assert _home_row(srv, order)["planning"] is False
+    js = _page_js()  # the server reads the words the page sends
+    assert f"'{pageapi.PLAN_WORDS} " in js and f"'{pageapi.CHANGE_WORDS} '" in js
+
+
 def test_working_is_only_looked_up_for_drafts(ws, run, srv, proposal):
     """A proposed or started order keeps core's word (Working = an agent on it): no extra run status call."""
     order = run("idea", "Idea", "--file", "-", data=b"v1")["order"]
@@ -1713,7 +1735,9 @@ def test_looks_are_refused_off_taste_items_twice_named_or_too_long(ws, run, item
     assert words in run("stop", order, "--file", "-", data=json.dumps(data).encode(), code=2)["error"]
 
 
-@pytest.mark.parametrize("name", ["look-cards-dom.test.mjs", "order-page-dom.test.mjs"])
+@pytest.mark.parametrize(
+    "name", ["look-cards-dom.test.mjs", "draft-actions-dom.test.mjs", "order-page-dom.test.mjs"]
+)
 def test_the_page_on_a_tiny_dom(name):
     import shutil
     from pathlib import Path

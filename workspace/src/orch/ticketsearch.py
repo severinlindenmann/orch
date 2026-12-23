@@ -31,7 +31,7 @@ def key_match(t: dict, words: str) -> bool:
     if not key:
         return False
     digits = words.lstrip("#")
-    if digits.isdigit():
+    if digits.isdecimal():  # not isdigit: '²' is no number for int()
         return key.split("-")[-1] == str(int(digits))
     flat = lambda v: re.sub(r"[\s-]+", "", v)  # noqa: E731
     return key == words or flat(key) == flat(words)
