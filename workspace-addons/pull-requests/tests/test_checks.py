@@ -495,7 +495,9 @@ def test_a_helper_a_person_started_here_on_a_synced_ticket_is_still_told(synced,
     tid, told = arrived(synced, 1, "active"), []
     monkeypatch.setattr(runs, "read", lambda root, t: {"run": "r_live"} if t == tid else None)
     monkeypatch.setattr(runs, "state", lambda rec: "alive")
-    monkeypatch.setattr(runs_live, "send", lambda root, t, by, text, kind: told.append(t) or {"delivered": True})
+    monkeypatch.setattr(
+        runs_live, "send", lambda root, t, by, text, kind: told.append(t) or {"delivered": True}
+    )
     got = checks.tend(synced, FakeGitHub({1: [job("test", "FAILURE", 11)]}), take=Limit(), log=lambda s: None)
     assert got["woke"] == [url(1)] and told == [tid] and starts == []
 

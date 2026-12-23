@@ -148,7 +148,10 @@ def subcommand(args) -> str | None:
     further: `space lead <start|stop|show>` and `triage --start` (with --no-run it only opens a ticket);
     `share` and `private` take their action as a plain word (ORCH-5338)."""
     sub = getattr(args, getattr(args, "sub_dest", None) or "sub", None)
-    if args.cmd in ("share", "private"):  # ORCH-5338: no subparser, the action is a plain word (default status)
+    if args.cmd in (
+        "share",
+        "private",
+    ):  # ORCH-5338: no subparser, the action is a plain word (default status)
         return getattr(args, "state", None)
     if args.cmd == "space" and sub == "lead":
         return f"lead {args.lead_cmd}"
