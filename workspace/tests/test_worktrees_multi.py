@@ -563,3 +563,46 @@ def test_copy_make_keeps_the_limit_finds_a_copy_with_copies_off_and_runs_the_set
     assert worktrees.make_project_copy(ws, a, "kit")[1]  # the same ticket's next project: same copy folder
     config.set_copies_mode(ws, "off")
     assert worktrees.make_project_copy(ws, a, "app") == (folder, False, [])  # its unfinished work is found
+
+
+def _used_and_closed(ws, t):
+    """A ticket whose helper made a copy of `app`, committed in it, and was then set to Done."""
+    config.set_copies_mode(ws, "always")
+    _start(ws, t)
+    folder, _, _ = worktrees.make_project_copy(ws, t, "app")
+    (folder / "new.txt").write_text("work\n")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "work")
+    tickets.set_status(ws, t, "done", "human:test")
+    worktrees.sweep(ws)
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    assert not os.path.lexists(group) and worktrees.registry(ws).get(t) is None
+    tickets.set_status(ws, t, "active", "human:test")
+    config.set_copies_mode(ws, "together")
+    return group
+
+
+def test_a_reopened_ticket_gets_its_copy_folder_and_work_back_with_no_other_helper(ws):
+    """ORCH-5252: the start made no copy folder (no other helper), so orch copy make refused for good."""
+    t = ws.tids[0]
+    group = _used_and_closed(ws, t)
+    assert _start(ws, t)[0] == ws
+    assert worktrees.group_for(ws, t) == group
+    folder, made, _ = worktrees.make_project_copy(ws, t, "app")
+    assert made and folder == group / "app" and (folder / "new.txt").read_text() == "work\n"
+
+
+def test_copy_make_makes_the_folder_again_for_a_helper_that_kept_running(ws):
+    t = ws.tids[0]
+    group = _used_and_closed(ws, t)
+    folder, made, _ = worktrees.make_project_copy(ws, t, "app")
+    assert made and folder == group / "app" and (folder / "new.txt").read_text() == "work\n"
+
+
+def test_copy_make_alone_on_a_ticket_without_a_copy_says_where_to_work(ws):
+    """A new start would not make a folder either, so it must not be advised."""
+    config.set_copies_mode(ws, "together")
+    t = ws.tids[0]
+    _start(ws, t)
+    with pytest.raises(worktrees.Refused, match="in its own folder"):
+        worktrees.make_project_copy(ws, t, "app")
