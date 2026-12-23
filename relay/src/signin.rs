@@ -1194,6 +1194,7 @@ async fn edit_person(
     // the web app and phone reach follow the rights at once, in the same transaction (ORCH-4140, ORCH-4504)
     crate::webapp::sync(&tx, &app.key)?;
     tx.commit()?;
+    app.notify.notify_waiters();
     Ok(Json(person_json(&c, &id)?))
 }
 
@@ -1225,6 +1226,7 @@ async fn reset_person(
     tx.commit()?;
     // a Reset signs every browser of the person out (ORCH-4140)
     end_web_devices(&c, &app.key, &id)?;
+    app.notify.notify_waiters();
     crate::places::end_handovers(&c, &id);
     let mut p = person_json(&c, &id)?;
     p["setup_url"] = url.into();

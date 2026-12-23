@@ -402,6 +402,10 @@ pub async fn sweep(app: &AppState, at: i64) -> Swept {
             }
         }
     };
+    // the hint about a removed phone or an unlinked workspace reaches a waiting inbox at once
+    if !s.removed_phones.is_empty() || !s.unlinked_workspaces.is_empty() {
+        app.notify.notify_waiters();
+    }
     for id in &s.removed_phones {
         tracing::info!("removed device {id}: no contact within the limit");
     }

@@ -362,3 +362,36 @@ async fn refusal_names_the_phone_and_why() {
         0
     );
 }
+
+/// ORCH-5034: a phone removed for silence wakes a workspace waiting on its inbox at once.
+#[tokio::test]
+async fn removing_a_silent_phone_wakes_the_waiting_inbox() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = t.pair_phone(&[&a]).await;
+    let t0 = now();
+    set_phone_seen(&t, &p.0, t0 - 100 * DAY);
+    idle::sweep(&t.app, t0).await;
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM messages WHERE type='refresh-hint'", [])
+        .unwrap();
+    let req = t
+        .http
+        .get(format!("{}/v1/inbox?wait=6", t.base))
+        .header("X-Orch-Workspace", &a.id)
+        .header("Authorization", format!("Bearer {}", a.token));
+    let began = std::time::Instant::now();
+    let poll = tokio::spawn(async move {
+        let v: Value = req.send().await.unwrap().json().await.unwrap();
+        (began.elapsed().as_secs_f64(), v)
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let s = idle::sweep(&t.app, t0 + 3 * DAY).await;
+    assert_eq!(s.removed_phones, vec![p.0.clone()]);
+    let (secs, v) = poll.await.unwrap();
+    assert!(v["items"].to_string().contains("refresh-hint"), "{v}");
+    assert!(secs < 3.0, "the inbox was not woken: {secs:.1} s");
+}

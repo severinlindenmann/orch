@@ -345,7 +345,7 @@ async fn a_removed_device_still_counts_for_its_persons_read_aloud_limit() {
         .unwrap();
         speech::add_usage(&c, &three.0, now(), 1.0).unwrap();
         idle::remove_phone(&c, &three.0).unwrap();
-        store::purge(&c, t.dir.path(), now()).unwrap();
+        store::purge(&c, &t.app.key, t.dir.path(), now()).unwrap();
     }
     assert_eq!(
         count(
@@ -386,7 +386,7 @@ async fn the_purge_removes_the_taken_back_mark_of_a_purged_question() {
     {
         let c = t.app.db.lock().unwrap();
         // a purge that removes nothing keeps the mark
-        store::purge(&c, t.dir.path(), now()).unwrap();
+        store::purge(&c, &t.app.key, t.dir.path(), now()).unwrap();
     }
     assert_eq!(marks(&t), 1, "the mark stays as long as its question");
     {
@@ -396,8 +396,8 @@ async fn the_purge_removes_the_taken_back_mark_of_a_purged_question() {
             [now() - store::RETENTION_SECS - 60],
         )
         .unwrap();
-        while store::purge_batch(&c, now()).unwrap() > 0 {}
-        store::purge(&c, t.dir.path(), now()).unwrap();
+        while store::purge_batch(&c, &t.app.key, now()).unwrap() > 0 {}
+        store::purge(&c, &t.app.key, t.dir.path(), now()).unwrap();
     }
     assert_eq!(
         count(
@@ -441,7 +441,7 @@ async fn a_removed_phone_leaves_no_workspace_mute_behind() {
         let c = t.app.db.lock().unwrap();
         c.execute("DELETE FROM phones WHERE id=?1", [&gone.0])
             .unwrap();
-        store::purge(&c, t.dir.path(), now()).unwrap();
+        store::purge(&c, &t.app.key, t.dir.path(), now()).unwrap();
     }
     assert_eq!(
         mutes(&t, &gone),

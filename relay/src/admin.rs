@@ -293,6 +293,7 @@ async fn signout_browser(
     if !crate::webapp::admin_signout(&c, &app.key, &id)? {
         return Err(not_found("No such browser."));
     }
+    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
