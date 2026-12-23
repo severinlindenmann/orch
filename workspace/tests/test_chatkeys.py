@@ -60,11 +60,11 @@ def test_a_helper_keeps_a_password_and_answers_with_its_card(proj, run, monkeypa
     assert keystore.all_needles(proj)["chat-" + kept["id"]] == PW  # hidden by every writer
 
 
-def test_the_value_in_chat_text_is_refused(proj, run, monkeypatch):
+def test_the_value_in_chat_text_is_saved_and_still_refused_elsewhere(proj, run, monkeypatch):
     gid = _helper(proj, monkeypatch)
     _keep(run, monkeypatch)
     code, out, err = run("chat", "reply", f"The password is {PW}", "--ticket", gid)
-    assert code == 2 and PW not in out + err
+    assert code == 0, out + err  # ORCH-4718: a chat is saved with no password check
     with pytest.raises(Refused):
         secretscan.refuse_if_secret_in(proj, {"text": f"pw {PW}"}, "Chat text", verb="saved")
 
