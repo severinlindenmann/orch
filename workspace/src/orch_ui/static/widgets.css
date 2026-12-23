@@ -4525,6 +4525,12 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .swipe-part-text{display:grid;gap:4px;min-width:0}
 .swipe-part-text p{margin:0;font-size:14px;line-height:20px;overflow-wrap:anywhere}
 .swipe-part-text p.meta{font-size:13px;line-height:18px}
+/* ORCH-4902: finished results in one list: the same rows, each with Look at its right */
+.swipe-results .swipe-part{align-items:center}
+.swipe-results .swipe-part-text{flex:1}
+.swipe-results .swipe-part>.btn{flex:none}
+/* the suggested answer's own look (box-shadow:none) hid its keyboard focus ring */
+.swipe .swipe-act.suggested:focus-visible{box-shadow:var(--focus-ring)}
 .swipe-part-proof{display:flex;flex-wrap:wrap;gap:6px}
 /* the card's own body of a check, a merge or a plan lines up with the head and the preview (margins as .swipe-preview) */
 .swipe-card>:is(.swipe-parts,.swipe-merge,.swipe-plan){margin:0 var(--s5) var(--s3)}

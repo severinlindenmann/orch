@@ -277,17 +277,6 @@ def _parts(words: str) -> list[str]:
     return re.split(r", (?![^(]*\))", words.rstrip("."))
 
 
-def _with_way_back(words: str) -> tuple[list[str], str]:
-    """The parts of an account's line and, for a temporary rule, the "; then back to ..." behind them, without the
-    parts that stay as they are now."""
-    line, semi, back = words.rstrip(".").partition("; then back to ")
-    parts = _parts(line)
-    if not semi:
-        return parts, ""
-    changes = [x for x in _parts(back) if x not in parts]
-    return parts, semi + (", ".join(changes) or back)
-
-
 def _pair(now: str, after: str) -> str:
     """One account, now and after on one line: "lindenmann: 98% per week → 85% per week." Parts both lines
     share (on, place 2) are left out, so the line says only what Apply changes."""
@@ -295,16 +284,20 @@ def _pair(now: str, after: str) -> str:
     a_label, a_sep, a_rest = after.partition(": ")
     if not sep or not a_sep or label != a_label:
         return f"{now.rstrip('.')} → {after}"
-    (old, o_back), (new, n_back) = _with_way_back(rest), _with_way_back(a_rest)
+    a_rest, back, tail = a_rest.partition("; then back to ")
+    old, new = _parts(rest), _parts(a_rest)
+    if back:  # what a temporary rule falls back to: also only the parts it changes (ORCH-4914)
+        same = [x for x in _parts(tail) if x in old and x in new]
+        back += ", ".join([x for x in _parts(tail) if x not in same] or _parts(tail))
     if len(old) == len(new) and old != new:  # the same parts: only the ones that change
         old, new = zip(*[(o, n) for o, n in zip(old, new, strict=True) if o != n], strict=True)
-        return f"{label}: {', '.join(old)}{o_back} → {', '.join(new)}{n_back}."
+        return f"{label}: {', '.join(old)} → {', '.join(new)}{back}."
     # the end first: a stop that is new stands right after the other stops, so the line names the stops before and after
     while len(old) > 1 and len(new) > 1 and old[-1] == new[-1]:
         old, new = old[:-1], new[:-1]
     while len(old) > 1 and len(new) > 1 and old[0] == new[0]:
         old, new = old[1:], new[1:]
-    return f"{label}: {', '.join(old)}{o_back} → {', '.join(new)}{n_back}."
+    return f"{label}: {', '.join(old)} → {', '.join(new)}{back}."
 
 
 def _facts(now: list[str], after: list[str], then: str | None = None) -> list[str]:
