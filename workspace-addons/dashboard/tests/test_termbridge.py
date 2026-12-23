@@ -734,6 +734,23 @@ def test_an_opened_screen_leaves_one_line_in_the_debug_log(helper, server, tmp_p
     assert len(opens()) == 3  # one line per open: the page leaving later adds none
 
 
+def test_a_session_that_ends_before_its_first_screen_is_not_logged_as_none(helper, server, monkeypatch):
+    """ORCH-5299: `none` means there was no session; one that ended under the page says `ended`."""
+    from orch_dashboard import server as srvmod
+    from orch_dashboard import termbridge
+
+    seen = []
+    monkeypatch.setattr(srvmod.diag, "log", lambda ev, lvl="debug", **kv: seen.append((ev, kv)))
+    monkeypatch.setattr(
+        termbridge, "stream", lambda w, write, gone, **kv: write(b'event: end\ndata: {"state": "none"}\n\n')
+    )
+    s = Stream(server().server_address[1])
+    s.next("end")
+    assert wait(lambda: any(ev == "term.open" for ev, kv in seen))
+    assert [kv["state"] for ev, kv in seen if ev == "term.open"] == ["ended"]
+    s.close()
+
+
 def test_no_add_on_frame_may_watch_or_type_into_the_terminal():
     """ORCH-745: a sandboxed add-on page's pass (some may act) never reaches the terminal bridge, so it can never
     read or type into the plain terminal's shell. Adding these routes to FRAME_ROOT needs a security review."""

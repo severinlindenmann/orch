@@ -2608,7 +2608,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if not told and b.startswith(b"event: screen\n"):
                 opened("screen")
             elif not told and b.startswith(b"event: end\n"):
-                opened(w if isinstance(w, str) else "none")
+                opened(w if isinstance(w, str) else "ended")
 
         def gone() -> bool:  # the page closed, or its sign-in ended (Sign out everywhere, a link used twice)
             return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
