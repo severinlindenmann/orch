@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import as_helper, jrun
+from conftest import as_helper, jrun, marked
 
 PY = sys.executable
 SRC = Path(__file__).resolve().parents[1] / "src" / "orch_personal"
@@ -512,6 +512,33 @@ def test_a_fix_ticket_after_two_failed_checks_and_only_one(cli, ws, orch_tickets
     assert lines[-1][:3] == ["ticket", "summary", "t_fix000"] and "works again" in lines[-1][3]
 
 
+def test_no_fix_ticket_when_the_way_in_worked_between_two_failed_checks(cli, ws, orch_tickets, tmp_path):
+    """Two failed self-checks IN A ROW make the ticket: a read that worked in between starts the count again."""
+    down = tmp_path / "source-down"
+    check = f"import os, sys\nsys.exit(1 if os.path.exists({str(down)!r}) else 0)\n"
+    d = make_source(ws, "outlook", "mail", MAILS, "Outlook", files={"check.py": check})
+    toml = (
+        (d / "way.toml")
+        .read_text()
+        .replace("[actions]", f"selfcheck = {json.dumps([PY, 'check.py'])}\n[actions]")
+    )
+    (d / "way.toml").write_text(toml)
+    assert jrun(cli, "ways", "on", "outlook")[1]["status"] == "works"
+    down.write_text("")
+    assert jrun(cli, "ways", "check", "outlook")[1]["ways"][0]["status"] == "stopped"
+    down.unlink()
+    from orch_personal import ways
+
+    assert ways.ask(ws, "outlook", "list", secrets=False)["text"]  # it works again
+    assert jrun(cli, "ways", "list")[1]["ways"][0]["status"] == "works"
+    down.write_text("")
+    w = jrun(cli, "ways", "check", "outlook")[1]["ways"][0]
+    assert w["status"] == "stopped" and not w["fix_ticket"]  # one failure since it last worked
+    assert not orch_tickets.exists() or '"new"' not in orch_tickets.read_text()
+    w = jrun(cli, "ways", "check", "outlook")[1]["ways"][0]
+    assert w["fix_ticket"] == "t_fix000"  # the second in a row
+
+
 def test_permission_never_makes_a_fix_ticket(cli, ws, orch_tickets):
     d = make_source(
         ws,
@@ -795,3 +822,14 @@ def test_a_helper_never_sees_the_inbox_state_of_a_mail(cli, outlook, monkeypatch
     assert code == 0 and "in_inbox" not in d
     helper = api.Who(helper=True, by="agent:x", ticket="t_abc123")
     assert not any("in_inbox" in r for r in api.inbox_list(outlook, helper, "mail")["items"])
+
+
+def test_a_mail_put_on_a_ticket_marks_it_as_from_outside(cli, outlook, fake_orch):
+    """ORCH-4968: someone else's words never start a helper by themselves."""
+    assert not marked(outlook, "t_abc123")
+    assert jrun(cli, "use", "DM1-12", "mail", "outlook~m1")[0] == 0 and marked(outlook, "t_abc123")
+
+
+def test_a_chat_put_on_a_ticket_marks_it_as_from_outside(cli, teams, fake_orch):
+    assert not marked(teams, "t_abc123")
+    assert jrun(cli, "use", "DM1-12", "messages", "teams~c1")[0] == 0 and marked(teams, "t_abc123")

@@ -90,7 +90,19 @@ module.exports = {
     await key('settings-tab-home').click();
     await settle();
     must(page.url().endsWith('#settings/addons') && await key('settings-home').isVisible(), 'All add-ons did not open the add-on list on a phone');
-    await page.setViewportSize(wide);
+
+    // every old address still opens its page, on a phone and in a wide window: [address, page]
+    const addresses = [['addons', 'home'], ['helper', 'agent'], ['rules', 'rules'], ['limits', 'limits'], ['safety', 'safety'],
+      ['general', 'general'], ['people', 'people'], ['signin', 'signin'], ['notify', 'notify'], ['copies', 'copies'],
+      ['inbox', 'inbox'], ['problems', 'problems'], ['about', 'about']];
+    for (const size of [{ width: 390, height: 844 }, wide]) {
+      await page.setViewportSize(size);
+      for (const [address, id] of addresses) {
+        await open('#settings/' + address);
+        await key('settings-panel-' + id).waitFor({ timeout: 10000 }).catch(() => null);
+        must(await key('settings-panel-' + id).isVisible(), '#settings/' + address + ' does not open its page at ' + size.width);
+      }
+    }
 
     // What helpers may do: Accept finished work for you = Asks first turns the Reviewer on in propose mode
     await open('#settings/rules');
