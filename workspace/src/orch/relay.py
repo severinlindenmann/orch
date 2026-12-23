@@ -5043,21 +5043,36 @@ def _result_id(tid: str, hand_over: str, n: int, part: str = "") -> str:
     return "m_" + "".join(letters[b % len(letters)] for b in raw[:16])
 
 
-def _result_files(root: Path, t: dict) -> list[Path]:
-    """The files a helper marked as the result (`orch check done ... --file <f> --role result`), newest
-    last, at most PEER_RESULT_FILES; only copies inside the ticket's own evidence folder."""
+def _file_evidence(t: dict) -> list[dict]:
+    return [
+        ev
+        for step in t.get("checklist") or []
+        for ev in step.get("evidence") or []
+        if isinstance(ev, dict) and ev.get("type") == "file"
+    ]
+
+
+def _result_evidence(t: dict, asked: bool = False) -> list[dict]:
+    """The file evidence marked as the result. asked (ORCH-4711, a ticket made from a plain message): when
+    none is marked, the files with no mark at all, never one marked check or support."""
+    files = _file_evidence(t)
+    marked = [ev for ev in files if ev.get("role") == "result"]
+    return marked or ([ev for ev in files if not ev.get("role")] if asked else [])
+
+
+def _result_files(root: Path, t: dict, asked: bool = False) -> list[Path]:
+    """The files a helper marked as the result (`orch check done ... --file <f> --role result`; asked: see
+    _result_evidence), newest last, at most PEER_RESULT_FILES; only copies inside the ticket's own evidence
+    folder."""
     out: list[Path] = []
-    for step in t.get("checklist") or []:
-        for ev in step.get("evidence") or []:
-            if not isinstance(ev, dict) or ev.get("type") != "file" or ev.get("role") != "result":
-                continue
-            parts = str(ev.get("ref", "")).split("/")
-            if len(parts) != 5 or parts[:4] != [".orch", "tickets", t["id"], "evidence"]:
-                continue
-            f = root.joinpath(*parts)
-            with contextlib.suppress(OSError):
-                if f.is_file() and not f.is_symlink() and f.stat().st_size <= PEER_RESULT_FILE_BYTES:
-                    out.append(f)
+    for ev in _result_evidence(t, asked):
+        parts = str(ev.get("ref", "")).split("/")
+        if len(parts) != 5 or parts[:4] != [".orch", "tickets", t["id"], "evidence"]:
+            continue
+        f = root.joinpath(*parts)
+        with contextlib.suppress(OSError):
+            if f.is_file() and not f.is_symlink() and f.stat().st_size <= PEER_RESULT_FILE_BYTES:
+                out.append(f)
     return out[-PEER_RESULT_FILES:]
 
 
@@ -5076,18 +5091,28 @@ def _helper_not_started(t: dict) -> bool:
     return t.get("status") == "waiting" and isinstance(w, dict) and w.get("start") is True
 
 
-def _send_peer_result(root: Path, t: dict, r: dict, n: int) -> str:
+def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False) -> str:
     """Send the files, then the text (the text last: it is what says Finished). Returns its message id.
     Raises Refused when the text itself may not go (a secret in the summary, no rule any more), and when the
     relay cannot be reached for a file or the text (_unreachable: the caller tries the whole result again)."""
     tid, to, hand_over = t["id"], r["from"], r["message"]
     title = _hand_over_title(root, t, hand_over)
-    files = _result_files(root, t)
+    summary = " ".join(str(t.get("summary") or "").split())[:PEER_RESULT_SUMMARY]
+    try:
+        scan_outgoing(root, {"text": f"{title}\n{summary}"})
+    except Refused as e:  # our own check, no answer of the relay: it has no status, and without one the
+        e.status = 422  # callers took it for "the relay is away" and tried again for ever, saying nothing
+        raise
+    files = _result_files(root, t, asked)
     row = next((w for w in _directory(root) if isinstance(w, dict) and w.get("id") == to), None)
     if not ((row or {}).get("can_send") or {}).get("files"):
         files = []  # the admin's rule lets no file through: the text still goes
     sent = 0
     for i, f in enumerate(files):
+        try:
+            scan_blob(f.read_bytes(), root=root, name=f.name)
+        except (Refused, OSError):
+            continue  # a secret in the file: it stays here, the rest goes
         try:
             fid = _result_id(tid, hand_over, n, f"file{i}")
             send_file(root, to, f, f"Result file of: {title}", tid, hand_over, mid=fid)
@@ -5103,7 +5128,6 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int) -> str:
             # any other refusal (a secret in the file, too big for the relay): the file stays here
         except (OSError, KeyError, TypeError):
             pass
-    summary = " ".join(str(t.get("summary") or "").split())[:PEER_RESULT_SUMMARY]
     text = f"Finished: {title}"
     if summary:
         text += f"\n{summary}"
@@ -5131,11 +5155,123 @@ def _handed_over_here(root: Path, r: dict) -> bool:
     )
 
 
+NOT_SENT = "not sent"
+ASKS_KEEP = 10
+
+
+def add_ask(r: dict, frm: str, mid: str) -> None:
+    """ORCH-4711: note in a ticket's ext.relay that it was made from message `mid` of workspace `frm`: when it
+    reaches Review its result goes back there (sync_peer_results)."""
+    asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
+    if not any(a.get("from") == frm for a in asks):  # one answer per workspace, to its first message
+        r["asks"] = [*asks, {"from": frm, "message": mid}][-ASKS_KEEP:]
+
+
+def _next_ask(r: dict, msg: dict) -> None:
+    """A later request about the same ticket of theirs (rule their_ticket) after its result went back: the
+    next result answers that one. Before the first result a second message is part of the same request."""
+    for a in r.get("asks") or []:
+        if isinstance(a, dict) and a.get("from") == msg["from"] and a.get("results"):
+            a["message"] = msg["id"]
+            a.pop("told", None)  # result_sent stays until the ticket is opened again: no old result for it
+
+
+def asked_by(root: Path, t: dict) -> list[str]:
+    """The names of the workspaces whose message this ticket was made from (the start prompt names them)."""
+    r = (t.get("ext") or {}).get("relay")
+    asks = r.get("asks") if isinstance(r, dict) else None
+    out = [
+        _shown_name(root, a["from"], "another workspace")
+        for a in asks or []
+        if isinstance(a, dict) and _asked_here(root, a) and ticket_words_for(root, a["from"])
+    ]
+    return list(dict.fromkeys(out))
+
+
+def _asked_here(root: Path, a: dict) -> bool:
+    """As _handed_over_here, for a plain text or file: it is in this computer's own inbox and came from
+    exactly the workspace the ticket names."""
+    try:
+        m = load_message(root, a["message"])
+        return m.get("from") == a["from"] and m.get("id") == a["message"] and is_peer_message(root, m)
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _told_mark(t: dict) -> str:
+    """What a result says, as a short digest (no file is read): a ticket opened again and finished with the
+    same words and files is not told twice, so two workspaces never thank each other in a circle."""
+    files = [[ev.get("ref"), ev.get("at")] for ev in _result_evidence(t, True)]
+    return hashlib.sha256(json.dumps([t.get("summary"), files]).encode()).hexdigest()[:16]
+
+
+def _answer_asks(root: Path, t: dict) -> bool:
+    """ORCH-4711: a ticket made from another workspace's plain message or file (by orch, from the Inbox or
+    from Chat) sends its summary and files back when it reaches Review, as a handed-over task does. Once per
+    finish. True when something was told or could not be sent."""
+    tid, told = t["id"], False
+    finished = t.get("status") in ("review", "done")
+    for a in t["ext"]["relay"]["asks"]:
+        if not (
+            isinstance(a, dict)
+            and isinstance(a.get("from"), str)
+            and a["from"].startswith("ws_")
+            and isinstance(a.get("message"), str)
+        ):
+            continue
+        failed = finished and a.get("result_sent") == NOT_SENT and a.get("told") != _told_mark(t)
+        if finished == bool(a.get("result_sent")) and not failed:
+            continue  # told already, or at work: nothing to do (the usual case: no file is read for it)
+        mid, change, line = a["message"], {}, ""
+        if not finished:  # opened again: its next finish is told again
+            change = {"result_sent": None}
+        else:
+            if not _asked_here(root, a) or _waiting_request(root, tid):
+                continue  # not ours to answer, or no person here said yes to the request
+            if not ticket_words_for(root, a["from"]):
+                continue  # ORCH-3386: another company never gets our title, summary or files by itself
+            n = a["results"] if isinstance(a.get("results"), int) else 0
+            mark = _told_mark(t)
+            if a.get("told") == mark:
+                change = {"result_sent": "same"}
+            else:
+                who = _shown_name(root, a["from"], "the other workspace")
+                try:
+                    sent, line = _send_peer_result(root, t, a, n, asked=True), f"Result sent to {who}"
+                except Refused as e:
+                    if _unreachable(e):
+                        continue  # the relay is away: the next pass tries again
+                    sent = NOT_SENT  # tried again when the words or files are different
+                    line = f"The result was not sent to {who}: {clean_untrusted(str(e), 200)}"
+                change = {"result_sent": sent, "results": n + 1, "told": mark}
+
+        def op(tk, mid=mid, change=change, line=line):
+            rows = ((tk.get("ext") or {}).get("relay") or {}).get("asks") or []
+            row = next((x for x in rows if isinstance(x, dict) and x.get("message") == mid), None)
+            if row is None:
+                return tickets.NO_WRITE
+            if line and row.get("results") == change["results"]:
+                return tickets.NO_WRITE  # another process told it at the same moment (the relay dropped one)
+            row.update(change)
+            if row["result_sent"] is None:
+                del row["result_sent"]
+            if line:
+                tickets.add_history(tk, RECEIPT_BY, line, "relay")
+
+        with contextlib.suppress(Refused, OSError):
+            tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+            told = told or bool(line)
+    return told
+
+
 def sync_peer_results(root: Path) -> list[str]:
-    """Tell each handed-over ticket's result once per finish. Returns the ticket ids told now."""
+    """Tell each handed-over ticket's result once per finish, and the result of each ticket made from another
+    workspace's message. Returns the ticket ids told now."""
     told: list[str] = []
     for t in tickets.list_all(root, ext="relay"):
         r = (t.get("ext") or {}).get("relay")
+        if isinstance(r, dict) and isinstance(r.get("asks"), list) and _answer_asks(root, t):
+            told.append(t["id"])
         if not (
             isinstance(r, dict)
             and isinstance(r.get("from"), str)
@@ -5470,6 +5606,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     rec = next((p for p in pickups(root) if p["id"] == m["id"]), None)
                     if rec is not None:
                         _give_receipt(root, m, applied, bool(rec.get("general")), passed=True)
+                elif auto and applied == "":  # ORCH-4711: a file that waits in the Inbox here
+                    _give_receipt(root, m, None, False, passed=False, words=IN_INBOX)
             elif typ == "text" and is_peer_status(root, m):
                 with locked(root):
                     if m["id"] not in seen(root):  # another reader may have handled it meanwhile
@@ -5570,6 +5708,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         phone_view.sync_loads(root)  # ORCH-3541: a load of this pull is answered now
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         ask_no_answer(root)  # last: an answer that came with this pull is counted first
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        tell_placed(root)
     return out
 
 
@@ -5625,6 +5765,7 @@ def receipt_label(rec) -> str | None:
         return "On one of their tickets"
     return {
         "delivered": "Delivered",
+        "inbox": "In their Inbox",
         "declined": DECLINED,
         "allowed": ALLOWED,
         "failed": NOT_STARTED,
@@ -5709,18 +5850,56 @@ def _tell_declined(root: Path, mid: str) -> None:
         log_send_failure(root, "the note that a task was declined", e)
 
 
-def _give_receipt(root: Path, msg: dict, tid: str | None, general: bool, passed: bool) -> None:
-    """The receiver's side, once per message (marked before it goes out; the outbox keeps it while the relay
-    is away). Never fails the handling of the message itself. The words are fixed: no title, no content."""
+IN_INBOX = "In the Inbox"  # ORCH-4711: a file waits there for a person to put it on a ticket
+PLACED_LOOK_BACK = 2 * 86400  # seconds: an item put on a ticket longer ago is not told any more
+
+
+def tell_placed(root: Path) -> list[str]:
+    """ORCH-4711: a file of another workspace that waited in the Inbox is on a ticket now (a person or helper
+    put it there): its sender hears which one, once. Here and not in the put itself, so a click never waits
+    for the relay. Returns the message ids told."""
+    from orch import inbox_sorted
+
+    told: list[str] = []
+    given = receipts(root)["given"]
+    for e in inbox_sorted.items(root) if given else []:  # nothing ever came from a workspace: no list read
+        mid, tid = e.get("relay_message"), (e.get("ticket") or {}).get("id")
+        if not (isinstance(mid, str) and tid and e.get("source") == "workspace") or mid in told:
+            continue
+        age = _age_seconds(e.get("at"))
+        if age is None or age > PLACED_LOOK_BACK or f"{mid}/placed" in given:
+            continue
+        with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+            msg = load_message(root, mid)
+            if msg.get("from") == e.get("from") and is_peer_message(root, msg):
+                _give_receipt(root, msg, tid, False, passed=True, step="/placed")
+                told.append(mid)
+    return told
+
+
+def _give_receipt(
+    root: Path,
+    msg: dict,
+    tid: str | None,
+    general: bool,
+    passed: bool,
+    words: str = "Delivered",
+    step: str = "",
+) -> None:
+    """The receiver's side, once per message and step (marked before it goes out; the outbox keeps it while
+    the relay is away). Never fails the handling of the message itself. The words are fixed: no title, no
+    content. words: what a message not passed on says. step: "/placed" for the second one, when it left the
+    Inbox."""
     mid, first = msg["id"], []
+    key = mid + step
 
     def mark(data):
-        if mid not in data["given"]:
-            data["given"][mid] = tickets.now()
-            first.append(mid)
+        if key not in data["given"]:
+            data["given"][key] = tickets.now()
+            first.append(key)
 
     try:
-        if mid in receipts(root)["given"]:
+        if key in receipts(root)["given"]:
             return  # the usual case for a task that still waits: no lock, no write
         with locked(root):
             _receipts_edit(root, mark)
@@ -5731,8 +5910,10 @@ def _give_receipt(root: Path, msg: dict, tid: str | None, general: bool, passed:
             where = str(tickets.load(root, tid).get("key") or "") if tid else ""
             if not _PASSED_ON.fullmatch(f"Passed on to {where}"):
                 where = "a ticket"
-        body: dict = {"text": f"Passed on to {where}" if passed else "Delivered", "update": {"kind": "ack"}}
-        if general or not tid:
+        body: dict = {"text": f"Passed on to {where}" if passed else words, "update": {"kind": "ack"}}
+        if general or not tid or step:
+            # step: a file put on a ticket names it in words only. With its id the sent log would link
+            # that workspace to it (_linked_to), and its next message would reach a ticket of ours unasked
             from orch import chat
 
             body["general"], body["day"] = True, chat.day_key(root)
@@ -5848,7 +6029,7 @@ def _apply_receipt(root: Path, m: dict, e: dict) -> str:
     hit = _PASSED_ON.fullmatch(text)
     # Declined counts only for a task we handed over (ORCH-2189); for anything else it is just Delivered
     declined = text == DECLINED and e.get("type") in ("delegate", "start")
-    state = "passed_on" if hit else "declined" if declined else "delivered"
+    state = "passed_on" if hit else "declined" if declined else "inbox" if text == IN_INBOX else "delivered"
     rec = {"state": state, "at": tickets.now(), "from": m["from"]}
     if hit:
         rec["where"] = hit.group(1)
@@ -5865,6 +6046,8 @@ def _apply_receipt(root: Path, m: dict, e: dict) -> str:
             "result",
             rec["state"],
         ):
+            return
+        if isinstance(old, dict) and old.get("state") == "inbox" and state == "delivered":
             return
         data["got"][e["id"]] = rec
         changed.append(1)
@@ -6730,6 +6913,11 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
             "can see). If it belongs to another open ticket, pass it on there (orch run send <ticket> ...) "
             "and say so in this ticket's summary."
         )
+        if ticket_words_for(root, frm):  # another company is answered by hand (ORCH-3386)
+            text += (
+                f" When it reaches Review, orch sends its summary and files back to {them} by itself: do not "
+                "send them yourself."
+            )
     if not general and not new and (why := landed_why(rule)):
         text += f"\nIt landed on this ticket because: {why}."  # ORCH-3932
     runs.pending_add(root, tid, by, "message", text, "relay", "p_" + mid[2:])
@@ -6748,6 +6936,8 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         if mid in r.get("messages", []):
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), mid][-50:]
+        if rule == "their_ticket" and not msg.get("reply_to"):
+            _next_ask(r, msg)
         _keep_line(r, got)
         tickets.add_history(t, by, line, "relay")
         if t.get("status") == "done":  # Review/Done: the other workspace has more on it
@@ -6963,6 +7153,7 @@ def _peer_file_drop(root: Path, msg: dict, who: str, words: str) -> tuple[str, s
         from_name=who,
         by=_by_relay(frm),
         batch=_inbox_batch(msg),
+        _relay_message=mid,
     )
     n = len(r["items"])
     return (
@@ -6992,6 +7183,7 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     title = title if len(title) <= 120 else title[:119].rstrip() + "…"
     tid = tickets.create(root, title, by)["id"]
     ext: dict = {"origin": "workspace", "from": frm, "request_message": mid}
+    add_ask(ext, frm, mid)
     if named := _shown_name(root, frm, ""):
         ext["from_name"] = named  # shown as who asked; a label only, never checked
     if pt := _peer_ticket(msg):
