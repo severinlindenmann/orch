@@ -342,6 +342,64 @@ def test_one_click_order_waits_for_you_as_soon_as_the_helpers_turn_ends(ws, srv)
     assert _home_row(srv, order)["working"] is False
 
 
+def test_an_order_whose_helper_ended_without_a_draft_offers_start_helper(ws, srv):
+    """ORCH-5051: the helper stopped before the first draft and the page said only "Waiting for your helper" for ever."""
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "orch_factory",
+            "act",
+            "idea",
+            "--by",
+            "human:alex",
+            "--json",
+            "--",
+            "Hours page",
+        ],
+        cwd=ws,
+        capture_output=True,
+        check=False,
+        env=os.environ,
+        timeout=30,
+    )
+    order = json.loads(r.stdout)["order"]
+    path = ws / "fake-tickets" / f"{order}.json"
+
+    def says(status, waiting_on=None):
+        t = json.loads(path.read_text())
+        t.update(status=status, waiting_on=waiting_on)
+        path.write_text(json.dumps(t))
+        row = _home_row(srv, order)["needs_helper"]
+        assert get(srv, f"/api/order/{order}")[1]["needs_helper"] is row
+        return row
+
+    (ws / "live-runs").write_text(order)
+    assert says("active") is False  # the helper writes
+    assert says("ready") is False  # a run is still on it
+    (ws / "live-runs").write_text("")
+    assert says("ready") is True  # core: the helper stopped, the ticket is Ready again
+    assert says("open") is True  # it never started
+    assert says("waiting", {"kind": "external", "ref": "It did not start", "start": True}) is True
+    assert says("waiting", {"kind": "time", "until": "2030-01-01T00:00:00Z"}) is False  # goes on by itself
+    assert says("waiting", {"kind": "external", "ref": "Sign in", "signin": True}) is False
+    (ws / "line-runs").write_text(order)
+    assert says("ready") is False  # its start waits in line for a free place
+    (ws / "line-runs").unlink()
+    assert says("done") is False
+    says("ready")
+    subprocess.run(
+        [sys.executable, "-m", "orch_factory", "draft", order, "--file", "-", "--json"],
+        cwd=ws,
+        input=b"v2",
+        capture_output=True,
+        check=True,
+        env=os.environ,
+        timeout=30,
+    )
+    assert _home_row(srv, order)["needs_helper"] is False  # the draft waits for the person instead
+
+
 def test_working_is_only_looked_up_for_drafts(ws, run, srv, proposal):
     """A proposed or started order keeps core's word (Working = an agent on it): no extra run status call."""
     order = run("idea", "Idea", "--file", "-", data=b"v1")["order"]
@@ -768,8 +826,8 @@ def test_page_script_never_writes_html():
 
     js = (Path(__file__).resolve().parents[1] / "src/orch_factory/web/factory.js").read_text(encoding="utf-8")
     assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|srcdoc|eval\(|new Function", js)
-    for target in re.findall(r"""['"](/#[a-z]+)""", js):
-        assert target in ("/#ticket", "/#chat", "/#settings"), target
+    for target in re.findall(r"""['"](/#[a-z-]+)""", js):
+        assert target in ("/#ticket", "/#chat", "/#settings", "/#sign-in"), target
     # the one Settings link goes to Factory's own part of Settings (D6, ORCH-2315)
     assert "'/#settings/addons/factory'" in js
 
@@ -1685,3 +1743,38 @@ def test_warm_builds_the_home_answer_once_as_the_page_starts(ws, monkeypatch):
     finally:
         s.shutdown()
         s.server_close()
+
+
+def test_an_idea_while_the_helper_is_signed_out_says_so_and_starts_no_run(ws, srv):
+    """ORCH-4755: Factory said "Your helper is writing the first draft" with no helper signed in; the run failed about
+    three minutes later. Now nothing starts, the ticket waits for the sign-in, and every line says that."""
+    (ws / "signed-out").write_text("1")
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "orch_factory",
+            "act",
+            "idea",
+            "--by",
+            "human:alex",
+            "--json",
+            "--",
+            "Hours page",
+        ],
+        cwd=ws,
+        capture_output=True,
+        check=False,
+        env=os.environ,
+        timeout=30,
+    )
+    got = json.loads(r.stdout)
+    assert got["started"] is False and "not signed in yet" in got["text"] and "is writing" not in got["text"]
+    assert not (ws / "runs.jsonl").exists()
+    row = _home_row(srv, got["order"])
+    assert row["signin"] is True and row["working"] is False
+    assert get(srv, f"/api/order/{got['order']}")[1]["signin"] is True
+    _set_status(ws, got["order"], "active")  # signed in: core started the helper
+    assert _home_row(srv, got["order"])["signin"] is False
+    js = _page_js()
+    assert "if (!o.signin) return meta(" in js and "'Your helper is not signed in yet. It writes" in js

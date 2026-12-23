@@ -378,6 +378,7 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         "open": open_,
         "owner_min": ((proposal or {}).get("time") or {}).get("owner_min"),
         "working": _working(root, ticket, phase),
+        "signin": _waits_for_signin(ticket),
         "agent_draft": _agent_draft(ticket, d.get("store")),
         "draft_v": _draft_v(ticket),
         "closed": authority.closed(ticket),  # a finished order's draft waits for nobody (as needs())
@@ -386,6 +387,7 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         "reviews": _reviews(d) if started_run else [],
         "starting": _starting(d) if started_run else None,
         "waiting": _waiting(ticket, d, held, watcher, stuck) if started_run else None,
+        "needs_helper": _needs_helper(root, ticket, phase, d.get("store")),
     }
     if out["waiting"] and out["waiting"]["kind"] == "watcher":
         # where `orch factory start` is run again (ORCH-1857): the page never sends the viewer to "this computer"
@@ -416,6 +418,12 @@ def _working(root, ticket, phase):
     return not (claim.get("mode") == "live" and (claim.get("live") or {}).get("state") in IDLE)
 
 
+def _waits_for_signin(ticket):
+    """No helper started because the helper tool is signed out; core starts it after the sign-in (ORCH-4755)."""
+    w = ticket.get("waiting_on")
+    return ticket.get("status") == "waiting" and isinstance(w, dict) and w.get("signin") is True
+
+
 def _agent_draft(ticket, store=None):
     """The newest draft is the agent's: an idea-box order starts with the person's own words as v1, so only v2 and later
     count (an order an agent filed with `orch factory idea` has the agent's v1). Until then Plan the run is not offered.
@@ -426,6 +434,23 @@ def _agent_draft(ticket, store=None):
     if v < (2 if x.get("idea_box") is True else 1):
         return False
     return store is None or _written(store, ticket["id"], v)
+
+
+def _needs_helper(root, ticket, phase, store=None):
+    """The first draft is not written and no helper is on the order (it stopped, or never started): the page says so
+    and offers Start helper (ORCH-5051). Not while it waits for an answer, a time, another ticket or a sign-in, nor in
+    line for a helper place: those go on by themselves. Working is left to core, which settles it soon."""
+    if root is None or phase != "draft" or authority.closed(ticket) or _agent_draft(ticket, store):
+        return False
+    status, w = ticket.get("status"), ticket.get("waiting_on")
+    failed_start = status == "waiting" and isinstance(w, dict) and w.get("start") is True
+    if not (status in ("open", "ready", "review") or failed_start) or _plain_questions(ticket):
+        return False
+    try:
+        st = orchcli.call(root, "run", "status", ticket["id"])
+    except Refused:
+        return False  # unreadable: never offer a second helper
+    return not st.get("running") and not st.get("line")
 
 
 def _written(store, order_id, v):
@@ -464,6 +489,7 @@ def _broken(ticket, error):
         "reviews": [],
         "starting": None,
         "waiting": None,
+        "needs_helper": False,
         "next_stop_at": None,
         "problem": _text(str(error), 200),
     }
