@@ -62,7 +62,8 @@ function pulseClose() {
   pulseUi.src?.close();
   pulseUi.src = null;
   clearInterval(pulseUi.timer); pulseUi.timer = null;
-  if (pulseUi.state !== 'idle') pulseLeave();
+  // the next visit counts from this leave: the time kept for this stay is read again from what pulseLeave stored
+  if (pulseUi.state !== 'idle') { pulseLeave(); pulseUi.seen = null; }
   pulseUi.state = 'idle';
 }
 let pulseDraw = 0;
@@ -75,7 +76,7 @@ function pulseSeen() {
   if (pulseUi.seen != null) return pulseUi.seen;
   let v = null;
   try { v = Number(localStorage.getItem(PULSE_SEEN + ':' + (state?.workspace || ''))) || null; } catch (_) { v = null; }
-  pulseUi.seen = v && v < Date.now() ? v : 0;
+  pulseUi.seen = v && v <= Date.now() ? v : 0;
   return pulseUi.seen;
 }
 function pulseLeave() {
