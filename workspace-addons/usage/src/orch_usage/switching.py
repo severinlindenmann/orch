@@ -116,9 +116,10 @@ def budget(cands: list[Candidate], at: datetime) -> dict:
     return {"schema": "orch.budget/1", "at": _iso(at), "accounts": rows}
 
 
-def _beside(root: Path, accounts: list[dict]) -> dict:
+def _beside(root: Path, accounts: list[dict], at: datetime | None = None) -> dict:
     """ORCH-4784, for budget.json: "tools" = helper tools on their own login that the person has shown here, with
-    their fullest window; "more" = API credits and helper tools a helper can run on. Never raises."""
+    their fullest window; "more" = API credits and helper tools a helper can run on (not removed, off or past
+    their own end: the same check as a helper start, store.closed). Never raises."""
     from . import apikey, gateway, others
     from .readers import chatgpt
 
@@ -132,7 +133,7 @@ def _beside(root: Path, accounts: list[dict]) -> dict:
         more = [
             {"account": a["label"][:64]}
             for a in accounts
-            if a["on"]
+            if not store.closed(a, at or datetime.now(UTC))
             and a["type"] != "subscription"
             and a.get("tool")
             and (not a.get("gateway") or gateway.has_key(root, a))
@@ -1005,7 +1006,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "why": why,
     }
     stop_row = next((h for h in hist if h["what"].startswith("stopped switching")), None)
-    beside = _beside(root, accounts)
+    beside = _beside(root, accounts, at)
     with store._lock(root):
         disk = _read(memory_path(root))  # a start may have written to the memory during this look
         now = disk.get("served")

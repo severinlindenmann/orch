@@ -377,12 +377,13 @@ def _still_there(folder: str, key: str | None) -> bool:
 
 
 def load(root: Path) -> dict:
-    """{"accounts": [...] (in order), "together": [...], "unreadable": n, "kept": [...], "others": [...]}. A bad
-    file or row is counted, never rewritten: "kept" holds the rows that could not be read, as they were, so a
-    change writes them back untouched. "others": the accounts of other workspaces on this computer (ORCH-2746),
-    never shown, offered or changed here; written back untouched too."""
+    """{"accounts": [...] (in order), "together": [...], "unreadable": n, "kept": [...], "others": [...],
+    "damaged": bool}. A bad file or row is counted, never rewritten: "kept" holds the rows that could not be read,
+    as they were, so a change writes them back untouched. "damaged": the file as a whole could not be read, so
+    nothing of it can be written back (change_all refuses). "others": the accounts of other workspaces on this
+    computer (ORCH-2746), never shown, offered or changed here; written back untouched too."""
     p = ensure(root) / "accounts.json"
-    out = {"accounts": [], "together": [], "unreadable": 0, "kept": [], "others": []}
+    out = {"accounts": [], "together": [], "unreadable": 0, "kept": [], "others": [], "damaged": False}
     box = _DRY.get()
     if box is not None and box["data"] is not None:
         data = copy.deepcopy(box["data"])  # a dry run reads what it changed so far
@@ -392,14 +393,14 @@ def load(root: Path) -> dict:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            out["unreadable"] = 1
+            out["unreadable"], out["damaged"] = 1, True
             return out
     if (
         not isinstance(data, dict)
         or data.get("schema") != SCHEMA
         or not isinstance(data.get("accounts"), list)
     ):
-        out["unreadable"] = 1
+        out["unreadable"], out["damaged"] = 1, True
         return out
     here, key = workspace_id(root), workspace_key(root)
     for a in data["accounts"]:
@@ -529,7 +530,11 @@ def change_all(root: Path):
     """Like change(), with the whole file: yields ({"accounts", "together"}, history_rows)."""
     with _lock(root):
         d = load(root)
-        if d["unreadable"] and (usage_dir(root) / "accounts.json").exists() and not d["accounts"]:
+        # Refused only when a write would lose something: the whole file cannot be read, or (with no account to
+        # show for it) a limit over all accounts cannot. A row that cannot be read is written back as it was, so
+        # it never stops a change, also when this workspace sees no account of its own yet.
+        lost = d["damaged"] or (not d["accounts"] and d["unreadable"] > len(d["kept"]))
+        if lost and (usage_dir(root) / "accounts.json").exists():
             raise Refused(
                 f"The Usage accounts file could not be read. Fix or move {usage_dir(root) / 'accounts.json'}, then try again."
             )

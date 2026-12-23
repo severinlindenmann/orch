@@ -14,6 +14,8 @@ HISTORY_DAYS = 30
 HISTORY_MAX = 50
 FLAP_HOURS = 3  # this many switches within this many hours is a back and forth
 FLAP_MIN = 6
+# how the loop's history line for a switch it did not make starts (switching.look: "another program switched to X")
+OUTSIDE_SWITCH = "another program switched"
 # The page's words for a use window (subscription) or a limit's period (API key, helper tool).
 WINDOW_WORDS = {"5h": "Last 5 hours", "week": "This week", "month": "This month", "until": "Until the date"}
 
@@ -85,7 +87,7 @@ def history_rows(root: Path, at: datetime | None = None) -> list[dict]:
 def _fold_key(r: dict, who: str, what: str) -> tuple:
     """Lines with the same key next to each other fold into one (ORCH-640). A switch between the same two accounts
     folds whichever way it went; any other line folds when only its reason differs."""
-    if what.startswith(("switched to", "another program switched")):
+    if what.startswith(("switched to", OUTSIDE_SWITCH)):
         pair = frozenset(str(x) for x in (r.get("before"), r.get("after") or r.get("label")) if x)
         if len(pair) == 2:
             return ("switch", who, pair, str(r.get("workspace") or ""))
@@ -316,7 +318,7 @@ def switch_flapping(root: Path, at: datetime | None = None) -> dict | None:
     times = []
     for r in store.history(root, limit=500):
         what = str(r.get("what") or "")
-        if not what.startswith(("switched to", "another program switched back")):
+        if not what.startswith(("switched to", OUTSIDE_SWITCH)):  # another program's switch counts too
             continue
         try:
             t = store.to_time(str(r.get("at")))

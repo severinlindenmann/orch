@@ -1,4 +1,4 @@
-"""Bugs found by reading the Usage add-on, third round (ORCH-5167). Each test fails on develop without its fix."""
+"""Bugs found by reading the Usage add-on, third round (ORCH-5225). Each test fails on develop without its fix."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -73,7 +73,9 @@ def test_a_rule_whose_ticket_is_gone_does_not_stop_the_undo_of_another(cli, ws, 
     from orch import tickets
 
     gone = tickets.create(ws, "Another ticket", "human:owner")["id"]
-    code, out = jrun(cli, "propose", "--said", "second 50", "--change", "limit second:week:50%", "--ticket", gone)
+    code, out = jrun(
+        cli, "propose", "--said", "second 50", "--change", "limit second:week:50%", "--ticket", gone
+    )
     assert code == 0, out
     code, out = jrun(cli, "propose", "--said", SAID, "--change", "limit first:week:20%", "--ticket", ticket)
     assert code == 0, out
