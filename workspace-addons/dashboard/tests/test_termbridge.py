@@ -373,6 +373,24 @@ def test_typing_needs_the_person_the_setting_and_a_page_that_watches(helper, ser
     assert post(port, "/api/term/input", {"ticket": TID, "data": "x"})[0] == 409  # the page left
 
 
+def test_giving_the_typing_back_releases_a_live_screen(helper, server, tmp_path):
+    typing_on(tmp_path)
+    port = server().server_address[1]
+    s = Stream(port)
+    page = json.loads(s.next("hello")[1])["page"]
+    s.next("screen")
+    assert termbridge.claim(TID, page, True) == (200, "{}") and termbridge.watching(TID).typer == page
+    assert termbridge.claim(TID, page, False) == (200, "{}") and termbridge.watching(TID).typer is None
+    s.close()
+
+
+def test_giving_the_typing_back_after_the_screen_closed_is_no_error():
+    """ORCH-4802: the page gives the typing back as its stream closes; the 409 it got there showed up as a
+    console error. Turning typing on into a screen nobody watches is still refused."""
+    assert termbridge.claim("t_gone0001", "p" * 16, False) == (200, "{}")
+    assert termbridge.claim("t_gone0001", "p" * 16, True)[0] == 409
+
+
 def test_watch_only_still_sizes_the_helpers_screen_but_never_types(helper, server, tmp_path):
     """ORCH-2461: with typing off in Settings a watching page sized nothing (403), so a wider helper screen wrapped at
     its pane. A size is no key: the signed-in page sizes the screen; keys and taking the typing stay refused."""
@@ -730,6 +748,8 @@ def test_one_page_types_at_a_time_and_the_other_hears_it(helper, server, tmp_pat
     for bad in ({"page": "", "on": True}, {"page": pa, "on": 1}, {"page": pa}, {"page": 5, "on": True}):
         assert post(port, "/api/term/typing", {"ticket": TID, **bad})[0] == 400
     assert post(port, "/api/term/typing", {"ticket": "t_other0002", "page": pa, "on": True})[0] == 409
+    # giving typing back always works, also when the session ended first (ORCH-4903)
+    assert post(port, "/api/term/typing", {"ticket": "t_other0002", "page": pa, "on": False}) == (200, b"{}")
     a.close()
 
 

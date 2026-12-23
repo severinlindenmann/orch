@@ -23,7 +23,8 @@ from orch_dashboard import actions, data, people, tokenlogin
 from orch_dashboard.server import make_server
 
 GATEWAY = "ws-orch.internal.severin.io"
-ACT = {"op": "answer", "args": {"ticket": "t_abc123", "question": "q1", "digest": "a" * 64, "answer": "x"}}
+# an action every signed-in person may do; answering a card reads whose card it is (ORCH-5001)
+ACT = {"op": "log", "args": {"ticket": "t_abc123", "text": "x"}}
 
 
 @pytest.fixture

@@ -57,9 +57,9 @@
   ],
   "$defs": {
     "control": {
-      "description": "A request from a phone to its workspace, made only by the relay (POST /v1/phone/control). mobile_mode_off = turn Mobile mode off (relay-api.md, Mobile mode).",
+      "description": "Made only by the relay. mobile_mode_off = a request from a phone to its workspace (POST /v1/phone/control): turn Mobile mode off (relay-api.md, Mobile mode). not_delivered (from admin): a message this workspace sent was not confirmed as received and the relay dropped it after 90 days; reply_to = that message, to and type say where it went and what it was. partner_failed = a text to a partner's workspace ended without being delivered; reply_to names it, why is a short code (relay-partners.md 10.5).",
       "type": "object", "required": ["control"],
-      "properties": { "control": { "enum": ["mobile_mode_off"] }, "client_id": { "$ref": "#/$defs/client_id" } }
+      "properties": { "control": { "enum": ["mobile_mode_off", "not_delivered", "partner_failed"] }, "to": { "$ref": "#/$defs/address" }, "type": { "type": "string" }, "ids": { "type": "array", "items": { "type": "string", "pattern": "^m_[a-z0-9]{16}$" } }, "client_id": { "$ref": "#/$defs/client_id" }, "why": { "type": "string", "pattern": "^[a-z_]{1,40}$" } }
     },
     "client_id": { "type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", "description": "A UUID the phone picks once per outgoing message and keeps on every retry; the relay dedupes on (phone, client_id) and compares it exactly." },
     "blob_id": { "type": "string", "pattern": "^b_[a-z0-9]{16}$" },

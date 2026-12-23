@@ -8,15 +8,15 @@ Pace: how fast the work uses a subscription (percent per minute per window), mea
 the last minutes and applied to every candidate (the same work moves with the switch). It is remembered across a
 switch, so an account left early is not taken back until its use drops (a reset) or the work slows down.
 
-Files in the Usage folder of this computer (computer.py): `settings.json` {"switching": bool, "pace_order": bool} (written by the command; off until the person turns
-it on) and `switching.json` (the loop's own memory: samples, pace, the last choice). Each look also writes `budget.json`
+Files in the Usage folder of this computer (computer.py): `settings.json` {"switching": bool, "pace_order": bool} (written by the command; switching is
+off until the person turns it on, pace_order is on until they turn it off) and `switching.json` (the loop's own memory: samples, pace, the last choice). Each look also writes `budget.json`
 in this workspace's .orch/addons/usage/ (the week and 5-hour use of every subscription that is on, read by orch's
 dispatcher, ORCH-507). Only labels, numbers and times.
 
 Another program that switches accounts (ORCH-612): Usage remembers the account it put in use. When the account in
 use changes without Usage, it writes that in the history and switches away once more; when the other program
 switches back again, Usage stops switching away from that account and asks the person once which rule should win
-(`orch usage needs`: Usage's limits win = `switching on`, the other program wins = `switching off`).
+(`orch usage needs`: Usage's rules win = `switching on`, the other program wins = `switching off`).
 """
 
 from __future__ import annotations
@@ -103,6 +103,10 @@ def budget(cands: list[Candidate], at: datetime) -> dict:
             "week_cap": caps.get("week", 100.0),
             "week_resets_at": week.resets_at,
             "active": c.use.active is True,  # ORCH-4211: the dispatcher paces only the account helpers use
+            # ORCH-4784: whose numbers these are and when they were read: room after a stop ends its hold
+            "account": c.account["label"][:64],
+            "provider": c.account.get("provider"),
+            "read_at": c.use.fetched_at,
         }
         if short is not None and short.pct is not None:
             row.update(short_used=float(short.pct), short_cap=caps.get("5h", 100.0))
@@ -110,6 +114,33 @@ def budget(cands: list[Candidate], at: datetime) -> dict:
                 row["short_resets_at"] = short.resets_at
         rows.append(row)
     return {"schema": "orch.budget/1", "at": _iso(at), "accounts": rows}
+
+
+def _beside(root: Path, accounts: list[dict]) -> dict:
+    """ORCH-4784, for budget.json: "tools" = helper tools on their own login that the person has shown here, with
+    their fullest window; "more" = API credits and helper tools a helper can run on. Never raises."""
+    from . import apikey, gateway, others
+    from .readers import chatgpt
+
+    try:
+        tools = []
+        tool = chatgpt.tool()  # reads the tool's own files here, never the network
+        r = others.read_one(tool["name"]) if tool and others.shown(root).get(tool["name"]) else None
+        used = [w["pct"] for w in r["use"].values() if w.get("pct") is not None] if r else []
+        if r and r["status"] == "ok" and used:
+            tools.append({"agent": r["id"], "used": float(max(used)), "read_at": r["fetched_at"]})
+        more = [
+            {"account": a["label"][:64]}
+            for a in accounts
+            if a["on"]
+            and a["type"] != "subscription"
+            and a.get("tool")
+            and (not a.get("gateway") or gateway.has_key(root, a))
+            and (not a.get("keyname") or apikey.has_key(root, a))
+        ]
+    except Exception:  # noqa: BLE001 - numbers beside the budget never stop the look
+        return {}
+    return {**({"tools": tools} if tools else {}), **({"more": more} if more else {})}
 
 
 def memory_path(root: Path) -> Path:
@@ -124,7 +155,7 @@ def set_switching(root: Path, who: str, on: bool) -> bool:
     """Turn switching on or off; True when it changed. Written in the history.
 
     `on` while Usage holds still because another program kept switching back (see held()) is the person's answer
-    "Usage's limits win": Usage switches by itself again (True). Any answer settles the hold: it counts up `answers`
+    "Usage's rules win": Usage switches by itself again (True). Any answer settles the hold: it counts up `answers`
     in settings.json, which the loop reads (the loop alone writes its memory, so this never races with a look)."""
     with store._lock(root):
         cur = switching_on(root)
@@ -137,7 +168,7 @@ def set_switching(root: Path, who: str, on: bool) -> bool:
         _write(settings_path(root), s)
         if cur == on:
             row = {
-                "what": "switching again: Usage's limits win",
+                "what": "switching again: Usage's rules win",
                 "account": hold.get("account"),
                 "label": hold.get("label") or "Usage",
                 "before": "stopped",
@@ -175,7 +206,7 @@ def held(root: Path) -> dict | None:
 
 
 WARNING_WORDS = {
-    "all-at-limit": "every account is at or near its limit",
+    "all-at-limit": "every account is full or near its stop",
     "switch-failed": "could not switch to an account",
     "runs-out": "a kind of work runs out soon",
 }
@@ -470,7 +501,7 @@ def _model_stop(a: dict, use: SubscriptionUse, model: str | None) -> str | None:
     w = use.models.get(model) if stop is not None else None
     if w is None or w.pct is None or w.pct < float(stop):
         return None
-    return f"{model.capitalize()} {w.pct:g}% of {float(stop):g}%"
+    return f"{model.capitalize()} {w.pct:g}%, stops at {float(stop):g}%"
 
 
 def judge(
@@ -497,13 +528,17 @@ def judge(
             continue
         if w.pct >= full:
             under = good = False
-            why = why or f"{word} {w.pct:g}% of {full:g}%"
+            why = why or (
+                f"{word} {w.pct:g}%, stops at {full:g}%" if full < 100 else f"{word} {w.pct:g}% of 100%"
+            )
         elif w.pct >= limit:
             good = False  # past the early switch, not full: left when another has room, else kept
-            why = why or f"{word} {w.pct:g}%, switches early at {limit:g}%"
+            why = why or f"{word} {w.pct:g}%, stops at {limit:g}%"
         elif w.pct + pace.get(window, 0.0) * ahead >= limit:
             good = False
-            why = why or f"{word} {w.pct:g}% of {limit:g}%, reached in under {ahead:g} min at this pace"
+            why = (
+                why or f"{word} {w.pct:g}%, stops at {limit:g}%, reached in under {ahead:g} min at this pace"
+            )
     stopped = _model_stop(a, use, model)
     if stopped:
         under = good = False
@@ -519,7 +554,8 @@ def choose(
     skip: frozenset[str] = frozenset(),
 ) -> Choice:
     """The first account in order that is good; else stay on the active one while it is under its limits; else the
-    first one under its limits. all_at_limit when no account is good."""
+    first one under its limits. all_at_limit when no account is good. An account left out only because a switch to it
+    failed (`skip`) still has room: the choice says that the switch failed, never that every account is full."""
     by_key = {f.key: f for f in found}
     cands: list[Candidate] = []
     for a in accounts:  # store.load keeps them in order
@@ -539,12 +575,16 @@ def choose(
             False,
             f"{good[0].account['label']} is the first account in order that is under its limits",
         )
+    failed = [c.account["label"] for c in cands if c.account["id"] in skip and c.under and not c.use.active]
+    full, near = not failed, "every account is full or near its stop"
+    if failed:
+        near = f"could not switch to {_names(failed)}"
     if active and active.under:
-        return Choice(active, active, cands, True, "every account is at or near a limit; staying")
+        return Choice(active, active, cands, full, f"{near}; staying")
     under = [c for c in cands if c.under and c.account["id"] not in skip]
     if under:
-        return Choice(under[0], active, cands, True, "every account is at or near a limit; this one has room")
-    return Choice(None, active, cands, True, "every account is at its limit")
+        return Choice(under[0], active, cands, full, f"{near}; this one has room")
+    return Choice(None, active, cands, full, near if failed else "every account is full or at its stop")
 
 
 def note_served(root: Path, account_id: str, word: str, at: datetime) -> None:
@@ -639,7 +679,69 @@ def _recent_failures(memory: dict, at: datetime) -> dict[str, str]:
     return out
 
 
-ALL_AT_LIMIT_ALERT = "Every account is at or near its limit."
+ALL_AT_LIMIT_ALERT = "Every account is full or near its stop."
+
+
+def _names(labels: list[str]) -> str:
+    return labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
+
+
+def _failed_alert(label: str) -> str:
+    return f"Could not switch to {label}; Usage tries the next account in order."
+
+
+def check_words(labels: list[str]) -> str:
+    """What the person can do after a failed switch: the same words in needs, the history, list and status."""
+    return (
+        f"Check that the account switcher works and that {_names(labels)} {'is' if len(labels) == 1 else 'are'} "
+        "still signed in."
+    )
+
+
+def failed_help(warnings: list[str]) -> str | None:
+    """The one line that goes under the "Could not switch to X" warnings; None when there is none."""
+    before, after = _failed_alert("\n").split("\n")
+    labels = [w[len(before) : -len(after)] for w in warnings if w.startswith(before) and w.endswith(after)]
+    return check_words(labels) if labels else None
+
+
+def switch_worked(memory: dict, a: dict) -> None:
+    """Account `a` is in use: an earlier failed switch to it is over, and so is its warning."""
+    if isinstance(memory.get("failed"), dict):
+        memory["failed"].pop(a["id"], None)
+    if isinstance(memory.get("alerts"), list):
+        memory["alerts"] = [w for w in memory["alerts"] if w != _failed_alert(a["label"])]
+
+
+def _cannot_read(root: Path, why: str, at: datetime) -> None:
+    """The numbers cannot be read: nobody knows whether every account is at its limit, so that warning goes until a
+    look reads them again. `unread` keeps what this look found (status shows it) and that the warning was there, so
+    a short gap does not write it in the history a second time."""
+    with store._lock(root):
+        memory = _read(memory_path(root))
+        if not memory:
+            return  # nothing was ever read here: nothing to take back
+        full = bool(memory.get("all_at_limit")) or bool((memory.get("unread") or {}).get("was_full"))
+        memory["unread"] = {"at": _iso(at), "did": "nothing", "why": why, "was_full": full}
+        memory["all_at_limit"] = False
+        memory["alerts"] = [w for w in memory.get("alerts") or [] if w != ALL_AT_LIMIT_ALERT]
+        live = memory.get("warnings") if isinstance(memory.get("warnings"), dict) else {}
+        still = {
+            k: w
+            for k, w in live.items()
+            if k != "all-at-limit" and isinstance(w, dict) and not w.get("cleared")
+        }
+        memory["warnings"] = _episodes(live, still, at)
+        _write(memory_path(root), memory)
+
+
+def last_look(memory: dict) -> dict:
+    """The loop's last look for status: the newest one, also when it could not read the numbers."""
+    last = memory.get("last") if isinstance(memory.get("last"), dict) else {}
+    unread = memory.get("unread")
+    if not isinstance(unread, dict):
+        return last
+    return {**last, **{k: unread.get(k) for k in ("at", "did", "why")}, "all_at_limit": False}
 
 
 def alerts(accounts: list[dict], ch: Choice, failed: dict[str, str]) -> list[str]:
@@ -649,7 +751,7 @@ def alerts(accounts: list[dict], ch: Choice, failed: dict[str, str]) -> list[str
         out.append(ALL_AT_LIMIT_ALERT)
     names = {a["id"]: a["label"] for a in accounts}
     for k in failed:
-        out.append(f"Could not switch to {names.get(k, k)}; Usage tries the next account in order.")
+        out.append(_failed_alert(names.get(k, k)))
     return out
 
 
@@ -735,6 +837,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     except cswap.ReaderError as e:
         found, error = None, str(e)
     if found is None:
+        _cannot_read(root, error or "no account switcher", at)
         return {
             "at": _iso(at),
             "switcher": cswap.command() is not None,  # installed but not answering is not "missing"
@@ -762,7 +865,13 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
 
     per = route.per_start(root, at)  # ORCH-4396: each start gets its own account; the computer's login stays
     on = switching_on(root) and not per
+    unread = memory.pop("unread", None) or {}  # the numbers are read again
     failed = _recent_failures(memory, at)  # account id -> when a switch to it failed, within RETRY_MINUTES
+    in_use = next(
+        (a["id"] for a in accounts if active_use and a.get("source", {}).get("key") == active_use.key), None
+    )
+    if failed.pop(in_use, None):  # it is in use by now: that switch is no longer a failed one
+        memory["failed"] = dict(failed)
     ch = choose(accounts, found, pace, ahead, frozenset(failed))
     served0 = memory.get("served")  # what this look saw: a different note on disk at the end is a start's
     if on:
@@ -773,14 +882,14 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     did = "stay"
 
     # all at a limit: one warning when it starts, none while it lasts
-    # a look that switches to an account with room warns about nothing
-    stuck = _nowhere_to_go(ch)
-    if stuck and not memory.get("all_at_limit"):
+    # a look that switches to an account with room warns about nothing, and neither does a failed switch to one
+    stuck = _nowhere_to_go(choose(accounts, found, pace, ahead) if failed else ch)
+    if stuck and not memory.get("all_at_limit") and not unread.get("was_full"):
         where = ch.target or ch.active
         state = "; ".join(_use_words(c) for c in ch.candidates) or "no account to read"
         hist.append(
             _row(
-                "warning: every account is at or near its limit",
+                "warning: every account is full or near its stop",
                 where.account if where else None,
                 None,
                 state,
@@ -921,7 +1030,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
                         t.account,
                         before,
                         t.account["label"],
-                        why,
+                        f"{why}. {check_words([t.account['label']])}",
                         at,
                     )
                 )
@@ -974,15 +1083,16 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "why": why,
     }
     stop_row = next((h for h in hist if h["what"].startswith("stopped switching")), None)
+    beside = _beside(root, accounts)
     with store._lock(root):
         disk = _read(memory_path(root))  # a start may have written to the memory during this look
         now = disk.get("served")
         if isinstance(now, dict) and now != served0:
             memory["served"] = now
-        _keep_a_start_switch(memory, disk, read_mine, hist, (outside_row, stop_row))
+        _keep_a_start_switch(memory, disk, read_mine, hist, (outside_row, stop_row), accounts)
         _write(memory_path(root), memory)
         store._append_history(root, hist)
-        _write(budget_path(root), budget(ch.candidates, at))
+        _write(budget_path(root), {**budget(ch.candidates, at), **beside})
     return {
         "at": _iso(at),
         "switcher": True,
@@ -990,12 +1100,17 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "did": did,
         "active": ch.active.account["label"] if ch.active else None,
         "target": t.account["label"] if t else None,
+        "failed": [
+            label_of[k] for k in failed if k in label_of
+        ],  # a switch to these failed in the last minutes
         "all_at_limit": ch.all_at_limit,
         "pace": pace,
     }
 
 
-def _keep_a_start_switch(memory: dict, disk: dict, read_mine, hist: list[dict], stale_rows: tuple) -> None:
+def _keep_a_start_switch(
+    memory: dict, disk: dict, read_mine, hist: list[dict], stale_rows: tuple, accounts: list[dict]
+) -> None:
     """ORCH-3842: a before-start switch (routing._switch_for) wrote `mine` while this look ran, between the look's
     reads and its write. That switch is newer than what the look read: keep it, and drop what the look made of the
     account in use (an outside switch, a fight, a hold), which it judged from the old account. Called under the
@@ -1007,6 +1122,10 @@ def _keep_a_start_switch(memory: dict, disk: dict, read_mine, hist: list[dict], 
             memory[k] = disk[k]
         else:
             memory.pop(k, None)
+    to = (disk.get("mine") or {}).get("to")
+    for a in accounts:
+        if a["id"] == to:
+            switch_worked(memory, a)  # the start's switch to it worked
     seen = disk.get("found") if isinstance(disk.get("found"), dict) else {}
     now = next(
         (r.get("key") for r in seen.get("accounts") or [] if isinstance(r, dict) and r.get("active")), None
@@ -1049,8 +1168,8 @@ def hold_rows(root: Path) -> list[dict]:
         return []
     acc, target = hold.get("label") or "an account", hold.get("target_label") or "another account"
     text = (
-        f"Another program keeps switching back to {acc}, which Usage counts as at its limit "
-        f"({hold.get('why') or 'its limit'}). Usage stopped switching to {target} and waits for you. "
+        f"Another program keeps switching back to {acc}, which Usage counts as at its stop "
+        f"({hold.get('why') or 'its stop'}). Usage stopped switching to {target} and waits for you. "
         "Which rule should win?"
     )
     return [
@@ -1063,10 +1182,10 @@ def hold_rows(root: Path) -> list[dict]:
             "text": text[:500],
             "tone": "needs-you",
             "since": hold["since"],
-            "cli": "orch usage switching on   (Usage's limits win)   or   orch usage switching off",
+            "cli": "orch usage switching on   (Usage's rules win)   or   orch usage switching off",
             "actions": [
                 {
-                    "label": "Usage's limits win",
+                    "label": "Usage's rules win",
                     "verb": "switching",
                     "target": "on",
                     "review": {"done": "Usage switches by itself again. Stop the other program first."},
@@ -1104,10 +1223,10 @@ def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
         if hidden.get(k) == w["since"]:
             continue
         if k == "all-at-limit":
-            title, tone = "Usage: every account is at or near its limit", "bad"
+            title, tone = "Usage: every account is full or near its stop", "bad"
             text = (
                 "Usage has no account to switch to, so helpers may stop "
-                "until a limit resets. Raise a limit or turn on another account in Usage."
+                "until one starts again. Raise a stop or turn on another account in Usage."
             )
         elif k == "runs-out":
             from . import forecast
@@ -1125,8 +1244,7 @@ def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
             title, tone = f"Usage: could not switch to {label}", "warn"
             text = (
                 f"Usage could not switch to {label} and tries the next account in order; {label} is tried again "
-                f"after {RETRY_MINUTES} minutes. Check that the account switcher works and that {label} is still "
-                "signed in."
+                f"after {RETRY_MINUTES} minutes. {check_words([label])}"
             )
         rows.append(
             {
