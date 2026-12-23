@@ -86,14 +86,20 @@ def test_a_plain_question_with_a_command_a_card_takes_hints_at_the_run_card(proj
     assert "Hint:" not in _ask(run, tid, "--recommend", "Keep")[1]
 
 
-def test_a_command_no_card_takes_gets_the_step_that_works(proj, run, new_ticket):
-    """ORCH-4855: the hint named --run for a command a run card refuses."""
+def test_any_other_command_is_for_the_helper_or_a_card_with_the_terminal(proj, run, new_ticket):
+    """ORCH-4855: only the person may run it: a run card takes it since ORCH-4903, never a plain question."""
     tid = new_ticket("Files")
-    out = _ask_text(run, tid, "Only you can: will you run orch review security 1 fixed-by 2?")
-    assert "--run" not in out and "no card runs by a click" in out
-    back = re.search(r"orch ask .*? --take-back q\d+", out).group()
-    code, out, err = run(*shlex.split(back.replace("<reason>", "Not needed"))[1:], "--by", "agent:helper")
-    assert code == 0, out + err
+    command = "orch review security 1 fixed-by 2"
+    out = _ask_text(run, tid, f"Only you can: will you run {command}?")
+    hint = next(x for x in out.splitlines() if x.startswith("Hint: "))
+    back, card = (
+        re.search(r"orch ask .*? --take-back q\d+", hint).group(),
+        re.search(r"orch ask [^:]*--run \S+", hint),
+    )
+    card = card.group().replace("<question>", "Will you run it?").replace("<command>", command)
+    for line in (card, back.replace("<reason>", "Now a card")):
+        code, out, err = run(*shlex.split(line)[1:], "--by", "agent:helper")
+        assert code == 0, (line, out, err)
     assert "Hint:" not in _ask_text(run, tid, "Should orch then open the page by itself?")
 
 
