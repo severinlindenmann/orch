@@ -1,6 +1,6 @@
 // ORCH-4150 part B: When helpers ask you (What helpers may do) is edited line by line, stays after a reload and
 // goes back to orch's default list; a helper cannot change it. Model for each kind of work (Your helper) is
-// picked per kind and put back; a helper that takes no model gets one line instead (ORCH-4891). Limits starts with the budget line (no account reports here: each has its own limit).
+// picked per kind and put back; a helper that takes no model gets one line instead (ORCH-4891). Limits starts with the budget line (no account reports here: each has its own stop or limit).
 module.exports = {
   name: 'Settings: when helpers ask you, model for each kind of work, budget line',
   covers: ['askwhen.set', 'askwhen.reset'],
@@ -53,6 +53,6 @@ module.exports = {
 
     // Limits: the budget line, read only
     await open('#settings/limits');
-    must(/its own limit/.test(await k('set-budget-line').innerText()), 'the budget line is missing');
+    must(/its own stop or limit/.test(await k('set-budget-line').innerText()), 'the budget line is missing');
   },
 };
