@@ -68,20 +68,27 @@ stop_all() {  # every runner and loop, also of runners above the count (a lower 
 # still gives the free space back.
 FSTAB=/etc/fstab
 FSTAB_COPY=/etc/fstab.orch-edge-runner   # the file as it was; uninstall.sh puts it back
-no_online_discard() {
-  case ",$(findmnt -no OPTIONS /)," in (*,discard,*) ;; (*) return 0;; esac
-  [ -f "$FSTAB_COPY" ] || cp -a "$FSTAB" "$FSTAB_COPY"
-  cp -a "$FSTAB" "$FSTAB.new"   # keeps owner and mode
-  awk '$1 !~ /^#/ && $2 == "/" { n = split($4, o, ","); s = ""
-         for (i = 1; i <= n; i++) if (o[i] != "discard" && o[i] != "nodiscard") s = s o[i] ","
-         $4 = s "nodiscard" }
-       { print }' "$FSTAB" > "$FSTAB.new"
-  mv -f "$FSTAB.new" "$FSTAB"
-  mount -o remount,nodiscard /
-  systemctl enable --now fstrim.timer
-  echo "  root disk: online discard is off now (nodiscard in $FSTAB, the old file is $FSTAB_COPY); fstrim.timer is on"
-  awk '$1 !~ /^#/ && $2 == "/" { found = 1 } END { exit !found }' "$FSTAB" ||
+no_online_discard() {   # acts when the mount or the fstab line says discard; a failure here never stops the install
+  local mounted="" listed=""
+  case ",$(findmnt -no OPTIONS /)," in (*,discard,*) mounted=1;; esac
+  awk '$1 !~ /^#/ && $2 == "/" && ("," $4 ",") ~ /,discard,/ { f = 1 } END { exit !f }' "$FSTAB" && listed=1
+  [ -n "$mounted$listed" ] || return 0
+  if awk '$1 !~ /^#/ && $2 == "/" { f = 1 } END { exit !f }' "$FSTAB"; then
+    [ -f "$FSTAB_COPY" ] || cp -a "$FSTAB" "$FSTAB_COPY"
+    cp -a "$FSTAB" "$FSTAB.new"   # keeps owner and mode
+    awk '$1 !~ /^#/ && $2 == "/" { n = split($4, o, ","); s = ""
+           for (i = 1; i <= n; i++) if (o[i] != "discard" && o[i] != "nodiscard") s = s o[i] ","
+           $4 = s "nodiscard" }
+         { print }' "$FSTAB" > "$FSTAB.new"
+    mv -f "$FSTAB.new" "$FSTAB"
+    echo "  root disk: nodiscard is in $FSTAB now (the old file is $FSTAB_COPY)"
+  else
     echo "  warning: $FSTAB has no line for /; online discard may come back after a restart" >&2
+  fi
+  if mount -o remount,nodiscard /; then echo "  root disk: online discard is off"
+  else echo "  warning: could not remount /; online discard stays on until a restart" >&2; fi
+  if systemctl enable --now fstrim.timer; then echo "  fstrim.timer is on: free space still goes back weekly"
+  else echo "  warning: could not turn on fstrim.timer" >&2; fi
 }
 journal_warning() {   # a small ext4 journal fills under the rounds' many small writes; setup only says so
   local mb

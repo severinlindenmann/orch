@@ -630,7 +630,7 @@ FSTAB = ("# /etc/fstab: static file system information\n"
          "PARTUUID=5678 /boot/efi vfat defaults,discard 0 0\n")
 
 
-def _disk(tmp_path, call, mounted="rw,relatime,discard", journal="1024M"):
+def _disk(tmp_path, call, mounted="rw,relatime,discard", journal="1024M", remount_fails=False):
     """Run one of setup.sh's or uninstall.sh's disk functions against a copy of fstab, with stand-ins for the tools."""
     setup, uninstall = (RUNNER / "setup.sh").read_text(), (RUNNER / "uninstall.sh").read_text()
     funcs = "".join(re.search(rf"^{name}\(\) \{{.*?^\}}\n", text, re.M | re.S).group(0) for name, text in
@@ -641,7 +641,7 @@ def _disk(tmp_path, call, mounted="rw,relatime,discard", journal="1024M"):
         set -euo pipefail
         FSTAB='{tmp_path / "fstab"}'; FSTAB_COPY='{tmp_path / "fstab.copy"}'
         findmnt() {{ case "$2" in OPTIONS) cat '{opts}';; SOURCE) echo /dev/vda1;; esac; }}
-        mount() {{ echo "mount $*" >> '{log}'
+        mount() {{ echo "mount $*" >> '{log}'; {"return 32" if remount_fails else ":"}
                    case "$2" in *nodiscard) echo rw,relatime > '{opts}';; *) echo rw,relatime,discard > '{opts}';; esac; }}
         systemctl() {{ echo "systemctl $*" >> '{log}'; }}
         dumpe2fs() {{ printf 'Filesystem state: clean\\nTotal journal size:       {journal}\\n'; }}
@@ -665,15 +665,31 @@ def test_setup_turns_online_discard_off_and_uninstall_puts_the_copy_back(tmp_pat
     assert _disk(tmp_path, "no_online_discard", mounted=mounted)[0] == ""
     assert (tmp_path / "fstab.copy").read_text() == FSTAB
 
+    fstab.write_text(fstab.read_text() + "/swapfile none swap sw 0 0\n")  # added after setup: it stays
     out, mounted, _ = _disk(tmp_path, "restore_fstab", mounted=mounted)
-    assert fstab.read_text() == FSTAB and "discard" in mounted and not (tmp_path / "fstab.copy").exists()
+    assert fstab.read_text() == FSTAB + "/swapfile none swap sw 0 0\n"
+    assert "discard" in mounted and not (tmp_path / "fstab.copy").exists()
 
 
 def test_a_host_without_online_discard_is_left_alone(tmp_path):
     fstab = tmp_path / "fstab"
-    fstab.write_text(FSTAB)
+    plain = FSTAB.replace("rw,discard,", "rw,")  # /boot/efi keeps its own discard: only the line for / counts
+    fstab.write_text(plain)
     out, _, log = _disk(tmp_path, "no_online_discard; restore_fstab", mounted="rw,relatime")
-    assert out == "" and log == "" and fstab.read_text() == FSTAB and not (tmp_path / "fstab.copy").exists()
+    assert out == "" and log == "" and fstab.read_text() == plain and not (tmp_path / "fstab.copy").exists()
+
+
+def test_setup_fixes_fstab_when_only_the_mount_was_changed_by_hand(tmp_path):
+    (tmp_path / "fstab").write_text(FSTAB)
+    _disk(tmp_path, "no_online_discard", mounted="rw,relatime")
+    assert "x-systemd.growfs,nodiscard" in (tmp_path / "fstab").read_text()
+
+
+def test_a_failed_remount_warns_and_does_not_stop_the_install(tmp_path):
+    (tmp_path / "fstab").write_text(FSTAB)
+    out, _, log = _disk(tmp_path, "no_online_discard; echo went-on", remount_fails=True)
+    assert "could not remount" in out and "online discard is off" not in out and "went-on" in out
+    assert "fstrim.timer" in log
 
 
 @pytest.mark.parametrize("journal,warns", [("64M", True), ("128M", True), ("256M", False), ("1024M", False),
