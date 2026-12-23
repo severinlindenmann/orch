@@ -6,7 +6,6 @@ import argparse
 import contextlib
 import json
 import os
-import re
 import signal
 import sys
 from datetime import UTC, datetime
@@ -152,9 +151,6 @@ def repeat(
         return _off(root, t, tid, script, by)
     if not phrase:
         raise Refused(f"Say when. For example: {plain.EXAMPLES}.")
-    daily = re.fullmatch(r"every day at ([0-9]{1,2})(?::([0-9]{2}))?", phrase.strip().lower())
-    if daily:
-        phrase = f"daily {int(daily[1]):02d}:{daily[2] or '00'}"
     zone_name = tz or plain.new_repeat_zone(root)
     try:
         plan = plain.Plan(cron=phrase) if valid(phrase) else plain.parse(phrase, zone_name)
@@ -347,7 +343,15 @@ def main(argv: list[str] | None = None) -> int:
     scs.add_parser("list", parents=[common], help="the scripts on this computer")
     sw = scs.add_parser("allow", parents=[common], help="a person allows a script on this computer")
     sw.add_argument("name")
-    sw.add_argument("--key", required=True, help="the key orch automation script list shows")
+    # --expect, not --key: a line with "--key <value>" reads as a secret everywhere orch checks for one, so it
+    # could not go on a card (ORCH-4459). --key still works for a line somebody copied before.
+    sw.add_argument(
+        "--expect", "--key", dest="key", metavar="HASH", required=True, help="the hash script list shows"
+    )
+    sw.add_argument(
+        "--runs", metavar="COMMAND", help="what it runs, as shown: refused when it is something else"
+    )
+    sw.add_argument("--by", help="who allows it (a run card passes the person)")
     sr = scs.add_parser("remove", parents=[common], help="remove a script")
     sr.add_argument("name")
     sx = scs.add_parser(
@@ -630,10 +634,7 @@ def _script(args, root: Path, out) -> int:
             f'"every 15 minutes" --script {args.name}'
         )
         if not ok:
-            text += (
-                f"\nIt runs only after a person allows it: orch automation script allow {args.name} "
-                f"--key {scripts.key(root, args.name, cmd)}"
-            )
+            text += f"\nIt runs only after a person allows it: {scripts.allow_line(root, args.name, cmd)}"
         out({"script": args.name, "command": cmd, "allowed": ok}, text)
     elif args.script_cmd == "list":
         rows = []
@@ -649,7 +650,7 @@ def _script(args, root: Path, out) -> int:
                 + (
                     ""
                     if r["allowed"]
-                    else f"\n  not allowed yet: orch automation script allow {r['script']} --key {r['key']}"
+                    else f"\n  not allowed yet: {scripts.allow_line(root, r['script'], r['command'])}"
                 )
                 for r in rows
             )
@@ -657,7 +658,7 @@ def _script(args, root: Path, out) -> int:
         )
     elif args.script_cmd == "allow":
         try:
-            scripts.allow(root, args.name, args.key)
+            scripts.allow(root, args.name, args.key, args.by, runs=args.runs)
         except scripts.ScriptError as e:
             raise Refused(str(e)) from None
         out({"script": args.name, "allowed": True}, f"Script {args.name} allowed on this computer.")
