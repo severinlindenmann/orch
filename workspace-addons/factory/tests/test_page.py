@@ -768,8 +768,8 @@ def test_page_script_never_writes_html():
 
     js = (Path(__file__).resolve().parents[1] / "src/orch_factory/web/factory.js").read_text(encoding="utf-8")
     assert not re.search(r"innerHTML|outerHTML|insertAdjacent|document\.write|srcdoc|eval\(|new Function", js)
-    for target in re.findall(r"""['"](/#[a-z]+)""", js):
-        assert target in ("/#ticket", "/#chat", "/#settings"), target
+    for target in re.findall(r"""['"](/#[a-z-]+)""", js):
+        assert target in ("/#ticket", "/#chat", "/#settings", "/#sign-in"), target
     # the one Settings link goes to Factory's own part of Settings (D6, ORCH-2315)
     assert "'/#settings/addons/factory'" in js
 
@@ -1685,3 +1685,38 @@ def test_warm_builds_the_home_answer_once_as_the_page_starts(ws, monkeypatch):
     finally:
         s.shutdown()
         s.server_close()
+
+
+def test_an_idea_while_the_helper_is_signed_out_says_so_and_starts_no_run(ws, srv):
+    """ORCH-4755: Factory said "Your helper is writing the first draft" with no helper signed in; the run failed about
+    three minutes later. Now nothing starts, the ticket waits for the sign-in, and every line says that."""
+    (ws / "signed-out").write_text("1")
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "orch_factory",
+            "act",
+            "idea",
+            "--by",
+            "human:alex",
+            "--json",
+            "--",
+            "Hours page",
+        ],
+        cwd=ws,
+        capture_output=True,
+        check=False,
+        env=os.environ,
+        timeout=30,
+    )
+    got = json.loads(r.stdout)
+    assert got["started"] is False and "not signed in yet" in got["text"] and "is writing" not in got["text"]
+    assert not (ws / "runs.jsonl").exists()
+    row = _home_row(srv, got["order"])
+    assert row["signin"] is True and row["working"] is False
+    assert get(srv, f"/api/order/{got['order']}")[1]["signin"] is True
+    _set_status(ws, got["order"], "active")  # signed in: core started the helper
+    assert _home_row(srv, got["order"])["signin"] is False
+    js = _page_js()
+    assert "if (!o.signin) return meta(" in js and "'Your helper is not signed in yet. It writes" in js
