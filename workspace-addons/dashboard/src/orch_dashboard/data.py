@@ -2286,17 +2286,6 @@ def _prepare_cost(root: Path) -> str:
         return ""
 
 
-def _usage_stops(root: Path, orch_bin: str | None, rows) -> dict | None:
-    """ORCH-4397: Settings > Your helper, Subscriptions: where each subscription stops taking new helpers, per window
-    and per model (`orch usage stops`), only while the Usage add-on is on; None when it is off or cannot say."""
-    on = any(
-        isinstance(r, dict) and r.get("name") == "usage" and r.get("active") is True
-        for r in _addon_rows(rows)
-    )
-    d = run_orch(orch_bin, ["usage", "stops", "--json"], root, timeout=10.0) if on else None
-    return d if isinstance(d, dict) and isinstance(d.get("accounts"), list) else None
-
-
 def load_settings(root: Path, orch_bin: str | None) -> dict:
     """What the Settings page shows: agents and the full add-on installation catalog."""
     # the four `orch ... --json` reads side by side (one after the other they took seconds with helpers running)
@@ -2401,7 +2390,6 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
-        "usage_stops": _usage_stops(root, orch_bin, rows),  # ORCH-4397: Your helper, Subscriptions
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",
         "ws_description": workspace_description(root) or "",
@@ -3271,6 +3259,13 @@ def publish_connected(root: Path, orch_bin: str | None) -> bool:
     return isinstance(who, dict) and isinstance(who.get("id"), str) and bool(who["id"]) and "error" not in who
 
 
+def publish_limit_mb(root: Path) -> int | None:
+    """The biggest file the sharing server takes, as it said when it was last asked (publish_connected asks it)."""
+    saved = _load(root / ".orch" / "secrets" / "publish.json")
+    mb = saved.get("max_file_mb") if isinstance(saved, dict) else None
+    return mb if type(mb) is int and mb > 0 else None
+
+
 def load_app_env(root: Path, orch_bin: str | None, name) -> dict:
     """The names of a published app's own variables and when each was set (ORCH-2590). The server never gives a
     value back, and only names and times pass here. `unreachable` when Publish gave no answer."""
@@ -3339,6 +3334,8 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
         last = _LINKS_LAST.get(str(root))
         return {**last, "unreachable": True} if last else {"links": [], "apps": [], "unreachable": True}
     out = _links_from(root, raw)
+    if mb := publish_limit_mb(root):  # for the Share a file window
+        out["max_file_mb"] = mb
     _LINKS_LAST[str(root)] = {"links": out["links"], "apps": out["apps"]}
     return out
 

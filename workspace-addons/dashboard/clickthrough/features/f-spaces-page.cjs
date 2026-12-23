@@ -8,6 +8,10 @@ module.exports = {
     'space.remove', 'space.finish', 'space.reopen'],
   async run({ page, open, reload, act, must, seen }) {
     await open('#spaces');
+    await page.locator('#content h1', { hasText: 'Spaces' }).waitFor();
+    await page.locator('[data-key="spaces-loading"]').waitFor({ state: 'detached' });
+    // no open space yet: one New space button, on top
+    if (!await page.locator('a.space-card').count()) must(await page.locator('#content').getByRole('button', { name: /New space/ }).count() === 1, 'the empty list has more than one New space button');
     await page.getByRole('button', { name: 'New space' }).first().click();
     const dlg = page.locator('dialog[open]');
     await dlg.getByPlaceholder('Summer camp 2027').fill('Summer camp 2027');
@@ -16,6 +20,11 @@ module.exports = {
     await page.waitForFunction(() => /^#space\/s_[a-z0-9]+$/.test(location.hash));
     const where = await page.evaluate(() => location.hash);
     await seen(['Forty children, two weeks in July']);
+    // the name is the headline, the goal the line under it; the empty plan names no command
+    must((await page.locator('.space-head h1').innerText()).trim() === 'Summer camp 2027', 'the headline of the space is not its name');
+    must(await page.locator('.space-head .space-goal').isVisible(), 'the goal is not under the name');
+    must((await page.locator('[data-key="space-empty"]').innerText()).includes('make a new ticket in this space'), 'the empty plan does not say how to add work');
+    must(!(await page.locator('[data-key="space-empty"]').innerText()).includes('orch '), 'the empty plan names a command');
 
     // two tasks from the add line (Enter adds)
     const add = page.getByPlaceholder(/Add a task and press Enter/);

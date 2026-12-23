@@ -720,7 +720,19 @@ def _is_orch_copy(p: Path) -> bool:
     return worktrees.is_orch_copy(p)
 
 
-def trust_folder(name: str, root: Path, environ: Mapping[str, str] | None = None) -> str:
+def _is_copy_folder_of(p: Path, workspace: Path | None) -> bool:
+    """`p` is exactly the ticket copy folder `workspace` has for the ticket `p` is named after."""
+    from orch import worktrees
+
+    if workspace is None:
+        return False
+    group = worktrees.group_for(workspace, p.name)
+    return group is not None and group.resolve() == p.resolve()
+
+
+def trust_folder(
+    name: str, root: Path, environ: Mapping[str, str] | None = None, *, copy_of: Path | None = None
+) -> str:
     """Before a live start: tell the tool this folder is trusted, when its adapter declares how (live.trust).
     Returns "set", "already", "none" (nothing declared) or "skipped" (file missing, unreadable or changing).
 
@@ -730,8 +742,10 @@ def trust_folder(name: str, root: Path, environ: Mapping[str, str] | None = None
     if not t:
         return "none"
     # only the workspace the person set up with `orch init` (its consent), or a separate copy of it that orch
-    # made (it has no .orch/tickets of its own: the copy leaves the tracked .orch out), never any other folder
-    if not (orch_folder(root) or _is_orch_copy(root)):
+    # made (it has no .orch/tickets of its own: the copy leaves the tracked .orch out), never another one.
+    # ORCH-5188: with `copy_of`, the ticket's own copy folder of that several-projects workspace, which is
+    # in no registry while it is still empty (worktrees.group_for checks its place and owner)
+    if not (orch_folder(root) or _is_orch_copy(root) or _is_copy_folder_of(root, copy_of)):
         return "skipped"
     env = os.environ if environ is None else environ
     base = Path(env.get(t.get("dir_env") or "", "") or env.get("HOME") or Path.home())

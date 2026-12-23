@@ -697,7 +697,7 @@ def _passed_say(out: dict, passed: list[str]) -> dict:
 
 def _every_full(full: tuple[list[str], list[str]]) -> tuple[str, str | None]:
     reasons, wakes = full
-    why = "every subscription is at its limit" + (f" ({reasons[0]})" if reasons else "")
+    why = "every subscription is full or at its stop" + (f" ({reasons[0]})" if reasons else "")
     return why, (min(wakes) if wakes else None)
 
 
@@ -758,10 +758,12 @@ def _go(
         and not sub.use.active
         and not str(out.get("say", "")).startswith("Switched")
     ):
-        ran, why = (
-            _in_use(root, found) or a,
-            out.get("say") or why,
-        )  # no switch: it runs on the account in use
+        here = _in_use(root, found)  # no switch: it runs on the account in use, and the answer names that one
+        ran, why = here or a, out.get("say") or why
+        if here:
+            out["account"] = here["label"][:64]
+        else:
+            out.pop("account")  # an account Usage does not know: say none rather than the wrong one
     picker.routed(root, req, ran, kind, model or _family(req.get("model")), why, at)
     return out
 
@@ -775,7 +777,7 @@ def _in_use(root: Path, found) -> dict | None:
 
 
 _STOP = re.compile(
-    r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|switches early at) (?P<stop>[\d.]+)%(?P<soon>, reached in under .*)?"
+    r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|stops at|switches early at) (?P<stop>[\d.]+)%(?P<soon>, reached in under .*)?"
 )
 _WIN = {"5 hours": "5-hour", "week": "week"}
 
@@ -856,6 +858,7 @@ def _switch_for(
             "at": switching._iso(at),
         }  # the loop keeps it (ORCH-3841)
         memory.pop("would", None)
+        switching.switch_worked(memory, a)
         switching.mark_active(memory, sub.use.key)  # the next start's last look knows it (ORCH-3870)
         switching._write(switching.memory_path(root), memory)
         store._append_history(root, [row])
@@ -962,7 +965,7 @@ def needs_rows(root: Path) -> list[dict]:
         n = len(h.get("tickets") or [])
         text = str(h.get("why") or "")
         text += f" {n} ticket{'s' if n != 1 else ''} wait{'s' if n == 1 else ''}." if n else ""
-        text += " Raise the limit or allow another account for it on the Usage page."
+        text += " Raise a stop or limit, or allow another account for it on the Usage page."
         out.append(
             {
                 "id": f"usage:no-room-{kind}",
