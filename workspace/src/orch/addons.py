@@ -56,8 +56,8 @@ GITIGNORE_RE = re.compile(r"(?!/)(?![A-Za-z]:)(?!.*\.\.)(?!.*\\)[A-Za-z0-9_./* -
 PAGE_PATH_RE = re.compile(r"/[A-Za-z0-9_./-]{0,200}")
 TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
-    "ticket_view recommended gitignore runs_agents requires needs leave page "
-    "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
+    "ticket_view recommended gitignore runs_agents requires needs leave page ticket_links "
+    "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
     "ticket_panel rule_area".split()
 )
@@ -1784,6 +1784,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
     if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
         raise _bad('min_orch is a version such as "0.30"')
     _check_selfcheck(m)
+    _check_setup_check(m)
     if "merge_queue" in m:
         q = m["merge_queue"]
         if not isinstance(q, dict) or set(q) != {"read", "add"} or not all(map(_args_ok, q.values())):
@@ -2476,6 +2477,22 @@ def _check_selfcheck(m: dict) -> None:
         ):
             raise _bad("a [[selfcheck]] entry needs label, fails and args (the command after orch <name>)")
     m["selfcheck"] = sc
+
+
+def _check_setup_check(m: dict) -> None:
+    """[[setup_check]] of a manifest (ORCH-4729): the add-on's own row in the setup check (setupcheck.py)."""
+    rows = m.get("setup_check", [])
+    if not isinstance(rows, list) or len(rows) > 2:
+        raise _bad("setup_check has at most 2 entries")
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or set(row) != {"label", "args"}
+            or not _text_ok(row["label"], 40)
+            or not _args_ok(row["args"])
+        ):
+            raise _bad("a [[setup_check]] entry needs label and args (the command after orch <name>)")
+    m["setup_check"] = rows
 
 
 RUN_CARD_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30}")

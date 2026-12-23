@@ -161,6 +161,20 @@ function helperNeedsCard() {
     h('header', {className:'card-h row between'}, h('h3', {}, 'What helpers need'), when ? settingsText('span', {className:'meta', 'data-key':'settings-needs-when'}, 'Checked ' + when) : null),
     rows);
 }
+// Setup check (ORCH-4729, `orch doctor workspace`): is this workspace ready for its helpers, one row per part that is
+// on. To look at only: nothing here holds work, asks or notifies. Not looked at yet: no card.
+function setupCheckCard(settings) {
+  const d = settings?.setup_check, list = array(d?.rows);
+  if (snapshot || !list.length) return null;
+  const when = typeof age === 'function' ? age(d.checked_at) : '';
+  const rows = list.map(r => h('div', {className:'setting-row', 'data-key':'settings-setup-' + r.id},
+    h('div', {className:'row-label'}, settingsText('span', {}, r.label)),
+    h('div', {className:'row-value'}, settingsText('p', {}, r.fact), r.next ? settingsText('p', {className:'meta'}, r.next) : null),
+    h('div', {className:'row-action'}, r.ok === null ? null : h('span', {className:'badge ' + (r.ok ? 'done' : 'needs')}, r.ok ? 'Ready' : 'To do'))));
+  return h('section', {className:'card', id:'setup-check', 'data-key':'settings-setup-check'},
+    h('header', {className:'card-h row between'}, h('h3', {}, 'Setup check'), when ? settingsText('span', {className:'meta'}, 'Checked ' + when) : null),
+    rows);
+}
 // Share with team: off by default; on writes one short entry into the team's AGENTS.md (the orch files stay local).
 // Helpers at once (ORCH-16): no limit by default; a number makes the next helper wait in line until one is
 // finished. Saved on change, like the copies cap (a select, no typed words).
@@ -1280,7 +1294,7 @@ function settingsPage() {
     panel('people', [...peoplePanel(settings), terminalTypingCard(settings), shareCard(settings)]),
     panel('agent', [h('p', {className:'meta'}, 'Pick the helper tool to use. It is saved right away.'), h('div', {className:'stack'}, h('div', {className:'agent-cards', role:'radiogroup', 'aria-label':'Helper tool'}, agents),
       snapshot ? null : h('div', {className:'agent-foot', 'data-key':'settings-add-slot'}, h('button', {type:'button', className:'btn ghost sm', 'data-key':'settings-add-agent', 'data-action':'agent-add'}, '+ Add your own helper'))),
-      helperNeedsCard(), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
+      helperNeedsCard(), setupCheckCard(settings), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
       subscriptionStops(settings),
       typeof modelKindsCard === 'function' ? modelKindsCard(settings) : null,
       namedSection('prepare', 'New tickets', prepareCard(settings)),
