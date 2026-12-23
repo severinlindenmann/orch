@@ -958,11 +958,11 @@
     const [mi, hr, dom, mon, dow] = f, num = x => /^\d{1,2}$/.test(x);
     const at = () => String(hr).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
     const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const hours = /^\*\/(\d{1,2})$/.exec(hr), step = hours ? +hours[1] : 0;
+    if (num(mi) && step && 24 % step === 0 && step < 24 && dom === '*' && mon === '*' && dow === '*') return (step === 1 ? 'Every hour' : 'Every ' + step + ' hours') + ' at :' + String(mi).padStart(2, '0');
     const every = /^\*\/(\d{1,2})$/.exec(mi);
     if (every && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every ' + every[1] + ' minutes';
     if (num(mi) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every hour at :' + String(mi).padStart(2, '0');
-    const hours = /^\*\/(\d{1,2})$/.exec(hr), step = hours ? +hours[1] : 0;
-    if (num(mi) && step && 24 % step === 0 && step < 24 && dom === '*' && mon === '*' && dow === '*') return (step === 1 ? 'Every hour' : 'Every ' + step + ' hours') + ' at :' + String(mi).padStart(2, '0');
     if (!num(mi) || !num(hr) || mon !== '*') return raw;
     if (dom === '*' && dow === '*') return 'Every day at ' + at();
     if (dom === '*' && dow === '1-5') return 'Weekdays at ' + at();
