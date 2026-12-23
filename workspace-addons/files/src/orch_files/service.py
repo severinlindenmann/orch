@@ -187,6 +187,25 @@ def start(root: Path, port: int | None = None) -> dict:
     return {"pid": pid, "port": bound}
 
 
+def refresh_in_background(root: Path) -> bool:
+    """Bring the index up to date in a process of its own, which goes on when the search that asked for it is done
+    (ORCH-4755). False when it was not started (this is background work itself, or enough runs already)."""
+    from orch.procs import background_popen_kwargs, background_start
+
+    root = root.resolve()
+    with runfiles.open_append(_dir(root) / "index.log") as err:
+        return background_start(
+            root,
+            [sys.executable, "-P", "-m", "orch_files", "--dir", str(root), "index", "--json"],
+            env={**os.environ, "ORCH_ROOT": str(root)},
+            light=True,
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=err,
+            **background_popen_kwargs(),
+        )
+
+
 def stop(root: Path) -> str:
     """Return stopped, not running, or not verified; never signal an unverified process."""
     from orch.procs import stop_tree
