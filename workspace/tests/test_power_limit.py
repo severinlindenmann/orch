@@ -554,7 +554,7 @@ def test_doctor_names_the_limits_and_the_count(ws, run, monkeypatch):
     monkeypatch.setattr(procs, "_load_per_core", lambda: 0.3)
     helpers = (  # ORCH-2502: the helpers orch starts by itself, their limit and the count
         " It starts no more helpers by itself while 3 work, yours counted too (none works now); "
-        "change it with: orch config set workspace.auto_max <1-10>."
+        "change it with: orch config set workspace.auto_max <1-20>."
     )
     assert procs.power_words(ws) == (
         "orch runs at most 4 background tasks at once in this workspace (none runs now). "
