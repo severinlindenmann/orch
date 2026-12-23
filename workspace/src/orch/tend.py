@@ -37,10 +37,14 @@
 - ORCH-4650: a live session stopped on the tool's own question that it belongs to another account (Usage
   switched the subscription) is answered: it goes on with the account in use now.
 
-Every action is a line in the ticket's history. Nothing happens while automation is paused (`orch pause`). No
-daemon: a repeating automation script runs the pass. A session with input still waiting to go in, a running
-command (a CI watcher, a test run), helpers of its own still running in the background, a question on its
-screen, or a person who typed to it in its window in the last bgwork.TALK_MINUTES is never touched (ORCH-267).
+- ORCH-4845: a password or key kept for a Chat card whose time is over leaves the key store (chatkeys.settle),
+  also while automation is paused.
+
+Every action is a line in the ticket's history. Nothing else happens while automation is paused
+(`orch pause`). No daemon: a repeating script runs the pass. A session with input still waiting to go in, a
+running command (a CI watcher, a test run), helpers of its own still running in the background, a question on
+its screen, or a person who typed to it in its window in the last bgwork.TALK_MINUTES is never touched
+(ORCH-267).
 """
 
 from __future__ import annotations
@@ -55,6 +59,7 @@ from orch import (
     addons,
     bgwork,
     brake,
+    chatkeys,
     dispatcher,
     history,
     holders,
@@ -852,6 +857,8 @@ def run(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
 
 def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     now = time.time() if now is None else now
+    if not dry_run:
+        chatkeys.settle(root, now)  # also while paused: a password that is over is never kept for longer
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": queue(root)}
     state = _read_state(root)
@@ -1043,7 +1050,9 @@ def _nudge(root: Path, row: dict, state: dict, now: float) -> str:
             up = _move_up(root, tid, n)
     text = nudge_text(root, row["t"], row["idle_seconds"], row.get("since"), early)
     runs_live.send(root, tid, BY, text)
-    state[tid] = {"run": row["run"], "nudged_at": _iso(now), **({"early": True} if early else {})}
+    # the time of the last fresh start stays: one fresh start per RESTART_EVERY, also for the run it started
+    kept = {k: v for k, v in (state.get(tid) or {}).items() if k == "restarted_at"}
+    state[tid] = {**kept, "run": row["run"], "nudged_at": _iso(now), **({"early": True} if early else {})}
     if row.get("open"):
         return f"Sent the helper on: it stopped with open tasks (idle for {quiet}, stop {n})." + up
     return f"Reminded the helper: idle for {quiet} with nothing running" + (
