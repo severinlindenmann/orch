@@ -2,6 +2,7 @@ import contextlib
 import json
 import os
 import time
+from datetime import UTC, datetime
 
 from conftest import T, add_ticket, calls, runs_started
 
@@ -1057,3 +1058,23 @@ def test_a_pass_that_cannot_have_its_turn_starts_nothing_and_says_so(ws, capsys,
         assert len(waits) == 2 and runs_started(ws) == [] and capsys.readouterr().out == ""
     Scheduler(ws).run_forever(once=True)  # the lock ended with its holder: the next pass starts the helper
     assert runs_started(ws) == ["t_wake2722"]
+
+
+def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkeypatch):
+    """ORCH-4845: with no wait due and also while paused, nobody opening the chat."""
+    from orch import chatkeys
+
+    store = tmp_path / "chat-keys"  # never the key store of this computer
+    store.mkdir(mode=0o700)
+    monkeypatch.setattr(chatkeys, "_dir", lambda root, create: store)
+    pw = "not-a-real-password-4845"
+    ref = chatkeys.keep(ws, "Test login", pw, until="2099-01-01T18:00")["id"]
+    kept = chatkeys.keep(ws, "Test key", pw + "-2", "key")["id"]
+    s = Scheduler(ws)
+    s.tick(T(8))
+    assert pw in (store / f"{ref}.json").read_text()
+    (ws / ".orch/run").mkdir(parents=True, exist_ok=True)
+    (ws / ".orch/run/paused.json").write_text(json.dumps({"by": "human:x", "at": "2026-11-04T08:00:00Z"}))
+    s.tick(datetime(2099, 1, 2, tzinfo=UTC))
+    assert pw not in (store / f"{ref}.json").read_text()
+    assert pw in (store / f"{kept}.json").read_text()

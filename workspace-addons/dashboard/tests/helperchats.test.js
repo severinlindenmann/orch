@@ -234,3 +234,33 @@ test('Edit on a waiting message puts its @ picks back too', async () => {
   assert.equal(c.cwUi.mentions.map(m => m.id).join(), 'pr_anna000001');
   assert.equal(c.hcQueue.length, 0);
 });
+
+// ORCH-4845: a chat that did not start today is read once from /api/chat/one; its connection card works like today's
+test('a live card in yesterday\'s chat has Show, Copy and Delete, and the chat is read again after Delete', async () => {
+  const cid = CHATS[3].id, c = context({chats:[CHATS[3]]}, '#chat/' + cid);
+  c.chatUi.open = 'chat';
+  let ref = {kind:'connection', id:'ck_0123456789abcdef', card:'login', title:'Test login', label:'Password', rows:[], state:'ready'}, reads = 0, fail = false;
+  const base = Object.getPrototypeOf(c);
+  base.fetch = async url => {
+    assert.equal(url, '/api/chat/one/' + cid); reads += 1;
+    return {ok:!fail, json:async () => ({messages:[{id:cid, by:'you', text:'A login', chat:cid}, {id:'m_x00000000000000b', by:'helper', text:'Here', chat:cid, refs:[ref]}]})};
+  };
+  const card = () => nodes(c.chatRefs(c.hcMessages(cid)[1].refs, 'm')[0], () => true);
+  const has = what => card().some(n => n.attrs?.['data-chat-key'] === what);
+  await c.hcLoad(cid);
+  assert.ok(has('show') && has('copy') && has('delete'));
+  await c.hcLoad(cid);
+  assert.equal(reads, 1, 'nothing changed: not read again');
+  c.window.orchAct = async () => ({ok:true});
+  ref = {...ref, state:'deleted', undo_until:Date.now() / 1000 + 50};
+  await c.chatKeyClick({dataset:{id:ref.id, chatKey:'delete-yes'}});
+  const again = c.hcLoad(cid);
+  assert.equal(c.hcMessages(cid).length, 2, 'the texts stay on the page meanwhile');
+  await again;
+  assert.equal(reads, 2); assert.ok(has('undo') && !has('show'));
+  fail = true;
+  await c.chatKeyClick({dataset:{id:ref.id, chatKey:'undo'}});
+  await c.hcLoad(cid); await c.hcLoad(cid);
+  assert.equal(reads, 3, 'a failed read is not repeated on every draw');
+  assert.equal(c.hcMessages(cid).length, 2);
+});

@@ -58,7 +58,7 @@ def _state():
         "t_sess0005": {"running": False},
         "t_sess0009": {"running": False, "pending": 0, "last_activity": None, "claim": None},
         "t_sess0007": _run(
-            "waiting", "On hold", "Waiting for the pull request checks", live=False, hold="x y"
+            "waiting", "Waiting", "Waiting for the pull request checks", live=False, hold="x y"
         ),
     }
     return {"tickets": tickets, "runs": runs, "start_line": {"waiting": ["t_sess0008"], "why": None}}
@@ -91,7 +91,7 @@ def test_every_session_with_status_waits_lines_tool_model_and_open_time(tmp_path
     assert work["opened_at"] == "2026-11-17T20:00:00Z" and work["open_seconds"] == 1500
     assert work["closes_in_seconds"] == 1800 and work["tool"]
     assert (
-        hold["status"] == "working" and hold["word"] == "On hold" and hold["mode"] == "oneshot"
+        hold["status"] == "working" and hold["word"] == "Waiting" and hold["mode"] == "oneshot"
     )  # one step at a time: its log's last lines from the same read (ORCH-1797)
     assert hold["lines"] == ["t_sess0007 one", "t_sess0007 last"]
     assert {"kind": "hold", "what": "x y"} in hold["waiting_on"]
