@@ -83,7 +83,8 @@ async function write(page, text) {
   const browser = await headless.launch(chromium, {});
   const errors = [];
   const open = async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    // an address of its own: the relay takes 20 sign-in starts per address in ten minutes, and run.sh's earlier parts use them
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.40' } });
     const page = await ctx.newPage();
     page.on('pageerror', (e) => errors.push(String(e)));
     return page;
