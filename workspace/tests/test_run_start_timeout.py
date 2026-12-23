@@ -118,7 +118,7 @@ def test_run_status_polling_triggers_it(proj, new_ticket, run):
     code, out, err = run("run", "status", tid, "--json")
     assert code == 0, err
     assert runs.read(proj, tid) is None
-    assert tickets.load(proj, tid)["waiting_on"]["ref"].startswith("Couldn't start the agent")
+    assert tickets.load(proj, tid)["waiting_on"]["ref"].startswith("Couldn't start the helper")
 
 
 def test_a_fake_agent_that_never_starts_end_to_end(proj, new_ticket, monkeypatch):
@@ -298,7 +298,7 @@ def test_target_is_an_exact_name_for_capture_pane_and_kill_session(proj):
 
 def test_a_claim_made_by_hand_is_never_judged_as_a_failed_start(proj, new_ticket, run):
     """The sprint runner takes a ticket with `orch run claim` (no process of orch's): 35 false
-    'Couldn't start the agent' lines and four tickets stuck in Waiting while the work went on."""
+    'Couldn't start the helper' lines and four tickets stuck in Waiting while the work went on."""
     tid = new_ticket()
     code, _out, err = run("run", "claim", tid, "--json")
     assert code == 0, err
