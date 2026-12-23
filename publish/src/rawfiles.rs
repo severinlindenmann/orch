@@ -175,15 +175,7 @@ pub async fn post(
     // the id is all that protects the file
     let id = format!("f_{}", util::rand_id(ID_LEN));
     let mut part = PartFile::new(&st);
-    let n = api::receive(
-        &st,
-        body,
-        part.path(),
-        size,
-        size,
-        "More came in than announced.",
-    )
-    .await?;
+    let n = api::receive(&st, body, part.path(), size, "More came in than announced.").await?;
     if n != size {
         return Err(ApiError::invalid("The upload was interrupted."));
     }

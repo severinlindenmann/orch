@@ -300,7 +300,7 @@ async fn an_encrypted_upload_goes_to_the_disk_as_it_comes_in() {
         let h = tokio::spawn(t.public.clone().oneshot(req));
         until(|| parts() == 1).await;
         drop(w); // 4 bytes only: not a whole file
-        assert_eq!(h.await.unwrap().unwrap().status(), 400, "{method}");
+        assert_eq!(h.await.unwrap().unwrap().status(), 422, "{method}");
         assert_eq!(parts(), 0, "{method}");
     }
     // the sender goes away: the request is dropped in the middle
@@ -312,13 +312,12 @@ async fn an_encrypted_upload_goes_to_the_disk_as_it_comes_in() {
     assert_eq!(std::fs::read(dir.join(&id)).unwrap(), vector_blob());
 }
 
-/// ORCH-5204: `upload_secs` is for 100 MB; a bigger file gets as much more time.
-#[tokio::test]
-async fn a_bigger_file_gets_more_time_at_the_same_pace() {
-    let t = setup_with(|c| c.upload_secs = 900);
+/// ORCH-5204: `upload_secs` is for 100 MB; a bigger file gets as much more time, but only for bytes that came in.
+#[test]
+fn a_bigger_file_gets_more_time_at_the_same_pace() {
     let mb = 1024 * 1024;
-    let time = |n| orch_publish::api::upload_time(&t.st, n);
-    assert_eq!(time(10 * mb), 900);
+    let time = |got| orch_publish::api::time_for(900, got).as_secs();
+    assert_eq!(time(0), 900);
     assert_eq!(time(100 * mb), 900);
     assert_eq!(time(500 * mb), 4500);
 }

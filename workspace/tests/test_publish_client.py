@@ -109,6 +109,35 @@ def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
     srv.close()
 
 
+def test_a_refusal_in_the_middle_of_a_big_upload_is_read():
+    """ORCH-5204: "no room left" reaches the person, not "can't reach the server"."""
+    import socket
+    import threading
+
+    srv = socket.create_server(("127.0.0.1", 0))
+    msg = b'{"error":"quota_exceeded","message":"No room left. Delete some first."}'
+
+    def refuse():
+        c, _ = srv.accept()
+        with c:
+            c.recv(65536)
+            c.sendall(b"HTTP/1.1 507 X\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(msg) + msg)
+            c.shutdown(socket.SHUT_WR)
+            c.settimeout(1)
+            try:  # as Caddy does: a moment for the answer to arrive, then the line is cut
+                for _ in range(20):
+                    c.recv(65536)
+            except OSError:
+                pass
+
+    threading.Thread(target=refuse, daemon=True).start()
+    body = publish.Sealed(bytes(40 * 1024 * 1024), "a.bin", "application/octet-stream")
+    with pytest.raises(Refused, match="No room left") as e:
+        net.call("POST", f"http://127.0.0.1:{srv.getsockname()[1]}/v1/files", body=body, timeout=10)
+    assert e.value.status == 507
+    srv.close()
+
+
 def test_connect_saves_token_and_installs_skill(proj, run, pub):
     code, out, _ = connect(run, pub)
     assert code == 0 and "Pilatus Workspace" in out
