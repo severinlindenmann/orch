@@ -31,16 +31,20 @@ def _launcher_children(pid: int) -> list[int]:
 RUN_WITHIN_GRACE = 5.0  # after the kill: how long the output may still take to end
 
 
-def run_within(argv: list[str], *, timeout: float, capture_output: bool = True, **popen):
+def run_within(argv: list[str], *, timeout: float, capture_output: bool = True, input=None, **popen):
     """`subprocess.run(argv, capture_output=True, timeout=...)` whose timeout really ends the call AND the
     program (ORCH-3072). On Windows `subprocess.run` kills only the venv launcher and then reads the output
     with no limit, while the real Python behind it holds the output and keeps running: the caller hung, and
     the orch command it had given up on could still do its work later. Here the launcher's real-python child
     is ended too (not the rest of the tree: a helper it already started keeps running) and the last read is
-    limited. Raises subprocess.TimeoutExpired like `subprocess.run`."""
+    limited. `input`: what the program reads, as with `subprocess.run` (Popen itself takes no `input`: a
+    caller that handed one over got a TypeError here, on Windows only). Raises subprocess.TimeoutExpired like
+    `subprocess.run`."""
+    if input is not None:
+        popen["stdin"] = subprocess.PIPE
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **popen)
     try:
-        out, err = p.communicate(timeout=timeout)
+        out, err = p.communicate(input, timeout=timeout)
     except subprocess.TimeoutExpired:
         for child in _launcher_children(p.pid):  # the child first, while its parent still says whose it is
             with contextlib.suppress(OSError, subprocess.SubprocessError):
