@@ -222,6 +222,21 @@ def test_open_sessions_without_a_ticket_join_the_list_by_their_title(tmp_path, s
     assert got["t_sess0001"]["kind"] == ""
 
 
+def test_the_manager_that_needs_you_says_its_newest_question(tmp_path, screens):
+    """ORCH-4704: the tile said only 'Your answer'; the newest question is the one on top in the pane."""
+    st = _state()
+    asked = [
+        {"id": "q2", "text": "Old one?", "answer": None},
+        {"id": "q3", "text": "New  one?", "answer": None},
+    ]
+    st["sessions"] = [
+        {"id": "t_manager1", "kind": "manager", "title": "Manager", "open": True, "questions": asked},
+    ]
+    st["runs"]["t_manager1"] = _run("you", "Needs you", "Your answer")
+    man = {s["id"]: s for s in sessions.build(tmp_path, "orch", st, 2)}["t_manager1"]
+    assert (man["status"], man["question"]) == ("needs-you", "New one?")
+
+
 def test_a_manager_idle_for_days_is_idle_not_stuck_in_the_working_colour(tmp_path, screens):
     """ORCH-1471: the pinned Manager read 'Stuck' with the working dot after 20 idle minutes; it only waits for a person."""
     st = _state()

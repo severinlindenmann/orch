@@ -836,7 +836,7 @@ function livePaneBody(key, sess, label) {
       // ORCH-2199 (owner picks A a, H a): no lines about the session above the screen; tool, model, open time and Open
       // ticket are in the status pill's popover. The line stays only for a waiting question the card cannot show.
       h('p', {className:'live-now', 'data-live-now':'', hidden:true}),
-      sess.kind ? null : h('div', {className:'live-ask', 'data-live-ask':'', role:'group', 'aria-label':'Question for you', hidden:true}),
+      sess.kind === 'terminal' ? null : h('div', {className:'live-ask', 'data-live-ask':'', role:'group', 'aria-label':'Question for you', hidden:true}),
       sess.kind === 'terminal' ? null : h('div', {className:'live-end-idle', 'data-live-idle':'', role:'status', hidden:true}),
       typeof liveChatBox === 'function' ? liveChatBox(sess, label) : null,
       // the helper's browser, small and live (ORCH-1494): under the conversation, its newest line
@@ -955,11 +955,16 @@ function liveOkFill(box, id, live) {
   if (!term) btns.push(h('button', {type:'button', className:'btn ghost sm', 'data-live-view':'term', 'data-session':id, 'data-key':'live-ok-term'}, 'Open terminal'));
   if (btns.length) box.append(h('div', {className:'live-ask-opts'}, ...btns));
 }
+// ORCH-4704: a session without a ticket (Manager, Chat helper, Empty helper) has a hidden ticket the page does not list:
+// its open questions come with its row in state.sessions.
+function liveAskTicket(id) {
+  return ticketOf(id) || (Array.isArray(state?.sessions) ? state.sessions : []).find(x => x && x.id === id) || null;
+}
 function liveAskFill(box, id) {
   // a session that waits on a question its ticket does not carry here (yet) still shows the card, with the way to answer
   // it on the ticket (ORCH-1328: a split pane or the phone sheet showed only the bold words, nothing to press)
   // (a question the ticket answered already is not shown again while the sessions answer still names it)
-  const live = window.LiveSessions?.get(id) || null, t = ticketOf(id), words = x => String(x || '').split(/\s+/).join(' ').trim();
+  const live = window.LiveSessions?.get(id) || null, t = liveAskTicket(id), words = x => String(x || '').split(/\s+/).join(' ').trim();
   const asked = live?.status === 'needs-you' ? words(live.question) : '';
   if (liveAskSaid.has(id) && liveAskSaid.get(id) !== asked) liveAskSaid.delete(id);  // the helper moved on: a new ask shows again
   const known = asked && Array.isArray(t?.questions) && t.questions.some(x => x && words(x.text).slice(0, 300) === asked.slice(0, 300));  // orch sends the first 300 characters
@@ -1024,7 +1029,7 @@ function liveAskItem(box, id, q, i, started = false) {
     if (r.ok && q.lone) liveAskSaid.set(id, q.text);  // answered: not shown again while the sessions answer still names it
     liveAskPending.delete(slot);
     if (r.ok) liveAskDrafts.delete(slot);
-    else (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not send your answer.', () => { if (q.lone || ticketOf(id)?.questions?.some(x => x && x.id === q.id && x.answer == null)) send(text); }, 'Send again');  // the question and the typed words come back; Send again only while that question still waits
+    else (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not send your answer.', () => { if (q.lone || liveAskTicket(id)?.questions?.some(x => x && x.id === q.id && x.answer == null)) send(text); }, 'Send again');  // the question and the typed words come back; Send again only while that question still waits
     liveLayerFill();
     // the answer redraws the pane: the keyboard goes back into it again unless the person moved it out meanwhile
     const now = document.activeElement;
@@ -1033,6 +1038,9 @@ function liveAskItem(box, id, q, i, started = false) {
   wrap.append(h('p', {className:'live-ask-q'}, q.text));
   const why = liveAskWhy(q);
   if (why) wrap.append(h('p', {className:'meta live-ask-why', 'data-key':key('why')}, why));
+  // ORCH-4704: without a ticket page the plan of a plan card is read here, else its words are nowhere on the page
+  const plan = !ticketOf(id) && q.q?.card?.kind === 'plan' && Array.isArray(q.q.card.preview?.paras) ? q.q.card.preview.paras.filter(x => typeof x === 'string' && x.trim()) : [];
+  if (plan.length && window.FileViewer?.renderMd) wrap.append(h('div', {className:'live-ask-doc', 'data-key':key('plan'), tabindex:'0', role:'group', 'aria-label':'The plan'}, window.FileViewer.renderMd(plan.join('\n\n'))));
   // ORCH-3274: a run card answers with its own buttons (Run it now, or Run once for a command orch did not check)
   if (q.run && typeof runCardNode === 'function') {
     const node = runCardNode(id, q.q, {started});
