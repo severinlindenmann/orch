@@ -396,11 +396,18 @@ PUBLISH, RELAY = standin_publish(), standin_relay()
     )
 )
 
-from orch import pagelaunch
+from orch import mcpapps, pagelaunch
 from orch.pagesession import SELF
 
 from orch_dashboard.server import make_server
 
+
+def app_server(root, server, method, params):
+    """Stand-in for orch's MCP door (ORCH-4671): the connected server that answers an app's own calls."""
+    return {"content": [{"type": "text", "text": f"{server} {params.get('name') or params.get('uri')}"}]}
+
+
+mcpapps.VIA = app_server
 srv = make_server(WS, PORT, orch_bin=SELF)
 print(f"ready http://127.0.0.1:{PORT} {json.dumps(IDS)}", flush=True)
 
