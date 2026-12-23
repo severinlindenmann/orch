@@ -1536,6 +1536,67 @@ def find(
     return [{"kind": k, "line": ln} for (ln, k) in sorted(found)]
 
 
+_HUNK = re.compile(r"@@ -\d{1,9}(?:,(\d{1,9}))? \+\d{1,9}(?:,(\d{1,9}))? @@")
+# a page's tag on one line, not a script's: `<div data-key="start-line" class="menu">`
+_TAG = re.compile(r"<(?!/?script\b)/?[A-Za-z][^<>]*+>", re.I)
+_TAG_ATTR = re.compile(r"""(?<![^\s"'<>/=])[^\s"'<>/=]++\s*+=\s*+(?:"[^"]*+"|'[^']*+'|[^\s"'<>]++)""")
+# a web address in a text whose value is left out: `/inbox/<id>?token=whk_…&name=…`
+_LEFT_OUT = re.compile(r"[?&][\w-]{1,40}+=(?:[A-Za-z]{1,8}_)?(?:…|\.\.\.)(?=[&`'\")\s]|\Z)")
+
+
+def find_in_diff(diff: str, root: Path | None = None) -> list[dict]:
+    """find() for a git diff that goes to a reviewer, lines counted in the diff (ORCH-5039). The token
+    patterns and the stored keys read every line. The guess by name and value (`password: x`) reads only added
+    lines, each hunk as a file scan reads its file (is_code, is_markup, is_style by the name), and not in a
+    test file (is_test): its passwords are made up. The attributes of a page's tags are read as code, as in a
+    .vue file. A hunk is as long as its header says, so an added line that looks like a header stays a line of
+    its file. Every other line (headers, commit marks, anything unreadable) is read as text."""
+    found = {(f["line"], f["kind"]) for f in find(diff, root, labels=False, shape=True)}
+    lines = diff.split("\n")
+
+    def scan(part: list[int], name: str | None, cut: int = 1) -> None:
+        """part: line numbers in the diff; cut: the +, - or blank in front of a hunk's line."""
+        rows = [(n, _LEFT_OUT.sub("", lines[n - 1][cut:])) for n in part]
+        ways = [(rows, is_code(name))]
+        if is_markup(name):  # each attribute by itself: a page's long line holds many tags
+            attrs = [(n, a) for n, t in rows for tag in _TAG.findall(t) for a in _TAG_ATTR.findall(tag)]
+            ways = [([(n, _TAG.sub(" ", t)) for n, t in rows], False), (attrs, True)]
+        for read, code in ways:
+            text = "\n".join(t for _, t in read)
+            for h in find(text, shape=True, code=code, markup=is_markup(name), style=is_style(name)):
+                n = read[h["line"] - 1][0]
+                if not cut or lines[n - 1].startswith("+"):
+                    found.add((n, h["kind"]))
+
+    rest: list[int] = []
+    name = None
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        i += 1
+        rest.append(i)
+        if raw.startswith("diff --git "):
+            name = None
+        elif raw.startswith("+++ "):  # git ends a name with a blank by a tab and quotes one with umlauts
+            name = raw[4:].rstrip("\r\t").strip('"').removeprefix("b/")
+        m = _HUNK.match(raw)
+        if m is None:
+            continue
+        olds, news = (int(g) if g is not None else 1 for g in m.groups())
+        part: list[int] = []  # the file's new text
+        while i < len(lines) and (olds > 0 or news > 0) and lines[i][:1] in ("+", "-", " ", "\\"):
+            sign = lines[i][:1]
+            i += 1
+            olds -= sign in ("-", " ")
+            news -= sign in ("+", " ")
+            if sign in ("+", " "):
+                part.append(i)
+        if part and not is_test(name):
+            scan(part, name)
+    scan(rest, None, cut=0)
+    return [{"kind": k, "line": ln} for ln, k in sorted(found)]
+
+
 # the secret name right before a value: the name, a closing quote or bracket, the separator and an opening
 # quote; or a flag and its blank (`--token x`). The separator is needed, so no piece of a value reads as one.
 _NAME_BEFORE = re.compile(

@@ -524,6 +524,81 @@ def test_a_call_with_no_answer_or_a_secret_in_the_diff_hands_it_to_the_helper(tm
     assert ("helper", "t_sec2") in did and "2" not in secreview.read_verdicts(root)
 
 
+def _file_diff(name: str, *added: str) -> str:
+    body = "".join(f"+{ln}\n" for ln in added)
+    return (
+        f"diff --git a/{name} b/{name}\nindex 1111111..2222222 100644\n--- a/{name}\n+++ b/{name}\n"
+        f"@@ -1,2 +1,{1 + len(added)} @@\n unchanged\n-gone\n{body}"
+    )
+
+
+ORDINARY = (
+    _file_diff("web/app.js", "  const key = e.key;", "  const localKey = keyOf(row, 'id');")
+    + _file_diff("src/a.py", "    key = row.get(name)", "    token = make_token(user)")
+    + _file_diff("web/page.html", '<div class="menu" data-key="start-line"><p class="k">Hi</p></div>')
+    + _file_diff("docs/api.md", "Call `/webhook/<id>?token=…` or `/inbox/<id>?token=whk_…&name=…`.")
+    + _file_diff("tests/test_a.py", 'PASSWORD = "hunter2-Xk9vQ4"')
+)
+FAKE_TOKEN = "ghp_" + "A1b2C3d4" * 5
+
+
+@POSIX
+def test_ordinary_program_code_gets_the_first_look(tmp_path, monkeypatch):
+    # ORCH-5039: the diff was scanned as one plain text, so `const key = ...` started a full helper
+    from orch import secretscan
+
+    assert secretscan.find(ORDINARY) and secretscan.find_in_diff(ORDINARY) == []
+    root, did = _call_world(tmp_path, monkeypatch, 'echo \'{"verdict": "ok", "line": "fine"}\'\n')
+    monkeypatch.setattr(seccall, "_diff", lambda r, n, sha, since: (ORDINARY, [], ""))
+    seccall.main(root, "t_sec2", 2, H, None)
+    assert secreview.read_verdicts(root)["2"]["verdict"] == "ok" and not any(d[0] == "helper" for d in did)
+
+
+@POSIX
+def test_a_token_in_the_diff_of_a_code_file_still_gets_no_call(tmp_path, monkeypatch):
+    root, did = _call_world(tmp_path, monkeypatch, f'touch {tmp_path}/called\necho \'{{"verdict": "ok"}}\'\n')
+    diff = ORDINARY + _file_diff("src/b.py", f'    key = "{FAKE_TOKEN}"')
+    monkeypatch.setattr(seccall, "_diff", lambda r, n, sha, since: (diff, [], ""))
+    seccall.main(root, "t_sec2", 2, H, None)
+    assert ("helper", "t_sec2") in did and not (tmp_path / "called").exists()
+
+
+@pytest.mark.parametrize(
+    "diff",
+    [
+        _file_diff("tests/test_a.py", f'T = "{FAKE_TOKEN}"'),  # a whole token counts in a test file too
+        _file_diff("src/a.py", "x = 1").replace("-gone", f'-T = "{FAKE_TOKEN}"'),  # and on a removed line
+        _file_diff("src/a.py", "x = 1").replace(" unchanged", f' T = "{FAKE_TOKEN}"'),
+        _file_diff("src/a.py", 'password = "hunter2-Xk9vQ4mZ7"'),
+        _file_diff("src/a.py", "password = (", '    "hunter2-Xk9vQ4mZ7"', ")"),  # value on the next line
+        _file_diff("deploy/app.env", "DB_PASSWORD=hunter2Xk9vQ4mZ7"),
+        _file_diff("web/page.html", '<input data-password="hunter2-Xk9vQ4mZ7">'),
+        _file_diff("web/page.html", "<p>password: hunter2Xk9vQ4mZ7</p>"),
+        # an added line that looks like a file header does not rename the file after it
+        _file_diff("deploy/app.env", "++ b/tests/test_a.py", "DB_PASSWORD=hunter2Xk9vQ4mZ7"),
+        "password: hunter2Xk9vQ4mZ7\n",  # no diff at all: read as text
+    ],
+)
+def test_a_secret_in_a_diff_is_found(diff):
+    from orch import secretscan
+
+    assert secretscan.find_in_diff(diff)
+
+
+def test_a_stored_key_in_a_diff_is_found_and_unreadable_keys_stop_it(tmp_path, monkeypatch):
+    from orch import phone_results, secretscan
+
+    class Hider:
+        def hide_text(self, t):
+            return t.replace("plainstoredvalue", "[hidden]")
+
+    diff = _file_diff("tests/test_a.py", "x = 'plainstoredvalue'")
+    monkeypatch.setattr(phone_results, "value_hider", lambda r: Hider())
+    assert [h["kind"] for h in secretscan.find_in_diff(diff, tmp_path)] == ["stored-key"]
+    monkeypatch.setattr(phone_results, "value_hider", lambda r: None)
+    assert [h["kind"] for h in secretscan.find_in_diff(diff, tmp_path)] == ["keys-unreadable"]
+
+
 @POSIX
 def test_a_call_for_a_head_that_moved_on_records_nothing(tmp_path, monkeypatch):
     root, did = _call_world(tmp_path, monkeypatch, 'echo \'{"verdict": "ok"}\'\n')
