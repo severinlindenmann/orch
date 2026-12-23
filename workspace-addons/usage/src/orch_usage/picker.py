@@ -271,7 +271,7 @@ def _room(s: dict, need: float, starts: dict, day: str) -> tuple[bool, str]:
     if not s.get("on", True):
         return False, "off"
     if s.get("at_limit"):
-        return False, "at its limit"
+        return False, "at its limit" if s.get("type") in MONEY_TYPES else "at its stop"
     if s.get("type") in MONEY_TYPES:
         left = s.get("left")
         if left is not None:

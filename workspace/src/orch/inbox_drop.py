@@ -158,6 +158,12 @@ def _rows(root: Path) -> dict[str, dict]:
     return {e["id"]: e for e in inbox_sorted.items(root)}
 
 
+def is_own(e: dict) -> bool:
+    """The item came by a person's own way in. A received message only from their phone's id: what a sender
+    writes about its source is not proof."""
+    return e.get("source") in OWN and (e.get("type") == "drop" or str(e.get("from") or "").startswith("ph_"))
+
+
 def _is_drop(e: dict) -> bool:
     return e.get("type") == "drop" or bool(e.get("batch"))
 
@@ -627,6 +633,8 @@ def put(
         if not new:
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), *new][-50:]
+        if any(not is_own(e) for e in todo):
+            r["outside"] = True  # never started by itself from Backlog (dispatcher.refill)
         tickets.add_history(tk, BY, note, VIA, chat=True)
         senders = {e.get("from") for e in todo if e.get("source") == "workspace"}
         asks = [a for a in r.get("asks") or [] if isinstance(a, dict)]
@@ -664,6 +672,31 @@ def put(
     return res
 
 
+def _refuse_unsavable(root: Path, items: list[dict]) -> None:
+    """ORCH-4726: refused before a ticket is made when `put` could keep none of the items on it (it left an
+    empty ticket behind). One item that can be kept is enough: the others wait in the Inbox, as with put."""
+    from orch import inbox_place
+
+    failed = []
+    for e in items:
+        bad = []
+        for name, p in _saved(root, e):
+            try:
+                tickets.attach_check(
+                    name, p.read_bytes(), originals=True, any_type=inbox_place.any_type(e, "person")
+                )
+            except (Refused, OSError, ValueError) as err:
+                bad.append(f"{name} ({str(err).splitlines()[0][:300]})")
+        if not bad:
+            return
+        failed += bad
+    if failed:
+        raise Refused(
+            "No ticket was made: none of the files can be saved on one. They stay in the Inbox. "
+            + "; ".join(failed)
+        )
+
+
 def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
     """A person makes one new ticket from Inbox items: its title (default: the words of the first item, else
     "Files from the Inbox"), then the items on it as one note. Only a person makes tickets from the Inbox:
@@ -680,7 +713,10 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         words = next((e.get("summary") for e in items if not e.get("files") and e.get("summary")), "")
         n = sum(1 for e in items if e.get("files"))
         name = (words or f"{n} file{'s' if n != 1 else ''} from the Inbox")[:120]
-    t = tickets.create(root, name, by)
+    _refuse_unsavable(root, items)
+    # the mark is in the ticket's first write: no moment where it looks like the person's own words
+    ext = tickets.outside_ext() if any(not is_own(e) for e in items) else None
+    t = tickets.create(root, name, by, ext=ext)
     res = put(root, [e["id"] for e in items], t["id"], how="person", by=by, reason="new")
     asked = [e for e in items if e["id"] in res["put"] and e.get("source") == "workspace"]
     asked = [e for e in asked if isinstance(e.get("relay_message"), str)]

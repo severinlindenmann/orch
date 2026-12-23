@@ -480,6 +480,8 @@ function loadArtifacts(t, selected, parentId = null) {
   artifactData.set(t.id, {...hit, busy:true});
   fetch('/api/artifacts/' + encodeURIComponent(t.id)).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
     const before = JSON.stringify(artifactData.get(t.id)?.data);
+    // a read that failed (the network blinked, the dashboard restarts) keeps the list already shown; the next read is due as usual
+    if (data == null && before !== undefined && before !== 'null') { artifactData.set(t.id, {at:Date.now(), data:JSON.parse(before)}); return; }
     artifactData.set(t.id, {at:Date.now(), data});
     if (JSON.stringify(data) === before) return;
     if (parentId) { if (route().kind === 'ticket' && ticketOf(route().id)?.id === parentId) subFilesRender(); return; }
@@ -1128,6 +1130,11 @@ async function taskEditSave(tid, cid) {
   if (mode === 'text' && (!value || value === task.text)) { taskEditEnd(); return; }
   taskEdit.busy = true;
   const r = mode === 'reason' ? await act('check.wont_do', {ticket:tid, check:cid, reason:value}) : await act('check.edit', {ticket:tid, check:cid, text:value, was:task.text});
+  if (taskEdit.tid !== tid || taskEdit.cid !== cid) {  // the person edits another task by now: that box stays as it is
+    locks.delete(taskEditKey(tid, cid));
+    if (!r.ok) window.orch.toast(changeError(r), 'error'); else render();
+    return;
+  }
   taskEdit.busy = false;
   if (!r.ok) { window.orch.toast(changeError(r), 'error'); return; }  // the field stays, with what was typed
   taskEditEnd();
@@ -3203,7 +3210,8 @@ function ticketStartWhenCard(t) {
     const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
     const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
     const other = tickets().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
-    const now = other ? (other.key || other.id) + ' is ' + window.DashHelpers.statusWord(other.status, other.started) + ' now.' : 'That ticket is not found here.';
+    // ORCH-5104: the word of that ticket's own chip: one that only waits is Waiting, never Needs you
+    const now = other ? (other.key || other.id) + ' is ' + statusWord(other) + ' now.' : 'That ticket is not found here.';
     const clear = async (start) => {
       const r = await act('ticket.patch', {ticket:t.id, data:{status:'ready'}, if_revision:t.revision});
       if (!r?.ok) return;
@@ -3354,6 +3362,7 @@ function detail(t) {
   // Send back under the result. The full history is on Activity, the chat on Ticket chat; the conversation (O-07
   // improved) on its own tab beside Overview.
   const overview = [
+    typeof serverSigninNotices === 'function' ? serverSigninNotices(t) : null,
     ticketBringBackRow(t),
     ticketPreviewServices(t),
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
@@ -3713,6 +3722,14 @@ function flushPending() {
 addEventListener('pagehide', flushPending);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPending(); });
 function mountQuestion(host, q, context = {}) {
+  // ORCH-5315: a merge card takes no typed answer; wherever its question would get a box, it gets the way to its card
+  const raw = array(ticketOf(q.ticket)?.questions).find(x => x && x.id === q.id);
+  if (typeof mergeAsk === 'function' && mergeAsk(raw)) {
+    const link = ticketCardLink({id:q.ticket}, raw);
+    link.addEventListener('click', () => { if (context.dialog) window.orch.close(context.dialog); });
+    host.replaceChildren(link);
+    return;
+  }
   let sendAnswer;
   // ORCH-4616: the question as the page holds it now; a taken-back one is closed, its card has nothing left to do
   const takenBack = () => !!array(ticketOf(q.ticket)?.questions).find(x => x && x.id === q.id)?.taken_back;
@@ -4006,6 +4023,27 @@ async function runEmbedAct(req) {
 }
 addEventListener('message', e => { const req = embedActRequest(e); if (req) runEmbedAct(req); });
 
+// Sign in on a shipped add-on page's row (Skills, ORCH-4619): the page names one of the workspace's servers and what to
+// call it; the dashboard opens its own Sign in window (pages/serversignin.js), only right after the person's click, and
+// tells the page when the person is signed in. Nothing of the sign-in itself ever goes to the page.
+const EMBED_SERVER = /^[a-z0-9_][a-z0-9_-]{0,63}$/;
+function embedSigninRequest(e) {
+  const data = e && e.data;
+  if (!data || typeof data !== 'object' || data.type !== 'orch.signin') return null;
+  const shown = shippedFrame(e);
+  if (!shown || typeof data.id !== 'string' || !EMBED_IDEA_ID.test(data.id)) return null;
+  if (typeof data.server !== 'string' || !EMBED_SERVER.test(data.server)) return null;
+  const label = typeof data.label === 'string' && data.label.trim() && data.label.length <= 80 && !EMBED_ACT_HIDDEN.test(data.label) ? data.label.trim() : data.server;
+  return {...shown, id:data.id, server:data.server, label, clicked:personClicked()};
+}
+function runEmbedSignin(req) {
+  const reply = msg => { try { req.frame.contentWindow?.postMessage({...msg, id:req.id}, '*'); } catch (_) { /* The page was left. */ } };
+  if (!req.clicked) return reply({type:'orch.act.failed', error:NO_CLICK});
+  if (document.querySelector('dialog[open]')) return;
+  serverSignin({name:req.server, label:req.label}, {done:() => reply({type:'orch.act.done', answer:{changed:true}})});
+}
+addEventListener('message', e => { const req = embedSigninRequest(e); if (req) runEmbedSignin(req); });
+
 // Save in a shipped add-on page's editor (Skills, ORCH-840): the shown page names an opaque item id of ITS add-on,
 // the revision it loaded and the text. Only right after the person's own click (Save), one at a time. The dashboard
 // runs `orch <that add-on> act save --value=<revision> -- <id>` with the text on stdin; the add-on resolves the id,
@@ -4131,12 +4169,12 @@ async function sendEmbedMessage(req) {
   embedSendBusy = true;
   try {
     const r = await sendAndStart(req.ticket, req.text);
-    reply(r.ok ? {type:'orch.send.done', ticket:req.ticket, delivered:r.delivered, queued:r.queued, started:r.started} : {type:'orch.send.failed', error:r.error});
+    reply(r.ok ? {type:'orch.send.done', ticket:req.ticket, delivered:r.delivered, queued:r.queued, started:r.started, busy:r.busy} : {type:'orch.send.failed', error:r.error});
   } finally { embedSendBusy = false; }
 }
 // The person's words to the agent on a ticket (`run.send`), and an agent started when none is on it (`run.start`):
 // the Factory page's Plan the run / Ask for changes, and the same buttons on Home and Review (ORCH-479).
-// {ok, delivered, queued, started} or {ok:false, error}.
+// {ok, delivered, queued, started, busy} or {ok:false, error}.
 async function sendAndStart(ticket, text) {
   const sent = await act('run.send', {ticket, text});
   if (!sent.ok) return {ok:false, error:String(sent.text || '').slice(0, 300)};
@@ -4149,7 +4187,8 @@ async function sendAndStart(ticket, text) {
   // words itself, and a second start would only be refused (422) and toast an error.
   const nothingOn = r.state === 'none' && !delivered;
   const started = nothingOn ? await act('run.start', {ticket}) : null;
-  return {ok:true, delivered, queued, started:!!started?.ok};
+  // busy: a helper is on the ticket, or every helper place is in use and the start waits in line (act: queued)
+  return {ok:true, delivered, queued, started:!!started?.ok, busy:!nothingOn || !!started?.queued};
 }
 addEventListener('message', e => { const req = embedSendRequest(e); if (req) sendEmbedMessage(req); });
 

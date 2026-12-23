@@ -1000,6 +1000,11 @@ a.helper-title:hover{text-decoration:underline}
 @media(min-width:721px){.phone-only{display:none!important}}
 @media(max-width:720px){.wide-only{display:none!important}}
 
+/* Whose account signed in (ORCH-4619, owner picked draft A): the letter of the service, the account, the service's name.
+   In the Sign in window, above Use another account and Use this account. A long address wraps, never cut: it is read. */
+.account-box{display:flex;align-items:center;gap:var(--s3);padding:var(--s3);border:1px solid var(--border);border-radius:var(--radius)}
+.account-box>.grow{min-width:0;overflow-wrap:anywhere}
+
 /* Short rows (ORCH-73, phone ticket list): a group card of one-line rows, number and title, one fact, one thing on the
    right (a steps pill, a chip or an Answer button). UI.shortGroup builds it. */
 .short-group{margin-bottom:var(--s4)}
@@ -3789,8 +3794,9 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 /* Usage, overview first and one Save (ORCH-83, owner picked draft C, 6 Dec). The overview: every account as a short tile
    (.usage-tile; a subscription with a ring at the window nearest its limit, .usage-ring, warning colour from 2 points
    under it), groups with a heading line (.usage-lh), the accounts beside the API credits (.usage-ov), then Kinds of work,
-   History and How work is spread side by side (.usage-ov2). Change rules: one compact row per account (.usage-erow: the
-   order, the switch and the name; the limits; kinds of work, model, end and its own buttons). A change only marks its
+   and History side by side (.usage-ov2; How work is spread is hidden until it applies, ORCH-4914). Change rules: one compact row per account (.usage-erow: the
+   order, the switch and the name; where it stops, one .usage-stoprow per window and
+   model week, or its limits; kinds of work, model, end and its own buttons). A change only marks its
    field (.is-changed under .usage-edit: a quiet mint tint, a dashed outline round a group of choices, never red); the
    kit's .bulk-bar as the one Save bar (.usage-bar) lists the changes, the what-if line and Discard / Save. */
 .usage-ov{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s4);align-items:start}
@@ -3810,7 +3816,8 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .usage-ring.is-near{background:conic-gradient(var(--warning) calc(var(--p) * 1%),var(--surface-3) 0)}
 .usage-ring>span{display:grid;place-items:center;width:calc(var(--s9) - 12px);height:calc(var(--s9) - 12px);border-radius:50%;background:var(--surface);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
 .usage-adds{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
-.usage-ov2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr);gap:var(--s4);align-items:start}
+.usage-ov2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:var(--s4);align-items:start}
+.usage-ov2>:only-child{grid-column:1/-1}
 .usage-ov2 .list-row{min-height:36px;padding-block:var(--s1)}
 .usage-when{flex:none;min-width:7.5em;font-variant-numeric:tabular-nums}
 .usage-editnote{margin:0;border-left:2px solid var(--brand)}
@@ -3824,6 +3831,14 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .usage-e-x{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
 .usage-e-form{grid-column:1/-1}
 .usage-limrow{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);padding:2px}
+.usage-stoprow{display:grid;grid-template-columns:6em auto calc(var(--s9) + var(--s4)) auto minmax(5.5em,auto);align-items:center;gap:var(--s1) var(--s2);padding:2px;font-size:13px}
+.usage-stoprow .usage-num{width:100%}
+.usage-stoprow .meta{white-space:nowrap}
+@media (max-width:380px){  /* what it was goes under the field: five columns do not fit */
+ .usage-stoprow{grid-template-columns:5.5em auto calc(var(--s9) + var(--s4)) 1fr}
+ .usage-stoprow .meta:last-child{grid-column:3/-1}
+ .usage-stoprow .meta:last-child:empty{display:none}
+}
 .usage-num{width:var(--s9);min-height:32px;padding:4px var(--s2);text-align:right;font-variant-numeric:tabular-nums}
 .usage-sel{width:auto;max-width:15em;min-height:32px;padding:4px var(--s2);font-size:13px;line-height:18px}
 .usage-order{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:var(--r1)}
@@ -3864,27 +3879,10 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
  .usage-bar .bulk-actions{margin-left:auto}
  .usage-bar .bulk-actions .btn{min-height:36px}
 }
-/* ORCH-4397 (owner picked draft D, 18 Dec): where each subscription stops taking new helpers, and which account each
-   helper started on today. .stop-bar: used now (--used) with a line where it stops (--stop; .is-none: no stop,
-   .is-near 2 points under it, .is-at at or past it). .stop-row: one window or model of a subscription in Settings (its
-   name and reset; the bar and how far it is; the Stop at field with a Saved mark, .stop-saved). .stop-past: the line
-   under a bar that is past its stop. .split-bar: today's starts per account as parts of one bar (data-tone 1..3, never
-   the teal and amber of the use bars) with its legend (.split-legend, .split-key). .start-row: one helper start (time,
+/* ORCH-4397 (owner picked draft D, 18 Dec): which account each helper started on today. .split-bar: today's starts
+   per account as parts of one bar (data-tone 1..3, never the teal and amber of the use bars) with its legend (.split-legend, .split-key). .start-row: one helper start (time,
    ticket, why) with its model and account chips (.acc-chip with the account's tone). */
 .usage-tiles:has(>.usage-tile.is-sub){grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))}
-.stop-bar{--used:0;--stop:100;position:relative;display:block;height:var(--s2);border-radius:var(--s1);background:var(--surface-3)}
-.stop-bar-fill{position:absolute;inset:0 auto 0 0;width:calc(min(var(--used),100) * 1%);border-radius:var(--s1);background:var(--brand)}
-.stop-bar.is-near .stop-bar-fill,.stop-bar.is-at .stop-bar-fill{background:var(--warning)}
-.stop-bar-line{position:absolute;top:calc(var(--s1) * -1);bottom:calc(var(--s1) * -1);left:calc(var(--stop) * 1%);width:2px;margin-left:-1px;border-radius:1px;background:var(--text);box-shadow:0 0 0 2px var(--surface)}
-.stop-bar.is-none .stop-bar-line{display:none}
-.stop-row{display:grid;grid-template-columns:168px minmax(0,1fr) 296px;gap:var(--s2) var(--s5);align-items:center;padding:var(--s3) var(--s4)}
-.stop-row+.stop-row,.card-h+.stop-row{border-top:1px solid var(--border)}
-.stop-row-l{display:grid;gap:2px;min-width:0}
-.stop-row-m{display:grid;gap:var(--s2);min-width:0}
-.stop-box{display:flex;align-items:center;justify-content:flex-end;gap:var(--s2);min-width:0;white-space:nowrap}
-.stop-box .usage-num{width:calc(var(--s9) + var(--s5))}
-.stop-saved{order:-1}
-.stop-past{color:var(--warning)}
 .split-bar{display:flex;gap:2px;height:var(--s5);border-radius:var(--r1);overflow:hidden}
 .split-seg{flex:var(--n) 1 0;display:grid;align-items:center;min-width:0;padding-inline:var(--s2);font-size:12px;font-weight:600;color:var(--on-brand);white-space:nowrap;overflow:hidden}
 .split-seg[data-tone="1"],.split-key[data-tone="1"]{background:var(--info)}
@@ -3905,11 +3903,6 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .start-why::after{content:":"}
 .start-row-c{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s1);flex:none;max-width:50%}
 @media (max-width:720px){
- .stop-row{grid-template-columns:minmax(0,1fr);gap:var(--s2)}
- .stop-row-l{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s1) var(--s2)}
- .stop-box{justify-content:flex-start}
- .stop-box .stop-saved{order:1}
- .stop-box .usage-num{width:calc(var(--s9) + var(--s7))}
  .start-row{flex-wrap:wrap}
  .start-row-t{flex-basis:calc(100% - 5em)}
  .start-row-c{max-width:none;justify-content:flex-start;padding-left:calc(3.25em + var(--s3))}
@@ -4535,6 +4528,12 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .swipe-part-text{display:grid;gap:4px;min-width:0}
 .swipe-part-text p{margin:0;font-size:14px;line-height:20px;overflow-wrap:anywhere}
 .swipe-part-text p.meta{font-size:13px;line-height:18px}
+/* ORCH-4902: finished results in one list: the same rows, each with Look at its right */
+.swipe-results .swipe-part{align-items:center}
+.swipe-results .swipe-part-text{flex:1}
+.swipe-results .swipe-part>.btn{flex:none}
+/* the suggested answer's own look (box-shadow:none) hid its keyboard focus ring */
+.swipe .swipe-act.suggested:focus-visible{box-shadow:var(--focus-ring)}
 .swipe-part-proof{display:flex;flex-wrap:wrap;gap:6px}
 /* the card's own body of a check, a merge or a plan lines up with the head and the preview (margins as .swipe-preview) */
 .swipe-card>:is(.swipe-parts,.swipe-merge,.swipe-plan){margin:0 var(--s5) var(--s3)}

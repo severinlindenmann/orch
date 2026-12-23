@@ -207,8 +207,13 @@ function png(name) {
   await page.locator('#b-list .qcard', { hasText: 'Order the docking stations' }).getByRole('button', { name: 'Write your own' }).click();
   await page.locator('#b-list textarea[name=text]').fill('Only for the two ThinkPads.');
   await page.locator('#b-list').getByRole('button', { name: 'Send answer' }).click();
-  await page.getByText('Answer sent.').waitFor();
-  const own = (await inboxOf(dev)).find((m) => m.type === 'answer' && m.body.answer === 'Only for the two ThinkPads.');
+  // The "Answer sent." of the answer before stays on screen for 5 s, so it is no proof that this answer went
+  // out: the inbox was read before the answer arrived in 2 merge queue groups on 22 Dec (ORCH-4837). Wait for
+  // the answer itself.
+  let own;
+  for (const end = Date.now() + 10000; !own && Date.now() < end; own || await new Promise((r) => setTimeout(r, 200))) {
+    own = (await inboxOf(dev)).find((m) => m.type === 'answer' && m.body.answer === 'Only for the two ThinkPads.');
+  }
   must(!!own, 'Write your own: the typed answer reached the workspace');
   await page.locator('#b-list .empty-state', { hasText: 'Nothing waits for you' }).waitFor({ timeout: 20000 });
   must(true, 'Needs you is empty once everything is answered');

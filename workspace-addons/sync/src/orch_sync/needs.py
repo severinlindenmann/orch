@@ -7,7 +7,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import approval, cli, paths, pause, problems
+from . import approval, cli, paths, pause, problems, safecopy
 
 
 def action(label, verb=None, target=None, *, review=None, op=None, later=False, view=None):
@@ -595,6 +595,35 @@ def rows(root):
                     ),
                     action("Keep", "keep-address", "remote"),
                 ],
+            )
+        )
+    copy = safecopy.status(root)
+    if safecopy.late(root):
+        out.append(
+            row(
+                "copy",
+                "late",
+                "Your encrypted copy was not made for 3 days or more. "
+                + (copy["last_error"] or "Backup may not be running: orch sync start"),
+                copy["last_ok"] or copy["since"],
+                "orch sync copy now",
+                None,
+                title="Encrypted copy",
+                tone="warn",
+            )
+        )
+    if copy["on"] and not copy["code_seen"]:
+        out.append(
+            row(
+                "copy",
+                "code",
+                "Write down the recovery code of your encrypted copy. Without it nobody can read the copy, not "
+                "even you. It is in Settings, Backup: press Show code.",
+                copy["since"],
+                "orch sync copy code",
+                None,
+                title="Encrypted copy",
+                tone="needs-you",
             )
         )
     if _needs_move(root):
