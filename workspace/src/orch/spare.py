@@ -51,7 +51,7 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
-from orch import safegit, statefile
+from orch import safegit, statefile, term
 from orch.errors import Refused
 
 SCHEMA = "orch.spare/1"
@@ -63,7 +63,7 @@ MAX_COMPUTERS = 20
 SESSIONS_DEFAULT = 2
 SESSIONS_MOST = 20
 LOAD_PER_CORE = 1.25  # the dispatcher's own number for "no new helper" (dispatcher.LOAD_PER_CORE)
-MIN_DISK_GB = 10.0  # a checkout plus what a build writes
+MIN_DISK_GB = 5.0  # as for a helper started here (runs_live.DISK_STOP_GB)
 MIN_MEM_GB = 2.0  # on the spare computer; unknown (macOS) does not hold a start
 HOME_MIN_MEM_GB = 1.0  # here; unknown (macOS, Windows) does not hold a start
 MAX_HOURS = 12.0  # then the session is stopped and what it did so far comes back
@@ -503,7 +503,7 @@ def fetch(c: dict, job: str, top: Path, work: Path) -> tuple[int, Path | None]:
 
 def _stdin_bytes() -> bytes:
     try:
-        return b"" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read()
+        return b"" if sys.stdin is None or term.is_terminal(sys.stdin) else sys.stdin.buffer.read()
     except (OSError, ValueError):
         return b""
 
