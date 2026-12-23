@@ -9,7 +9,8 @@ chat starts at a person's message with `convo_start`, else the first message eve
 
 What the person does to a chat (name, pin, delete with Undo, Good / Not good on an answer, read marks, the
 ticket, space or epic it became) is kept in `.orch/chat/chats.json` under the Chat lock. Deleting a chat only
-takes it off the list (Undo puts it back); its words stay in the day files, as History always did.
+takes it off the list (Undo puts it back); its words stay in the day files, as History always did. A message
+that would land in a deleted chat goes to a new one (`next` on the deleted chat's row, ORCH-4845).
 """
 
 from __future__ import annotations
@@ -130,16 +131,33 @@ def newest_chat(root: Path, messages: list[dict] | None = None, person_only: boo
 def chat_for_record(root: Path, mid: str, by: str, via: str, convo_start: bool, reply_to: str | None) -> str:
     """The chat a message that is being recorded belongs to (chat.record calls this under the Chat lock).
     A new conversation starts its own chat; an answer goes to the chat of the message it answers, else to the
-    chat the person wrote in last (the helper answers what they asked); anything else joins the newest chat."""
+    chat the person wrote in last (the helper answers what they asked); anything else joins the newest chat.
+    Never a deleted chat, which nobody sees: the message starts a new one instead (_not_deleted)."""
     if by == "you" and convo_start:
         return mid
     recent = _all(root, 7)
     if reply_to and (c := chat_of(root, reply_to, recent)):
-        return c
+        return _not_deleted(root, c, mid)
     if by == "helper" or via == "helper":
         if c := newest_chat(root, recent, person_only=True):
-            return c
-    return newest_chat(root, recent) or mid
+            return _not_deleted(root, c, mid)
+    return _not_deleted(root, newest_chat(root, recent) or mid, mid)
+
+
+def _not_deleted(root: Path, cid: str, mid: str) -> str:
+    """`cid`, or for a deleted chat the one its later messages go to: the first of them (mid) starts it, the
+    next ones join it. Called under the Chat lock."""
+    d = read_meta(root)
+    seen: list[str] = []
+    while (d["chats"].get(cid) or {}).get("deleted_at"):
+        seen.append(cid)
+        after = d["chats"][cid].get("next")
+        cid = after if isinstance(after, str) and after and after not in seen else mid
+    if cid == mid and seen:
+        for old in seen:
+            d["chats"][old]["next"] = mid
+        _write_meta(root, d)
+    return cid
 
 
 @functools.lru_cache(maxsize=4096)
@@ -148,16 +166,16 @@ def _clip(text: str, n: int) -> str:
     return phone_view._clip(text, n)
 
 
-def title_of(msgs: list[dict], meta: dict | None = None) -> str:
+def title_of(msgs: list[dict], meta: dict | None = None, n: int = TITLE_MAX) -> str:
     named = (meta or {}).get("title")
     if isinstance(named, str) and named.strip():
-        return named.strip()[:TITLE_MAX]
+        return named.strip()[:n]
     first = next((m for m in msgs if is_person(m) and str(m.get("text") or "").strip()), None)
     first = first or next((m for m in msgs if str(m.get("text") or "").strip()), None)
     text = " ".join(str((first or {}).get("text") or "").split())
     if not text and first and first.get("files"):
         text = str(first["files"][0].get("name") or "")
-    return _clip(text or "New chat", TITLE_MAX)
+    return _clip(text or "New chat", n)
 
 
 def _made(meta: dict, msgs: list[dict]) -> dict | None:
@@ -234,7 +252,7 @@ def messages(root: Path, cid: str, by: str | None = None) -> dict:
     from orch import inbox_chat
 
     shown = []
-    for m in inbox_chat.attach(root, msgs):
+    for m in inbox_chat.attach(root, chat.live_cards(root, msgs)):
         fb = meta["feedback"].get(m["id"])
         shown.append({**m, **({"feedback": fb} if fb in FEEDBACK else {})})
     return {
@@ -271,7 +289,6 @@ def rename(root: Path, cid: str, title: str, by: str | None = None) -> dict:
     title = " ".join(str(title or "").split())
     if len(title) > TITLE_MAX:
         raise Refused(f"A chat's name has at most {TITLE_MAX} characters.")
-    tickets.no_secret(root, {"title": title}, "Chat name")
     _known(root, cid)
 
     def fn(d):
@@ -463,8 +480,8 @@ LEFT_OUT = "(left out: it held a password or key)"
 
 
 def _kept(root: Path, text: str) -> str:
-    """A chat line as it goes onto a ticket: one that holds a secret is left out (R5.2; a line from a phone or
-    another workspace was never scanned like the person's own words)."""
+    """A chat line as it goes onto a ticket: one that holds a secret is left out (R5.2; the words of a chat are
+    saved without a check, ORCH-4718)."""
     try:
         tickets.no_secret(root, {"text": text}, "Chat")
     except Refused:
@@ -506,7 +523,12 @@ def make(
         made = _made(mm, msgs)
         if made and tickets.ticket_path(root, made["id"]).exists():
             return {**made, "again": True}
-        name = " ".join(str(title or title_of(msgs, mm)).split())[:200] or "From a chat"
+        own = " ".join(title_of(msgs, mm).split())
+        name = " ".join(str(title or own).split())
+        # ORCH-4718: a chat may hold a password, a ticket's title may not (checked whole, then cut; the chat's
+        # own title is a cut already: the words it was cut from are checked, ORCH-4804)
+        whole = title_of(msgs, mm, chat.MAX_TEXT) if name == own else name
+        name = name[:200] if name and _kept(root, whole) == whole else "From a chat"
         tickets.no_secret(root, {"title": name, "steps": list(steps or [])}, "Ticket")
         clean_steps = [" ".join(str(s).split())[:200] for s in (steps or []) if str(s).strip()][:MAX_STEPS]
         if kind == "epic" and not clean_steps:

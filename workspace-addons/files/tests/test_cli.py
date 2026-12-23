@@ -1,8 +1,13 @@
 import json
+import os
+import sys
+import time
 import tomllib
 from pathlib import Path
 
-from orch_files import index
+from conftest import write
+
+from orch_files import cli, index, service
 from orch_files.cli import main
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "orch_files"
@@ -124,3 +129,49 @@ def test_open_without_the_dashboard_says_what_to_do_and_starts_nothing(ws, capsy
     monkeypatch.setattr(service, "start", lambda root: 1 / 0)
     code, _, err = run(capsys, "--dir", str(ws), "open")
     assert code == 2 and "Turn it on: orch addon add dashboard" in err
+
+
+def test_a_slow_check_never_holds_a_search_up(built, capsys, monkeypatch):
+    """ORCH-4755: the check for changed files took 21 to 46 s on a big workspace; the search answers from the index
+    after SEARCH_WAIT and says that the check goes on."""
+    asked = []
+    monkeypatch.setattr(service, "refresh_in_background", lambda root: asked.append(root) or True)
+    monkeypatch.setattr(cli, "SEARCH_WAIT", 0.2)
+    t0 = time.monotonic()
+    code, out, _ = run(capsys, "--dir", str(built), "search", "muller", "--json")
+    res = json.loads(out)
+    assert code == 0 and len(asked) == 1 and time.monotonic() - t0 < 5
+    assert res["checking"] is True and res["items"][0]["path"] == "Finance/summary.md"
+    code, out, _ = run(capsys, "--dir", str(built), "search", "muller")
+    assert "orch still looks for new and changed files" in out
+
+
+def test_a_search_finds_a_file_made_just_before_it(built, capsys, monkeypatch):
+    """The background check is a real process here: it ends within the wait and the new file is found."""
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(p for p in sys.path if p))
+    monkeypatch.setattr(cli, "SEARCH_WAIT", 60)
+    write(built, "Sales/blueberry-plan.md", "# Plan\nBlueberry muffins in May\n")
+    code, out, _ = run(capsys, "--dir", str(built), "search", "muffins", "--json")
+    res = json.loads(out)
+    assert code == 0 and res["checking"] is False
+    assert [i["path"] for i in res["items"]] == ["Sales/blueberry-plan.md"]
+
+
+def test_a_check_that_cannot_start_in_the_background_runs_here(built, capsys, monkeypatch):
+    monkeypatch.setattr(service, "refresh_in_background", lambda root: False)
+    write(built, "Sales/blueberry-plan.md", "Blueberry muffins in May\n")
+    code, out, _ = run(capsys, "--dir", str(built), "search", "muffins", "--json")
+    res = json.loads(out)
+    assert code == 0 and res["checking"] is False and len(res["items"]) == 1
+
+
+def test_a_search_never_waits_long_for_another_check_when_none_can_start(built, capsys, monkeypatch):
+    from orch.procs import file_lock
+
+    monkeypatch.setattr(service, "refresh_in_background", lambda root: False)
+    monkeypatch.setattr(cli, "SEARCH_WAIT", 0.1)
+    with file_lock(index.cache_dir(built) / "refresh.lock") as got:
+        assert got
+        code, out, _ = run(capsys, "--dir", str(built), "search", "muller", "--json")
+    res = json.loads(out)
+    assert code == 0 and res["checking"] is True and res["items"][0]["path"] == "Finance/summary.md"

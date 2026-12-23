@@ -6,7 +6,7 @@ import tomllib
 
 import pytest
 
-from orch import adapters, config, mcplist, msgtrust, net, runs
+from orch import adapters, addons, config, mcplist, msgtrust, net, runs
 
 
 def _ws(root, servers):
@@ -180,6 +180,15 @@ def test_the_setting_is_a_persons(proj, run):
     assert run("config", "set", "workspace.tool_mcp", "on", "--by", "human:t")[0] == 0
     assert mcplist.tool_mcp(proj) == "on"
     assert run("config", "get", "workspace.tool_mcp")[1].strip().startswith("on")
+
+
+def test_the_answer_names_the_relay_admin_only_with_the_relay_on(proj, run, monkeypatch):
+    """ORCH-4849 (R1.1): a workspace that never turned the relay on hears nothing about it."""
+    off = ("config", "set", "workspace.tool_mcp", "off", "--by", "human:t")
+    code, out, _ = run(*off)
+    assert code == 0 and "helpers get only the workspace's MCP servers." in out and "relay" not in out
+    monkeypatch.setattr(addons, "active", lambda root: {"relay": {}})
+    assert "MCP servers and the ones the relay admin shared." in run(*off)[1]
 
 
 # ------------------------------------------------------------------------------------- the handover
@@ -437,7 +446,7 @@ def test_claude_names_its_own_servers_an_empty_list_leaves_out(proj):
     argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
     assert "--strict-mcp-config" in argv  # the setting stays as the owner chose it
     assert "Claude does not get its own MCP servers in helper runs (calendar, gmail)" in note
-    assert "orch config set workspace.tool_mcp on" in note and "orch mcp add" in note
+    assert "orch config set workspace.tool_mcp on" in note and "orch mcp import" in note
 
 
 def test_claude_project_and_folder_servers_count_and_orch_list_names_do_not(proj):
@@ -512,3 +521,94 @@ def test_the_off_setting_rides_in_the_runs_own_settings_too(proj):
     argv = adapters.render("claude", "fresh", "oneshot", v, proj)
     assert "env" not in (_settings_blob(argv) if "--settings" in argv else {})
     assert "env" not in adapters.hooks_doc("claude", "r_1", proj)
+
+
+# ----------------------------------------------------------------------- blocked tools (ORCH-4595)
+
+DRIVE = {"url": "https://drive.example/mcp", "blocked_tools": ["create_file", "files.delete"]}
+
+
+def test_claude_does_not_get_blocked_tools(proj):
+    _admin(proj, {"drive": DRIVE, "docs": {"url": "https://d.example/mcp"}})
+    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert note is None and argv[-2:] == ["--", "the prompt"]
+    i = argv.index("--disallowedTools")
+    # a dot is a _ in the names Claude shows its model: a rule with the raw name would match nothing
+    assert argv[i:-2] == [
+        *("--disallowedTools", "mcp__drive__create_file"),
+        *("--disallowedTools", "mcp__drive__files_delete"),
+        "--strict-mcp-config",
+    ]
+    doc = json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text())
+    assert doc["mcpServers"]["drive"] == {"type": "http", "url": "https://drive.example/mcp"}
+
+
+def test_codex_gets_blocked_tools_in_its_table(proj, monkeypatch):
+    _admin(proj, {"drive": DRIVE})
+    _codex_own(proj, monkeypatch, "")
+    argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert note is None
+    assert _table(argv)["drive"] == {
+        "url": "https://drive.example/mcp",
+        "enabled": True,
+        "disabled_tools": ["create_file", "files.delete"],
+    }
+
+
+def test_copilot_denies_blocked_tools_by_name(proj, monkeypatch):
+    _admin(proj, {"drive": DRIVE})
+    monkeypatch.setenv("COPILOT_HOME", str(proj.parent / "none"))
+    monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config")
+    argv, note = mcplist.hand_over(proj, "copilot", ["copilot", "--allow-all"], "r_1")
+    assert note is None
+    assert argv[-2:] == ["--deny-tool=drive(create_file)", "--deny-tool=drive(files.delete)"]
+
+
+def test_a_tool_that_cannot_block_does_not_get_the_server(proj, monkeypatch):
+    _admin(proj, {"drive": DRIVE, "docs": {"url": "https://d.example/mcp"}})
+    a = json.loads(json.dumps(adapters.load("claude", proj)))
+    del a["mcp_handover"]["block_args"]
+    monkeypatch.setattr(adapters, "load", lambda name, root=None: a)
+    argv, note = mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert "drive (orch cannot block single tools" in note and "--disallowedTools" not in argv
+    assert list(json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text())["mcpServers"]) == ["docs"]
+
+
+@pytest.mark.parametrize("bad", ["create_file", ["a*"], ["a,b"], ["a)"], [""], [1], None, ["x"] * 201])
+def test_an_odd_blocked_list_hands_over_nothing(proj, bad):
+    _admin(proj, {"drive": {"url": "https://drive.example/mcp", "blocked_tools": bad}})
+    e = _by(proj)[("drive", "admin")]
+    assert e["state"] == "waits" and "blocked tools" in e["why"]
+    assert mcplist.handed(proj) == {}
+
+
+def test_a_changed_blocked_list_needs_a_new_ok(proj, person):
+    _ws(proj, {"drive": DRIVE})
+    mcplist.approve(proj, "drive")
+    assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file", "files.delete"]
+    _ws(proj, {"drive": {"url": DRIVE["url"]}})  # the folder file lost its list
+    assert _by(proj)[("drive", "workspace")]["state"] == "needs-ok"
+    assert mcplist.handed(proj) == {}
+
+
+def test_cli_block_is_kept_on_a_change_and_cleared_only_when_asked(proj, run, person):
+    url = ("--url", "https://drive.example/mcp")
+    code, out, err = run("mcp", "add", "drive", *url, "--block", "create_file, files.delete", "--block", "mv")
+    assert code == 0, err
+    assert "Blocked tools: create_file, files.delete, mv" in out
+    assert "Blocked tools: create_file, files.delete, mv" in run("mcp", "list")[1]
+    code, out, _ = run("mcp", "add", "drive", "--url", "https://drive2.example/mcp")
+    assert code == 0 and "Blocked tools: create_file, files.delete, mv" in out
+    assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file", "files.delete", "mv"]
+    assert run("mcp", "add", "drive", *url, "--block", "create_*")[0] == 2
+    assert run("mcp", "add", "drive", *url, "--block", ",")[0] == 2
+    code, out, _ = run("mcp", "add", "drive", *url, "--block-none")
+    assert code == 0 and "Blocked" not in out
+    assert mcplist.handed(proj) == {"drive": {"url": "https://drive.example/mcp"}}
+
+
+def test_a_waiting_server_shows_its_blocked_tools(proj, run):
+    _ws(proj, {"drive": DRIVE})
+    assert "Blocked tools: create_file, files.delete" in run("mcp", "list")[1]
+    (e,) = json.loads(run("mcp", "list", "--json")[1])["servers"]
+    assert e["state"] == "needs-ok" and e["blocked_tools"] == ["create_file", "files.delete"]
