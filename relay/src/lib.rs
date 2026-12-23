@@ -6,6 +6,7 @@ pub mod crypto;
 pub mod error;
 pub mod fanout;
 pub mod fed;
+pub mod fedlinks;
 pub mod fedwire;
 pub mod feed;
 pub mod gateways;
@@ -15,6 +16,8 @@ pub mod listen;
 pub mod look;
 pub mod mac;
 pub mod macsig;
+pub mod mcpclient;
+pub mod mcpreturn;
 pub mod msgsig;
 pub mod msgv2;
 pub mod msgv2_api;
@@ -82,7 +85,7 @@ pub fn purge_run(app: &state::AppState, at: i64, pause: Duration) -> PurgeRun {
         std::thread::sleep(pause);
         r
     };
-    match store::purge_each(hold, &app.cfg.data_dir, at) {
+    match store::purge_each(hold, &app.key, &app.cfg.data_dir, at) {
         Ok((m, b)) => {
             let mut run = run.borrow_mut();
             (run.messages, run.blobs) = (m, b);

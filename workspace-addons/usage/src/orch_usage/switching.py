@@ -103,6 +103,10 @@ def budget(cands: list[Candidate], at: datetime) -> dict:
             "week_cap": caps.get("week", 100.0),
             "week_resets_at": week.resets_at,
             "active": c.use.active is True,  # ORCH-4211: the dispatcher paces only the account helpers use
+            # ORCH-4784: whose numbers these are and when they were read: room after a stop ends its hold
+            "account": c.account["label"][:64],
+            "provider": c.account.get("provider"),
+            "read_at": c.use.fetched_at,
         }
         if short is not None and short.pct is not None:
             row.update(short_used=float(short.pct), short_cap=caps.get("5h", 100.0))
@@ -110,6 +114,33 @@ def budget(cands: list[Candidate], at: datetime) -> dict:
                 row["short_resets_at"] = short.resets_at
         rows.append(row)
     return {"schema": "orch.budget/1", "at": _iso(at), "accounts": rows}
+
+
+def _beside(root: Path, accounts: list[dict]) -> dict:
+    """ORCH-4784, for budget.json: "tools" = helper tools on their own login that the person has shown here, with
+    their fullest window; "more" = API credits and helper tools a helper can run on. Never raises."""
+    from . import apikey, gateway, others
+    from .readers import chatgpt
+
+    try:
+        tools = []
+        tool = chatgpt.tool()  # reads the tool's own files here, never the network
+        r = others.read_one(tool["name"]) if tool and others.shown(root).get(tool["name"]) else None
+        used = [w["pct"] for w in r["use"].values() if w.get("pct") is not None] if r else []
+        if r and r["status"] == "ok" and used:
+            tools.append({"agent": r["id"], "used": float(max(used)), "read_at": r["fetched_at"]})
+        more = [
+            {"account": a["label"][:64]}
+            for a in accounts
+            if a["on"]
+            and a["type"] != "subscription"
+            and a.get("tool")
+            and (not a.get("gateway") or gateway.has_key(root, a))
+            and (not a.get("keyname") or apikey.has_key(root, a))
+        ]
+    except Exception:  # noqa: BLE001 - numbers beside the budget never stop the look
+        return {}
+    return {**({"tools": tools} if tools else {}), **({"more": more} if more else {})}
 
 
 def memory_path(root: Path) -> Path:
@@ -974,6 +1005,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "why": why,
     }
     stop_row = next((h for h in hist if h["what"].startswith("stopped switching")), None)
+    beside = _beside(root, accounts)
     with store._lock(root):
         disk = _read(memory_path(root))  # a start may have written to the memory during this look
         now = disk.get("served")
@@ -982,7 +1014,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         _keep_a_start_switch(memory, disk, read_mine, hist, (outside_row, stop_row))
         _write(memory_path(root), memory)
         store._append_history(root, hist)
-        _write(budget_path(root), budget(ch.candidates, at))
+        _write(budget_path(root), {**budget(ch.candidates, at), **beside})
     return {
         "at": _iso(at),
         "switcher": True,

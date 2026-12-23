@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from orch import addons, tickets
@@ -52,11 +53,16 @@ def request(
 ) -> dict:
     """What the add-on gets on stdin: the ticket's plain facts (no history, no note), the start and the
     choices. A start on an API key also names its credit (the label only, never the key's name)."""
-    from orch import adapters, modelpick
+    from orch import adapters, limitstop, modelpick
 
     t = tickets.load(root, tid)
     cur = modelpick.chosen(t)
     active = set(addons.active_manifests(root))
+    empty = [
+        {**e, "until": time.strftime(_ISO, time.gmtime(e["until"]))}
+        for e in limitstop.empties(root)
+        if e["agent"]
+    ]
     return {
         "schema": "orch.before-start/1",
         "ticket": t["id"],
@@ -74,6 +80,7 @@ def request(
         "model_up": modelpick.moved_up(t),
         "providers": adapters.providers(agents, root),
         "chosen": {"agent": agent_given, "model": bool(cur) and modelpick.by_person(t)},
+        **({"empty": empty[:20]} if empty else {}),
         **({"credit": {"account": str(credit.get("account") or "")[:64]}} if credit else {}),
     }
 

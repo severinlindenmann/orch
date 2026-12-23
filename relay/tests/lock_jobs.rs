@@ -36,9 +36,10 @@ async fn old_messages_are_purged_in_batches() {
         .unwrap();
     }
     let now = orch_relay::util::now();
-    let first = orch_relay::store::purge_batch(&t.app.db.lock().unwrap(), now).unwrap();
+    let first = orch_relay::store::purge_batch(&t.app.db.lock().unwrap(), &t.app.key, now).unwrap();
     assert_eq!(first, orch_relay::store::PURGE_BATCH, "one batch at a time");
-    let second = orch_relay::store::purge_batch(&t.app.db.lock().unwrap(), now).unwrap();
+    let second =
+        orch_relay::store::purge_batch(&t.app.db.lock().unwrap(), &t.app.key, now).unwrap();
     assert_eq!(second, 100);
     assert_eq!(
         count(&t, "SELECT COUNT(*) FROM messages WHERE id LIKE 'm_old%'"),
@@ -141,9 +142,14 @@ async fn a_purge_of_10000_rows_never_holds_the_lock_for_long() {
         "no request waited for the whole purge: {slowest:?} ({run:?})"
     );
     assert_eq!(
-        count(&t, "SELECT COUNT(*) FROM messages"),
+        count(&t, "SELECT COUNT(*) FROM messages WHERE type='text'"),
         1,
         "the new message stays"
+    );
+    assert_eq!(
+        count(&t, "SELECT COUNT(*) FROM messages WHERE type<>'text'"),
+        (n / orch_relay::store::PURGE_BATCH) as i64,
+        "the sender is told once per batch that they were never picked up (ORCH-4802)"
     );
     for q in [
         "SELECT COUNT(*) FROM blobs",
