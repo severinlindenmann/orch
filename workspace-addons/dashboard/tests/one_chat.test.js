@@ -52,6 +52,7 @@ function page(o = {}) {
     liveChatNote:(id, text, x) => { const n = {id, text, ...x}; calls.notes.push(n); return n; }, liveChatDrop:(id, n) => { n.dropped = true; },
     tcSay:async (t, text, files) => { calls.said.push([t.id, text, files.length]); return o.fail ? {ok:false, text:'Not sent.'} : {ok:true, text:'', said:text}; },
     liveLayerPage:() => null, tcHash:id => '#chat/' + id, document:{activeElement:null, querySelectorAll:s => root.querySelectorAll(s), querySelector:() => null},
+    serverSigninNotices:o.signins || (() => []),
     window:{UI:{composer:(r, opt) => { const box = {opt, field:{value:opt.draft, focus() { box.focused = true; }, setSelectionRange() {}}, destroy() { box.gone = true; }}; calls.boxes.push(box); return box; }}}});
   vm.runInContext(read('pages/onechat.js'), c);
   root.append(c.oneChat(ticket, o.place || 'chat'));
@@ -134,4 +135,19 @@ test('no page script hands h() an event handler: h() writes attributes, and the 
   for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.js')))
     fs.readFileSync(path.join(dir, f), 'utf8').split('\n').forEach((l, i) => { if (/\bh\('[a-z]+', \{[^}]*\bon(click|input|change|submit|keydown|toggle|focus|blur):/.test(l)) bad.push(f + ':' + (i + 1)); });
   assert.deepEqual(bad, []);
+});
+
+test('a service that wants a new sign-in says so above the box on the Chat page only, and goes when it is done', () => {
+  let waits = true;
+  const signins = (t, x) => waits ? [{attrs:{}, dataset:{}, kids:[], all:() => [], text:`${t.key} ${x.chat ? 'chat' : 'page'}: Docs needs you to sign in again.`}] : [];
+  const {c, root} = page({signins});
+  const host = root.kids[0], at = key => host.kids.findIndex(k => k.dataset.key === key), row = host.kids[at('one-signin')];
+  assert.equal(row.hidden, false);
+  assert.equal(row.text, 'DT-1 chat: Docs needs you to sign in again.');
+  assert.equal(at('one-signin') + 1, at('one-foot'));
+  waits = false; c.mountOneChat(root);
+  assert.equal(row.hidden, true);
+  assert.equal(row.text, '');
+  waits = true;
+  assert.doesNotMatch(page({signins, place:'review'}).root.text, /sign in again/);
 });

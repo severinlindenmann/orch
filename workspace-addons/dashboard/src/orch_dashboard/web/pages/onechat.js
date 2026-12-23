@@ -78,8 +78,9 @@ function oneChatMake(host) {
   const label = (() => { const t = ticketOf(id); return t?.key || clean(t?.title || '') || 'this ticket'; })();
   const log = h('div', {className:'live-chat', 'data-live-chat':id, role:'log', 'aria-live':'polite', 'aria-label':'Messages and ticket events of ' + label, tabindex:'0', 'data-key':'one-log-' + place});
   const ask = h('div', {className:'live-ask', 'data-live-ask':id, role:'group', 'aria-label':'Question for you', hidden:true});
+  const signin = h('div', {className:'stack', 'data-key':'one-signin', hidden:true});
   const foot = h('div', {className:'one-chat-foot', 'data-key':'one-foot'});
-  host.replaceChildren(log, ask, foot);
+  host.replaceChildren(log, ask, signin, foot);
   let box = null, kind = '';
   const drop = () => { box?.voice?.destroy(); box?.composer.destroy?.(); box = null; };
   const build = (shared, next) => {
@@ -110,8 +111,15 @@ function oneChatMake(host) {
       if (n && !ask.firstChild) ask.append(h('p', {className:'live-ask-why', 'data-key':'one-answer-on-card'}, 'A question waits. Answer it on the card.'));
     }
   };
+  // A service wants you to sign in again (ORCH-4619): above the box on the Chat page. The ticket's page has its own notice.
+  const signinFill = t => {
+    const now = place === 'chat' && t && typeof serverSigninNotices === 'function' ? serverSigninNotices(t, {chat:true}) : [];
+    signin.hidden = !now.length;
+    if (now.map(x => x.outerHTML).join('') !== signin.innerHTML) signin.replaceChildren(...now);
+  };
   const update = () => {
     const t = ticketOf(id), shared = oneChatShared(t);
+    signinFill(t);
     const names = shared ? tcOthers(tcGroupOf(t)).map(m => m.ws).join(' ') : '';
     const want = snapshot ? 'copy' : !t || oneChatClosed(t) ? 'closed' : shared ? 'shared ' + names : window.liveNextRun?.(id) ? 'next' : 'own';
     if (want !== kind) {

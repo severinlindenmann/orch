@@ -1000,6 +1000,11 @@ a.helper-title:hover{text-decoration:underline}
 @media(min-width:721px){.phone-only{display:none!important}}
 @media(max-width:720px){.wide-only{display:none!important}}
 
+/* Whose account signed in (ORCH-4619, owner picked draft A): the letter of the service, the account, the service's name.
+   In the Sign in window, above Use another account and Use this account. A long address wraps, never cut: it is read. */
+.account-box{display:flex;align-items:center;gap:var(--s3);padding:var(--s3);border:1px solid var(--border);border-radius:var(--radius)}
+.account-box>.grow{min-width:0;overflow-wrap:anywhere}
+
 /* Short rows (ORCH-73, phone ticket list): a group card of one-line rows, number and title, one fact, one thing on the
    right (a steps pill, a chip or an Answer button). UI.shortGroup builds it. */
 .short-group{margin-bottom:var(--s4)}
