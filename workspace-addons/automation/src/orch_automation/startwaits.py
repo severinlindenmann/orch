@@ -12,10 +12,45 @@ workspace's ticket, which the relay event wakes on arrival (core's watch.wake_no
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 
 UNKNOWN_AFTER = 24 * 3600  # core's startwhen.UNKNOWN_AFTER: an unknown ticket is asked about after a day
 PR_FINAL = ("merged", "closed")  # core's tickets.PR_FINAL
+LINE_FILE_MAX = 4 * 1024 * 1024  # a bigger input file is not read here; core's full pass still does
+
+
+def line_waits(root: Path, tickets: list[dict]) -> bool:
+    """ORCH-4787: a ticket stands in line for a free helper place (core's runs_live.waiting_line, the same
+    cheap look: its input file has a place that was not used). One that waits on a time, another ticket or a
+    pull request has its own wake and does not count. Core decides; this only saves a process per pass."""
+    later = {
+        t.get("id")
+        for t in tickets
+        if t.get("status") == "waiting"
+        and isinstance(t.get("waiting_on"), dict)
+        and t["waiting_on"].get("kind") in ("time", "ticket", "pr")
+    }
+    for f in sorted((Path(root) / ".orch" / "run" / "pending").glob("t_*.jsonl")):
+        if f.stem in later:
+            continue
+        try:
+            if f.stat().st_size > LINE_FILE_MAX:
+                continue
+            rows = f.read_text(encoding="utf-8").splitlines()
+        except (OSError, ValueError):
+            continue
+        for row in rows:
+            if '"slots"' not in row:
+                continue
+            try:
+                item = json.loads(row)
+            except ValueError:
+                continue
+            if isinstance(item, dict) and item.get("via") == "slots" and not item.get("delivered_at"):
+                return True
+    return False
 
 
 def _hit(status: object, on: object) -> bool:

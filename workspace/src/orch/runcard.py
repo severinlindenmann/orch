@@ -17,8 +17,11 @@ Safety (plan challenged on 19 Nov, see the ticket's run-card-plan.md):
   The spec is parsed again at run time from the command text and must come out the same.
 - orch commands are not a blank cheque: only the operations in CONFIG_OPS / _orch_op run, and orch writes
   what they change and how to undo them. An add-on that is on may offer its own commands the same way, word
-  for word in its manifest ([[run_card]], with its words; ORCH-1749). Any other `orch ...` is refused when
-  the card is made.
+  for word in its manifest ([[run_card]], with its words; ORCH-1749). Any other `orch ...` never runs by a
+  click (ORCH-4903, owner picked A on 22 Dec): it is a card of class "copy" that only Run in terminal starts,
+  after the person's Enter there; Run once, the phone and helpers are refused. It runs this orch, by its own
+  path, without a helper's variables, and may not name who runs it (--by). A browser that may not open the
+  card's window types it into the plain terminal instead (ORCH-3197), also without Enter.
 - Other commands (with one more confirm): one program, no shell, no interpreter with inline code, no sudo or
   env prefix, resolved to an absolute path in the system folders (never inside the workspace or a temp
   folder), a small fixed environment. The click must say `confirmed`.
@@ -227,12 +230,15 @@ def _addon_row(root: Path | None, name: str, args: list[str]) -> tuple[dict, dic
     return None
 
 
-def _orch_op(argv: list[str], root: Path | None = None) -> dict:
-    """The typed operation an `orch ...` command is, or Refused. Exact shapes only: no extra flags."""
-    allowed = (
-        "orch config set <setting> <value> (for " + ", ".join(CONFIG_OPS) + "), orch logins status, "
-        "or a command an add-on that is on offers for cards"
-    )
+def is_orch(argv) -> bool:
+    """The command is orch itself."""
+    return isinstance(argv, list) and bool(argv) and argv[0] == "orch"
+
+
+def _orch_op(argv: list[str], root: Path | None = None) -> dict | None:
+    """The typed operation an `orch ...` command is; None for any other orch command (it runs only in the
+    card's terminal, after the person's Enter: ORCH-4903). Exact shapes only: no extra flags. Refused for a
+    known operation with a value it does not take, and for a command that names who runs it."""
     rest = argv[1:]
     if len(rest) == 4 and rest[:2] == ["config", "set"] and rest[2] in CONFIG_OPS:
         key, value = rest[2], rest[3]
@@ -249,8 +255,11 @@ def _orch_op(argv: list[str], root: Path | None = None) -> dict:
         return {"verb": "logins.status"}
     if rest and _addon_row(root, rest[0], rest[1:]):
         return {"verb": "addon", "addon": rest[0], "args": rest[1:]}
-    _refuse(f"This orch command cannot run from a card. A card runs only: {allowed}.")
-    return {}  # unreachable
+    if not rest:
+        _refuse("Give the whole orch command, e.g. orch config get workspace.agent.")
+    if any(a.split("=", 1)[0] in ("--b", "--by") for a in rest):  # --b: argparse takes a short form too
+        _refuse("Leave --by out: orch notes the person who runs it by itself.")
+    return None
 
 
 def op_words(root: Path | None, op: dict) -> tuple[str, str | None]:
@@ -385,7 +394,6 @@ def parse(root: Path, command, changes=None, undo=None, *, login: bool = False) 
         _refuse("The command has a hidden or control character.")
     if any(c in _SHELL for c in command):
         _refuse("One command only, no shell operators (; | & < > $ ` or backslash).")
-    _no_secret(root, command)
     try:
         argv = shlex.split(command, posix=True)
     except ValueError:
@@ -403,10 +411,14 @@ def parse(root: Path, command, changes=None, undo=None, *, login: bool = False) 
         _line(changes, "changes"), _line(undo, "undo")
         spec.update({"class": "login", "exe": None, "changes": "Sign in again"})
         return spec
-    if base == "orch":
-        if prog != "orch":
-            _refuse("Run orch by its name: orch ...")
-        op = _orch_op(argv, root)
+    if base.casefold() in ("orch", "orch.exe") and prog != "orch":
+        _refuse("Run orch by its name: orch ...")
+    from orch import runonce
+
+    if base in (*runonce.WRAPPERS, "uv", "uvx") and any(a.rsplit("/", 1)[-1] == "orch" for a in argv[1:]):
+        _refuse("Run orch by its name: orch ...")  # not env orch ...: it would get Run once
+    op = _orch_op(argv, root) if base == "orch" else None
+    if op is not None:
         if "before" in op:
             op["before"] = _current(root, op["key"])
         words, undo_words = op_words(root, op)
@@ -414,7 +426,7 @@ def parse(root: Path, command, changes=None, undo=None, *, login: bool = False) 
         if undo_words:
             spec["undo"] = undo_words
         return spec
-    if not _other_op(argv):  # Copy, Run once, Run in terminal: the person reads it and runs it
+    if not _other_op(argv):  # Copy, Run once (not for orch), Run in terminal: the person reads and runs it
         # the helper's own words (draft A, ORCH-3600: Changes and Undo lines); the card says orch did not
         # check this command (UNCHECKED), so they are the helper's word, never orch's
         spec.update({"class": "copy", "exe": None})
@@ -441,17 +453,6 @@ def other_words(argv: list[str]) -> tuple[str, str | None]:
     if tuple(argv[:2]) == ("brew", "upgrade"):
         return f"Updates {', '.join(argv[2:])} to the newest version with Homebrew", None
     return "Runs " + " ".join(argv), None  # a shape a test adds (runcard.OTHER_OPS)
-
-
-def _no_secret(root: Path, text: str) -> None:
-    from orch import secretscan
-
-    try:
-        found = secretscan.find(text, root)
-    except Exception:  # noqa: BLE001  fail closed
-        found = [{"kind": "unchecked"}]
-    if found:
-        _refuse("The command looks like it holds a password or key. A card never carries one.")
 
 
 def _line(v, what: str) -> str | None:
@@ -564,8 +565,14 @@ def _kill(p) -> None:
         p.wait(timeout=5)
 
 
+# a one-time sign-in link orch prints for the person (orch login --setup, --print-launch-url): helpers can
+# read what is kept of a command's output, and must never sign in as the person (ORCH-4903)
+_SIGNIN_LINK = re.compile(r"#(?:launch|setup|invite|reset)=[A-Za-z0-9_-]{8,}")
+
+
 def masked(root: Path, text: str) -> str:
-    """Lines that look like a secret are hidden (secretscan); fail closed: on an error all of it is hidden."""
+    """Lines that look like a secret or hold a sign-in link are hidden (secretscan); fail closed: on an error
+    all of it is hidden."""
     from orch import secretscan
 
     text = text.replace("\r\n", "\n").replace("\r", "\n")  # one line numbering for the scan and the mask
@@ -576,7 +583,7 @@ def masked(root: Path, text: str) -> str:
         found = [{"kind": "keys-unreadable", "line": 1}]
     if any(f["kind"] == "keys-unreadable" for f in found):  # not compared with the saved keys: none shows
         return "(what it printed is hidden: orch could not check it for secrets)"
-    bad = {f["line"] for f in found}
+    bad = {f["line"] for f in found} | {i for i, ln in enumerate(lines, 1) if _SIGNIN_LINK.search(ln)}
     return "\n".join("(hidden: looks like a secret)" if i + 1 in bad else ln for i, ln in enumerate(lines))
 
 
@@ -585,6 +592,9 @@ def _tail(text: str, n: int = TAIL_LINES) -> str:
 
 
 def _log(root: Path, row: dict) -> None:
+    line = " ".join(row.get("argv") or [])
+    if line and (hidden := masked(root, line)) != line:
+        row = {**row, "argv": [hidden]}  # ORCH-4718: a card may hold a password, a log never does (R5.2)
     with contextlib.suppress(OSError):
         d = root / ".orch" / "logs"
         d.mkdir(parents=True, exist_ok=True)
@@ -1183,9 +1193,12 @@ def cardrun_blocked(root: Path | None) -> str | None:
 def cardrun_exe(spec: dict) -> str:
     """The program the card's command starts, by absolute path: a path is taken in the card's folder, a name
     is looked up in the system and tool folders (never the PATH a helper may have changed). Bound at the
-    click and checked again in the window."""
+    click and checked again in the window. orch itself is always this orch (cardrun_argv), never one found in
+    a folder."""
     from orch import runonce
 
+    if is_orch(spec["argv"]):
+        return procs.SELF
     prog = str(spec["argv"][0])
     if "/" in prog:
         cand = Path(os.path.expanduser(prog))
@@ -1197,6 +1210,11 @@ def cardrun_exe(spec: dict) -> str:
     if not found:
         _refuse(f"{prog} was not found on this computer. Copy the command and run it in your own terminal.")
     return os.path.realpath(found)
+
+
+def cardrun_argv(spec: dict, exe: str) -> list[str]:
+    """What the card's window starts: the program bound at the click, or this orch for an orch command."""
+    return [*(_orch_argv() if is_orch(spec["argv"]) else [exe]), *spec["argv"][1:]]
 
 
 def plain_output(text: str) -> str:
@@ -1463,7 +1481,7 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
                              SIGNIN_VIA)  # fmt: skip
     t0 = time.monotonic()
     try:
-        code, raw = (run_argv or _pty_run)([exe, *spec["argv"][1:]], spec["cwd"], _cardrun_env(root), timeout)
+        code, raw = (run_argv or _pty_run)(cardrun_argv(spec, exe), spec["cwd"], _cardrun_env(root), timeout)
     except OSError as e:
         say(f"\norch: it did not start: {e.strerror or e}")
         return end("exit", None, time.monotonic() - t0, "")
@@ -1480,9 +1498,9 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         saved = None
         with contextlib.suppress(Refused, OSError, ValueError):
             head = f"$ {spec['command']}\n# in {spec['cwd']}, exit 0, {round(secs, 1)} s, run by {by}\n\n"
-            saved = tickets.attach(root, tid, f"card-run-{qid}.txt", (head + text).encode("utf-8"), by).get(
-                "name"
-            )
+            # ORCH-4804: the command may hold a password (ORCH-4718), a file of the ticket never does (R5.2)
+            data = masked(root, head + text).encode("utf-8")
+            saved = tickets.attach(root, tid, f"card-run-{qid}.txt", data, by).get("name")
         d = {
             "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
             "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,

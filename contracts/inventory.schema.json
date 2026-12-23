@@ -7,6 +7,7 @@
     "time": { "type": "string", "format": "date-time", "pattern": "Z$" },
     "version": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "blocked_tools": { "type": "array", "maxItems": 200, "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Za-z0-9_./-]{1,128}$" }, "description": "Tools of this server helpers do not get, by exact name (ORCH-4595)." },
     "action": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "source": { "enum": ["harness", "admin", "workspace", "builtin", "marketplace"] },
     "skill": {
@@ -60,13 +61,17 @@
       "oneOf": [
         { "type": "object", "required": ["command"], "additionalProperties": false, "properties": {
           "command": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 300 } },
+          "signin": { "const": "computer", "description": "The program opens its own browser to sign in (ORCH-4622)." },
           "profile": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
-          "label": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^\\u0000-\\u001f\\u007f<>]*$" }
+          "label": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^\\u0000-\\u001f\\u007f<>]*$" },
+          "blocked_tools": { "$ref": "#/$defs/blocked_tools" }
         } },
         { "type": "object", "required": ["url"], "additionalProperties": false, "properties": {
           "url": { "type": "string", "pattern": "^https://[^\\s@<>\"'`]+$" },
+          "type": { "enum": ["http", "sse"] },
           "profile": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
-          "label": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^\\u0000-\\u001f\\u007f<>]*$" }
+          "label": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[^\\u0000-\\u001f\\u007f<>]*$" },
+          "blocked_tools": { "$ref": "#/$defs/blocked_tools" }
         } }
       ],
       "description": "No env, headers or other place for a key: keys come only through the profile."
