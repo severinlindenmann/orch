@@ -348,3 +348,82 @@ def test_hook_reads_its_stdin_field_names_from_the_data(ws, monkeypatch, capsys)
     )
     assert workcheck.hook_main(["work-check", "--hook", "claude"]) == 0
     assert json.loads(capsys.readouterr().out)["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+
+
+def _old_last_event(root):
+    """The way it was until ORCH-4802: every listed ticket read, every time parsed."""
+    best = 0.0
+    for t in tickets.list_all(root, include_general=True):
+        for s in [t.get("created_at"), t.get("updated_at"), *[h.get("at") for h in t.get("history") or []]]:
+            try:
+                best = max(best, runs._parse(s))
+            except Exception:  # noqa: BLE001, S110
+                pass
+    return best or (root / ".orch" / ".gitignore").stat().st_mtime
+
+
+def _raw(root, tid, **fields):
+    base = {"schema": "orch.ticket/1", "id": tid, "title": tid, "status": "open", "history": []}
+    text = fields.pop("text", None)
+    (root / ".orch" / "tickets" / f"{tid}.json").write_text(text or json.dumps({**base, **fields}))
+
+
+def _at(day, clock="10:00:00", end="Z"):
+    return f"2031-03-{day}T{clock}{end}"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"created_at": _at("01"), "history": [{"at": _at("05")}, {"at": _at("03")}]},  # not in order
+        {"updated_at": _at("06")},
+        {"history": [{"at": _at("09"), "text": "x"}], "general": True},  # Chat counts
+        {"history": [{"at": _at("09")}], "manager": True},
+        {"history": [{"at": _at("09")}], "session": "terminal"},
+        {"history": [{"at": _at("04")}, {"at": "2031-03-20T10:00:00+02:00"}]},  # another clock: not counted
+        {"history": [{"at": _at("04")}, {"at": "2031-03-20T10:00:00.5Z"}]},
+        {"history": [{"at": _at("04")}, {"at": "2031-13-20T10:00:00Z"}]},  # looks right, is no time
+        {"history": [{"at": _at("04")}, {"at": "2031-3-9T1:2:3Z"}]},  # short numbers: counted
+        {"history": [{"at": _at("04")}, {"at": "2031-03-09t10:00:00z"}]},
+        {"history": [{"at": _at("04")}, {"at": 5}, {"at": None}, {"at": "soon"}, {}]},
+        {"updated_at": 1893456000, "history": [{"at": _at("07")}]},
+        {"created_at": _at("08"), "checklist": [{"evidence": 3}]},  # odd step
+        {"history": [{"at": _at("25")}], "status": 7},  # a shape orch does not list
+        {"history": [{"at": _at("25")}], "schema": "orch.ticket/99"},  # a newer orch's file
+        {"history": [{"at": _at("25")}], "id": "t_zzzzzz"},  # id is not the file name
+        {"text": '{"history": [{"at": "2031-03-25T10:00:00Z"'},  # broken file
+    ],
+)
+def test_the_newest_event_is_the_one_the_full_read_found(ws, fields):
+    _raw(ws, "t_basics1", created_at=_at("02"))
+    _raw(ws, "t_oddone1", **fields)
+    assert workcheck.last_event(ws) == _old_last_event(ws)
+    assert workcheck.last_event(ws) == _old_last_event(ws)  # and from the kept index
+
+
+def test_the_newest_event_without_any_ticket_is_when_orch_was_set_up(ws):
+    assert workcheck.last_event(ws) == _old_last_event(ws)
+
+
+def test_a_ticket_that_did_not_change_is_not_read_again(ws, monkeypatch):
+    _raw(ws, "t_basics1", created_at=_at("02"))
+    first = workcheck.last_event(ws)
+    monkeypatch.setattr(tickets, "read_text", lambda p: pytest.fail(f"read {p.name}"))
+    assert workcheck.last_event(ws) == first
+
+
+@pytest.mark.parametrize("version", ["this", "older", "newer"])
+def test_an_index_without_the_event_time_never_reads_as_nothing_changed(ws, version):
+    """Two orch versions side by side during an update: what the index does not say is read from the file."""
+    from orch import ticketindex
+
+    _raw(ws, "t_basics1", created_at=_at("02"), history=[{"at": _at("09")}])
+    want = workcheck.last_event(ws)
+    p = ticketindex.index_path(ws)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    data["version"] += {"this": 0, "older": -1, "newer": 1}[version]
+    for f in data["files"].values():
+        if f.get("row"):
+            del f["row"]["event_at"]
+    p.write_text(json.dumps(data), encoding="utf-8")
+    assert want == _old_last_event(ws) and workcheck.last_event(ws) == want

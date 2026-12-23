@@ -15,7 +15,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import fixcheck, orchcli, roles, scripts, service, startwaits
+from . import fixcheck, orchcli, roles, scripts, service, startwaits, syncapproval
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .orchcli import tickets as read_tickets
 from .plain import daily_or_slower, workspace_tz, zone
@@ -81,6 +81,7 @@ HELD = "held_start"  # automation state: when a start of this ticket was held
 FAILED = "The helper could not start: "
 HELD_REFUSAL = "Not started: "  # core refusing a held start (runs.py); a refused credit says "Not started on"
 HELD_WORDS = FAILED + HELD_REFUSAL  # how a question asked for a held start read
+CRASHED_WORDS = "crashed twice in a row"  # core's stop of automatic starts (orch.crashstop.REFUSED)
 HELD_OVER = "It starts by itself once new helpers may start again, so this needs no answer."
 
 
@@ -93,6 +94,15 @@ def start_held(t: dict | None) -> bool:
         and w.get("kind") == "external"
         and isinstance(w.get("hold"), str)
     )
+
+
+def held_again(root: Path, tid: str, res: str, w: dict) -> bool:
+    """ORCH-4807: the start waits in line because an add-on holds it, and core wrote that new wait on the ticket
+    in place of `w`: it stays, so the ticket says why it waits and is not shown as Working with no helper."""
+    if res != "pending":
+        return False
+    t = orchcli.ticket(root, tid) or {}
+    return t.get("status") == "waiting" and (t.get("waiting_on") or {}) != w
 
 
 GENERAL_NOTE = "General conversation"  # `orch relay inbox` note of a phone text in General
@@ -394,8 +404,8 @@ class Scheduler:
     def fail(self, tid: str, reason: str) -> None:
         """A run that did not work becomes one question (kind automation:failure), asked once. Not while
         automation is paused (W-043): the pause is the cause, and the person already knows about it."""
-        if paused_cause(reason):
-            return
+        if paused_cause(reason) or CRASHED_WORDS in reason:
+            return  # ORCH-4721: after two crashes the ticket waits with that reason; it is no question
         # ORCH-4353: core's hold refusal, and the ticket shows why: no question, tried again once the hold ends
         if reason.startswith(HELD_REFUSAL) and start_held(orchcli.ticket(self.root, tid)):
             update_state(self.root, tid, **{HELD: fmt(datetime.now(UTC))})
@@ -411,15 +421,9 @@ class Scheduler:
             return
         self._held_looked = now
         for t in read_tickets(self.root):
-            for q in t.get("questions") or []:
-                text = q.get("text")
-                if (
-                    q.get("kind") not in KINDS
-                    or q.get("answer") is not None
-                    or not isinstance(text, str)
-                    or not text.startswith(HELD_WORDS)
-                ):
-                    continue
+            for q in self.own_questions(
+                t, answered=False, words=lambda x: isinstance(x, str) and x.startswith(HELD_WORDS)
+            ):
                 if (
                     orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), HELD_OVER)
                     is not None
@@ -449,19 +453,27 @@ class Scheduler:
                 started.append(tid)
         return started
 
+    def own_questions(self, t: dict, answered: bool, words=None, skip=None):
+        """The ticket's automation:failure questions this loop may act on: open ones (answered False) or answered
+        ones, with words(text) true and an id not in skip when given. THE one place every pass that starts a run
+        for a question takes them from (ORCH-5175, ORCH-5298): with sync on, an open question counts only when it
+        was asked on this computer and an answer only when it was given here; one that came through sync is left
+        as it is, for a person."""
+        for q in t.get("questions") or []:
+            if not isinstance(q, dict) or q.get("kind") not in KINDS or (q.get("answer") is None) == answered:
+                continue
+            if (words and not words(q.get("text"))) or (skip and q.get("id") in skip):
+                continue
+            if syncapproval.question_here(self.root, t["id"], q):
+                yield q
+
     def close_paused(self, now: datetime) -> list[str]:
         """W-043: automation runs again, so every open automation:failure question whose cause was the pause is
         taken back with that reason (it leaves Review, the ticket's history says why) and the start it stood for
         is tried once. The question is closed first, so it is never started twice for one question."""
         started = []
         for t in read_tickets(self.root):
-            for q in t.get("questions") or []:
-                if (
-                    q.get("kind") not in KINDS
-                    or q.get("answer") is not None
-                    or not paused_cause(q.get("text"))
-                ):
-                    continue
+            for q in self.own_questions(t, answered=False, words=paused_cause):
                 if (
                     orchcli.call(self.root, "ask", t["id"], "--take-back", str(q.get("id")), PAUSE_OVER)
                     is None
@@ -520,10 +532,8 @@ class Scheduler:
         for t in read_tickets(self.root):
             sched = (t.get("ext") or {}).get("automation") or {}
             acted = [a for a in sched.get("acted") or [] if isinstance(a, str)]
-            for q in t.get("questions") or []:
-                if q.get("kind") not in KINDS or q.get("answer") is None or q.get("id") in acted:
-                    continue
-                acted = (acted + [q["id"]])[-50:]
+            for q in self.own_questions(t, answered=True, skip=acted):
+                acted[:] = (acted + [q["id"]])[-50:]  # in place: own_questions reads it for the next one
                 if not orchcli.set_ext(self.root, t, acted=acted):
                     break  # the ticket changed: look again next pass
                 t["revision"] = (t.get("revision") or 0) + 1
@@ -538,43 +548,64 @@ class Scheduler:
                 if (
                     q["answer"] == TRY_AGAIN
                     and t["status"] in OPEN
-                    and self.start_due(t["id"], "you chose Try again", now) != "failed"
+                    and (res := self.start_due(t["id"], "you chose Try again", now)) != "failed"
                 ):
                     started.append(t["id"])
                     w = t.get("waiting_on") or {}
                     until = parse(w.get("until")) if w.get("kind") == "time" else None
-                    if until and until <= now:  # the time wait that stayed after the failed start is over
+                    # the time wait that stayed after the failed start is over
+                    if until and until <= now and not held_again(self.root, t["id"], res, w):
                         orchcli.call(self.root, "wait", t["id"], "--clear", "--until", w["until"])
                         if t["status"] != "active":
                             orchcli.call(self.root, "ticket", "status", t["id"], "active")
         return started
 
+    def _limit_noted(self) -> dict[str, tuple[dict, dict]]:
+        """{ticket: (its note, the hold of its account)} from core's limit-stop.json; {} when none. A file from
+        before ORCH-4784 has one hold for all its tickets, at the top."""
+        p = Path(self.root) / ".orch" / "run" / "limit-stop.json"
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        noted = data.get("tickets") if isinstance(data, dict) else None
+        holds = data.get("holds") if isinstance(data, dict) else None
+        out = {}
+        for tid, v in noted.items() if isinstance(noted, dict) else []:
+            if isinstance(v, dict):
+                hold = holds.get(v.get("source")) if isinstance(holds, dict) else data
+                out[tid] = (v, hold if isinstance(hold, dict) else {})
+        return out
+
     def limit_waits(self, now: datetime) -> list[str]:
         """ORCH-1786: a ticket whose helper stopped on the subscription's usage limit (core notes it in
         .orch/run/limit-stop.json with the reset time) waits until then (the existing time wait), so the wake in
         tick() starts it once, through `orch run start`: core's run cap and `orch pause` apply. While paused
-        nothing is touched. A reset already passed is left to that wake / core's own resume."""
-        run = Path(self.root) / ".orch" / "run"
+        nothing is touched. A reset already passed is left to that wake / core's own resume.
+        ORCH-4784: each ticket waits for the limit of its own account. First core may start them again now
+        (`orch run tend --wakes`): at once on another account, or because the account has room before its time
+        (asked again every WAITS_AGAIN)."""
         if workspace_paused(self.root):
             return []
-        try:
-            data = json.loads((run / "limit-stop.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        noted = self._limit_noted()
+        if not noted:
             return []
-        noted = data.get("tickets") if isinstance(data, dict) else None
-        if not isinstance(noted, dict) or not noted:
-            return []
-        stamp = data.get("until") if type(data.get("until")) in (int, float) else None
-        if stamp is None:
-            at = data.get("noted_at") if type(data.get("noted_at")) in (int, float) else None
-            if at is None:
-                return []
-            stamp = at + 3600 - LIMIT_GRACE
-        reset = datetime.fromtimestamp(stamp + LIMIT_GRACE, UTC)
-        if reset <= now:
-            return []
+        asked = getattr(self, "_limit_asked", None)
+        if any(v.get("try") for v, _ in noted.values()) or not asked or now - asked >= WAITS_AGAIN:
+            self._limit_asked = now
+            orchcli.call(self.root, "run", "tend", "--wakes")
+            noted = self._limit_noted()
         marked = []
-        for tid in noted:
+        for tid, (_, hold) in noted.items():
+            stamp = hold.get("until") if type(hold.get("until")) in (int, float) else None
+            if stamp is None:
+                at = hold.get("noted_at") if type(hold.get("noted_at")) in (int, float) else None
+                if at is None:
+                    continue
+                stamp = at + 3600 - LIMIT_GRACE
+            reset = datetime.fromtimestamp(stamp + LIMIT_GRACE, UTC)
+            if reset <= now:
+                continue
             t = orchcli.ticket(self.root, tid)
             if (
                 not t
@@ -773,17 +804,30 @@ class Scheduler:
             if not isinstance(st, dict) or not isinstance((st.get("current_run") or {}).get("limit"), int):
                 continue
             limit = roles.over_limit(self.root, tid, now)
-            if limit and orchcli.run_running(self.root, tid):
+            if limit and self._limited_run_goes_on(tid, st["current_run"], limit):
                 roles.mark_stopped(self.root, tid)
                 orchcli.call(self.root, "run", "stop", tid)
                 orchcli.log(self.root, tid, f"Stopped after {limit} minutes: the time limit of this repeat.")
+
+    def _limited_run_goes_on(self, tid: str, cur: dict, limit: int) -> bool:
+        """A helper runs on the ticket and it can be the run the limit was set for. One that began (core's own
+        record) after that limit was over is another run: a helper a person started later is never stopped for
+        the limit of a run that ended."""
+        st = orchcli.run_status(self.root, tid)
+        if not st or not st.get("running"):
+            return False
+        claim = st.get("claim") if isinstance(st.get("claim"), dict) else {}
+        began, at = parse(claim.get("started_at")), parse(cur.get("at"))
+        return not (began and at and began > at + timedelta(minutes=limit))
 
     def tick(self, now: datetime) -> list[str]:
         """One pass. Returns the ticket ids a run was started for.
         While `orch pause` is on nothing starts: no agent run, no script, no inbox pass, no Try again. Nothing due
         is used up (wake times, planned repeats, phone texts, queued input, relay messages and pickups all stay
-        waiting), so `orch resume` starts them on the next pass. Time limits and the health checks still run."""
+        waiting), so `orch resume` starts them on the next pass. Time limits, the health checks and the removal
+        of kept passwords whose time is over still run."""
         self.cfg = load_config(self.root)
+        self.settle_keys(now)
         self.check_watch()
         self.enforce_limits(now)
         if workspace_paused(self.root):
@@ -881,6 +925,14 @@ class Scheduler:
             and (parse(mine.get("wake_at")) or now) + timedelta(minutes=WAKE_RETRY_MINUTES) <= now
             and orchcli.run_running(self.root, tid) is not True
         )
+        if until and until <= now and (fresh or again) and not syncapproval.wait_here(self.root, tid, w):
+            # ORCH-5175: a wait that came through sync starts nothing here; said once, a person goes on
+            if fresh:
+                orchcli.log(self.root, tid, orchcli.synced_wait_text(t))
+                update_state(
+                    self.root, tid, last_wake=w.get("until"), wake_at=fmt(now), wake_tries=WAKE_RETRIES
+                )
+            return
         if until and until <= now and (fresh or again):
             res = self.start_due(tid, "wait time reached", now)
             update_state(
@@ -890,7 +942,8 @@ class Scheduler:
                 wake_at=fmt(now),
                 wake_tries=0 if fresh else mine.get("wake_tries", 0) + 1,
             )  # also after a failure: retried WAKE_RETRIES times, then only "Try again"
-            if res != "failed":  # clear the wait only after core took the run (SA-15)
+            # clear the wait only after core took the run (SA-15)
+            if res != "failed" and not held_again(self.root, tid, res, w):
                 # ORCH-4656: only the time wait goes; other waits stay and count again after the run
                 orchcli.call(self.root, "wait", tid, "--clear", "--until", w["until"])
                 if t["status"] != "active" and not script_of(t):  # a script leaves the status alone
@@ -992,6 +1045,18 @@ class Scheduler:
             if self.start_run(tid, "a new problem report", now) == "started":
                 started.append(tid)
         return started
+
+    def settle_keys(self, now: datetime) -> None:
+        """ORCH-4845: a password or key kept for a Chat card leaves the key store once its time is over, although
+        nobody opens the chat. Every pass, in this process (core's chatkeys.settle reads a few small files)."""
+        try:
+            from orch import chatkeys
+
+            chatkeys.settle(self.root, now.timestamp())
+        except (ImportError, AttributeError):
+            return  # an older core: the value goes when its card is read, as before
+        except Exception as error:  # noqa: BLE001 - ORCH-3795: one broken look never stops the pass
+            print(f"kept passwords: pass failed: {type(error).__name__}", flush=True)
 
     def doctor_soon(self, now: datetime) -> None:
         """The machine's health checks and clean-up (core `orch doctor pass`) belong to no ticket: once a minute

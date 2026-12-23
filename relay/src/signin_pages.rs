@@ -412,7 +412,7 @@ async fn flow_page(
 
 /// The person who may continue this flow with one click: this browser holds a live web-app session of theirs with
 /// an authenticator code from the last 7 days (`webapp::continue_of`), the flow is a workspace's (not the web
-/// app's own), it has not passed the password step, it goes back exactly to the workspace's dashboard address
+/// app's own), it has not passed the password step, it goes back exactly to one of the workspace's dashboard addresses
 /// (never 127.0.0.1: a code sent to "this computer" would land on whatever runs there), and the person has a right
 /// on that workspace.
 fn may_continue(c: &Connection, f: &Flow, h: &HeaderMap) -> Option<String> {
@@ -422,16 +422,8 @@ fn may_continue(c: &Connection, f: &Flow, h: &HeaderMap) -> Option<String> {
     {
         return None;
     }
-    let dash: Option<String> = c
-        .query_row(
-            "SELECT dashboard_url FROM workspaces WHERE id=?1",
-            [&f.workspace],
-            |r| r.get(0),
-        )
-        .ok()
-        .flatten();
     let back = url::Url::parse(&f.return_to).ok()?;
-    if back.scheme() != "https" || Some(back.origin().ascii_serialization()) != dash {
+    if !si::is_dashboard(c, &f.workspace, &back).ok()? {
         return None;
     }
     let (person, _dev) = crate::webapp::continue_of(c, h).ok().flatten()?;

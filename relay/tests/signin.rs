@@ -2444,3 +2444,74 @@ async fn a_hand_over_ends_after_thirty_days_and_when_the_person_is_removed() {
     assert_eq!(s, 204);
     assert_eq!(places(&t, &w, &ids[1]).await.0, 403);
 }
+
+// ---------- Hide workspaces (ORCH-4525) ----------
+
+#[tokio::test]
+async fn hide_from_a_dashboard_needs_the_persons_live_sign_in_there() {
+    let t = start().await;
+    let (w, w2, w3) = (
+        t.add_ws("Studio").await,
+        t.add_ws("Archive").await,
+        t.add_ws("Not hers").await,
+    );
+    let anna = person(&t, "Anna", json!({ &w.id: "owner", &w2.id: "member" })).await;
+    let (f, code) = sign_in(&t, &w, &anna).await;
+    let (s, v) = exchange(&t, &w, &code, &f.verifier).await;
+    assert_eq!(s, 200, "{v}");
+    let hid = v["handover"].as_str().unwrap().to_string();
+    let path = "/v1/signin/places/hidden";
+    let body = |ws: &str, hidden: bool| json!({"handover": hid, "workspace": ws, "hidden": hidden});
+    let hidden_of = |v: &Value| -> Vec<bool> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["hidden"].as_bool().unwrap())
+            .collect()
+    };
+
+    // another workspace of hers, from the dashboard she is signed in to
+    let (s, v) = t.call(&w, "POST", path, Some(body(&w2.id, true))).await;
+    assert_eq!((s, v), (200, json!({"id": w2.id, "hidden": true})));
+    let (_, v) = places(&t, &w, &hid).await;
+    assert_eq!(hidden_of(&v), vec![true, false], "Archive, Studio");
+
+    // not with another workspace's token, a made-up hand-over, no token, or for a workspace she has no right on
+    let (s, v) = t.call(&w2, "POST", path, Some(body(&w2.id, false))).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("handover_ended")));
+    let (s, _) = t
+        .call(
+            &w,
+            "POST",
+            path,
+            Some(json!({"handover": "sh_madeupmadeupmadeup", "workspace": w2.id, "hidden": false})),
+        )
+        .await;
+    assert_eq!(s, 403);
+    let r = http()
+        .post(format!("{}{path}", t.base))
+        .json(&body(&w2.id, false))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let (s, _) = t.call(&w, "POST", path, Some(body(&w3.id, true))).await;
+    assert_eq!(s, 404);
+    let (s, _) = t
+        .call(
+            &w,
+            "POST",
+            path,
+            Some(json!({"handover": hid, "workspace": w2.id})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    let (_, v) = places(&t, &w, &hid).await;
+    assert_eq!(hidden_of(&v), vec![true, false], "nothing changed");
+
+    // her right on the dashboard's workspace ends: its hand-over sets nothing any more
+    t.set_rights(&anna.id, &[&w2.id]).await;
+    let (s, v) = t.call(&w, "POST", path, Some(body(&w2.id, false))).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("handover_ended")));
+}

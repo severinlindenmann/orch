@@ -91,6 +91,50 @@ def allowed(root, ticket):
         return False
 
 
+def wait_here(root, tid, wait):
+    """May this time wait start a helper by itself on this computer (ORCH-5175)? Core's rule (history.wait_here):
+    with sync on, only a wait that was set on this computer; one that came through sync starts nothing. Without the
+    core, any trace of sync says no. Never raises (an error is a no)."""
+    try:
+        core = _core()
+        if core is None:
+            return not sync_on(root)
+        return core.wait_here(root, {"id": tid}, wait)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def question_here(root, tid, question):
+    """May this automation question start a run on this computer (ORCH-5175, ORCH-5298)? Core's rules, on the
+    ticket as it is stored: with sync on, an open question only when it was asked on this computer
+    (history.asked_here), an answered one only when its answer was given here (history.answer_proven). A question
+    or an answer that came through sync decides nothing here. Never raises (an error is a no)."""
+    try:
+        core = _core()
+        if core is None:
+            return not sync_on(root)
+        if not core.sync_enabled(root):
+            return True
+        from orch import tickets
+
+        raw = tickets.load(root, tid)
+        stored = next(
+            (
+                q
+                for q in raw.get("questions") or []
+                if isinstance(q, dict) and q.get("id") == question.get("id")
+            ),
+            None,
+        )
+        if stored is None or any(stored.get(k) != question.get(k) for k in ("answer", "text", "kind")):
+            return False
+        if stored.get("answer") is None:
+            return core.asked_here(root, raw, stored)
+        return core.answer_proven(root, raw, stored)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def allow_key(ticket):
     """A short key for exactly this ticket's current automation block: what a person confirms with
     `orch automation allow <ticket> --key <key>`. Any change to the block gives a new key."""
