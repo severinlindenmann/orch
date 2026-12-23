@@ -125,13 +125,14 @@ def current(root: Path, tid: str) -> int | None:
 
 
 def named(root: Path, tid: str, run: int | None) -> int | None:
-    """The run a helper's result or finding is for: the one it names, else the run going on. A number that has
-    not begun yet is the run going on too: a start that found the ticket busy hands the helper already at work
-    the next run's number ("This is run 5" while run 4 runs), and that run never begins with this helper."""
-    cur = current(root, tid)
-    if run is None or (isinstance(cur, int) and run > cur):
-        return cur
-    return run
+    """The run a helper's result or finding is for: the one it names, else the run going on. A number above the
+    run that is stored as going on has not begun, and means that run too: a start that found the ticket busy
+    hands the helper already at work the next run's number ("This is run 5" while run 4 runs), and that run
+    never begins with this helper. With no stored start (ORCH-3555) the named number stands."""
+    if run is None:
+        return current(root, tid)
+    going = ((load_state(root).get(tid) or {}).get("current_run") or {}).get("run")
+    return going if isinstance(going, int) and run > going else run
 
 
 def number_for(root: Path, tid: str, at: str) -> int | None:
