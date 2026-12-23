@@ -2969,6 +2969,13 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-start-grid>.x-start.is-off{border-style:dashed;background:transparent}
 .device-app .x-start-name{display:grid;min-width:0;gap:2px;min-height:2.5rem;align-content:center}
 .device-app .x-start-busy{color:var(--needs-you)}
+.device-app .x-start-more{flex:none;margin-left:auto}
+.device-app .x-start:has(.x-start-more[open]){overflow:visible}
+.device-app .x-away{margin-top:var(--s3)}
+.device-app .x-away>summary{min-height:var(--touch);color:var(--text-muted)}
+.device-app .x-away>.card{margin-top:var(--s1)}
+.device-app .x-away-row{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) var(--s4)}
+.device-app .x-away-row+.x-away-row{border-top:1px solid var(--border)}
 .device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
 .device-app .x-start-body>.meta{margin:0}
 .device-app .x-start-open{justify-content:center;width:100%}
@@ -3064,6 +3071,8 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 /* 20 Nov, ORCH-840 (Skills page: Edit, draft A): .sheet-actions keeps Save and Cancel in view at the foot of a side
    panel (dialog.sheet, 24px padding) while its form scrolls. */
 .sheet-actions{position:sticky;bottom:calc(-1 * var(--s5));z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0 calc(-1 * var(--s5)) calc(-1 * var(--s5));padding:var(--s3) var(--s5);background:var(--surface);border-top:1px solid var(--border)}
+/* ORCH-5057 (Skills Edit): the less used fields of a side panel form, plainly under a line, never behind a toggle. */
+.sheet-section{margin-top:var(--s4);padding-top:var(--s4);border-top:1px solid var(--border)}
 /* Draft E tabs (ORCH-778): a tab's head line (stepped bar or segmented filter, then one action on the right), the
    stepped progress bar (one step per task: done = brand, the one the helper is on = working, skipped = muted) and a
    count inside a segmented button. */
@@ -4597,7 +4606,8 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-head-main p{margin:0}
 .space-head-main a{display:inline-block;min-height:24px;color:var(--text-muted)}
 .space-head-main a:hover{color:var(--text)}
-.space-goal{margin:0;font-size:var(--fs-4);line-height:28px;font-weight:600;color:var(--text)}
+.space-name{overflow-wrap:anywhere}
+.space-goal{color:var(--text);overflow-wrap:anywhere}
 .space-head-prog{width:calc(var(--s9)*3);flex:none}
 .space-head-acts{display:flex;align-items:center;gap:var(--s2);flex:none}
 .space-tabs{position:sticky;top:var(--topbar-height,0);z-index:15;background:var(--bg);flex-wrap:nowrap}

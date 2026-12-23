@@ -57,6 +57,7 @@ HANG_AGAIN = (
     "The agent hung before it could read the latest input; it is delivered again after a hang with the next "
     "start. Check if it already acted on it."
 )
+NOT_STARTED = "orch could not start the agent: "  # how a turn whose program never started begins (rc 127)
 START_WATCHDOG_SECONDS = 90  # a streaming agent that prints nothing for this long after its start is hung
 PENDING_KINDS = ("answer", "message", "event", "text")
 _ALPHA = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -2830,7 +2831,7 @@ def start(
             priority=priority,
             model_hint=model_hint,
             over_limit=over_limit,
-            start=runs_live.again("live", agent, fresh, allow, credit),
+            start=runs_live.again("live", agent, fresh, allow, credit, model),
             start_opts=start_opts("live"),
             retry_of=_retry_of,
             credit=credit,
@@ -2853,7 +2854,7 @@ def start(
     def in_line(why: str | None = None) -> None:
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again("oneshot", agent, fresh, allow, credit),
+            start=runs_live.again("oneshot", agent, fresh, allow, credit, model),
         )  # fmt: skip
 
     if hit:
@@ -3221,7 +3222,7 @@ def _run_turn(
         except OSError as e:
             if hand is not None:
                 hand.close()
-            said = f"orch could not start the agent: {e}\n"
+            said = f"{NOT_STARTED}{e}\n"
             out.write(said.encode())
             return 127, said
         finally:
@@ -3591,10 +3592,13 @@ def _wrap(
                         set_process_fields(root, tid, run, prepare=False)
                 except Exception:  # noqa: BLE001 - the Start stays queued; this run ends as a prepare run
                     pass
-        # a prepare run takes no second turn for anything else (an answer waits for the next run)
+        # a prepare run takes no second turn for anything else (an answer waits for the next run); nor does
+        # an agent that could not be started: its input stays unread, so every further turn would only fail
+        # the same way (eleven error lines in one run)
         drain = (
             turns <= MAX_DRAIN_TURNS and not flags.get("hung") and brake.paused(root) is None
             and not rec.get("prepare") and not crashed
+            and not (rc == 127 and out.startswith(NOT_STARTED))
         )  # fmt: skip
         if release(root, tid, run, keep_if_pending=drain)["released"]:
             if key is not None and key["turns"]:  # what the run cost on its credit, or that it is unknown
@@ -3839,15 +3843,18 @@ def _words(text) -> str:
 
 
 def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
-    """The footer just showed these history lines to the live run. Queued input whose words are in a shown
+    """The footer just showed these history lines to the live run. Queued input whose words ARE a shown
     line (an answer or message a person wrote, short enough to be shown whole) is marked delivered:
     `orch run input` must not hand the same words over a second time after the run acted on them (ORCH-1775).
-    Input that no shown line carries stays queued."""
+    Input that no shown line carries stays queued, also a short one whose words only occur inside a longer
+    line ("no" in "Added the notes"): the helper never saw it as input. A note sent back from Review is shown
+    with its lead ("Asked for changes: <note>", or the Reviewer's): that line is the note."""
     # exactly what the footer printed (clipped), and who wrote it
     lines = [(str(h.get("by", "")), _words(_clip(h.get("text", ""), SEEN_TEXT_MAX))) for h in shown]
     lines = [(by, line) for by, line in lines if line]
     if not lines:
         return
+    leads = ("", *(_words(x) + " " for x in (tickets.CHANGES_LINE, tickets.SENT_BACK_LINE)))
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or rec["run"] != run or rec.get("mode") != "live":
@@ -3859,7 +3866,7 @@ def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
                 i.get("via") not in ("start", "slots")
                 and text
                 and len(text) <= SEEN_TEXT_MAX
-                and any(by == i.get("by") and text in line for by, line in lines)
+                and any(by == i.get("by") and line in {lead + text for lead in leads} for by, line in lines)
             ):
                 ids.append(i["id"])
         if ids:
