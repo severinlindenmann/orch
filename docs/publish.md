@@ -53,6 +53,8 @@ $ orch publish list  # server
 $ orch publish view --json  # server
 ```
 
+- **Without a terminal:** the dashboard's Publish page has Share a file: pick a file (as big as the publish server takes, 100 MB unless
+  its owner changed it), choose Keep it for 7, 30 or 90 days and add a note. Extend in the row's menu has the same three choices.
 - **Extend:** `orch publish extend <file id> --days 30` keeps the file longer under the same link. It is never shorter than now,
   and a permanent file stays permanent.
 - **Replace:** `orch publish file report.csv --replace <file id>` puts new content under the same link and the same end date.

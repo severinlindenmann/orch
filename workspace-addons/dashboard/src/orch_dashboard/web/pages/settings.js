@@ -2428,7 +2428,7 @@ function promptDialog(control) {
   window.orch.open(d);
   input.focus();
 }
-let sharedLinks = null, sharedLinksDown = false, sharedApps = null;
+let sharedLinks = null, sharedLinksDown = false, sharedApps = null, sharedMaxMb = 100;
 async function loadSharedLinks() {
   try {
     const res = await fetch('/api/links', {cache:'no-store'});
@@ -2437,6 +2437,7 @@ async function loadSharedLinks() {
     sharedLinks = Array.isArray(data.links) ? data.links : null;
     sharedApps = Array.isArray(data.apps) ? data.apps : null;
     sharedLinksDown = data.unreachable === true;
+    if (data.max_file_mb > 0) sharedMaxMb = data.max_file_mb;
   } catch (_) { sharedLinks = null; sharedApps = null; sharedLinksDown = false; }
 }
 // A published app (ORCH-2465): Copy link gives its link (with the private link's key when it needs one, read from
@@ -2465,15 +2466,16 @@ function appSettings(app) {
   const {d, actions} = dialog(app.name, 'dialog app-settings');
   const sleeping = app.status === 'running' && app.awake === false;
   const state = app.status == null ? 'State unknown right now' : sleeping ? 'Sleeping, starts on the next visit' : {running:'Running', stopped:'Stopped', failed:'Failed'}[app.status] || 'Not running';
-  const ends = app.expires_at ? 'Ends ' + new Date(app.expires_at).toLocaleString([], {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : 'Kept until you delete it';
+  const until = app.expires_at ? new Date(app.expires_at).toLocaleString([], {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+  const ends = until ? 'Ends ' + until : 'Kept until you delete it';
   const list = h('dl', {className:'facts'}, ...[['State', state], ['End', ends]].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
   const opt = (value, label) => h('option', {value}, label);
   const reach = h('select', {className:'input', 'aria-label':'Who can reach it', 'data-key':'app-reach'},
     opt('public', 'Anyone on the internet'), opt('private', 'Only your private network'));
   const auth = h('select', {className:'input', 'aria-label':'Link', 'data-key':'app-auth'},
-    opt('1', 'Needs its private link'), opt('0', 'Opens without a key'));
+    opt('1', 'Needs its private link'), opt('0', 'Opens without the private link'));
   const keep = h('select', {className:'input', 'aria-label':'Keep it', 'data-key':'app-keep'},
-    opt('', app.expires_at ? 'As now (' + ends.toLowerCase() + ')' : 'Until you delete it'),
+    opt('', app.expires_at ? 'As now (ends ' + until + ')' : 'Until you delete it'),
     ...(app.expires_at ? [opt('permanent', 'Until you delete it')] : []),
     opt('7', 'For 7 days from today'), opt('30', 'For 30 days from today'), opt('90', 'For 90 days from today'));
   reach.value = app.reach === 'private' ? 'private' : 'public'; auth.value = app.auth ? '1' : '0'; keep.value = '';
@@ -2735,7 +2737,31 @@ function appVariables(app, d, down) {
     h('div', {className:'form-fields'}, h('label', {className:'field'}, 'Name', nameIn), h('label', {className:'field'}, 'Value', valueIn), h('div', {className:'row'}, add)),
     failed);
 }
-const SHARE_MAX = 3 * 1024 * 1024;  // the same limit as the server (actions.share_file)
+const SHARE_PIECE = 3 * 1024 * 1024;  // one piece of a file (actions.SHARE_PIECE)
+const KEEP_DAYS = [7, 30, 90];
+// "Keep it": the same three choices when a link is made and when it is extended (ORCH-5077).
+const keepSelect = (tail = '', days = 7) => { const s = h('select', {className:'input', 'aria-label':'Keep it', 'data-key':'link-keep'}, ...KEEP_DAYS.map(n => h('option', {value:String(n)}, 'For ' + n + ' days' + tail))); s.value = String(days); return s; };
+// Hands a picked file to the dashboard piece by piece. Gives {ok, upload} or {ok:false, text}; `open` false = the window
+// was closed: the pieces already sent are removed.
+async function shareUpload(file, open, progress) {
+  const upload = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
+  let sent = false;
+  const drop = async text => { if (sent) await act('link.upload', {upload, drop:true}); return {ok:false, text}; };
+  if (!file.size) return {ok:false, text:'That file is empty. Pick a file with something in it.'};
+  for (let at = 0; at < file.size; at += SHARE_PIECE) {
+    if (!open()) return drop('');
+    let data = '';
+    try {
+      const bytes = new Uint8Array(await file.slice(at, at + SHARE_PIECE).arrayBuffer());
+      for (let i = 0; i < bytes.length; i += 32768) data += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    } catch (_) { return drop('That file could not be read. Pick it again.'); }
+    sent = true;
+    const out = await act('link.upload', {upload, at, size:file.size, data:btoa(data)});
+    if (!out.ok) return drop(out.text || 'That did not work. Try again.');
+    progress(Math.min(100, Math.floor((at + SHARE_PIECE) / file.size * 100)));
+  }
+  return open() ? {ok:true, upload} : drop('');
+}
 // "Share a file": pick a file here (or start from a ticket file: `start` = {name, url}); the dashboard hands it to the
 // sharing server (encrypted on this computer). The dialog stays open on success and shows the new link, copied once.
 // The link is rebuilt from the list row (it holds the key), never sent back by the server in the answer.
@@ -2743,26 +2769,27 @@ function shareDialog(start = null) {
   if (snapshot) return;
   const {d, actions} = dialog('Share a file', 'dialog share-dialog');
   const picker = start ? null : h('input', {type:'file', className:'input', id:'share-file', 'aria-label':'File'});
+  const keep = keepSelect();
+  const words = h('input', {type:'text', className:'input', maxLength:280, placeholder:'A line for the person who opens it (optional)', 'aria-label':'Note', 'data-key':'link-note'});
+  const fields = [picker, keep, words].filter(Boolean);
   const note = h('p', {className:'meta', role:'status'});
   const result = h('div', {className:'stack', hidden:true});
+  const free = () => { create.disabled = false; fields.forEach(x => { x.disabled = false; }); };
   const create = button('Create link', 'primary', async () => {
     if (create.disabled) return;
     let file = picker ? picker.files[0] : null;
     if (!start && !file) { note.textContent = 'Choose a file first.'; return; }
-    create.disabled = true; note.textContent = 'Uploading…';
+    create.disabled = true; fields.forEach(x => { x.disabled = true; }); note.textContent = 'Uploading…';
     if (start) {
       try { const res = await fetch(start.url, {cache:'no-store'}); if (!res.ok) throw new Error('read'); file = new File([await res.blob()], start.name); }
-      catch (_) { note.textContent = 'That file could not be read. Pick it again.'; create.disabled = false; return; }
+      catch (_) { note.textContent = 'That file could not be read. Pick it again.'; free(); return; }
     }
-    if (file.size > SHARE_MAX) { note.textContent = 'That file is over 3 MB.'; create.disabled = false; return; }
-    let data = '';
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      for (let i = 0; i < bytes.length; i += 32768) data += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    } catch (_) { note.textContent = 'That file could not be read. Pick it again.'; create.disabled = false; return; }
+    const days = Number(keep.value);
+    const up = await shareUpload(file, () => d.isConnected && d.open, done => { note.textContent = done < 100 ? 'Uploading… ' + done + ' %' : 'Creating the link…'; });
+    if (!up.ok) { note.textContent = up.text; free(); return; }
     const before = new Set((sharedLinks || []).map(l => String(l.id)));
-    const out = await act('link.share', {name:file.name, data:btoa(data), days:7});
-    create.disabled = false;
+    const out = await act('link.share', {name:file.name, upload:up.upload, days, note:words.value.trim()});
+    free();
     if (!out.ok) { note.textContent = out.text || 'That did not work. Try again.'; return; }
     await loadSharedLinks();
     if (shownAddon()) await loadAddon(shownAddon());
@@ -2772,16 +2799,42 @@ function shareDialog(start = null) {
     const box = h('input', {className:'input', type:'text', readOnly:true, value:row.link, 'aria-label':'Link'});
     box.addEventListener('focusin', () => box.select());
     const again = button('Copy', 'outline sm', async () => { if (await window.UI.copyText(row.link)) { note.textContent = 'Copied'; } else { box.focus(); box.select(); note.textContent = 'Press Ctrl+C (Cmd+C on a Mac) to copy.'; } });
-    result.replaceChildren(h('p', {className:'muted'}, 'Your link is ready. It works for 7 days.'), h('div', {className:'row'}, box, again));
+    result.replaceChildren(h('p', {className:'muted'}, 'Your link is ready. It works for ' + days + ' days.'), h('div', {className:'row'}, box, again));
     result.hidden = false;
-    if (picker) picker.closest('label').hidden = true;
+    fields.forEach(x => { x.closest('label').hidden = true; });
     intro.hidden = true; create.hidden = true;
+    actions.firstChild.textContent = 'Close';  // nothing is left to cancel
     note.textContent = copied ? 'Copied' : 'Press Ctrl+C (Cmd+C on a Mac) to copy.';
     if (!copied) { box.focus(); box.select(); }
   });
   actions.append(create);
-  const intro = h('p', {className:'muted'}, start ? 'Share ' + start.name + ' by private link. It works for 7 days; you can extend it or stop sharing any time.' : 'Choose a file to share by private link. It works for 7 days; you can extend it or stop sharing any time.');
-  d.append(intro, ...(picker ? [h('label', {className:'field'}, 'File', picker)] : []), result, note, actions);
+  const intro = h('p', {className:'muted'}, (start ? 'Share ' + start.name + ' by private link.' : 'Choose a file to share by private link, up to ' + sharedMaxMb + ' MB.') + ' You can extend it or stop sharing any time.');
+  d.append(intro, ...(picker ? [h('label', {className:'field'}, 'File', picker)] : []), h('label', {className:'field'}, 'Keep it', keep), h('label', {className:'field'}, 'Note', words), result, note, actions);
+  window.orch.open(d);
+}
+// Extend a link: the same Keep it choices, counted from today. The sharing server never makes a link end sooner, so a
+// choice that ends before the link does now says so instead of "extended".
+function extendDialog(link) {
+  const {d, actions} = dialog('Extend ' + link.name, 'dialog share-dialog');
+  const day = iso => new Date(iso).toLocaleDateString([], {day:'numeric', month:'short', year:'numeric'});
+  const left = link.expires_at ? (new Date(link.expires_at) - Date.now()) / 86400000 : Infinity;
+  const keep = keepSelect(' from today', KEEP_DAYS.find(n => n > left + 1) || 90);
+  const note = h('p', {className:'meta', role:'status'});
+  const save = button('Extend', 'primary', async () => {
+    const days = Number(keep.value);
+    if (save.disabled) return;
+    if (days <= left) { note.textContent = 'The link already lasts longer than that. Choose more days.'; return; }
+    save.disabled = keep.disabled = true;
+    const out = await act('link.extend', {id:link.id, days});
+    if (!out.ok) { save.disabled = keep.disabled = false; note.textContent = out.text || 'That did not work. Try again.'; return; }
+    await loadSharedLinks();
+    if (shownAddon()) await loadAddon(shownAddon());
+    const now = sharedLinks?.find(l => l.id === link.id)?.expires_at;
+    window.orch.toast('Link extended.' + (now ? ' It ends on ' + day(now) + '.' : ''), 'ok');
+    await window.orch.close(d);
+  });
+  actions.append(save);
+  d.append(h('p', {className:'muted'}, 'The link stays the same.' + (link.expires_at ? ' It ends on ' + day(link.expires_at) + ' now.' : ' It has no end date.')), h('label', {className:'field'}, 'Keep it', keep), note, actions);
   window.orch.open(d);
 }
 async function sharedLinkAction(control) {
@@ -2799,11 +2852,12 @@ async function sharedLinkAction(control) {
     window.open(link.link, '_blank', 'noopener,noreferrer');
     return;
   }
-  const stop = control.dataset.native === 'link-stop', unshow = control.dataset.native === 'link-unpreview';
+  if (control.dataset.native === 'link-extend') { extendDialog(link); return; }
+  const stop = control.dataset.native === 'link-stop';
   const send = async () => {
     control.disabled = true;
-    const result = stop ? await act('link.stop', {id:link.id}) : unshow ? await act('link.unpreview', {id:link.id}) : await act('link.extend', {id:link.id, days:7});
-    window.orch.toast(result.ok ? (stop ? 'Sharing stopped.' : unshow ? 'Preview removed. Chats that already showed it may keep it.' : 'Link extended.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+    const result = stop ? await act('link.stop', {id:link.id}) : await act('link.unpreview', {id:link.id});
+    window.orch.toast(result.ok ? (stop ? 'Sharing stopped.' : 'Preview removed. Chats that already showed it may keep it.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
     await loadSharedLinks();
     await loadAddon(shownAddon());
     control.disabled = false;
