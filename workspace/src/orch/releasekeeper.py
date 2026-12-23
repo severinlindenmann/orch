@@ -4050,11 +4050,16 @@ def hold_text(cfg: Cfg) -> str | None:
         return None
 
 
+def lifts_hold(why: str) -> bool:
+    """The words that lift a hold instead of setting one (a person's step in the CLI, ORCH-5171)."""
+    return " ".join((why or "").split()).lower() in ("off", "none", "")
+
+
 def set_hold(root: Path, why: str) -> str | None:
     """`orch github release-hold "<why>"` stops cutting; off lifts it. Returns the hold text or None."""
     cfg = Cfg(root)
     v = " ".join((why or "").split())[:300]
-    if v.lower() in ("off", "none", ""):
+    if lifts_hold(v):
         with contextlib.suppress(FileNotFoundError):
             cfg.hold_path.unlink()
         return None

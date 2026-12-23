@@ -51,6 +51,29 @@ def test_resume_clears_the_flag(proj, run):
     assert "paused" not in run("status")[1]
 
 
+def test_a_helper_never_lifts_a_persons_pause(proj, run, monkeypatch):
+    """ORCH-5171: the pause is the person's brake on helpers; a helper's plain `orch resume` is refused."""
+    _new(proj)
+    assert run("pause", "--by", "human:t")[0] == 0
+    monkeypatch.setenv("ORCH_AGENT", "claude-code")
+    monkeypatch.setenv("ORCH_RUN", "r_helper")
+    for by in ((), ("--by", "human:t")):  # a person's name given with --by changes nothing
+        code, _, err = run("resume", *by)
+        assert code == 2 and "only a person turns it back on" in err and "orch resume" in err
+    assert brake.paused(proj)["by"] == "human:t"
+    monkeypatch.delenv("ORCH_AGENT")
+    monkeypatch.delenv("ORCH_RUN")
+    assert run("resume", "--by", "agent:codex")[0] == 2  # a caller that names itself a helper
+    assert run("resume", "--by", "human:t")[0] == 0 and brake.paused(proj) is None
+
+
+def test_a_helper_lifts_its_own_pause(proj, run, monkeypatch):
+    _new(proj)
+    monkeypatch.setenv("ORCH_AGENT", "claude-code")
+    assert run("pause")[0] == 0 and brake.paused(proj)["by"] == "agent:claude-code"
+    assert run("resume")[0] == 0 and brake.paused(proj) is None
+
+
 # every identity orch's own automation starts a helper as (the add-ons start through `orch run start --by`)
 AUTOMATIC = [
     runs_live.AUTOMATION_BY,  # automation add-on, tend, renew, autoreview, pull-requests checks

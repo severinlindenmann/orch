@@ -595,11 +595,19 @@ def run_group(args, root: Path, out) -> None:
         r = cg.ask_to_add(root, tid, ws, by)
         out(args, r, f"Asked the person to add {r['name']} ({r['question']}). Only their Add adds it.")
     elif sub == "remove":
+        if _as_person(args) is None:  # like add: the other workspace loses the chat, a person's step
+            raise Refused(
+                "A helper cannot remove a workspace from a chat. Ask the person to remove it in the chat, "
+                f"or to run: orch relay group remove {args.ticket} {args.workspace}"
+            )
         r = cg.remove_member(root, tid, ws, by)
         out(args, r, "Removed from the group.")
     elif sub == "ask":
         m = cg.ask(root, tid, ws, args.question, by)
-        out(args, m, _sent_line(root, m, "Question sent to {}."))
+        line = "Question sent to {}."
+        if tickets._helper_tool():  # ORCH-5171: the person did not choose this workspace for their question
+            line += " Its answer is kept as a note on the ticket; the question stays open for the person."
+        out(args, m, _sent_line(root, m, line))
     elif sub == "share":
         click, sha = False, None  # the downgraded action: confined to the workspace, no click
         if args.click:  # a person shares a file with the group: the proof binds the file's CONTENT

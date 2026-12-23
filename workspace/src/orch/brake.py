@@ -82,6 +82,20 @@ def paused_words(rec: dict) -> str:
     return f"Automation is paused in this workspace: {why.rstrip('.')}. Turn it back on with: orch resume."
 
 
+def refuse_helper_resume(root: Path, by: str) -> None:
+    """ORCH-5171: the pause is the person's brake on helpers (R8.6), so a helper never lifts a pause a person
+    set. A helper is an agent tool or an orch run in the environment, or a caller that names itself agent:<tool>;
+    a pause a helper set itself, it may lift."""
+    rec = paused(root)
+    if rec is None or not str(rec.get("by") or "").startswith("human:"):
+        return
+    if tickets._helper_tool() or (by.startswith("agent:") and by != "agent:unknown"):
+        raise Refused(
+            "A person paused automation in this workspace, so only a person turns it back on. "
+            "Ask them to run orch resume, or to click Turn on in the dashboard."
+        )
+
+
 def resume(root: Path, by: str | None = None) -> bool:
     """Clear the pause; True when it was paused. ORCH-2556: who turned it back on and when is kept in
     .orch/run/resumed.json (with who had stopped it), so a pause that is gone can always be traced: nothing
