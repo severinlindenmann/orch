@@ -11,7 +11,7 @@ from croniter import croniter
 
 from . import listen, needs, orchcli, scripts, service
 from .cron import fmt, next_after, parse, valid
-from .loop import group_of, scheduled, script_of
+from .loop import group_of, scheduled, script_of, workspace_paused
 from .plain import new_repeat_zone, repeat_zone, workspace_tz, zone
 from .runner import load_state
 from .syncapproval import allowed
@@ -711,7 +711,8 @@ def build(root: Path, now: datetime | None = None) -> dict:
 
     waiting = frozenset(t["id"] for t in tickets if scheduled(t) and not allowed(root, t))
     scripts_waiting = frozenset(t["id"] for t in tickets if scheduled(t) and _script_waits(root, t))
-    sched_rows = _schedules(tickets, now, bool(pid), runs, waiting, scripts_waiting, ws)
+    held = workspace_paused(root)  # `orch pause`: nothing starts by itself (R8.6)
+    sched_rows = _schedules(tickets, now, bool(pid) and not held, runs, waiting, scripts_waiting, ws)
     if sched_rows:
         # ORCH-537 (owner 18 Nov): repeats and one-time wake-ups in two compact tables, the first rows shown
         # and the rest behind "Show more"
@@ -967,7 +968,11 @@ def build(root: Path, now: datetime | None = None) -> dict:
             if _repeats(t, True)
         },
     }
-    if pid:
+    if pid and held:
+        view.update(
+            notice="Automation is paused: nothing starts by itself. Turn it back on from Home.", notice_tone="warn"
+        )
+    elif pid:
         nxt = events[0][0] if events else None
         if nxt:  # nothing planned: no row at all (owner sweep 14 Nov)
             line = f"On. Next: {_soon(nxt, now)} {_basis(nxt.astimezone())}"
