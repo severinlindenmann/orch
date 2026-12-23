@@ -339,7 +339,8 @@ def p9(e):
 @scenario("P10", local_only=True)
 def p10(e):
     """Shared-link and app pages in a browser at 1440 and 390 (ORCH-895): the file page decrypts the link's file and
-    shows it, a cut-short or wrong key says so, a stopped link says the file is gone, a stopped app says it is paused. No
+    shows it, a file with no preview (an 80-character name) and a video the browser can't play get the download card
+    (ORCH-5076), a cut-short or wrong key says so, a stopped link says the file is gone, a stopped app says it is paused. No
     sideways scrolling, no script error. Browser half: pub_pages.cjs."""
     from scenarios_look import browser_half
 
@@ -348,6 +349,13 @@ def p10(e):
     f.write_text("name,amount\nAnna,120\nBen,95\n")  # text, not random bytes: those hit #997
     r = e.orchj("Pilatus", "publish", "file", str(f), "--days", "2")
     base, fid, key = link_parts(r["link"])
+    long = "Projektplan 2027 Kunde Mueller und Soehne AG - Entwurf Version 3 final (CH).docx"
+    doc = e.ws("Pilatus") / long
+    doc.write_text("not a real Word file\n")
+    docx = e.orchj("Pilatus", "publish", "file", str(doc))
+    clip = e.ws("Pilatus") / "p10-clip.mp4"
+    clip.write_text("no video a browser can decode\n")
+    video = e.orchj("Pilatus", "publish", "file", str(clip))
     g = e.ws("Pilatus") / "p10-gone.txt"
     g.write_text("gone soon\n")
     gone = e.orchj("Pilatus", "publish", "file", str(g))
@@ -357,6 +365,8 @@ def p10(e):
     check(e.orchj("Pilatus", "publish", "stop", n)["status"] == "stopped", "stop the app")
     pages = [
         {"name": "file", "url": r["link"], "expect": ["p10-sales.csv", "Anna", "Ben"]},
+        {"name": "no-preview", "url": docx["link"], "expect": ["No preview for Word files yet"], "card": True},
+        {"name": "no-codec", "url": video["link"], "expect": ["This browser can\u2019t play this video."], "card": True},
         {"name": "cut-key", "url": r["link"][:-12], "expect": ["It may have been cut short"]},  # a link pasted short
         {"name": "wrong-key", "url": r["link"].split("#k=")[0] + "#k=" + "A" * 43, "expect": ["It may have been cut short"]},
         {"name": "gone", "url": gone["link"], "expect": ["Check the link or ask the sender"], "status": 404},
@@ -368,9 +378,10 @@ def p10(e):
     check(len(got) == 2 * len(pages), f"pages seen: {[(x['name'], x['width']) for x in got]}")
     bad = [f"{x['name']}@{x['width']}: missing {x['missing']}" for x in got if x["missing"]]
     bad += [f"{x['name']}@{x['width']}: scrolls sideways" for x in got if x["hscroll"]]
+    bad += [f"{x['name']}@{x['width']}: {x['layout']}" for x in got if x["layout"]]
     bad += [f"{x['name']}@{x['width']}: {x['errors'][:2]}" for x in got if x["errors"]]
     check(not bad, "; ".join(bad))
-    return "file page, cut and wrong key, gone link and paused app at 1440 and 390"
+    return "file page, download card, cut and wrong key, gone link and paused app at 1440 and 390"
 
 
 def key_forms(key: bytes) -> list[bytes]:

@@ -50,7 +50,7 @@ Format: steps → expected result.
 - P7 Private app needs `?token=`; `public = true` refused without the `public` right, allowed with it.
 - P8 Workspace lists, restarts, stops, deletes its apps and files; cannot touch Home's items (403/404).
 - P9 Admin portal (Playwright): files show no names, apps show status; restart/stop work. Public `/admin` → 404; admin port without token → 401; admin port not reachable from the public IP.
-- P10 (local, Playwright) Shared-link and app pages at 1440 and 390: the file page decrypts a shared CSV and shows its rows; a cut-short key says so; a stopped link says the file is gone; a stopped app says it is paused. No sideways scrolling, no script error.
+- P10 (local, Playwright) Shared-link and app pages at 1440 and 390: the file page decrypts a shared CSV and shows its rows; a Word file with an 80-character name and a video the browser can't play show the card with one normal-height Download file button, and the name never runs under the top bar's buttons; a cut-short key says so; a stopped link says the file is gone; a stopped app says it is paused. No sideways scrolling, no script error.
 - P11 (local) R5.1 link key only in the fragment: after share + download (page, blob, meta, whole link as Referer) and recording the link on a ticket (ref, summary, evidence), no form of the key is in the server log, the server data, the CLI output or the workspace outside `.orch/secrets/`; the ticket keeps the link as `#k=…`.
 
 ## Relay (R)
