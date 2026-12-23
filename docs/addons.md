@@ -19,6 +19,8 @@ publish and relay are built into orch (no separate package) but are also off unt
 | services | Keep background jobs (a web preview, a watcher) running |
 | browse | Helpers read public web pages in a private browser |
 | personal | Your notes, meetings, calendar and mail, shared with helpers only by your rules (Preview) |
+| context | Keep mails, notes and pasted text, linked to tickets; you decide where each one goes (Preview) |
+| monitor | Watches this computer and the programs helpers start, with your rules for what is too much ([monitor.md](monitor.md)) |
 | sync | Keeps a copy of tickets and files on this or another computer. Never secrets |
 | publish (built in) | Share a file or a small app by private link ([publish.md](publish.md)) |
 | relay (built in) | Messages and tasks between workspaces and phones ([relay.md](relay.md)) |
@@ -128,6 +130,7 @@ sandbox) and the names inside a zip file. Opt-in, marked Preview until it is fin
 $ orch addon add files --yes
 $ orch files search "price check" --json    # helpers find files the same way, no AI call
 $ orch files index                          # bring the index up to date now
+$ orch files open                           # the page, in the dashboard (it needs the sign-in there)
 ```
 
 The index is one SQLite file in `.orch/cache/files/` (full-text, trigram): names first, then the text; after that
@@ -270,6 +273,53 @@ $ orch personal notes find "<words>"
 $ orch personal calendar week
 ```
 
+## Context
+
+Keeps what matters for your work but is not a ticket: a mail, a note, a pasted text, a file, the points of a call.
+Each item says where it came from, who wrote it and when, and can belong to none, one or several tickets. It never
+starts work by itself. Marked Preview until it is finished.
+
+**How to keep a mail and put it on a ticket.** Save the mail's text in a file, then:
+
+```sh
+$ orch addon add context --yes
+$ orch context add "Offer from Anna" --text-file mail.txt --kind mail --from "Anna Muster"
+$ orch context list --open
+$ orch context choose <item id> add --ticket <id>
+```
+
+Every new item waits for one choice that only you make: **New ticket**, **Add to ticket** or **Keep as context**. Make
+it on the Context page of the dashboard or in your own terminal. A helper can add, find and read items and propose a
+ticket; you accept or decline. When you add an item yourself and name `--ticket`, it is linked at once.
+
+| Command | What it does | Who runs it |
+|---|---|---|
+| `orch context add "<title>"` | Keeps an item; it needs a text or a file | you or a helper |
+| `orch context list` | All items, newest first; `--open` only those not decided, `--ticket <id>` only one ticket's | you or a helper |
+| `orch context find "<words>"` | Items with every word in title, sender, source, kind or text; `--ticket <id>` | you or a helper |
+| `orch context show <item id>` | One item with its text and files | you or a helper |
+| `orch context propose <item id> <id>...` | Proposes tickets for an item | you or a helper |
+| `orch context choose <item id> new\|add\|keep` | Decides where a new item goes; `add` needs `--ticket <id>` | only you |
+| `orch context link <item id> <id>...` | Links tickets | only you |
+| `orch context unlink <item id> <id>...` | Removes links; an item that went to a ticket keeps at least one | only you |
+| `orch context view`, `orch context act` | What the Context page and its buttons use | the dashboard |
+
+`<id>` is a ticket's key or id. Every command takes `--json`.
+
+Flags of `add`:
+
+| Flag | Meaning |
+|---|---|
+| `--text "<text>"` or `--text-file <path>` | The text (`-` reads standard input); give one, not both |
+| `--file <path>` | A file of the item; repeat for more |
+| `--kind` | `mail`, `note` (default), `text`, `file`, `call` or `chat` |
+| `--from`, `--sent-at` | Who wrote it, and when (`2026-12-10T15:42:00Z`) |
+| `--source`, `--source-id` | Where it came from, and its own id there; the same pair is kept once |
+| `--ticket <id>` | The ticket it belongs to (from a helper: a proposal) |
+
+Limits: title 200 characters, text 256 KB, at most 20 files of 25 MB each. A text that looks like it holds a password
+or key is refused. Items are plain Markdown files in `.orch/addons/context/`, kept out of git.
+
 ## Sync
 
 Keeps a private copy of your tickets and files, on this computer or on your own storage, in the background. Never secrets
@@ -280,6 +330,16 @@ $ orch addon add sync --yes
 $ orch sync status
 $ orch sync now
 $ orch sync needs                  # choices waiting for you
+```
+
+**Encrypted copy.** Once a day, tickets, their files and evidence, and chats go to a folder you choose, for example in
+iCloud Drive. Only your recovery code opens it: write it down. The last 14 copies stay. Keys and settings are never copied.
+
+```sh
+$ orch sync copy on "<folder>"
+$ orch sync copy code              # your recovery code, shown in your terminal only
+$ orch sync copy status
+$ orch sync copy restore "<folder>"   # on a new computer, in an empty workspace
 ```
 
 ## Write your own add-on
@@ -304,6 +364,12 @@ The core knows no add-on by name. An add-on is a folder with an `orch-addon.toml
 | `requires` | Add-ons that must be on first |
 | `[dashboard]`, `[[ticket_view]]` | A dashboard tab, and rows on the ticket page |
 | `[page]` | A page of its own on this computer |
+| `recommended = true` | `orch init --recommended` turns it on |
+| `[dashboard]` `stage = "preview"` | Not finished yet: the menu and Settings show a Preview tag |
+| `docs` | A JSON file in the add-on with its pages on the dashboard's Documentation page ([format](../contracts/docs-pages.md)); a bad file refuses the add-on |
+| `gitignore` | Up to 16 paths in the workspace kept out of git (in `.git/info/exclude`, not your `.gitignore`); `orch addon remove` takes them out |
+| `before_start = true` | orch asks it before every helper start which tool, model and account to use, or to wait: `orch <name> before-start --json` |
+| `[about]` | How Settings shows it: `group` (`helper`, `tickets`, `share`, `safe`, `computer`), `can` and `until` (what works while it is on, what is missing while it is off; 90 characters each), `turn_on` (`helpers` or only a `person`) |
 
 **Rows that open.** A list in a dashboard tab can have rows that open to show more: detail lines, tickets, one switch, and up to
 four buttons. A button asks the add-on to do one named thing for a ticket (`orch <name> act <verb> <ticket>`), with an optional "Are you sure?" text. The

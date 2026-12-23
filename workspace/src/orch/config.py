@@ -1153,6 +1153,47 @@ def set_budget_cap_percent(root: Path, value: str) -> int:
     return int(v)
 
 
+READY_LOW_DEFAULT, READY_LOW_CHOICES = 0, range(0, 51)
+READY_FILL_DEFAULT, READY_FILL_CHOICES = 8, range(1, 51)
+
+
+def _workflow_number(root: Path | None, key: str, default: int, choices: range) -> int:
+    if root is None:
+        return default
+    try:
+        v = (read(root).get("workflow") or {}).get(key)
+    except Refused:
+        return default
+    return v if isinstance(v, int) and not isinstance(v, bool) and v in choices else default
+
+
+def _set_workflow_number(root: Path, key: str, value: str, choices: range) -> int:
+    v = value.strip()
+    if not (v.isascii() and v.isdigit()) or int(v) not in choices:
+        raise Refused(f"Give a number of tickets from {choices[0]} to {choices[-1]}.")
+    set_key(root, "workflow", key, int(v))
+    return int(v)
+
+
+def ready_low(root: Path | None) -> int:
+    """[workflow] ready_low (0 to 50, default 0 = off; ORCH-4652): with fewer tickets than this ready to
+    start, the dispatcher moves tickets from Backlog to Ready."""
+    return _workflow_number(root, "ready_low", READY_LOW_DEFAULT, READY_LOW_CHOICES)
+
+
+def set_ready_low(root: Path, value: str) -> int:
+    return _set_workflow_number(root, "ready_low", value, READY_LOW_CHOICES)
+
+
+def ready_fill(root: Path | None) -> int:
+    """[workflow] ready_fill (1 to 50, default 8): at most this many tickets move to Ready in one pass."""
+    return _workflow_number(root, "ready_fill", READY_FILL_DEFAULT, READY_FILL_CHOICES)
+
+
+def set_ready_fill(root: Path, value: str) -> int:
+    return _set_workflow_number(root, "ready_fill", value, READY_FILL_CHOICES)
+
+
 def set_live_idle_minutes(root: Path, value: str) -> int:
     if not value.isdigit() or not 1 <= int(value) <= 10080:
         raise Refused("Give a whole number of minutes, from 1 to 10080 (one week).")

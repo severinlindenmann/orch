@@ -120,11 +120,18 @@ fn check(st: &State, h: &HeaderMap) -> ApiResult<()> {
     let t = h.get("x-orch-admin").and_then(|v| v.to_str().ok());
     match t {
         Some(t) if !st.cfg.admin_token.is_empty() && util::ct_eq(t, &st.cfg.admin_token) => Ok(()),
-        _ => Err(ApiError::new(
-            401,
-            "unauthorized",
-            "Missing or wrong admin token.",
-        )),
+        t => {
+            if t.is_some() {
+                static REFUSED: std::sync::Mutex<util::Refusals> =
+                    std::sync::Mutex::new(util::Refusals::new());
+                util::refused_key(&REFUSED, "admin");
+            }
+            Err(ApiError::new(
+                401,
+                "unauthorized",
+                "Missing or wrong admin token.",
+            ))
+        }
     }
 }
 
@@ -231,6 +238,7 @@ async fn ws_create(St(st): St<State>, h: HeaderMap, body: Bytes) -> ApiResult<Re
             apps: !taken,
             permanent: false,
             public: false,
+            raw: false,
         }),
         token_hash: util::sha256_hex(&token),
         description_by: "admin".into(),
@@ -440,7 +448,13 @@ async fn files_list(St(st): St<State>, h: HeaderMap, Query(q): Query<Q>) -> ApiR
     let kinds = db::preview_kinds(&st.db.lock().unwrap(), &rows)?;
     let items: Vec<Value> = rows
         .iter()
-        .map(|f| json!({"id": f.id, "workspace": f.workspace, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at, "preview": kinds.get(&f.id)}))
+        .map(|f| {
+            let mut v = json!({"id": f.id, "workspace": f.workspace, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at, "preview": kinds.get(&f.id)});
+            if f.raw_name.is_some() {
+                v["raw"] = json!(true);
+            }
+            v
+        })
         .collect();
     Ok(Json(json!({"items": items, "next": next})))
 }

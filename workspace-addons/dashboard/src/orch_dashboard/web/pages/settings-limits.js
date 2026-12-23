@@ -32,7 +32,7 @@ const SL = {
   'diag.report_tickets': {n:'Problem reports become tickets', say:'A saved problem report opens a ticket, so a helper looks into it.', sw:['on', 'off']},
   // Notifications: what your phone is told about (orch.notify)
   'notify.questions': {n:'Questions that wait for me', say:'A question a helper asked you.', sw:['on', 'off']},
-  'notify.budget': {n:'Budget nearly used', say:'Usage’s warning when an account runs out soon or every account is at its limit.', sw:['on', 'off']},
+  'notify.budget': {n:'Budget nearly used', say:'Usage’s warning when an account runs out soon or every account is full or at its stop.', sw:['on', 'off']},
   'notify.logins': {n:'Logins that run out', say:'A login, connection or key a helper needs stops working or ends soon.', sw:['on', 'off']},
   'notify.quiet': {n:'Quiet hours', say:'Nothing is sent then, except a login that runs out today. One summary follows.'},
 };
@@ -158,7 +158,7 @@ function settingsSafetyPage(settings) {
 function budgetCard(settings) {
   const b = settings?.budget, usage = typeof shFind === 'function' ? shFind(settings, 'usage') : null;
   const where = usage && array(settings?.addons).includes(usage) && usage.active ? h('a', {className:'btn outline sm', href:addonSettingsPlace(usage.name), 'data-key':'set-budget-change'}, 'Change in Usage') : null;
-  const line = b && Number.isFinite(b.used) ? b.used + ' % of this week’s budget used, ' + b.word + '.' : 'Each account has its own limit.';
+  const line = b && Number.isFinite(b.used) ? b.used + ' % of this week’s budget used, ' + b.word + '.' : 'Each account has its own stop or limit.';
   return h('div', {className:'card', 'data-key':'settings-card-budget'}, h('div', {className:'card-row', 'data-key':'set-row-budget'},
     h('div', {className:'grow'}, h('h3', {}, 'Budget for this workspace'), settingsText('p', {'data-key':'set-budget-line'}, line),
       settingsText('p', {className:'meta'}, 'Set per account in Usage. Helpers may only propose a change.')), where));

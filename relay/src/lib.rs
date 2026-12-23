@@ -2,6 +2,7 @@ pub mod admin;
 pub mod api;
 pub mod auth;
 pub mod cli;
+pub mod connect;
 pub mod crypto;
 pub mod error;
 pub mod fanout;
@@ -52,6 +53,7 @@ pub mod webhook_proof;
 pub mod webhooks;
 pub mod webpush;
 pub mod wipe;
+pub mod wslimits;
 
 use std::time::Duration;
 
