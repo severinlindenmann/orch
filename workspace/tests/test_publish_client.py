@@ -877,6 +877,7 @@ def test_view_json_lists_files_without_any_key(proj, run, pub):
         ("Copy link", "link.copy"),
         ("Extend", "link.extend"),
         ("Pin", "link.pin"),
+        ("Remove preview", "link.unpreview"),
         ("Stop sharing", "link.stop"),
     ]
     assert row["actions"][-1]["tone"] == "bad"

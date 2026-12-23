@@ -33,6 +33,8 @@ pub struct Workspace {
     pub look_by: Option<String>,
     /// Shared file pages show the workspace name and icon (default on).
     pub show_on_shared_pages: bool,
+    /// Chat previews of its file links (default on); off = every link shows the private card.
+    pub link_previews: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +100,8 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
          CREATE TABLE IF NOT EXISTS files(
             id TEXT PRIMARY KEY, workspace TEXT NOT NULL, size INTEGER NOT NULL,
             created_at TEXT NOT NULL, expires_at TEXT);
+         CREATE TABLE IF NOT EXISTS previews(
+            file TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT, image BLOB, rev TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS apps(
             name TEXT PRIMARY KEY, workspace TEXT NOT NULL, about TEXT NOT NULL DEFAULT '',
             stack TEXT NOT NULL, store TEXT NOT NULL, public INTEGER NOT NULL,
@@ -129,6 +133,7 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
         "color TEXT",
         "look_by TEXT",
         "show_on_shared_pages INTEGER NOT NULL DEFAULT 1",
+        "link_previews INTEGER NOT NULL DEFAULT 1",
     ] {
         let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
     }
@@ -199,9 +204,10 @@ fn ws_from(r: &Row) -> rusqlite::Result<Workspace> {
         color: r.get(13)?,
         look_by: r.get(14)?,
         show_on_shared_pages: r.get::<_, i64>(15)? != 0,
+        link_previews: r.get::<_, i64>(16)? != 0,
     })
 }
-const WS_COLS: &str = "id,name,description,tags,rights,token_hash,description_by,tags_by,pending_description,pending_tags,pending_at,pending_rev,icon,color,look_by,show_on_shared_pages";
+const WS_COLS: &str = "id,name,description,tags,rights,token_hash,description_by,tags_by,pending_description,pending_tags,pending_at,pending_rev,icon,color,look_by,show_on_shared_pages,link_previews";
 
 pub fn get_workspace(c: &Connection, id: &str) -> rusqlite::Result<Option<Workspace>> {
     c.query_row(
@@ -324,9 +330,9 @@ pub fn list_workspaces(
         .query_map(params![after.unwrap_or(i64::MAX), limit + 1], |r| {
             Ok((
                 ws_from(r)?,
-                r.get::<_, i64>(16)?,
                 r.get::<_, i64>(17)?,
                 r.get::<_, i64>(18)?,
+                r.get::<_, i64>(19)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -372,10 +378,11 @@ pub fn insert_file(c: &Connection, f: &FileRow, stored: i64) -> rusqlite::Result
     Ok(n == 1)
 }
 
-/// A workspace's files: how many and their stored bytes, leaving out the file `except` (a replace).
+/// A workspace's files: how many and their stored bytes with their preview pictures, leaving out the file `except` (a replace).
 pub fn file_use(c: &Connection, workspace: &str, except: &str) -> rusqlite::Result<(i64, i64)> {
     c.query_row(
-        "SELECT count(*), coalesce(sum(stored),0) FROM files WHERE workspace=?1 AND id<>?2",
+        "SELECT count(*), coalesce(sum(f.stored + coalesce(length(p.image),0)),0)
+         FROM files f LEFT JOIN previews p ON p.file=f.id WHERE f.workspace=?1 AND f.id<>?2",
         params![workspace, except],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
@@ -417,6 +424,82 @@ pub fn update_file_size(c: &Connection, id: &str, size: i64, stored: i64) -> rus
 
 pub fn delete_file(c: &Connection, id: &str) -> rusqlite::Result<()> {
     c.execute("DELETE FROM files WHERE id=?1", [id])?;
+    delete_preview(c, id)
+}
+
+/// The unencrypted chat preview of a file, without its picture bytes; `image` = the picture's version when it has one.
+#[derive(Clone, Debug)]
+pub struct Preview {
+    pub kind: String,
+    pub text: Option<String>,
+    pub image: Option<String>,
+}
+
+pub fn get_preview(c: &Connection, id: &str) -> rusqlite::Result<Option<Preview>> {
+    c.query_row(
+        "SELECT kind,text,CASE WHEN image IS NULL THEN NULL ELSE rev END FROM previews WHERE file=?1",
+        [id],
+        |r| {
+            Ok(Preview {
+                kind: r.get(0)?,
+                text: r.get(1)?,
+                image: r.get(2)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// file id -> kind, for the files of one list page that have a preview.
+pub fn preview_kinds(
+    c: &Connection,
+    files: &[FileRow],
+) -> rusqlite::Result<std::collections::HashMap<String, String>> {
+    let mut st = c.prepare("SELECT kind FROM previews WHERE file=?1")?;
+    let mut out = std::collections::HashMap::new();
+    for f in files {
+        if let Some(k) = st.query_row([&f.id], |r| r.get(0)).optional()? {
+            out.insert(f.id.clone(), k);
+        }
+    }
+    Ok(out)
+}
+
+pub fn preview_image(c: &Connection, id: &str) -> rusqlite::Result<Option<Vec<u8>>> {
+    c.query_row("SELECT image FROM previews WHERE file=?1", [id], |r| {
+        r.get(0)
+    })
+    .optional()
+    .map(Option::flatten)
+}
+
+/// Sets the preview only while the file exists (`false` when it is gone).
+pub fn put_preview(
+    c: &Connection,
+    id: &str,
+    kind: &str,
+    text: Option<&str>,
+    image: Option<&[u8]>,
+) -> rusqlite::Result<bool> {
+    let n = c.execute(
+        "INSERT OR REPLACE INTO previews(file,kind,text,image,rev)
+         SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM files WHERE id=?1)",
+        params![id, kind, text, image, crate::util::rand_id(12)],
+    )?;
+    Ok(n == 1)
+}
+
+/// The bytes a file takes on disk.
+pub fn stored(c: &Connection, id: &str) -> rusqlite::Result<i64> {
+    c.query_row(
+        "SELECT coalesce(max(stored),0) FROM files WHERE id=?1",
+        [id],
+        |r| r.get(0),
+    )
+}
+
+pub fn delete_preview(c: &Connection, id: &str) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM previews WHERE file=?1", [id])?;
     Ok(())
 }
 

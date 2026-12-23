@@ -1426,6 +1426,69 @@ def ticket_line(root: Path, tid: str | None) -> dict | None:
     return line
 
 
+def chat_wire(root: Path, to: str, text: str) -> tuple[str, str]:
+    """(to, words) for a chat text to the person's phones (ORCH-4718, owner 22 Dec: no chat is refused).
+    The words as written when the outgoing scan (R5.2) takes them. An app link of this workspace goes whole to
+    a paired phone; with the relay's fan-out (§12) one phone's address reaches all of the person's devices,
+    never a subscriber. Any other password or key leaves this computer only as [hidden]: the chat here keeps
+    the words."""
+    from orch import onesend, phone_results, phone_view
+
+    def clean(words: str, target: str) -> bool:
+        try:
+            scan_outgoing(root, _for_scan(root, {"text": words}, target))
+        except Refused:
+            return False
+        return True
+
+    if clean(text, to):
+        return to, text
+    if to == "phones" and onesend.serves(root):
+        phone = next(iter(sorted(phone_view._paired(root))), None)
+        if phone and clean(text, phone):
+            return phone, text
+    hider = phone_results.value_hider(root)
+    words = phone_view.redact(hider.hide_text(text) if hider is not None else text)
+    return to, words if clean(words, to) else phone_view.HIDDEN
+
+
+def _question_wire(root: Path, body: dict) -> tuple[str, dict]:
+    """(to, body) of a question to the phones: as chat_wire does for a chat text (ORCH-4718). A card's own
+    parts are hidden where they are built (phone_view.sync_cards). Options stay different from each other."""
+    from orch import onesend, phone_view
+
+    def clean(b: dict, to: str) -> bool:
+        try:
+            scan_outgoing(root, _for_scan(root, b, to))
+        except Refused:
+            return False
+        return True
+
+    if clean(body, "phones"):
+        return "phones", body
+    phone = next(iter(sorted(phone_view._paired(root))), None) if onesend.serves(root) else None
+    if phone and clean(body, phone):
+        return phone, body
+
+    def hide(v):
+        if isinstance(v, str):
+            return chat_wire(root, "phones", v)[1]
+        return [hide(x) for x in v] if isinstance(v, list) else v
+
+    out = {k: v if k in ("card", "card_files") else hide(v) for k, v in body.items()}
+    seen: list[str] = []
+    for shown in out["options"]:
+        n, name = 2, shown
+        while name in seen:
+            name, n = f"{shown} ({n})", n + 1
+        seen.append(name)
+    real = dict(zip(body["options"], seen, strict=True))
+    out["options"], out["recommended"] = seen, real.get(body["recommended"], out["recommended"])
+    if isinstance(body.get("previews"), dict):
+        out["previews"] = {real.get(k, k): v for k, v in body["previews"].items()}
+    return "phones", out
+
+
 def send_text(
     root: Path,
     target: str,
@@ -1440,8 +1503,10 @@ def send_text(
     sender: str | None = None,
     via: str | None = None,
     mid: str | None = None,
+    wire: str | None = None,
 ) -> dict:
-    """view: add the ticket snapshot for the phone (body.ticket_view); default for result, failure,
+    """wire: the words that leave this computer when not `text` (chat_wire); the History keeps `text`.
+    view: add the ticket snapshot for the phone (body.ticket_view); default for result, failure,
     stopped and question updates to a phone. A snapshot the relay refuses never blocks the text:
     it goes again without one. general (or a General ticket): the text goes to the General conversation
     (body.general, no ticket, only the ack and working updates). speak: body.speak.
@@ -1451,18 +1516,19 @@ def send_text(
     refs: cards for the History (local only, never on the wire)."""
     from orch import chat, onesend, phone_view
 
-    body: dict = {"text": text}
+    out = text if wire is None else wire
+    body: dict = {"text": out}
     try:
         to = resolve(root, target)
     except Refused:
-        scan_outgoing(root, {"text": text})  # a secret is named first, as before
+        scan_outgoing(root, {"text": out})  # a secret is named first, as before
         raise
     scan_outgoing(
-        root, _for_scan(root, {"text": text}, to)
+        root, _for_scan(root, {"text": out}, to)
     )  # also for the paths that only record locally first (proposal)
     # ORCH-3539 (A1): the person's own phones get every link this workspace shared or published whole
     if not _DRY_RUN.get() and own_phone(root, to):
-        body["text"] = phone_view.whole_links(root, text)
+        body["text"] = phone_view.whole_links(root, out)
     if not ticket and not general and reply_to and not update:
         ticket = _topic_of_message(root, reply_to)  # answers a text that started a topic: stays in that topic
     general = general or _is_general(root, ticket)
@@ -1500,7 +1566,8 @@ def send_text(
         ):
             # the proposal is kept locally first: never with an app token (ORCH-3539)
             cut = tickets.VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)
-            return _send_proposal(root, to, cut, proposal, {**body, "text": cut}, reply_to, refs)
+            sent = tickets.VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, out)
+            return _send_proposal(root, to, cut, proposal, {**body, "text": sent}, reply_to, refs)
     if _DRY_RUN.get():
         view = False  # the phone page of a ticket is built (and uploaded) only for a real send
     elif view is None:
@@ -1758,7 +1825,7 @@ def _send_proposal(
     body = {
         "question_id": f"proposal-{mid}",
         "title": title,
-        "text": text,
+        "text": general_body["text"],
         "options": PROPOSAL_OPTIONS,
         "recommended": None,
         "proposal": "make_ticket",
@@ -2023,13 +2090,16 @@ def send_question(
     body.update(_question_task(root, ticket, q))
     body.update(_question_decision(root, q))
     body.update(_question_space(root, ticket))
-    msg = _message(root, "phones", "question", body, ticket["id"])
+    to, wire = _question_wire(root, body)
+    msg = _message(root, to, "question", wire, ticket["id"])
     rec = {
         "ticket": ticket["id"],
         "question_id": q["id"],
         "to": "phones",
         "question_digest": tickets.question_digest(q),  # the question as the phones were shown it
     }
+    if wire["options"] != q["options"]:
+        rec["options"] = wire["options"]  # as the phone shows them: its pick is read back (_real_option)
     if sha := _SIGNED_QUESTIONS.pop(str(msg.get("id")), None):
         rec["question_sha256"] = sha  # a signed answer must name exactly these signed bytes
     _asked_edit(root, lambda asked: asked.__setitem__(msg["id"], rec))
@@ -2995,6 +3065,17 @@ def _apply_answer(root: Path, msg: dict, final: bool = False) -> tuple[str, str 
     return _apply_answer_checked(root, msg, final)
 
 
+def _real_option(root: Path, asked: dict, answer: str) -> str:
+    """The option behind a pick that the phone showed with a password hidden (_question_wire)."""
+    shown = asked.get("options")
+    if not isinstance(shown, list) or answer not in shown:
+        return answer
+    t = tickets.load(root, str(asked["ticket"]))
+    q = next((x for x in t["questions"] if x.get("id") == asked["question_id"]), {})
+    real = q.get("options") or []
+    return real[shown.index(answer)] if len(real) == len(shown) else answer
+
+
 def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[str, str | None]:
     asked, why = _answer_asked(root, msg)
     if not asked:
@@ -3019,7 +3100,7 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
             root,
             asked["ticket"],
             asked["question_id"],
-            clean_untrusted(str(msg.get("body", {}).get("answer")), 2000),
+            _real_option(root, asked, clean_untrusted(str(msg.get("body", {}).get("answer")), 2000)),
             by,
             via,
             expected_question_digest=digest,
@@ -6199,7 +6280,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
     if not general and not new and (why := landed_why(rule)):
         text += f"\nIt landed on this ticket because: {why}."  # ORCH-3932
     runs.pending_add(root, tid, by, "message", text, "relay", "p_" + mid[2:])
-    said = " ".join(words.split())[:300]
+    said = _cut_hidden(root, " ".join(words.split()), 300)
     if is_file:
         line = f"File from {who}: {fname}" + (f" - {said}" if said else "")
     else:
@@ -6350,8 +6431,14 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     return tid, _ask_request(root, tid, who, words, by)
 
 
+def _cut_hidden(root: Path, words: str, n: int) -> str:
+    from orch import phone_results
+
+    return phone_results.cut_hidden(root, words, n)
+
+
 def _ask_request(root: Path, tid: str, who: str, words: str, by: str) -> str:
-    said = " ".join(words.split())[:300]
+    said = _cut_hidden(root, " ".join(words.split()), 300)
     text = (
         f"New request from {who}"
         + (f':\n\n"{said}"' if said else ".")
@@ -6469,7 +6556,8 @@ def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
     if hit is None or hit[1]:
         return "a status note, for no ticket here", None
     tid = hit[0]
-    said = " ".join(clean_untrusted(str(msg["body"].get("text") or ""), 400).split())[:200]
+    said = " ".join(clean_untrusted(str(msg["body"].get("text") or ""), 8000).split())
+    said = _cut_hidden(root, said, 200)
     kind = _update_kind(msg["body"])
     label = kind if kind in ("ack", "working", "note") else "status"  # a known word only, never their text
     line = f"Status from {who}: {said}" if said else f"Status from {who}: {label}"
