@@ -2728,8 +2728,10 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-qoptions{flex-direction:column;align-items:stretch}
 .device-app .x-qoptions .qoption{width:100%}
 .device-app .x-composer{display:grid;gap:var(--s2)}
-.device-app .x-composer-line{display:flex;gap:var(--s2);align-items:center}
+.device-app .x-composer-line{display:flex;gap:var(--s2);align-items:flex-end}
 .device-app .x-composer-line .input{flex:1}
+/* ORCH-4941: the message box takes several lines and grows to about five, then scrolls */
+.device-app .x-composer-line textarea.input{height:auto;min-height:var(--touch);max-height:136px;max-height:calc(5lh + var(--s5));resize:none;line-height:1.4;overflow-y:auto;overflow-wrap:anywhere}
 .device-app .x-staged:empty{display:none}
 .device-app .x-spin{animation:device-app-spin 800ms linear infinite}
 .device-app .x-msgpage{display:grid;gap:var(--s3);justify-items:start}
@@ -2842,6 +2844,16 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-foot{display:flex;align-items:center;justify-content:flex-end;gap:var(--s3)}
 .device-app .x-foot .msg-time{margin-top:0}
 .device-app .msg-files{display:grid;gap:var(--s1)}
+/* ORCH-4941: links in chat and cards; a sent picture's preview with its words, a sent file as one row that opens */
+.device-app a.x-link{color:inherit;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.device-app .msg-files .msg-pics .msg-pic{width:240px;max-width:100%;color:var(--text)}
+.device-app .msg-files .msg-pics{flex-wrap:wrap}
+.device-app .msg-files .msg-pics .msg-pic>img,.device-app .msg-files .msg-pics .msg-pic>.skeleton{display:block;width:100%;height:auto;max-height:none;aspect-ratio:4/3;object-fit:cover}
+.device-app .x-pic-cap{display:block;padding:var(--s1) var(--s2);overflow-wrap:anywhere}
+.device-app .msg-files button.msg-file{align-items:center;gap:var(--s2);text-align:left;font:inherit;cursor:pointer}
+.device-app .x-file-words{display:grid;min-width:0}
+.device-app dialog.x-picture{width:min(960px,calc(100% - 32px))}
+.device-app .x-picture img{display:block;max-width:100%;max-height:70dvh;margin:var(--s3) auto 0}
 .device-app .x-wait{color:var(--text);display:inline-flex;align-items:center;gap:var(--s1)}
 .device-app .msg-bubble.is-card .qcard{margin:0}
 .device-app .x-own{border-style:dashed;justify-content:flex-start;gap:var(--s2)}
