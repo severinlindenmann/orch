@@ -596,3 +596,89 @@ def test_run_op_lets_the_owner_sign_in_through_only_with_the_owner_mark(tmp_path
                 actions.run_op(tmp_path, pagesession.SELF, op, args, session=True)
     finally:
         actions.REQUEST_PERSON.reset(tok)
+
+
+def test_only_a_signed_in_browsers_connection_is_kept_long(live, monkeypatch):
+    """ORCH-4981: a connection that never carried a signed-in request holds its thread for the short wait only."""
+    from orch_dashboard import server as server_mod
+
+    if server_mod.Handler.protocol_version != "HTTP/1.1":
+        pytest.skip("a core without ReadsWholeBody draining keeps HTTP/1.0")
+    root, start, _ = live
+    port = start()
+    s = legacy(root, "Anna")
+    monkeypatch.setattr(server_mod.Handler, "timeout", 0.5)
+    monkeypatch.setattr(server_mod.Handler, "keep_idle", 20)
+
+    def kept(headers) -> bool:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            c.request("GET", "/session/me", headers={"Host": GATEWAY, **headers})
+            r = c.getresponse()
+            r.read()
+            assert not r.will_close
+            c.sock.settimeout(2)
+            try:
+                return c.sock.recv(1) != b""  # b"": the server ended it
+            except TimeoutError:
+                return True
+        finally:
+            c.close()
+
+    assert kept({"Cookie": s["cookie"]}) is True
+    assert kept({}) is False
+    assert kept({"Cookie": s["cookie"][:-4] + "xxxx"}) is False  # a made-up cookie is no sign-in
+
+
+def test_opening_a_file_is_noted_by_a_post_of_a_signed_in_browser_only(live):
+    """ORCH-4981: a read request (a link preview, a prefetch) never counts as opened."""
+    root, start, _ = live
+    port = start()
+    s = legacy(root, "Anna")
+    art = root / ".orch" / "tickets" / "t_role01" / "artifacts"
+    art.mkdir(parents=True)
+    (art / "log.txt").write_text("x")
+    noted = root / ".orch" / "addons" / "dashboard" / "file-opens.json"
+    path = "/api/file-opened?t=t_role01&k=artifacts&n=log.txt"
+    assert req(port, "GET", path, cookie=s["cookie"])[0] == 404 and not noted.exists()
+    assert req(port, "POST", path)[0] == 403
+    assert req(port, "POST", path, host=f"127.0.0.1:{port}", https=False)[0] == 403  # this computer too
+    assert req(port, "POST", path, cookie=s["cookie"], origin=False)[0] == 403 and not noted.exists()
+    assert req(port, "POST", path, cookie=s["cookie"])[0] == 204  # as the viewer sends it: the cookie alone
+    assert "log.txt" in json.loads(noted.read_text())["files"]["t_role01"]
+    assert req(port, "POST", path.replace("log.txt", "none.txt"), cookie=s["cookie"])[0] == 404
+
+
+def test_two_people_are_two_callers_of_the_click_memory(live, monkeypatch):
+    """ORCH-4981: a click id of one person tells another person nothing; the same person signed in again is one."""
+    from orch_dashboard import server as server_mod
+
+    root, start, _ = live
+    port = start()
+    anna, ben, again = legacy(root, "Anna"), legacy(root, "Ben"), legacy(root, "Anna")
+    ran = []
+
+    def run_op(*a, **k):
+        ran.append(a)
+        return 200, "ok", None
+
+    monkeypatch.setattr(server_mod.actions, "run_op", run_op)
+    act_id = "click-0123456789"
+
+    def click(who):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        h = {"Host": GATEWAY, "Origin": f"https://{GATEWAY}", "Content-Type": "application/json",
+             "Cookie": who["cookie"], "X-Orch-Page": who["page"], "X-Orch-Act-Id": act_id}  # fmt: skip
+        c.request("POST", "/api/act", json.dumps(ACT), h)
+        r = c.getresponse()
+        r.read()
+        return r.status
+
+    def state(who):
+        path = f"/api/act/status?id={act_id}"
+        return json.loads(req(port, "GET", path, cookie=who["cookie"], page=who["page"])[2])["state"]
+
+    assert click(anna) == 200 and len(ran) == 1
+    assert state(anna) == "done" and state(again) == "done" and state(ben) == "unknown"
+    assert click(ben) == 400 and len(ran) == 1
+    assert click(again) == 200 and len(ran) == 1  # the first result, nothing run twice

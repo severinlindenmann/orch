@@ -2339,6 +2339,10 @@ def _link_unpreview(a):
     return ["publish", "preview", *_link(a)[0][2:]], ["--off"], []
 
 
+# A published app's name; never a leading "-": the CLI would read it as an option (ORCH-4981)
+APP_NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,39}")
+
+
 def _pin(kind, on):
     """Pin or unpin a shared file (by id) or an app (by name) on the Publish page (ORCH-3484). Local only."""
 
@@ -2346,9 +2350,7 @@ def _pin(kind, on):
         key = "id" if kind == "link" else "name"
         _only(a, (key,))
         v = a.get(key)
-        if not isinstance(v, str) or not re.fullmatch(
-            r"f_[a-z0-9]+" if kind == "link" else r"[a-z0-9-]{2,40}", v
-        ):
+        if not isinstance(v, str) or not re.fullmatch(r"f_[a-z0-9]+" if kind == "link" else APP_NAME, v):
             raise BadRequest(
                 "That is not a shared file id." if kind == "link" else "That is not an app name."
             )
@@ -2363,7 +2365,7 @@ def _app(verb):
     def build(a):
         _only(a, ("name",))
         name = a.get("name")
-        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+        if not isinstance(name, str) or not APP_NAME.fullmatch(name):
             raise BadRequest("That is not an app name.")
         return ["publish", verb, name], [], []
 
@@ -2374,7 +2376,7 @@ def _app_set(a):
     """New settings for a published app (`orch publish settings <name>`): reach, link, how long, a new link."""
     _only(a, ("name", "reach", "auth", "days", "permanent", "new_token"))
     name = a.get("name")
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+    if not isinstance(name, str) or not APP_NAME.fullmatch(name):
         raise BadRequest("That is not an app name.")
     flags = []
     if "reach" in a:
@@ -2411,7 +2413,7 @@ APP_ENV_VALUE_MAX = 8 * 1024  # the publish server's limit per value
 
 def _app_name_of(a) -> str:
     name = a.get("name")
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", name):
+    if not isinstance(name, str) or not APP_NAME.fullmatch(name):
         raise BadRequest("That is not an app name.")
     return name
 

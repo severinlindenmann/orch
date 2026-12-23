@@ -1106,3 +1106,17 @@ def test_is_owner_fails_closed_when_the_sign_in_file_cannot_be_read(monkeypatch)
     monkeypatch.setattr(signin, "person", broken)
     h = type("H", (), {"root": None})()
     assert tokenlogin.is_owner(h, {"door": "password", "person": "p_sev01"}) is False
+
+
+def test_one_browser_pushes_out_only_its_own_frame_passes():
+    """ORCH-4981: a sign-in that asks again and again does not end the passes of the others."""
+    from orch_dashboard.framepass import FramePasses
+
+    passes = FramePasses(life=60, limit=8)
+    a, fa = passes.issue("focus", True, "tag", who="anna")
+    first, _ = passes.issue("focus", False, "tag", who="loop")
+    for _ in range(20):
+        last, _ = passes.issue("focus", False, "tag", who="loop")
+    assert passes.check(a, "tag", "header") and passes.check(fa, "tag", "file")
+    assert passes.check(first, "tag", "header") is None and passes.check(last, "tag", "header")
+    assert len(passes._passes) <= 8
