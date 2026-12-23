@@ -154,6 +154,11 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
 - `query [--ticket T] [--run R] [--ev 'ticket.*'] [--lvl warn] [--around HH:MM --window 2m] [--since 2h] [--limit N]
   [--page TOKEN]`: the debug log plus the activity record (ids, kind and time only), oldest first, at most 500 per page;
   `next` is the token for the following page. A record that could not be read fully says so in `unavailable`.
+- `refusals [--days 30] [--limit 10] [--json]`: how often each command was refused (exit 2), the most common first,
+  added up over every workspace of this computer. Every refused command adds one line to `refusals.jsonl` in the orch
+  home: `{at, ws, cmd, text}`, `ws` a short hash of the workspace folder (never its name), `text` only the words of orch's own program, every value
+  (a title, a name, a path, a number) as `…`; `null` when an add-on's own program refused (`cmd` is then the add-on alone). About 1 MB, then one older
+  file. Off with `diag.enabled off`. It never leaves the computer.
 - Checks (`orch/diag_checks/<name>.py`, `{name, verdict: problem|ok|cannot_check, fact, evidence[]}`):
   `run_gone_ticket_working`, `dead_lock_holder` (pid AND process start time), `no_heartbeat` ("progress unknown", never
   "hung"; a working run quiet over 30 min, a live session at its prompt or on a dialog is left out),

@@ -554,6 +554,10 @@ def doctor(root: Path) -> dict:
     if looked:
         rows.append(looked)
     if (root / ".orch").is_dir():
+        from orch import init as init_mod
+
+        # what orch init no longer prints (ORCH-4900); its label column becomes "Label: fact"
+        rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
         rows.append(_row("background work", True, procs.power_words(root)))  # ORCH-2407: the limits, in words
     from orch import macfolders
 

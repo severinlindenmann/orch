@@ -67,6 +67,17 @@ def render_skill(source: Path, facts: dict[str, bool], spec: dict | None = None)
     return body, block
 
 
+def render_topics(source: Path, facts: dict[str, bool]) -> dict[str, str]:
+    """{file name: text} of the skill's topics/*.md pages. A page whose feature is off renders empty and is
+    left out, so nothing tells a helper about it."""
+    out = {}
+    for p in sorted((source / skills.TOPICS).glob("*.md")):
+        text = render(p.read_text(encoding="utf-8"), facts)
+        if text.strip():
+            out[p.name] = text
+    return out
+
+
 # ---------------------------------------------------------------- facts from what the workspace has
 
 
@@ -111,14 +122,21 @@ def facts_for(root: Path, skill: str, spec: dict) -> dict[str, bool]:
 
 
 def remember_rights(root: Path, who: dict) -> None:
-    """Keep what the publish server allows this workspace (files, apps, permanent, public) for the skill."""
+    """Keep what the publish server allows this workspace (files, apps, permanent, public) for the skill,
+    and the biggest file it takes (publish.file_limit)."""
     from orch import net
 
     p = root / ".orch" / "secrets" / "publish.json"
     cfg = _json(p)
     rights = who.get("rights") if isinstance(who, dict) else None
-    if cfg and isinstance(rights, dict) and cfg.get("rights") != rights:
-        net.write_json(p, {**cfg, "rights": {k: bool(v) for k, v in rights.items()}}, True)
+    new = {}
+    if isinstance(rights, dict):
+        new["rights"] = {k: bool(v) for k, v in rights.items()}
+    mb = who.get("max_file_mb") if isinstance(who, dict) else None
+    if type(mb) is int and mb > 0:
+        new["max_file_mb"] = mb
+    if cfg and any(cfg.get(k) != v for k, v in new.items()):
+        net.write_json(p, {**cfg, **new}, True)
 
 
 # ---------------------------------------------------------------- the GitHub skill (a local fact)
@@ -215,18 +233,39 @@ def _safe_write(root: Path, dest: Path, text: str) -> None:
     harness.write_text(dest, text, replace_link=True)
 
 
+def _write_topics(root: Path, folder: Path, pages: dict[str, str]) -> bool:
+    """The installed pages are exactly `pages`: changed ones written, the ones that are off now removed."""
+    have = {p.name: p for p in folder.glob("*.md")} if folder.is_dir() else {}
+    changed = False
+    for name, text in pages.items():
+        old = have.get(name)
+        if old is None or harness.is_link(old) or old.read_text(encoding="utf-8") != text:
+            _safe_write(root, folder / name, text)
+            changed = True
+    for name in have.keys() - pages.keys():
+        skills.check_inside(root, folder / name)
+        have[name].unlink()
+        changed = True
+    return changed
+
+
 def render_installed(root: Path, addon: str, source: Path) -> bool:
-    """Render one turned-on add-on's skill and block into .orch/harness. True if it changed."""
+    """Render one turned-on add-on's skill, its pages and its block into .orch/harness. True if it changed."""
     skill = f"orch-{addon}"
-    if "{{" not in (source / "SKILL.md").read_text(encoding="utf-8"):
+    files = [source / "SKILL.md", *(source / skills.TOPICS).glob("*.md")]
+    if not any("{{" in f.read_text(encoding="utf-8") for f in files):
         return False  # a plain skill: install_skill already copied it
-    dest = skills.harness_skill(root, skill) / "SKILL.md"
+    folder = skills.harness_skill(root, skill)
+    dest = folder / "SKILL.md"
     spec = description_spec(source)
-    body, block = render_skill(source, facts_for(root, skill, spec or {}), spec)
+    facts = facts_for(root, skill, spec or {})
+    body, block = render_skill(source, facts, spec)
     body = skillstatus.mark_deprecated(body)
     changed = False
     if not dest.is_file() or dest.read_text(encoding="utf-8") != body:
         _safe_write(root, dest, body)
+        changed = True
+    if _write_topics(root, folder / skills.TOPICS, render_topics(source, facts)):
         changed = True
     if block:
         if (harness.current_block(root, addon) or "").strip() != harness.strip_comments(block).strip():
