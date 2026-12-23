@@ -124,6 +124,13 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
             UNIQUE(kind, owner, version, path));
          CREATE TABLE IF NOT EXISTS s3_deletes(
             key TEXT PRIMARY KEY, since TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS app_ops(
+            app TEXT PRIMARY KEY, memory_mb INTEGER, cpu_milli INTEGER,
+            awake INTEGER NOT NULL DEFAULT 0, backup INTEGER NOT NULL DEFAULT 0,
+            backup_since TEXT, backup_tried TEXT, backup_error TEXT);
+         CREATE TABLE IF NOT EXISTS app_backups(
+            id TEXT PRIMARY KEY, app TEXT NOT NULL, workspace TEXT NOT NULL, created_at TEXT NOT NULL,
+            size INTEGER NOT NULL, local INTEGER NOT NULL, s3 INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '');
          CREATE TABLE IF NOT EXISTS s3_meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);",
     )?;
     // Older databases: add the profile columns (ignore "duplicate column"). Existing rows count as written by the workspace.
@@ -601,6 +608,12 @@ pub fn file_ids_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<String>> {
 
 const APP_COLS: &str = "name,workspace,about,stack,store,public,health,status,port,code_dir,view_token_hash,expires_at,updated_at,reach,cap_nonce";
 
+/// The same columns for reading. An app the operator keeps awake or backs up (ORCH-5269) is in real use: it never
+/// expires, whatever its row says (this one place covers the sweep, serving and every answer).
+const APP_READ: &str = "name,workspace,about,stack,store,public,health,status,port,code_dir,view_token_hash,
+    CASE WHEN EXISTS(SELECT 1 FROM app_ops o WHERE o.app=apps.name AND (o.awake=1 OR o.backup=1)) THEN NULL ELSE expires_at END,
+    updated_at,reach,cap_nonce";
+
 fn app_from(r: &Row) -> rusqlite::Result<AppRow> {
     Ok(AppRow {
         name: r.get(0)?,
@@ -623,7 +636,7 @@ fn app_from(r: &Row) -> rusqlite::Result<AppRow> {
 
 pub fn get_app(c: &Connection, name: &str) -> rusqlite::Result<Option<AppRow>> {
     c.query_row(
-        &format!("SELECT {APP_COLS} FROM apps WHERE name=?1"),
+        &format!("SELECT {APP_READ} FROM apps WHERE name=?1"),
         [name],
         app_from,
     )
@@ -663,8 +676,141 @@ pub fn put_app(c: &Connection, a: &AppRow, now: &str) -> rusqlite::Result<()> {
 /// Deletes the app and the domain it had (ORCH-3268).
 pub fn delete_app(c: &Connection, name: &str) -> rusqlite::Result<()> {
     c.execute("DELETE FROM apps WHERE name=?1", [name])?;
+    c.execute("DELETE FROM app_ops WHERE app=?1", [name])?;
     delete_domain_of(c, name)?;
     Ok(())
+}
+
+// ---- what the operator set for one app (ORCH-5269), apart from the app row: a deploy never changes it
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppOps {
+    pub memory_mb: Option<u32>,
+    pub cpu_milli: Option<u32>,
+    pub awake: bool,
+    pub backup: bool,
+    /// when backups were turned on
+    pub backup_since: Option<String>,
+    /// last try, and why it failed (None: it worked)
+    pub backup_tried: Option<String>,
+    pub backup_error: Option<String>,
+}
+
+pub fn app_ops(c: &Connection, app: &str) -> rusqlite::Result<AppOps> {
+    Ok(c.query_row(
+        "SELECT memory_mb,cpu_milli,awake,backup,backup_since,backup_tried,backup_error FROM app_ops WHERE app=?1",
+        [app],
+        |r| {
+            Ok(AppOps {
+                memory_mb: r.get(0)?,
+                cpu_milli: r.get(1)?,
+                awake: r.get(2)?,
+                backup: r.get(3)?,
+                backup_since: r.get(4)?,
+                backup_tried: r.get(5)?,
+                backup_error: r.get(6)?,
+            })
+        },
+    )
+    .optional()?
+    .unwrap_or_default())
+}
+
+pub fn put_app_ops(c: &Connection, app: &str, o: &AppOps) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO app_ops(app,memory_mb,cpu_milli,awake,backup,backup_since,backup_tried,backup_error)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![app, o.memory_mb, o.cpu_milli, o.awake, o.backup, o.backup_since, o.backup_tried, o.backup_error],
+    )?;
+    Ok(())
+}
+
+/// Notes a backup try; nothing for an app that has no settings row (deleted meanwhile, or a backup by hand).
+pub fn backup_tried(
+    c: &Connection,
+    app: &str,
+    now: &str,
+    error: Option<&str>,
+) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE app_ops SET backup_tried=?2,backup_error=?3 WHERE app=?1",
+        params![app, now, error],
+    )?;
+    Ok(())
+}
+
+/// Memory the operator gave to other apps than `app`, in MB.
+pub fn ops_memory(c: &Connection, app: &str) -> rusqlite::Result<i64> {
+    c.query_row(
+        "SELECT COALESCE(SUM(memory_mb),0) FROM app_ops WHERE app<>?1",
+        [app],
+        |r| r.get(0),
+    )
+}
+
+/// Apps that must stay awake (`awake`) or get backups (`backup`).
+pub fn ops_apps(c: &Connection, col: &str) -> rusqlite::Result<Vec<String>> {
+    let col = if col == "awake" { "awake" } else { "backup" };
+    c.prepare(&format!(
+        "SELECT app FROM app_ops WHERE {col}=1 ORDER BY app"
+    ))?
+    .query_map([], |r| r.get(0))?
+    .collect()
+}
+
+/// One finished backup. It outlives its app (a delete by mistake is what it is for).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackupRow {
+    pub id: String,
+    pub app: String,
+    pub workspace: String,
+    pub created_at: String,
+    pub size: i64,
+    pub local: bool,
+    pub s3: bool,
+    pub note: String,
+}
+
+pub fn put_backup(c: &Connection, b: &BackupRow) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO app_backups(id,app,workspace,created_at,size,local,s3,note) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![b.id, b.app, b.workspace, b.created_at, b.size, b.local, b.s3, b.note],
+    )?;
+    Ok(())
+}
+
+pub fn delete_backup(c: &Connection, id: &str) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM app_backups WHERE id=?1", [id])?;
+    Ok(())
+}
+
+/// The workspace's own backups of an app, newest first. A name may be taken by another workspace after a delete:
+/// that one's app never sees, counts or gets the earlier one's backups.
+pub fn backups_of(c: &Connection, app: &str, workspace: &str) -> rusqlite::Result<Vec<BackupRow>> {
+    let mut v = backups(c, Some(app))?;
+    v.retain(|b| b.workspace == workspace);
+    Ok(v)
+}
+
+/// Backups, newest first: of one app name, or all.
+pub fn backups(c: &Connection, app: Option<&str>) -> rusqlite::Result<Vec<BackupRow>> {
+    c.prepare(
+        "SELECT id,app,workspace,created_at,size,local,s3,note FROM app_backups
+         WHERE ?1 IS NULL OR app=?1 ORDER BY created_at DESC, id DESC",
+    )?
+    .query_map([app], |r| {
+        Ok(BackupRow {
+            id: r.get(0)?,
+            app: r.get(1)?,
+            workspace: r.get(2)?,
+            created_at: r.get(3)?,
+            size: r.get(4)?,
+            local: r.get(5)?,
+            s3: r.get(6)?,
+            note: r.get(7)?,
+        })
+    })?
+    .collect()
 }
 
 // ---- own domain per app (ORCH-3268, see domains.rs)
@@ -798,7 +944,7 @@ pub fn list_apps(
     after: Option<i64>,
 ) -> rusqlite::Result<(Vec<AppRow>, Option<String>)> {
     let mut st = c.prepare(&format!(
-        "SELECT {APP_COLS},rowid FROM apps
+        "SELECT {APP_READ},rowid FROM apps
          WHERE rowid<?1 AND (?2 IS NULL OR workspace=?2) ORDER BY rowid DESC LIMIT ?3"
     ))?;
     let rows = st
