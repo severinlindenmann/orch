@@ -42,6 +42,18 @@ the relay, turns the relay on in that folder and connects it. The new workspace'
 nothing secret is printed. `--group` takes a group's name or id. If the folder cannot be connected, the new workspace
 is taken back. The admin token never follows a redirect. `orch publish invite` does the same for publish.
 
+### Add or move a workspace on another computer
+
+`--code` instead of `--folder` prints a one-time connect code. The other computer uses it with
+`orch relay connect <relay address> --code` and makes its own keys; no key file is copied. With `--move` the code is for
+a workspace the relay has already. The whole flow for a Linux machine: [remote-linux.md](remote-linux.md).
+
+```sh
+$ orch relay invite "Finance" --code --admin-url https://relay-admin.example  # skip
+```
+
+### The key each workspace makes
+
 Connecting also makes the workspace's own signing key. The private key stays on this computer in orch's protected
 folder; it is never shown or sent. The relay keeps only the public key. `orch relay key` shows the fingerprint, eight
 groups of four characters, so another workspace or your phone can check they have the right one.

@@ -224,6 +224,8 @@ with npm into your home folder). Run it once per workspace, and again after you 
 tool somewhere new. If your account may not start services at boot, orch prints the one line an admin runs once
 (`sudo loginctl enable-linger <you>`). Take it out again with `orch stop --remove-service`.
 
+The whole way for a new workspace on a remote Linux machine, with the relay and sign-in: [docs/remote-linux.md](docs/remote-linux.md).
+
 </details>
 
 ## 📸 See it

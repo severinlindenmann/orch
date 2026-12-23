@@ -33,7 +33,10 @@ class Fake:
                 u = urlparse(self.path)
                 hdrs = {k: v for k, v in self.headers.items()}
                 fake.calls.append((self.command, self.path, hdrs, body))
-                if hdrs.get("X-Orch-Workspace") != WS or hdrs.get("Authorization") != f"Bearer {fake.token}":
+                signed_in = (
+                    hdrs.get("X-Orch-Workspace") == WS and hdrs.get("Authorization") == f"Bearer {fake.token}"
+                )
+                if not signed_in and u.path != "/v1/connect":  # a one-time code is its own proof
                     return self._send(
                         401, {"error": "unauthorized", "message": "Workspace ID or token is wrong."}
                     )
@@ -518,6 +521,8 @@ def make_admin(token: str, ws: str = WS, redirect: str | None = None) -> Fake:
     call answers 302 there instead."""
     f = Fake()
     f.made, f.deleted = [], []
+    f.code = None  # set: POST …/connect-code answers it (None: an older relay without the route)
+    f.code_calls, f.workspaces = [], []
     f.groups = [{"id": "grp_team0001", "name": "Team", "members": []}]
 
     class H(f.server.RequestHandlerClass):
@@ -538,6 +543,12 @@ def make_admin(token: str, ws: str = WS, redirect: str | None = None) -> Fake:
                 req = json.loads(body)
                 f.made.append(req)
                 return self._send(201, {"id": ws, "token": token, "prompt": f"orch connect ... {token}"})
+            if self.command == "GET" and self.path == "/admin/api/workspaces":
+                return self._send(200, {"items": f.workspaces})
+            if self.command == "POST" and self.path.endswith("/connect-code") and f.code:
+                f.code_calls.append((self.path, json.loads(body)))
+                got = {"id": ws, "name": "Remote", "code": f.code, "expires": "2026-12-22T13:00:00Z"}
+                return self._send(201, {**got, "url": "https://relay.example.com"})
             if self.command == "DELETE" and self.path.startswith("/admin/api/workspaces/"):
                 f.deleted.append(self.path.rsplit("/", 1)[1])
                 return self._send(204)
