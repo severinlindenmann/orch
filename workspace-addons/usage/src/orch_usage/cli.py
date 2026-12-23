@@ -944,6 +944,11 @@ def run(args) -> int:
     rule_cmd = cmd in ("limit", "period", "end", "for", "model", "order")
     if changed and rule_cmd and not credit_end and result["rule"].get("ends"):
         nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result)}."
+    if cmd == "order" and changed and result["type"] == "subscription" and not result["rule"].get("ends"):
+        from . import evenpace
+
+        if evenpace.is_on(root):  # else the next look moves it back and nobody knows why
+            nxt += " Usage orders subscriptions by itself. To keep your order: orch usage pace off"
     ends = f", ends {_local(result['credit_ends'], root)}" if result.get("credit_ends") else ""
     if credit_end and changed:
         nxt = SAVED + (" From then on it is not used." if ends else "")
@@ -1269,8 +1274,8 @@ def _check_cmd(args, root: Path) -> int:
 
 
 def _pace_cmd(args, root: Path, who: str) -> int:
-    """`orch usage pace [on|off]` (ORCH-4653): the subscription furthest behind its even pace is used first. A
-    person's choice; without a value it only says how it is set."""
+    """`orch usage pace [on|off]` (ORCH-4653): the subscription that loses more at its weekly reset is used first. A
+    person's choice, on until they turn it off; without a value it only says how it is set."""
     from . import evenpace
 
     changed = False
@@ -1280,9 +1285,7 @@ def _pace_cmd(args, root: Path, who: str) -> int:
         changed = evenpace.set_on(root, who, args.state == "on")
     on = evenpace.is_on(root)
     if on:
-        text = (
-            "Usage puts the subscription furthest behind its even pace to its weekly reset first, by itself."
-        )
+        text = "Usage puts the subscription that loses more at its weekly reset first, by itself."
         if not cswap.command():
             text += " " + NO_SWITCHER
     else:
@@ -1765,9 +1768,7 @@ def main(argv=None) -> int:
     s.add_argument("name", help="the helper tool on a ChatGPT plan, or copilot (orch usage list names them)")
     s.add_argument("state", help="on or off")
     s.add_argument("--by", help=BY)
-    s = p(
-        "pace", "Use the subscription furthest behind its even weekly pace first, by itself (a person only)"
-    )
+    s = p("pace", "Use the subscription that loses more at its weekly reset first, by itself (a person only)")
     s.add_argument("state", nargs="?", choices=("on", "off"), help="leave out to see how it is set")
     s.add_argument("--by", help=BY)
     s = p("switching", "Turn switching accounts by itself on or off")

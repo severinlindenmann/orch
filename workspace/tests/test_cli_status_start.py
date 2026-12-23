@@ -114,3 +114,31 @@ def test_no_remote_link_for_a_bad_or_missing_setting(tmp_path):
     ):
         cfg.write_text("[dashboard]\n" + bad)
         assert pagelaunch.remote_base(tmp_path, "dashboard") is None, bad
+
+
+def test_start_and_status_name_orch_login_beside_the_dashboard_address(tmp_path, monkeypatch, capsys):
+    """ORCH-4897: the bare address only shows the Sign in page. Only this workspace's dashboard gets the
+    words: orch login opens the workspace of the folder it runs in. Never other add-ons or a stopped one."""
+    root, other = tmp_path / "mine", tmp_path / "other"
+    for ws in (root, other):
+        (ws / ".orch").mkdir(parents=True)
+    rows = [
+        {"addon": "dashboard", "running": True, "url": "http://127.0.0.1:8421"},
+        {"addon": "insights", "running": True, "url": "http://127.0.0.1:8422"},
+    ]
+    theirs = [{"addon": "dashboard", "running": True, "url": "http://127.0.0.1:9421"}]
+    monkeypatch.setattr(services, "start", lambda root: rows)
+    monkeypatch.setattr(services, "workspace_rows", lambda root: rows)
+    monkeypatch.setattr(
+        services, "status", lambda: [{"workspace": str(other.resolve()), "name": "other", "addons": theirs}]
+    )
+    monkeypatch.setattr(worktrees, "schedule_sweep", lambda root: None)
+    for cmd in ("start", "status"):
+        args = argparse.Namespace(cmd=cmd, print_launch_url=False, json=False, no_open=True)
+        cli_status._services_cmd(args, root)
+        lines = capsys.readouterr().out.splitlines()
+        assert "  dashboard   http://127.0.0.1:8421 - open it: orch login" in lines, (cmd, lines)
+        assert sum("orch login" in x for x in lines) == 1, (cmd, lines)
+    assert "  dashboard   http://127.0.0.1:9421" in lines
+    off = cli_status._service_line({"addon": "dashboard", "running": False}, here=True)
+    assert "orch login" not in off

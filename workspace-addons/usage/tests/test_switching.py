@@ -10,7 +10,7 @@ import pytest
 from conftest import jrun, switcher_data
 
 from orch_usage import cli as usage_cli
-from orch_usage import page, service, store, switching
+from orch_usage import evenpace, page, service, store, switching
 from orch_usage.readers import SubscriptionUse
 
 T0 = datetime(2026, 11, 16, 18, 0, 0, tzinfo=UTC)
@@ -19,6 +19,12 @@ T0 = datetime(2026, 11, 16, 18, 0, 0, tzinfo=UTC)
 @pytest.fixture(autouse=True)
 def never_the_real_switcher(tmp_path, monkeypatch):
     monkeypatch.setenv("ORCH_USAGE_SWITCHER", str(tmp_path / "no-switcher-here"))
+
+
+@pytest.fixture(autouse=True)
+def the_order_is_the_persons(monkeypatch):
+    """These tests are about limits and switching in a set order; the order by itself: test_pace_order.py."""
+    monkeypatch.setattr(evenpace, "is_on", lambda root: False)
 
 
 def seed(cli):

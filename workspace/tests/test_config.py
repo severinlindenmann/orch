@@ -102,6 +102,9 @@ def test_orch_agents_lists_found_and_chosen(proj, run, fake_path):
     # ORCH-362: the Start choice offers a model only for a tool orch passes the ticket's model to
     assert rows["claude"]["models"] is True and rows["my-agent"]["models"] is False
     assert rows["copilot"]["models"] is True
+    # ORCH-4899: every built-in tool names its own install page, so Settings can link it while it is not found
+    assert all(rows[n]["install_url"].startswith("https://") for n in ("claude", "codex", "copilot"))
+    assert rows["my-agent"]["install_url"] is None
 
 
 def test_orch_agents_nothing_found_nothing_chosen(proj, run, fake_path):

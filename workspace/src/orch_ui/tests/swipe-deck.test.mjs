@@ -968,6 +968,49 @@ test('ORCH-4241: the big view of a choice: tabs (file, options with files), Pick
   v.querySelector('.swipe-chooser-use').click();
   return wait(150).then(() => assert.equal(JSON.stringify(decided[0]), JSON.stringify({id: 'r', v: 'ok', note: {picked: 'C'}})));
 });
+// ORCH-4892 (owner picked B): an option may be any length; the button and the Picked line never repeat a long one
+const LONG_PICK = 'Pay the deposit of 200 francs now from the team budget and settle the rest on the day with the company card';
+const longCard = (options = [{id: LONG_PICK, title: LONG_PICK}, {id: 'Cancel it', title: 'Cancel it'}]) => ({id: 'l', kind: 'choice', kindLabel: 'Question', title: 'Who pays the deposit?', preview: {type: 'options', options}});
+test('ORCH-4892: a long picked option: the button says Use this answer, the Picked line stays short, the row and the answer keep the whole text', () => {
+  const {d, host, okBtn, decided} = deck([longCard(), draft('x')]);
+  const word = () => okBtn.querySelector('.act-word').textContent, said = () => host.querySelectorAll('.sr-only').find(n => n.attrs['aria-live']).textContent;
+  d.pick(LONG_PICK);
+  assert.equal(word(), 'Use this answer'); assert.equal(said(), 'Picked this answer');
+  assert.equal(host.querySelector('.opt-title').textContent, LONG_PICK, 'the option itself is shown whole');
+  d.pick('Cancel it');
+  assert.equal(word(), 'Use Cancel it', 'a short option is still named'); assert.equal(said(), 'Picked Cancel it');
+  d.pick(LONG_PICK); okBtn.click();
+  return wait(300).then(() => assert.equal(decided[0].note.picked, LONG_PICK, 'the saved answer is the whole text'));
+});
+test('ORCH-4892: the longest option still named has 24 characters', () => {
+  const at = 'x'.repeat(24), over = 'x'.repeat(25), {d, okBtn} = deck([longCard([{id: at, title: at}, {id: over, title: over}]), draft('x')]);
+  d.pick(at); assert.equal(okBtn.querySelector('.act-word').textContent, 'Use ' + at);
+  d.pick(over); assert.equal(okBtn.querySelector('.act-word').textContent, 'Use this answer');
+});
+test('ORCH-4892: the Comment sheet: Use this answer with these changes, the answer keeps the whole text', async () => {
+  const {d, host, decided} = deck([longCard(), draft('x')]);
+  d.openComment();
+  const sheet = host.querySelector('.swipe-sheet'), btns = () => sheet.querySelectorAll('button'), ta = sheet.querySelector('textarea');
+  btns().find(b => b.dataset.v === LONG_PICK).click();
+  const use = btns().find(b => b.textContent === 'Use this answer with these changes');
+  assert.ok(use, 'the button does not repeat the option');
+  assert.ok(sheet.textContent.includes('“Use this answer” builds it with your changes.'));
+  ta.value = 'By card'; ta.listeners.input.forEach(f => f());
+  use.click(); await wait(260);
+  assert.equal(decided[0].note.picked, LONG_PICK);
+});
+test('ORCH-4892: the big view and Compare do not repeat a long option on their buttons either', () => {
+  const pv = {type: 'doc', heading: 'Plan', paras: ['x']}, it = longCard([{id: LONG_PICK, title: LONG_PICK, preview: pv}, {id: 'B', title: 'Cancel it', preview: pv}]);
+  const one = deck([it, draft('x')]);
+  one.host.querySelector('.opt-file').querySelector('.swipe-filerow-open').click();
+  const v = one.host.querySelector('.swipe-chooser');
+  assert.equal(v.querySelector('.swipe-chooser-this').textContent, 'Pick this answer');
+  v.querySelector('.swipe-chooser-this').click();
+  assert.equal(v.querySelector('.swipe-chooser-use').textContent, 'Use this answer');
+  const two = deck([it, check('b')]);
+  two.d.compare(['l\n' + LONG_PICK, 'l\nB']);
+  assert.deepEqual(two.host.querySelectorAll('.swipe-pair-acts').map(b => b.textContent), ['Use this answer', 'Use B']);
+});
 test('ORCH-4241: columns only when every option has a picture; a picture takes a comment on a spot by a tap, zoom stays', () => {
   const pics = {id: 'p', kind: 'choice', kindLabel: 'Choose', title: 'Which draft?', preview: {type: 'options', options: [
     {id: 'A', title: 'One', preview: {type: 'img', src: '/a.png'}}, {id: 'B', title: 'Two', preview: {type: 'img', src: '/b.png'}}]}};
@@ -1006,4 +1049,52 @@ test('ORCH-4241: a merge shows its checks and version as chips and the change as
   assert.deepEqual(b.host.querySelector('.swipe-points').querySelectorAll('li').map(li => li.textContent), ['How busy, 24 h', 'Disk free, 30 days', 'What Monitor did', 'No new look']);
   b.host.querySelector('.swipe-plan').querySelector('.swipe-filerow-open').click();
   assert.ok(b.host.querySelector('.swipe-viewer.words'), 'the whole plan reads big, no spot');
+});
+
+// ORCH-4905 (owner picked A, 22 Dec): one row above the card on a phone; the tabs, Auto Review and the list in its sheet
+function phoneBar(items, o = {}, extra = {}) {
+  N.prototype.showModal = function () { this.open = true; };
+  N.prototype.close = function () { this.open = false; (this.listeners.close || []).splice(0).forEach(f => f()); };
+  N.prototype.contains = function (x) { for (let n = x; n; n = n.parent) if (n === this) return true; return false; };
+  doc.body.replaceChildren();
+  const window = {UI: {toast() {}, statusIcon: () => new N('span')}};
+  for (const f of ['widgets.js', 'review.js']) vm.runInNewContext(readFileSync(new URL('../static/' + f, import.meta.url), 'utf8'), {window, document: doc, setTimeout, clearTimeout, performance, console, Promise});
+  const UI = window.UI, slot = new N('div'), nav = new N('nav'), tab = new N('button'), at = {view: 'deck', group: ''};
+  tab.append('Answered'); nav.append(tab);
+  let bar = null;
+  const d = items ? UI.swipeDeck(new N('section'), items, {mode: 'desk', voice: false, compare: false, onChange: () => bar?.sync(), ...o}) : null;
+  bar = UI.reviewBar(slot, {nav, deck: () => d, view: () => at.view, group: () => at.group, toDeck: () => { at.view = 'deck'; }, ...extra});
+  const [list, undo, prev, next] = slot.querySelector('.review-bar').children;
+  return {d, bar, slot, nav, tab, at, list, undo, prev, next, says: () => list.querySelector('.meta').textContent, sheet: () => doc.body.querySelector('.sheet-phone'),
+    tap: n => { const body = n.closest('.review-bar-sheet'); n.click(); (body.listeners.click || []).forEach(f => f({target: n})); }};
+}
+test('phone row: says where you are in every state, and its number counts what the page lists beside the cards', () => {
+  const p = phoneBar([check('a'), check('b'), check('c')], {}, {extra: () => 1});
+  assert.equal(p.says(), '1 of 4 need you'); assert.equal(p.prev.disabled, true);
+  p.next.click(); assert.equal(p.d.index, 1); assert.equal(p.says(), '2 of 4 need you');
+  p.at.group = 'Quick look'; p.bar.sync(); assert.equal(p.says(), '2 of 3 in Quick look');
+  p.at.view = 'answered'; p.bar.sync(); assert.equal(p.says(), 'Answered'); assert.equal(p.next.hidden, true);
+  assert.equal(phoneBar([check('a')]).says(), '1 needs you');
+  assert.equal(phoneBar(null, {}, {extra: () => 2}).says(), '2 need you');
+  assert.equal(phoneBar(null).says(), 'Nothing waits');
+  assert.equal(phoneBar(null, {}, {loading: () => true}).says(), '', 'nothing is said before the cards are read');
+});
+test('phone row: Undo stands in it only while it works', async () => {
+  let can = true;
+  const p = phoneBar([check('a'), check('b'), check('c')], {canUndo: () => can});
+  assert.equal(p.undo.hidden, true);
+  p.d.fly('ok'); await wait(400);
+  assert.equal(p.undo.hidden, false); assert.equal(p.says(), '1 of 2', 'beside Undo and the arrows the number alone');
+  p.undo.click(); assert.equal(p.undo.hidden, true); assert.equal(p.says(), '1 of 3 need you');
+  p.d.fly('ok'); await wait(400); can = false; p.bar.sync(); assert.equal(p.undo.hidden, true);
+});
+test('phone row: the sheet holds the tabs, the page\'s button and the list; a pick closes it and the tabs go back', () => {
+  const p = phoneBar([check('a'), check('b')], {}, {text: () => '2 things need you.', menu: () => { const n = new N('details'); n.append('Auto Review: Off'); return n; }});
+  p.list.click();
+  assert.match(p.sheet().textContent, /2 things need you\..*Answered.*Auto Review: Off.*Spring catalogue b/);
+  p.at.view = 'answered';
+  p.tap(p.sheet().querySelectorAll('.review-row')[1]);
+  assert.equal(p.sheet(), null); assert.equal(p.d.index, 1); assert.equal(p.at.view, 'deck', 'a row always shows its card');
+  assert.equal(p.nav.parent.classList.contains('wide-only'), true);
+  p.list.click(); p.tap(p.tab); assert.equal(p.sheet(), null);
 });
