@@ -74,7 +74,7 @@
 ## New parts (ORCH-4150 part B)
 
 - Limits starts with **Budget for this workspace**: one read-only line, "N % of this week's budget used, on pace"
-  while Usage reports the accounts, else "Each account has its own limit."; "Change in Usage" when Usage is on.
+  while Usage reports the accounts, else "Each account has its own stop or limit."; "Change in Usage" when Usage is on.
 - Your helper: **Model for each kind of work**, one row per kind (orch picks, or Small / Big / Biggest / Design
   model with the model's name). Only you. A model picked on a ticket still comes first.
 - What helpers may do: **When helpers ask you**, the list helpers read before they ask (`.orch/ask-when.md`);

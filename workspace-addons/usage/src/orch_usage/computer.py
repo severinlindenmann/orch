@@ -32,7 +32,7 @@ from pathlib import Path
 # The words people see (owner's pick on ORCH-943, card q2). {name} = the workspace that switches.
 WORDS = {
     "title": "{name} switches the accounts on this computer",
-    "text": "This workspace follows: same accounts, limits and order, and its helpers go on after each switch.",
+    "text": "This workspace follows: same accounts, stops and order, and its helpers go on after each switch.",
     "follow": "Follow",
     "take": "Take over",
     "tag": "Switched by {name}",
