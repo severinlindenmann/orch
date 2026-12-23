@@ -454,6 +454,12 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             d = refs.describe(ln, kinds, root)
             st = f" ({d['status']})" if d["status"] else ""
             out.append(f"  {n}  {d['type']}: {d['title']}{st}  {refs.one_line(refs.target(ln), 300)}")
+    if root is not None:
+        from orch import relay_view
+
+        if sent := relay_view.sent_lines(root, t["id"]):  # ORCH-4711: nothing without a message sent
+            out.append("\nSent to other workspaces:")
+            out += [f"  {ln}" for ln in sent]
     if shown_lines := history.lines(root, t):
         out.append("\nRecent:")
         out += [
@@ -562,6 +568,17 @@ _EXAMPLES = {
 }
 
 
+# `orch` alone: the four commands to start with (ORCH-4900); the full list is in --help
+START_WORDS = """\
+orch keeps your work in tickets. Start with one of these:
+  orch init                 set up this folder
+  orch ticket new "<title>" write a ticket
+  orch needs                what waits for you
+  orch login                open the dashboard
+All commands: orch --help
+"""
+
+
 class _Parser(argparse.ArgumentParser):
     """Plain-words usage errors instead of argparse's own text. No abbreviated options (`--tok` for
     `--token`): a hand-off must see every secret option by its full name (H1)."""
@@ -600,6 +617,8 @@ class _Parser(argparse.ArgumentParser):
         m = re.search(r"required: (.*)", message)
         sp = next((a for a in self._actions if isinstance(a, argparse._SubParsersAction)), None)
         if m and sp is not None and m.group(1) in (sp.dest, sp.metavar):  # a command is missing, not a value
+            if self.prog == "orch":
+                self.exit(2, START_WORDS)
             seen: set[int] = set()  # an alias names the same command once
             hidden = getattr(sp, "_hidden", set())
             names = ", ".join(
@@ -1638,8 +1657,9 @@ def run(args: argparse.Namespace) -> None:
         _init_guard(root)
         asking = term.is_terminal(sys.stdin) and not args.json
         new = init_mod.is_new(root)  # before anything is written
-        lines = [*init_mod.init(root, args.code, new), init_mod.CONSENT]  # local tickets work from here on
-        text = [init_mod.READY, *lines]
+        warns: list[str] = []
+        lines = init_mod.init(root, args.code, new, warns)  # local tickets work from here on
+        text = [init_mod.READY, *warns]  # the other facts: --json and orch doctor
 
         def shown() -> None:  # a person in a terminal reads what is in place before the next question
             if asking and text:
@@ -1649,9 +1669,9 @@ def run(args: argparse.Namespace) -> None:
         try:
             shown()
             agent = init_mod.choose_agent(root, args.yes, asking)
-            from orch import config
-
-            more = [init_mod.CAN_USE] if config.agent_name(root) else []
+            # ORCH-4887: then Next: is the sign-in, not a start that is refused
+            args._signin_first = init_mod.picked_signed_out(root)
+            more: list[str] = []
             start = None
             if new and (asking if args.starter is None else args.starter):
                 t = init_mod.starter(root, by())
@@ -1659,7 +1679,7 @@ def run(args: argparse.Namespace) -> None:
                 more.append(
                     f'Starter task {start} "{t["title"]}": your helper fills in the workspace profile'
                 )
-            text += [agent, *more]
+            text += [agent, init_mod.tickets_line(root), *more]
             on = []
             if args.recommended:
                 shown()
@@ -1667,18 +1687,11 @@ def run(args: argparse.Namespace) -> None:
                 if you := init_mod.ask_name(root, asking and not args.yes):  # the name is for the dashboard
                     more.append(you)
                     text.append(you)
-                text.append(
-                    f"Turned on: {', '.join(on)}"
-                    if on
-                    else "Add-ons     nothing to turn on "
-                    "(the recommended ones are on, or this install has none)"
-                )
+                text.append(init_mod.turned_on_line(on))
             elif names := init_mod.recommended_names(root):
                 more.append(init_mod.optional_line(names))
                 text.append(more[-1])
-            if note := init_mod.signin_note(root):  # ORCH-4159: the picked helper is not signed in yet
-                more.append(note)
-                text.append(note)
+            text.append(init_mod.DETAILS)
         except (EOFError, KeyboardInterrupt):  # Ctrl-D / Ctrl-C at a question: no traceback
             raise init_mod.stopped(
                 "Stopped. orch is set up in this folder; the rest was skipped. Run orch init again to finish."
@@ -1955,8 +1968,8 @@ def run(args: argparse.Namespace) -> None:
         _out(args, {"id": tid, "markdown": md}, md.rstrip("\n"))
     elif cmd == "ticket" and sub == "status":
         if (
-            args.summary is not None
-        ):  # ORCH-3553: summary and finish in one command; a long one changes nothing
+            args.summary is not None and args.summary.strip()
+        ):  # ORCH-3553 (a long one changes nothing); ORCH-4802: an empty one is left out
             tickets.set_summary(root, args.id, args.summary, by())
         who, person = _status_who(root, args, args.id, json.dumps({"status": args.status}), by())
         looked = _looked_at_this(root, args, args.id, args.status, person)
@@ -2247,23 +2260,38 @@ def run(args: argparse.Namespace) -> None:
             getattr(args, "workspace", None),
             getattr(args, "also", False),
         )
+        later = ""  # ORCH-4802: orch alone starts nothing; say what to do when no helper comes
+        from orch import tend
+
+        if (
+            not args.clear
+            and str(args.on or "").startswith(("ticket:", "pr:"))
+            and not tend.wakes_running(root)
+        ):
+            later = (
+                ". If no helper starts it when that is over, `orch needs` lists it; start it with: "
+                f"orch run start {t.get('key') or t['id']}"
+            )
         _out(
             args,
             t,
-            _wait_said(t, args)
-            if args.clear or len(tickets.waits_of(t)) > 1
-            else f"{t['id']} is waiting"
-            + (
-                f" until {net.when(t['waiting_on']['until'])} (local time)"
-                if args.until
-                else f" on {args.on}"
+            (
+                _wait_said(t, args)
+                if args.clear or len(tickets.waits_of(t)) > 1
+                else f"{t['id']} is waiting"
+                + (
+                    f" until {net.when(t['waiting_on']['until'])} (local time)"
+                    if args.until
+                    else f" on {args.on}"
+                )
+                + (f". {t['watch_note']}" if t.get("watch_note") else "")
+                + (
+                    f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
+                    if t.get("replaced_wait")
+                    else ""
+                )
             )
-            + (f". {t['watch_note']}" if t.get("watch_note") else "")
-            + (
-                f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
-                if t.get("replaced_wait")
-                else ""
-            ),
+            + later,
         )
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)

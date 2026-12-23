@@ -23,7 +23,9 @@ def _limit(lim: dict) -> str:
         v = store.fmt_value(lim["value"], lim["unit"])
         p = lim["period"]
         return (
-            f"{v} until {str(lim.get('until') or '')[:10]}" if p == "until" else f"{v} per {PERIOD.get(p, p)}"
+            f"{v} until {store.last_day(lim.get('until') or '')}"
+            if p == "until"
+            else f"{v} per {PERIOD.get(p, p)}"
         )
     except (KeyError, TypeError, ValueError):
         return "a limit"
