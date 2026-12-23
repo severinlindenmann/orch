@@ -454,6 +454,12 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             d = refs.describe(ln, kinds, root)
             st = f" ({d['status']})" if d["status"] else ""
             out.append(f"  {n}  {d['type']}: {d['title']}{st}  {refs.one_line(refs.target(ln), 300)}")
+    if root is not None:
+        from orch import relay_view
+
+        if sent := relay_view.sent_lines(root, t["id"]):  # ORCH-4711: nothing without a message sent
+            out.append("\nSent to other workspaces:")
+            out += [f"  {ln}" for ln in sent]
     if shown_lines := history.lines(root, t):
         out.append("\nRecent:")
         out += [
@@ -1663,6 +1669,8 @@ def run(args: argparse.Namespace) -> None:
         try:
             shown()
             agent = init_mod.choose_agent(root, args.yes, asking)
+            # ORCH-4887: then Next: is the sign-in, not a start that is refused
+            args._signin_first = init_mod.picked_signed_out(root)
             more: list[str] = []
             start = None
             if new and (asking if args.starter is None else args.starter):

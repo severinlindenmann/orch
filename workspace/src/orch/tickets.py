@@ -2219,6 +2219,7 @@ REVIEWER = "agent:reviewer"  # the Reviewer role (reviewer.py): acts for the own
 REVIEWER_VIA = "reviewer"
 ACCEPTED_LINE = "Accepted for you by the Reviewer: "
 SENT_BACK_LINE = "Sent back by the Reviewer: "
+CHANGES_LINE = "Asked for changes: "  # how a person's change request reads in History (runs: seen input)
 
 
 def accepted_by_reviewer(root: Path, ticket: dict) -> bool:
@@ -2610,7 +2611,7 @@ def ask_for_changes(
         ticket["status"] = "ready"  # any wait the ticket has is not this review's: left as it is
         if extra:
             add_history(ticket, by, extra, REVIEWER_VIA)
-        said = line or (SENT_BACK_LINE if role else "Asked for changes: ")
+        said = line or (SENT_BACK_LINE if role else CHANGES_LINE)
         add_history(ticket, by, said + short, REVIEWER_VIA if role else via)
 
     from orch import runs  # runs imports tickets

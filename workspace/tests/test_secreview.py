@@ -279,6 +279,66 @@ def test_an_agents_release_anyway_does_not_count(tmp_path):
     assert out["lines"][-1] == "waits for every security OK: #2 (security review found problems)"
 
 
+# ------------------------------------------------ a finding on a pull request that is not merged (ORCH-5045)
+
+OPEN9 = {"heads": {"develop": DEV, "main": MAIN, "unreleased": []}, "changes": []}
+V9 = {"9": {"sha": "h9", "verdict": "problems", "line": "token in the log"}}
+T9 = [{"id": "t_a", "key": "ORCH-9", "refs": [{"url": "https://github.com/x/y/pull/9"}]}]
+
+
+def test_problems_on_an_open_pull_request_go_to_its_own_ticket_without_a_line(tmp_path):
+    """20 to 22 Dec: 18 cards "Releases wait until it is fixed" for pull requests no release waited for."""
+    sim = dict(OPEN9, open_prs=[pr(9, ["publish/src/a.rs"])], security_verdicts=V9, tickets=T9)
+    out = go(tmp_path, state=entry(9, "h9"), **sim)
+    assert out["did"] == [
+        "note:Security review of pull request #9 found a problem: token in the log. The merge "
+    ]
+    assert (
+        "#9: security review found problems; written on its ticket ORCH-9, no release waits" in out["lines"]
+    )
+    assert out["lines"][-1] == "green develop has nothing main does not have"  # nothing is held
+    e = out["state"]["security"]["prs"]["9"]
+    assert e["told_sha"] == "h9" and "card_sha" not in e
+    again = go(tmp_path, state=out["state"], **sim)
+    assert again["did"] == []  # once per commit
+
+
+def test_problems_on_an_open_pull_request_with_no_ticket_make_no_line_either(tmp_path):
+    sim = dict(OPEN9, open_prs=[pr(9, ["publish/src/a.rs"])], security_verdicts=V9)
+    out = go(tmp_path, state=entry(9, "h9"), **sim)
+    assert out["did"] == []
+    assert any("no ticket is linked to it, so the finding stays on SEC-9" in x for x in out["lines"])
+    assert "told_sha" not in out["state"]["security"]["prs"]["9"]  # written once the ticket has its link
+
+
+def test_a_line_put_earlier_for_an_open_pull_request_still_takes_its_answer(tmp_path):
+    q = {"id": "q7", "text": "...", "answer": "Release anyway", "answered_by": "human:owner"}
+    sim = dict(OPEN9, open_prs=[pr(9, ["publish/src/a.rs"])], security_verdicts=V9, tickets=T9)
+    st = entry(9, "h9", card_sha="h9", qid="q7")
+    out = go(tmp_path, state=st, ticket={"ORCH-79": {"questions": [q]}}, **sim)
+    assert "#9: the owner said release anyway" in out["lines"]
+    assert out["state"]["security"]["prs"]["9"]["owner_ok"] == "h9"
+
+
+def test_the_finding_is_written_on_the_real_ticket_and_starts_no_helper(proj, monkeypatch):
+    from orch import runs, tickets
+
+    role = tickets.create(proj, "Release keeper", "human:t")["id"]
+    own = tickets.create(proj, "Publish change", "human:t")
+    tickets.ref_add(proj, own["id"], "https://github.com/x/y/pull/9", "human:t")
+    monkeypatch.setattr(runs, "start", lambda *a, **k: pytest.fail("no helper starts for a finding"))
+    w = rk.World(proj, rk.Cfg(None, keeper=role, repo="x/y", clone=str(proj), run_dir=proj))
+    e = {"sha": "h9", "tid": "t_x", "key": "SEC-9"}
+    lines = secreview._tell_ticket(w, 9, e, V9["9"], lambda: rk.ticket_for_prs(w.tickets(), "x/y"))
+    assert lines == [
+        f"#9: security review found problems; written on its ticket {own['key']}, no release waits"
+    ]
+    log = json.dumps(tickets.load(proj, own["id"]))
+    assert "found a problem: token in the log" in log and "Report: SEC-9" in log
+    assert "found a problem" not in json.dumps(tickets.load(proj, role))  # nothing on the role ticket
+    assert not tickets.load(proj, role).get("questions")
+
+
 def test_an_open_pull_request_gets_its_review_before_the_merge(tmp_path):
     out = go(
         tmp_path,
