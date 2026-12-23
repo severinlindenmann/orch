@@ -112,7 +112,7 @@ module.exports = {
     await open('#addon/automation');
     const found = page.locator('tr', { hasText: title }).filter({ hasText: 'open' });
     await found.first().waitFor({ timeout: 30000 }).catch(async () => { throw new Error('What the roles found has no row:\n' + (await text()).slice(0, 800)); });
-    must(/0 fixed · 1 open · 0 dropped/.test(await found.first().innerText()), 'the Automation page totals differ: ' + await found.first().innerText());
+    must(/tickets: 0 fixed, 1 open, 0 dropped/.test(await found.first().innerText()), 'the Automation page totals differ: ' + await found.first().innerText());
     await shot('automation', found.first());
 
     orchAsPerson('automation', 'repeat', tid, '--off');

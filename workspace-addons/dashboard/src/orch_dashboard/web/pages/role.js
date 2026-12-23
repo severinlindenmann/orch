@@ -164,7 +164,7 @@ function roleNextStrip(t, sc) {
       paused ? h('strong', {className:'muted'}, 'None while paused') : stopped ? h('strong', {className:'muted', 'data-key':'role-next-stopped'}, ROLE_STOPPED) : next ? h('strong', {}, time(next), ' ', h('span', {className:'muted'}, roleIn(next) ? '· ' + roleIn(next) : '')) : h('strong', {className:'muted'}, 'Not planned')),
     h('div', {className:'role-fact grow'}, h('span', {className:'meta'}, 'Repeats'), h('strong', {}, clean(sc?.repeats || 'On a plan')),
       sc?.quick === 'on' ? h('span', {className:'meta muted'}, 'Quick check first. Skips when nothing changed.') : null),
-    stopped ? roleStartButton(t, 'role-next-start') : null,
+    stopped ? roleStartButton(t, 'role-next-start', 'outline sm') : null,
     ticketButton('Change when it runs', 'ghost sm', () => selectTicketTab(t.id, 'schedule'), {'data-key':'role-to-schedule'})));
 }
 function roleOverview(t, data, openQs) {
