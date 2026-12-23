@@ -48,7 +48,7 @@ this folder (no other folders, no websites), at `full` everything. Pick it here:
 orch refuses to start an agent when its home folder (`ORCH_HOME`, `~/.orch-tool`) is inside the start folder or under
 the temp folder: the agent could then change orch's own settings.
 
-Live sessions close by themselves after an hour of waiting (or an hour after the ticket is Done); Continue picks the
+Live sessions close by themselves after an hour of waiting (ten minutes once the ticket is in Review or Done); Continue picks the
 conversation up again. Change the hour: `orch config set workspace.live_idle_minutes 120`.
 A simulator or an Xcode build takes most of a computer for minutes. To keep them off this computer:
 `orch config set workspace.ios_builds ci` (back: `here`). Every helper is then told at its start that builds and
@@ -60,7 +60,7 @@ Any number of helpers may work at once. To allow fewer, pick a number in Setting
 once (or `orch config set workspace.live_max 3`; `none` is no limit again): the next start waits in line
 until one is finished.
 Of the helpers orch starts by itself (a repeat, a wait that is over, a problem report) at most 2 work at once, and
-none starts while the computer is busy; the next waits in line. A free place is filled within a minute while
+none starts while the computer is busy (or Monitor or Usage says new helpers wait); the next waits in line. A free place is filled within a minute while
 automation is on. A helper whose ticket is finished, or that only waits for GitHub, the merge queue or a review,
 takes none of these places. Your own starts never wait for this. Change the
 number: `orch config set workspace.auto_max 4` (1 to 10). `orch doctor` shows it and how many work now.
