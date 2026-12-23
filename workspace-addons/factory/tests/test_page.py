@@ -342,6 +342,86 @@ def test_one_click_order_waits_for_you_as_soon_as_the_helpers_turn_ends(ws, srv)
     assert _home_row(srv, order)["working"] is False
 
 
+def test_an_order_whose_helper_ended_without_a_draft_offers_start_helper(ws, srv):
+    """ORCH-5051: the helper stopped before the first draft and the page said only "Waiting for your helper" for ever."""
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "orch_factory",
+            "act",
+            "idea",
+            "--by",
+            "human:alex",
+            "--json",
+            "--",
+            "Hours page",
+        ],
+        cwd=ws,
+        capture_output=True,
+        check=False,
+        env=os.environ,
+        timeout=30,
+    )
+    order = json.loads(r.stdout)["order"]
+    path = ws / "fake-tickets" / f"{order}.json"
+
+    def says(status, waiting_on=None):
+        t = json.loads(path.read_text())
+        t.update(status=status, waiting_on=waiting_on)
+        path.write_text(json.dumps(t))
+        row = _home_row(srv, order)["needs_helper"]
+        assert get(srv, f"/api/order/{order}")[1]["needs_helper"] is row
+        return row
+
+    (ws / "live-runs").write_text(order)
+    assert says("active") is False  # the helper writes
+    assert says("ready") is False  # a run is still on it
+    (ws / "live-runs").write_text("")
+    assert says("ready") is True  # core: the helper stopped, the ticket is Ready again
+    assert says("open") is True  # it never started
+    assert says("waiting", {"kind": "external", "ref": "It did not start", "start": True}) is True
+    assert says("waiting", {"kind": "time", "until": "2030-01-01T00:00:00Z"}) is False  # goes on by itself
+    assert says("waiting", {"kind": "external", "ref": "Sign in", "signin": True}) is False
+    (ws / "line-runs").write_text(order)
+    assert says("ready") is False  # its start waits in line for a free place
+    (ws / "line-runs").unlink()
+    assert says("done") is False
+    says("ready")
+    subprocess.run(
+        [sys.executable, "-m", "orch_factory", "draft", order, "--file", "-", "--json"],
+        cwd=ws,
+        input=b"v2",
+        capture_output=True,
+        check=True,
+        env=os.environ,
+        timeout=30,
+    )
+    assert _home_row(srv, order)["needs_helper"] is False  # the draft waits for the person instead
+
+
+def test_a_draft_says_when_your_helper_plans_the_run(ws, run, srv):
+    """ORCH-5116: after Plan the run the card said the helper works on the draft."""
+    order = run("idea", "Idea", "--file", "-", data=b"v1")["order"]
+    _set_status(ws, order, "active")
+    (ws / "live-runs").write_text(order)
+    plan, change = "Now plan the run: propose the whole run", "Change the draft: shorter"
+    for sent, planning in (
+        ([], False),
+        ([plan], True),
+        ([plan, "And a map please"], True),
+        ([plan, change], False),
+        ([change, plan], True),
+    ):
+        (ws / "sent-input").write_text(json.dumps(sent))
+        row = _home_row(srv, order)
+        assert row["working"] is True and row["planning"] is planning, sent
+    (ws / "live-runs").write_text("")  # its run ended: nobody plans
+    assert _home_row(srv, order)["planning"] is False
+    js = _page_js()  # the server reads the words the page sends
+    assert f"'{pageapi.PLAN_WORDS} " in js and f"'{pageapi.CHANGE_WORDS} '" in js
+
+
 def test_working_is_only_looked_up_for_drafts(ws, run, srv, proposal):
     """A proposed or started order keeps core's word (Working = an agent on it): no extra run status call."""
     order = run("idea", "Idea", "--file", "-", data=b"v1")["order"]
@@ -1642,13 +1722,14 @@ def test_looks_are_refused_off_taste_items_twice_named_or_too_long(ws, run, item
     assert words in run("stop", order, "--file", "-", data=json.dumps(data).encode(), code=2)["error"]
 
 
-def test_look_cards_on_a_tiny_dom():
+@pytest.mark.parametrize("name", ["look-cards-dom.test.mjs", "draft-actions-dom.test.mjs"])
+def test_the_page_on_a_tiny_dom(name):
     import shutil
     from pathlib import Path
 
     if not shutil.which("node"):
         pytest.skip("node is not installed")
-    test = Path(__file__).with_name("look-cards-dom.test.mjs")
+    test = Path(__file__).with_name(name)
     out = subprocess.run(["node", "--test", str(test)], check=False, capture_output=True, encoding="utf-8")
     assert out.returncode == 0, out.stdout + out.stderr
 

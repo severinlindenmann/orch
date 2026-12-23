@@ -227,6 +227,14 @@ points, on lock, sleep or screen saver, on a never-listed app in front, when Com
 of secure input, or when the minutes are over; only the person may Resume within 30 s. A request for a session that is
 not running is refused `no_session`, one for a session that ended `stopped_<why>`.
 
+**Shortcuts are not offered (ORCH-4667).** There is no action that runs an Apple Shortcut, inside or outside a session.
+macOS has no command to stop a running one, so "ends at once" would not hold, and it tells an app only a Shortcut's
+name, id and number of actions, not what they do: Companion could not see that it changed or that it holds a Run Shell
+Script. Reading the contents would need Full Disk Access. Ways around it are refused too: `open_url` takes https only
+(no `shortcuts://`), `open_file` refuses shortcut files, a click on a menu is refused, and the Shortcuts app, Automator
+and Script Editor are on the never-list. Open: keys pressed while a context menu is open are not checked for the menu
+(ORCH-5004).
+
 Both explicit screen reads and `read_after` collect accessibility text on a worker, leaving Stop and the input
 watcher responsive. Every attribute or single-child fetch checks cancellation and a 1.5-second deadline; at most
 1500 nodes are visited. A read that hits a limit returns what it has, with `cut` = `slow` or `long`. A stopped or changed session, app or window discards the result. In a browser, focus must
