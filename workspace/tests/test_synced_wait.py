@@ -133,3 +133,30 @@ def test_without_sync_nothing_changes(proj, starts):
     tend.wakes(proj)
     assert starts == [t["id"]]
     assert not (proj / ".orch/run/own-lines").exists()
+
+
+def test_a_start_held_until_a_time_is_a_wait_set_on_this_computer(synced):
+    """An add-on (Usage, Monitor) says "wait until 14:00": core writes that time wait itself, so it is this
+    computer's and its time still starts the helper."""
+    from orch import startask
+
+    UNTIL = "2027-01-05T14:00:00Z"
+    t = tickets.create(synced, "Held", "human:tester")
+    startask.hold(synced, t["id"], startask.Wait("usage", "The limit resets at 14:00.", UNTIL))
+    now = tickets.load(synced, t["id"])
+    assert now["waiting_on"]["kind"] == "time" and history.wait_here(synced, now, now["waiting_on"])
+
+
+def test_a_wait_put_back_after_a_failed_start_is_still_this_computers(synced):
+    """The wake pass cleared the wait, the start failed, the wait is back: its time still wakes the ticket."""
+    t = tickets.create(synced, "Waits", "human:tester")
+    tickets.wait(synced, t["id"], "2027-01-05T08:00:00Z", None, "agent:claude")
+    w = dict(tickets.load(synced, t["id"])["waiting_on"])
+    tickets.wait(synced, t["id"], None, None, "agent:claude", clear=True)
+    tend._wait_again(synced, t["id"], w, True)
+    now = tickets.load(synced, t["id"])
+    assert now["waiting_on"] == w and history.wait_here(synced, now, now["waiting_on"])
+    tickets.wait(synced, t["id"], None, None, "agent:claude", clear=True)
+    tend._wait_again(synced, t["id"], w, False)  # it came through sync before: it is not made this computer's
+    now = tickets.load(synced, t["id"])
+    assert now["waiting_on"] == w and not history.wait_here(synced, now, now["waiting_on"])

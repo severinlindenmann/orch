@@ -31,7 +31,7 @@ proof. Every other value is shown as written only when this core proves it **her
    in this process is never recorded, whatever the file's encoding or form. A store that cannot be written, read or
    verified proves nothing (fail closed).
    **Waits (ORCH-5175).** A wait set on this computer (`orch wait`, a new ticket's start-after, a patch of
-   `waiting_on`) is marked and recorded the same way (`waits`: the wait object as it is). Unlike the other kinds
+   `waiting_on`, a start an add-on holds until a time, a wait put back after a start that failed) is marked and recorded the same way (`waits`: the wait object as it is). Unlike the other kinds
    the record follows the ticket: on every core write a recorded wait the ticket no longer holds is forgotten, so
    a wait that fired or was cleared here and comes back through sync is not this computer's. `history.wait_here`
    is the one question: once sync is enabled, only such a wait starts a helper by itself (core's wake pass for a

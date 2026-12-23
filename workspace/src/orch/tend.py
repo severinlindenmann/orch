@@ -826,6 +826,8 @@ def _resume(root: Path, row: dict) -> str:
     tid = row["ticket"]
     if row.get("rec") and not _end(root, row):
         return ""
+    # ORCH-5175: asked before the wait is cleared (clearing forgets it): was it set on this computer?
+    here = bool(row.get("w")) and history.wait_here(root, row.get("t"), row["w"])
     if row.get("w") and not tickets.clear_wait_if(root, tid, row["w"], BY):
         return ""  # someone else ended that wait first and starts it
     data = limitstop.read(root)
@@ -841,7 +843,7 @@ def _resume(root: Path, row: dict) -> str:
         how = "it waits in line for a free slot"
     except Exception as e:  # noqa: BLE001 - the reason goes into the history
         if row.get("w"):
-            _wait_again(root, tid, row["w"])
+            _wait_again(root, tid, row["w"], here)
         if row["why"] == "elsewhere":  # no other account has room: it goes on when its own one does
             wait = tickets.load(root, tid).get("waiting_on")
             limitstop.kept(root, tid, entry, wait if isinstance(wait, dict) else {})
@@ -850,14 +852,18 @@ def _resume(root: Path, row: dict) -> str:
     return f"Started the helper again: {words} ({how})."
 
 
-def _wait_again(root: Path, tid: str, w: dict) -> None:
+def _wait_again(root: Path, tid: str, w: dict, here: bool) -> None:
     """The start failed after its wait was cleared: the wait is back (unless the start set its own), so its
-    time still wakes the ticket and it is never left with nothing that starts it."""
+    time still wakes the ticket and it is never left with nothing that starts it. here: it was a wait set on
+    this computer before it was cleared, so it is one again (ORCH-5175; one that came through sync stays
+    one that starts nothing by itself)."""
 
     def op(t):
         if t.get("waiting_on") or t.get("status") in FINISHED:
             return tickets.NO_WRITE
         t["status"], t["waiting_on"] = "waiting", w
+        if here:
+            history.created("waits", w)
         tickets.add_history(t, BY, "Waiting again: the helper could not start")
 
     with contextlib.suppress(Exception):
