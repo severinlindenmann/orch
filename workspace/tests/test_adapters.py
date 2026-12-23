@@ -802,7 +802,8 @@ def test_a_persons_codex_settings_are_not_a_codex_session():
 def test_a_command_inside_codex_is_still_codex(marker):
     env = {**CODEX_SETTINGS, marker: "1"}
     assert adapters.detect_env(env) == "codex" and adapters.detect_env({marker: "1"}) == "codex"
-    assert adapters.human_environ(env) == CODEX_SETTINGS
+    # inside Codex a setting may be the run's own key: nothing of Codex's is handed on
+    assert adapters.human_environ({**env, "PATH": "/bin"}) == {"PATH": "/bin"}
 
 
 def _fake_bin(dirpath: Path, name: str, version: str):

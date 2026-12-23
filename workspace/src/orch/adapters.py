@@ -1049,15 +1049,14 @@ RUN_ENV = ("ORCH_AGENT", "ORCH_RUN", "ORCH_TICKET", "ORCH_VIA")
 def human_environ(environ: Mapping[str, str]) -> dict:
     """environ without anything that says "an agent is running": every tool's detect variables and the run's
     ORCH_AGENT/RUN/TICKET/VIA. Used for what a person (a page click) or orch itself (a restart) starts, so
-    orch never counts it as the agent's. Add-ons call this one helper (no copies that drift apart)."""
+    orch never counts it as the agent's. Add-ons call this one helper (no copies that drift apart).
+    A tool's `env_settings` stay only when nothing says that tool is running: inside it they may be the run's
+    own (its key), so its whole prefix goes (ORCH-5286)."""
     names, detects = set(RUN_ENV), [a.get("detect") or {} for a in _registry().values()]
     for d in detects:
         names.update(d.get("env_any") or [])
-    return {
-        k: v
-        for k, v in environ.items()
-        if k not in names and not any(_prefix_says_running(d, k) for d in detects)
-    }
+    running = tuple(d["env_prefix"] for d in detects if any(_prefix_says_running(d, k) for k in environ))
+    return {k: v for k, v in environ.items() if k not in names and not k.startswith(running)}
 
 
 def _prefix_says_running(d: dict, name: str) -> bool:
