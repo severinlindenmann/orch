@@ -2430,6 +2430,95 @@ def undo_reviewer_answer(root: Path, tid: str, qid: str, by: str) -> dict:
     return apply_op(root, tid, op, by=by)[0]
 
 
+# ORCH-4904 (owner, 22 Dec: B): orch does not ask a question of its own whose suggested answer the person
+# gives nearly every time. It takes that answer itself, keeps ONE line about it (questions[].itself) and
+# offers the other answer as the way back; the line is listed under Answered on Review.
+ITSELF_VIA = "orch"
+ITSELF_LINE = "Done by itself: "
+
+
+def did_itself(
+    root: Path,
+    tid: str,
+    line: str,
+    taken: str,
+    back: str,
+    by: str,
+    *,
+    kind: str | None = None,
+    action: dict | None = None,
+    facts: list[str] | None = None,
+    stays: bool = False,
+) -> dict:
+    """orch (or an add-on, `by` agent:<name>) did the suggested thing without asking: a question that is
+    answered from the start, so nothing waits and nothing is sent. line: what happened, in one line;
+    taken/back: the answer orch took and the one that takes it back, which only a person gives
+    (take_back_itself). stays: the line is listed until itself_over, not only on its own day."""
+    if not by.startswith("agent:"):
+        raise Refused("Only orch itself writes a line about what it did.")
+    line = " ".join(line.split())
+    facts = [f for f in (" ".join(str(x or "").split()) for x in facts or []) if f]
+    if not line or len(line) > 300 or len(facts) > FACTS_MAX or any(len(f) > BECAUSE_MAX for f in facts):
+        raise Refused("Say what was done in one line of at most 300 characters.")
+    no_secret(root, {"text": line, "facts": facts}, "question")
+    entry: dict = {"text": line, "options": [taken, back], "recommended": taken, "answer": taken}
+    if kind is not None:
+        entry["kind"] = kind
+    if action is not None:
+        entry["action"] = action
+    if facts:
+        entry["facts"] = facts
+    entry.update(asked_at=now(), asked_by=by, itself={"stays": True} if stays else {})
+    return record_answered(root, tid, entry, by, ITSELF_VIA)
+
+
+def itself_open(q) -> bool:
+    """A line about what orch did by itself (did_itself) whose way back still works."""
+    return (
+        isinstance(q, dict)
+        and isinstance(q.get("itself"), dict)
+        and not q["itself"].get("over")
+        and str(q.get("answered_by") or "").startswith("agent:")
+    )
+
+
+def take_back_itself(root: Path, tid: str, qid: str, by: str) -> dict:
+    """The person's click on the way back (Release anyway, Undo): their answer replaces the one orch took, on
+    the same question and with the same proof as any answer; the part of orch that asked acts on it."""
+    _undo_person(by)
+
+    def op(ticket):
+        q = next((x for x in ticket["questions"] if x["id"] == qid), None)
+        if q is None:
+            raise Refused(f"Ticket {tid} has no question {qid}. See it with: orch ticket show {tid}")
+        if not itself_open(q):
+            why = (q.get("itself") or {}).get("why") if isinstance(q.get("itself"), dict) else None
+            why = why or (f"the answer is {q['answer']}" if q.get("answer") else None)
+            raise Refused(f"{qid} cannot be changed any more" + (f": {why}." if why else "."))
+        q["answer"], q["answered_by"], q["via"] = q["options"][1], by, _env_via()
+        q["answered_at"] = q["at"] = now()
+        q["person"] = True
+        add_history(ticket, by, f"Answered {qid}: {q['answer']}", q["via"])
+        history.created("answers", q)
+        return q
+
+    return apply_op(root, tid, op, by=by, person_click=True)[1]
+
+
+def itself_over(root: Path, tid: str, qid: str, why: str, by: str) -> None:
+    """The way back of a line makes no sense any more (the problem is fixed, the rule changed since): the
+    line says why and loses its button. A line that is gone, answered by the person or over stays as it is."""
+
+    def op(ticket):
+        q = next((x for x in ticket["questions"] if x["id"] == qid), None)
+        if not itself_open(q):
+            return NO_WRITE
+        q["itself"] = {**q["itself"], "over": now(), "why": _one_line(why, 120)}
+        return q
+
+    apply_op(root, tid, op, by=by, closed_ok=lambda t: True, keep_revision=True)
+
+
 RELEASE_KEEPER = "agent:release-keeper"  # merges a green release for the owner (review.tend_releases)
 RELEASE_VIA = "release-keeper"
 RELEASE_MERGED_LINE = "Merged for you (Settings: merge releases without my click): "
@@ -7794,7 +7883,7 @@ def kids_finished(root: Path, parent: str) -> dict | None:
 def children_wait(root: Path, t: dict) -> dict | None:
     """ORCH-4302: an open ticket whose own steps are finished and whose sub-tickets are still open (an epic
     whose work goes on in them) waits for them: {"kind": "tickets", "what": "its sub-tickets (3 of 12 done)"},
-    else None. Its helper is then On hold, never Blocked or reminded. Counted from the ticket index."""
+    else None. Its helper is then Waiting, never Blocked or reminded. Counted from the ticket index."""
     if t.get("status") in (*CLOSED, "review") or not t.get("id"):
         return None
     if any(not c.get("done") and not c.get("wont_do") for c in t.get("checklist") or []):
