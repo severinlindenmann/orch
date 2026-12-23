@@ -11,7 +11,7 @@ import pytest
 from conftest import turn_on
 from fakes import WS
 
-from orch import publish
+from orch import harness, publish
 from orch.errors import Refused
 
 VEC_DIR = Path(__file__).resolve().parents[2] / "contracts/vectors"
@@ -1560,3 +1560,20 @@ def test_the_skill_speaks_of_plain_links_only_when_they_are_on(proj, run, pub):
     assert run("publish", "whoami")[0] == 0
     text = skill.read_text(encoding="utf-8")
     assert "--raw" in text and "orch ask" in text and "NOT encrypted" in text
+
+
+def test_a_changed_right_reaches_the_skill_copies_of_windows(proj, run, pub, monkeypatch):
+    """Where links are not allowed (Windows) the agents' skill folders are copies: they follow a new right."""
+    monkeypatch.setattr(harness, "_link_dir", lambda link, target: harness._copy_dir(target, link))
+    folder = proj / ".agents/skills/orch-publish"
+    if harness.is_link(folder):  # macOS and Linux: the same copy Windows gets
+        folder.unlink()
+        harness._copy_dir(harness.harness_dir(proj) / "skills" / "orch-publish", folder)
+    assert (folder / harness.COPY_MARK).is_file()
+    connect(run, pub)
+    raw_on(pub)
+    assert run("publish", "whoami")[0] == 0
+    assert "--raw" in (folder / "SKILL.md").read_text(encoding="utf-8")
+    pub.me["rights"]["raw"] = False
+    assert run("publish", "whoami")[0] == 0
+    assert "--raw" not in (folder / "SKILL.md").read_text(encoding="utf-8")
