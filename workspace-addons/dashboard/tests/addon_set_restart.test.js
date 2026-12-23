@@ -240,6 +240,7 @@ test('a stopped background add-on page keeps its name and says so in the one not
   assert.match(text(notice), /^Factory has stopped\. Its work waits\. Your tickets and everything else still work\./);
   const start = find(page, 'page-start');
   assert.equal(start.props['data-action'], 'start');
+  assert.equal(start.props['data-name'], 'factory');
   assert.match(start.props.className, /btn primary/);
   assert.equal(text(start), 'Start Factory');
 });

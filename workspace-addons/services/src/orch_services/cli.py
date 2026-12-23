@@ -670,6 +670,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
             row = _row(root, rec, None)
         return _emit(args, {"service": row, "next": nxt}, nxt)
     if verb == "remove" and rec.get("adopted") is not None:  # orch did not make its entry: only forget it
+        watch.drop_question(root, rec)
         store.delete(root, rec["id"])
         nxt = f"{rec['name']} is no longer managed by orch; the job itself is left as it is on this computer."
         return _emit(args, {"removed": rec["id"], "forgotten": True, "next": nxt}, nxt)
@@ -693,6 +694,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
     if verb == "remove":
         spec = _spec(root, rec, wid, strict=False)
         drv.uninstall(spec)
+        watch.drop_question(root, rec)
         try:
             store.delete(root, sid)
         except OSError as e:  # the job is gone, its record is not: say so instead of a silent half-remove

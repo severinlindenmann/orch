@@ -111,6 +111,26 @@ def test_start_starts_only_background_addons_and_records_them(svc, proj, run):
     assert len(again) == 1 and again[0]["install"] == services.install_id()
 
 
+def test_start_with_a_name_starts_that_addon_only(svc, proj, run, monkeypatch):
+    """ORCH-5049: Start on one add-on must not bring back another one that was stopped on purpose."""
+    calls = []
+    real = services._services
+    monkeypatch.setattr(services, "_services", lambda root: {**real(root), "zother": {"background": True}})
+    call = services._call
+
+    def fake(root, name, m, sub, *a, **k):
+        calls.append((name, sub))
+        return call(root, name, m, sub, *a, **k) if name == "hello" else {"running": False}
+
+    monkeypatch.setattr(services, "_call", fake)
+    code, out, err = run("start", "hello", "--no-open")
+    assert code == 0, err
+    assert calls == [("hello", "start")] and "zother" not in out
+    calls.clear()
+    code, _, err = run("start", "quiet")  # on here, but nothing of it runs in the background
+    assert code == 2 and "orch status" in err and calls == []
+
+
 def test_start_json_and_failure(svc, proj, run):
     (proj / "fail.txt").write_text("x", encoding="utf-8")
     code, out, err = run("start", "--json")

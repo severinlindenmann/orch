@@ -37,7 +37,7 @@ function addonLink(addon, path, label, startLabel = addon) {
   // the live-session add-on's page is drawn by this dashboard (the live page): it has no server of its own to wait for
   const base = addonUrl(addon) || addons().some(a => a.name === addon && a.page?.live_session === true);
   return base ? h('a', {className:'chip outline', href: pageHash(addon, path)}, label)
-    : snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'start'}, 'Start ' + startLabel);
+    : snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'start', 'data-name':addon}, 'Start ' + startLabel);
 }
 function ticketLinks(t) {
   const links = array(t.refs).map(link => {
@@ -3807,7 +3807,8 @@ async function openNeed(row, trigger) {
   if (action.kind === 'start') {  // a background add-on stopped: one press starts it (no dialog to read first)
     if (trigger.disabled) return;
     trigger.disabled = true;
-    const result = await act('addon.start', {});
+    const down = /^core:down:(.+)$/.exec(row.id || '');  // the add-on this row is about; the others stay as they are
+    const result = await act('addon.start', down ? {name:down[1]} : {});
     trigger.disabled = false;
     window.orch.toast(result.ok ? 'Started' : result.text, result.ok ? 'ok' : 'error');
     return;

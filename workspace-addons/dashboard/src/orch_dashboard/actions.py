@@ -1847,8 +1847,15 @@ def _session_unbind(a):
 
 
 def _addon_start(a):
-    _only(a, ())
-    return ["start"], ["--no-open"], []
+    """Start what runs in the background: the one add-on a button names (the others stay as they are, ORCH-5049), or
+    every stopped one ("Start them"). The core refuses a name that is not on here."""
+    _only(a, ("name",))
+    name = a.get("name")
+    if name is None:
+        return ["start"], ["--no-open"], []
+    if not (isinstance(name, str) and ADDON.fullmatch(name) and name not in RESERVED):
+        raise BadRequest("That is not an add-on.")
+    return ["start", name], ["--no-open"], []
 
 
 # Never in an add-on target: C0/C1 controls, line separators, bidi overrides, isolates and marks, zero-width

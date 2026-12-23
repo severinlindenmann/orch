@@ -20,6 +20,9 @@ def _out(args, data, text: str) -> None:
 
 def add_parsers(sub, common) -> None:
     x = sub.add_parser("start", parents=[common], help="start the add-ons that run in the background here")
+    x.add_argument(
+        "addon", nargs="?", metavar="ADD-ON", help="start only this one; the others stay as they are"
+    )
     x.add_argument("--no-open", action="store_true", help="do not open the dashboard in the browser")
     # retired for people (ORCH-3034); the test harnesses' hook on a dev or test install (pagelaunch), hidden
     x.add_argument("--print-launch-url", action="store_true", help=argparse.SUPPRESS)
@@ -175,10 +178,14 @@ def _services_cmd(args, root: Path) -> None:
             # it from a script outside a run (pagelaunch)
             if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):
                 raise Refused("Only a person can print a sign-in link. Run orch start in your own terminal.")
+        # ORCH-5049: a Start button that names one add-on starts that one only
+        one = getattr(args, "addon", None)
+        if one and one not in services.background(root):
+            raise Refused(f"No add-on '{one}' that is on here runs in the background. See them: orch status")
         from orch import worktrees
 
         worktrees.schedule_sweep(root)  # B12: copies nobody needs, in a detached run (never raises)
-        rows = services.start(root)
+        rows = services.start(root, only={one}) if one else services.start(root)
         _warn_rows(rows)
         launch = _launch_urls(root, rows) if args.print_launch_url else []
         if args.json:
@@ -200,6 +207,7 @@ def _services_cmd(args, root: Path) -> None:
         row = next((r for r in rows if services.local_url(r.get("url"))), None)
         url = services.local_url(row.get("url")) if row else None
         opens = not args.no_open and not args.print_launch_url and not args.json
+        opens = opens and (not one or one in pagelaunch.LAUNCH_SERVERS)  # one by name: only a page of orch
         if url and opens and term.is_terminal(sys.stdout):
             # a person opens the page: the launch token (URL fragment) lets it start a proof session (H1)
             pagelaunch.open_browser(pagelaunch.launch_url(root, row.get("addon"), url))

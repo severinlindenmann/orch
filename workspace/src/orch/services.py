@@ -238,6 +238,11 @@ def _services(root: Path) -> dict[str, dict]:
     return {n: m for n, m in sorted(addons.active_manifests(root).items()) if m["background"]}
 
 
+def background(root: Path) -> list[str]:
+    """The names of the add-ons that are on here and have a background process."""
+    return list(_services(root))
+
+
 def _command_line(pid: int) -> str | None:
     """The command line of a process of THIS user, or None (another user, gone, or it can't be read)."""
     try:
