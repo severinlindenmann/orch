@@ -24,6 +24,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5021): **no page is written for a test that reads the commands named in README and docs/.** It
   is a check, not a feature a person uses; ORCH-4855 adds the parser test it would extend.
 - 2026-12-23 (ORCH-5021, owner on q1): the docs say proof once, as "proof, called Evidence in orch", then Evidence.
+- 2026-12-23 (ORCH-5203, owner pick A on q1): **a key a person pastes into an answer is kept as a stored key, with no
+  refusal and no extra click**; the ticket says `[key <name>]`. This stays inside ORCH-4718: answers are never
+  refused, and only a key of a known make is taken.
 - 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
   person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
   release shows.
