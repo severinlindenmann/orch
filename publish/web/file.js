@@ -74,6 +74,30 @@ function unbundle(bytes) {
   }
 }
 
+// The blob in pieces of 8 MB, each put in its place: Safari takes minutes for one answer of 450 MB (ORCH-5204).
+// ask(from, to) fetches one byte range; the first answer is given back too, for its status and headers.
+// {res, blob}: blob is null when the first answer is no file. A later piece that fails throws.
+const PIECE = 8 * 1024 * 1024;
+async function loadBlob(ask) {
+  const res = await ask(0, PIECE - 1);
+  if (!res.ok) return { res, blob: null };
+  const whole = (r) => +((/^bytes \d+-\d+\/(\d+)$/.exec(r.headers.get("content-range") || "") || [])[1] || 0);
+  const size = res.status === 206 ? whole(res) : 0;
+  const first = new Uint8Array(await res.arrayBuffer());
+  if (!size || first.length === size) return { res, blob: first };
+  const blob = new Uint8Array(size);
+  blob.set(first);
+  for (let at = first.length; at < size; ) {
+    const r = await ask(at, Math.min(at + PIECE, size) - 1);
+    if (r.status !== 206 || whole(r) !== size) throw new Error("the file changed or ended");
+    const part = new Uint8Array(await r.arrayBuffer());
+    if (!part.length || at + part.length > size) throw new Error("a wrong piece");
+    blob.set(part, at);
+    at += part.length;
+  }
+  return { res, blob };
+}
+
 // ---- what to show ---------------------------------------------------------------------------------
 
 const EXT = {
@@ -329,7 +353,7 @@ function expiryLabel(iso, locale, tz) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { decryptBlob, b64urlToBytes, FAIL, unbundle, BROKEN, BUNDLE_TYPE, previewKind, highlight, renderMarkdown, parseCsv, esc, crc32, cleanNote, expiryLabel, NOTE_MAX };
+  module.exports = { decryptBlob, loadBlob, PIECE, b64urlToBytes, FAIL, unbundle, BROKEN, BUNDLE_TYPE, previewKind, highlight, renderMarkdown, parseCsv, esc, crc32, cleanNote, expiryLabel, NOTE_MAX };
 }
 
 if (typeof document !== "undefined") {
@@ -745,9 +769,10 @@ if (typeof document !== "undefined") {
       }
       const id = location.pathname.split("/").filter(Boolean)[1];
       if (globalThis.OrchLook) globalThis.OrchLook.fileHeader(id);
-      let res;
+      let res, blob;
       try {
-        res = await fetch("/f/" + encodeURIComponent(id) + "/blob", { cache: "no-store" });
+        ({ res, blob } = await loadBlob((from, to) =>
+          fetch("/f/" + encodeURIComponent(id) + "/blob", { cache: "no-store", headers: { Range: "bytes=" + from + "-" + to } })));
       } catch (e) {
         show("link", "Couldn’t load the file", "You may be offline. Check your connection and try again.");
         return retryButton();
@@ -758,7 +783,6 @@ if (typeof document !== "undefined") {
         return retryButton();
       }
       if (!res.ok) return show("link", "This file isn’t available", "Check the link or ask the sender for a new one.");
-      const blob = new Uint8Array(await res.arrayBuffer());
       let r;
       try {
         r = await decryptBlob(blob, m[1]);
