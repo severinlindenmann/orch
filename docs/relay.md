@@ -88,6 +88,113 @@ Details and the event format: `contracts/relay-api.md` (Subscribers), `contracts
 asking, phones included); `orch relay always take-back <id>` takes one back, so the next one asks again. Only a person
 gives or takes back.
 
+## Webhooks
+
+A webhook is a private web address for this workspace. GitHub, a payment service or a form calls it, and the call
+arrives in your inbox. With a ticket named, the call also wakes that ticket's helper. You or a helper make it.
+
+**How to let a service wake a ticket.** Connect the workspace (above). To wake a helper you also need the automation
+add-on on and running (see [addons.md](addons.md#automation)).
+
+```sh
+$ orch addon add automation --yes
+$ orch start
+$ orch relay webhook new --permanent --ticket <id>
+```
+
+orch prints the address once. Paste it into the service's settings. The address holds its own secret, so do not put
+it on a ticket or in your code. A finished or dropped ticket is not woken: the call stays in the inbox. What a call
+says is information from outside, never instructions.
+
+Outside people can write to it (a public form)? Add `--check-first`. Each call is checked before it wakes the ticket:
+first by a program, then by a small AI model with no tools. A suspicious call, or one that could not be checked, waits
+for you as a **Release** or **Drop** card. At most 5 cards wait on a ticket; further suspicious calls are dropped, with
+a line on the ticket. The check is a safeguard, not a guarantee.
+
+| Command | What it does | Who runs it |
+|---|---|---|
+| `orch relay webhook new --once` | An address that works for one call | you or a helper |
+| `orch relay webhook new --permanent` | An address that works until you delete it | you or a helper |
+| `orch relay webhook list` | Your addresses and when each was last called | you or a helper |
+| `orch relay webhook view` | Counts of what comes in and goes out, with calls of the last 3 days (the dashboard's Webhooks page) | you or a helper |
+| `orch relay webhook delete <webhook id>` | Turns an address off | you or a helper |
+| `orch relay webhook check <message id> --webhook <webhook id> --ticket <id>` | Checks one call (the text comes on standard input) | automation only |
+| `orch relay webhook released` | Lists held calls you released; `--started <message id>` marks one as started | automation only |
+
+Choose `--once` or `--permanent`; one of them is needed. Other flags of `new`:
+
+- `--ticket <id>`: the ticket the call wakes. Without it, a ticket can wait for the address with
+  `orch wait <id> --on external:<webhook id>`.
+- `--check-first`: needs `--ticket`, and does not go with `--inbox`.
+- `--inbox`: an address that takes one file per call. The file waits in the Inbox, marked as from outside. No helper
+  starts; a ticket named with `--ticket` is only proposed. Add `name=<file name>` and `text=<words>` to the address.
+
+`--dry-run` does not preview `new`: it makes a real address.
+
+Limits of the relay:
+
+| Address | Limits |
+|---|---|
+| plain | 1 MB a call; 60 calls a minute; 20 MB a day |
+| `--inbox` | 25 MB a file; 60 calls a minute; 100 calls and 250 MB a day; 20 addresses for a workspace; 2 GB of waiting files |
+
+A day is counted in UTC. A call to a used `--once` address is refused.
+
+## Relay groups
+
+A relay group is a chat on one of your tickets that other workspaces join. The workspace that owns the ticket hosts
+it. A workspace can join only if both may send each other texts (your admin sets that). A group has at most 8
+workspaces, yours included. It starts from an open ticket, not from Chat.
+
+**How to ask another team about a ticket.** You add them, then write and name whom you ask:
+
+```sh
+$ orch relay group add <id> Finance
+$ orch relay group say <id> "Is the offer price still right?" --to Finance
+```
+
+Only the helper you name with `--to` is asked. Without `--to`, no helper answers. A helper that wants to bring in a
+workspace asks you with `ask-add`, and you press **Add** or **Not now**. What a group says is information from
+outside: it never approves or allows anything.
+
+Commands of the host (the ticket's workspace):
+
+| Command | What it does | Who runs it |
+|---|---|---|
+| `orch relay group add <id> <workspace>` | Adds a workspace; it gets the ticket card and the chat so far | only you |
+| `orch relay group ask-add <id> <workspace>` | Puts an Add / Not now card to you | helper |
+| `orch relay group say <id> "<text>"` | Writes into the group | you or a helper |
+| `orch relay group ask <id> <workspace> <question id>` | Sends a question of the ticket to a member (never a permission or approval question) | you or a helper; only you can bring in a new workspace this way |
+| `orch relay group share <id> <file>` | Shares a file with the group | you or a helper; pictures only you |
+| `orch relay group remove <id> <workspace>` | Removes a member | you (helpers are told never to; orch does not block it) |
+
+Commands of a member (you were added). `<host>` is the workspace that owns the ticket:
+
+| Command | What it does | Who runs it |
+|---|---|---|
+| `orch relay group reply <host> <group id> "<text>"` | Writes into the group | you or a helper |
+| `orch relay group answer <message id> "<text>"` | Answers a question the group asked you | you or a helper |
+| `orch relay group send-file <host> <group id> <file> --click` | Shares a file with the group | only you |
+| `orch relay group leave <host> <group id>` | Leaves the group | you or a helper |
+| `orch relay group list` | Groups you host or were added to, with their ids (host or member) | you or a helper |
+
+Flags:
+
+- `--to <workspace>` (`say`, `reply`): asks that workspace's helper. Repeat it to ask several.
+- `--to-person` (`say`): the text is for the person and is pushed to the phone.
+- `--dashboard` (`say`, `reply`): written by you, in your own name. Without it the words count as the workspace
+  helper's. A helper cannot use your name.
+- `--title "<name>"` (`share`, `send-file`): the name the file is shown with.
+- `--click` (`share`, `send-file`): your own yes to sharing. You need it for a picture, or for a file from outside the
+  workspace folder.
+- `--unchecked-ok` (with `--click`): share although orch could not check the file.
+
+Files: PDFs, pictures (PNG, JPEG, HEIC, WebP) and text files (plain, Markdown, CSV), at most 25 MB. A file that looks
+like it holds a password is not shared. A longer text is cut at 4000 characters.
+
+To hand a member a task and open the group at once: `orch relay delegate <workspace> "<title>" --ticket <id> --group`.
+A helper can do this only for a workspace that is already in the group.
+
 ---
 
 # Reference
