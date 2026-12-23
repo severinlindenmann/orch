@@ -27,6 +27,6 @@ Big = several steps or several areas, clearly. A small request stays one ticket.
         orch ticket new "<goal>" --note "<what and why>. Not included: <what is left out>"
         orch ticket new "<part>" --parent <id> --done-when "<how a person sees it is done>"
 
-4. Do the sub-tickets in order, one at a time. Show the plan with `orch ticket tree <id>`.
+4. Each sub-ticket gets its own helper session: never do its work in yours. Set them going in order: for each one after the first `orch wait <id> --on ticket:<the one before>`, then `orch run start <first>`, then `orch ticket status <parent> done --summary "<line>"` (it waits, and moves to Review when the last one is finished). Show the plan with `orch ticket tree <id>`.
 
 Plans may change: update the tickets and `orch log <id> "<what changed>"`. Nobody has to agree to a plan first.

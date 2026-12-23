@@ -204,6 +204,7 @@ def agents_rows(root: Path) -> list[dict]:
                 "can": adapters.describe(name, root) if status != "not found" else "",
                 "status": status,
                 "chosen": name == chosen,
+                "install_url": a.get("install_url"),  # the tool's own install page, None = not known
                 "models": bool(a.get("model_args")),  # orch passes the ticket's model to this tool
             }
         )

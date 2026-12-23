@@ -14,7 +14,7 @@
     orch space send "<space>" <ticket|d1> [--model sonnet]   # send a helper off on it (a to-do becomes a ticket first)
     orch space run "<space>" d1 d2 d3 --after d2=d1  # start together; d2 starts after d1 reaches Review
     orch space unrun "<space>" <ticket>             # take a waiting ticket out before it starts
-    orch space hold "<space>" <ticket> ...   # the space's lead takes tickets; run it again within 30 min to keep them
+    orch space hold "<space>" <ticket> ...   # only a lead a person started by hand: take tickets; again within 30 min to keep them
     orch space release "<space>" [<ticket>]   # the lead lets one or all go (finished tickets go by themselves)
 
 A space is the person's: make one (`orch space new`) only when they ask. Work on its tickets as on any ticket.
