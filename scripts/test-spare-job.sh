@@ -1,0 +1,109 @@
+#!/bin/bash
+# Test for spare_job.sh, all in a temp folder: stand-ins for orch's key store, the extra-power command, a pretend
+# spare Mac (its home is a folder here) and Claude Code.
+#   - the key comes from `orch secret env <profile>` in the named workspace and is never a command word or in a file;
+#   - the brief is the session's prompt, the session's output is shown and kept in the log, with the key replaced;
+#   - the session's commits come back and the command ends with the session's exit code;
+#   - a key already in the environment is used as it is; a missing brief or a brief holding the key refuses the start.
+# Run: scripts/test-spare-job.sh
+set -u
+D=$(cd "$(dirname "$0")" && pwd); C="$D/spare_job.sh"
+S=$(mktemp -d "${TMPDIR:-/tmp}/spare-job-test-XXXX"); S=$(cd "$S" && pwd -P); trap 'rm -rf "$S"' EXIT
+fail() { echo "FAIL: $*"; exit 1; }
+export GIT_CONFIG_NOSYSTEM=1
+KEY="made-up-value-123"
+mkdir -p "$S/bin" "$S/home" "$S/ws" "$S/empty"
+
+# orch's key store: `orch secret env <profile> -- <words>` starts the words in an empty folder with an empty home,
+# the system's program folders and the key in the profile's variable
+cat > "$S/bin/orch" <<EOF
+#!/bin/bash
+{ echo "cwd=\$PWD"; printf '%s\n' "\$@"; } >> "$S/orch.log"
+[ "\$1 \$2 \$4" = "secret env --" ] || exit 64
+[ "\$3" = spare-mac ] || { echo "Refused: there is no profile named \$3." >&2; exit 1; }
+shift 4; cd "$S/empty" && exec /usr/bin/env -i HOME="$S/empty" PATH=/usr/bin:/bin ANTHROPIC_API_KEY="$KEY" "\$@"
+EOF
+
+# the extra-power command, as in test-spare-session.sh: copies the working tree to $S/mac/jobs/<job>, runs the words there
+cat > "$S/extra-power" <<'EOF'
+#!/bin/bash
+S=$(cd "$(dirname "$0")" && pwd)
+shift; job=$2; shift 2
+printf '%s\n' "$@" >> "$S/words.log"
+[ "$1" = --with-anthropic-key ] || exit 98
+shift 2
+[ -n "${ANTHROPIC_API_KEY:-}" ] || exit 2
+top=$(git rev-parse --show-toplevel); m="$S/mac/jobs"; mkdir -p "$m/$job"
+snap=$(cd "$top" && export GIT_INDEX_FILE="$S/idx" && git read-tree HEAD && git add -A . && git commit-tree "$(git write-tree)" -m snapshot)
+git init -q --bare "$m/$job.git" 2>/dev/null
+(cd "$top" && git push -q -f "$m/$job.git" "$snap:refs/heads/run") || exit 99
+cd "$m/$job" && git --git-dir="../$job.git" --work-tree=. reset -q --hard "$snap" &&
+  git --git-dir="../$job.git" --work-tree=. clean -fdq && HOME="$S/mac" "$@" </dev/null
+EOF
+
+# Claude Code: answers its prompt, commits one file, and (a careless job) prints the key twice in one line
+cat > "$S/bin/claude" <<'EOF'
+#!/bin/bash
+prompt=$(cat)
+echo "claude: words: $*"
+echo "claude: in $PWD, scrub=${CLAUDE_CODE_SUBPROCESS_ENV_SCRUB:-off}"
+echo "claude: brief was: $prompt"
+echo "careless: ${ANTHROPIC_API_KEY:-none} and again ${ANTHROPIC_API_KEY:-none}" >&2
+echo "$prompt" > done.txt && git add done.txt && git commit -qm "Do the brief" || exit 90
+exit "${CLAUDE_EXIT:-0}"
+EOF
+chmod +x "$S/bin/orch" "$S/bin/claude"
+
+git -c init.defaultBranch=develop init -q "$S/repo"; cd "$S/repo" || exit 1
+git config user.name "Test Person"; git config user.email person@example.invalid
+echo one > file.txt; git add file.txt; git commit -qm first
+echo "say hello" > "$S/brief.md"
+run() { EXTRA_POWER_CMD="$S/extra-power" HOME="$S/home" PATH="$S/bin:/usr/bin:/bin" bash "$C" run "$@"; }
+unset ANTHROPIC_API_KEY
+
+# 1. the key comes from orch's key store, the session runs on the spare Mac, the log stays here
+out=$(run --name job1 --brief "$S/brief.md" --workspace "$S/ws" --model haiku 2>"$S/err"); rc=$?
+[ $rc = 0 ] || fail "exit code $rc: $out $(cat "$S/err")"
+grep -qx "cwd=$S/ws" "$S/orch.log" || fail "orch was not asked in the workspace folder: $(cat "$S/orch.log")"
+grep -qx "spare-mac" "$S/orch.log" || fail "the default key profile was not used: $(cat "$S/orch.log")"
+L="$S/repo/.git/spare-job-job1.log"
+[ -f "$L" ] || fail "no log at $L: $(cat "$S/err")"
+[ "$out" = "$(cat "$L")" ] || fail "the log is not what was shown"
+grep -q "claude: in $S/mac/jobs/job1, scrub=1" "$L" || fail "the session did not run on the spare Mac with the key kept from its commands: $out"
+grep -q "claude: words: -p --model haiku --dangerously-skip-permissions --output-format text" "$L" || fail "the agent command: $out"
+grep -qx "claude: brief was: say hello" "$L" || fail "the brief did not arrive as the prompt: $out"
+grep -qx "careless: \[key hidden\] and again \[key hidden\]" "$L" || fail "the key was not replaced in the log: $out"
+grep -rq "$KEY" "$S/repo" "$S/mac" "$S/home" "$S/empty" "$S/err" "$S/orch.log" "$S/words.log" && fail "the key was written somewhere"
+[ "$(git log --format=%s | tr '\n' '|')" = "Do the brief|first|" ] || fail "commits: $(git log --format=%s)"
+[ -z "$(git status --porcelain)" ] || fail "the working tree is not clean afterwards"
+grep -q "job1 ended with code 0. Its log: $L" "$S/err" && grep -q "next: look at what came back" "$S/err" || fail "no closing lines: $(cat "$S/err")"
+
+# 2. a key already in the environment is used; orch is not asked; the session's exit code and --log are kept
+: > "$S/orch.log"
+echo "say more" > "$S/brief2.md"
+out=$(CLAUDE_EXIT=3 ANTHROPIC_API_KEY="$KEY" run --name job2 --brief "$S/brief2.md" --log "$S/job2.log" 2>"$S/err"); rc=$?
+[ $rc = 3 ] || fail "exit code $rc, expected the session's 3: $(cat "$S/err")"
+[ ! -s "$S/orch.log" ] || fail "orch was asked although the key was there"
+grep -q "claude: brief was: say more" "$S/job2.log" || fail "--log was not used"
+grep -q "$KEY" "$S/job2.log" && fail "the key is in the log"
+grep -q "next: read the end of the log" "$S/err" || fail "a failed job does not say what to do next: $(cat "$S/err")"
+
+# 3. refused before anything starts
+: > "$S/words.log"; : > "$S/orch.log"
+out=$(run --name job3 --brief "$S/none.md" 2>&1); rc=$?
+[ $rc = 2 ] && echo "$out" | grep -q "missing or empty" || fail "a missing brief was not refused: $rc $out"
+echo "use $KEY please" > "$S/bad.md"
+out=$(ANTHROPIC_API_KEY="$KEY" run --name job3 --brief "$S/bad.md" 2>&1); rc=$?
+[ $rc = 2 ] && echo "$out" | grep -q "holds the key itself" || fail "a brief with the key was not refused: $rc $out"
+echo "$out" | grep -q "$KEY" && fail "the refusal printed the key"
+out=$(run --name "bad name" --brief "$S/brief.md" 2>&1); rc=$?
+[ $rc = 2 ] || fail "a job name with a space: $rc $out"
+out=$(run --name job3 --brief 2>&1); rc=$?
+[ $rc = 2 ] || fail "--brief without a value: $rc $out"
+[ -s "$S/words.log" ] || [ -s "$S/orch.log" ] && fail "a refused start still reached orch or extra-power"
+# no such profile: orch's own refusal is passed on with its code
+out=$(run --name job3 --brief "$S/brief.md" --key other 2>&1); rc=$?
+[ $rc = 1 ] && echo "$out" | grep -q "no profile named other" || fail "a missing profile: $rc $out"
+[ -s "$S/words.log" ] && fail "a missing profile still reached extra-power"
+
+echo "test-spare-job: PASS"
