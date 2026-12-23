@@ -79,7 +79,7 @@ module.exports = {
     must(await tab.getAttribute('aria-expanded') === 'true', 'the live tab does not say it is open');
     const two = await measure();
     must(two.bars.map(b => b.id).join() === 'tabbar,live-bar' && two.bars[1].top + two.bars[1].h <= two.bars[0].top + 1, 'the opened live bar does not stand above the tabs: ' + JSON.stringify(two.bars));
-    await shot('live-open-390');
+    await shot('live-open', null, [[390, 844]]);   // only this size: a wide window in between puts the live bar elsewhere
     const helpers = page.locator('#live-bar [data-key="lbar-helpers"]');
     const over = await helpers.evaluate(b => { const r = b.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       return b.contains(at) ? '' : (at ? (at.closest('[id]')?.id || '') + ' ' + String(at.className) : 'nothing') + ' at ' + Math.round(r.top); });
