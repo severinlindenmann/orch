@@ -2196,6 +2196,101 @@ async fn the_person_switch_off_stops_the_web_app() {
     assert_eq!(v["error"], "devices_off", "{v}");
 }
 
+/// ORCH-4843: one proof, one write. Two equal writes of one second differ by their nonce.
+#[tokio::test]
+async fn a_web_write_proof_is_taken_once() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Ivy", rights(&[(&a, "member")])).await;
+    let (ck, _, k) = signed_in_with_key(&t, &p).await;
+    let body: &[u8] = br#"{"speak":"auto"}"#;
+    let patch = |pr: String| {
+        app_req(&t, reqwest::Method::PATCH, "/v1/phone/settings", Some(&ck))
+            .header("Content-Type", "application/json")
+            .header("X-Orch-Proof", pr)
+            .body(body.to_vec())
+            .send()
+    };
+    let at = now();
+    let text = orch_relay::webapp::proof_text("PATCH", "/v1/phone/settings", body, at);
+    let signed = |nonce: Option<&str>| match nonce {
+        Some(n) => format!(
+            "{at}.{n}.{}",
+            B64URL.encode(k.sign(format!("{text}\n{n}").as_bytes()).to_bytes())
+        ),
+        None => format!("{at}.{}", B64URL.encode(k.sign(text.as_bytes()).to_bytes())),
+    };
+    // a page from before the nonce still works, once
+    for nonce in [None, Some("AAAAAAAAAAAAAAAA"), Some("BBBBBBBBBBBBBBBB")] {
+        assert_eq!(patch(signed(nonce)).await.unwrap().status(), 200);
+        let r = patch(signed(nonce)).await.unwrap();
+        assert_eq!(r.status(), 409);
+        assert_eq!(r.json::<Value>().await.unwrap()["error"], "replayed");
+    }
+    // the nonce is part of what was signed
+    let swapped = signed(Some("CCCCCCCCCCCCCCCC")).replace("CCCCCCCCCCCCCCCC", "DDDDDDDDDDDDDDDD");
+    assert_eq!(patch(swapped).await.unwrap().status(), 403);
+}
+
+/// ORCH-4843: the upload slot and day budget are taken before the body is read and the proof checked.
+#[tokio::test]
+async fn a_web_upload_takes_its_slot_before_its_body_is_read() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Jan", rights(&[(&a, "member")])).await;
+    let (ck, dev, k) = signed_in_with_key(&t, &p).await;
+    let file = vec![5u8; 3 * 1024 * 1024];
+    // twice: the slot is given back after each
+    assert_eq!(
+        web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/blobs", &file)
+            .await
+            .status(),
+        201
+    );
+    assert_eq!(
+        web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/blobs", &file)
+            .await
+            .status(),
+        201
+    );
+    // this browser already has one in flight: refused even with a proof that would fail, so nothing was read
+    t.app.upload_inflight.lock().unwrap().insert(dev.clone(), 1);
+    let r = app_req(&t, reqwest::Method::POST, "/v1/phone/blobs", Some(&ck))
+        .header("X-Orch-Proof", "1.nonsense")
+        .body(file.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 429);
+    t.app.upload_inflight.lock().unwrap().clear();
+    // every memory slot of the relay is busy
+    t.app
+        .upload_wait_ms
+        .store(100, std::sync::atomic::Ordering::Relaxed);
+    let all = t.app.upload_slots.acquire_many(4).await.unwrap();
+    assert_eq!(
+        web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/blobs", &file)
+            .await
+            .status(),
+        503
+    );
+    drop(all);
+    assert!(t.app.upload_inflight.lock().unwrap().is_empty());
+    // other writes never need that much: they are not read past the usual 2 MB
+    let r = web_write(
+        &t,
+        &ck,
+        &k,
+        reqwest::Method::PATCH,
+        "/v1/phone/settings",
+        &file,
+    )
+    .await;
+    assert_eq!(r.status(), 413);
+}
+
 // ---------- ORCH-4940: earlier chats and tickets after signing in again ----------
 
 /// The relay's stored times go back an hour: what happened so far lies clearly before the next sign-in.

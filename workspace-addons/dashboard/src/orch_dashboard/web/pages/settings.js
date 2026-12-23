@@ -135,80 +135,14 @@ if (typeof document === 'object' && typeof document.addEventListener === 'functi
 // What helpers need (ORCH-45, drawn and chosen on ORCH-43): every tool login, connection and key a helper needs here,
 // with whether it works, when it runs out and how many tickets it stops. The buttons are Home's (loginAction): Renew
 // from the renew step when it is there, else Check again / Try again. Never checked yet or nothing set: no card.
-// ---- Subscriptions (ORCH-4397, owner picked draft D): where each subscription stops taking new helpers, one row per
-// window (5 hours, week) and per model week the account switcher reports; a field saved when it is left, empty = no
-// stop, or for the 5 hours the default Usage then applies (r.default_stop, ORCH-4848), shown in the empty field.
-// The Usage add-on keeps the rule and its history (`orch usage act limit|stop`); without it nothing shows here.
-const settingsStopSaved = new Set();
-function stopResetWords(iso) {
-  const ms = iso ? new Date(iso) - Date.now() : NaN;
-  if (!(ms > 0)) return iso ? 'resets soon' : '';
-  if (ms < 864e5) { const m = Math.round(ms / 6e4), hh = Math.floor(m / 60); return 'resets in ' + (hh ? hh + ' h ' : '') + (m % 60) + ' min'; }
-  return 'resets ' + (window.UI?.stamp ? window.UI.stamp(iso) : iso);
-}
-function stopBar(used, stop) {
-  const u = typeof used === 'number' ? used : 0;
-  const bar = h('span', {className:'stop-bar' + (stop == null ? ' is-none' : u >= stop ? ' is-at' : u >= stop - 2 ? ' is-near' : ''), 'aria-hidden':'true'},
-    h('span', {className:'stop-bar-fill'}), h('span', {className:'stop-bar-line'}));
-  bar.style.setProperty('--used', String(Math.max(0, Math.min(100, u))));
-  if (stop != null) bar.style.setProperty('--stop', String(stop));
-  return bar;
-}
-const stopDefault = r => r.stop == null && r.default_stop != null;  // no stop of its own: the default one applies
-async function stopSave(a, r, input) {
-  const raw = input.value.trim(), v = raw === '' ? null : Math.round(Number(raw)), what = r.model || r.window;
-  if (v != null && !(v >= 1 && v <= 100)) { input.setAttribute('aria-invalid', 'true'); window.orch.toast('A stop is a percent from 1 to 100, or empty for ' + (r.default_stop != null ? 'the default, ' + r.default_stop + '%.' : 'no stop.'), 'error'); return; }
-  input.removeAttribute('aria-invalid');
-  if (v === r.stop || (v == null && r.stop == null)) return;
-  const key = 'stop-' + a.id + '-' + what;
-  const res = await settingsSend('addon.act', {addon:'usage', verb:r.model ? 'stop' : 'limit', target:a.id + ':' + what + ':' + (v == null ? 'none' : String(v))}, key);
-  if (!res.ok) { input.value = r.stop == null ? '' : String(r.stop); return; }
-  r.stop = v;
-  settingsStopSaved.add(key);
-  render();
-}
-function stopRow(a, r) {
-  const what = r.model || r.window, key = 'stop-' + a.id + '-' + what, used = typeof r.used === 'number' ? r.used : null;
-  const stop = stopDefault(r) ? r.default_stop : r.stop;
-  const name = r.model ? r.label : r.window === '5h' ? '5 hours' : 'Week';
-  const reset = stopResetWords(r.resets_at);
-  const input = h('input', {className:'input usage-num', type:'number', min:'1', max:'100', inputmode:'numeric', placeholder:r.default_stop != null ? String(r.default_stop) : 'No stop',
-    value:r.stop == null ? '' : String(r.stop), 'aria-label':a.label + ': stop at, percent of ' + (r.model ? name + ' helpers' : name) + (r.default_stop != null ? ', empty means the default, ' + r.default_stop + '%' : ''),
-    'data-key':'settings-' + key, disabled:snapshot || settingsBusy.has(key)});
-  input.addEventListener('input', () => { settingsStopSaved.delete(key); input.removeAttribute('aria-invalid'); });
-  input.addEventListener('change', () => stopSave(a, r, input));
-  return h('div', {className:'stop-row', 'data-key':'settings-stop-row'},
-    h('div', {className:'stop-row-l'}, h('strong', {}, name), h('span', {className:'meta'}, (r.model ? 'this week' + (reset ? ' · ' : '') : '') + reset)),
-    h('div', {className:'stop-row-m'}, stopBar(used, stop),
-      h('span', {className:'meta'}, used == null ? 'not read yet' : [h('strong', {}, Math.round(used) + '%'), ' used now']),
-      used != null && stop != null && used >= stop ? h('span', {className:'meta stop-past'}, (used > stop ? 'Past' : 'At') + ' its stop: helpers already working finish. New helpers go to the next one' + (stopDefault(r) ? ' that has room.' : '.')) : null),
-    h('div', {className:'stop-box'}, h('label', {className:'row'}, h('span', {}, 'Stop at'), input, h('span', {}, '%'), stopDefault(r) ? h('span', {className:'meta'}, 'default') : null),
-      settingsStopSaved.has(key) ? h('span', {className:'badge done stop-saved', role:'status'}, '✓ Saved') : null));
-}
-const STOP_STATE = {'in-use':['In use now', 'pill done'], full:['Full', 'pill needs'], limit:['At its stop', 'pill needs'], off:['Off', 'pill'], missing:['Not found', 'pill needs']};
+// Where each subscription stops is set in one place, Change rules on the Usage page (owner, ORCH-4914): here a link.
 function subscriptionStops(settings) {
-  const d = settings?.usage_stops, list = array(d?.accounts);
-  const subs = list.filter(a => a.type === 'subscription' && array(a.rows).length);
-  if (!subs.length) return null;
-  const money = v => '$' + (Math.round((Number(v) || 0) * 100) / 100).toFixed(2);
-  const card = (a, i) => {
-    const st = STOP_STATE[a.state];
-    const head = h('header', {className:'card-h'}, list.length > 1 ? h('span', {className:'badge'}, String(i + 1)) : null, h('h3', {}, a.label),
-      h('span', {className:'meta'}, a.type === 'subscription' ? 'Subscription' : a.type === 'api-key' ? 'API credit' : 'Helper tool'), h('span', {className:'grow'}), st ? h('span', {className:st[1]}, st[0]) : null);
-    if (a.type === 'subscription') return h('section', {className:'card', 'aria-label':a.label, 'data-key':'settings-stops-' + a.id}, head, array(a.rows).map(r => stopRow(a, r)));
-    const lim = array(a.limits)[0];
-    return h('section', {className:'card', 'aria-label':a.label}, head, h('div', {className:'card-row'},
-      h('p', {className:'meta grow'}, (a.spent_month != null ? money(a.spent_month) + ' this month. ' : '') + 'Used when the subscriptions are at a stop' + (lim && lim.unit === '$' ? '. It stops at its limit of ' + money(lim.value) + ' a ' + String(lim.period).replace('5h', '5 hours') + '.' : '.')),
-      h('a', {className:'btn ghost sm', href:'#addon/usage'}, 'Open Usage')));
-  };
-  const models = [...new Set(subs.flatMap(a => array(a.rows).filter(r => r.model).map(r => r.label)))];
-  const byDefault = subs.flatMap(a => a.rows).find(r => r.default_stop != null);
+  if (snapshot || !array(settings?.addons).some(a => a.name === 'usage' && a.active)) return null;
   return h('div', {className:'stack', id:'subscriptions', 'data-key':'settings-section-stops'},
     h('h2', {className:'set-sub'}, 'Subscriptions'),
-    h('p', {className:'meta'}, 'A helper starts on the first one in your order that has room. Set where each one stops taking new helpers. ' + (byDefault ? 'An empty 5 hours field means the default, ' + byDefault.default_stop + '%. Any other empty field means no stop.' : 'Leave a field empty for no stop.') + ' It is saved when you leave the field.'),
-    models.length ? h('p', {className:'meta'}, models.join(' and ') + ' rows: only ' + models.join(' and ') + ' helpers stop there. Other models keep starting.') : null,
-    list.map(card),
-    h('p', {className:'meta'}, 'Which subscription each helper started on today, and why: ', h('a', {href:'#addon/usage'}, 'Usage')));
+    h('div', {className:'card'}, h('div', {className:'card-row'},
+      h('p', {className:'meta grow'}, 'Which one helpers use first, and where each one stops taking new helpers, is set on the Usage page with Change rules.'),
+      h('a', {className:'btn outline sm', href:'#addon/usage', 'data-key':'settings-stops-link'}, 'Open Usage'))));
 }
 function helperNeedsCard() {
   const D = window.DashHelpers, items = D.needItems(snapshot ? null : state.logins);

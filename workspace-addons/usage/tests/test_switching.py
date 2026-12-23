@@ -64,7 +64,7 @@ def test_switching_is_off_until_turned_on_and_only_says_what_it_would_do(cli, sw
     assert [(h["what"], h["before"], h["after"]) for h in rows] == [
         ("would switch to TEAMCO", "first", "TEAMCO")
     ]
-    assert "5 hours 97% of 95%" in rows[0]["why"]
+    assert "5 hours 97%, stops at 95%" in rows[0]["why"]
 
 
 def test_without_the_switcher_it_shows_and_warns_only(cli, ws):
@@ -235,7 +235,7 @@ def test_every_account_at_its_limit_reaches_the_person_once_as_one_row(cli, swit
     (row,) = [r for r in switching.needs_rows(ws, at(150)) if r["id"] == first[0]]
     assert row["source"] == "usage" and row["ticket"] is None and row["tone"] == "bad"
     # the title is not said again in the text, and the hint has no brackets inside brackets
-    assert not row["text"].lower().startswith("every account is at or near")
+    assert not row["text"].lower().startswith("every account is full")
     assert "(" not in row["cli"]
     assert (
         row["actions"][0]["verb"] == "seen" and row["actions"][0]["target"] == f"all-at-limit:{row['since']}"
@@ -381,7 +381,7 @@ def test_a_failed_switch_and_a_full_house_show_in_list_and_status(cli, switcher,
     assert any("Could not switch to TEAMCO" in w for w in out["warnings"])
 
 
-LIMIT_WORDS = ("every account is at", "Every account is at")
+LIMIT_WORDS = ("every account is full", "Every account is full")
 
 
 def _says_full(text) -> bool:
@@ -411,7 +411,7 @@ def test_a_failed_switch_never_says_that_every_account_is_full(cli, switcher, ws
     rows = usage_rows(ws)
     assert [h["what"] for h in rows] == ["could not switch to TEAMCO", "could not switch to second"]
     assert rows[0]["why"] == (
-        "first: 5 hours 100% of 95%. Check that the account switcher works and that TEAMCO is still signed in."
+        "first: 5 hours 100%, stops at 95%. Check that the account switcher works and that TEAMCO is still signed in."
     )
     assert not _says_full(rows) and not _says_full(switching.needs_rows(ws, at(30)))
 
@@ -519,11 +519,11 @@ def test_answer_usage_wins_switches_again_and_asks_again_only_after_a_new_fight(
         switcher.use(active=1)
         switching.look(ws, at(120 * n))
     assert switching.held(ws)
-    code, out = jrun(cli, "act", "switching", "on", "--by", "human:owner")  # the button "Usage's limits win"
+    code, out = jrun(cli, "act", "switching", "on", "--by", "human:owner")  # the button "Usage's rules win"
     assert code == 0 and out["changed"] is True
     assert switching.needs_rows(ws) == []
     assert switching.look(ws, at(400))["did"] == "switched"
-    assert "switching again: Usage's limits win" in [h["what"] for h in store.history(ws)]
+    assert "switching again: Usage's rules win" in [h["what"] for h in store.history(ws)]
     switcher.use(active=1)  # the other program still runs: one more try, then ask again
     assert switching.look(ws, at(500))["did"] == "switched"
     switcher.use(active=1)
@@ -753,7 +753,7 @@ def test_an_account_with_only_a_weekly_limit_switches_early_at_90_percent_of_its
     other = SubscriptionUse(key="k_lindenmann", label="lindenmann", slot=2,
                             windows={"5h": Window(10.0), "week": Window(20.0)})  # fmt: skip
     c = switching.judge(accs[0], first, {}, 10)
-    assert c.under and not c.good and c.why == "5 hours 91%, switches early at 90%"
+    assert c.under and not c.good and c.why == "5 hours 91%, stops at 90%"
     ch = switching.choose(accs, [first, other], {}, 10)
     assert ch.target.account["label"] == "lindenmann" and not ch.all_at_limit
     # alone it is kept: past the early switch is not full
