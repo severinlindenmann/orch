@@ -84,6 +84,9 @@ A person switches a built-in rule on or off (`orch monitor rule on|off <id>`); t
 | simulators-unavailable | `xcrun simctl delete unavailable` | a fixed command |
 | orch-folders, helper-worktrees | sizes only | never cleaned |
 
+A size is exact when the 3-second walk sees the whole folder. A bigger folder is estimated from folders picked at
+random, so a size rule fires on it too; its number is about right, not exact.
+
 A folder candidate is a direct child of its root, owned by this user, not a link or junction, not anyone's current
 folder, and its identity (device, inode, mtime) is checked again right before it is removed. Read-only test leftovers
 are made writable first. This takes over the hand-made bridge `~/orch-dev/scripts/disk-clean.sh` (ORCH-3562 c7).

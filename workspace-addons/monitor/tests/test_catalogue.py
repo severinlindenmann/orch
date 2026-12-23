@@ -132,6 +132,44 @@ def test_measure_counts_what_can_go(tree):
     assert m["count"] == 1 and catalogue.find("test-homes", cwds=[])[0].size_bytes == 3000
 
 
+def _many(base: Path, folders: int, each: int) -> int:
+    for i in range(folders):
+        d = base / f"p{i}" / "lib"
+        d.mkdir(parents=True)
+        (d / "a.bin").write_bytes(b"x" * each)
+    return folders * each
+
+
+def test_a_big_cache_is_estimated_not_cut_off(tree, monkeypatch):
+    """A 49.8 GB uv cache was shown as 0.32 GB, the part seen before the walk stopped: 'over 5 GB' never fired."""
+    home, _, _ = tree
+    real = _many(home / ".cache" / "uv" / "archive-v0", 300, 5000)
+    monkeypatch.setattr(catalogue, "GB", 1000)  # sizes in kB here
+    monkeypatch.setattr(catalogue, "SIZE_MAX_ENTRIES", 120)  # the walk can not see all of it
+    assert 0.8 * real < catalogue.measure("uv-cache")["size_gb"] * 1000 < 1.2 * real
+
+
+def test_big_helper_copies_are_estimated_too(tree, tmp_path, monkeypatch):
+    from orch import worktrees
+
+    real = _many(tmp_path / "copies", 300, 5000)
+    monkeypatch.setattr(worktrees, "copies_dir", lambda root: tmp_path / "copies")
+    monkeypatch.setattr(worktrees, "usage", lambda root, seconds: {"bytes": 9, "copies": 300, "partial": True})
+    monkeypatch.setattr(catalogue, "GB", 1000)
+    monkeypatch.setattr(catalogue, "SIZE_MAX_ENTRIES", 120)
+    m = catalogue.measure("helper-worktrees", tmp_path)
+    assert m["count"] == 300 and 0.8 * real < m["size_gb"] * 1000 < 1.2 * real
+
+
+def test_a_folder_seen_whole_is_exact(tree):
+    home, _, _ = tree
+    base = home / ".cache" / "uv"
+    real = _many(base, 5, 1000)
+    (base / "loose.bin").write_bytes(b"x" * 70)
+    (base / "p0" / "loose.bin").write_bytes(b"x" * 7)
+    assert catalogue._size(base) == real + 77
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows gives no folder list and refuses to remove open folders")
 def test_an_unknown_folder_list_cleans_nothing(tree, monkeypatch):
     """lsof missing or too slow (None): every folder counts as in use, never as free."""
