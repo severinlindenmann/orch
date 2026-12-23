@@ -64,6 +64,17 @@ def test_busy_ticket_is_pending_not_second_agent(ws):
     assert s.watch == {} and s.tick(T(8, 5)) == []
 
 
+def test_a_woken_start_an_add_on_holds_keeps_its_new_wait_and_asks_nobody(ws):
+    """ORCH-4807: core put it in line; the ticket keeps saying why it waits and is not shown as Working."""
+    add_ticket(
+        ws, "t_wake005", status="waiting", waiting_on={"kind": "time", "until": "2026-11-04T08:00:00Z"}
+    )
+    (ws / "lined-t_wake005").write_text("")
+    assert Scheduler(ws).tick(T(8)) == []
+    t = tk(ws, "t_wake005")
+    assert t["status"] == "waiting" and t["waiting_on"]["hold"] == "monitor" and not t.get("questions")
+
+
 def test_done_ticket_not_woken(ws):
     add_ticket(ws, "t_wake004", status="done", waiting_on={"kind": "time", "until": "2026-11-04T08:00:00Z"})
     assert Scheduler(ws).tick(T(9)) == [] and runs_started(ws) == []
@@ -950,6 +961,27 @@ def test_limit_stop_waits_until_reset_then_starts_once(ws):
     assert s.tick(T(10, 10)) == [] and runs_started(ws) == [
         "t_lim001"
     ]  # once, even with the note still there
+
+
+def test_each_stopped_ticket_waits_for_its_own_account(ws):
+    """ORCH-4784: the Codex ticket waited for the weekly reset of Claude. Core is asked first: it may start a
+    ticket on another account at once."""
+    for tid in ("t_lim005", "t_lim006"):
+        add_ticket(ws, tid, status="active")
+        (ws / f"ended-{tid}").write_text("")
+    _limit_note(ws, [], T(10))
+    holds = {"claude|": {"until": T(20).timestamp()}, "codex|": {"until": T(10).timestamp()}}
+    noted = {"t_lim005": {"at": 0, "source": "claude|"}, "t_lim006": {"at": 0, "source": "codex|"}}
+    (ws / ".orch" / "run" / "limit-stop.json").write_text(json.dumps({"holds": holds, "tickets": noted}))
+    s = Scheduler(ws)
+    s.tick(T(9))
+    assert tk(ws, "t_lim005")["waiting_on"]["until"] == "2026-11-04T20:02:00Z"
+    assert tk(ws, "t_lim006")["waiting_on"]["until"] == "2026-11-04T10:02:00Z"
+    assert len(_wakes_calls(ws)) == 1
+    s.tick(T(9, 1))
+    assert len(_wakes_calls(ws)) == 1  # not on every pass
+    s.tick(T(9, 11))
+    assert len(_wakes_calls(ws)) == 2
 
 
 def test_limit_stop_untouched_while_paused_or_running_or_finished(ws):

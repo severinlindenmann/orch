@@ -720,12 +720,12 @@ def test_status_of_several_tickets_is_one_call_with_the_same_answers(proj, new_t
 
 
 def test_epic_prompt_lists_its_open_tickets_in_order(proj):
-    # ORCH-14: one run on the epic goes through the tickets inside it, in the order they were made
+    # ORCH-14, ORCH-4721: the epic's run sets the tickets inside it going, in the order they were made
     epic = tickets.create(proj, "Dashboard fixes", "human:me", epic=True)
     one = tickets.create(proj, "Fix the header", "human:me", epic["id"])
     two = tickets.create(proj, "Larger buttons", "human:me", epic["id"])
     prompt = runs.fresh_prompt(epic, [], proj)
-    assert "This ticket is an epic" in prompt and "one task per ticket" in prompt
+    assert "This ticket is an epic" in prompt and "its own helper session" in prompt
     assert prompt.index(f"[{one['id']}]: Fix the header") < prompt.index(f"[{two['id']}]: Larger buttons")
     plain = tickets.create(proj, "Small fix", "human:me")
     assert "epic" not in runs.fresh_prompt(plain, [], proj)
