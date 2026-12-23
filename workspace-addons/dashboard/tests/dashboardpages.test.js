@@ -196,6 +196,25 @@ test('Helpers at once (Settings > Limits): No limit by default, then 2 to 20, a 
   assert.ok(src.includes("h('a', {href:'#settings/limits'}, 'Limits')"), 'Your helper points to Limits');
 });
 
+test('ORCH-4891: Model for each kind of work is a list only for a helper that takes a model', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
+  const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
+  const c = vm.createContext({h, snapshot:false, array:v => Array.isArray(v) ? v : [], settingsBusy:new Set(), settingsPending:new Map(), settingsSaving:() => null,
+    settingsText:(tag, a, t) => h(tag, a, t), namedSection:(key, title, ...cards) => h('div', {}, h('h2', {}, title), ...cards)});
+  vm.runInContext(src, c);
+  const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
+  const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join(' ');
+  const setting_rules = ['small_bug', 'other'].map(k => ({key:'models.' + k, rule:'person', value:'auto'}));
+  const card = agents => vm.runInContext('modelKindsCard', c)({setting_rules, agents});
+  const claude = on => ({name:'claude', models:true, chosen:on}), codex = on => ({name:'codex', models:false, chosen:on});
+  assert.equal(all(card([claude(true), codex(false)]), n => n.tag === 'select').length, 2);
+  assert.equal(all(card([claude(false), codex(false)]), n => n.tag === 'select').length, 2, 'no helper chosen yet: the list stays');
+  assert.equal(all(card([{name:'old', chosen:true}]), n => n.tag === 'select').length, 2, 'an older core says nothing about models');
+  const own = card([claude(false), codex(true)]);
+  assert.equal(all(own, n => n.tag === 'select').length, 0);
+  assert.match(text(own), /Model for each kind of work\s+This tool uses its own model\.$/);
+});
+
 test('ORCH-227: a Settings choice shows at once with Saving…, a second click while it saves is sent after it', async () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
