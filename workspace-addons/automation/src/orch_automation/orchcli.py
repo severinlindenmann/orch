@@ -261,6 +261,14 @@ def not_allowed_text(t: dict) -> str:
     )
 
 
+def synced_wait_text(t: dict) -> str:
+    """Plain words for a time wait that came by sync and so starts nothing here, with the one command to go on."""
+    return (
+        "The time this ticket waited for is over, but the wait was not set on this computer, so no helper starts "
+        f"by itself here. To go on here: orch run start {t.get('key') or t['id']}"
+    )
+
+
 def sync_refusal(root: Path, tid: str) -> str | None:
     """Plain words when sync is on and this ticket's automation block is not approved on this computer, else None."""
     from .syncapproval import allowed, sync_on

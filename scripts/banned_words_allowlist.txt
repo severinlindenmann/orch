@@ -8,6 +8,8 @@ docs/wording.md                      # the wording table names the words
 brand/tests/wording_allowlist.json   # counts the never-use words still in UI text (a header name on the relay page)
 .github/workflows/rules.yml         # names the check
 .github/workflows/ci.yml             # the existing "gate" job
+scripts/quality_numbers.py           # reads the result of that "gate" job (ORCH-4636)
+brand/tests/test_quality_numbers.py  # same
 brand/tests/test_mac_runner.py       # checks that job does not wait for the Mac route
 workspace/tests/fixtures/prwait/*.json  # recorded GitHub check lists of this repository: they name that job
 workspace/tests/fixtures/fsmini/*  # an outside app copied unchanged for the publish scan (ORCH-2573): its own sign-in words
@@ -158,3 +160,8 @@ relay/web/app/offline.js             # reads the workspace's existing key field 
 mobile/OrchMobileTests/PerfWorkTests.swift  # names CryptoKit's Curve25519.Signing key type once, for its fixture keys (ORCH-4234)
 workspace/tests/test_phone_keep_key.py  # builds phone messages with test_msgtrust's message helper (ORCH-3550)
 relay/tests/mac_companion.rs  # the Mac part end to end: signs each call with the Mac sign key of the design note (ORCH-4451)
+# One-time connect codes (ORCH-4461): no new concept, they drop and make the workspace key of ORCH-1200, whose column,
+# route and test vectors carry the word:
+relay/src/connect.rs
+relay/tests/connect_code.rs
+workspace/tests/test_relay_connect_code.py

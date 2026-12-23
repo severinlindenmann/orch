@@ -63,13 +63,18 @@ def clean_reason(reason: str | None) -> str | None:
 
 
 def pause(root: Path, by: str, reason: str | None = None) -> dict:
-    """Pause automation. Pausing again keeps the first record (who paused it, when and why)."""
+    """Pause automation. Pausing again keeps the first record (who paused it, when and why); only a person
+    pausing over a pause no person set puts their name on it, so no helper lifts it afterwards (ORCH-5171)."""
     rec = paused(root)
+    stamp = {"by": by, "at": datetime.now(UTC).isoformat(timespec="seconds")}
     if rec is None:
-        rec = {"by": by, "at": datetime.now(UTC).isoformat(timespec="seconds")}
+        rec = stamp
         why = clean_reason(reason)
         if why:
             rec["reason"] = why
+        _write(_paused_path(root), rec)
+    elif by.startswith("human:") and not str(rec.get("by") or "").startswith("human:"):
+        rec = {**rec, **stamp}
         _write(_paused_path(root), rec)
     return rec
 
@@ -80,6 +85,20 @@ def paused_words(rec: dict) -> str:
     if not why:
         return PAUSED_REFUSAL
     return f"Automation is paused in this workspace: {why.rstrip('.')}. Turn it back on with: orch resume."
+
+
+def refuse_helper_resume(root: Path, by: str) -> None:
+    """ORCH-5171: the pause is the person's brake on helpers (R8.6), so a helper never lifts a pause a person
+    set. A helper is an agent tool or an orch run in the environment, or a caller that names itself
+    agent:<tool>; a pause a helper set itself, it may lift."""
+    rec = paused(root)
+    if rec is None or not str(rec.get("by") or "").startswith("human:"):
+        return
+    if tickets._helper_tool() or (by.startswith("agent:") and by != "agent:unknown"):
+        raise Refused(
+            "A person paused automation in this workspace, so only a person turns it back on. "
+            "Ask them to run orch resume, or to click Turn on in the dashboard."
+        )
 
 
 def resume(root: Path, by: str | None = None) -> bool:

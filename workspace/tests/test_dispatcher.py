@@ -400,6 +400,213 @@ def test_config_keys(proj, run):
     assert run("config", "get", "workflow.budget_cap_percent")[1].strip() == "96"
 
 
+# ---------------------------------------------------------------- Backlog to Ready (ORCH-4652)
+
+
+def _status(proj, tid):
+    return tickets.load(proj, tid)["status"]
+
+
+def _refill_on(proj, low="3", most="8"):
+    _on(proj, 1)
+    config.set_ready_low(proj, low)
+    config.set_ready_fill(proj, most)
+
+
+def test_refill_is_off_by_default(proj, calm, starts):
+    _on(proj, 1)
+    tid = _ticket(proj, "Kept for later")
+    assert config.ready_low(proj) == 0 and config.ready_fill(proj) == 8
+    res = dispatcher.run(proj, now=NOW)
+    assert res["promoted"] == [] and _status(proj, tid) == "open" and starts == []
+
+
+def test_refill_needs_the_dispatcher(proj, calm, starts):
+    _refill_on(proj)
+    config.set_dispatcher(proj, False)
+    tid = _ticket(proj, "Work")
+    assert dispatcher.run(proj, now=NOW) == {"on": False} and _status(proj, tid) == "open"
+
+
+def test_refill_moves_backlog_to_ready_when_ready_is_low(proj, calm, starts):
+    _refill_on(proj)
+    ready = [_ticket(proj, f"Ready {n}", "ready") for n in range(2)]
+    back = _ticket(proj, "Next work")
+    res = dispatcher.run(proj, now=NOW)
+    assert [c["ticket"] for c in res["promoted"]] == [back] and _status(proj, back) == "ready"
+    assert "moved to Ready: " + tickets.load(proj, back)["key"] in dispatcher.text(res)
+    lines = [h for h in tickets.load(proj, back)["history"] if h.get("by") == dispatcher.BY]
+    assert any("fewer than 3" in h["text"] for h in lines)
+    assert [s[0] for s in starts] == ready[:1]  # the start follows the usual order
+
+
+def test_refill_leaves_backlog_alone_while_ready_has_enough(proj, calm, starts):
+    _refill_on(proj)
+    for n in range(3):
+        _ticket(proj, f"Ready {n}", "ready")
+    back = _ticket(proj, "Next work")
+    assert dispatcher.run(proj, now=NOW)["promoted"] == [] and _status(proj, back) == "open"
+
+
+def test_refill_counts_only_tickets_that_can_start(proj, calm, starts):
+    _refill_on(proj, low="1")
+    _ticket(proj, "A person has it", "ready", owner="Severin")
+    back = _ticket(proj, "Next work")
+    assert [c["ticket"] for c in dispatcher.run(proj, now=NOW)["promoted"]] == [back]
+
+
+def test_refill_takes_at_most_the_set_number_high_priority_first(proj, calm, starts):
+    _refill_on(proj, most="2")
+    low = _ticket(proj, "Low", priority="low")
+    old = _ticket(proj, "Old")
+    new = _ticket(proj, "New")
+    high = _ticket(proj, "High", priority="high")
+    res = dispatcher.run(proj, now=NOW)
+    assert [c["ticket"] for c in res["promoted"]] == [high, old]
+    assert _status(proj, low) == _status(proj, new) == "open"
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["later: fleet", "Draft of a page", "PLAN: share it", " Experiment: x", "Feature wish: y", "[draft] z"],
+)
+def test_refill_skips_titles_kept_for_later(proj, calm, starts, title):
+    _refill_on(proj)
+    tid = _ticket(proj, "x")
+    t = tickets.load(proj, tid)
+    t["title"] = title
+    tickets.save(proj, t)
+    assert dispatcher.run(proj, now=NOW)["promoted"] == [] and _status(proj, tid) == "open"
+
+
+def test_refill_title_words_match_whole_words_at_the_start(proj, calm, starts):
+    _refill_on(proj)
+    a = _ticket(proj, "Planning page shows the week")
+    b = _ticket(proj, "Remove the draft folder")
+    assert [c["ticket"] for c in dispatcher.run(proj, now=NOW)["promoted"]] == [a, b]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"owner": "Severin"},
+        {"waiting_on": {"kind": "person"}},
+        {"questions": [{"id": "q1", "text": "Which?", "options": ["A"], "answer": None}]},
+        {"ext": {"factory": {"role": "order", "stage": "proposed"}}},
+        {"ext": {"factory": {"role": "crew", "order": "t_gone00"}}},
+        {"ext": {"relay": {"origin": "workspace", "from": "ws_other"}}},
+        {"ext": {"relay": {"from": "ws_other", "allow_message": "m_1"}}},
+    ],
+)
+def test_refill_skips_held_tickets(proj, calm, starts, fields):
+    _refill_on(proj)
+    tid = _ticket(proj, "Work", **fields)
+    assert dispatcher.run(proj, now=NOW)["promoted"] == [] and _status(proj, tid) == "open"
+
+
+def _plan_question(answer=None, **kw):
+    return {"id": "q1", "text": "Plan ready", "options": ["Start work"], "answer": answer, **kw}
+
+
+@pytest.mark.parametrize(
+    "parent,held",
+    [
+        ({"questions": [_plan_question()]}, True),
+        ({"questions": [_plan_question(text="Go?", card={"kind": "plan"})]}, True),
+        ({"plan_first": True}, True),  # the plan is still being made
+        ({"plan_first": True, "questions": [_plan_question("Change sub-tickets")]}, True),
+        ({"plan_first": True, "questions": [_plan_question("Start work")]}, False),
+        ({"questions": [_plan_question(taken_back=True)]}, False),
+        ({"questions": [{"id": "q1", "text": "Which colour?", "options": ["A"], "answer": None}]}, False),
+    ],
+)
+def test_refill_skips_children_of_a_parent_waiting_for_a_plan_ok(proj, calm, starts, parent, held):
+    _refill_on(proj)
+    top = _ticket(proj, "Parent", "waiting", **parent)
+    child = _ticket(proj, "Child", "waiting", parent=top)
+    grandchild = _ticket(proj, "Grandchild", parent=child)
+    got = [c["ticket"] for c in dispatcher.run(proj, now=NOW)["promoted"]]
+    assert got == ([] if held else [grandchild])
+
+
+def test_refill_moves_a_ticket_once_a_person_moving_it_back_wins(proj, calm, starts):
+    _refill_on(proj)
+    tid = _ticket(proj, "Not now")
+    assert len(dispatcher.run(proj, now=NOW)["promoted"]) == 1
+    tickets.set_status(proj, tid, "open", "human:tester", person=True)
+    assert dispatcher.run(proj, now=NOW)["promoted"] == [] and _status(proj, tid) == "open"
+
+
+def test_refill_waits_while_automation_is_paused(proj, calm, starts, monkeypatch):
+    _refill_on(proj)
+    tid = _ticket(proj, "Work")
+    monkeypatch.setattr(brake, "paused", lambda root: {"by": "human:tester"})
+    assert dispatcher.run(proj, now=NOW)["promoted"] == [] and _status(proj, tid) == "open"
+
+
+def test_refill_holds_a_ticket_whose_parent_cannot_be_read(proj, calm, starts):
+    _refill_on(proj)
+    tid = _ticket(proj, "Child", parent="t_gone00")
+    assert dispatcher.run(proj, now=NOW)["promoted"] == [] and _status(proj, tid) == "open"
+
+
+def test_refill_leaves_a_ticket_that_changed_since_it_was_checked(proj, calm, starts, monkeypatch):
+    """A person takes the ticket between the check and the write: nothing is written on it."""
+    _refill_on(proj)
+    tid = _ticket(proj, "Work")
+    real = tickets.apply_op
+
+    def person_first(root, t, op, **kw):
+        monkeypatch.setattr(tickets, "apply_op", real)
+        real(root, t, lambda tk: tk.update(owner="Severin"), by="human:tester")
+        return real(root, t, op, **kw)
+
+    monkeypatch.setattr(tickets, "apply_op", person_first)
+    assert dispatcher.run(proj, now=NOW)["promoted"] == [] and _status(proj, tid) == "open"
+    t = tickets.load(proj, tid)
+    assert t["owner"] == "Severin" and not any(h.get("by") == dispatcher.BY for h in t["history"])
+
+
+def test_refill_a_moved_ticket_starts_in_the_same_pass(proj, calm, starts):
+    _refill_on(proj)
+    tid = _ticket(proj, "Work")
+    res = dispatcher.run(proj, now=NOW)
+    assert [c["ticket"] for c in res["promoted"]] == [tid] and [s[0] for s in starts] == [tid]
+
+
+def test_a_broken_refill_never_stops_the_starts(proj, calm, starts, monkeypatch):
+    _refill_on(proj)
+    tid = _ticket(proj, "Ready one", "ready")
+
+    def broken(root, dry_run=False):
+        raise ValueError("no")
+
+    monkeypatch.setattr(dispatcher, "refill", broken)
+    assert dispatcher.run(proj, now=NOW)["promoted"] == [] and [s[0] for s in starts] == [tid]
+
+
+def test_refill_dry_run_only_says_it(proj, calm, starts):
+    _refill_on(proj)
+    tid = _ticket(proj, "Work")
+    res = dispatcher.run(proj, dry_run=True, now=NOW)
+    assert [c["ticket"] for c in res["promoted"]] == [tid] and _status(proj, tid) == "open"
+    assert "would move to Ready: " in dispatcher.text(res, True)
+
+
+def test_refill_settings(proj, run):
+    for key, wide in (("workflow.ready_low", "3"), ("workflow.ready_fill", "9")):
+        code, _, err = run("config", "set", key, wide, "--by", "agent:helper")
+        assert code == 2 and "Only a person raises" in err
+        assert run("config", "set", key, wide, "--by", "human:owner")[0] == 0
+        assert run("config", "get", key)[1].strip() == wide
+        assert run("config", "set", key, "1", "--by", "agent:helper")[0] == 0
+        for bad in ("51", "-1", "x", "\u0664"):
+            assert run("config", "set", key, bad, "--by", "human:owner")[0] == 2
+    assert run("config", "set", "workflow.ready_fill", "0", "--by", "human:owner")[0] == 2
+    code, out, _ = run("config", "set", "workflow.ready_low", "0", "--by", "agent:helper")
+    assert code == 0 and "off" in out and config.ready_low(proj) == 0
+
+
 # ---------------------------------------------------------------- e2e with the scripted fake agent (R3.4)
 
 

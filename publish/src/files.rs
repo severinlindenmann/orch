@@ -16,6 +16,14 @@ fn blob_path(st: &State, id: &str) -> std::path::PathBuf {
     st.cfg.blobs_dir().join(id)
 }
 
+/// ORCH-4802: a write that fails (a full or failing disk) takes what it wrote with it: without a row nobody
+/// lists it, counts it against the quota or removes it, and every retry filled the freed space again.
+fn write_blob(path: &std::path::Path, blob: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, blob).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
+}
+
 fn check_blob(blob: &Bytes) -> ApiResult<()> {
     if blob.len() < 32 || &blob[0..4] != b"OPF1" {
         return Err(ApiError::invalid(
@@ -36,6 +44,15 @@ pub fn quota(
     stored: i64,
 ) -> ApiResult<()> {
     let (n, bytes) = db::file_use(c, ws, except)?;
+    // plain files on their way in hold their place already (ORCH-5069)
+    let (rn, rbytes) = st
+        .raw_reserved
+        .lock()
+        .unwrap()
+        .get(ws)
+        .copied()
+        .unwrap_or_default();
+    let (n, bytes) = (n + rn, bytes.saturating_add(rbytes));
     let max_files = st.cfg.workspace_max_files;
     if max_files > 0 && n + 1 > max_files {
         return Err(ApiError::new(
@@ -77,6 +94,12 @@ pub fn own_live(st: &State, w: &Workspace, id: &str) -> ApiResult<FileRow> {
                 .is_some_and(|e| e <= util::now().as_str())
             {
                 return Err(ApiError::gone("This link has expired."));
+            }
+            // ORCH-5069: its end is fixed, its content stays, and it has no chat preview
+            if f.raw_name.is_some() {
+                return Err(ApiError::conflict(
+                    "A plain download link cannot be changed. Delete it and share the file again.",
+                ));
             }
             Ok(f)
         }
@@ -120,7 +143,7 @@ pub fn replace(
     let stored = blob.len() as i64;
     quota(st, &st.db.lock().unwrap(), &w.id, id, stored)?;
     let tmp = blob_path(st, &format!("{id}.{}.tmp", util::rand_id(12)));
-    std::fs::write(&tmp, &blob)?;
+    write_blob(&tmp, &blob)?;
     // the quota again, the swap and the new size under one lock: parallel uploads cannot all pass, and a
     // delete or sweep that removed the row meanwhile leaves no orphan blob. The big-files mover's last step holds
     // this lock too (ORCH-4026), so it never removes the new blob, and the old copy in S3 is dropped in the same step.
@@ -131,11 +154,14 @@ pub fn replace(
             return Err(ApiError::not_found("No such file."));
         }
         quota(st, &c, &w.id, id, stored)?;
-        std::fs::rename(&tmp, blob_path(st, id))?;
-        db::update_file_size(&c, id, size, stored)?;
+        // the row first, the swap last: a database step that fails leaves the old file as it was
+        let tx = c.unchecked_transaction()?;
+        db::update_file_size(&tx, id, size, stored)?;
         // a preview shows the old content: the sender's computer sends a new one
-        db::delete_preview(&c, id)?;
-        db::s3_drop(&c, "file", id, None)?;
+        db::delete_preview(&tx, id)?;
+        db::s3_drop(&tx, "file", id, None)?;
+        std::fs::rename(&tmp, blob_path(st, id))?;
+        tx.commit()?;
         Ok(())
     })();
     if let Err(e) = swapped {
@@ -163,13 +189,14 @@ pub fn upload(
     let id = format!("f_{}", util::rand_id(16));
     let stored = blob.len() as i64;
     quota(st, &st.db.lock().unwrap(), &w.id, "", stored)?;
-    std::fs::write(blob_path(st, &id), &blob)?;
+    write_blob(&blob_path(st, &id), &blob)?;
     let row = FileRow {
         id: id.clone(),
         workspace: w.id.clone(),
         size,
         created_at: util::now(),
         expires_at: expires_at.clone(),
+        raw_name: None,
     };
     // checked again with the insert under one lock: parallel uploads of one workspace cannot all pass
     let stored_row = {
@@ -214,7 +241,8 @@ pub(crate) fn state_of(st: &State, id: &str) -> ApiResult<FileRow> {
     let c = st.db.lock().unwrap();
     let f = db::get_file(&c, id)?.ok_or_else(|| ApiError::not_found("No such file."))?;
     // ORCH-4010: the file of a deleted workspace is gone even before its blob is cleaned up
-    if db::get_workspace(&c, &f.workspace)?.is_none() {
+    // and a plain file has only its own address (`rawfiles`), never the page or the blob of an encrypted one
+    if f.raw_name.is_some() || db::get_workspace(&c, &f.workspace)?.is_none() {
         return Err(ApiError::not_found("No such file."));
     }
     drop(c);
@@ -346,4 +374,18 @@ pub async fn meta(St(st): St<State>, Path(id): Path<String>) -> ApiResult<Respon
         HeaderValue::from_static("nosniff"),
     );
     Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    /// ORCH-4802: a write that fails leaves nothing. /dev/full fails like a full disk.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_write_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f_full");
+        std::os::unix::fs::symlink("/dev/full", &path).unwrap();
+        assert!(super::write_blob(&path, b"some bytes").is_err());
+        assert!(path.symlink_metadata().is_err());
+    }
 }
