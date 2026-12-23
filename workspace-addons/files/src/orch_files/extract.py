@@ -195,19 +195,50 @@ def _parse(data: bytes):
     return ET.fromstring(data)
 
 
-def _xml_texts(data: bytes, tag: str, para: str) -> list[str]:
-    """The text of every `para` element (joined runs of `tag`), from an Office XML part."""
+_HOLDS_TEXT = frozenset({"p", "h", "span", "a"})  # OpenDocument: the parts of a paragraph whose own text shows
+
+
+def _xml_texts(data: bytes, tag: str | None, para: str | tuple[str, ...]) -> list[str]:
+    """The text of every `para` element of an Office XML part, in the order of the file. Word and PowerPoint:
+    the joined runs of `tag`, a line break as a new line and a tab as a tab (never two words glued into one).
+    OpenDocument (`tag` None): all the text of the paragraph, plain and styled. Text belongs to the innermost
+    paragraph around it, so a text box inside a paragraph is read once, as its own paragraphs."""
     try:
         root = _parse(data)
     except ET.ParseError:
         return []
-    out = []
-    for p in root.iter():
-        if p.tag.endswith("}" + para):
-            t = "".join(x.text or "" for x in p.iter() if x.tag.endswith("}" + tag))
-            if t.strip():
-                out.append(t)
-    return out
+    paras = (para,) if isinstance(para, str) else para
+    out: list[list[str]] = []
+    # (element or the text after one, the paragraph it is in, the name of the element around it); a list, not
+    # recursion: a part nested thousands deep is read too
+    todo: list[tuple[object, list[str] | None, str]] = [(root, None, "")]
+    while todo:
+        node, cur, parent = todo.pop()
+        if isinstance(node, str):
+            if cur is not None:
+                cur.append(node)
+            continue
+        name = node.tag.rsplit("}", 1)[-1] if isinstance(node.tag, str) else ""
+        if name in paras:
+            cur = []
+            out.append(cur)
+        if cur is not None:
+            if tag is None:
+                if name in _HOLDS_TEXT and node.text:
+                    cur.append(node.text)
+                elif name in ("line-break", "tab", "s"):
+                    cur.append({"line-break": "\n", "tab": "\t"}.get(name, " "))
+            elif name == tag:
+                cur.append(node.text or "")
+            elif name in ("br", "cr"):
+                cur.append("\n")
+            elif name == "tab" and parent == "r":  # a tab typed in the text, not a tab stop of the ruler
+                cur.append("\t")
+        for child in reversed(node):
+            if tag is None and name in _HOLDS_TEXT and child.tail:
+                todo.append((child.tail, cur, name))
+            todo.append((child, cur, name))
+    return [t for t in ("".join(p) for p in out) if t.strip()]
 
 
 def office_text(data: bytes, ext: str) -> str:
@@ -221,7 +252,7 @@ def office_text(data: bytes, ext: str) -> str:
             return "\n".join(_xml_texts(part, "t", "p")) if part else ""
         if ext == "odt":
             part = _zip_part(z, "content.xml")
-            return "\n".join(_xml_texts(part, "span", "p") or _xml_texts(part, "p", "p")) if part else ""
+            return "\n".join(_xml_texts(part, None, ("p", "h"))) if part else ""
         if ext == "pptx":
             names = sorted(
                 (n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
