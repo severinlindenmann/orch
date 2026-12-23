@@ -7,6 +7,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
@@ -413,6 +415,7 @@ GREEN = {
     "name": "ci",
     "event": "pull_request",
     "head_branch": "orch-queue/develop-1-abc",
+    "head_repository": {"full_name": "o/r"},
     "status": "completed",
     "conclusion": "success",
     "rollup": "success",
@@ -420,24 +423,37 @@ GREEN = {
 
 
 def test_same_files_as_a_green_queue_group_is_proven():
-    ok, _ = proven.decide(["p1", "p2"], "T", "T", [GREEN])
+    ok, _ = proven.decide(["p1", "p2"], "T", "T", [GREEN], "o/r")
     assert ok
 
 
 def test_not_proven_without_a_merge_commit_same_files_or_a_green_group_run():
-    assert not proven.decide(["p1"], "T", "", [GREEN])[0]
-    assert not proven.decide(["p1", "p2"], "T", "U", [GREEN])[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, conclusion="failure")])[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, head_branch="feat/x")])[0]  # its own light run
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, name="rules")])[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, event="workflow_dispatch")])[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [])[0]
+    assert not proven.decide(["p1"], "T", "", [GREEN], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "U", [GREEN], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, conclusion="failure")], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, head_branch="feat/x")], "o/r")[0]  # its own light run
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, name="rules")], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, event="workflow_dispatch")], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [], "o/r")[0]
+
+
+@pytest.mark.parametrize("head", [{"full_name": "stranger/r"}, {}, None])
+def test_a_fork_s_branch_with_a_queue_name_proves_nothing(monkeypatch, capsys, head):
+    """ORCH-5170: a pull request branch of a fork may be called orch-queue/... too."""
+    fork = dict(GREEN, head_repository=head)
+    assert not proven.decide(["p1", "p2"], "T", "T", [fork], "o/r")[0]
+    monkeypatch.setattr(proven, "git", lambda *a: "c p1 p2" if a[0] == "rev-list" else "T")
+    monkeypatch.setattr(proven, "rollup_of", lambda repo, run: "success")
+    for run, says in ((fork, "false"), (GREEN, "true")):
+        monkeypatch.setattr(proven, "runs_of", lambda repo, sha, run=run: [dict(run)])
+        assert proven.main(["--sha", "c", "--repo", "o/r"]) == 0
+        assert capsys.readouterr().out.strip() == says
 
 
 def test_a_queue_group_the_local_check_checked_proves_nothing():
     """ORCH-1124: ci.yml skips every job of such a group, the run still ends 'success'; the push runs the suite."""
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, rollup="skipped")])[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, rollup="")])[0]  # GitHub did not say
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, rollup="skipped")], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, rollup="")], "o/r")[0]  # GitHub did not say
 
 
 def test_ci_and_rules_skip_only_a_local_check_queue_group():

@@ -388,7 +388,10 @@ program reads but not the ones it sets).
 The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
 
 - **Only trusted runs**: a push to develop, the nightly run, a manual run and a release pull request. Pull requests
-  into develop stay on GitHub's machines for these jobs. The runner's job hook also refuses fork PRs.
+  into develop stay on GitHub's machines for these jobs. Merge queue groups (`orch-queue/` branches of this
+  repository) and manual runs on `copilot/` branches do reach orch edge for other jobs with
+  `EDGE_RUNNER=orch-edge-queue` (below). The runner's job hook lets those in and refuses every other pull request
+  into develop and every pull request from a fork.
 - **One setting moves them back**: repository variable `EDGE_RUNNER`. `orch-edge` = orch edge; anything else or
   unset = GitHub's machines (the default). `orch-edge-long`
   sends only the long runs that wait for nobody there: the nightly runs (ci.yml and the full e2e.yml) and manual

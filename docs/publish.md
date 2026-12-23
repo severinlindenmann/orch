@@ -9,7 +9,7 @@ Your admin clicks **Add workspace** on the publish page and gets a short text fo
 
 ```sh
 $ orch addon add publish --yes
-$ orch publish connect <publish address> --workspace <workspace id> --token <token>  # skip
+$ orch publish connect <publish address> --workspace <workspace id>  # skip (asks for the token, typing stays hidden)
 ```
 
 The admin can also add another workspace on the same computer from a connected one, in one line (it asks for the

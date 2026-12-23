@@ -518,9 +518,74 @@ def test_the_full_e2e_run_takes_the_same_route_and_finds_its_browser_libraries_o
 
 def test_a_reinstall_never_kills_a_running_job():
     setup = (RUNNER / "setup.sh").read_text()
+    setup = setup[setup.index("usage: sudo bash $0 [register]"):]  # the install; register has its own look
     guard = setup.index("pgrep -x Runner.Worker")  # the process name: -f would also match a shell whose command names it
     install = setup.index("\n# nothing of the runners runs while setup changes them")
     assert guard < install and 'ORCH_SETUP_FORCE:-}" != 1' in setup[:guard + 200]
+
+
+REGISTER_FAKE = """#!/bin/bash
+name=${0##*/}
+echo "$name $*" >> "$LOG"
+case $name in
+  id) [ "$2" = orch-ci ] || [ "$2" = orch-ci-2 ] || exit 1; echo 1001;;
+  pgrep) [ "$1" = -x ] && [ -n "${JOB_RUNS-}" ] && exit 0; [ "$1" = -u ] && [ -n "${LEFTOVER-}" ] && exit 0; exit 1;;
+  systemctl) [ "$1" = is-active ] && exit 1; exit 0;;
+  sudo) shift 3; "$@";;
+  install) if [ "$1" = -d ]; then mkdir -p "${@: -1}"; else cp "${@: -2:1}" "${@: -1}"; fi;;
+esac
+exit 0
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a script for the Linux test server")
+@pytest.mark.parametrize("case", ["ok", "job runs", "leftover", "sign-up fails"])
+def test_register_hands_the_token_over_only_when_no_job_runs(tmp_path, case):
+    """ORCH-5170: config.sh takes the token as an argument, which any program on the machine can read. Runs the real
+    register part with a temporary folder and fake system commands; runner 1 is signed up, runner 2 is not."""
+    setup = (RUNNER / "setup.sh").read_text()
+    top = setup[setup.index("user_of() {"):setup.index('if [ "${1:-}" = register ]')]
+    part = setup[setup.index('if [ "${1:-}" = register ]'):setup.index('[ -z "${1:-}" ] || { echo "usage')]
+    base, fakes, log = tmp_path / "runner", tmp_path / "fakes", tmp_path / "log"
+    (base / "template").mkdir(parents=True)
+    (base / "creds").mkdir()
+    fakes.mkdir()
+    (base / "creds" / ".runner").write_text("{}")
+    (base / "count").write_text("2")
+    end = "exit 1" if case == "sign-up fails" else "touch .runner"
+    for f, text in ((base / "template" / "config.sh", f'#!/bin/bash\necho "config.sh $*" >> "$LOG"\n{end}\n'),
+                    (base / "runner-loop.sh", '#!/bin/bash\necho "loop $*" >> "$LOG"\n')):
+        f.write_text(text)
+        f.chmod(0o755)
+    for name in ("id", "pgrep", "pkill", "systemctl", "sudo", "install", "chown", "sleep"):
+        (fakes / name).write_text(REGISTER_FAKE)
+        (fakes / name).chmod(0o755)
+    part = part.replace("/usr/local/orch-edge-runner", str(base))
+    assert "/usr/" not in part and "/etc/" not in part  # nothing outside the temporary folder
+    env = {"PATH": f"{fakes}:/usr/bin:/bin", "LOG": str(log)}
+    env |= {"job runs": {"JOB_RUNS": "1"}, "leftover": {"LEFTOVER": "1"}}.get(case, {})
+    script = f"set -euo pipefail\nB='{base}'; NAME=edge; REPO_URL=https://github.com/o/r\n{top}{part}"
+    r = subprocess.run(["/bin/bash", "-c", script, "setup.sh", "register"], input="TOK\n", env=env,
+                       capture_output=True, text=True, timeout=60)
+    did = log.read_text().splitlines()
+    signed = [i for i, ln in enumerate(did) if ln.startswith("config.sh") and "--token TOK" in ln]
+    stops = [i for i, ln in enumerate(did) if ln.startswith("systemctl stop orch-edge-runner-loop.service")]
+    restart = "systemctl start orch-edge-runner-loop.service"
+    if case == "job runs":
+        assert r.returncode == 1 and "A CI job is running" in r.stderr and not signed and not stops
+        return
+    assert stops and "pkill -KILL -u orch-ci" in did
+    if case == "leftover":
+        assert r.returncode == 1 and not signed and did[-1] == restart
+    elif case == "sign-up fails":
+        assert r.returncode != 0 and len(signed) == 1 and did[-1] == restart  # runner 1 works again
+    else:
+        assert r.returncode == 0, r.stderr
+        assert len(signed) == 1
+        assert max(stops[0], did.index("pkill -KILL -u orch-ci"), did.index("pkill -KILL -u orch-ci-2")) < signed[0]
+        for loop in ("orch-edge-runner-loop.service", "orch-edge-runner-loop-2.service"):
+            assert did.index(f"systemctl enable --now {loop}") > signed[0]
+        assert "TOK" not in r.stdout + r.stderr
 
 
 def test_the_release_keepers_test_runs_always_run_on_github_machines():
