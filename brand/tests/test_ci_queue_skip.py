@@ -116,21 +116,6 @@ def test_the_docs_table_says_groups_run_the_click_throughs():
     assert "ORCH-1106, owner 20 Nov): queue groups skip" not in doc
 
 
-def test_queue_groups_that_touch_orch_run_perf_against_develop_and_the_final_check_needs_it():
-    """ORCH-1609: the 10,000-ticket check runs in queue groups that touch orch and counts for the final check; there it
-    fails only on more than 30% slower than develop (R8.3), never on the owner's absolute limits."""
-    perf = CI_JOBS["perf"]
-    assert line(perf, "if") == "needs.changes.outputs.queue == 'true' && needs.changes.outputs.perf == 'true'"
-    assert line(perf, "uses") == "./.github/workflows/perf.yml"
-    assert line(perf, "against_develop") == "true"
-    assert "actions: read" in perf
-    assert re.search(r"^            perf: \['workspace/\*\*', 'workspace-addons/\*\*'", CI, re.MULTILINE)
-    assert "perf" in [n.strip() for n in line(list(CI_JOBS.values())[-1], "needs").strip("[]").split(",")]
-    wf = (WORKFLOWS / "perf.yml").read_text()
-    assert "against_develop:" in wf.split("\njobs:", 1)[0]
-    assert '--against "$AGAINST"' in wf and "--branch develop" in wf
-
-
 def _expr(cond: str, ctx: dict[str, object]) -> bool:
     """Works a GitHub `if:` out for one kind of run: ==, !=, &&, || and brackets over the names in ctx."""
     text = re.sub(r"[a-z_]+(?:\.[a-z_]+)+", lambda m: f"ctx[{m.group(0)!r}]", cond)
@@ -157,7 +142,8 @@ def test_a_group_that_changes_the_browser_add_on_runs_the_browser_wall():
     assert _wall_runs("pull_request", base="develop", wall="true", light="false")
     assert not _wall_runs("pull_request", base="develop", wall="false", light="false")
     assert _wall_runs("push", wall="true", proven="false")  # a merge no group proved
-    assert "browse-wall" in [n.strip() for n in line(CI_JOBS["gate"], "needs").strip("[]").split(",")]
+    final = next(block for block in CI_JOBS.values() if "toJSON(needs)" in block)  # the check that waits for all
+    assert "browse-wall" in [n.strip() for n in line(final, "needs").strip("[]").split(",")]
     wall = (WORKFLOWS / "browse-wall.yml").read_text()
     assert "bash wall/linux-world.sh" in wall and "continue-on-error" not in wall
     assert not re.search(r"^    if: ", jobs(wall)["wall"], re.MULTILINE)  # called = run
@@ -206,3 +192,18 @@ def test_the_longest_jobs_of_a_group_run_in_parts_and_the_docs_say_how_many():
     doc = " ".join((ROOT / "docs" / "ci-checks.md").read_text().split())
     assert "the Linux workspace tests in 4 parts, the dashboard click-throughs in 3, and relay in 2 jobs" in doc
     assert "| workspace, Linux (4 parts) |" in doc
+
+
+def test_queue_groups_that_touch_orch_run_perf_against_develop_and_the_final_check_needs_it():
+    """ORCH-1609: the 10,000-ticket check runs in queue groups that touch orch and counts for the final check; there it
+    fails only on more than 30% slower than develop (R8.3), never on the owner's absolute limits."""
+    perf = CI_JOBS["perf"]
+    assert line(perf, "if") == "needs.changes.outputs.queue == 'true' && needs.changes.outputs.perf == 'true'"
+    assert line(perf, "uses") == "./.github/workflows/perf.yml"
+    assert line(perf, "against_develop") == "true"
+    assert "actions: read" in perf
+    assert re.search(r"^            perf: \['workspace/\*\*', 'workspace-addons/\*\*'", CI, re.MULTILINE)
+    assert "perf" in [n.strip() for n in line(list(CI_JOBS.values())[-1], "needs").strip("[]").split(",")]
+    wf = (WORKFLOWS / "perf.yml").read_text()
+    assert "against_develop:" in wf.split("\njobs:", 1)[0]
+    assert '--against "$AGAINST"' in wf and "--branch develop" in wf
