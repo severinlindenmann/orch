@@ -2334,6 +2334,11 @@ def _link(a, extend=False):
     )
 
 
+def _link_unpreview(a):
+    """Take the chat preview of a shared file away; the link stays (ORCH-4629)."""
+    return ["publish", "preview", *_link(a)[0][2:]], ["--off"], []
+
+
 def _pin(kind, on):
     """Pin or unpin a shared file (by id) or an app (by name) on the Publish page (ORCH-3484). Local only."""
 
@@ -2703,6 +2708,7 @@ APP_OPS = (
 OPS = {
     "link.extend": lambda a: _link(a, True),
     "link.stop": _link,
+    "link.unpreview": _link_unpreview,
     "link.pin": _pin("link", True),
     "link.unpin": _pin("link", False),
     "app.pin": _pin("app", True),
@@ -3433,7 +3439,9 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     forget_static()  # a change may alter what the cached read-only answers say
     if not orch_bin:
         raise Unavailable("The orch command is not available here.")
-    if op in ("link.extend", "link.stop", *APP_OPS) and not publish_connected(root, orch_bin):
+    if op in ("link.extend", "link.stop", "link.unpreview", *APP_OPS) and not publish_connected(
+        root, orch_bin
+    ):
         raise BadRequest("Sharing is not set up here.")
     if op in MOBILE_REQUIRED_ADDONS and not _addon_is_on(root, orch_bin, MOBILE_REQUIRED_ADDONS[op]):
         raise BadRequest("That add-on is not on in this workspace. Turn it on in Settings > Add-ons first.")
@@ -3529,6 +3537,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op in (
             "link.extend",
             "link.stop",
+            "link.unpreview",
             "link.pin",
             "link.unpin",
             "app.pin",

@@ -2,13 +2,15 @@
 // Dashboard click-throughs: every dashboard feature done like a person in the real page, on a seeded demo workspace.
 //
 //   node workspace-addons/dashboard/clickthrough/run.cjs                  every click-through (CI: page-smoke)
-//   node workspace-addons/dashboard/clickthrough/run.cjs --only home,checks   only these files (features/<name>.cjs)
+//   node workspace-addons/dashboard/clickthrough/run.cjs --only b-run,b-steps   only these files (features/<name>.cjs)
 //   node workspace-addons/dashboard/clickthrough/run.cjs --list           the features and who covers them, no browser
 //   node workspace-addons/dashboard/clickthrough/run.cjs --out DIR        keep a picture of each click-through's end
 //   node workspace-addons/dashboard/clickthrough/run.cjs --size 390x844   another window size (default 1280x900)
 //   node workspace-addons/dashboard/clickthrough/run.cjs --part 1/2       every 2nd click-through from the 1st (CI runs
 //                                                                          the parts as jobs at once, ORCH-1118)
 //   node workspace-addons/dashboard/clickthrough/run.cjs --quarantined    only the QUARANTINED ones (nightly, ORCH-2363)
+//   node workspace-addons/dashboard/clickthrough/run.cjs --spare-mac      with any of the above: on a spare Mac when
+//                                                                          one is on, else here; pictures come back
 //
 // Each click-through (features/*.cjs) does a thing, reloads the page, checks the result is still there, and fails on
 // any console error or uncaught exception. The server is the real dashboard with working actions (server.py): a click
@@ -40,6 +42,8 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { spawn, execFileSync } = require('node:child_process');
 const catalogue = require('./catalogue.cjs');
+const spareMac = require('../../../scripts/spare_mac.cjs');
+const spare = require('./spare.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..', '..');
 let SIZE = { width: 1280, height: 900 };
@@ -59,13 +63,15 @@ const AT_TERMINAL = "import os, runpy, sys\ntry:\n    import pty\n    m, s = pty
 const runEnv = dir => ({ HOME: dir, USERPROFILE: dir, ORCH_HOME: path.join(dir, 'orch'), ORCH_HOME_STRICT: '1',
   // the stand-in programs of server.py (agent tools, gh) first, for every orch the run starts, not only the server
   PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, LANG: 'en_US.UTF-8', ORCH_REPO: REPO, ORCH_NO_TOOL_CHECK: '1',
+  ORCH_NO_LOAD_HOLD: '1',   // a busy computer must not make the demo's Start wait in line (run.start 422)
   UV_CACHE_DIR: process.env.UV_CACHE_DIR || path.join(os.homedir(), '.cache', 'uv') });
 const envArgs = env => ['-i', ...Object.entries(env).map(([k, v]) => `${k}=${v}`)];
 
 function args(argv) {
-  const o = { only: null, out: null, list: false, part: null, quarantined: false };
+  const o = { only: null, out: null, list: false, part: null, quarantined: false, spareMac: false, words: [] };
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
+    const a = argv[i], from = i;
+    if (a === '--spare-mac') { o.spareMac = true; continue; }
     if (a === '--list') o.list = true;
     else if (a === '--quarantined') o.quarantined = true;
     else if (a === '--only') o.only = new Set(argv[++i].split(',').map(s => s.replace(/\.cjs$/, '')));
@@ -77,6 +83,7 @@ function args(argv) {
     }
     else if (a === '--size') { const [w, h] = argv[++i].split('x').map(Number); SIZE = { width: w, height: h }; }
     else throw new Error(`unknown option ${a}`);
+    if (a !== '--out') o.words.push(...argv.slice(from, i + 1));   // what --spare-mac passes on
   }
   return o;
 }
@@ -400,10 +407,10 @@ function tools(page, srv, rec, shots = null) {
     signedOut(on = true) { rec.signedOut = !!on; },
     /** with --out: keep pictures of the page now at the UX checklist sizes, <file>-<name>-<w>.png (a state worth
      *  showing in a review), with `el` (a locator) scrolled into view; the window goes back to its size after */
-    async shot(name, el = null) {
+    async shot(name, el = null, sizes = [[1280, 800], [1920, 1080], [390, 844]]) {
       if (!shots) return;
       const was = page.viewportSize();
-      for (const [w, h] of [[1280, 800], [1920, 1080], [390, 844]]) {
+      for (const [w, h] of sizes) {
         await page.setViewportSize({ width: w, height: h });
         await page.waitForTimeout(400);
         if (el) await el.scrollIntoViewIfNeeded().catch(() => {});
@@ -457,6 +464,11 @@ function problemLine(e) {
  *  no copy could be made: red in about a second, only when both landed on the same lane) and the copy settings of
  *  this computer (orch home copies.json: when, how many, what runs in a new copy, the debug log switch).
  *  Also the workspace Chat's day files: a message one click-through wrote hides the empty Chat of the next one.
+ *  Also (ORCH-4758, group 5717 red twice) the workspace settings (f-rules-page left Away mode on: Auto Review never said
+ *  Off in p-review-propose), who the person is (c-person left Anna: e-chat-work's ticket of Anna was "mine", so nothing
+ *  was asked) and open Spaces (New ticket on Automatic put b-answer's and new-ticket's ticket into a Space an earlier
+ *  one left open, and the Tickets list hides tickets of a Space). And helpers still running: with three of them Save
+ *  ticket's own helper start is refused (422) in the next one.
  *  seedState reads them right after the server started; restoreSeed puts them back after each click-through of the
  *  first round and names what it put back, so a click-through never depends on which ones ran before it on its lane
  *  (each passes alone on a fresh server: that is the second try). */
@@ -465,7 +477,56 @@ function seedState(srv) {
   const copies = path.join(srv.dir, 'orch', 'copies.json');
   const chat = path.join(srv.dir, 'Pilatus', '.orch', 'chat');
   return { git: fs.existsSync(path.join(srv.dir, 'Pilatus', '.git')), copies, copiesText: read(copies), read,
-    chat, chatDays: chatDays(chat) };
+    chat, chatDays: chatDays(chat), files: SEED_FILES.map(([what, ...at]) => ({ what, file: path.join(srv.dir, ...at), was: read(path.join(srv.dir, ...at)) })),
+    spaces: openSpaces(srv) };
+}
+
+/** small files put back whole after each click-through: [what the log calls it, path in the throw-away home] */
+const SEED_FILES = [
+  ['the workspace settings', 'Pilatus', '.orch', 'config.toml'],
+  ['who the person is', 'orch', 'people.json'],
+  ['the list of names', 'Pilatus', '.orch', 'run', 'dashboard', 'people.json'],
+];
+
+/** the ids of the workspace's open Spaces */
+function openSpaces(srv) {
+  const dir = path.join(srv.dir, 'Pilatus', '.orch', 'spaces');
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  return names.filter(n => /^s_[a-z0-9]+\.json$/.test(n)).filter(n => {
+    try { return !JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')).finished_at; } catch (_) { return false; }
+  }).map(n => n.slice(0, -5));
+}
+
+/** the tickets whose stand-in helper still runs (its record names a live process) */
+function liveHelpers(srv) {
+  const dir = path.join(srv.dir, 'Pilatus', '.orch', 'run', 'tickets');
+  const alive = pid => { try { return Number.isInteger(pid) && pid > 1 && process.kill(pid, 0); } catch (_) { return false; } };
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  return names.filter(n => /^t_[a-z0-9]+\.json$/.test(n)).filter(n => {
+    try { const r = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); return !!r.run && (alive(r.pid) || alive(r.agent_pid)); } catch (_) { return false; }
+  }).map(n => n.slice(0, -5));
+}
+
+/** Stop the helpers left running (a stop lets the next one in line start, so look again), then finish the Spaces. */
+const TIDY = `
+import sys
+from pathlib import Path
+from orch import runs, runs_live, spaces
+root = Path.cwd()
+for _ in range(8):
+    live = [p.stem for p in (runs.run_dir(root) / "tickets").glob("t_*.json") if runs.running(root, p.stem)]
+    if not live:
+        break
+    for tid in live:
+        runs_live.stop(root, tid)
+for sid in sys.argv[1:]:
+    spaces.finish(root, sid, "human:clickthrough")
+`;
+function tidyUp(srv, spaces) {
+  execFileSync('env', [...envArgs(runEnv(srv.dir)), ...UV_RUN, 'python', '-I', '-c', TIDY, ...spaces],
+    { cwd: path.join(srv.dir, 'Pilatus'), stdio: ['ignore', 'ignore', 'pipe'], timeout: 60000 });
 }
 
 /** the workspace Chat's day files (`.orch/chat/<day>.json`, one level): name -> content */
@@ -480,7 +541,7 @@ function chatDays(dir) {
   return out;
 }
 
-function restoreSeed(srv, seed, file, log = console.log) {
+function restoreSeed(srv, seed, file, log = console.log, tidy = tidyUp) {
   const put = [];
   const dotGit = path.join(srv.dir, 'Pilatus', '.git');
   if (!seed.git && fs.existsSync(dotGit)) {
@@ -507,6 +568,24 @@ function restoreSeed(srv, seed, file, log = console.log) {
       if (!days.has(n)) { fs.mkdirSync(seed.chat, { recursive: true }); fs.writeFileSync(path.join(seed.chat, n), was); changed = true; }
     }
     if (changed) put.push('put the Chat back as it was');
+  }
+  for (const { what, file: f, was } of seed.files) {
+    const is = seed.read(f);
+    if (is === null ? was === null : was !== null && is.equals(was)) continue;
+    if (was === null) fs.rmSync(f, { force: true });
+    else { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, was); }
+    put.push(`put ${what} back`);
+  }
+  const left = openSpaces(srv).filter(id => !seed.spaces.includes(id));
+  const helpers = liveHelpers(srv);
+  if (left.length || helpers.length) {
+    try {
+      tidy(srv, left);
+      if (helpers.length) put.push(`stopped ${helpers.length} helper${helpers.length > 1 ? 's' : ''} it left running`);
+      if (left.length) put.push(`finished ${left.length} Space${left.length > 1 ? 's' : ''} it left open`);
+    } catch (e) {  // said, never thrown: the next click-through still runs
+      log(`        after ${file}: helpers or Spaces it left could not be ended: ${String(e.stderr || e.message).trim().split('\n').pop()}`);
+    }
   }
   if (put.length) log(`        after ${file}: ${put.join(', ')}`);
   return put;
@@ -674,6 +753,18 @@ async function main() {
   const picked = pick(all, o);
   if (o.only && picked.length !== o.only.size) throw new Error(`no such click-through: ${[...o.only].filter(n => !all.some(c => c.file === n + '.cjs')).join(', ')}`);
   if (o.quarantined && !picked.length) { console.log('No click-through is quarantined.'); return 0; }
+  if (o.spareMac) return spare.send(o.words, o.out);
+  if (!spareMac.onSpareMac()) return browse(all, picked, o, started);
+  o.out = spare.prepare();
+  // also after a crash: its pictures are the ones to look at
+  try { return await browse(all, picked, o, started); } finally {
+    spareMac.sendFiles(o.out);
+    await new Promise(done => process.stdout.write('', done));
+  }
+}
+
+/** The run itself, on this computer: the picked click-throughs in the browser. Resolves the exit code. */
+async function browse(all, picked, o, started) {
   const todo = o.part ? part(picked, o.part) : picked;
   if (o.part) console.log(`part ${o.part.n} of ${o.part.of}: ${todo.length} of ${picked.length} click-throughs`);
   if (o.out) fs.mkdirSync(o.out, { recursive: true });
@@ -699,8 +790,10 @@ async function main() {
       lanes: nLanes,
       first: async (c, k) => {
         const r = await runOne(ctxs[k], servers[k], c, o);
-        restoreSeed(servers[k], seeds[k], c.file);
+        const put = restoreSeed(servers[k], seeds[k], c.file);
         ctxs[k] = await stayLoggedIn(ctxs[k], servers[k].base, () => signIn(browser, servers[k]), c.file);
+        // the server reads what was put back now, not in its next background build under the next click-through
+        if (put.length) await ctxs[k].request.get(`${servers[k].base}/api/state?fresh=1`).catch(() => {});
         return r;
       },
       between: async () => {
@@ -793,6 +886,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });
