@@ -2349,7 +2349,8 @@ def run(args: argparse.Namespace) -> None:
         if len(args.file) > MAX_CHECK_FILES:
             raise Refused(f"At most {MAX_CHECK_FILES} files per step.")
         if args.file:
-            tickets.check_exists(root, args.id, args.check)  # no orphan copy for a wrong id
+            # no orphan copy for a wrong id, a step set aside or evidence that is refused afterwards
+            tickets.check_takes_evidence(root, args.id, args.check, args.evidence + shorthand, args.proves)
             for i, f in enumerate(args.file):  # the summary goes on the first file only
                 attached = tickets.attach_file(
                     root, args.id, f, args.title, args.role, args.summary if i == 0 else None, by=by()
