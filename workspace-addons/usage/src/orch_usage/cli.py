@@ -496,7 +496,10 @@ def gather(root: Path, recent: bool = False) -> dict:
     )  # ORCH-4911: one account per helper: where the next one starts
     warn = near.taking_work(out, starts)
     mem = switching._read(switching.memory_path(root))  # what the loop's last look found (ORCH-620)
-    warnings += [w for w in mem.get("alerts") or [] if isinstance(w, str)]
+    kept = [w for w in mem.get("alerts") or [] if isinstance(w, str)]
+    if found is None:  # ORCH-4917: without the numbers nobody knows that every account is at its limit
+        kept = [w for w in kept if w != switching.ALL_AT_LIMIT_ALERT]
+    warnings += kept
     return {
         "accounts": out,
         "together": together,
@@ -714,6 +717,8 @@ def run(args) -> int:
         if data["near"]:
             lines.append(f"Warning: {data['near']}")
         lines += [f"Warning: {w}" for w in data["warnings"]]
+        todo = switching.failed_help(data["warnings"])
+        lines += [todo] if todo else []
         lines.append(
             "Next: orch usage limit <account> <number>  (or for / period / order / on / off / end / left)"
         )
@@ -1358,7 +1363,8 @@ def _loop_cmd(args, root: Path) -> int:
         return _emit(args, {"stopped": False, "note": note}, note)
     if cmd == "status":
         pid = service.running_pid(root)
-        last = switching._read(switching.memory_path(root)).get("last") or {}
+        memory = switching._read(switching.memory_path(root))
+        last = switching.last_look(memory)
         on = switching.switching_on(root)
         data = {
             "running": bool(pid),
@@ -1375,9 +1381,10 @@ def _loop_cmd(args, root: Path) -> int:
             line += " " + NO_SWITCHER
         else:
             line += " Switching is " + ("on." if on else "off: Usage only shows what it would switch.")
-        line += "".join(
-            f"\nWarning: {w}" for w in (switching._read(switching.memory_path(root)).get("alerts") or [])
-        )
+        alerts = [w for w in memory.get("alerts") or [] if isinstance(w, str)]
+        line += "".join(f"\nWarning: {w}" for w in alerts)
+        todo = switching.failed_help(alerts)
+        line += f"\n{todo}" if todo else ""
         owner_line = _owner_line(root)
         if owner_line:
             line += "\n" + owner_line
@@ -1454,6 +1461,8 @@ def _look_text(r: dict) -> str:
         return f"{r.get('owner')} switches the accounts on this computer; this workspace follows."
     if r.get("did") == "nothing":  # installed, but it did not answer: say so, Usage looks again by itself
         return (r.get("note") or "The account switcher did not answer.") + " Usage looks again in a minute."
+    # the account a failed switch went to: after the last one failed there is no target left to name
+    missed = switching._names(r["failed"]) if r.get("failed") else r.get("target")
     text = {
         "stay": f"Staying on {r.get('active')}.",
         "switched": f"Switched from {r.get('active')} to {r.get('target')}.",
@@ -1462,8 +1471,8 @@ def _look_text(r: dict) -> str:
             f"Staying on {r.get('active')}: each helper starts on an account with room by itself, "
             "so the computer's login is not switched."
         ),
-        "switch failed": f"Could not switch to {r.get('target')}. It is tried again in 10 minutes.",
-        "waiting to try again": f"Waiting to try {r.get('target')} again.",
+        "switch failed": f"Could not switch to {missed}. It is tried again in 10 minutes.",
+        "waiting to try again": f"Waiting to try {missed} again.",
         "held": (
             f"Staying on {r.get('active')}: another program keeps switching back to it. "
             "Which rule should win? See orch usage needs."
