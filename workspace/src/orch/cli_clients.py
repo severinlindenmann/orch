@@ -261,6 +261,9 @@ def add_parsers(sub, common) -> None:
     rel.add_parser(
         "needs", parents=[common], help="Home lines: a new contact your admin connected (no network)"
     )
+    x = rel.add_parser("act", parents=[common], help="what a button of a Home line does")
+    x.add_argument("verb", choices=("done",))
+    x.add_argument("target", help="message id")
     _add_profile(rel)
     _add_contacts(rel, common)
     x = rel.add_parser("inbox", parents=[common], help="pull new messages")
@@ -1331,9 +1334,17 @@ def _run_relay(args, root: Path, out) -> None:
                 f"{len(waiting)} message(s) wait for the sender's key; the next pull checks them again. "
                 "Next: orch relay refresh"
             )
+        if held := relay.held_back(root):  # ORCH-4802: said in one line, its words are not quoted
+            shown.append(
+                f"{held} message(s) could not be handled yet. orch tries again at the next pull; one that "
+                "keeps failing is set aside and shown on Home. Next: orch relay inbox"
+            )
         if not shown:  # ORCH-4288: a reply another reader passed on to a ticket: say where it went
             shown = _passed_on_lines(root)
         out(args, data, "\n".join(shown) or "No new messages.")
+    elif sub == "act":  # ORCH-4802: OK on the Home line of a message that was set aside
+        r = relay.done(root, args.target)
+        out(args, r, "Done.")
     elif sub == "done":
         r = relay.done(root, args.id)
         txt = "Marked as handled." if r["new"] else "That message was already handled."
@@ -1760,6 +1771,7 @@ def _dropped_line(root: Path, d: dict, refused: bool = False) -> str:
 
 def _inbox_line(i: dict, root: Path) -> str:
     m, b = i["message"], i["message"].get("body", {})
+    b = b if isinstance(b, dict) else {}  # ORCH-4802: a message set aside may hold anything
     kind = {
         "text": "Message",
         "file": "File",
@@ -1769,6 +1781,7 @@ def _inbox_line(i: dict, root: Path) -> str:
         "refresh-hint": "Update",
         "webhook": "Webhook",
         "answer": "Answer",
+        "control": "Note",
     }.get(m["type"], m["type"])
     at = f" ({net.when(m['created_at'])})" if m.get("created_at") else ""
     head = f"{kind} from {relay.name_of(root, m['from'])}{at}"

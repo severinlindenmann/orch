@@ -38,7 +38,7 @@ from orch import (
 from orch import (
     home as orch_home,
 )
-from orch.errors import LockBusy, Refused
+from orch.errors import LockBusy, Refused, SecretInTicket
 from orch.text import clean_untrusted
 
 ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -412,6 +412,141 @@ def _mark_seen(root: Path, mid: str) -> bool:
 INBOX_KEEP = 30 * 24 * 3600 + 600  # seconds
 
 
+# ORCH-4802: a message orch can never handle (its words are refused, or its form is one orch cannot read) is
+# set aside: it counts as handled, so the messages behind it go on, and the person is told once which and why
+# (a Home row for SET_ASIDE_DAYS, gone at once with `orch relay done <id>`). The file stays in
+# .orch/inbox/. A busy lock or an unreachable relay is never a reason to set aside: the next pull tries again.
+SET_ASIDE = ("run", "relay", "set-aside.json")  # under .orch/ (not tracked by git)
+SET_ASIDE_KEEP = 500
+SET_ASIDE_PER_SENDER = 10
+SET_ASIDE_DAYS = 7
+
+
+def set_aside(root: Path) -> dict[str, dict]:
+    """{message id: {at, from, type, why}}."""
+    data = net.read_json(root.joinpath(".orch", *SET_ASIDE), {})
+    return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def _edit_set_aside(root: Path, fn) -> None:
+    """Its own lock: some callers hold relay.lock already. Never fails the caller."""
+    try:
+        with locked(root, name="set-aside.lock"):
+            data = set_aside(root)
+            fn(data)
+            p = root.joinpath(".orch", *SET_ASIDE)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            net.write_json(p, _trim_set_aside(data))
+    except (Refused, OSError) as e:
+        log_send_failure(root, "noting a message that was set aside", e)
+
+
+def _trim_set_aside(data: dict) -> dict:
+    """Old rows go, then each sender keeps its newest few (a webhook address is a sender)."""
+    old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - SET_ASIDE_DAYS * 86400))
+    kept, per = [], {}
+    for mid, rec in reversed(list(data.items())):
+        frm = str(rec.get("from"))
+        per[frm] = per.get(frm, 0) + 1
+        if str(rec.get("at")) >= old and per[frm] <= SET_ASIDE_PER_SENDER:
+            kept.append((mid, rec))
+    return dict(reversed(kept[:SET_ASIDE_KEEP]))
+
+
+def _note_set_aside(root: Path, m: dict, why: str) -> None:
+    rec = {
+        "at": tickets.now(),
+        "from": str(m.get("from") or ""),
+        "type": str(m.get("type") or ""),
+        "why": why,
+    }
+    diag.log("relay.message_set_aside", "warn", root=root, id=str(m.get("id")), why=why)
+    _edit_set_aside(root, lambda data: data.__setitem__(str(m.get("id")), rec))
+
+
+# What says "this message itself is wrong": its form cannot be read, or its words are refused. Everything else
+# (our own bug, a full disk, a relay or program that fails just now) is tried again and set aside only after
+# SET_ASIDE_TRIES pulls and SET_ASIDE_AFTER seconds, counted on disk.
+_BAD_MESSAGE = (SecretInTicket, KeyError, TypeError, ValueError, AttributeError, StopIteration)
+TRIES = ("run", "relay", "inbox-tries.json")  # under .orch/
+SET_ASIDE_TRIES = 5
+SET_ASIDE_AFTER = 600
+
+
+def _bad_form(e: BaseException) -> bool:
+    """The message is not in a form orch can read. The message itself is parsed before it gets here, so a
+    JSON or text decoding error is a damaged file on this computer, never the message."""
+    return isinstance(e, _BAD_MESSAGE) and not isinstance(e, (json.JSONDecodeError, UnicodeDecodeError))
+
+
+def _temporary(e: BaseException) -> bool:
+    """A busy lock, a relay that does not answer, 429 or 5xx: the same message works on a later pull."""
+    return isinstance(e, (LockBusy, Transient)) or (
+        isinstance(e, Refused) and hasattr(e, "status") and _unreachable(e)
+    )
+
+
+def _bad_message(e: BaseException) -> bool:
+    """For the steps that always closed a refused message at once: a form nothing can read, or orch's own
+    "no" to its content (a plain Refused; busy, unreachable and relay answers are not that)."""
+    return _bad_form(e) or (type(e) is Refused and not hasattr(e, "status"))
+
+
+def _tried_enough(root: Path, mid: str) -> bool:
+    """Counts one failed pull of a message. False while it is to be tried again, also when the count cannot
+    be saved."""
+    try:
+        with locked(root, name="set-aside.lock"):
+            p = root.joinpath(".orch", *TRIES)
+            data = net.read_json(p, {})
+            data = data if isinstance(data, dict) else {}
+            rec = data.get(mid) if isinstance(data.get(mid), dict) else {}
+            n, first = int(rec.get("n", 0)) + 1, float(rec.get("first") or time.time())
+            data[mid] = {"n": n, "first": first}
+            p.parent.mkdir(parents=True, exist_ok=True)
+            net.write_json(p, dict(list(data.items())[-V3_STATE_KEEP:]))
+    except (Refused, OSError, ValueError, TypeError) as e:
+        log_send_failure(root, "counting a try of a received message", e)
+        return False
+    return n >= SET_ASIDE_TRIES and time.time() - first >= SET_ASIDE_AFTER
+
+
+def held_back(root: Path) -> int:
+    """How many saved messages failed and are tried again at the next pull (not set aside, not handled)."""
+    data = net.read_json(root.joinpath(".orch", *TRIES), {})
+    if not isinstance(data, dict) or not data:
+        return 0
+    done_ids = seen(root)
+    folder = root / ".orch" / "inbox"
+    return sum(1 for mid in data if mid not in done_ids and (folder / f"{mid}.json").is_file())
+
+
+def _tell_not_taken(root: Path, m: dict) -> None:
+    """R3.1: a task that was set aside does not keep reading Delivered to its sender. Once."""
+    frm, mid = str(m.get("from") or ""), str(m.get("id"))
+    if m.get("type") not in ("delegate", "start") or not frm.startswith("ws_") or msg_group(m):
+        return
+    fid = _result_id("set-aside", mid, 0, frm)
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        if fid not in posted_ids(root) and not (_outbox(root) / f"{fid}.json").exists():
+            _message(
+                root, frm, "text", {"text": NOT_TAKEN, "update": {"kind": "failure"}}, None, mid, mid=fid
+            )
+
+
+NOT_TAKEN = "Not started: their orch could not take this task in. Ask them, or send it again in other words."
+
+
+def _why_not_used(e: BaseException) -> str:
+    """The reason in words for the person: orch's own refusal (it names a kind and a field, never a value),
+    else one plain line (another error's text may quote the message)."""
+    if not isinstance(e, Refused):
+        return "It is not in a form orch can read."
+    extra = getattr(e, "extra", None)
+    said = extra.get("plain") if isinstance(extra, dict) else None
+    return " ".join(clean_untrusted(str(said or e), 300).split())
+
+
 def prune_inbox(root: Path) -> int:
     """Drop handled messages older than INBOX_KEEP from inbox-seen.json and .orch/inbox, together. Their file
     goes first: an id whose file cannot be removed (a program holds it) stays seen, so it never looks new.
@@ -478,13 +613,13 @@ def locked(root: Path, wait: float = 10.0, name: str = "relay.lock"):
             if not _WINDOWS:
                 raise
             if time.monotonic() > end:
-                raise Refused("The relay inbox is busy right now. Try again in a moment.") from None
+                raise LockBusy("The relay inbox is busy right now. Try again in a moment.") from None
             time.sleep(0.02)
         except FileExistsError:
             if tickets._left_behind(lock, LOCK_STALE, looked) and _break_stale(lock):
                 continue
             if time.monotonic() > end:
-                raise Refused("The relay inbox is busy right now. Try again in a moment.") from None
+                raise LockBusy("The relay inbox is busy right now. Try again in a moment.") from None
             time.sleep(0.02)
     try:
         yield
@@ -2336,6 +2471,8 @@ def _apply_proposal_answer(root: Path, msg: dict, asked: dict) -> tuple[str, str
     mine = reserve
     try:
         made = chat.make_ticket(root, mid, None, by)
+    except LockBusy:
+        raise
     except Refused as e:
         result({"result": "refused", "reason": _refusal_reason(e)}, frm, done="refused")
         line("A ticket proposal answer from the phone was not used: " + str(e)[:120])
@@ -2644,6 +2781,14 @@ def _apply_verdict(root: Path, msg: dict, asked: dict, final: bool = False) -> t
         with contextlib.suppress(Refused, OSError):
             tickets.note_history(root, tid, by, text, via)
 
+    ran = rec.get("vran")
+    if (
+        isinstance(ran, dict) and ran.get("id") == answer_id
+    ):  # ORCH-4802: this answer started a command already
+        q = next((x for x in tickets.load(root, tid)["questions"] if x["id"] == asked["question_id"]), None)
+        if q is not None and q.get("answer") is None:
+            return _ran_before(root, tid, q, ran.get("attempt"), by, via, result, line)
+
     v = msg["body"].get("verdict")
     note = _clean_note(v.get("note")) if isinstance(v, dict) else None
     if not (isinstance(v, dict) and v.get("verdict") in review.VERDICTS and isinstance(v.get("digest"), str)):
@@ -2687,7 +2832,7 @@ def _apply_verdict(root: Path, msg: dict, asked: dict, final: bool = False) -> t
         return result({"result": "changed"}, f"not applied to {tid}: the card changed")
     run_card = not is_review and isinstance(q.get("card"), dict) and q["card"].get("kind") == "run"
     if run_card and v["verdict"] == "ok":  # ORCH-848: Run it now on the phone (no reservation: a run locks)
-        return _apply_run(root, tid, q, asked_digest, by, via, result, line)
+        return _apply_run(root, tid, q, asked_digest, by, via, result, line, (qmid, answer_id))
     if not is_review:  # reserved first: a crash after the write is told apart from a computer answer
         _set_asked(root, qmid, vpending=answer_id)
     try:
@@ -2705,6 +2850,10 @@ def _apply_verdict(root: Path, msg: dict, asked: dict, final: bool = False) -> t
             person=True,  # a paired phone, checked above (ORCH-582: may answer a draft)
             pid="p_" + answer_id[2:],
         )
+    except LockBusy:
+        if is_review:
+            phone_view.reopen_review(root, tid, asked.get("round"), qmid)
+        raise
     except review.BadVerdict as e:
         line("A phone answer was not used: " + str(e)[:120])
         return result({"result": "refused", "reason": "invalid"}, f"not applied to {tid}: {e}")
@@ -2725,14 +2874,53 @@ def _apply_verdict(root: Path, msg: dict, asked: dict, final: bool = False) -> t
     )
 
 
-def _apply_run(root: Path, tid: str, q: dict, digest: str, by: str, via: str, result, line):
+def _ran_before(root: Path, tid: str, q: dict, attempt, by: str, via: str, result, line):
+    """A second try of a phone's Run it now whose command was already started (ORCH-4802): record what it did,
+    or say that this is not known. It is never run again from the same answer."""
+    from orch import runcard
+
+    if not isinstance(attempt, dict):
+        line(
+            "Run it now from the phone was started but did not report back. Check what it did, then run it "
+            "again from the card if needed"
+        )
+        return result({"result": "refused", "reason": "unavailable"}, f"not run again on {tid}")
+    if not attempt.get("ok"):
+        return result({"result": "refused", "reason": "unavailable"}, f"run failed on {tid}")
+    try:
+        runcard.record_ran(root, tid, q["id"], attempt["digest"], attempt, by, via)
+    except LockBusy:
+        raise
+    except Refused as e:
+        line("The command ran from the phone, but its card could not be answered: " + str(e)[:120])
+        return result({"result": "refused", "reason": _refusal_reason(e)}, f"not answered on {tid}: {e}")
+    return result({"result": "applied", "summary": runcard.OK_LABEL}, f"ran the card's command on {tid}", tid)
+
+
+def _apply_run(
+    root: Path, tid: str, q: dict, digest: str, by: str, via: str, result, line, sent: tuple | None = None
+):
     """Run it now from a paired phone (ORCH-848): runcard.run checks the card is one of orch's own operations
     (the phone's safe list), the digest the phone was shown, and logs the attempt. A failure leaves it
     open."""
     from orch import runcard
 
+    hooks = {}
+    if sent:  # ORCH-4802: noted on the asked question before and after, so a second try never runs it again
+        qmid, answer_id = sent
+
+        def starting():
+            _set_asked(root, qmid, vran={"id": answer_id, "attempt": None}, vpending=answer_id)
+
+        def finished(attempt):
+            with contextlib.suppress(Refused, OSError):  # not noted: the second try says it is not known
+                _set_asked(root, qmid, vran={"id": answer_id, "attempt": attempt})
+
+        hooks = {"starting": starting, "finished": finished}
     try:
-        res = runcard.run(root, tid, q["id"], digest, by=by, person=True, via="phone")
+        res = runcard.run(root, tid, q["id"], digest, by=by, person=True, via="phone", **hooks)
+    except LockBusy:
+        raise
     except Refused as e:
         line("Run it now from the phone was not done: " + str(e)[:120])
         return result({"result": "refused", "reason": _refusal_reason(e)}, f"not run on {tid}: {e}")
@@ -2804,6 +2992,13 @@ def _note_with_files(note, saved: list[str]) -> dict:
     return note
 
 
+def _review_was(root: Path, tid: str, by: str) -> bool:
+    """The ticket left Review by this phone's own answer (not by someone on the computer meanwhile)."""
+    lines = history.lines(root, tickets.load(root, tid))
+    last = next((h for h in reversed(lines) if str(h.get("text", "")).startswith("Status review ->")), {})
+    return last.get("by") == by and last.get("via") == "phone"
+
+
 def _apply_review_answer(root: Path, msg: dict, asked: dict, final: bool = False) -> tuple[str, str | None]:
     """An answer to a review question. It acts only when ALL hold: it comes from a phone paired with this
     workspace (the relay-authenticated `from`, not a group-routed message), it answers THIS question message
@@ -2844,6 +3039,13 @@ def _apply_review_answer(root: Path, msg: dict, asked: dict, final: bool = False
             return f"accepted {tid} (via {via})", tid
         tickets.ask_for_changes(root, tid, ans, by, via=via, phone=frm, pid="p_" + str(msg["id"])[2:])
         return f"asked for changes on {tid} (via {via})", tid
+    except LockBusy:
+        if tickets.load(root, tid).get("status") == "review":  # ORCH-4802: nothing applied: try again
+            phone_view.reopen_review(root, tid, n, mid)
+            raise
+        if _review_was(root, tid, by):
+            return f"answered the review of {tid} (via {via})", tid
+        return f"not applied to {tid}: not the current review", None
     except Refused as e:
         with contextlib.suppress(Refused):
             tickets.note_history(
@@ -3105,6 +3307,8 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
             via,
             expected_question_digest=digest,
         )
+    except LockBusy:
+        raise  # ORCH-4802: not refused, only busy: the answer waits for the next pull
     except Refused as e:
         if _applied_ticket(root, msg):  # a crash after the write, before "seen": same answer, nothing to redo
             return f"answered {asked['question_id']} on {asked['ticket']} (via {via})", asked["ticket"]
@@ -3168,10 +3372,14 @@ def _apply_discard(root: Path, msg: dict, asked: dict) -> tuple[str, str | None]
             raise Refused(QUESTION_UNCHECKABLE)
         try:  # the digest again under the ticket lock: an edit since the check is never discarded unseen
             discard_question(root, tid, qid, by, via, reply_to, digest)
+        except LockBusy:
+            raise
         except Refused as e:
             if str(e) == tickets.QUESTION_CHANGED.format(qid=qid):
                 _ask_again(root, asked, reply_to)
             raise
+    except LockBusy:
+        raise
     except Refused as e:
         return f"not applied to {tid}: {e}", None
     return f"discarded {qid} on {tid} (via {via})", tid
@@ -3212,6 +3420,8 @@ def _card_plain(root: Path, msg: dict, asked: dict) -> tuple[str, str | None] | 
             digest=asked.get("question_digest"),
             person=True,  # a paired phone, checked above (ORCH-582: may answer a draft)
         )
+    except LockBusy:
+        raise
     except Refused as e:
         return f"not applied to {asked['ticket']}: {e}", None
     _to_waiting_agent(root, asked["ticket"], out, by)
@@ -4311,7 +4521,7 @@ def _phone_move(root: Path, msg: dict, who: str) -> str:
     row = next((e for e in inbox_sorted.items(root) if e["id"] == item), None)
     if row is None or row.get("from") != msg["from"] or not _sorted_general(row):
         return "refused: a move only of this phone's own texts in Chat"
-    r = inbox_chat.move(root, item, to, by="human:" + (who or "phone"))
+    r = inbox_chat.move(root, item, to, by="human:" + (who or "phone"), held=True)  # under relay.lock
     send_sorted(root, only={item})
     return inbox_chat.text(r)
 
@@ -4440,8 +4650,10 @@ def _allow_ticket(root: Path, mid: str) -> str | None:
 
 
 def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
-    """A delegate/start without an allow becomes a waiting ticket with the relay:allow question, once."""
-    if (tid := _allow_ticket(root, msg["id"])) is not None:
+    """A delegate/start without an allow becomes a waiting ticket with the relay:allow question, once. A
+    ticket an earlier pull made whose question was never asked (refused, or busy just then) gets it now."""
+    tid = _allow_ticket(root, msg["id"])
+    if tid is not None and not _unasked(root, tid):
         return tid
     v2 = isinstance(msg.get("v2"), dict)  # a command in the new format (commands.py, ORCH-2622)
     if v2:
@@ -4452,10 +4664,11 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
         peer = _shown_name(root, msg["from"], "another workspace")
     me = _shown_name(root, _cfg(root)["workspace"], "")
     task, by = _task_of(msg), _by_relay(msg["from"])
-    t = tickets.create(root, f"{peer} wants to: {task}"[:200], by)
-    tid = t["id"]
+    if tid is None:
+        tid = tickets.create(root, f"{peer} wants to: {task}"[:200], by)["id"]
     b = msg.get("body", {})
-    ext = {"origin": "workspace", "from": msg["from"], "allow_message": msg["id"]}
+    # unasked: our own note that the question is still to be asked; a question a person discards stays gone
+    ext = {"origin": "workspace", "from": msg["from"], "allow_message": msg["id"], "unasked": True}
     if named := _shown_name(root, msg["from"], ""):
         ext["from_name"] = named  # shown as who asked (Home: "<Name> asked"); a label only, never checked
     tickets.ext_set(root, tid, "relay", json.dumps(ext), by)
@@ -4472,6 +4685,11 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
         text = f"{peer} wants {me or 'this workspace'} to: {task}. Allow it?"
     else:  # RP4 A: who it is from, the task, their own words, and what allowing it does
         said = clean_untrusted(str(b.get("text") or b.get("note") or ""), 300)
+        if said:  # ORCH-4802: words the secret check refuses are left out, so the person can still answer
+            try:
+                secretscan.refuse_if_secret_in(root, {"text": said}, "question", verb="saved")
+            except Refused:
+                said = "(Their words are not shown: they look like they hold a password or token.)"
         text = (
             f"Task from {peer}: {task}"
             + (f'\n\n"{said}"' if said and said != task else "")
@@ -4482,6 +4700,8 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
     if v2:
         options = commands.options(root, msg)
     _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:allow", action=json.dumps(action))
+    with contextlib.suppress(Refused, OSError):
+        tickets.ext_set(root, tid, "relay", json.dumps({"unasked": False}), by)
     if v2:
         with contextlib.suppress(Refused, OSError):
             commands.note(root, msg, "waiting")  # its card now waits for the person, here and on the phones
@@ -4496,6 +4716,19 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
     ):  # a task from a group: the host hears "waiting for approval", our phones the question
         _group_waiting(root, msg, tid)
     return tid
+
+
+def _unasked(root: Path, tid: str) -> bool:
+    """An open ticket made for a message's allow question that never got it (ORCH-4802). Not the ticket of a
+    task that was allowed: that one has the message under `message`."""
+    t = tickets.load(root, tid)
+    ext = t.get("ext", {}).get("relay") or {}
+    return (
+        ext.get("unasked") is True
+        and t.get("status") not in tickets.CLOSED
+        and "message" not in ext
+        and not any(q.get("kind") == "relay:allow" for q in t.get("questions") or [])
+    )
 
 
 def _group_waiting(root: Path, msg: dict, tid: str) -> None:
@@ -5128,7 +5361,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                             _phone_try_again(root, m["id"])
                             continue  # not marked seen: the next pull tries again (the last one finishes it)
                         except (Refused, OSError, ValueError, KeyError, TypeError) as e:
+                            if not _bad_message(e):
+                                raise  # not a bad message: tried again
                             note = f"not saved in the Inbox: {clean_untrusted(str(e), 200)}"
+                            _note_set_aside(root, m, _why_not_used(e))
                         auto = True
                         _mark_seen(root, m["id"])  # last
                 if not auto:
@@ -5145,7 +5381,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                             continue  # not marked seen: the next pull tries again (the last one finishes it)
                         except (Refused, OSError, ValueError, KeyError, TypeError) as e:
                             # one bad message never blocks the ones behind it: it is marked seen with a note
+                            if not _bad_message(e):
+                                raise  # not a bad message: tried again
                             note = f"could not use this phone message: {clean_untrusted(str(e), 200)}"
+                            _note_set_aside(root, m, _why_not_used(e))
                         auto = True
                         _mark_seen(root, m["id"])  # last
             elif typ == "text" and _is_watch(m):
@@ -5159,7 +5398,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                         except (OSError, LockBusy):
                             continue  # not marked seen: the next pull tries again (idempotent)
                         except (Refused, ValueError, KeyError, TypeError) as e:
+                            if not _bad_message(e):
+                                raise  # not a bad message: tried again
                             note = f"could not use this watch text: {clean_untrusted(str(e), 200)}"
+                            _note_set_aside(root, m, _why_not_used(e))
                         auto = True
                         _mark_seen(root, m["id"])  # last
                 if not auto:
@@ -5167,6 +5409,14 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 from orch import watch
 
                 watch.after(root, todo)  # after relay.lock is released: the ack, and a start
+            elif typ == "control" and m.get("body", {}).get("control") == "not_delivered":
+                with locked(root):  # ORCH-4802: the relay dropped a message of ours never confirmed
+                    if m["id"] not in seen(root):
+                        note = _apply_not_delivered(root, m)
+                        auto = True
+                        _mark_seen(root, m["id"])  # last
+                if not auto:
+                    continue  # another reader handled it meanwhile
             elif _is_receipt(m):
                 with locked(root):  # ORCH-2348: what the other workspace did with a message of ours
                     if m["id"] not in seen(root):
@@ -5190,7 +5440,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                             continue
                         except (Refused, ValueError, KeyError, TypeError) as e:
                             # one bad message never blocks the ones behind it: it is marked seen with a note
+                            if not _bad_message(e):
+                                raise  # not a bad message: tried again
                             note = f"could not pass on this message: {clean_untrusted(str(e), 200)}"
+                            _note_set_aside(root, m, _why_not_used(e))
                         auto = True
                         _mark_seen(root, m["id"])  # last
                 if auto and applied:  # after relay.lock is released: the sender hears where it went
@@ -5205,7 +5458,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                         except (OSError, LockBusy):
                             continue  # not marked seen: the next pull tries again (idempotent by id)
                         except (Refused, ValueError, KeyError, TypeError) as e:
+                            if not _bad_message(e):
+                                raise  # not a bad message: tried again
                             note = f"could not note this status: {clean_untrusted(str(e), 200)}"
+                            _note_set_aside(root, m, _why_not_used(e))
                         auto = True
                         _mark_seen(root, m["id"])  # last
             elif typ == "refresh-hint" and (
@@ -5238,24 +5494,42 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 and is_peer_status(root, m)
             ):
                 continue  # another reader handled it meanwhile
+        except LockBusy:
+            continue  # another writer holds it right now: not marked seen, the next pull tries again
+        except Transient:  # e.g. a group's file the relay cannot serve just now
+            _phone_try_again(root, m["id"])
+            continue
         except OSError as e:
             # ORCH-3981: a file it needs is locked right now (inbox-seen.json, a ticket): not marked seen, the
             # next pull handles it (every step is idempotent by id); the messages behind it still go
             log_send_failure(root, "handling a received message", e)
             continue
-        except (KeyError, TypeError, StopIteration, ValueError) as e:
-            # one bad message never blocks the queue: it is marked seen with a note, not handled again
-            note, auto = f"could not read this message: {clean_untrusted(str(e), 200)}", True
-            with contextlib.suppress(Refused, OSError, KeyError, TypeError):
+        except Exception as e:  # noqa: BLE001 - ORCH-4802: no message ever stops the ones behind it
+            if _temporary(e):
+                continue  # the relay did not answer while it was handled: the next pull tries again
+            if not _bad_form(e) and not _tried_enough(root, m["id"]):
+                log_send_failure(root, "handling a received message", e)
+                continue  # not marked seen: the next pull tries again
+            why = _why_not_used(e)
+            note, auto, applied = f"set aside, not handled: {why}", True, None
+            try:
                 with locked(root):
                     _mark_seen(root, m["id"])
+            except (Refused, OSError, KeyError, TypeError) as later:
+                log_send_failure(root, "setting a received message aside", later)
+                continue  # not noted as handled: the next pull meets it again
+            _note_set_aside(root, m, why)
+            _tell_not_taken(root, m)
+        allowed_now = None
+        with contextlib.suppress(Refused, OSError, AttributeError, KeyError, TypeError, ValueError):
+            allowed_now = _allowed_or_made(root, m)
         out.append(
             {
                 "message": m,
                 "note": note,
                 "auto": auto,
                 "applied": applied,
-                "allowed": _allowed_or_made(root, m),
+                "allowed": allowed_now,
             }
         )
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
@@ -5327,6 +5601,7 @@ def receipt_label(rec) -> str | None:
         "allowed": ALLOWED,
         "failed": NOT_STARTED,
         "result": FINISHED,
+        "not_delivered": NOT_DELIVERED,
     }.get(rec.get("state"))
 
 
@@ -5508,6 +5783,56 @@ def _apply_receipt(root: Path, m: dict, e: dict) -> str:
                 by=tickets.SYSTEM,
             )
     return f"{who}: {label}"
+
+
+NOT_DELIVERED = "Not confirmed"  # the relay knows only that no receipt of it arrived
+
+
+def _apply_not_delivered(root: Path, m: dict) -> str:
+    """Under relay.lock (ORCH-4802): the relay dropped messages of ours after 90 days without the
+    receiver confirming them. Kept with the receipts (the conversation reads Not confirmed) and said once
+    on each ticket."""
+    from orch import relay_view
+
+    named = m.get("body", {}).get("ids")
+    ids = {str(i) for i in named} if isinstance(named, list) else {str(m.get("reply_to"))}
+    lost = {x["id"]: x for x in relay_view._sent(root) if x.get("id") in ids and not x.get("update")}
+    if not lost:
+        return "a note about a message this workspace did not send"
+    at = tickets.now()
+    told: dict = {}
+
+    def keep(data):
+        for i, e in lost.items():
+            old = data["got"].get(i)
+            read = data["read"].get(e["to"])
+            seen_by_them = str(read.get("at") or "") if isinstance(read, dict) else ""
+            # a receipt or read mark that says more than Delivered stays: their answer to our ack was lost,
+            # not the message
+            if isinstance(old, dict) and old.get("state") != "delivered":
+                continue
+            if len(seen_by_them) == 20 and not _later(e.get("at"), seen_by_them):
+                continue
+            data["got"][i] = {"state": "not_delivered", "at": at, "from": e["to"]}
+            told[i] = e
+
+    _receipts_edit(root, keep)
+    if not told:
+        return "a note that a message was not confirmed: their receipt is here already"
+    lost = told
+    first = next(iter(lost.values()))
+    who = _shown_name(root, first["to"], "the other workspace")
+    what = "Message" if len(lost) == 1 else f"{len(lost)} messages"
+    line = f"{what} to {who}: {NOT_DELIVERED} as received in 90 days"
+    for tid in {e["ticket"] for e in lost.values() if isinstance(e.get("ticket"), str)}:
+        with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+            tickets.apply_op(
+                root,
+                tid,
+                lambda t: tickets.add_history(t, RECEIPT_BY, line, "relay"),
+                by=tickets.SYSTEM,
+            )
+    return line
 
 
 READ = "Read"  # ORCH-3017: their person read the conversation up to this message (relay-api.md "Receipts")
@@ -6592,9 +6917,11 @@ def _group_step(root: Path, m: dict) -> dict | None:
         return None
     try:
         res = chat_groups.receive(root, m)
-    except Transient:
+    except (Transient, LockBusy):
         raise
     except (Refused, OSError, KeyError, TypeError, ValueError) as e:
+        if not _bad_message(e):
+            raise
         return {
             "handled": True,
             "auto": True,
@@ -6701,7 +7028,11 @@ def _allowed_or_made(root: Path, msg: dict) -> str | None:
 
 def done(root: Path, mid: str) -> dict:
     """Under the lock: an allowed delegate/start gets its ticket (the one for this message if it exists),
-    then the id is written to seen LAST. Running it twice gives the same ticket (inbox rule 2)."""
+    then the id is written to seen LAST. Running it twice gives the same ticket (inbox rule 2).
+    A message that was set aside is handled already: only its note goes (ORCH-4802)."""
+    if mid in set_aside(root):
+        _edit_set_aside(root, lambda data: data.pop(mid, None))
+        return {"id": mid, "new": False, "ticket": None}
     msg = load_message(root, mid)
     with contextlib.suppress(Refused):
         apply_allow_answers(root)
@@ -6731,7 +7062,7 @@ def done(root: Path, mid: str) -> dict:
                 commands.open_chat_done(root, msg, tid)  # orch adds the members itself (ORCH-2678)
             res["ticket"] = tid
         _mark_seen(root, mid)
-        return res
+    return res
 
 
 def _ticket_for(root: Path, msg: dict) -> str:

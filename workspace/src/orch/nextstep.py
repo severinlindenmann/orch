@@ -759,6 +759,7 @@ HINTS = {
         else "nothing new; carry on with your ticket."
     ),
     "relay done": "orch relay inbox",
+    "relay act": "orch relay inbox",
     "relay update-request": lambda d, a: (
         "the person answers the card on the ticket; carry on, orch replies to the sender by itself"
         if (d or {}).get("state") == "asking"

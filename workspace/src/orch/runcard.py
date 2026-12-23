@@ -627,6 +627,8 @@ def run(
     confirmed: bool = False,
     timeout: float = TIMEOUT,
     terminal: bool = False,
+    starting=None,
+    finished=None,
 ) -> dict:
     """Run a run card's command for the person and answer it. Returns {ok, exit, output, answered, ...}.
     A failure (exit not 0, a timeout, a setting that did not change) saves the attempt on the ticket and
@@ -634,6 +636,7 @@ def run(
     and the answer (review.decide refuses another answer while it is held)."""
     from orch import tickets
 
+    # starting(): right before the command (it raising means nothing ran); finished(attempt): right after it.
     attempt = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "by": by, "via": via, "ticket": tid,
                "question": qid}  # fmt: skip
     tickets.load(root, tid)  # a plain ticket id before the lock file is named after it
@@ -651,6 +654,8 @@ def run(
             return _start_signin(root, tid, qid, digest, spec, attempt, kind="cardrun")
         argv = [*_orch_argv(), *spec["argv"][1:], "--by", by] if spec["class"] == "orch" else [
             spec["exe"], *spec["argv"][1:]]  # fmt: skip
+        if starting:
+            starting()
         code, out, secs = _exec(argv, Path(spec["cwd"]), timeout)
         out = masked(root, out)
         ok, reason = code == 0, None
@@ -664,6 +669,8 @@ def run(
         why = error_words(reason, code, spec)
         tail = _tail(out)
         attempt.update(exit=code, secs=round(secs, 1), ok=ok, output=tail, reason=reason)
+        if finished:
+            finished(attempt)
         _log(root, attempt)
         with contextlib.suppress(Refused, OSError):
             tickets.note_history(root, tid, by, f"Ran the card's command ({'ok' if ok else 'failed'}): "
@@ -671,16 +678,23 @@ def run(
         if not ok:
             _save_attempt(root, tid, qid, attempt, why)
             return {"ok": False, "exit": code, "output": tail, "error": why, "answered": False}
-        d = {
-            "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
-            "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,
-            "ran": {"at": attempt["at"], "exit": code, "secs": attempt["secs"], "output": tail,
-                    "digest": digest},
-        }  # fmt: skip
-        tickets.answer(root, tid, qid, OK_LABEL, by, via, expected_question_digest=digest, decision=d,
-                       person=True, ran=True)  # fmt: skip
-        _save_attempt(root, tid, qid, attempt, None)
+        record_ran(root, tid, qid, digest, attempt, by, via)
     return {"ok": True, "exit": code, "output": tail, "answered": True}
+
+
+def record_ran(root: Path, tid: str, qid: str, digest: str, attempt: dict, by: str, via: str) -> None:
+    """Answer a card whose command ran and worked. Never runs anything."""
+    from orch import tickets
+
+    d = {
+        "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
+        "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,
+        "ran": {"at": attempt["at"], "exit": attempt["exit"], "secs": attempt["secs"],
+                "output": attempt["output"], "digest": digest},
+    }  # fmt: skip
+    tickets.answer(root, tid, qid, OK_LABEL, by, via, expected_question_digest=digest, decision=d,
+                   person=True, ran=True)  # fmt: skip
+    _save_attempt(root, tid, qid, attempt, None)
 
 
 def _checked(
