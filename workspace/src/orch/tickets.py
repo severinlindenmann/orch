@@ -21,7 +21,20 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import config, diag, history, net, ownerpick, people, personid, procs, saferead, syncgate, term
+from orch import (
+    config,
+    diag,
+    history,
+    macheld,
+    net,
+    ownerpick,
+    people,
+    personid,
+    procs,
+    saferead,
+    syncgate,
+    term,
+)
 from orch.errors import LockBusy, Refused, SecretInTicket
 from orch.session_ids import SESSION_ID_RE as SESSION_ID_RE
 from orch.session_ids import valid_session_id
@@ -887,8 +900,9 @@ def apply_op(
     """person_click: a person's click on the dashboard or a phone, whatever tool started that server.
     keep_revision: a background note nobody edits on a page (where Prepare stands) keeps the revision, so
     a person's edit of what they saw is not refused as changed meanwhile (ORCH-741).
-    closed_ok(ticket) -> bool: a write the closed-ticket guard lets through on a done/dropped ticket (only
-    switching an add-on's repeat off, #2051); checked under the lock on the stored ticket.
+    closed_ok(ticket) -> bool: a write the closed-ticket guard lets through on a done/dropped ticket
+    (switching an add-on's repeat off, #2051; taking one's own question back, ORCH-4727); checked under the
+    lock on the stored ticket.
     Every attempt leaves one decision event in the debug log (diag.md): ticket.op_applied or
     ticket.op_refused (actor, op, status and revision before/after, the refusing guard; no ticket text)."""
     info: dict = {"person_click": person_click, "keep_revision": keep_revision, "closed_ok": closed_ok}
@@ -2084,6 +2098,18 @@ def kind_label(ticket: dict) -> str:
     return KINDS[k] if k else "unsorted"
 
 
+def _waits_on_open_kids(root: Path, ticket: dict, by: str) -> bool:
+    """ORCH-4302: a helper finished a ticket whose sub-tickets are still open: it stays in sight and waits for
+    them (True); the last sub-ticket sends it on (kids_finished)."""
+    kids = _kids_count(root, ticket["id"])
+    if not kids["open"]:
+        return False
+    if not waits_for_kids(ticket):  # asked again while it waits: no second line
+        ticket["waiting_on"] = {"kind": "tickets", "ref": ticket["id"]}
+        add_history(ticket, by, f"{by} sent it on; {KIDS_WAIT.format(**kids)}")
+    return True
+
+
 def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool = False) -> tuple[str, str]:
     """person: a signed-in person (the dashboard's one-time grant); only then does a ticket that carries a
     draft become Done (ORCH-582). An agent's Done goes to Review instead, also with agents may finish on."""
@@ -2097,6 +2123,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
         if by.startswith("agent:"):
             _check_not_too_early(root, ticket)
             _check_can_finish(ticket, root)
+            if _waits_on_open_kids(root, ticket, by):  # ORCH-4615: a draft epic waits like any other
+                return "waiting", by
             add_history(ticket, by, f"{by} finished the work and sent it to Review: {DRAFT_TO_CHECK}")
             return "review", by
         ownerpick.refuse_ticket(ticket, person)
@@ -2104,11 +2132,7 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
         _check_not_too_early(root, ticket)
         if status == "done":
             _check_can_finish(ticket, root)
-        kids = _kids_count(root, ticket["id"])
-        if kids["open"]:  # ORCH-4302: the epic stays in sight and waits; the last sub-ticket sends it on
-            if not waits_for_kids(ticket):  # asked again while it waits: no second line
-                ticket["waiting_on"] = {"kind": "tickets", "ref": ticket["id"]}
-                add_history(ticket, by, f"{by} sent it on; {KIDS_WAIT.format(**kids)}")
+        if _waits_on_open_kids(root, ticket, by):
             return "waiting", by
     if status == "waiting" and by.startswith("agent:") and not hidden_kind(ticket):
         _check_waits_on_something(ticket)
@@ -2155,12 +2179,15 @@ def note_history(root: Path, tid: str, by: str, text: str, via: str | None = Non
     apply_op(root, tid, lambda ticket: add_history(ticket, by, text, via), by=by)
 
 
-def accept_review(root: Path, tid: str, by: str, via: str = "phone", *, person: bool = False) -> dict:
+def accept_review(
+    root: Path, tid: str, by: str, via: str = "phone", *, person: bool = False, open_kids: int = 0
+) -> dict:
     """A person accepts a ticket in Review: Review -> Done, like the dashboard's Accept. Refused for an agent
     (an agent in the environment, or any `by` that is not human:) and when the ticket is not in Review, so a
     second accept is refused. The relay's phone path calls it for an answer to the current review question
     (relay._apply_review_answer). person: a signed-in person or a paired phone; a ticket that carries a draft
-    is accepted only then, checked under the ticket's lock (ORCH-582)."""
+    is accepted only then, checked under the ticket's lock (ORCH-582). open_kids: how many open sub-tickets
+    the person was shown on the button they pressed; another number than now is refused (ORCH-4615)."""
     if not by.startswith("human:") or agent_tool():
         raise Refused("Only a person can accept.")
 
@@ -2172,9 +2199,18 @@ def accept_review(root: Path, tid: str, by: str, via: str = "phone", *, person: 
                 "This ticket is not waiting for your review. See what is: orch ticket list --status review"
             )
         ownerpick.refuse_ticket(ticket, person)
+        kids = _kids_count(root, ticket["id"])
+        if kids["open"] != open_kids:
+            raise Refused(
+                f"{kids_open_text(kids)}. Look at the card again, then answer."
+                if kids["open"]
+                else "Its sub-tickets are finished now. Look at the card again, then answer."
+            )
         ticket["status"] = "done"
         ticket["waiting_on"] = None
         add_history(ticket, by, "Status review -> done", via)
+        if kids["open"]:
+            add_history(ticket, by, f"Closed with {kids_open_text(kids)}; they stay open", via)
 
     return apply_op(root, tid, op, by=by)[0]  # apply_op takes the copy away (worktrees.on_closed)
 
@@ -2225,6 +2261,9 @@ def accept_for_owner(
         _check_can_finish(ticket, root)
         if _open_questions(ticket):
             raise Refused("A question on this ticket still waits for an answer.")
+        kids = _kids_count(root, ticket["id"])
+        if kids["open"]:  # ORCH-4615: only a person closes a ticket over its open sub-tickets
+            raise Refused(f"{kids_open_text(kids)}: only a person closes it before they are finished.")
         ticket["status"] = "done"
         ticket["waiting_on"] = None
         if auto is not None:
@@ -2463,6 +2502,9 @@ def ask_for_changes(
         raise Refused("Say what should change.")
     if len(note) > 2000:
         raise Refused("A note for changes is at most 2000 characters.")
+    from orch import phone_results
+
+    short = phone_results.cut_hidden(root, note, 200)
 
     def may_send_back(ticket) -> bool:
         return ticket["status"] == "review" or (not role and accepted_by_reviewer(root, ticket))
@@ -2480,7 +2522,7 @@ def ask_for_changes(
         if extra:
             add_history(ticket, by, extra, REVIEWER_VIA)
         said = line or (SENT_BACK_LINE if role else "Asked for changes: ")
-        add_history(ticket, by, said + note[:200], REVIEWER_VIA if role else via)
+        add_history(ticket, by, said + short, REVIEWER_VIA if role else via)
 
     from orch import runs  # runs imports tickets
 
@@ -2550,6 +2592,13 @@ def agent_stopped(
         if left:  # ORCH-4656: one of several waits woke it; the run ended, it waits on the others again
             ticket["status"], ticket["waiting_on"] = "waiting", wait_head(left)
             add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w) for w in left))
+            return True
+        if ticket.get("checklist") and children_wait(root, ticket):
+            # ORCH-4615: its own steps are done and only its sub-tickets are open: it waits for them. As Ready
+            # the dispatcher started a helper on it again and again with nothing to do.
+            ticket["status"], ticket["waiting_on"] = "waiting", {"kind": "tickets", "ref": ticket["id"]}
+            kids = _kids_count(root, ticket["id"])
+            add_history(ticket, by, f"The helper stopped; {KIDS_WAIT.format(**kids)}")
             return True
         ticket["status"] = "ready"
         ticket["waiting_on"] = None
@@ -4706,6 +4755,8 @@ def _output_tail(root: Path, source: str | None, tid: str | None = None) -> str 
         if real.is_relative_to(own) and not real.is_relative_to(Path(root).resolve()):
             base = own
     data = saferead.safe_read_tail(base, source, 8192)
+    if macheld.file_held(root, Path.cwd() / source):  # mac.md §2.1: the whole file, not only its end
+        raise Refused(f"The output file: {macheld.KEPT_TEXT}")
     return clean_untrusted(data.decode("utf-8", "replace"), 100_000)[-TAIL_MAX:]
 
 
@@ -5475,19 +5526,7 @@ def ask(
         expect_wait = start_when.pop("expect", None)
         act = {**(act or {}), "start_when": start_when}
     _guard_question(root, text, options, recommended, check)
-    no_secret(
-        root,
-        {
-            "text": text,
-            "options": list(options),
-            "recommended": recommended,
-            "because": because,
-            "if_wait": if_wait,
-            "facts": facts,
-            "ideas": ideas,
-        },
-        "question",
-    )
+    # ORCH-4718 (owner, 22 Dec): a question and its answer are saved with no password check
     for part in (
         text,
         *options,
@@ -5544,7 +5583,6 @@ def ask(
             from orch import cardcontext
 
             quoted = cardcontext.quote(root, ticket, said_ref)
-            no_secret(root, {"said": quoted["words"]}, "question")
         q = {
             "id": _next_id(ticket["questions"], "q"),
             "text": text.strip(),
@@ -5832,7 +5870,13 @@ def take_back(
         add_history(ticket, by, TAKEN_BACK + reason)
         return q
 
-    t, q = apply_op(root, tid, op, by=by)
+    def own(ticket) -> bool:  # ORCH-4727: who asked may settle its own open question on a closed ticket too
+        return any(
+            q.get("id") == qid and q.get("asked_by") == by and q.get("answer") is None
+            for q in ticket.get("questions") or []
+        )
+
+    t, q = apply_op(root, tid, op, by=by, closed_ok=own)
     if q is None:  # NO_WRITE: the same reason again
         q = next(x for x in t["questions"] if x["id"] == qid)
         return t, q, False
@@ -5958,7 +6002,6 @@ def answer(
     if not text.strip():
         raise Refused("An answer needs text. Write it: orch answer <ticket> <question> '<answer>'")
     text = text.strip()
-    no_secret(root, {"answer": text}, "answer")
 
     person_click = by.startswith("human:") and (via != "cli" or not agent_tool())
 
@@ -6759,18 +6802,32 @@ def run_started(root: Path, tid: str, run: str, agent: str) -> None:
 
 
 def run_ended(root: Path, tid: str, run: str) -> None:
-    """The run ended: its record gets the end time and its whole minutes. A run with no record (it never got
-    going) or one that ended already is left alone."""
+    """The run ended: its record gets the end time and its whole working minutes (ORCH-4717: a live session
+    that stood open over night is not work); the time from start to end where the agent tool keeps no
+    conversation. A run with no record (it never got going) or one that ended already is left alone."""
+    ended, minutes = now(), None
+    with contextlib.suppress(Exception):  # read before the ticket's lock is taken: a long file takes a moment
+        from orch import usage
+
+        t = load(root, tid)
+        r = _run_entry(t, run)
+        if r is not None and not r.get("ended"):
+            start, end = (
+                datetime.fromisoformat(str(x).replace("Z", "+00:00")).timestamp()
+                for x in (r["started"], ended)
+            )
+            minutes = max(0, round((end - start) / 60))
+            worked = usage.worked_seconds(root, t, start, end)
+            if worked is not None:
+                minutes = min(minutes, round(worked / 60))
 
     def op(t):
         r = _run_entry(t, run)
         if r is None or r.get("ended"):
             return NO_WRITE
-        r["ended"] = now()
-        with contextlib.suppress(TypeError, ValueError):
-            start = datetime.fromisoformat(str(r["started"]).replace("Z", "+00:00"))
-            end = datetime.fromisoformat(r["ended"].replace("Z", "+00:00"))
-            r["minutes"] = max(0, round((end - start).total_seconds() / 60))
+        r["ended"] = ended
+        if minutes is not None:
+            r["minutes"] = minutes
 
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 
@@ -7198,6 +7255,26 @@ ATTACH_ORIGINALS = {
     "odp": (b"PK\x03\x04",),
     "rtf": (b"{\\rtf",),
 }
+# ORCH-3941: a file `orch ticket attach` keeps (`any_type=True`: a helper's own result, or the person's file
+# from the dashboard, which attaches through that command) may be any other type too: a web page, code, a
+# notebook, an SVG, a zip, a data export. It is kept byte for byte; orch never opens or runs it, and the
+# dashboard shows it in its file viewer (a web page only in a sandboxed frame, every file under a sandbox
+# CSP) or hands it out as a download. The Inbox does the same for what a person puts on a ticket and for the
+# person's own drops (ORCH-4692, inbox_place.any_type). Files that run when a person opens them
+# (double-click) stay out: programs, installers, scripts Windows runs by itself, shortcuts, Office files with
+# macros. What is put on a ticket from outside with no person's click keeps the short lists above.
+ATTACH_REFUSED = frozenset(
+    {
+        *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
+        *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg", "reg", "url", "scf", "command", "jse"),
+        *("wsc", "msp", "appx", "appxbundle", "msixbundle", "appref-ms", "chm", "msc", "jnlp", "gadget"),
+        *("inf", "library-ms", "search-ms", "settingcontent-ms", "desktop", "diagcab", "iqy", "slk", "ws"),
+        *("pyw", "terminal", "workflow", "scpt", "ade", "adp", "mde", "accde"),
+        *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
+        *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "xla", "xlm", "xlw", "xll", "wll", "ppa"),
+        *("sldm",),
+    }
+)
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)
 LONG_TEXT = 1500  # a text longer than this is kept as a file (note.md); the Note stays short
 PASTED_NAME = "note.md"
@@ -7206,10 +7283,11 @@ LONG_TEXT_MAX = 500_000  # characters of a long text a new ticket keeps as note.
 LONG_TEXT_FIELD = "pasted text"
 
 
-def attach_name(hint, originals: bool = False) -> str:
+def attach_name(hint, originals: bool = False, any_type: bool = False) -> str:
     """The file name the SERVER keeps: the base name of the hint only, safe characters, an allowed type.
     A name from a browser or a phone is a hint, never a path. `originals`: a file a helper made (a
-    presentation, a document, a spreadsheet, a PDF) is allowed too."""
+    presentation, a document, a spreadsheet, a PDF) is allowed too. `any_type` (`orch ticket attach`,
+    the Inbox): any type but one that runs when opened (ATTACH_REFUSED, ORCH-3941)."""
     base = re.split(r"[\\/]", clean_untrusted(str(hint), 1000))[-1].strip().strip(". ")
     base = _name_chars(base)
     base = re.sub(r"\.{2,}", ".", base)
@@ -7219,13 +7297,21 @@ def attach_name(hint, originals: bool = False) -> str:
     allowed = ext in ATTACH_TEXT or ext in ATTACH_IMAGES or ext in ATTACH_AUDIO
     if originals and ext in ATTACH_ORIGINALS:
         allowed = True
+    if any_type:  # ORCH-3941: any type but one that runs when opened (ATTACH_REFUSED)
+        allowed = bool(re.fullmatch(r"[a-z0-9_-]{1,16}", ext)) and ext not in ATTACH_REFUSED
     if not dot or not stem.strip("._ -") or not allowed:
+        if any_type and dot and ext in ATTACH_REFUSED:
+            raise Refused(
+                "That kind of file cannot be attached: it runs when someone opens it (a program, an "
+                "installer, a shortcut or an Office file with macros). Save a document as docx, xlsx or "
+                "pptx, or zip the file."
+            )
+        if any_type:
+            raise Refused("That file needs a name with a type at the end, like report.html or data.csv.")
         if originals:
             raise Refused(
-                "That kind of file cannot be attached. Text files, pictures, voice recordings, PDF and "
-                "Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can. Any other file (a web "
-                "page, a table, code, a zip): put it in the ticket's artifacts folder (orch ticket "
-                "artifacts-dir <id>); it shows on the ticket by itself."
+                "That kind of file cannot be attached here. Text files, pictures, voice recordings, PDF "
+                "and Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can."
             )
         raise Refused("That kind of file cannot be attached. Text files, pictures and voice recordings can.")
     if stem.split(".")[0].lower() in _WIN_RESERVED:
@@ -7255,7 +7341,7 @@ def _check_attach(name: str, data) -> str:
         )
         if not ok:
             raise Refused("That recording is not what its name says.")
-    else:
+    elif ext in ATTACH_TEXT:
         if b"\x00" in data:
             raise Refused("That file is not plain text. Save it as plain text and add it again.")
         try:
@@ -7319,6 +7405,7 @@ def attach(
     folder: str | None = None,
     request: bool = False,
     originals: bool = False,
+    any_type: bool = False,
 ) -> dict:
     """The file is written under gate -> ticket lock; the history line (its own lock) comes after.
     Keep `data` as a file in .orch/tickets/<id>/artifacts/ (name picked by attach_name; a clash gets
@@ -7332,7 +7419,7 @@ def attach(
     ticket_path(root, tid)
     with _locked(root, tid):
         _refuse_closed_agent(root, tid, by)  # before the file is written
-        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else (), originals)
+        res = _attach_write(root, tid, hint, data, exact, (folder,) if folder else (), originals, any_type)
     text = f"Attached {res['name']}"
     # done before: only the history line may be missing (an earlier call was refused as busy after the file
     # was written); add it if it is not there
@@ -7394,10 +7481,17 @@ def note_results(root: Path, ticket: dict, by: str) -> None:
 
 
 def _attach_write(
-    root: Path, tid: str, hint, data: bytes, exact: str | None, sub: tuple = (), originals: bool = False
+    root: Path,
+    tid: str,
+    hint,
+    data: bytes,
+    exact: str | None,
+    sub: tuple = (),
+    originals: bool = False,
+    any_type: bool = False,
 ) -> dict:
     load(root, tid)  # the id has the shape of a ticket id and the ticket exists
-    name = attach_name(exact or hint, originals)
+    name = attach_name(exact or hint, originals, any_type)
     if exact and name != exact:
         raise Refused("That file name is not allowed.")
     ext = _check_attach(name, data)
@@ -7580,7 +7674,16 @@ def children_counts(all_: list[dict], tid: str) -> dict:
 
 
 def open_children(root: Path, tid: str) -> list[dict]:
-    return [k for k in children_of(list_all(root), tid) if k.get("status") not in CLOSED]
+    """The open sub-tickets of one ticket, by creation time: their rows of the ticket index (id, key, title,
+    status ...), as _kids_count counts them. Never a read of every ticket file (ORCH-4889: each Review card
+    over open sub-tickets read all 10,000 files: the Review cards took 37 s to build instead of under 1)."""
+    from orch import ticketindex
+
+    try:
+        kids = ticketindex.children(root, tid)
+    except (OSError, ValueError):
+        kids = children_of(list_all(root), tid)
+    return [k for k in kids if k.get("status") not in CLOSED]
 
 
 KIDS_WAIT = (
@@ -7598,9 +7701,15 @@ def _kids_count(root: Path, tid: str) -> dict:
     from orch import ticketindex
 
     try:
-        return ticketindex.children_counts(ticketindex.rows(root)).get(tid) or ticketindex.no_children()
+        kids = ticketindex.children(root, tid)
+        return ticketindex.children_counts(kids).get(tid) or ticketindex.no_children()
     except (OSError, ValueError):
         return ticketindex.no_children()
+
+
+def kids_open_text(kids: dict) -> str:
+    """ "5 of 6 sub-tickets still open" (the card, a refusal and the history say it in the same words)."""
+    return f"{kids['open']} of {kids['total']} sub-ticket{'' if kids['total'] == 1 else 's'} still open"
 
 
 def waits_for_kids(t: dict | None) -> bool:

@@ -60,7 +60,8 @@ Each service is checked: its process is alive and, when it has a port, it answer
 3 times in 10 minutes (a failed check, or the computer started it again by itself) it is Failing, and orch asks ONE
 question on the ticket that made it (a service without a ticket gets its own ticket "Services: <name> keeps
 stopping"): Restart, Stop or Look into it, Restart recommended. Never a second question while that one is open; when
-the service runs fine again for 10 minutes, orch takes the question back.
+the service runs fine again for 10 minutes, orch takes the question back. When that ticket is closed meanwhile, orch
+takes the question back there and asks it on the "Services: <name> keeps stopping" ticket.
 The person answers the question on the ticket. The next `check` reads the answer and acts on it once: Restart restarts
 the service, Stop stops it, Look into it changes nothing and only notes it on the ticket (no new question until the
 service runs fine again for 10 minutes and then fails again). `list --json` shows `health`, `failing` and the open
@@ -75,6 +76,9 @@ Services is turned on); nobody sets up a repeat. See or start it:
 
     orch services status
     orch services start             # without a service id: the regular check
+
+**After an orch update** nothing is needed: a service that ran before runs again, and one that is orch's own program
+(a shared folder, an `orch ...` command) is restarted so it uses the new code. Others keep running untouched.
 
 **Read the log** (the last 20 lines; secrets are shown as ••••••)
 

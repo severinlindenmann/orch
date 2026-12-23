@@ -24,6 +24,7 @@ diag_incident = lazy("orch.diag_incident")
 fields = lazy("orch.fields")
 helptext = lazy("orch.helptext")
 history = lazy("orch.history")
+macheld = lazy("orch.macheld")
 net = lazy("orch.net")
 nextstep = lazy("orch.nextstep")
 onesend = lazy("orch.onesend")
@@ -541,6 +542,7 @@ ADVANCED_TOP = {
     "space",  # ORCH-4222: --help-all only (people will use the Spaces page)
     "activity",  # ORCH-4231: --help-all only (people will use the Pulse page)
     "mcp",  # ORCH-4405: --help-all only (people use the Skills page)
+    "lock",  # ORCH-4723: --help-all only (helpers use it, from the skill)
     "agents",
     "config",
 }
@@ -724,7 +726,7 @@ LONG_STDIN_MAX = (
 )  # a new ticket's texts with a long text (ORCH-4312): 500000 characters at most
 
 
-def _ticket_texts_stdin(edit: bool = False) -> dict:
+def _ticket_texts_stdin(root: Path, edit: bool = False) -> dict:
     """{"title", "note"?, "done_when"?, "long_text"?} for `orch ticket new --texts-stdin` (ORCH-3417).
     Refused unless stdin holds a JSON object with a text title and only these texts. `long_text` (ORCH-4312,
     new only): a text kept as note.md on the ticket, checked for secrets with the others. A refusal never
@@ -735,6 +737,7 @@ def _ticket_texts_stdin(edit: bool = False) -> dict:
     shape = '{"title": "...", "note": "...", "done_when": "..."}'
     if len(raw) > limit:
         raise Refused("The texts on stdin are too long.")
+    macheld.refuse_if_held(root, raw, "stdin")  # mac.md §2.1: the texts become part of the ticket
     try:
         data = json.loads(raw.decode("utf-8")) if raw.strip() else None
     except (ValueError, RecursionError):  # RecursionError: `[[[[...` nested too deep
@@ -1434,6 +1437,7 @@ _PARSERS = (
     "cli_space",
     "cli_activity",
     "cli_mcp",
+    "cli_lock",
 )
 _OWNER = {
     **dict.fromkeys(("init", "work-check", "tokens", "changes", "triage", "update"), "_leading_parsers"),
@@ -1472,6 +1476,7 @@ _OWNER = {
     "space": "cli_space",
     "activity": "cli_activity",
     "mcp": "cli_mcp",
+    "lock": "cli_lock",
 }
 _RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name
 
@@ -1780,7 +1785,7 @@ def run(args: argparse.Namespace) -> None:
         if args.texts_stdin:  # ORCH-3417: a refused password in a text never shows in the process list
             if title is not None or args.note or args.done_when:
                 raise Refused("With --texts-stdin the title, note and done-when come only on stdin.")
-            texts = _ticket_texts_stdin()
+            texts = _ticket_texts_stdin(root)
             title = texts.pop("title")
             long_text = texts.pop("long_text", None)
             fields.update(texts)
@@ -1997,7 +2002,7 @@ def run(args: argparse.Namespace) -> None:
         if args.texts_stdin:  # ORCH-3417: a refused password in a text never shows in the process list
             if args.title is not None or args.note is not None or args.done_when is not None:
                 raise Refused("With --texts-stdin the title, note and done-when come only on stdin.")
-            texts = _ticket_texts_stdin(edit=True)
+            texts = _ticket_texts_stdin(root, edit=True)
             args.title = texts.pop("title", None)
             fields.update(texts)
         kept = None
@@ -2098,9 +2103,10 @@ def run(args: argparse.Namespace) -> None:
         t = tickets.tidy(root, args.id, args.title, by(), fields, args.description, est, extra, args.kind)
         _out(args, t, f'Tidied: "{t["title"]}"')
     elif cmd == "ticket" and sub == "found":
-        raw = sys.stdin.read() if not term.is_terminal(sys.stdin) else ""
+        raw = sys.stdin.buffer.read() if not term.is_terminal(sys.stdin) else b""
+        macheld.refuse_if_held(root, raw, "stdin")  # mac.md §2.1: it becomes part of the ticket
         try:
-            data = json.loads(raw) if raw.strip() else None
+            data = json.loads(raw.decode("utf-8")) if raw.strip() else None
         except ValueError:
             raise Refused(
                 'What I found is read as JSON from stdin: {"sources": [{"name": ..., "link": ..., '
@@ -2194,6 +2200,7 @@ def run(args: argparse.Namespace) -> None:
                 folder=folder,
                 request=args.request,
                 originals=True,
+                any_type=True,  # ORCH-3941: a helper's result or the person's own file, any type
             )
             _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
     elif cmd == "ticket" and sub == "artifacts-dir":

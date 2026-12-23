@@ -237,10 +237,10 @@ To keep a text file, a picture or a file you made (pptx, docx, xlsx, pdf) with a
 
 **The work needs a bigger model**
 
-orch starts a ticket on Opus unless it is clearly a small, mechanical fix (a typo, a word, a label, one
-line), which starts on Sonnet; design, look, layout, concept, security and feature work always start on
-Opus, and the ticket shows in one line why. When your plan shows design, security or several parts, or you
-failed twice at the same problem, move the ticket up; one history line says why:
+orch starts every ticket on Sonnet. It picks Opus itself only when the kind of work is a draft or design, the
+ticket holds several tickets, or its plan has 8 or more open tasks; the ticket shows in one line why. Once your
+tasks are written, judge the plan yourself: when the work itself is design, security or several parts, or you
+failed twice at the same problem, move the ticket up (a word in the text is no reason); one history line says why:
 
     orch ticket model <id> up --why "<what makes it hard, a few plain words>"
 
@@ -366,6 +366,16 @@ time just to look whether a pull request merged or a ticket finished: every such
 Told to stand down or to stay out of a ticket: stop working on it and say so in one line. While another live
 session works on that ticket, orch sends you no reminders and starts no second helper on it. When nobody else
 does, mark it: `orch wait <id> --on "external:<who does it>"` (quiet, no reminders until it is cleared).
+
+**Take turns on a shared thing** (a signed-in browser, a mailbox, an app other helpers also change)
+
+    orch lock take browser:<name> --ticket <id>   # waits up to 90 s for its turn; exit 2 = still taken: do other steps, try again
+    orch lock free browser:<name>                 # right after the step, not at the end of the ticket
+    orch lock list                                # what is in use now; use the name that is already there
+
+Names: `browser:<name>`, `mailbox:<name>`, `deploy:<app>`. Take `deploy:<app>` before your first edit of an app's shared
+files and keep it until the deploy is out, so nobody ships your half-done files. A lock ends by itself after 15 minutes
+(`--for 1h`, at most 2h; take it again to keep it), when your session ends or when the ticket goes to Review.
 
 **Sub-tickets**
 

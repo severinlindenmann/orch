@@ -1365,8 +1365,19 @@ def _connected(root: Path, ws: str, need: tuple[str, ...] = ("text",)) -> dict:
     return e
 
 
-def _line(text, n: int) -> str:
-    return " ".join(phone_view.redact(str(text)).split())[:n]
+def _line(text, n: int, h=None) -> str:
+    """One line of at most n characters. `h` (phone_results.value_hider) also hides each saved key, before the
+    cut: half a key is one the check at the send does not know (ORCH-4804)."""
+    t = str(text) if h is None else h.hide_text(str(text))
+    t = phone_view.redact(t)
+    return " ".join((t if h is None else h.hide_text(t)).split())[:n]
+
+
+def _group_text(root: Path, text: str) -> str:
+    """A group message as its history line; one that is cut gets its saved keys hidden first (ORCH-4804)."""
+    from orch import phone_results
+
+    return phone_results.cut_hidden(root, f"Group: {text}", 2000)
 
 
 def _wire(g: dict, seq: int | None = None) -> dict:
@@ -2064,15 +2075,18 @@ def card_of_ticket(root: Path, tid: str) -> dict | None:
         return None
     q = next((x for x in t.get("questions", []) if x.get("answer") is None and x.get("kind") is None), None)
     items = t.get("checklist") or []
+    from orch import phone_results
+
+    h = phone_results.value_hider(root)
     card = {
         "ticket": t["id"],
         "key": t.get("key") or "",
         "title": _line(t["title"], TITLE_MAX) or "Ticket",
         "status": t.get("status") or "open",
         "summary": _line(t.get("summary") or "", 280),
-        "question": {"question_id": q["id"], "text": _line(q["text"], 500)} if q else None,
+        "question": {"question_id": q["id"], "text": _line(q["text"], 500, h)} if q else None,
         "checklist": [
-            {"text": _line(c.get("text", ""), 200) or "-", "done": bool(c.get("done"))}
+            {"text": _line(c.get("text", ""), 200, h) or "-", "done": bool(c.get("done"))}
             for c in items[:CARD_CHECKLIST]
         ],
         "done": sum(1 for c in items if c.get("done")),
@@ -2417,7 +2431,7 @@ def say(
             item = _wake_host_helper(root, g, who, text)
         _note_asks(g, oid, origin, named, item)
         names = [g["members"][ws].get("name") or ws for ws in named]
-    _history(root, tid, who, f"Group: {text}"[:2000], chat=True, mid=oid)
+    _history(root, tid, who, _group_text(root, text), chat=True, mid=oid)
     out = {"group": gid, "seq": seq, "origin": oid, "errors": errors, "asked": names}
     if not named:
         out["hint"] = QUIET_HINT
@@ -2849,7 +2863,7 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
         _history(root, g["ticket"], f"agent:{_line(name, 60)}", f"Task for {name}: {task['status']}")
     else:
         _history(
-            root, g["ticket"], f"agent:{_line(name, 60)}", f"Group: {text}"[:2000], chat=True, mid=m["id"]
+            root, g["ticket"], f"agent:{_line(name, 60)}", _group_text(root, text), chat=True, mid=m["id"]
         )
     update = b.get("update") if isinstance(b.get("update"), dict) else None
     if update:

@@ -422,6 +422,15 @@ def clash(root: Path, name: str) -> str | None:
     return f"An add-on named {name} is already on this computer (from {where}). Give this one another name."
 
 
+def not_here(name: str) -> bool:
+    """No add-on `name` for this workspace, when it is none made here (is_own is False): orch does not ship
+    it, and this computer has none, or only one made in another workspace (ORCH-4743)."""
+    if addons._is_path(name) or name in addons.CORE_ADDONS or name in addons.SHIPPED_ADDONS:
+        return False
+    e = _entry(name)
+    return e is None or isinstance(e.get("own"), dict)
+
+
 def turn_on(root: Path, name: str, yes: bool = False, expect: str | None = None) -> dict:
     """The person's yes: copy the folder into the guarded home, record the yes for this workspace on this
     computer, turn it on. `expect`: the content hash of the card the person read (refused when it differs)."""

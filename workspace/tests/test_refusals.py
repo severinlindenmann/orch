@@ -148,7 +148,7 @@ def test_what_i_found_that_is_too_long(proj, run, tid, helper, monkeypatch):
 
     def found(n):
         text = json.dumps({"sources": [{"name": "Mail", "lines": "x" * n}]})
-        monkeypatch.setattr("sys.stdin", io.StringIO(text))
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(text.encode("utf-8"))))
 
     found(301)
     _, lines = _refused(run, "ticket", "found", tid)

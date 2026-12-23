@@ -118,6 +118,8 @@ def _strings(code: types.CodeType):
 
 def _module_strings(g: dict):
     for k, v in list(g.items()):
+        if issubclass(type(v), types.ModuleType):  # not isinstance(v, str): that alone loads a lazy module
+            continue
         if isinstance(v, str):
             if k.isupper():  # a constant; any other text of a module may be a value it read (a path, a name)
                 yield v
@@ -149,7 +151,10 @@ def _pieces(e: BaseException):
 
 
 def _ours(m) -> bool:
-    return isinstance(m, types.ModuleType) and str(getattr(m, "__name__", "")).startswith("orch.")
+    # a lazy module nobody used yet has no part in the refusal; reading anything of it would load it
+    if not isinstance(m, types.ModuleType) or type(m).__name__ == "_LazyModule":
+        return False
+    return str(getattr(m, "__name__", "")).startswith("orch.")
 
 
 def template(e: BaseException) -> str:

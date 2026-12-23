@@ -133,6 +133,21 @@ def add_parsers(sub, common) -> None:
     x.add_argument(
         "--replace", metavar="ID", help="swap the content of this file (f_...), the link stays the same"
     )
+    g = x.add_mutually_exclusive_group()
+    g.add_argument(
+        "--preview",
+        choices=("page", "pixelate"),
+        help="page: show the first page of a PDF in chats; pixelate: show a picture as a rough mosaic",
+    )
+    g.add_argument("--no-preview", action="store_true", help="chats show only that it is a private file")
+    x.add_argument(
+        "--preview-text", metavar="TEXT", help="one line under the title in chats, not encrypted (up to 160)"
+    )
+    x = pub.add_parser("preview", parents=[common], help="take the chat preview of a shared file away")
+    x.add_argument("id")
+    x.add_argument(
+        "--off", action="store_true", required=True, help="the link stays, chats show a private card"
+    )
     x = pub.add_parser("extend", parents=[common], help="keep a shared file longer (same link)")
     x.add_argument("id")
     x.add_argument("--days", type=int, required=True, help="from today, 1-90 (never shorter than now)")
@@ -722,7 +737,15 @@ def _run_publish(args, root: Path, out) -> None:
     elif sub == "file":
         with net.working(f"Encrypting and uploading {Path(args.path).name}"):
             r = publish.share_file(
-                root, Path(args.path), args.days, args.permanent, args.note, args.replace, args.ticket
+                root,
+                Path(args.path),
+                args.days,
+                args.permanent,
+                args.note,
+                args.replace,
+                args.ticket,
+                preview="off" if args.no_preview else args.preview,
+                preview_text=args.preview_text,
             )
         out(
             args,
@@ -730,7 +753,16 @@ def _run_publish(args, root: Path, out) -> None:
             f"{'Replaced' if args.replace else 'Shared'} {r['name']} ({_size(r['size'])}), "
             f"{_exp(r['expires_at'])}. Open this link:\n{r['link']}"
             + (f"\nFiles: {', '.join(r['files'])}" if r.get("files") else "")
-            + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else ""),
+            + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else "")
+            + _preview_line(r["preview"], r["id"]),
+        )
+    elif sub == "preview":
+        r = publish.preview_off(root, args.id)
+        out(
+            args,
+            r,
+            f"Preview removed from {r.get('name') or args.id}. The link still works. "
+            "Chat apps that already showed the preview may keep it.",
         )
     elif sub == "extend":
         r = publish.extend(root, args.id, args.days)
@@ -861,6 +893,17 @@ def _run_publish(args, root: Path, out) -> None:
         out(args, {"ok": True, "deleted": args.id}, f"Deleted the {kind} {args.id}.")
     elif sub == "env":
         _run_env(args, root, out)
+
+
+def _preview_line(p: dict, ident: str) -> str:
+    """What chats show for the link, with the picture to look at."""
+    if p["on"]:
+        pic = f" Picture: {p['file']}." if p.get("file") else ""
+        return (
+            f'\nChats show a preview, not encrypted: "{p["title"]}".{pic} '
+            f"Take it away: orch publish preview {ident} --off"
+        )
+    return "\nChats show only that it is a private file." + (f" {p['why']}" if p.get("why") else "")
 
 
 def _env_text(r: dict, did: str) -> str:

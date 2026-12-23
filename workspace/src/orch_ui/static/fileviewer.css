@@ -62,6 +62,14 @@ dialog.fv>.ui-overlay-close{position:absolute;top:16px;right:24px;margin:0;z-ind
 .fv-md h3{font-size:18px;line-height:28px;margin:24px 0 8px}
 .fv-md h4,.fv-md h5{font-size:16px;margin:16px 0 8px}
 .fv-md p,.fv-md ul,.fv-md ol,.fv-md blockquote{margin:0 0 12px;line-height:1.6}
+/* ORCH-3941: a Jupyter notebook, cell by cell */
+.fv-nb-cell{margin:0 0 16px;display:grid;gap:8px}
+.fv-nb-in,.fv-nb-out{margin:0;padding:12px;overflow:auto;font-family:var(--font-mono);font-size:13px;line-height:1.5;border-radius:8px;white-space:pre}
+.fv-nb-in{background:var(--surface-2)}
+.fv-nb-out{border:1px solid var(--border);max-height:480px}
+.fv-nb-pic{max-width:100%;border-radius:8px}
+.fv-nb-md{margin:0 0 16px}
+.fv-nb-n{margin:0;font-family:var(--font-mono);font-size:12px}
 .fv-md img{max-width:100%;border-radius:8px;display:block;margin:12px 0}
 .fv-md table{border-collapse:collapse;margin:0 0 16px}
 .fv-md th,.fv-md td{padding:8px 16px 8px 0;border-bottom:1px solid var(--border);text-align:left}

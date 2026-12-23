@@ -61,6 +61,7 @@
       "dir_args": { "after": "claude", "args": ["--add-dir", "{dir}"] },
       "mcp_handover": { "format": "servers-json/1", "args": ["--mcp-config", "{mcp_file}"], "strict_args": ["--strict-mcp-config"], "home_env": "CLAUDE_CONFIG_DIR", "own": [{ "file": "{tool_home}/.claude.json", "format": "json", "path": ["mcpServers"] }, { "file": "{tool_home}/.claude.json", "format": "json", "path": ["projects", "{folder}", "mcpServers"] }, { "file": "{folder}/.mcp.json", "format": "json", "path": ["mcpServers"] }] },
       "account_connectors": { "label": "claude.ai connectors", "off_env": { "ENABLE_CLAUDEAI_MCP_SERVERS": "false" } },
+      "personal_skills": { "folders": ["{home}/.claude/skills"], "each": { "key": "skillOverrides", "off": "off" }, "account_off": { "syncClaudeAiSkills": false, "syncClaudeAiPlugins": false } },
       "capabilities": { "resume": true, "choose_session_id": true, "interactive_tmux": true, "hooks": true, "stream": true, "permission_retry": true, "subagents": true, "usage": true },
       "files": { "instructions_link": { "CLAUDE.local.md": "@AGENTS.md" }, "skills_link": ".claude/skills" }
     },

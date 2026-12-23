@@ -390,6 +390,24 @@
    "looks": []
   },
   {
+   "id": "skill:account:account-skills",
+   "kind": "skill",
+   "name": "Claude account skills",
+   "where": "account",
+   "from": "In your Claude account",
+   "on": false,
+   "switch": "setting",
+   "description": "Off for helpers here. Turn on only if this workspace needs them",
+   "fields": {},
+   "tools": {},
+   "problems": [],
+   "looks": [],
+   "actions": [],
+   "can_off": true,
+   "can_delete": false,
+   "edit_why": "This cannot be edited here"
+  },
+  {
    "id": "skill:admin:sql-style",
    "kind": "skill",
    "name": "sql-style",

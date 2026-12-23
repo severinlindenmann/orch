@@ -41,41 +41,22 @@ MAX_TEXT = 2000
 LONG_TEXT = 1500  # a longer new-ticket text is kept as a file (note.md), the Note stays short
 PASTED = "note.md"  # tickets.PASTED_NAME
 MAX_LONG = 500_000  # characters of one long text (core refuses a file over 2 MB)
-# Mirror of orch.tickets (ATTACH_TEXT/ATTACH_IMAGES/ATTACH_AUDIO/ATTACH_ORIGINALS/ATTACH_MAX): refuse early, before a
-# ticket is made. orch decides.
-ATTACH_EXT = frozenset(
+# Mirror of orch.tickets (ATTACH_REFUSED/ATTACH_MAX): refuse early, before a ticket is made. orch decides. A file
+# the person adds may be any type (ORCH-3941) but one that runs when opened: a program, an installer, an Office file
+# with macros.
+ATTACH_REFUSED = frozenset(
     {
-        "txt",
-        "md",
-        "csv",
-        "tsv",
-        "json",
-        "log",
-        "yml",
-        "yaml",
-        "toml",
-        "ini",
-        "png",
-        "jpg",
-        "jpeg",
-        "gif",
-        "webp",
-        "webm",
-        "ogg",
-        "m4a",
-        "mp3",
-        "wav",
-        # ORCH-2742: a PDF or an Office document, kept as it is (ATTACH_ORIGINALS)
-        "pdf",
-        "docx",
-        "xlsx",
-        "pptx",
-        "odt",
-        "ods",
-        "odp",
-        "rtf",
+        *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
+        *("wsh", "hta", "lnk", "jar", "apk", "app", "dmg", "pkg", "reg", "url", "scf", "command", "jse"),
+        *("wsc", "msp", "appx", "appxbundle", "msixbundle", "appref-ms", "chm", "msc", "jnlp", "gadget"),
+        *("inf", "library-ms", "search-ms", "settingcontent-ms", "desktop", "diagcab", "iqy", "slk", "ws"),
+        *("pyw", "terminal", "workflow", "scpt", "ade", "adp", "mde", "accde"),
+        *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
+        *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "xla", "xlm", "xlw", "xll", "wll", "ppa"),
+        *("sldm",),
     }
 )
+ATTACH_TYPE = re.compile(r"[a-z0-9_-]{1,16}")
 ATTACH_MAX = 25 * 1024 * 1024
 TID = re.compile(r"t_[a-z0-9]{6,16}")
 QID = re.compile(r"q[0-9]{1,4}")
@@ -490,11 +471,16 @@ def attachments(op, args) -> list[tuple[str, bytes]]:
                 raise BadRequest("That file could not be read. Add it again.") from None
         else:
             raise BadRequest("That file could not be read. Add it again.")
-        ext = f["name"].rsplit(".", 1)[-1].lower() if "." in f["name"] else ""
-        if ext not in ATTACH_EXT:
+        stem, _, ext = f["name"].rpartition(".")
+        ext = ext.lower()
+        if ext in ATTACH_REFUSED:
             raise BadRequest(
-                f"{f['name'][:60]}: only text files, pictures, voice recordings, PDF and Office documents "
-                "can be added."
+                f"{f['name'][:60]}: this kind of file runs when opened (a program or an Office file with "
+                "macros) and cannot be added. Save a document as docx, xlsx or pptx, or zip the file."
+            )
+        if not stem.strip("._ -") or not ATTACH_TYPE.fullmatch(ext):
+            raise BadRequest(
+                f"{f['name'][:60]}: the file needs a name with a type at the end, like report.html."
             )
         if len(raw) > ATTACH_MAX:
             raise BadRequest(f"{f['name'][:60]} is over 25 MB. Choose a smaller file.")
@@ -2348,6 +2334,11 @@ def _link(a, extend=False):
     )
 
 
+def _link_unpreview(a):
+    """Take the chat preview of a shared file away; the link stays (ORCH-4629)."""
+    return ["publish", "preview", *_link(a)[0][2:]], ["--off"], []
+
+
 def _pin(kind, on):
     """Pin or unpin a shared file (by id) or an app (by name) on the Publish page (ORCH-3484). Local only."""
 
@@ -2717,6 +2708,7 @@ APP_OPS = (
 OPS = {
     "link.extend": lambda a: _link(a, True),
     "link.stop": _link,
+    "link.unpreview": _link_unpreview,
     "link.pin": _pin("link", True),
     "link.unpin": _pin("link", False),
     "app.pin": _pin("app", True),
@@ -3004,11 +2996,6 @@ def _addon_row(root: Path, orch_bin: str, name: str) -> dict | None:
         if isinstance(r, dict) and r.get("name") == name:
             return r
     return None
-
-
-def _addon_known(root: Path, orch_bin: str, name: str) -> bool:
-    """Listed by core: installed, or shipped with orch and available (`installed: false`; turning it on is the Add)."""
-    return _addon_row(root, orch_bin, name) is not None
 
 
 def _agent_exists(root: Path, orch_bin: str, name: str) -> bool:
@@ -3430,14 +3417,21 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     forget_static()  # a change may alter what the cached read-only answers say
     if not orch_bin:
         raise Unavailable("The orch command is not available here.")
-    if op in ("link.extend", "link.stop", *APP_OPS) and not publish_connected(root, orch_bin):
+    if op in ("link.extend", "link.stop", "link.unpreview", *APP_OPS) and not publish_connected(
+        root, orch_bin
+    ):
         raise BadRequest("Sharing is not set up here.")
     if op in MOBILE_REQUIRED_ADDONS and not _addon_is_on(root, orch_bin, MOBILE_REQUIRED_ADDONS[op]):
         raise BadRequest("That add-on is not on in this workspace. Turn it on in Settings > Add-ons first.")
     if op in ("addon.act", "ticket.field") and not _addon_is_on(root, orch_bin, args["addon"]):
         raise BadRequest("That add-on is not on in this workspace. Turn it on in Settings > Add-ons first.")
-    if op == "addon.set" and not _addon_known(root, orch_bin, args["name"]):
-        raise BadRequest("That add-on is not installed. Add it in Settings > Add-ons first.")
+    if op == "addon.set":
+        row = _addon_row(root, orch_bin, args["name"])
+        if row is None:
+            raise BadRequest("That add-on is not installed. Add it in Settings > Add-ons first.")
+        if args.get("on") is True and row.get("source") == "own":
+            # its yes needs the hash of the card the person read (addon.link, own_on; ORCH-4743)
+            raise BadRequest("This add-on was made here. Open it in Settings > Add-ons and turn it on there.")
     if op == "addon.uninstall":
         row = _addon_row(root, orch_bin, args["name"])
         if row is None or row.get("installed") is False:
@@ -3521,6 +3515,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op in (
             "link.extend",
             "link.stop",
+            "link.unpreview",
             "link.pin",
             "link.unpin",
             "app.pin",

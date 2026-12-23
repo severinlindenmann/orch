@@ -62,8 +62,10 @@ function setupWith(settings, extra = {}, globals = {}) {
 test('file validation, first nonempty title, and base64 stripping', () => {
   const c = setup().c;
   for (const ext of ['txt','md','csv','tsv','json','log','yml','yaml','toml','ini','png','jpg','jpeg','gif','webp','pdf','docx','xlsx','pptx','odt','ods','odp','rtf']) assert.ok(c.ticketFileType('X.' + ext.toUpperCase()));
-  for (const ext of ['html','svg','exe','zip','doc','docm','pptm']) assert.equal(c.ticketFileType('x.' + ext), '');
-  assert.equal(c.ticketFileError({name:'x.html',size:1}, []), 'x.html: only text files, pictures, PDF and Office documents');
+  // ORCH-3941: any other type is kept as it is; a program or an Office file with macros is refused
+  for (const ext of ['html','svg','zip','sql','py','ipynb']) { assert.equal(c.ticketFileType('x.' + ext), 'file'); assert.equal(c.ticketFileError({name:'x.' + ext,size:1}, []), ''); }
+  for (const ext of ['exe','doc','docm','pptm','XLSM']) assert.equal(c.ticketFileError({name:'x.' + ext,size:1}, []), 'x.' + ext + ': a program or an Office file with macros cannot be added');
+  assert.equal(c.ticketFileError({name:'noext',size:1}, []), 'noext: the file needs a name with a type at the end');
   assert.equal(c.ticketFileError({name:'x.pdf',size:20*1024*1024}, []), '');  // ORCH-2742
   assert.equal(c.ticketFileError({name:'x.pdf',size:25*1024*1024+1}, []), 'x.pdf is over 25 MB');
   assert.equal(c.ticketFileError({name:'x.md',size:25*1024*1024+1}, []), 'x.md is over 25 MB');
@@ -123,7 +125,7 @@ test('file reads finish before submission; previews and URL cleanup work', async
 });
 test('ORCH-2742: a dropped PDF is kept as a file, its chip says so, and it is sent as data', async () => {
   const s = setup();
-  assert.match(s.picker.accept, /\.pdf\b/); assert.match(s.picker.accept, /\.docx\b/);
+  assert.ok(!s.picker.accept, 'any type can be picked (ORCH-3941)');
   await s.drop([{name:'orch-sandbox-ueberblick.pdf', size:3}]);
   walk(s.d).find(n => n.type === 'submit').disabled = true;
   await s.form.fire('submit');
@@ -145,7 +147,7 @@ test('short paste and text drops use browser defaults; rejected files stay inlin
   const s = setup(); assert.equal((await s.paste('short')).prevented, undefined);
   assert.equal((await s.drop([])).prevented, undefined);
   await s.drop([{name:'bad.exe',size:1}]); await s.form.fire('submit');
-  assert.match(walk(s.d).find(n => n.className.includes('new-ticket-file-error')).textContent, /only text files, pictures, PDF and Office documents/);
+  assert.match(walk(s.d).find(n => n.className.includes('new-ticket-file-error')).textContent, /a program or an Office file with macros cannot be added/);
   assert.equal(s.calls.length, 0);
 });
 test('textarea title takes priority when typed long text follows a pasted note', async () => {
