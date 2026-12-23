@@ -5581,15 +5581,23 @@ def ask(
             ):
                 same.append(old)
                 new = (recommended, because or None)
-                if card is None and "card" not in old and (old.get("recommended"), old.get("because")) != new:
+                was = (old.get("recommended"), old.get("because"))
+                plain = card is None and "card" not in old
+                if plain and was != new and (old.get("kind"), old.get("action")) == (kind, act):
                     # asked again with another suggestion: the open question shows the new one, not the
-                    # old one for good (its digest changes, so an answer from a page that showed the old
-                    # suggestion is asked to look again)
+                    # old one for good. Its digest changes, so an answer from a page that showed the old
+                    # suggestion is asked to look again, and the Reviewer's wait for a routine answer
+                    # starts again (asked_at): the person gets the same time to see the new suggestion.
                     old["recommended"] = recommended
                     old.pop("because", None)
                     if because:
                         old["because"] = because
-                    add_history(ticket, by, f"Asked {old['id']} again with a new suggestion")
+                    old["asked_at"] = now()
+                    add_history(
+                        ticket,
+                        by,
+                        f"Asked {old['id']} again, suggestion: {was[0] or 'none'} -> {recommended or 'none'}",
+                    )
                     return old
                 return NO_WRITE  # no new revision: no Conflict for a person's open editor (ORCH-3725)
         if check is not None:

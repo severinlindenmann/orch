@@ -164,6 +164,18 @@ def test_a_plain_question_asked_again_with_a_new_recommendation_shows_it(proj, r
     t = tickets.load(proj, tid)
     assert len(t["questions"]) == 1  # still one open question, with the new suggestion
     assert (t["questions"][0]["recommended"], t["questions"][0]["because"]) == ("b", "new")
+    assert t["history"][-1]["text"] == f"Asked {first['id']} again, suggestion: a -> b"
+
+
+def test_a_new_suggestion_starts_the_reviewers_wait_again(proj, run, new_ticket):
+    tid = new_ticket()
+    _cli_ask(run, tid, "Which?", "--option", "a", "--option", "b", "--recommend", "a")
+    p = tickets.ticket_path(proj, tid)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    data["questions"][0]["asked_at"] = "2026-01-01T00:00:00Z"  # asked long ago: the wait would be over
+    p.write_text(json.dumps(data), encoding="utf-8")
+    _cli_ask(run, tid, "Which?", "--option", "a", "--option", "b", "--recommend", "b")
+    assert tickets.load(proj, tid)["questions"][0]["asked_at"] > "2026-12-01"
 
 
 def test_the_same_question_asked_again_writes_nothing(proj, run, new_ticket):
