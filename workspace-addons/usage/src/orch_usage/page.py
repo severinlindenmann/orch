@@ -7,7 +7,20 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, batch, computer, gateway, onebox, routing, share, signedin, spread, store, switching, when
+from . import (
+    apikey,
+    batch,
+    computer,
+    gateway,
+    onebox,
+    routing,
+    share,
+    signedin,
+    spread,
+    store,
+    switching,
+    when,
+)
 from .store import PERIOD_WORDS
 
 HISTORY_DAYS = 30
