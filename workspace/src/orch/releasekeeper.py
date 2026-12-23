@@ -1424,33 +1424,47 @@ class World:
         return rec if same else None
 
     def built_run(self, part: str, sha: str) -> dict | None:
-        """The newest ci run whose `part/` folder and `part`.yml equal the release's, with a green "<part> /
-        test" job and its artifact still kept: that artifact is the program of this release (no local build).
-        The run as a whole may be cancelled or red in another part."""
+        """The newest ci run that built the program of this release (no local build): a push to develop or
+        main, or the keeper's own run on the release's test branch; on the release commit or one before it;
+        with every file the program is built from (`built_from`) equal to the release's; a green "<part> /
+        test" job; its artifact still kept. A run somebody started by hand on another branch never counts,
+        whatever its files say (ORCH-5166). The run as a whole may be cancelled or red in another part."""
         if self.sim is not None:
             return self.sim.get("built", {}).get(part)
-        rows = self._gh_json(
-            [
-                "run",
-                "list",
-                "--repo",
-                self.cfg.repo,
-                "--workflow",
-                "ci.yml",
-                "--status",
-                "completed",
-                "--limit",
-                "100",
-                "--json",
-                "databaseId,headSha,createdAt,url",
-            ]
-        )
-        tried = 0
-        for r in sorted(rows or [], key=lambda x: str(x.get("createdAt") or ""), reverse=True):
-            d = self._git(
-                "diff", "--quiet", r["headSha"], sha, "--", f"{part}/", f".github/workflows/{part}.yml"
+        rows: list[dict] = []
+        for flt in (
+            ["--event", "push", "--branch", "develop"],
+            ["--event", "push", "--branch", "main"],
+            ["--event", "workflow_dispatch"],
+        ):
+            rows += (
+                self._gh_json(
+                    [
+                        "run",
+                        "list",
+                        "--repo",
+                        self.cfg.repo,
+                        "--workflow",
+                        "ci.yml",
+                        "--status",
+                        "completed",
+                        *flt,
+                        "--limit",
+                        "50",
+                        "--json",
+                        "databaseId,headSha,headBranch,event,createdAt,url",
+                    ]
+                )
+                or []
             )
-            if d.returncode != 0:  # 1 = differs, 128 = commit not here (a fork's branch): skip both
+        tried = 0
+        for r in sorted(rows, key=lambda x: str(x.get("createdAt") or ""), reverse=True):
+            if not release_build_run(r, sha):
+                continue
+            if self._git("merge-base", "--is-ancestor", r["headSha"], sha).returncode != 0:
+                continue  # 1 = not the release commit or one before it, 128 = commit not here
+            d = self._git("diff", "--quiet", r["headSha"], sha, "--", *built_from(part))
+            if d.returncode != 0:  # 1 = a file the program is built from differs
                 continue
             tried += 1
             if tried > 10:
@@ -1473,8 +1487,11 @@ class World:
                 return r
         return None
 
-    def fetch_built(self, part: str, run_id, dest: Path) -> dict:
-        """Download the artifact into `dest` (only the keeper's own folder): {"path", "sha256", "linux"}."""
+    def fetch_built(self, part: str, run_id, dest: Path, commit: str = "") -> dict:
+        """Download the artifact into `dest` (only the keeper's own folder): {"path", "sha256", "linux",
+        "commit"}. "commit" says the program names `commit` (its run's) as the commit it was built from:
+        the 8 letters `--version` prints. The keeper reads them in the file; it cannot start a Linux
+        program on this computer."""
         if self.sim is not None:
             return self.sim.get("fetched", {}).get(part, {})
         if dest.exists():
@@ -1506,6 +1523,7 @@ class World:
             "path": str(binp),
             "sha256": hashlib.sha256(data).hexdigest(),
             "linux": is_linux_x86_64(data[:20]),
+            "commit": names_commit(data, commit),
         }
 
     def prod_sha(self, part: str) -> str | None:
@@ -1710,6 +1728,22 @@ class World:
     def ask(self, args: list[str]):
         """A question on the role ticket through `orch ask` (the same card a helper makes)."""
         return self.orch(["ask", *args, "--by", BY])
+
+    def itself(self, ref: str, line: str, taken: str, back: str, facts: list[str]) -> str | None:
+        """ORCH-4904: one line on the role ticket about what the keeper did without asking, with the way back
+        only a person takes (tickets.did_itself). Its question id; None in a dry run. May raise Refused."""
+        if self.sim is not None:
+            return f"q_line{len(self.did)}"
+        if self.dry:
+            return None
+        tid = tickets.resolve(self.root, ref)
+        return tickets.did_itself(self.root, tid, line, taken, back, BY, facts=facts, stays=True)["id"]
+
+    def itself_over(self, ref: str, qid: str, why: str) -> None:
+        self.did.append(f"line-over:{qid}")
+        if self.sim is None and not self.dry:
+            with contextlib.suppress(Refused, OSError, ValueError):
+                tickets.itself_over(self.root, tickets.resolve(self.root, ref), qid, why, BY)
 
     def secret_free(self, text: str) -> bool:
         return not secret_lines(text, self.root)
@@ -2192,6 +2226,41 @@ def secret_lines(text: str, root: Path | None) -> list[dict]:
 
     words = secretscan.WORDS
     return [{**f, "words": words.get(f["kind"], "a secret"), "shown": shown(f["line"])} for f in found]
+
+
+# What a server program is built from besides its own folder and workflow (ORCH-5166): files it holds
+# (include_str! in <part>/src) and the build's own steps. test_releasekeeper.py checks every held file
+# is here.
+BUILT_FROM = {
+    "relay": ("contracts/", "workspace/src/orch_ui/static/"),
+    "publish": ("contracts/", "workspace/src/orch_ui/static/tokens.css", "workspace/src/orch/templates/"),
+}
+BUILD_STEPS = (".github/workflows/ci.yml", ".github/actions/")
+
+
+def built_from(part: str) -> list[str]:
+    """Every path that decides what the program of `part` is: two commits equal in all of them give the
+    same program."""
+    return [f"{part}/", f".github/workflows/{part}.yml", *BUILT_FROM.get(part, ()), *BUILD_STEPS]
+
+
+def release_build_run(run: dict, sha: str) -> bool:
+    """A ci run whose program may be a release's: a push to develop or main, or the keeper's own run on the
+    test branch of this very commit (release-test/<n>-<sha8>, pushed at `sha`)."""
+    branch, event = str(run.get("headBranch") or ""), run.get("event")
+    if event == "push":
+        return branch in ("develop", "main")
+    return (
+        event == "workflow_dispatch"
+        and run.get("headSha") == sha
+        and re.fullmatch(rf"{re.escape(TEST_BRANCH)}\d+-{re.escape(sha[:8])}", branch) is not None
+    )
+
+
+def names_commit(data: bytes, commit: str) -> bool:
+    """The program holds the short name of `commit` (CI builds it in as ORCH_RELEASE; `--version` prints
+    it)."""
+    return len(commit) >= 8 and commit[:8].encode() in data
 
 
 def is_linux_x86_64(head: bytes) -> bool:
@@ -3948,14 +4017,18 @@ def prepare(w: World, part: str, n: int, sha: str, base: str) -> dict:
             return out
         out["run"] = run.get("databaseId")
         dest = w.cfg.stage_dir / f"{part}-r{n}"
-        got = w.act(f"fetch:{part} run {out['run']}", lambda: w.fetch_built(part, out["run"], dest))
+        of = str(run.get("headSha") or "")
+        got = w.act(f"fetch:{part} run {out['run']}", lambda: w.fetch_built(part, out["run"], dest, of))
         if got is None and w.sim is not None:
-            got = w.fetch_built(part, out["run"], dest)
+            got = w.fetch_built(part, out["run"], dest, of)
         if got is None:  # dry run
             out["why"] = "dry run: not fetched"
             return out
         if not got.get("linux"):
             out["why"] = "the built program is not for Linux x86_64"
+            return out
+        if not got.get("commit"):
+            out["why"] = "the built program does not name the commit of its run"
             return out
         out.update(path=got.get("path"), sha256=got.get("sha256"), ready=True)
         w.drop_old_stages(part)
@@ -4050,11 +4123,16 @@ def hold_text(cfg: Cfg) -> str | None:
         return None
 
 
+def lifts_hold(why: str) -> bool:
+    """The words that lift a hold instead of setting one (a person's step in the CLI, ORCH-5171)."""
+    return " ".join((why or "").split()).lower() in ("off", "none", "")
+
+
 def set_hold(root: Path, why: str) -> str | None:
     """`orch github release-hold "<why>"` stops cutting; off lifts it. Returns the hold text or None."""
     cfg = Cfg(root)
     v = " ".join((why or "").split())[:300]
-    if v.lower() in ("off", "none", ""):
+    if lifts_hold(v):
         with contextlib.suppress(FileNotFoundError):
             cfg.hold_path.unlink()
         return None

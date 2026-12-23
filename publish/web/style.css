@@ -347,7 +347,7 @@ body.pf-body{font-size:14px;background:var(--bg)}
 .pf .pf-btn{min-height:36px;padding:6px 12px;font-size:13px;font-weight:500;background:transparent;border-color:transparent;color:var(--text)}
 .pf .pf-btn:hover{background:var(--surface-2)}
 .pf .pf-btn#copy-link{border-color:var(--border)}
-.pf .pf-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.pf .pf-btn svg,.other-card .primary svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
 .pf .pf-btn.icon{padding:6px 9px}.pf .pf-btn.icon .lbl{display:none}
 .pf-note{flex:none;border-bottom:1px solid var(--border);font-size:13px;color:var(--text-muted)}
 .pf-note summary{list-style:none;padding:6px 16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
@@ -413,6 +413,7 @@ table.sheet .rownum{color:var(--text-faint);width:45px}
 .pf-head{padding:6px 12px;gap:8px}
 .pf-logo{padding-right:8px}
 .pf-title{flex-direction:column;gap:0;align-items:flex-start}
+.pf-title h1,.pf-meta{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .pf .pf-btn{width:44px;min-height:44px;padding:4px}
 .pf .pf-btn .lbl{display:none}
 .pf-note summary{padding:6px 12px}

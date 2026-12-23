@@ -7,14 +7,19 @@ refresh`, and the key-store record inventory.py reads) and the workspace's own `
 - A workspace entry is handed over only after a person's OK for exactly that entry (its version, a hash of the
   whole entry); the OK is kept in the key store outside the folder, so the folder file cannot approve itself.
   A changed entry needs a new OK.
-- Only the server's shape is handed over (a program with its arguments, or an https address). An entry that
-  carries a key itself (env, headers, a key profile) is not handed over: keys come only from orch's sign-in
-  (ORCH-4406, mcpsignin.py), bound to the server's source, name and address, and reach the run as env; the
-  per-run file and the tool's config table name the variable, never the value.
+- Only a server's shape counts (a program with its arguments, or an https address). An entry that carries a
+  key itself (env, headers, a key profile) is not used: keys come only from orch's sign-in (ORCH-4406,
+  mcpsignin.py), bound to the server's source, name and address.
 
-How each tool gets the list is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of
-one start and writes one per-run file without any key in it (`.orch/run/mcp-<run>.json`, removed with the
-run's other files).
+A helper tool never gets a server itself (ORCH-4618): it gets one local address per server on orch's own MCP
+door (mcpdoor.py), which holds the logins, starts the programs, blocks tools and logs the calls. How each
+tool is told is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of one start and
+writes one per-run file (`.orch/run/mcp-<run>.json`, removed with the run's other files). The door opens after
+the start is planned, so both hold a placeholder until the run's wrapper fills them (`Door.fill`).
+
+An entry may name `blocked_tools` (ORCH-4595): tools of that server helpers do not get (a read-only Drive).
+The list is part of the entry, so a change needs a new OK. The door blocks them, the same for every tool; it
+is no lock against a helper that calls the service by itself.
 """
 
 from __future__ import annotations
@@ -37,7 +42,11 @@ SHORT = 16  # hex characters of the version a person sees and confirms (64 bits)
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MAX_TABLE = 32 * 1024  # a config override longer than this would not fit a command line everywhere
 RECORD = "mcp"  # the key-store record that holds the person's OKs: {"ok": {name: version}}
-SHAPE_KEYS = {"command", "args", "url", "type", "label"}  # what orch hands over; anything else needs a key
+# what orch hands over; anything else needs a key. signin "computer": the program opens its own browser to
+# sign in (ORCH-4622), only shown, never handed over
+SHAPE_KEYS = {"command", "args", "url", "type", "label", "signin", "blocked_tools"}
+TOOL_RE = re.compile(r"^[A-Za-z0-9_./-]{1,128}\Z")  # one tool of a server, by its exact name; no patterns
+MAX_BLOCKED = 200
 KEY_KEYS = {"env", "headers", "profile", "http_headers", "env_http_headers", "bearer_token_env_var"}
 SETTING = "tool_mcp"  # workspace.tool_mcp = "on": the tools' own servers stay in helper runs too (orch home)
 TOOL_MCP = ("off", "on")
@@ -105,11 +114,32 @@ def workspace_servers(root: Path) -> dict[str, dict]:
     return inventory.workspace_servers(root)
 
 
+def blocked(server) -> list[str] | None:
+    """The tools an entry blocks, each once; None when its list is not readable (not handed over)."""
+    names = server.get("blocked_tools", []) if isinstance(server, dict) else []
+    if not isinstance(names, list) or len(names) > MAX_BLOCKED:
+        return None
+    if not all(isinstance(n, str) and TOOL_RE.match(n) for n in names):
+        return None
+    return list(dict.fromkeys(names))
+
+
 def shape(server) -> tuple[dict | None, str | None]:
     """(the server as orch hands it over, None) or (None, why it is not handed over). The shape is
-    {"command": str, "args": [str]} or {"url": "https://..."}; a `command` list is split into both."""
+    {"command": str, "args": [str]} or {"url": "https://..."}, with "blocked_tools": [str] when it blocks
+    some; a `command` list is split into both."""
     if not isinstance(server, dict):
         return None, "it is not a server entry"
+    off = blocked(server)
+    if off is None:
+        return None, f"its blocked tools are not a list of at most {MAX_BLOCKED} exact tool names"
+    got, why = _shape(server)
+    if got is not None and off:
+        got["blocked_tools"] = off
+    return got, why
+
+
+def _shape(server: dict) -> tuple[dict | None, str | None]:
     if any(server.get(k) for k in KEY_KEYS):
         return None, "it holds a key itself; give it its key with orch mcp signin instead"
     extra = set(server) - SHAPE_KEYS - KEY_KEYS
@@ -188,6 +218,10 @@ def entries(root: Path) -> list[dict]:
                 e["version"] = version(raw)
                 if isinstance(raw.get("label"), str):
                     e["label"] = raw["label"][:64]
+                if blocked(raw):
+                    e["blocked_tools"] = blocked(raw)
+                if raw.get("signin") == "computer" and raw.get("command"):
+                    e["own_signin"] = True
             got, why = shape(raw)
             if not NAME_RE.match(name):
                 e.update(state="bad-name", why="a name uses lower-case letters, digits, dash and underscore")
@@ -256,9 +290,11 @@ def add(
     command: list[str] | None = None,
     url: str | None = None,
     label: str | None = None,
+    block: list[str] | None = None,
 ) -> dict:
     """Add or change a workspace server. Refused for an admin name, a bad name or a bad shape. It waits for a
-    person's OK (approve) before helpers get it."""
+    person's OK (approve) before helpers get it. block: the tools helpers do not get; None keeps the list a
+    server of this name already has (a change of its address never unblocks a tool), [] clears it."""
     name = check_name(name)
     if name in admin_servers(root):
         raise Refused(f"The relay admin shares a server named {name}; choose another name.")
@@ -267,14 +303,25 @@ def add(
     server: dict = {"command": list(command)} if command else {"url": url}
     if label:
         server["label"] = label
+    doc = _ws_doc(root)
+    if block is None:
+        old = doc["servers"].get(name)
+        block = old.get("blocked_tools") if isinstance(old, dict) else None
+    if block:
+        server["blocked_tools"] = list(dict.fromkeys(block)) if isinstance(block, list) else block
     if shape(server)[0] is None:
         raise Refused(f"This server cannot be added: {shape(server)[1]}.")
+    return put(root, name, server)
+
+
+def put(root: Path, name: str, server: dict) -> dict:
+    """Write one checked entry into the workspace list (add, and orch mcp import)."""
     doc = _ws_doc(root)
     if name not in doc["servers"] and len(doc["servers"]) >= MAX_SERVERS:
         raise Refused(f"The workspace list holds at most {MAX_SERVERS} servers.")
     doc["servers"][name] = server
     _ws_write(root, doc)
-    return {"name": name, "version": version(server)}
+    return {"name": name, "version": version(server), "blocked_tools": blocked(server) or []}
 
 
 def remove(root: Path, name: str) -> bool:
@@ -415,8 +462,8 @@ def account_off_env(adapter: dict, root: Path | None) -> dict:
 
 def handover_reach(names: list[str], root: Path | None = None) -> dict[str, str]:
     """{tool label: how it gets the workspace's servers} for the tools named, from adapter data only (no tool
-    is started): "yes", "version" (only a version with the start option it needs), "no-signin" (it gets them,
-    but not a server's sign-in yet) or "no" (orch cannot hand them to it)."""
+    is started): "yes", "version" (only a version with the start option it needs) or "no" (orch cannot hand
+    them to it)."""
     from orch import adapters
 
     out: dict[str, str] = {}
@@ -431,11 +478,20 @@ def handover_reach(names: list[str], root: Path | None = None) -> dict[str, str]
             out[label] = "no"
         elif spec.get("if_help_has"):
             out[label] = "version"
-        elif spec.get("format") == "local-json/1":
-            out[label] = "no-signin"
         else:
             out[label] = "yes"
     return out
+
+
+def call_id(meta: dict) -> str | None:
+    """The helper tool's own id of a tool call, from its `_meta` (`call_id` in a tool's adapter data)."""
+    from orch import adapters
+
+    for n in adapters.builtin_names():
+        key = (adapters.load(n).get("mcp_handover") or {}).get("call_id")
+        if key and isinstance(meta.get(key), str):
+            return meta[key]
+    return None
 
 
 def account_tools(names: list[str], root: Path | None = None) -> list[dict]:
@@ -479,14 +535,22 @@ def _fill(text: str, home: Path, folder: Path, tool_home: Path | None) -> str:
     return out.replace("{tool_home}", str(tool_home)) if tool_home is not None else out
 
 
+def _up_to_project(folder: Path) -> list[Path]:
+    """The folder and the ones above it up to its git project (only itself outside a project): a tool that
+    reads its project settings in each of them."""
+    up = [folder, *folder.parents]
+    top = next((i for i, f in enumerate(up) if (f / ".git").exists()), 0)
+    return up[: top + 1]
+
+
 def own_servers(
     spec: dict, folder: Path, account_home: Path | None = None, environ: dict | None = None
 ) -> dict[str, dict]:
     """The tool's own servers (`own` places of its mcp_handover), read only. Missing or odd files: none."""
-    from orch import addons
+    from orch.home import personal_home
 
     env = os.environ if environ is None else environ
-    home = addons.real_home() if account_home is None else account_home
+    home = personal_home() if account_home is None else account_home
     tool_home = None
     if spec.get("home_env") or spec.get("home"):
         tool_home = (
@@ -495,8 +559,12 @@ def own_servers(
             else (home / spec.get("home", ""))
         )
     out: dict[str, dict] = {}
-    for loc in spec.get("own") or []:
-        path = Path(_fill(loc["file"], home, folder, tool_home))
+    places = [
+        (loc, Path(_fill(loc["file"], home, f, tool_home)))
+        for loc in spec.get("own") or []
+        for f in (_up_to_project(folder) if loc.get("parents") else [folder])
+    ]
+    for loc, path in places:
         try:
             text = path.read_text(encoding="utf-8")
             doc = tomllib.loads(text) if loc.get("format") == "toml" else json.loads(text)
@@ -553,7 +621,7 @@ def left_out(
         return []
 
 
-LEFT_OUT_FIX = "Keep them: orch config set workspace.tool_mcp on, or add them with orch mcp add."
+LEFT_OUT_FIX = "Keep them: orch config set workspace.tool_mcp on, or move them into orch: orch mcp import."
 
 
 def left_out_fact(label: str, names: list[str]) -> str | None:
@@ -573,82 +641,58 @@ def left_out_note(label: str, names: list[str]) -> str | None:
     return f"{fact} {LEFT_OUT_FIX}" if fact else None
 
 
-def servers_json_doc(servers: dict[str, dict], auth: dict[str, dict] | None = None) -> dict:
-    """The --mcp-config file of a tool that reads one JSON file. A signed-in server names its variable as
-    ${VAR:-} (the tool fills it from the run's environment), never the value."""
+def _door(run: str, name: str) -> str:
+    from orch import mcpdoor
+
+    return f"{mcpdoor.place(run)}/{name}"
+
+
+def json_doc(names: list[str], run: str, *, tools: bool = False) -> dict:
+    """The per-run file of a tool that reads its servers from one JSON file. tools: with a list of the tools
+    it may use (all: the door leaves the blocked ones out)."""
+    from orch import mcpdoor
+
     out = {}
-    auth = auth or {}
-    for name, s in servers.items():
-        a = auth.get(name)
-        if "url" in s:
-            out[name] = {
-                "type": s.get("type") or ("sse" if s["url"].rstrip("/").endswith("/sse") else "http"),
-                "url": s["url"],
-            }
-            if a and a.get("header"):
-                out[name]["headers"] = {a["header"]: f"{a.get('prefix') or ''}${{{a['var']}:-}}"}
-        else:
-            out[name] = {"type": "stdio", "command": s["command"], "args": s["args"]}
-            if a and a.get("env"):
-                out[name]["env"] = {a["env"]: f"${{{a['var']}:-}}"}
+    for name in names:
+        out[name] = {
+            "type": "http",
+            "url": _door(run, name),
+            "headers": {"Authorization": f"Bearer {mcpdoor.key_place(run)}"},
+            **({"tools": ["*"]} if tools else {}),
+        }
     return {"mcpServers": out}
 
 
-def local_json_doc(servers: dict[str, dict]) -> dict:
-    out = {}
-    for name, s in servers.items():
-        if "url" in s:
-            out[name] = {"type": "sse" if s.get("type") == "sse" else "http", "url": s["url"], "tools": ["*"]}
-        else:
-            out[name] = {"type": "local", "command": s["command"], "args": s["args"], "tools": ["*"]}
-    return {"mcpServers": out}
+def _off(server: dict) -> dict:
+    """An own server turned off. With a stand-in for its program or address: the tool may not load the file
+    orch found it in (a project it does not trust), and an entry with neither stops the tool from starting."""
+    return {"enabled": False, **({"url": "http://127.0.0.1"} if "url" in server else {"command": "off"})}
 
 
-_PLAIN_OWN = {"command", "args", "env", "url", "enabled", "type"}  # own entry with more: not merged
-_TABLE_KEYS = ("env", "env_vars", "http_headers", "env_http_headers", "bearer_token_env_var", "cwd")
+def toml_table(names: list[str], run: str, own: dict[str, dict], strict: bool) -> tuple[dict, dict[str, str]]:
+    """The `mcp_servers` inline table for a config override (toml-table/1), and {name: the other name it got}.
+    The tool merges the table into its own list: with strict, every own server is turned off. An own
+    server of the same name would be merged with orch's (its keys and tool filters, or a tool that does not
+    start at all), so orch's gets another name there. The run's key is named, never written (a command line is
+    readable by other programs)."""
+    from orch import mcpdoor
 
-
-def toml_table(
-    servers: dict[str, dict], own: dict[str, dict], strict: bool, auth: dict[str, dict] | None = None
-) -> tuple[dict, list[str]]:
-    """The `mcp_servers` inline table for a config override (toml-table/1), and the names not handed over
-    (why). The tool merges the table into its own list, so: with strict, every own server not in orch's list
-    gets enabled = false; an own server of the same name keeps its own fields unless set, so its env values
-    are blanked; a name whose own entry has keys or another kind (program vs address) is not handed over."""
-    table: dict = {}
-    skipped: list[str] = []
-    for name, s in servers.items():
-        mine = own.get(name)
-        if isinstance(mine, dict):
-            other_kind = ("url" in s) != ("url" in mine)
-            keyed = any(mine.get(k) for k in _TABLE_KEYS if k != "env") or bool(set(mine) - _PLAIN_OWN)
-            if other_kind or keyed or ("url" in s and mine.get("env")):
-                skipped.append(f"{name} (the tool has its own server of that name; rename one)")
-                if strict:
-                    table[name] = {"enabled": False}
-                continue
-        a = (auth or {}).get(name)
-        if "url" in s:
-            entry: dict = {"url": s["url"], "enabled": True}
-            if a and a.get("header", "").lower() == "authorization" and a.get("prefix") == "Bearer ":
-                entry["bearer_token_env_var"] = a["var"]  # by name: read from the run's env
-            elif a and a.get("header"):
-                entry["env_http_headers"] = {a["header"]: a["var"]}
-        else:
-            entry = {"command": s["command"], "args": s["args"], "enabled": True}
-            if isinstance(mine, dict) and isinstance(mine.get("env"), dict) and mine["env"]:
-                entry["env"] = {k: "" for k in mine["env"] if isinstance(k, str)}
-            if a and a.get("env"):
-                entry.setdefault("env", {}).pop(a["env"], None)
-                if not entry.get("env"):
-                    entry.pop("env", None)
-                entry["env_vars"] = [a["env"]]  # passed through from the run's env by name
-        table[name] = entry
-    if strict:
-        for name in own:
-            if name not in table:
-                table[name] = {"enabled": False}
-    return table, skipped
+    table: dict = {name: _off(server) for name, server in own.items()} if strict else {}
+    renamed: dict[str, str] = {}
+    taken = {*own, *names}
+    for name in names:
+        shown = name
+        if name in own:
+            tries = (f"{name[:56]}_orch{n}" for n in range(2, len(taken) + 3))
+            shown = next(x for x in (f"{name[:56]}_orch", *tries) if x not in taken)
+            taken.add(shown)
+            renamed[name] = shown
+        table[shown] = {
+            "url": _door(run, name),
+            "enabled": True,
+            "bearer_token_env_var": mcpdoor.KEY_ENV,
+        }
+    return table, renamed
 
 
 def _insert(argv: list[str], extra: list[str]) -> list[str]:
@@ -710,19 +754,9 @@ def hand_over(
         folder = Path(folder or root)
         fmt = spec.get("format")
         extra: list[str] = []
-        skipped: list[str] = []
-        from orch import mcpsignin
-
-        try:
-            auth = mcpsignin.refs(root, servers)
-        except Exception:  # noqa: BLE001 - no sign-in readable: the servers go without one
-            auth = {}
-        if fmt == "local-json/1" and auth:
-            # Copilot: not tested to fill a variable in a header or env, so a signed-in server is left out
-            skipped += [f"{n} (its sign-in cannot be handed to {label} yet)" for n in sorted(auth)]
-            servers = {n: s for n, s in servers.items() if n not in auth}
+        renamed: dict[str, str] = {}
         if fmt in ("servers-json/1", "local-json/1"):
-            doc = servers_json_doc(servers, auth) if fmt == "servers-json/1" else local_json_doc(servers)
+            doc = json_doc(list(servers), run, tools=fmt == "local-json/1")
             if not servers and not strict:
                 return argv, None
             f = run_file(root, run)
@@ -740,7 +774,7 @@ def hand_over(
                             extra += [x.replace("{name}", own) for x in off["args"]]
         elif fmt == "toml-table/1":
             own = own_servers(spec, folder, account_home, environ)
-            table, skipped = toml_table(servers, own, strict, auth)
+            table, renamed = toml_table(list(servers), run, own, strict)
             if not table:
                 return argv, None
             text = _toml(table)
@@ -753,7 +787,8 @@ def hand_over(
         else:
             return argv, None
         out = _insert(argv, extra)
-        notes = [f"{label} did not get these MCP servers: {', '.join(skipped)}." if skipped else None]
+        also = ", ".join(f"{n} is {new}" for n, new in renamed.items())
+        notes = [f"{label} has its own MCP servers of the same name, so there {also}." if also else None]
         notes.append(
             left_out_note(
                 label, left_out(root, name, folder=folder, account_home=account_home, environ=environ)

@@ -36,9 +36,10 @@ async fn old_messages_are_purged_in_batches() {
         .unwrap();
     }
     let now = orch_relay::util::now();
-    let first = orch_relay::store::purge_batch(&t.app.db.lock().unwrap(), now).unwrap();
+    let first = orch_relay::store::purge_batch(&t.app.db.lock().unwrap(), &t.app.key, now).unwrap();
     assert_eq!(first, orch_relay::store::PURGE_BATCH, "one batch at a time");
-    let second = orch_relay::store::purge_batch(&t.app.db.lock().unwrap(), now).unwrap();
+    let second =
+        orch_relay::store::purge_batch(&t.app.db.lock().unwrap(), &t.app.key, now).unwrap();
     assert_eq!(second, 100);
     assert_eq!(
         count(&t, "SELECT COUNT(*) FROM messages WHERE id LIKE 'm_old%'"),
