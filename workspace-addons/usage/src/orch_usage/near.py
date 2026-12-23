@@ -84,6 +84,17 @@ def _pick(accounts: list[dict], root: Path) -> tuple[str, str, dict | None] | No
     return text, "wait until it resets or add an API credit with orch usage add", None
 
 
+def taking_work(accounts: list[dict], starts: dict | None) -> list[dict]:
+    """ORCH-4911: the accounts a warning may be about. With one account per helper (`starts`, routing.next_start) a
+    full account holds nothing up while another one has room: only the last one with room is worth a warning."""
+    if not starts or not starts["account"]:
+        return accounts
+    last = starts["account"] if starts["rooms"] == 1 else None
+    return [
+        a for a in accounts if a.get("id") == last or not a.get("on")
+    ]  # an off one is a fix, never a warning
+
+
 def warning(accounts: list[dict], root: Path) -> str | None:
     """The tightest limit past 80% among the accounts that are on, as one line with the fix; None when none is."""
     got = _pick(accounts, root)

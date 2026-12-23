@@ -470,6 +470,10 @@ def gather(root: Path, recent: bool = False) -> dict:
             row["resets_at"] = store.utc_text(store.month_window(lim, at)[1])
         row["accounts"] = [a["label"] for a in store.money_accounts(d["accounts"], t["provider"])]
         together.append(row)
+    starts = routing.next_start(
+        root, found, at
+    )  # ORCH-4911: one account per helper: where the next one starts
+    warn = near.taking_work(out, starts)
     mem = switching._read(switching.memory_path(root))  # what the loop's last look found (ORCH-620)
     warnings += [w for w in mem.get("alerts") or [] if isinstance(w, str)]
     return {
@@ -478,8 +482,9 @@ def gather(root: Path, recent: bool = False) -> dict:
         "switcher": cswap.command() is not None,
         "warnings": warnings,
         # one line when an account is past 80% of a limit, with the fix; the Usage page shows the same words
-        "near": near.warning(out, root),
-        "near_fix": near.button(out, root),
+        "near": near.warning(warn, root),
+        "near_fix": near.button(warn, root),
+        "starts": starts,
         "prepare": prepare_use(root),
     }
 
@@ -531,7 +536,7 @@ def _use_text(row: dict) -> str:
 
 
 def _propose_cmd(args, root: Path) -> int:
-    """A rule said in Chat or on the phone becomes one card (sentence.py); the helper never applies it."""
+    """A rule the person said is applied at once, with one line and Undo (sentence.py, ORCH-4904)."""
     from . import sentence
 
     if args.dry_run:
@@ -539,10 +544,10 @@ def _propose_cmd(args, root: Path) -> int:
         lines = [f"Now: {x}" for x in view["now"]] + [f"After: {x}" for x in view["after"]]
         return _emit(args, view, "\n".join(lines))
     ticket = args.ticket or os.environ.get("ORCH_TICKET") or None  # Chat or none: the Usage rules ticket
-    out = sentence.propose(root, args.said, args.change, _actor(args.by), ticket, args.message)
+    out = sentence.propose(root, args.said, args.change, _actor(args.by), ticket)
     lines = [f"Now: {x}" for x in out["now"]] + [f"After: {x}" for x in out["after"]]
     text = (
-        "\n".join(lines) + f"\nThe card is on the ticket ({out['question']}): the person applies or drops it."
+        "\n".join(lines) + "\nApplied. The person can undo it on Review under Answered. Say so in one line."
     )
     return _emit(args, out, text)
 
@@ -1519,7 +1524,7 @@ def main(argv=None) -> int:
     s.add_argument("warning", choices=switching.WARNINGS, help="which warning")
     s.add_argument("--since", help="the time of the warning that was seen")
     s.add_argument("--by", help=BY)
-    s = p("propose", "Turn a rule the person said into one card: the rule now and after, Apply or Drop")
+    s = p("propose", "Apply a rule the person said, with one line and Undo on Review")
     s.add_argument("--said", required=True, help="the person's own words")
     s.add_argument(
         "--change",
@@ -1529,10 +1534,10 @@ def main(argv=None) -> int:
     )
     s.add_argument(
         "--ticket",
-        help="the ticket the card goes on (default: this run's; from Chat: the Usage rules ticket)",
+        help="the ticket the line goes on (default: this run's; from Chat: the Usage rules ticket)",
     )
-    s.add_argument("--message", help="the chat message with the person's words, quoted on the card")
-    s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; no card")
+    s.add_argument("--message", help=argparse.SUPPRESS)  # quoted on the card before ORCH-4904; not used
+    s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; change nothing")
     s.add_argument("--by", help=BY)
     p("stops", "Where each subscription stops taking new helpers: per window and per model, with its use now")
     s = p("history", "Every rule change and switch, newest first")

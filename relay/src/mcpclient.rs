@@ -8,7 +8,7 @@ use axum::http::{header, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 
-fn workspace_ok(s: &str) -> bool {
+pub(crate) fn workspace_ok(s: &str) -> bool {
     s.strip_prefix("ws_").is_some_and(|r| {
         r.len() == 10
             && r.bytes()
@@ -16,7 +16,7 @@ fn workspace_ok(s: &str) -> bool {
     })
 }
 
-fn server_ok(s: &str) -> bool {
+pub(crate) fn server_ok(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
