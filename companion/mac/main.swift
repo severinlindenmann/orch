@@ -243,11 +243,15 @@ func selftest() -> Int32 {
     let longName = "Kundenprojekte Zentralschweiz und Tessin 2027"
     let spaced = "Müller  +  Söhne"
     let known = Workspaces()
-    known.list = .ok([longName, spaced, "Short"].enumerated().map {
+    let cutOnSpace = "Marketing und Verkauf der Region Zürich Nord"  // its 40th character is a space
+    let spacedLong = "Kunden  projekte Zentralschweiz und Tessin 2027"
+    known.list = .ok([longName, spaced, "Short", cutOnSpace, spacedLong].enumerated().map {
         WorkspaceRow(id: "w\($0.offset)", name: $0.element, state: "running", dashboard: nil, startWithMac: false, protectedFolder: false)
     }, at: Date())
     if known.id(named: String(longName.prefix(40))) != "w0" || known.id(named: "Müller + Söhne") != "w1"
-        || known.id(named: "Short") != "w2" || known.id(named: "Other") != nil {
+        || known.id(named: "Short") != "w2" || known.id(named: "Other") != nil
+        || known.id(named: "Marketing und Verkauf der Region Zürich ") != "w3"
+        || known.id(named: "Kunden projekte Zentralschweiz und Tessi") != "w4" {
         failed += 1; print("FAIL a workspace is found by the name its wanted file carries (cut at 40, single spaces)")
     }
     if barTitle(recording: true, elapsed: 761) != "12:41" || !barTitle(recording: false).isEmpty
