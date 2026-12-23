@@ -66,9 +66,13 @@ if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
   ORCH=${ORCH_CMD:-orch}
   command -v "$ORCH" >/dev/null 2>&1 || die "orch is not on this computer's PATH, so the key cannot be read from its key store."
   [ -z "$ws" ] || cd "$ws" || die "the workspace folder $ws is not there."
-  exec "$ORCH" secret env "$profile" -- /usr/bin/env HOME="$HOME" PATH="$PATH" \
+  rm -f "$log"
+  "$ORCH" secret env "$profile" -- /usr/bin/env HOME="$HOME" PATH="$PATH" \
     ${EXTRA_POWER_CMD:+EXTRA_POWER_CMD="$EXTRA_POWER_CMD"} /bin/bash "$SELF" run \
     --name "$job" --brief "$brief" --model "$model" --key "$profile" --log "$log" --inside "$top"
+  rc=$?
+  [ -e "$log" ] || echo "spare-job: orch's key store did not hand over the key (profile '$profile'), so nothing was started. Next: a person sets the profile up once (the three lines at the top of $SELF); a helper also needs its own active run (orch run claim)." >&2
+  exit $rc
 fi
 
 key=$ANTHROPIC_API_KEY

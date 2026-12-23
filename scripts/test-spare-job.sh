@@ -107,7 +107,7 @@ out=$(run --name job3 --brief 2>&1); rc=$?
 [ -s "$S/words.log" ] || [ -s "$S/orch.log" ] && fail "a refused start still reached orch or extra-power"
 # no such profile: orch's own refusal is passed on with its code
 out=$(run --name job3 --brief "$S/brief.md" --key other 2>&1); rc=$?
-[ $rc = 1 ] && echo "$out" | grep -q "no profile named other" || fail "a missing profile: $rc $out"
+[ $rc = 1 ] && echo "$out" | grep -q "no profile named other" && echo "$out" | grep -q "Next: a person sets the profile up once" || fail "a missing profile: $rc $out"
 [ -s "$S/words.log" ] && fail "a missing profile still reached extra-power"
 
 
