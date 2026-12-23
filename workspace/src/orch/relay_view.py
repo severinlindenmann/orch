@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from orch import net, relay, tickets
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 from orch.text import at_word, clean_untrusted
 
 SENT_LOG = ("run", "relay", "sent.jsonl")  # under .orch/, which is not tracked by git
@@ -210,11 +210,24 @@ def record_sent(root: Path, msg: dict) -> None:
     if path is None:
         return
     try:
-        have = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-        have.append(json.dumps(entry))
-        net.write_atomic(path, ("\n".join(_kept(have)) + "\n").encode("utf-8"), True)
+        with _sent_locked(root):
+            have = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+            have.append(json.dumps(entry))
+            net.write_atomic(path, ("\n".join(_kept(have)) + "\n").encode("utf-8"), True)
     except OSError:
         pass
+
+
+@contextlib.contextmanager
+def _sent_locked(root: Path):
+    """One writer of the sent log at a time: it is read, changed and written whole, so of two sends at the
+    same moment (two helpers, a helper and the dashboard) one line was lost, and with it the ticket a later
+    reply belongs to. A lock of its own (relay.lock is not reentrant and link_sent runs under it). A log
+    that stays busy is written anyway: the line of a message that left is worth more than the order."""
+    with contextlib.ExitStack() as held:
+        with contextlib.suppress(LockBusy):
+            held.enter_context(relay.locked(root, 5.0, "sent.lock"))
+        yield
 
 
 def _kept(lines: list[str]) -> list[str]:
@@ -240,24 +253,25 @@ def link_sent(root: Path, mid: str, ticket: str) -> dict | None:
     path = _sent_path(root)
     if path is None or not path.is_file():
         return None
-    lines = path.read_text(encoding="utf-8").splitlines()
-    hit = None
-    for i, ln in enumerate(lines):
-        try:
-            e = json.loads(ln)
-        except ValueError:
-            continue
-        if isinstance(e, dict) and e.get("id") == mid and isinstance(e.get("to"), str):
-            hit = (i, e)
-    if hit is None:
-        return None
-    i, e = hit
-    if e.get("ticket") == ticket:
+    with _sent_locked(root):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        hit = None
+        for i, ln in enumerate(lines):
+            try:
+                e = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and e.get("id") == mid and isinstance(e.get("to"), str):
+                hit = (i, e)
+        if hit is None:
+            return None
+        i, e = hit
+        if e.get("ticket") == ticket:
+            return e
+        e = {**e, "ticket": ticket[:40], "linked_at": tickets.now()}
+        lines[i] = json.dumps(e)
+        net.write_atomic(path, ("\n".join(lines) + "\n").encode("utf-8"), True)
         return e
-    e = {**e, "ticket": ticket[:40], "linked_at": tickets.now()}
-    lines[i] = json.dumps(e)
-    net.write_atomic(path, ("\n".join(lines) + "\n").encode("utf-8"), True)
-    return e
 
 
 def _sent(root: Path) -> list[dict]:
