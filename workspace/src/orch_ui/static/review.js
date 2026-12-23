@@ -170,10 +170,14 @@ const jointWords=(ms,name)=>{const j=jointOf(ms[0]),p=Array.isArray(j.words[name
  /* at the start of a sentence or after "is" the verb is about one thing: "Each of 4 pull requests has a problem" */
  const one=String(names[0]).replace(/^(Pull request|Issue) /,x=>x.toLowerCase()),many=names.length+' '+j.noun+'s';
  const s=p.reduce((a,b)=>a+(names.length===1?one:(/(?:^|[.?!:]\s+|\b(?:is|was|has|does)\s+)$/i.test(a)?'each of ':'')+many)+b).trim();return s?s[0].toUpperCase()+s.slice(1):''};
-/* a row: what the question is about and its facts (a fact that is only its address says nothing new); else when it was asked */
-const jointRow=m=>{const facts=(m.facts||[]).filter(f=>!/^(?:[A-Za-z ]{1,20}:\s*)?https?:\/\/\S+$/.test(f.trim())),name=jointOf(m).name||'';return {name,text:facts.join(' \u00b7 ')||(name?'':'Asked '+m.when)}};
+/* a row: what the question is about and its facts, all of them: what differs must be seen before one answer goes to all.
+   Only the address of the very pull request or issue the row names is left out, when every row's is in one repository. */
+const ownAddress=(m,f)=>{const n=/^(Pull request|Issue) #(\d+)(?: of (\S+))?$/.exec(jointOf(m).name||''),u=/^(?:(?:Pull request|Issue): ?)?https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)$/.exec(f.trim());
+ return n&&u&&u[3]===n[2]&&(u[2]==='pull')===(n[1]==='Pull request')&&(!n[3]||n[3]===u[1])?u[1]:''};
+const jointRows=ms=>{const repos=new Set(ms.flatMap(m=>(m.facts||[]).map(f=>ownAddress(m,f)).filter(Boolean)));
+ return ms.map(m=>{const facts=(m.facts||[]).filter(f=>repos.size!==1||!ownAddress(m,f)),name=jointOf(m).name||'';return {name,text:facts.join(' \u00b7 ')||(name?'':'Asked '+m.when)}})};
 const jointItem=ms=>{const f=ms[0],text=jointWords(ms,'text'),why=jointWords(ms,'because'),pv=Object.assign({},f.preview,{options:((f.preview||{}).options||[]).map(op=>op.suggested&&why?Object.assign({},op,{why}):op)});
- return Object.assign({},f,{id:'joint:'+jointOf(f).key,digest:ms.map(m=>m.id+'@'+m.digest).join('|'),joint:ms,jointRows:ms.map(jointRow),title:text,text,ifWait:jointWords(ms,'if_wait'),facts:[],preview:pv,oneTap:false})};
+ return Object.assign({},f,{id:'joint:'+jointOf(f).key,digest:ms.map(m=>m.id+'@'+m.digest).join('|'),joint:ms,jointRows:jointRows(ms),title:text,text,ifWait:jointWords(ms,'if_wait'),facts:[],preview:pv,oneTap:false})};
 const joinItems=(items,alone)=>{const by=new Map(),all=new Map();items.forEach(it=>{const j=jointOf(it);if(!j)return;all.set(j.key,(all.get(j.key)||0)+1);if(!(alone&&alone.has(it.id)))by.set(j.key,(by.get(j.key)||[]).concat(it))});
  return items.flatMap(it=>{const j=jointOf(it);if(!j)return [it];if(alone&&alone.has(it.id))return [all.get(j.key)>1?Object.assign({},it,{jointAll:all.get(j.key)}):it];
   const ms=by.get(j.key);return ms.length<2?[it]:ms[0]===it?[jointItem(ms)]:[]})};
@@ -442,7 +446,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
    deckEl.replaceChildren(UI.pageEmpty?UI.pageEmpty({...e,step:see}):UI.state({kind:'empty',...e,action:see}));waitCount(0);if(o.onChange)o.onChange(null);return}
   if(!items.length)return;/* everything answered here: keep the summary */
   const df=dfNow(),dfFlip=df!==dfDrawn;/* ORCH-2182: the switch changed (or the settings came after the first draw): draw again */
-  const shape=i=>sig(i)+'@'+(i.waits||'')+'@'+(i.holds||'')+'@'+(i.jointAll||'');
+  const shape=i=>sig(i)+'@'+(i.waits||'')+'@'+(i.holds||'')+'@'+(held.size?'':i.jointAll||'');/* while an answer can still be undone, a partner that left draws nothing new: a new deck would save it at once */
   if(deck){const have=deck.items.filter(i=>!deck.answers[i.id]).map(shape).sort().join('|');if(!force&&!dfFlip&&have===items.map(shape).sort().join('|'))return;
    if(deck.busy){dirty=true;return}/* a sheet or a move is open: try again on the next poll */}
   dirty=false;const cur=deck&&deck.items[deck.index],at=cur?items.findIndex(i=>i.id===cur.id||members(cur).some(m=>holds(i,m.id))):-1;

@@ -10,7 +10,7 @@ Questions join only when all of this holds:
 - the same answers in the same order, the same suggested answer, asked by the same one, for the same task, with
   the same deadline;
 - the same words. The one thing that may differ is which pull request, issue or ticket they are about: a pull
-  request or issue named with its number or its GitHub address, or a ticket key of this workspace. It is one per
+  request or issue named with # and its number ("issue 50 vouchers" is an amount) or its GitHub address, or a ticket key of this workspace. It is one per
   question. Any other number (an amount, a step, a version, a date) is a different question;
 - the reason and the "If you wait" line are the same in the same way. Facts may differ: the row shows them.
 
@@ -18,7 +18,7 @@ Never joined, because one look does not cover several of them:
 
 - drafts, pictures, before and after, documents, plans, numbers, ideas: each is looked at for itself;
 - merge and put-live cards: each puts one exact version live;
-- run cards and sign-ins: each runs its own command on this computer;
+- run cards, also the ones that log in: each runs its own command on this computer;
 - results to look at and work that stopped: each has its own evidence or its own buttons;
 - an add-on's own question (a Factory start, a Usage rule, a request from another workspace, a failed
   automation) and "won't do": the answer acts by itself, once per question;
@@ -42,7 +42,7 @@ _WORDS = ("text", "because", "if_wait")
 _NOUNS = {"pull": "pull request", "issue": "issue", "ticket": "ticket"}
 _REF = re.compile(
     r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/(?P<way>pull|issues)/(?P<url>\d+)(?![\w/#?-])"
-    r"|\b(?P<noun>pull request|PR|issue) #?(?P<num>\d+)\b(?![.,]\d)"
+    r"|\b(?P<noun>pull request|PR|issue) ?#(?P<num>\d+)\b(?![.,]\d)"
     r"|(?<![\w-])(?P<key>[A-Z][A-Z0-9]*-\d+)(?![\w-])",
     re.I,
 )
@@ -124,7 +124,8 @@ def tag(items: list[dict], tickets: dict) -> list[dict]:
         if (it.get("card_kind") or {}).get("kind") != "question" or it.get("said"):
             continue
         q = next(
-            (q for q in t.get("questions") or [] if isinstance(q, dict) and q.get("id") == it.get("key")), None
+            (q for q in t.get("questions") or [] if isinstance(q, dict) and q.get("id") == it.get("key")),
+            None,
         )
         if q is None or not _may_join(q):
             continue

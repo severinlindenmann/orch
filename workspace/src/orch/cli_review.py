@@ -851,7 +851,9 @@ def _list(args, root: Path) -> None:
             lines.append(waits.get("name") or cardkinds.LANES.get(ck.get("lane"), ""))
         name = ck.get("name") or c["kind"]
         holds = f"  ({waits['holds']})" if waits.get("holds") else ""
-        same = sum((x.get("joint") or {}).get("key") == c["joint"]["key"] for x in cards) if "joint" in c else 0
+        same = (
+            sum((x.get("joint") or {}).get("key") == c["joint"]["key"] for x in cards) if "joint" in c else 0
+        )
         joint = f"  (1 of {same} with the same words)" if same > 1 else ""  # ORCH-5197: one card on the page
         lines.append(
             f"  {c['ticket_key'] or c['ticket']}  {c['key']}  [{name}]  {c['card'].get('title', '')}{holds}{joint}"

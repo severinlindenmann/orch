@@ -928,3 +928,22 @@ test('ORCH-5197: every number counts questions; a link to one question opens the
   assert.equal(host.all(n => n.dataset.group === 'short')[0].lastChild.textContent, '5');
   page.destroy();
 });
+
+test('ORCH-5197: a row shows every fact; only the address of the pull request it names is left out, and only in one repository', () => {
+  const {UI} = load(), rows = (...f) => plain(UI.review.joinItems([same(1, 5, {facts: f[0]}), same(2, 6, {facts: f[1]})].map(c => UI.review.mapCard(c, fakeApi([[]]), NOW)))[0].jointRows.map(r => r.text));
+  const at = (repo, n) => 'Pull request: https://github.com/' + repo + '/pull/' + n;
+  assert.deepEqual(rows([at('a/b', 5), 'Low'], [at('a/b', 6), 'High']), ['Low', 'High']);
+  assert.deepEqual(rows(['Preview: https://example.com/a'], ['Preview: https://example.com/b']), ['Preview: https://example.com/a', 'Preview: https://example.com/b'], 'another address stays');
+  assert.deepEqual(rows([at('a/b', 9)], [at('a/b', 6)]), [at('a/b', 9), ''], 'the address of another pull request stays');
+  assert.deepEqual(rows([at('a/b', 5)], [at('c/d', 6)]), [at('a/b', 5), at('c/d', 6)], 'two repositories: both stay');
+});
+
+test('ORCH-5197: with one question opened alone, answering the others keeps their Undo while the page polls', async () => {
+  const sent = [], {decks, page} = await mount(fakeApi([four()], async b => { sent.push(b.id); return {ok: true}; }), {hold: 60});
+  decks[0].o.onAlone(decks[0].items[0].joint[1]);
+  const d = decks.at(-1), j = d.items.find(i => i.joint);
+  d.answers[j.id] = {verdict: 'ok', item: j}; d.o.onDecide(j, 'ok', {picked: 'Wait'});
+  page.tick(); await flush();
+  assert.equal(decks.at(-1), d, 'the same deck'); assert.equal(sent.length, 0); assert.equal(d.o.canUndo(j), true);
+  page.destroy();
+});

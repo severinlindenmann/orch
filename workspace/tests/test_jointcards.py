@@ -71,6 +71,9 @@ def test_exactly_the_same_words_join_without_a_name():
         ("Mark step c3 as won't do?", "Mark step c3 as won't do?"),
         ("Release 50 changed the server. Deploy it?", "Release 51 changed the server. Deploy it?"),
         ("Use SHA-256?", "Use SHA-512?"),
+        ("May I issue 50 vouchers?", "May I issue 500 vouchers?"),
+        ("Should we issue 1 000 refunds?", "Should we issue 9 000 refunds?"),
+        ("Close pull request 4?", "Close pull request 5?"),
         ("Is #4 ready?", "Is #5 ready?"),  # a bare number: orch cannot name it
         ("Merge pull request #4 after pull request #5?", "Merge pull request #6 after pull request #7?"),
         ("Merge pull request #4?", "Close pull request #5?"),
@@ -107,7 +110,9 @@ def test_anything_else_that_differs_keeps_a_question_alone(extra):
     assert _joined(_q(1, HOLD.format(4)), _q(2, HOLD.format(5), **extra)) == [False, False]
 
 
-@pytest.mark.parametrize("extra", [{"kind": "relay:request"}, {"action": {"merge": {}}}, {"something_new": 1}])
+@pytest.mark.parametrize(
+    "extra", [{"kind": "relay:request"}, {"action": {"merge": {}}}, {"something_new": 1}]
+)
 def test_some_questions_never_join_even_when_both_have_it(extra):
     assert _joined(_q(1, HOLD.format(4), **extra), _q(2, HOLD.format(5), **extra)) == [False, False]
 
@@ -120,7 +125,12 @@ def test_kinds_that_need_a_look_each_never_join(kind):
 
 def test_reason_and_if_you_wait_join_when_they_name_their_own_pull_request():
     def q(n, pr, waits):
-        return _q(n, HOLD.format(pr), because=f"PR #{pr} has a fix on its way.", if_wait=f"Pull request #{waits} waits.")
+        return _q(
+            n,
+            HOLD.format(pr),
+            because=f"PR #{pr} has a fix on its way.",
+            if_wait=f"Pull request #{waits} waits.",
+        )
 
     got = _tag(q(1, 4, 4), q(2, 5, 5))
     assert got[0]["joint"]["words"]["if_wait"] == ["", " waits."]
