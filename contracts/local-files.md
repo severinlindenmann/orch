@@ -215,6 +215,9 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   validate.py and adapters.py). A user `command` is split with shlex and `{prompt}` replaced as one item; its options are the user's.
 - A ticket's sessions live in the ticket (`ticket.sessions[] {agent, id, host, last_used}`), keyed by this agent name and the
   host; the run record (`.orch/run/tickets/`) holds only the claim.
+- A start with `orch run start <id> --wait-signin` while the helper tool is signed out starts nothing: the ticket is
+  Waiting with `waiting_on.signin` true, the answer is `{"ticket", "started": false, "signin": true, "line"}`, and the
+  helper starts after the sign-in (ORCH-4755).
 - A start on an API key (`orch run start --credit-keyname NAME --credit-account LABEL --credit-why TEXT`, keystart.py)
   keeps only the key's NAME, the credit's label and the reason on the run record and the ticket. The wrapper reads the
   value from the key store before each step and hands it to that helper process alone, as the adapter's `api_key` says
@@ -351,13 +354,14 @@ only) and adds `guess`:
   it calls a model). A value that is not one of these counts as off.
 - **Who guesses:** `orch chat sort [--max N]` (the automation add-on runs it once per inbox pass with `--max 3`).
   Program first, no model call: no open ticket the sender may reach = `null` by `orch`; exactly one of them named by
-  its key in the summary = that ticket by `orch`. Otherwise the agent's `answer` command (agent-adapter.schema.json:
+  its key in the summary = that ticket by `orch`; a code on exactly one of them = that ticket by `orch` (ORCH-4499,
+  below). Otherwise the agent's `answer` command (agent-adapter.schema.json:
   small model, no tools, no MCP servers, no saved session, an empty folder) gets the cleaned summary and at most 12
   ticket lines (key, title, one line) and must answer a key from that list or none, with a score. Any other answer is
   not used.
 - **Who may reach what:** the owner's own phone (no people list, or the list ties the phone to the owner) any open
-  ticket; another workspace only tickets it is linked to (it sent them, or this workspace wrote to it about them); any
-  other sender gets no guess. The item's own new ticket and closed tickets are never offered.
+  ticket; another workspace only tickets it is linked to (it sent them, or this workspace wrote to it about them); a
+  mail, webhook or tool any open ticket (ORCH-4499); any other sender gets no guess. The item's own new ticket and closed tickets are never offered.
 - **Caps:** at most 200 model guesses and 1 dollar a day, and 50 per sender (`spend.json`, written after every call,
   usable answer or not; a damaged file counts as the cap reached). An item with no usable answer waits for the next
   day. Items over a cap wait; nothing is lost. Items older than 7 days get no guess.
@@ -365,6 +369,16 @@ only) and adds `guess`:
   later move counts: on the guessed ticket = right; for a `null` guess, a new ticket or Chat = right.
   `orch chat sorted` starts with the count ("Guesses: 3 right, 1 wrong, 2 not checked.") and shows each guess under
   its item; `--json` items carry `guess` with `right` true, false or null.
+
+- **Codes (ORCH-4499):** the item's whole text, its text files (up to 200 KB) and file names (a drop: its whole
+  group; quoted older mail is left out) are compared with each ticket's title, summary, description and note, never
+  with notes sorted onto it. A clear code (6 to 20 capital letters and digits, really mixed: 55H6TA) = score 100. A
+  word plus a number (SHA256, RE20261234), a technical name (AES256GCM), a date or a size, any code of an item that lists more than 10,
+  or 7 to 14 digits = score 70, used for mail, webhooks and tools only. A
+  code on two tickets decides nothing.
+- **Mail, webhook, tool:** anyone can fake these senders. Whatever the level, only a clear code puts their item on a
+  ticket by itself; a ticket key in their text scores 75. They ask the model only while less than half of the day's
+  cap is used; the model always sees the tickets a webhook or tool is linked to.
 
 ### Putting an item on a ticket (ORCH-3061)
 
@@ -481,8 +495,8 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   put_by_itself_today}, sure: {default, by_source}, sort_on}`. Dashboard: `GET /api/inbox?view=…`, `GET
   /api/inbox/file/<item>/<name>` (only pictures orch recognised inline, everything else a sandboxed download), ops
   `inbox.drop`, `inbox.put`, `inbox.new`, `inbox.delete`, `inbox.restore`.
-- **Sorting by itself:** drops get guesses like Chat items (`computer` drops may reach any open ticket; outside
-  drops none yet). `workflow.sort_on` takes `computer` too. How sure a guess must be is per source:
+- **Sorting by itself:** drops get guesses like Chat items (`computer` drops may reach any open ticket; a mail,
+  webhook or tool too, ORCH-4499). `workflow.sort_on` takes `computer` too. How sure a guess must be is per source:
   `orch config set workflow.sort_sure "80, phone:70"` (default 80 for every source, 50 to 100; only a person lowers
   a level). A sure guess puts a drop with the note only, never a start.
 

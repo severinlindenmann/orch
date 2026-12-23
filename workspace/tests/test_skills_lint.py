@@ -18,6 +18,7 @@ BUILTIN = ROOT / "workspace/src/orch/builtin"
 
 # Commands a person types (or the installer runs); no skill needs to teach them to an agent.
 HUMAN_ONLY = {
+    "relay act",  # ORCH-4802: the OK button of a Home line; `relay done` is the command for helpers
     "review run",  # ORCH-848: the signed-in person's Run it now click on a run card
     "review signin",  # ORCH-865: only the terminal window a sign-in card's Run it now opened runs it
     "review termrun",  # ORCH-3600: only the terminal window a card's Run in terminal opened runs it
@@ -137,9 +138,13 @@ def variants(name: str):
 
 
 def rendered(name: str):
-    """[(facts, SKILL.md text, AGENTS block text)] for every possible combination."""
+    """[(facts, SKILL.md text with its topics/ pages, AGENTS block text)] for every possible combination."""
     d = SKILLS[name]
-    return [(f, *skillrender.render_skill(d, f)) for f in variants(name)]
+    out = []
+    for f in variants(name):
+        body, block = skillrender.render_skill(d, f)
+        out.append((f, "\n".join([body, *skillrender.render_topics(d, f).values()]), block))
+    return out
 
 
 def front(text: str) -> dict:
@@ -186,7 +191,7 @@ def test_skill_has_the_three_parts(name):
 
 
 def test_core_skill_names_no_addon():
-    text = (SKILLS["orch"] / "SKILL.md").read_text(encoding="utf-8")
+    text = rendered("orch")[0][1]
     block = (SKILLS["orch"] / "AGENTS-block.md").read_text(encoding="utf-8")
     for word in ("relay", "publish", "automation", "dashboard", "focus", "phone", "webhook"):
         assert not re.search(rf"\b{word}\b", text + block, re.I), f"core skill names '{word}'"
