@@ -98,3 +98,13 @@ test('ORCH-4886: only the Usage row adds a colon after .start-why', () => {
   assert.match(usage, /className: 'list-row start-row'/);
   assert.match(usage, /className: 'start-why', text: 'why'/);
 });
+
+// ORCH-4755: on a phone these three were 24, 26 and 32 px high. The browser measures them in l-phone-fit and g-pulse.
+test('ORCH-4755: Pulse rows, the state on a ticket and the headings in Live are 44 px to tap on a phone', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  const phone = widgets.split('@media(max-width:720px){').slice(1);
+  const has = re => phone.some(block => re.test(block));
+  assert.ok(has(/^[^@]*button\.pulse-l,\.pulse-go\{min-height:var\(--touch\)\}\.pulse-tr \.pulse-mark\{top:0;height:100%/), 'Pulse');
+  assert.ok(has(/^[^@]*\.wall-bt\{min-height:var\(--touch\)\}/), 'Live');
+  assert.ok(has(/^[^@]*summary\.pill:after\{[^}]*height:var\(--touch\)/), 'the state on a ticket');
+});
