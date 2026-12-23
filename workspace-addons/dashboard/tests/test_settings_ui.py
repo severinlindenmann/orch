@@ -313,6 +313,44 @@ def test_settings_pull_requests_only_with_github_remote_or_addon(ws, monkeypatch
     assert data.load_settings(ws, "orch")["pull_requests"] is True
 
 
+def test_settings_merge_queue_only_with_the_addon_on_and_never_a_value_the_queue_ignores(ws, monkeypatch):
+    """ORCH-5019: the Merge queue card shows what the queue really uses; nothing while its add-on is off."""
+    from orch_dashboard import data
+
+    assert data.load_settings(ws, None)["merge_queue"] is None
+    rows = [{"name": "pull-requests", "active": False}]
+    monkeypatch.setattr(data, "run_orch", lambda b, args, r: rows if args[:2] == ["addon", "list"] else None)
+    assert data.load_settings(ws, "orch")["merge_queue"] is None
+    rows[0]["active"] = True
+    assert data.load_settings(ws, "orch")["merge_queue"] == {
+        "max_group": 5,
+        "group_check": "github",
+        "bases": ["develop"],
+    }
+    cfg = ws / ".orch" / "config.toml"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(
+        '[pull_requests]\nmax_group = 12\ngroup_check = "Local"\nbases = ["develop", "main", "next"]\n',
+        encoding="utf-8",
+    )
+    assert data.load_settings(ws, "orch")["merge_queue"] == {
+        "max_group": 12,
+        "group_check": "local",
+        "bases": ["develop", "next"],
+    }
+    # outside the choices = the default, exactly as the add-on reads it (its settings.py)
+    cfg.write_text(
+        '[pull_requests]\nmax_group = 99\ngroup_check = "cloud"\nbases = "develop"\n', encoding="utf-8"
+    )
+    assert data.load_settings(ws, "orch")["merge_queue"] == {
+        "max_group": 5,
+        "group_check": "github",
+        "bases": ["develop"],
+    }
+    cfg.write_text("[pull_requests\n", encoding="utf-8")  # a broken file: the defaults, no error
+    assert data.load_settings(ws, "orch")["merge_queue"]["max_group"] == 5
+
+
 def test_settings_pending_carries_every_hashed_field_in_full(ws, monkeypatch):
     from orch_dashboard import data
 
