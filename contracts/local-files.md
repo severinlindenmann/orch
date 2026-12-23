@@ -77,6 +77,10 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     sync/                         the sync add-on's records: every decision entry (choices, approved, ignored, checked-files,
                                   allow-delete) is a signed action record, held/* and the pause in state.json carry a local1 MAC
                                   (human-proof.md "Action records"); an entry that does not verify counts for nothing
+    resident/                     ORCH-4725: the workspace's one permanent process (orch.resident), which answers the commands
+                                  the long-running add-ons ask again and again: run.lock (held as long as it lives, one per
+                                  workspace), resident.json {pid, started} (used only while that process started then) and
+                                  resident.log (its last start). Without it every caller runs its commands itself
     <add-on name>/                runtime files of an add-on's background process (pid, port, nonce, log).
                                   Never trusted alone: a pid is used only when > 1 and its identity is checked (addon-manifest.md, Background)
   record/                         GITIGNORED. What agents did: runs/<run>.jsonl, detail/, jobs/, counts/, proposals/, outbox-usage/
@@ -152,7 +156,8 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   orch's own, a problem report, the dispatcher: every `orch run start` whose `--by` is not a person) passes one check
   in core. At most `auto_max` such helpers work at once (default 2); none starts while the computer's 5-minute load per
   processor core is over `background_load` (over at once when the 1-minute load is back under it, ORCH-4787); and one starts at a time, 30 seconds apart, so the work that became due
-  during a pause or a night starts one after the other. A start that is held keeps one place in the line
+  during a pause or a night starts one after the other. A start that is held, also by an add-on that is asked before a
+  start (addon-manifest.md, Before a helper starts), keeps one place in the line
   (`.orch/run/pending/<ticket>.jsonl`, `via: "slots"`) and starts by itself when a place is free; `orch run status`
   says why it waits. A person's own start is never held by this, nor is more input for a helper already at work, the
   Chat or the Manager. A ticket in Backlog is never picked by the dispatcher. When a helper ends or is stopped, the
@@ -309,12 +314,12 @@ One JSON line per decision, schema `orch.sorted/1`:
 {"schema": "orch.sorted/1", "id": "m_…", "at": "…Z", "source": "phone|workspace|webhook|call|other",
  "from": "ph_…|ws_…", "from_name"?: "Marco's iPhone", "type"?: "text|file", "summary": "≤200 chars",
  "summary_source": "sender|first_line|orch", "files"?: [{"name", "size"?}], "sent_at"?: "…Z",
- "ticket": {"id": "t_…", "key": "ORCH-12"} | null, "reason": "named|reply|their_ticket|waiting|new|chat|refused|point",
+ "ticket": {"id": "t_…", "key": "ORCH-12"} | null, "reason": "named|reply|their_ticket|waiting|together|new|chat|refused|point",
  "decision": "route", "by": "orch|human:…|agent:…", "note"?: "made ORCH-12, waiting for your OK"}
 ```
 
-- **Who writes:** the ORCH-2575 router (`relay._route_peer_text`: `named`, `reply`, `their_ticket`, `waiting`, `new`,
-  `chat`), the phone rules (`chat` for General, `named`, `new`, `refused` when the people list does not let the phone
+- **Who writes:** the ORCH-2575 router (`relay._route_peer_text`: `named`, `reply`, `their_ticket`, `waiting`,
+  `together` (a file sent within 2 minutes of their request, ORCH-4702), `new`, `chat`), the phone rules (`chat` for General, `named`, `new`, `refused` when the people list does not let the phone
   in; such an item keeps only who and when, summary "(not let in)", no files) and `orch relay topic` (a Chat text made a ticket: a newer `new` line, `by` the person or helper). `ticket` is
   null for Chat and for refused items.
 - **Once:** the same decision (decision, ticket, reason) for the same id again writes nothing, so a retried or
@@ -489,6 +494,13 @@ Separate copies (git worktrees): `<copies folder>/<first 8 of .orch/.local-id>/<
 
 Ticket references live in `refs`. Local file references are stored only in `.orch/local/refs/<ticket id>.json`
 and marked `local: true`. `.orch/local/` is in `.orch/.gitignore` (the team's `.gitignore` is never edited).
+
+MCP apps (the small app a connected MCP server offers with a tool answer) are kept as
+`.orch/local/mcp-apps/<id>.json`: `html`, `server`, `tools` (name to `title` and `read_only`: the tools the app may
+call) and `ui` (the page's `_meta.ui`). `<id>` is the sha256 of the file's bytes; a reader refuses a file that does
+not match its name. `.orch/local/mcp-calls.jsonl` says what became of every call an app made, one line per step: `time`, `from` (`app`),
+`server`, `tool`, `outcome` (`sent` before the call, then `ok` or `failed`; `asked`, `refused`), `why`, `yes_by` (who said yes, when the call needed a yes) and `arguments_sha256`, never the contents;
+past 1 MB it starts over and the full one stays as `mcp-calls.1.jsonl`. orch.mcpapps is the only writer.
 
 The people list (several people in one workspace) lives in `.orch/local/people.json` (`orch.people/1`: `revision`,
 `people` with a fixed `pr_` id, name, rights `write`/`decide`/`start`, `owner`, `removed_at`; `devices` with `id`, `person`,

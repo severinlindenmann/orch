@@ -806,6 +806,30 @@ def _quoted(v: str) -> tuple[str, str] | None:
     return m.group(2), after[1:] if after.startswith(m.group(1)) else after
 
 
+# ORCH-4718: a file's name after a label (`token: guide-full.png`): two or more pieces, each a plain word or
+# a short number (_LINK_WORD), then a common ending. `Xk9mQ27z.png` and `sunshine.html` stay values.
+_FILE_NAME = re.compile(
+    r"([A-Za-z0-9][\w.-]{0,120})\.(?i:png|jpe?g|gif|webp|heic|avif|svg|pdf|mp4|m4v|mov|webm|mp3|m4a|wav|csv"
+    r"|xlsx|docx|pptx|html|css|js|ts|py|md|txt|json)"
+)
+
+
+def _file_name(v: str) -> bool:
+    m = _FILE_NAME.fullmatch(v)
+    pieces = [p for p in re.split(r"[._-]", m.group(1)) if p] if m is not None else []
+    return len(pieces) >= 2 and all(_LINK_WORD.fullmatch(p) and not _CONSONANTS.search(p) for p in pieces)
+
+
+# ORCH-4718: `**Tokens:** 5.2M`: the end of a bold label is no part of the value
+_BOLD_END = re.compile(r"(?:\*\*|__)(?=[\s|]|\Z)[ \t]*+")
+# an amount after "tokens" (what a run used): 5.2M, 12 500, ~3,400, 12k; six digits in a row can be a code
+_AMOUNT = re.compile(
+    r"[~≈<>]?(?:\d{1,3}(?:[., '’]\d{3}){1,3}|\d{1,5}(?:[.,]\d{1,2})?) ?(?:k|m|mio|bn)?(?=[\s*|,;)/]|\Z)", re.I
+)
+# `var KEY = 'orch-theme'` quoted in a text: a named constant of a program, read as the code file would be
+_DECLARED = re.compile(r"(?<![\w.-])(?:var|let|const)[ \t]++\Z")
+
+
 def _names_a_value(v: str) -> bool:
     """Is the text (a value or a quoted literal's content) a reference, a placeholder, a type or a name?"""
     from orch import phone_view
@@ -837,6 +861,8 @@ def _names_a_value(v: str) -> bool:
     if (a := _AUTH_SCHEME.match(v)) is not None:  # "Bearer ", "Bearer ${API_TOKEN}", Reader <token>
         return a.end() == len(v) or _names_a_value(v[a.end() :])
     if _PLACEHOLDER_WORD.fullmatch(v) or _NAMES.fullmatch(v) or _HEADER.fullmatch(v):
+        return True
+    if _file_name(v):
         return True
     if _plain_link(v):
         return True  # `tokens: https://severin.io/branding/tokens.json`: where a value lives (ORCH-4078)
@@ -939,8 +965,18 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         # Only quoted code (backticks, a fenced block) and a literal of plain letters (a key or state name);
         # prose, a bare word, or a literal with digits or other marks keeps the text rule.
         return _literal(t[start:], name=name, test=test, lenient=True)
+    bold = _BOLD_END.match(t, start)
+    if bold is not None and not _kv_shape(t[:start] + " " + t[bold.end() :], code, test):
+        return False  # no value without the bold marks: none with them
+    amount = _AMOUNT.match(t, start) if words[-1] == "tokens" else None
+    if amount is not None and not _random_piece(t[amount.end() :]):
+        return False
+    if sep == "=" and _DECLARED.search(before) and not _strong_name(name) and _STR_START.match(t, start):
+        return _literal(t[start:], name=name, test=test, lenient=True)
     if before.endswith("${"):  # `: "${API_TOKEN:=changeme}"`: the name of a reference, judged as one
         return _value_shape(t[len(before) - 2 :])
+    if _password_name(name) and _file_name(_unquoted((hit.group(3).split() or [""])[0])):
+        return True  # ORCH-4774: `password: sunny-beach-2024.png`: after a password word this is a value
     if code == FENCED or _quoted_code(before, t[start:]):
         return _text_code_value(t[start:])
     value = hit.group(3)
@@ -1022,7 +1058,7 @@ def _kv_value_at(t: str, code: bool | str = False, test: bool = False) -> int | 
 # file's test value passes there (`secret: Some("test-secret")` in tests.rs). Only the value's own
 # expression is read, so a minified line's next statement or the code between two strings is no value.
 _WORD_TEXT = re.compile(
-    r"[A-Za-z]++(?:[-_. /:]++[A-Za-z]++)*(?:[-_.][A-Za-z]{0,3}+\d{1,3}+)?+"
+    r"[A-Za-z]++(?:[-_. /:]++[A-Za-z]++)*(?:[-_.:][A-Za-z]{0,3}+\d{1,4}+)?+"
 )  # len checked first
 _TEST_VALUE = re.compile(r"[A-Za-z0-9]{1,12}+(?:[-_.][A-Za-z0-9]{1,12}+){0,3}+")  # e2e-secret, gps-test
 _LETTER_RUN = re.compile(r"[A-Za-z]{24,}")  # no word is that long: a run of random letters
@@ -1805,10 +1841,24 @@ _NOT_TEXT = re.compile(r"[\x00-\x08\x0b\x0e-\x1a\x1c-\x1f\x7f\ufffd]")
 _ASCII_RUN = re.compile(rf"[\x20-\x7e\t]{{{TEXT_RUN},}}")
 
 
-def _text_lines(view: str) -> str:
+# ORCH-4718: a video or sound file is coded data from end to end; a short piece between two line breaks in it
+# is chance, never a line of text. The label rules read only its runs of TEXT_RUN plain characters.
+_MEDIA_BRANDS = (b"\x1aE\xdf\xa3", b"OggS", b"ID3", b"fLaC")
+
+
+def is_media(data: bytes) -> bool:
+    """Is a file, by its first bytes, a video or sound file (MP4, MOV, WebM, MKV, AVI, WAV, OGG, MP3)?"""
+    return (
+        data[4:8] == b"ftyp"
+        or data.startswith(_MEDIA_BRANDS)
+        or (data[:4] == b"RIFF" and data[8:12] in (b"AVI ", b"WAVE"))
+    )
+
+
+def _text_lines(view: str, media: bool = False) -> str:
     out = []
     for line in view.split("\n"):
-        if _NOT_TEXT.search(line) is None:
+        if not media and _NOT_TEXT.search(line) is None:
             out.append(line)
         else:
             out += _ASCII_RUN.findall(line)
@@ -1836,12 +1886,13 @@ def _scan_bytes(
         # a zip or tar: its files are unpacked and read again as files (_unpacked), so the text runs of the
         # container itself get the value-shape rule every file gets (ORCH-4078); any other binary keeps the
         # stricter label rule
-        packed = text_only and _is_container(blob)
+        media = text_only and is_media(blob)
+        packed = media or (text_only and _is_container(blob))
         for start in range(0, max(len(blob), 1), step - overlap):
             for text in _views(blob[start : start + step]):
                 if text_only:
                     found = find(text, root, strict=strict, labels=False) or find(
-                        _text_lines(text), shape=packed
+                        _text_lines(text, media), shape=packed
                     )
                 else:
                     # a page's scripts and a sheet's selectors only in the first window: a later one may
