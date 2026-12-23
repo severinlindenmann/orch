@@ -274,23 +274,44 @@ test('CX-01: the Helpers row and the number of helpers working come from one rea
   assert.deepEqual(opened, [['w', true]], 'Watch opens the helper in the Live layer');
   assert.ok(!key(homeCtx(tickets, [], {}).home(), 'working-card'), 'no helper at work: no card');
 });
-test('W-017: day one is "Write your first ticket" with one filled New ticket; a sign-in notice is one line, one button, only for the chosen helper tool, no terminal', () => {
+test('ORCH-4898: day one is Start here, three steps with one filled button; a sign-in notice is one line, one button, only for the chosen helper tool, no terminal', () => {
   const login = (name, chosen, more = {}) => ({name, label:name[0].toUpperCase() + name.slice(1), kind:'login', state:'renew', helper:name, chosen, stops:[], sign_in:name + ' login', ...more});
   // the walk's picture: the workspace runs Claude, the Codex login stopped
   const other = homeCtx([], [], {logins:{items:[login('codex', false), {...login('claude', true), state:'works'}]}}).home();
-  assert.match(text(other), /^Nothing needs you/);
+  assert.match(text(other), /^Good /);
   assert.ok(!key(other, 'blocked'), 'a tool this workspace does not use says nothing');
-  assert.match(text(key(other, 'empty')), /Write your first ticket/);
+  assert.match(text(key(other, 'start-here')), /^Start here2 of 3 done.*Your helper is ready.*Done3Write your first ticketOne sentence is enough\.New ticket$/);
   const firsts = nodes(other).filter(n => /\bprimary\b/.test(n.attrs?.className || ''));
   assert.deepEqual(firsts.map(text), ['New ticket'], 'one filled button');
   assert.ok(!key(other, 'needs-card') && !key(other, 'working-card') && !key(other, 'done-today') && !key(other, 'all-tickets'), 'nothing else on day one');
-  // the chosen tool is signed out: one line with one button above the first step
-  const own = homeCtx([], [], {logins:{items:[login('codex', true)]}}).home(), row = key(own, 'login-stopped-codex');
-  assert.equal(text(row), "Your helper's sign-in stopped working.Helpers start no new work.Sign in");
-  assert.equal(nodes(row).filter(n => n.tag === 'button' || n.tag === 'a').length, 1);
-  assert.equal(key(own, 'login-stopped-codex-sign-in').attrs.href, '#settings/agent');
-  assert.doesNotMatch(text(own), /terminal|this computer|codex login\b(?! stopped)|\brun\b/i);
-  assert.ok(nodes(own).findIndex(n => n === row) < nodes(own).findIndex(n => n.attrs?.['data-key'] === 'empty'));
+  // the chosen tool is signed out: its sign-in is step 2 with the one filled button, never also a row of Blocked now
+  const signIn = (item, k, look) => h('button', {className:'btn ' + look + ' sm', 'data-key':k}, 'Sign in');
+  const blockedOf = (...names) => ({blocked:{count:names.length, items:names.map(name => ({kind:'login', name}))}});
+  const filled = page => nodes(page).filter(n => /\bprimary\b/.test(n.attrs?.className || '')).map(text);
+  const never = {...login('codex', true), worked:false};
+  const own = homeCtx([], [], {logins:{items:[never]}, counts:blockedOf('codex')}, {signInAction:signIn}).home(), row = key(own, 'start-here-2');
+  assert.equal(text(row), '2Sign in your helperHelpers start no new work until you sign in.Sign in');
+  assert.equal(text(key(own, 'start-here-count')), '1 of 3 done');
+  assert.ok(key(own, 'login-stopped-codex'), 'the #sign-in link finds the button');
+  assert.ok(!key(own, 'blocked'));
+  assert.deepEqual(filled(own), ['Sign in']);
+  assert.doesNotMatch(text(own), /terminal|this computer|codex login|\brun\b/i);
+  // another tool that stopped stays in Blocked now, and the number is its rows
+  const wiki = {name:'wiki', label:'Company wiki', kind:'connection', state:'unreachable', stops:[]};
+  const both = homeCtx([], [], {logins:{items:[never, wiki]}, counts:blockedOf('codex', 'wiki')}, {signInAction:signIn}).home();
+  assert.equal(text(key(both, 'blocked-count')), '1');
+  assert.ok(!text(key(both, 'blocked')).includes('Your helper'));
+  // no check yet: never a wrong Done; no helper on this computer: the way to set one up
+  const early = homeCtx([], [], {logins:null}).home();
+  assert.match(text(key(early, 'start-here-2')), /orch is checking the sign-in\.$/);
+  assert.deepEqual(filled(early), ['New ticket']);
+  const none = homeCtx([], [], {logins:{items:[]}, settings:{agents:[{name:'claude', found:false}]}}).home();
+  assert.equal(key(none, 'start-here-helper').attrs.href, '#settings/helper');
+  // the first ticket, whatever its state, ends it; a read-only copy never shows it
+  for (const status of ['open', 'active', 'done']) assert.ok(!key(homeCtx([{id:'t', title:'T', status}], [], {logins:{items:[never]}}, {signInAction:signIn}).home(), 'start-here'), status);
+  const dropped = homeCtx([], [], {tickets:[{id:'t', title:'T', status:'dropped'}], logins:{items:[never]}}, {signInAction:signIn}).home();
+  assert.ok(!key(dropped, 'start-here') && key(dropped, 'empty') && key(dropped, 'blocked'), 'a dropped first ticket does not bring it back');
+  assert.ok(!key(homeCtx([], [], {}, {snapshot:true, newButton:() => null}).home(), 'start-here'));
   // a login orch can renew itself offers that (the renew step's own button); a connection that is not a helper tool still shows
   const renew = homeCtx([{id:'t', title:'T', status:'active'}], [], {logins:{items:[login('codex', true, {renew:true}), {name:'wiki', label:'Company wiki', kind:'connection', state:'unreachable', stops:[{id:'t', title:'T'}]}]}},
     {renewButton:item => item.renew ? h('button', {className:'btn primary sm'}, 'Renew') : null}).home();

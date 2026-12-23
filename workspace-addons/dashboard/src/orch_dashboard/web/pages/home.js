@@ -638,6 +638,34 @@ function greeting() {
   const hour = now().getHours(), who = clean(String(state.people?.me || '')).trim();
   return (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + (who && who !== state.login && who.length <= 40 ? ', ' + who : '');
 }
+// ORCH-4898 (owner picked A, 22 Dec): the first day. Until the first ticket exists Home leads with "Start here": three
+// steps, each with the button that exists today; the next open one is filled. No setting; it goes with the first ticket.
+// The helper step reads the last sign-in check: the chosen tool's own login, or a helper that needs none.
+function helperStep() {
+  const H = window.DashHelpers, out = H.helperSignedOut(state.logins), title = 'Sign in your helper';
+  if (out) {
+    const never = H.needNever(out);
+    return {title, text:never ? H.SIGN_IN_WHY : H.helperStartReason(state.logins), item:out,
+      action:look => typeof signInAction === 'function' ? signInAction(out, 'login-stopped-' + out.name, look) : null};
+  }
+  const agents = state.settings?.agents;
+  if (Array.isArray(agents) && !agents.some(a => a && a.found !== false && a.status !== 'not found')) {
+    return {title:'Set up a helper', text:'No helper is set up yet.', action:look => h('a', {className:'btn ' + look + ' sm', href:'#settings/helper', 'data-key':'start-here-helper'}, 'Set up a helper')};
+  }
+  const checking = !state.logins || H.needItems(state.logins).some(i => i.helper && i.chosen && i.state === 'unchecked');
+  return checking ? {title, text:'orch is checking the sign-in.'} : {title:'Your helper is ready', text:'It can start work.', done:true};
+}
+function startHereCard(helper, fill) {
+  const steps = [{title:'orch is set up in ' + clean(state.settings?.ws_name || state.workspace || 'this workspace'), text:'Tickets and the dashboard work.', done:true}, helper,
+    {title:'Write your first ticket', text:'One sentence is enough.', action:look => h('button', {type:'button', className:'btn ' + look + ' sm', 'data-action':'new'}, 'New ticket')}];
+  const next = steps.find(s => !s.done && s.action);
+  return h('section', {className:'card home-card', 'data-key':'start-here'},
+    h('header', {className:'card-h'}, h('h2', {}, 'Start here'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'start-here-count'}, steps.filter(s => s.done).length + ' of 3 done')),
+    steps.map((s, i) => h('div', {className:'short-row short-wrap', 'data-key':'start-here-' + (i + 1), 'data-done':s.done ? 'yes' : null},
+      h('span', {className:'short-ic', 'data-tone':s.done ? 'ok' : null, 'aria-hidden':'true'}, s.done ? iconEl('check') : String(i + 1)),
+      h('span', {className:'grow'}, h('span', {className:'short-title'}, s.title), h('span', {className:'short-fact', title:s.text}, s.text)),
+      h('span', {className:'short-side'}, s.done ? h('span', {className:'meta'}, 'Done') : s.action ? s.action(fill && s === next ? 'primary' : 'outline') : null))));
+}
 function home() {
   const {notices, failed, groups, changes, logins, stuck, askedItems, queued, count:mainCount} = needsToday(), all = tickets();
   // ORCH-4412: Home says everything that waits, the Spaces' questions too (one row per Space); the Review badge only the main part
@@ -647,7 +675,10 @@ function home() {
   const stopped = stuck.filter(g => g.row.kind !== 'reviewer:unsure');
   // an add-on's own row that says something is broken and offers the fix (a service work depends on, W-054 A)
   const broken = groups.filter(g => !isHelperRow(g.row) && g.row.tone === 'bad' && needActs(g.row).length);
-  const signIns = blockedLogins(logins.stopped);
+  // the first day: the helper's sign-in is a step of Start here, never a second time a row of Blocked now
+  // a dropped ticket was a first ticket too: the card never comes back
+  const firstDay = !all.length && !array(state.tickets).length && !snapshot, helper = firstDay ? helperStep() : null;
+  const signIns = blockedLogins(logins.stopped).filter(i => i.name !== helper?.item?.name);
   const holdsFilled = el => !!el && (/\bprimary\b/.test(String(el.className || el.attrs?.className || '')) || [...(el.children || [])].some(holdsFilled));
   const mark = (el, kind) => { el.setAttribute?.('data-blocked', kind); el.setAttribute?.('data-counts', '0'); return el; };
   const blocked = [...signIns.map(loginStoppedRow), stoppedServicesRow(), ...broken.map(g => mark(needActionsRow(g.row, 'need-' + g.row.id), 'addon')),
@@ -666,18 +697,22 @@ function home() {
   const said = day + (needCount ? ' · ' + needCount + (needCount === 1 ? ' thing needs you' : ' things need you') : '');
   // ORCH-3904: the phone keeps the top bar with New ticket, so Home has no second one (it had, ORCH-1698)
   // ORCH-1699: a workspace with no ticket yet never links to "All 0 tickets"; its empty page names the first step
-  const head = heading(all.length ? greeting() : blocked.length || also.length ? 'Things to look at' : 'Nothing needs you', all.length ? said : day, {
+  const head = heading(all.length || firstDay ? greeting() : blocked.length || also.length ? 'Things to look at' : 'Nothing needs you', all.length ? said : day, {
     actions:all.length ? allTicketsLink() : null});
   // ORCH-3401: ONE Blocked number (the core's counts.blocked): the card's number, Insights and `orch counts` say the
   // same. The card lists what stops work as rows, and the blocked tickets that have no row of their own as one line.
-  const {count:blockedCount, tickets:stuckOnly} = blockedNow(all, [...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket)], blocked.length);
+  const {count:coreCount, tickets:stuckOnly} = blockedNow(all, [...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket)], blocked.length);
+  // the sign-in that is a step of Start here is not counted a second time over the rows of Blocked now
+  const inSteps = helper?.item && array(state.counts?.blocked?.items).some(i => i && i.kind === 'login' && i.name === helper.item.name) ? 1 : 0;
+  const blockedCount = Math.max(0, coreCount - inSteps);
   const stuckLine = stuckOnly ? h('div', {className:'card-row muted', 'data-key':'blocked-tickets', 'data-blocked':'tickets', 'data-counts':'0'},
     h('span', {className:'grow'}, stuckOnly + (stuckOnly === 1 ? ' ticket is' : ' tickets are') + ' blocked.'),
     h('a', {className:'btn ghost sm', href:'#tickets?view=stuck', 'data-key':'blocked-show'}, 'Show')) : null;
   const blockedCard = blocked.length || stuckLine ? h('section', {className:'card home-card', 'data-key':'blocked', id:'needs-you'},
     h('header', {className:'card-h'}, h('h2', {}, 'Blocked now'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'blocked-count'}, String(blockedCount))), blocked, stuckLine) : null;
   const alsoCard = also.length ? h('section', {className:'card home-card', 'data-key':'needs-notes-card'}, also) : null;
-  if (!all.length) {
+  if (firstDay) return fragment(head, banner, startHereCard(helper, !blocked.some(holdsFilled)), blockedCard, alsoCard);
+  if (!all.length) {  // a read-only copy, or every ticket was dropped
     // W-017 (28 Nov): day one is the first step and nothing else: one sentence, one filled New ticket
     const step = typeof newButton === 'function' ? newButton() : null, first = 'Write your first ticket';
     const text = 'Say in one sentence what needs doing. A helper works on it and asks you only for real decisions.';

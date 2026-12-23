@@ -20,6 +20,12 @@ steps are marked `continue-on-error`, so its check stays green and only a warnin
   ends on its own first and is not run again (ORCH-2670): on 30 Nov, cancelling it and running it again with the
   failed jobs put a whole group run (about 25 jobs) back in GitHub's line at once, three times in 13 minutes, next
   to the next group's full run, and 29 jobs waited for a machine (orch's limit is 20, `orch/cibusy.py`).
+- The wait for a group's checks ends without a verdict after an hour and the group is built again. Not while
+  nothing failed and every unfinished check still waits for a machine at GitHub (state `QUEUED`): then the wait
+  goes on, at most 90 minutes more (`orch/prwait.py`, `MACHINE_WAIT_SECS`, ORCH-5099). On 23 Dec GitHub's five macOS
+  machines were held by 40-minute phone test jobs of pull requests made ready in one wave; the macOS CLI smoke of
+  two groups got no machine within the hour, each group was closed with every other check green, and the next
+  one stood at the end of the same line: nothing merged for two hours.
 - `main` has no required check on GitHub; the owner merges a release after its pull request into `main` is green.
 
 ## Light on a pull request, full once per queue group (ORCH-545)

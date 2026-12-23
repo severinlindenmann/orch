@@ -577,18 +577,36 @@ def _held(root: Path, by: str = "agent:tend") -> str | None:
         return why
     if by.startswith("human:"):
         return None
-    from orch import limitstop
-
-    limit = limitstop.held_words(root)  # ORCH-179: it would only stop on the limit again
-    if limit:
-        return limit
     from orch import dispatcher
 
+    limit = None
     with contextlib.suppress(Exception):  # ORCH-2878: every account full: wait for the first reset
         limit = dispatcher.budget_hold(root)
     if limit:
         return limit
     return "other helpers are just starting" if _too_soon(root) else None
+
+
+def limit_held(root: Path, start: dict | None = None) -> str | None:
+    """ORCH-179: why an automatic start in line waits for a usage limit, else None. ORCH-4784: only the limit
+    of what it would run on: the credit or tool it names, else the usual tool. When an add-on picks the
+    account, the start itself is asked (runs.start looks again at what was picked)."""
+    from orch import limitstop
+
+    start = start if isinstance(start, dict) else {}
+    credit = start["credit"] if isinstance(start.get("credit"), dict) else None
+    if credit is None and limitstop.picks_account(root):
+        return None
+    agent = start["agent"] if isinstance(start.get("agent"), str) else limitstop.usual(root)["agent"]
+    return limitstop.held_words(root, limitstop.source(agent, credit))
+
+
+def _line_limit(root: Path, tid: str) -> str | None:
+    """limit_held for a ticket waiting in line; None for a person's own start (R8.6)."""
+    items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+    if not items or brake.is_person(str(items[0].get("by") or "")):
+        return None
+    return limit_held(root, next((i["start"] for i in items if isinstance(i.get("start"), dict)), None))
 
 
 AUTO_WHERE = "Settings > Limits > Helpers working at once"
@@ -3246,6 +3264,8 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
             continue
         if holders.holder(root, tid) is not None:
             continue  # ORCH-2510: a live session outside orch works it; it starts once that session ends
+        if _line_limit(root, tid):
+            continue  # ORCH-4784: its account is used up; one behind it on another account may go
         phone = items[0].get("phone")
         if phone and not people.phone_may_start(root, str(phone), items[0].get("at")):
             continue  # ORCH-1161: the phone that asked for it was cut, unpaired or tied again meanwhile
@@ -3284,9 +3304,7 @@ def line_status(root: Path) -> dict | None:
     waiting = [tid for tid, _ in waiting_line(root)]
     if not waiting:
         return None
-    from orch import limitstop
-
-    why, limit = _pressure(root) or limitstop.held_words(root), None
+    why, limit = _pressure(root) or _line_limit(root, waiting[0]), None
     if why is None:
         limit = _full(root)
         why = f"{limit} helpers are working at once, the most you allowed" if limit else None
