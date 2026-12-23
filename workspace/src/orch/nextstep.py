@@ -829,6 +829,12 @@ HINTS = {
     ),
     "relay problem done": "orch relay problem list",
     "relay problem back": "orch relay problem list",
+    "rules show": 'orch rules add services|people|style "<line>"  (what every helper here must know)',
+    "rules add": "keep working; later: orch rules show",
+    "rules keep": "the other old lines: orch rules old",
+    "rules change": "the other old lines: orch rules old",
+    "rules remove": "the other old lines: orch rules old",
+    "rules old": 'still true: orch rules keep "<words>"; else: orch rules change "<words>" "<new line>"',
     "mcp list": "add a server once for every helper tool: orch mcp add <name> -- <program> [args]",
     "mcp add": "see it and whether it waits for a person's OK: orch mcp list",
     "mcp import": lambda d, a: (
