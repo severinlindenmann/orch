@@ -3981,6 +3981,9 @@ def _remove_locked(
     paths = (ent or {}).get("paths") or []
     if not paths:
         return []
+    from orch import copyfiles
+
+    copyfiles.gather(root, ticket)  # ORCH-4726: ticket files made in the copy stay on the ticket
     if _is_multi(paths):
         return _remove_multi(root, ticket, paths, reason)
     if top is False:
@@ -4260,6 +4263,9 @@ def on_status(root: Path, ticket: str, before: str | None, after: str | None) ->
 def on_run_ended(root: Path, tid: str) -> None:
     # A run that ends while its ticket is in Review: what is in the copy now is what the person reviews,
     # unless a tip was recorded in this round already (that one is kept, or forgotten when the branch moved).
+    from orch import copyfiles
+
+    copyfiles.gather(root, tid)  # ORCH-4726: ticket files made in the copy show on the ticket
     with contextlib.suppress(Exception):
         if (
             tickets.load(root, tid).get("status") == "review"
