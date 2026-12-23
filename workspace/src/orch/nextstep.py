@@ -147,8 +147,7 @@ def _run_claim(data, args) -> str:
 
 def _run_done(data, args) -> str | None:
     """Only after a claim made by hand ended; a helper orch started just waits for its next input."""
-    d = data if isinstance(data, dict) else {}
-    if "released" not in d:
+    if isinstance(data, dict) and "released" not in data:
         return None
     t = _load(args)
     if t and t.get("status") in ("review", *tickets.CLOSED):

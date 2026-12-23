@@ -127,7 +127,7 @@ def test_review_done_and_reopen_leave_nobody_at_work(proj, run, claimed):
     _nobody_works(proj, run, tid)
 
 
-@pytest.mark.parametrize("status", ["review", "done"])
+@pytest.mark.parametrize("status", ["review", "done", "dropped"])
 def test_a_claim_left_from_before_goes_with_the_next_move(proj, run, claimed, status):
     """A claim an older orch left on a finished ticket: a person's Done or Reopen ends it."""
     tid, _ = claimed

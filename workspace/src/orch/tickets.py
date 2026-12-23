@@ -1002,7 +1002,7 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
         new_round = (
             not closed_now and after != eff_status and (after == "review" or eff_status in ("review", "done"))
         )
-    if closed_now or (new_round and (after == "review" or eff_status in CLOSED)):
+    if after != eff_status and (after == "review" or after in CLOSED or eff_status in CLOSED):
         try:  # ORCH-5103: into Review, closed or reopened: a claim made by hand is over. Not on Review ->
             # Working: that move is made by the new claim itself (mark_working)
             from orch import runs  # runs imports tickets

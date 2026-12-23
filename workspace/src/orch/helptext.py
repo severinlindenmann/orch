@@ -212,6 +212,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "run continue": (f'orch run continue {K} --id m-20261206a "Go on with the tests"',),
     "run interrupt": (f"orch run interrupt {K}",),
     "run stop": (f"orch run stop {K}",),
+    "run done": (f"orch run done {K}",),
     "run history": (f"orch run history {K}",),
     "run tend": ("orch run tend --dry-run",),
     "run allowed": (f"orch run allowed {K} -- sh tools/check.sh",),
