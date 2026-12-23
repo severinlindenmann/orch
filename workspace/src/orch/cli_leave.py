@@ -116,6 +116,16 @@ def _launcher_row() -> dict:
     )
 
 
+def settings_checks(root: Path) -> list[dict]:
+    """One problem row when .orch/config.toml cannot be read, else one per value orch does not use."""
+    from orch import settingsfile
+
+    bad = settingsfile.problem(root)
+    if bad:
+        return [_row("settings file", False, bad["text"], bad["fix"])]
+    return [_row(f"setting {v['key']}", False, v["text"], v["fix"]) for v in settingsfile.ignored(root)]
+
+
 def install_checks(root: Path) -> list[dict]:
     rows = [_launcher_row()]
     if (root / ".git").exists():
@@ -157,7 +167,11 @@ def install_checks(root: Path) -> list[dict]:
             "Run: orch init",
         )
     )
-    agents = skills.detected_agents(root)
+    rows += settings_checks(root)
+    try:
+        agents = skills.detected_agents(root)
+    except (Refused, OSError):  # the settings file cannot be read (its own row): the other checks still run
+        agents = skills.detected_agents(None)
     if linked:  # ORCH-3309: every skill that is on reaches every agent kind, the workspace's own too
         try:
             missing = skills.missing_links(root, agents)
