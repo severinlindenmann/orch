@@ -165,7 +165,7 @@ def test_an_answer_on_a_review_ticket_waits_for_the_sign_in_too(proj, chosen, st
     assert renew.waits_for_signin(tickets.load(proj, tid))
 
 
-# ------------------------------------------------------------------------- orch run start --wait-signin (ORCH-4755)
+# ------------------------------------------------------------------- orch run start --wait-signin (ORCH-4755)
 
 
 def test_a_start_that_waits_for_the_sign_in_starts_nothing_and_goes_on_after_it(
@@ -191,7 +191,8 @@ def test_a_signed_in_start_with_wait_signin_starts_as_before(proj, chosen, monke
 
     def fake(root, t, by, **kw):
         seen.append(t)
-        return {"ticket": t, "run": "r_1", "agent": "claude", "log": "x", "mode": "oneshot", "notes": [], "resumed": False}  # fmt: skip
+        r = {"ticket": t, "run": "r_1", "agent": "claude", "log": "x", "mode": "oneshot"}
+        return {**r, "notes": [], "resumed": False}
 
     monkeypatch.setattr(runs, "start", fake)
     code, _, err = run("run", "start", tid, "--wait-signin", "--json", "--by", "human:t")

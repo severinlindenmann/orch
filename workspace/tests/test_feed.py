@@ -512,8 +512,9 @@ def test_the_command_follows_with_one_json_item_per_line(ws, capsys, monkeypatch
 
 @pytest.mark.parametrize("many", [1, 10_000])
 def test_only_changed_runs_are_read_and_pending_is_listed_once(ws, monkeypatch, many):
-    """ORCH-4755: 6,000 runs took 14 s (two file looks per run, one after another). The runs picked are the same
-    with a few runs and with many (looked at side by side): a changed run file, or changed pending writes."""
+    """ORCH-4755: 6,000 runs took 14 s (two file looks per run, one after another). The runs picked are the
+    same with a few runs and with many (looked at side by side): a changed run file, or changed pending
+    writes."""
     from orch import cli_record, record
 
     root, _ = ws

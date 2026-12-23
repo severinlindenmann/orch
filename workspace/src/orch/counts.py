@@ -277,8 +277,8 @@ def _login_name(item: dict) -> str:
 
 def _login_words(item: dict) -> str:
     """The Blocked now row of a stopped login: "The Team portal login stopped working."
-    (DashHelpers.needStoppedWord). The helper tool's own sign-in says "Your helper", never the tool's name, as Home
-    does (home.js loginStoppedRow, R7.5): Insights and the phone show these words too (ORCH-4755)."""
+    (DashHelpers.needStoppedWord). The helper tool's own sign-in says "Your helper", never the tool's name,
+    as Home does (home.js loginStoppedRow, R7.5): Insights and the phone show these words too (ORCH-4755)."""
     if item.get("helper") and item.get("helper") == item.get("name") and not item.get("approve"):
         from orch.health import never_signed_in
 

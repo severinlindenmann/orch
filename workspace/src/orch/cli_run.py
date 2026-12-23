@@ -213,7 +213,7 @@ def add_parsers(sub, common) -> None:
             x.add_argument(
                 "--wait-signin",
                 action="store_true",
-                help="when the helper is signed out, start nothing: the ticket waits and starts after the sign-in",
+                help="when the helper is signed out, start nothing: the ticket waits for the sign-in",
             )
             x.add_argument(
                 "--credit-keyname",
@@ -927,7 +927,8 @@ def dispatch(args, root: Path) -> bool:
 
             signed_out = health.signed_out(root, agent)
             if signed_out and tickets.wait_for_signin(root, tid, signed_out["line"], "orch"):
-                health.soon(root, force=True)  # the saved check may be old: a sign-in since then goes on at once
+                # the saved check may be old: a sign-in since then goes on at once
+                health.soon(root, force=True)
                 r = {"ticket": tid, "started": False, "signin": True, "line": signed_out["line"]}
                 _out(args, r, f"Not started now. {signed_out['line']}; it starts after the sign-in.")
                 return True
