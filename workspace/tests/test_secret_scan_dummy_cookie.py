@@ -73,6 +73,16 @@ def test_a_dummy_digit_is_no_secret(line):
         "document.cookie='theme=1'; token=" + RANDOM,
         "document.cookie='kept=1' + '" + RANDOM + "'",
         "token=1," + RANDOM,
+        "token=1, " + RANDOM,
+        "session=1; " + RANDOM,
+        "PIN: 4, 8, 1, 5, 9, 2",
+        "password: 4, 8, 1, 5, 9, 2",
+        "Cookie: " + RANDOM + "=1",
+        "document.cookie='" + RANDOM + "=1; path=/'",
+        "document.cookie='kept=1; domain=" + PW + "'",
+        "Cookie: sid=1; priority=" + PW,
+        "Cookie: kept=1; path=correct-horse-battery",
+        "document.cookie='kept=1', '" + PW + "'",
     ],
 )
 def test_a_real_value_is_still_found(line):
