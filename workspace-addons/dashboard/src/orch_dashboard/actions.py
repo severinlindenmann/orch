@@ -3702,13 +3702,13 @@ def _login_name(a) -> str:
 
 
 def _checks_approve(a):
-    """Approve on a workspace check file that waits for the person (#1549): `orch checks approve <name> --hash <h>`,
+    """Allow on a workspace check file that waits for the person (#1549): `orch checks approve <name> --hash <h>`,
     the CLI's own path. The hash is the one the page showed next to what the check runs; the core refuses it when
     the file changed since, and refuses an agent (the call runs with the person's environment and --by)."""
     _only(a, ("name", "hash"))
     h = a.get("hash")
     if not isinstance(h, str) or not re.fullmatch(r"[0-9a-f]{32}", h):
-        raise BadRequest("That is not the check orch showed. Check again, then approve it.")
+        raise BadRequest("That is not the check orch showed. Check again, then allow it.")
     return ["checks", "approve", _login_name(a)], ["--hash", h], []
 
 
