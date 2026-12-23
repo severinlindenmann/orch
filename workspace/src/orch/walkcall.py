@@ -25,7 +25,6 @@ import contextlib
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -33,7 +32,7 @@ import sys
 import time
 from pathlib import Path
 
-from orch import runs, tickets
+from orch import adapters, runs, tickets
 from orch.errors import Refused
 
 WALK_TIMEOUT = 90 * 60  # seconds; a full walk takes 15 to 25 minutes
@@ -62,7 +61,7 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
 def command(spec: str | None) -> list[str]:
     """argv of the walk command ([] when none is set or it cannot be read); ~ expanded."""
     try:
-        argv = shlex.split(str(spec or "").strip())
+        argv = adapters.split_command(str(spec or "").strip())
     except ValueError:
         return []
     if argv:
@@ -73,7 +72,7 @@ def command(spec: str | None) -> list[str]:
 def check_command(value: str) -> str:
     v = " ".join(str(value or "").split())
     try:
-        argv = shlex.split(v)
+        argv = adapters.split_command(v)
     except ValueError:
         raise Refused(f"This command could not be read: {v[:80]}") from None
     exe = Path(os.path.expanduser(argv[0])) if argv else Path()

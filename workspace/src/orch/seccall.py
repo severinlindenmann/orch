@@ -23,14 +23,13 @@ import json
 import os
 import re
 import secrets
-import shlex
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from orch import runs, tickets
+from orch import adapters, runs, tickets
 from orch.errors import Refused
 
 DIFF_MAX = 150 * 1024
@@ -70,7 +69,7 @@ def commands(spec: str | None) -> list[list[str]]:
     out = []
     for item in [x.strip() for x in str(spec or "").split(",") if x.strip()]:
         try:
-            argv = shlex.split(item)
+            argv = adapters.split_command(item)
         except ValueError:
             continue
         if argv:
@@ -85,7 +84,7 @@ def check_commands(value: str) -> str:
         raise Refused("Give one to five commands separated by commas, each a full path and its words.")
     for item in items:
         try:
-            argv = shlex.split(item)
+            argv = adapters.split_command(item)
         except ValueError:
             raise Refused(f"This command could not be read: {item[:80]}") from None
         exe = Path(os.path.expanduser(argv[0])) if argv else Path()

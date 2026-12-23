@@ -271,8 +271,8 @@ def test_the_windows_walk_still_never_follows_a_link(tmp_path, monkeypatch):
 
 
 def test_the_long_form_of_a_share_names_unc(monkeypatch):
-    """`\\\\?\\` in front of `\\\\server\\share` is no path at all: with the copies on a share (a company profile
-    kept on a server) nothing could be listed and nothing was ever deleted."""
+    """`\\\\?\\` in front of `\\\\server\\share` is no path at all: with the copies on a share (a company
+    profile kept on a server) nothing could be listed and nothing was ever deleted."""
     import ntpath
     import types
 
