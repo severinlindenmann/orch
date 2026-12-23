@@ -243,9 +243,15 @@ function liveChatWith(rows, jobs) {
   if (!Array.isArray(jobs) || !jobs.length) return rows;
   return [...rows, ...jobs].map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1])).map(x => x[0]).slice(-LIVE_CHAT_MAX);
 }
+// Nothing runs in a helper that was ended: a step that never got its answer is not "still running" any more.
+function liveChatEnded(r) {
+  if (!Array.isArray(r.did)) return r;
+  const {working, ...rest} = r;
+  return {...rest, did:r.did.map(s => s.state === 'running' ? {...s, state:'unknown'} : s)};
+}
 function liveChatStopped(rows, jobs, stopAt) {
   const at = Number.isFinite(liveChatTime(stopAt)) ? stopAt : '';
-  const marked = rows.map(r => r.w === 'h' && (!at || liveChatTime(r.at) <= liveChatTime(at)) ? {...r, old:true} : r);
+  const marked = rows.map(r => r.w === 'h' && (!at || liveChatTime(r.at) <= liveChatTime(at)) ? {...liveChatEnded(r), old:true} : r);
   const all = [...marked, ...(Array.isArray(jobs) ? jobs : [])];
   const sorted = all.map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1])).map(x => x[0]);
   const line = {w:'s', at};
