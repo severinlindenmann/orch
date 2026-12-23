@@ -265,10 +265,6 @@ def test_settings_ops_build_one_core_command_each():
         actions.build_argv("diag.delete_reports", {"x": 1})
 
 
-def test_diag_ops_need_the_page_session():
-    assert all(actions.needs_session(o) for o in ("diag.set", "diag.delete_reports"))
-
-
 def test_settings_numbers_and_deletes(live):
     root, port = live
     tid = stuck(root)

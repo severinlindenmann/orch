@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -665,7 +666,9 @@ def line(info: dict) -> str:
         idle = f" (quiet for {span(info['idle_seconds'])})" if info.get("idle_seconds") is not None else ""
         return "Waiting on: " + ", ".join(waits) + idle + "."
     if waits and sig == "working":
-        return "Running: " + ", ".join(w["what"] for w in info["waiting_on"] if w["kind"] == "command") + "."
+        commands = [w["what"] for w in info["waiting_on"] if w["kind"] == "command"]
+        # at work with no command of its own: say what the ticket waits on, never "Running: ." (ORCH-5106)
+        return ("Running: " + ", ".join(commands) if commands else "Waiting on: " + ", ".join(waits)) + "."
     return ""
 
 
@@ -923,17 +926,20 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
             out[tid] = {"lines": log_tail(root, rec, n), "log": True}
     if not todo or not runs_live.tmux_bin():
         return out
+    # the mark carries a word made for this call: a screen that shows the mark's own text (a helper reading
+    # orch's code, or the output of this call) cuts nothing and is never taken for another session's screen
+    mark = f"{_TAIL_MARK}{secrets.token_hex(8)} "
     for _ in range(len(todo)):  # tmux stops a chain at the first session that is gone: drop it, read the rest
         args: list[str] = []
         for tid in todo:
-            args += ["display-message", "-p", _TAIL_MARK + tid, ";"]
+            args += ["display-message", "-p", mark + tid, ";"]
             args += ["capture-pane", "-e", "-p", "-J", "-S", f"-{n + 50}", "-t", runs_live.target(tid), ";"]
         try:
             r = runs_live.tmux(root, *args[:-1], timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             return out
         got: list[str] = []
-        for part in r.stdout.split(_TAIL_MARK)[1:]:
+        for part in r.stdout.split(mark)[1:]:
             tid, _, body = part.partition("\n")
             if tid in todo:
                 got.append(tid)

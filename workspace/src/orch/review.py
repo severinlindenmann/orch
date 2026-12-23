@@ -1728,6 +1728,44 @@ def _evidence_strip(card: dict, stored: dict | None) -> None:
         card["suggest"] = "no"
 
 
+def closes_in_list(ticket: dict, card: dict, root: Path | None = None) -> dict | None:
+    """ORCH-4902 (owner picked A, 22 Dec): {got, tested} for a finished ticket whose card may stand in the
+    one list "N results are ready to close"; None = it stays its own card. In the list only: orch itself
+    suggests closing it, every step is done and has evidence, closing has no side note (a pull request not
+    merged, an open sub-ticket), nothing on it is there to look at (a picture, a page, a PDF), it holds no
+    draft, the Reviewer asked nothing about it and it was never sent back. got: what the person got, one
+    line; tested: a check really ran."""
+    steps = [c for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do")]
+    left = card.get("left") or {}
+    if (
+        card.get("suggest") != "ok"
+        or left.get("tone") != "ok"
+        or card.get("then") != CHECK_DONE
+        or any(card.get(k) for k in ("blocked", "need", "ask", "open_parts", "files"))
+        or not steps
+        or not all(c.get("done") and c.get("evidence") for c in steps)
+        or any(c.get("origin") == "change_request" for c in steps)
+        or ticket.get("kind") == "draft"
+        or ownerpick.carries_draft(ticket)
+    ):
+        return None
+    pv = card.get("preview") if isinstance(card.get("preview"), dict) else {}
+    tones = [c.get("tone") for c in pv.get("chips") or [] if isinstance(c, dict)]
+    if "bad" in tones or "warn" in tones:
+        return None
+    if root is not None:
+        from orch import reviewer  # here: it reads run files, not needed for every card
+
+        try:
+            if pictures.check(root, ticket)["visual"] or reviewer.rounds(root, ticket["id"]):
+                return None
+        except (OSError, ValueError, AttributeError):
+            return None  # not known to be small: its own card
+    got = [str(p.get("got") or "") for p in card.get("parts") or []] or [_step_evidence(c) for c in steps]
+    said = next((x for x in got if x.strip()), "") or str(ticket.get("summary") or "")
+    return {"got": _clip(" ".join(said.split()), 160), "tested": bool(_checks_chips(ticket))}
+
+
 def decide(
     root: Path,
     tid: str,
@@ -2382,6 +2420,8 @@ def stack(root: Path) -> list[dict]:
             proposal = reviewer.proposal(
                 hist
             )  # Reviewer mode "propose" (owner, 25 Nov): its verdict, one click
+            # ORCH-4902: may close from the one list (beside the card, not in its digest)
+            listed = None if proposal and proposal["verdict"] != "accept" else closes_in_list(t, card, root)
             out.append(
                 {
                     **base,
@@ -2395,6 +2435,7 @@ def stack(root: Path) -> list[dict]:
                     "recommended": {"accept": "ok", "back": "no"}[proposal["verdict"]] if proposal else None,
                     "card_kind": cardkinds.look(card, proposed=proposal is not None),
                     **({"proposal": proposal} if proposal else {}),
+                    **({"closes_in_list": listed} if listed else {}),
                 }
             )
     # grouped: the ticket (round) with the longest-waiting card first, then its tasks in checklist order,

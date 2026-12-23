@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub const MAX_BLOB: usize = 100 * 1024 * 1024;
-const MAX_JSON: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_JSON: usize = 2 * 1024 * 1024;
 
 pub fn router(app: AppState) -> Router {
     Router::new()
@@ -59,6 +59,7 @@ pub fn router(app: AppState) -> Router {
         .route("/app/frame", get(app_frame))
         .route("/app/frame.js", get(app_frame_js))
         .route("/v1/whoami", get(whoami))
+        .route("/v1/connect", post(crate::connect::redeem))
         .route("/v1/me", axum::routing::patch(patch_me))
         .route(
             "/v1/me/signing-key",
@@ -555,15 +556,70 @@ pub(crate) async fn not_found_page(uri: axum::http::Uri) -> Response {
     page(StatusCode::NOT_FOUND)
 }
 
+/// What the relay already holds under the id of a message a workspace sends.
+pub(crate) enum IdUse {
+    Free,
+    /// The same message of this workspace again.
+    Same,
+    /// Another sender's message.
+    Other,
+}
+
+impl IdUse {
+    /// ORCH-4843: said only after the message passed its own checks, so a workspace cannot probe which message ids
+    /// exist by sending to nobody (phones: ORCH-3731).
+    pub(crate) fn refuse_other(&self) -> Res<()> {
+        match self {
+            IdUse::Other => Err(conflict(ID_USED)),
+            _ => Ok(()),
+        }
+    }
+}
+
+const ID_USED: &str = "This message id was already used for another message.";
+
+/// `old` = digest and sender of the stored message with this id. This workspace's own id with other content is a
+/// `409` at once: it says nothing the workspace does not know.
+fn id_taken(old: Option<(String, String)>, digest: &str, me: &str) -> Res<IdUse> {
+    match old {
+        None => Ok(IdUse::Free),
+        Some((d, f)) if f == me && d == digest => Ok(IdUse::Same),
+        Some((_, f)) if f == me => Err(conflict(ID_USED)),
+        Some(_) => Ok(IdUse::Other),
+    }
+}
+
 async fn post_message(
     State(app): State<AppState>,
     h: HeaderMap,
     body: Bytes,
 ) -> Res<(StatusCode, Json<Value>)> {
-    let mut msg = parse_body(&body)?;
-    if msg["schema"] == crate::msgv2::SCHEMA_V2 {
-        return post_message_v2(app, h, msg).await;
+    let msg = parse_body(&body)?;
+    let me = {
+        // ORCH-4843: the minute's count and the room for messages, before anything is stored
+        let c = app.db.lock().unwrap();
+        let me = auth::workspace(&c, &h)?;
+        crate::wslimits::count_send(&app, &me)?;
+        crate::wslimits::messages_room(&app, &c, &me)?;
+        me
+    };
+    let done = if msg["schema"] == crate::msgv2::SCHEMA_V2 {
+        post_message_v2(app.clone(), h, msg).await
+    } else {
+        post_message_v1(app.clone(), h, msg).await
+    };
+    if matches!(done, Ok((StatusCode::CREATED, _))) {
+        crate::wslimits::messages_stored(&app, &me, body.len() as u64);
     }
+    done
+}
+
+/// `POST /v1/messages` with `orch.msg/1`.
+async fn post_message_v1(
+    app: AppState,
+    h: HeaderMap,
+    mut msg: Value,
+) -> Res<(StatusCode, Json<Value>)> {
     rules::clean_ticket_key(&mut msg);
     let (stored, push) = {
         let c = app.db.lock().unwrap();
@@ -587,20 +643,19 @@ async fn post_message(
         if matches!(checked, crate::signgate::Gate::Duplicate) {
             return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
         }
-        if let Some((d, f)) = old {
-            if d == digest && f == me {
-                return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
-            }
-            return Err(conflict(
-                "This message id was already used for another message.",
-            ));
+        let taken = id_taken(old, &digest, &me)?;
+        if matches!(taken, IdUse::Same) {
+            return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
         }
         // ORCH-3386: to a partner's workspace: the link decides, and the text waits in the partner's outbox
-        if let Some(partner) = crate::fedlinks::send(&app, &c, &me, &msg, &checked, &digest)? {
+        if let Some(partner) =
+            crate::fedlinks::send(&app, &c, &me, &msg, &checked, &digest, &taken)?
+        {
             crate::fed::wake(&app, &partner);
             return Ok((StatusCode::CREATED, Json(json!({"id": id}))));
         }
         let mut stored = rules::authorize(&c, &app.key, &me, msg)?;
+        taken.refuse_other()?;
         if let crate::signgate::Gate::Signed {
             envelope,
             digest: sd,
@@ -677,32 +732,31 @@ async fn post_message_v2(
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some((d, f)) = old {
-            if d == digest && f == me {
-                return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
-            }
-            return Err(conflict(
-                "This message id was already used for another message.",
-            ));
+        let taken = id_taken(old, &digest, &me)?;
+        if matches!(taken, IdUse::Same) {
+            return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
         }
         // message-standard.md §12: to `person` or a group chat, stored once and fanned out (feed.rs)
         let to = msg["to"].as_str().unwrap_or("");
         if to == "person" || crate::fanout::is_chat(to) {
-            let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk)?;
+            let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk, &taken)?;
             store::note_phone_path(&c, &me, false); // ORCH-3183: on the one feed
             if m.get("kept") == Some(&Value::Bool(true)) {
                 drop(c);
                 app.notify.notify_waiters();
                 return Ok((StatusCode::OK, Json(m)));
             }
-            // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1)
-            match crate::msgv2::push_form(&m) {
+            // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1).
+            // Only a line the sender's devices show: a member's own line in a group chat goes to the host first
+            // (fanout::reach) and is in no feed until the host sends it on.
+            match crate::msgv2::push_form(&m).filter(|_| crate::feed::on_devices_of(&c, &id, &me)) {
                 Some(q) => (q, true),
                 None => (m, false),
             }
         } else {
             match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
                 crate::msgv2::Out::V2(mut m) => {
+                    taken.refuse_other()?;
                     chk.attach(&mut m);
                     // ORCH-3729: the row and its index lines go in together, or a retry is answered as a
                     // duplicate of a row that reaches nobody
@@ -723,7 +777,12 @@ async fn post_message_v2(
                     rules::validate_schema(&v1).map_err(invalid)?;
                     rules::check_update_title(&v1).map_err(invalid)?;
                     let stored = rules::authorize(&c, &app.key, &me, v1)?;
+                    taken.refuse_other()?;
                     chk.store(&c, &app.key, &stored, &digest)?; // a translation goes on without the envelope
+                    if to_device(&stored) {
+                        // ORCH-3183: to `phones` or one phone, as its v1 translation: the old path too
+                        store::note_phone_path(&c, &me, true);
+                    }
                     let push = pushed(&stored);
                     (stored, push)
                 }
@@ -974,14 +1033,17 @@ async fn post_blob(
         let c = app.db.lock().unwrap();
         auth::workspace(&c, &h)?
     };
-    if let Some(n) = h
+    let announced = h
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<usize>().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    if announced.is_some_and(|n| n > MAX_BLOB) {
+        return Err(too_large("Files can be at most 100 MB."));
+    }
+    crate::wslimits::count_send(&app, &me)?;
     {
-        if n > MAX_BLOB {
-            return Err(too_large("Files can be at most 100 MB."));
-        }
+        let c = app.db.lock().unwrap();
+        crate::wslimits::files_room(&app, &c, &me, announced.unwrap_or(0) as u64)?;
     }
     let _share = take_share(&app, &me)?;
     let (buf, sha) = read_capped(
@@ -994,6 +1056,11 @@ async fn post_blob(
     .await?;
     let mut buf = buf;
     let size = buf.len();
+    // again with the real size: a body sent without its length was not counted above
+    {
+        let c = app.db.lock().unwrap();
+        crate::wslimits::files_room(&app, &c, &me, size as u64)?;
+    }
     let id = rand_id("b_", 16);
     crypto::seal_in_place(&app.key, &id, &mut buf);
     store_blob(&app.blob_path(&id), &buf)
@@ -1034,7 +1101,7 @@ async fn get_blob(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> Res<Response> {
-    {
+    let me = {
         let c = app.db.lock().unwrap();
         let me = auth::workspace(&c, &h)?;
         let ok: bool = c.query_row(
@@ -1053,19 +1120,23 @@ async fn get_blob(
         if !ok {
             return Err(not_found("No such file."));
         }
-    }
+        me
+    };
+    let slot = crate::wslimits::download_slot(&app, &me).await?;
     let raw = tokio::fs::read(app.blob_path(&id))
         .await
         .map_err(|_| not_found("No such file."))?;
-    let plain =
-        crypto::open(&app.key, &id, &raw).ok_or_else(|| internal("blob does not decrypt"))?;
+    let plain = crypto::open_in_place(&app.key, &id, raw)
+        .ok_or_else(|| internal("blob does not decrypt"))?;
+    let size = plain.len().to_string();
     Ok((
         [
-            (header::CONTENT_TYPE, "application/octet-stream"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CONTENT_DISPOSITION, "attachment"),
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::CONTENT_DISPOSITION, "attachment".to_string()),
+            (header::CONTENT_LENGTH, size),
         ],
-        plain,
+        crate::wslimits::held_body(plain, slot),
     )
         .into_response())
 }

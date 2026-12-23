@@ -601,3 +601,88 @@ test('Backup counts describe zero and one saved ticket without claiming a remote
     assert.doesNotMatch(text(byKey(page, 'sync-what-info')), /Skipped files are listed/);
   }
 });
+
+// ---- The encrypted copy (ORCH-5201): the card above "Where to keep a copy" ----
+const OFF_COPY = {on:false, folder:null, last_ok:null, code_seen:false, shown:'off', place:null};
+const ON_COPY = {on:true, folder:'/Users/mia/Cloud', place:'iCloud Drive', shown:'copied', last_ok:'2026-11-11T09:15:00Z', files:1284, bytes:312e6, left_out:0, code_seen:true};
+const PLACES = {places:[{name:'iCloud Drive', folder:'/Users/mia/Cloud', kind:'cloud'}, {name:'Backup', folder:'/Volumes/Backup', kind:'disk'}], example:'/Users/mia/Documents/Copies'};
+// the code's own route; every other fetch stays the status read
+function withCode(c, code, asked = []) {
+  const read = c.fetch;
+  c.fetch = async (url, opts) => url !== '/api/copy-code' ? read(url, opts) : (asked.push(opts), {ok:true, status:200, json:async () => ({value:code})});
+  c.dialog = title => { const d = node('dialog', {title}), actions = node('div', {}, [node('button', {}, ['Cancel'])]); Object.defineProperty(actions, 'firstChild', {get() { return this.children[0]; }}); c.shownDialog = d; return {d, actions}; };
+  return asked;
+}
+const pick = (n, value) => { const r = all(n, x => x.attrs?.name === 'copy-place' && x.attrs.value === value)[0]; r.listeners.change.forEach(f => f()); };
+
+test('encrypted copy: choose a folder (none picked for you), Turn on, the code in one dialog, I wrote it down', async () => {
+  const on = {...ON_COPY, shown:'copying', last_ok:null, code_seen:false};
+  let copy = OFF_COPY;
+  const {c, calls, ui} = context({answers:{status:() => ({...BASE, copy}), 'copy-places':PLACES,
+    'copy-on':() => ({copy:copy = on}), 'copy-written':() => ({copy:copy = {...on, code_seen:true}})}});
+  const asked = withCode(c, 'ABCD-EFGH');
+  ui.card = {...BASE, copy};
+  const card = () => byKey(c.syncCard(ON), 'settings-copy');
+  assert.match(text(card()), /^Encrypted copy Keep a copy outside this computer .*Choose a folder$/);
+  await click(byKey(card(), 'copy-choose'));
+  const radios = all(card(), n => n.attrs?.type === 'radio');
+  assert.deepEqual(radios.map(n => [n.attrs.value, n.checked]), [['/Users/mia/Cloud', false], ['/Volumes/Backup', false], ['other', false]]);
+  assert.match(text(card()), /Disk “Backup” Only copied while the disk is connected\./);
+  assert.equal(byKey(card(), 'copy-turn-on').disabled, true, 'nothing picked yet');
+  pick(card(), '/Users/mia/Cloud');
+  assert.equal(byKey(card(), 'copy-turn-on').disabled, false);
+  await click(byKey(card(), 'copy-turn-on'));
+  assert.deepEqual(calls.find(([, a]) => a.verb === 'copy-on')[1], {addon:'sync', verb:'copy-on', target:'/Users/mia/Cloud'});
+  assert.equal(asked.length, 1);
+  assert.match(text(c.shownDialog), /Later Copy code I wrote it down/);
+  assert.equal(text(byKey(c.shownDialog, 'copy-code-value')), 'ABCD-EFGH');
+  assert.doesNotMatch(JSON.stringify([ui.card, vm.runInContext('copyUi', c), calls]), /ABCD-EFGH/, 'the code is only in the dialog');
+  assert.match(text(card()), /Copying….*Write down your recovery code\..*It is being made now/);
+  await click(byKey(c.shownDialog, 'copy-written'));
+  assert.equal(byKey(card(), 'copy-unwritten'), undefined);
+  assert.match(text(byKey(card(), 'copy-code')), /You said you wrote it down/);
+});
+
+test('encrypted copy: a typed folder that is refused says why and keeps what was typed', async () => {
+  const {c, ui} = context({answers:{'copy-places':{places:[], example:'/Users/mia/Documents/Copies'}}});
+  ui.card = {...BASE, copy:OFF_COPY};
+  const act = c.act;
+  c.act = async (op, a) => a.verb === 'copy-on' ? {ok:false, text:'This folder does not exist: /nope. Make it first, then try again.'} : act(op, a);
+  const card = () => byKey(c.syncCard(ON), 'settings-copy');
+  await click(byKey(card(), 'copy-choose'));
+  pick(card(), 'other');
+  const field = byKey(card(), 'copy-path');
+  assert.equal(field.attrs.placeholder, '/Users/mia/Documents/Copies');
+  field.value = '/nope'; field.listeners.input[0]();
+  await click(byKey(card(), 'copy-turn-on'));
+  assert.match(text(byKey(card(), 'copy-error')), /does not exist/);
+  assert.equal(byKey(card(), 'copy-path').attrs.value, '/nope');
+});
+
+test('encrypted copy: the last good copy, a missing folder with Try again, and Backup never says "no copy" while it runs', () => {
+  const {c, ui} = context();
+  ui.card = {...BASE, mode:'off', shown:'off', copy:ON_COPY};
+  const card = () => byKey(c.syncCard(ON), 'settings-copy');
+  assert.equal(text(byKey(card(), 'copy-status')), 'Copied 10:15');
+  assert.match(text(byKey(card(), 'copy-last')), /Last good copy 10:15 · 1,284 files · 312 MB\. The last 14 days stay\. Copy now/);
+  assert.equal(c.syncInfoLine(ui.card, false), null);
+  ui.card.copy = {...ON_COPY, shown:'problem', problem:'The folder is not there. Connect the disk or the cloud drive, then try again.', last_ok:'2026-11-07T09:15:00Z'};
+  assert.match(text(byKey(card(), 'copy-problem')), /The folder is not there\..*Try again/);
+  assert.match(text(byKey(card(), 'copy-last')), /4 days ago/);
+  assert.equal(byKey(card(), 'copy-now'), undefined, 'one way to try again');
+  ui.card.copy = undefined;
+  assert.equal(card(), undefined, 'an older add-on brings no card');
+});
+
+test('encrypted copy: a status read that began before a click never undoes it; not running says so', async () => {
+  let release;
+  const {c, ui} = context({settings:ON, answers:{'copy-off':{copy:OFF_COPY}}});
+  ui.card = {...BASE, copy:ON_COPY};
+  c.fetch = () => new Promise(done => { release = () => done({ok:true, json:async () => ({...BASE, copy:ON_COPY})}); });
+  const reading = c.syncLoad();
+  await click(byKey(c.syncCard(ON), 'copy-turn-off'));
+  release(); await reading;
+  assert.equal(ui.card.copy.on, false);
+  ui.card = {...BASE, running:false, copy:{...ON_COPY, shown:'never', last_ok:null}};
+  assert.match(text(byKey(c.syncCard(ON), 'copy-last')), /Not made yet\. Backup is not running\. Turn Backup off and on\./);
+});
