@@ -698,6 +698,11 @@ def _script(args, root: Path, out) -> int:
         if refused:
             raise Refused(refused)
         results, worst = [], 0
+
+        def ended(text: str) -> str:
+            # in the background these lines are scripts.log: say when and for which ticket (ORCH-5040)
+            return f"{fmt(datetime.now(UTC))} {t.get('key') or t['id']}: {text}"
+
         for name, member in todo:
             code = scripts.run(
                 root,
@@ -717,14 +722,17 @@ def _script(args, root: Path, out) -> int:
         if len(results) == 1:
             name, code = results[0]
             if code == 75:
-                out({"ticket": t["id"], "running": True}, "It is still running from before.")
+                out(
+                    {"ticket": t["id"], "running": True},
+                    ended(f"Script {name} is still running from before."),
+                )
                 return 0
-            out({"ticket": t["id"], "exit": code}, f"Script {name} ended with exit code {code}.")
+            out({"ticket": t["id"], "exit": code}, ended(f"Script {name} ended with exit code {code}."))
             return 0 if code == 0 else 1
         lines = [
-            f"Script {n} is still running from before."
+            ended(f"Script {n} is still running from before.")
             if c == 75
-            else f"Script {n} ended with exit code {c}."
+            else ended(f"Script {n} ended with exit code {c}.")
             for n, c in results
         ]
         out({"ticket": t["id"], "exit": worst, "scripts": dict(results)}, "\n".join(lines))

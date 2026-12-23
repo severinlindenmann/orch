@@ -324,12 +324,33 @@ def runner_argv(root: Path, tid: str, member: str | None = None) -> list[str]:
     return [*argv, "--name", member] if member else argv
 
 
+# ORCH-5040: bytes of scripts.log; the newest half stays (weeks of a script that runs every 5 minutes)
+SCRIPTS_LOG_MAX = 2_000_000
+
+
+def trim_scripts_log(p: Path, limit: int = SCRIPTS_LOG_MAX) -> None:
+    """Over `limit` bytes: keep the newest half, from the start of a line. Shortened in place, because a script that
+    is running holds the file open to add its line. Never follows a link, never stops a start."""
+    try:
+        if p.is_symlink() or p.stat().st_size <= limit:
+            return
+        with os.fdopen(os.open(p, os.O_RDWR | getattr(os, "O_BINARY", 0) | runfiles.NOFOLLOW), "r+b") as f:
+            f.seek(-(limit // 2), os.SEEK_END)
+            tail = f.read()
+            f.seek(0)
+            f.write(tail[tail.find(b"\n") + 1 :])
+            f.truncate()
+    except OSError:
+        pass
+
+
 def _start_runner(root: Path, tid: str, member: str | None = None) -> None:
     """`orch automation script run <tid>` in the background; it waits for the script and records the result."""
     from orch.procs import background_popen_kwargs
 
     from .runner import sdir
 
+    trim_scripts_log(sdir(root) / "scripts.log")
     with runfiles.open_append(sdir(root) / "scripts.log") as out:
         subprocess.Popen(
             runner_argv(root, tid, member),

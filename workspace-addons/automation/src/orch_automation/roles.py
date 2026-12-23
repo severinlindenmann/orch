@@ -1,7 +1,8 @@
 """Runs of a repeating ticket (a role) and what came of them (ORCH-827, ORCH-814).
 
 Three local files next to runs.jsonl in .orch/addons/automation/ (gitignored like it):
-- runs.jsonl      one line per finished or skipped run: {ticket, at, took, exit, run?, script?, skipped?}
+- runs.jsonl      one line per finished or skipped run: {ticket, at, took, exit, run?, script?, skipped?};
+                  kept for RUN_DAYS days (trim_runs)
 - outcomes.jsonl  the result a helper wrote for one run: {ticket, run, outcome, text, checked[], files[], cost?, at};
                   a second result for the same run replaces the first (newest line wins)
 - findings.jsonl  one line per finding seen in a run: {role, run, title, match, ticket, at, files[]}
@@ -16,13 +17,15 @@ the dashboard); a run file older than the day that measuring started is unknown,
 from __future__ import annotations
 
 import json
+import os
 import re
-from datetime import UTC, datetime
+import tempfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import runfiles
 from .cron import fmt, parse
-from .runner import load_state, sdir, update_state
+from .runner import _replace, append_run, file_lock, load_state, sdir, update_state
 
 OUTCOMES = ("ok", "problems", "not-finished", "failed")
 OUTCOME_WORDS = {
@@ -78,7 +81,13 @@ def _plain(text: object, n: int) -> str:
 
 def run_lines(root: Path, tid: str) -> list[dict]:
     """The ticket's run lines, oldest first, each with its number ("run")."""
-    mine = [x for x in _lines(root, "runs.jsonl") if x.get("ticket") == tid and isinstance(x.get("at"), str)]
+    return _numbered(
+        [x for x in _lines(root, "runs.jsonl") if x.get("ticket") == tid and isinstance(x.get("at"), str)]
+    )
+
+
+def _numbered(mine: list[dict]) -> list[dict]:
+    """One ticket's run lines, oldest first, each with its number."""
     mine.sort(key=lambda x: x["at"])
     used = 0
     for x in mine:
@@ -89,6 +98,47 @@ def run_lines(root: Path, tid: str) -> list[dict]:
             used += 1
             x["run"] = used
     return mine
+
+
+# ORCH-5040: a 5-minute repeat writes 288 lines a day and every run start reads the whole file. A repeat that runs
+# rarely keeps its newest runs for longer, so a weekly or monthly one still has a run history.
+RUN_DAYS = 30
+RUNS_KEPT, KEPT_DAYS = 20, 365  # the newest runs of a ticket stay for up to a year
+
+
+def trim_runs(root: Path, now: datetime) -> int:
+    """Drop the old lines of runs.jsonl; how many went. The lines that stay keep the number they had, also those
+    numbered only by their order. Older than RUN_DAYS goes, but a ticket's newest RUNS_KEPT stay KEPT_DAYS."""
+    d = sdir(root)
+    p = d / "runs.jsonl"
+    month, year = now - timedelta(days=RUN_DAYS), now - timedelta(days=KEPT_DAYS)
+    with file_lock(d / "state.lock") as got:
+        if not got or p.is_symlink():
+            return 0
+        by: dict[str, list[dict]] = {}
+        rows = _lines(root, "runs.jsonl")
+        for x in rows:
+            if isinstance(x.get("ticket"), str) and parse(x.get("at")):
+                by.setdefault(x["ticket"], []).append(x)
+        keep = set()
+        for mine in by.values():
+            newest = len(mine) - RUNS_KEPT
+            for i, x in enumerate(_numbered(mine)):
+                at = parse(x["at"])
+                if at >= month or (i >= newest and at >= year):
+                    keep.add(id(x))
+        gone = len(rows) - len(keep)
+        if not gone:
+            return 0
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".runs-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(x) + "\n" for x in rows if id(x) in keep)
+            _replace(tmp, p)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+    return gone
 
 
 def begin(root: Path, tid: str, at: str | None = None, limit: int | None = None) -> int:
@@ -103,9 +153,7 @@ def begin(root: Path, tid: str, at: str | None = None, limit: int | None = None)
         and all(x["run"] != prev["run"] for x in done)
     ):
         # a run nobody watched to its end (Run now on a helper): keep it in the list before the next one starts
-        _append(
-            root, "runs.jsonl", {"ticket": tid, "at": prev["at"], "took": None, "exit": 0, "run": prev["run"]}
-        )
+        append_run(root, {"ticket": tid, "at": prev["at"], "took": None, "exit": 0, "run": prev["run"]})
         done.append({"run": prev["run"]})
     n = max([x["run"] for x in done] + [int(st.get("run_count") or 0)]) + 1
     cur = {"run": n, "at": at or fmt(datetime.now(UTC)), **({"limit": limit} if limit else {})}
@@ -132,7 +180,7 @@ def number_for(root: Path, tid: str, at: str) -> int | None:
 def skipped(root: Path, tid: str, at: str) -> None:
     """The quick check found nothing changed at a planned time: one run line that cost nothing."""
     n = begin(root, tid, at)
-    _append(root, "runs.jsonl", {"ticket": tid, "at": at, "took": 0, "exit": 0, "run": n, "skipped": True})
+    append_run(root, {"ticket": tid, "at": at, "took": 0, "exit": 0, "run": n, "skipped": True})
 
 
 def _files(files: list[str] | None) -> list[str]:

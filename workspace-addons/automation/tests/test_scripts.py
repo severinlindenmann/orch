@@ -1,14 +1,17 @@
 """Scripts: a repeat that runs a command from the local settings instead of an agent (ORCH-20)."""
 
 import json
+import re
 import sys
 import time
+from datetime import timedelta
 
 import pytest
 from conftest import T, add_ticket, calls, runs_started
 
 from orch_automation import actions, cli, scripts
-from orch_automation.loop import Scheduler
+from orch_automation.cron import fmt
+from orch_automation.loop import Scheduler, record_last_run
 from orch_automation.runner import load_state
 
 
@@ -203,6 +206,55 @@ def test_only_the_newest_logs_of_each_script_are_kept(ws, person):
     tend = sorted(p.name for p in logs.glob("t_scr00001-script-tend-*.log"))
     assert tend == sorted(other)[-scripts.LOGS_KEPT :]  # every script has its own count
     assert all((logs / name).read_text() == name for name in kept)
+
+
+def test_fifty_runs_add_no_history_line_and_a_new_plan_adds_one(ws, person, capsys):
+    """ORCH-5040: every run of a script repeat wrote "Set ext.automation" on its ticket: 8,400 lines, 1.5 MB."""
+    scripts.add(ws, "watch", ["true"])
+    repeat_ticket(ws, "t_scr00001", "watch", history=[{"by": "human:Pat", "text": "Created"}])
+    at = T(8, 0)
+    for n in range(50):
+        now = at + timedelta(minutes=5 * n)
+        record_last_run(ws, tk(ws, "t_scr00001"), now)
+        assert scripts.run(ws, "t_scr00001", "watch", fmt(now), lambda *a, **k: pytest.fail(str(a))) == 0
+    t = tk(ws, "t_scr00001")
+    assert len(t["history"]) == 1 and len(history_rows(ws)) == 50
+    assert t["ext"]["automation"]["last_run"] == "2026-11-04T12:05:00Z"
+    assert t["ext"]["automation"]["next_run"] == "2026-11-04T12:10:00Z"
+    assert cli.main(["--dir", str(ws), "repeat", "t_scr00001", "0 7 * * *", "--script", "watch"]) == 0
+    t = tk(ws, "t_scr00001")
+    assert t["ext"]["automation"]["cron"] == "0 7 * * *" and len(t["history"]) == 2
+
+
+def test_a_scripts_log_line_names_the_time_and_the_ticket(ws, person, capsys):
+    scripts.add(ws, "watch", ["true"])
+    repeat_ticket(ws, "t_scr00001", "watch", key="ORCH-7")
+    assert cli.main(["--dir", str(ws), "script", "run", "t_scr00001"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert re.fullmatch(
+        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ORCH-7: Script watch ended with exit code 0\.", line
+    )
+
+
+def test_scripts_log_stops_growing_and_keeps_its_newest_lines(ws, tmp_path):
+    p = ws / ".orch/addons/automation/scripts.log"
+    scripts.trim_scripts_log(p)  # no file yet
+    assert not p.exists()
+    with p.open("a") as running:  # a script that is still going holds the file open
+        for n in range(500):
+            scripts.trim_scripts_log(p, limit=2000)
+            running.write(f"line {n:04d} of the log\n")
+            running.flush()
+            assert p.stat().st_size <= 2000 + 30
+    lines = p.read_text().splitlines()
+    first = int(lines[0].split()[1])
+    assert lines == [f"line {n:04d} of the log" for n in range(first, 500)]  # whole lines, none lost between
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x" * 5000)
+    p.unlink()
+    p.symlink_to(outside)
+    scripts.trim_scripts_log(p, limit=2000)
+    assert outside.stat().st_size == 5000
 
 
 def test_trim_logs_never_follows_a_link_and_never_raises(ws, tmp_path):
