@@ -48,6 +48,13 @@ because the page never sends it.
     node workspace-addons/dashboard/clickthrough/run.cjs --only new-ticket   one file
     node workspace-addons/dashboard/clickthrough/run.cjs --out /tmp/ct       plus a picture of each end state
     node workspace-addons/dashboard/clickthrough/run.cjs --list              who covers what, no browser
+    node workspace-addons/dashboard/clickthrough/run.cjs --spare-mac --only b-run,b-steps --out /tmp/ct
+
+`--spare-mac` goes with any of the others: the run happens on one of the owner's spare Macs when one is on, else here,
+and the pictures come back into `--out` (without it, into a new temporary folder; the last line names it). It installs the
+Playwright version CI pins by itself. It uses the skill extra-power of the orch development workspace; on a computer
+without it the run simply happens here. Python tests: `node scripts/spare_mac.cjs pytest workspace tests/test_x.py` runs
+them in a throw-away home, here, or on a spare Mac when this computer is busy (`--spare-mac` after `pytest`: always).
 
 Needs Node, uv and Playwright with Chromium (`PW_DIR=<folder with node_modules/playwright>` if it is not global).
 Everything runs in a throw-away home under `~/.orch-test` with `env -i`; the orch of this computer is never touched.

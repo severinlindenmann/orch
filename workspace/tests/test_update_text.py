@@ -255,8 +255,19 @@ def test_a_started_service_records_the_install_that_started_it():
 @pytest.mark.parametrize("failure", ["row", "stop", "stoprow", "start"])
 def test_restart_failures_are_named_per_service(proj, tmp_path, monkeypatch, failure):  # noqa: F811
     f = Fleet(tmp_path, monkeypatch, failure)
+    later = []
+    monkeypatch.setattr(addons, "_restart_later", lambda ws, start=(), only=None: later.append((start, only)))
     lines = addons._restart_updated()
     text = "\n".join(lines)
+    if (
+        failure == "row"
+    ):  # ORCH-4727: what did not come up is started once more after this command, nothing else
+        assert (["focus"], set()) in later
+    elif failure in ("stop", "stoprow"):  # it still runs: nothing to start
+        assert later == []
+    later.clear()  # the helper that starts it once more never makes another helper
+    addons._restart_updated(again=False)
+    assert later == []
     if failure == "row":  # focus never comes up, one retry
         assert "Restarted: dashboard (Pilatus), dashboard (Rigi)" in text
         assert "focus (Pilatus) stopped, start it with: orch start" in text

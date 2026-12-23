@@ -908,8 +908,9 @@ def apply_op(
     """person_click: a person's click on the dashboard or a phone, whatever tool started that server.
     keep_revision: a background note nobody edits on a page (where Prepare stands) keeps the revision, so
     a person's edit of what they saw is not refused as changed meanwhile (ORCH-741).
-    closed_ok(ticket) -> bool: a write the closed-ticket guard lets through on a done/dropped ticket (only
-    switching an add-on's repeat off, #2051); checked under the lock on the stored ticket.
+    closed_ok(ticket) -> bool: a write the closed-ticket guard lets through on a done/dropped ticket
+    (switching an add-on's repeat off, #2051; taking one's own question back, ORCH-4727); checked under the
+    lock on the stored ticket.
     Every attempt leaves one decision event in the debug log (diag.md): ticket.op_applied or
     ticket.op_refused (actor, op, status and revision before/after, the refusing guard; no ticket text)."""
     info: dict = {"person_click": person_click, "keep_revision": keep_revision, "closed_ok": closed_ok}
@@ -2101,6 +2102,18 @@ def kind_label(ticket: dict) -> str:
     return KINDS[k] if k else "unsorted"
 
 
+def _waits_on_open_kids(root: Path, ticket: dict, by: str) -> bool:
+    """ORCH-4302: a helper finished a ticket whose sub-tickets are still open: it stays in sight and waits for
+    them (True); the last sub-ticket sends it on (kids_finished)."""
+    kids = _kids_count(root, ticket["id"])
+    if not kids["open"]:
+        return False
+    if not waits_for_kids(ticket):  # asked again while it waits: no second line
+        ticket["waiting_on"] = {"kind": "tickets", "ref": ticket["id"]}
+        add_history(ticket, by, f"{by} sent it on; {KIDS_WAIT.format(**kids)}")
+    return True
+
+
 def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool = False) -> tuple[str, str]:
     """person: a signed-in person (the dashboard's one-time grant); only then does a ticket that carries a
     draft become Done (ORCH-582). An agent's Done goes to Review instead, also with agents may finish on."""
@@ -2114,6 +2127,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
         if by.startswith("agent:"):
             _check_not_too_early(root, ticket)
             _check_can_finish(ticket, root)
+            if _waits_on_open_kids(root, ticket, by):  # ORCH-4615: a draft epic waits like any other
+                return "waiting", by
             add_history(ticket, by, f"{by} finished the work and sent it to Review: {DRAFT_TO_CHECK}")
             return "review", by
         ownerpick.refuse_ticket(ticket, person)
@@ -2121,11 +2136,7 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
         _check_not_too_early(root, ticket)
         if status == "done":
             _check_can_finish(ticket, root)
-        kids = _kids_count(root, ticket["id"])
-        if kids["open"]:  # ORCH-4302: the epic stays in sight and waits; the last sub-ticket sends it on
-            if not waits_for_kids(ticket):  # asked again while it waits: no second line
-                ticket["waiting_on"] = {"kind": "tickets", "ref": ticket["id"]}
-                add_history(ticket, by, f"{by} sent it on; {KIDS_WAIT.format(**kids)}")
+        if _waits_on_open_kids(root, ticket, by):
             return "waiting", by
     if status == "waiting" and by.startswith("agent:") and not hidden_kind(ticket):
         _check_waits_on_something(ticket)
@@ -2169,12 +2180,15 @@ def note_history(root: Path, tid: str, by: str, text: str, via: str | None = Non
     apply_op(root, tid, lambda ticket: add_history(ticket, by, text, via), by=by)
 
 
-def accept_review(root: Path, tid: str, by: str, via: str = "phone", *, person: bool = False) -> dict:
+def accept_review(
+    root: Path, tid: str, by: str, via: str = "phone", *, person: bool = False, open_kids: int = 0
+) -> dict:
     """A person accepts a ticket in Review: Review -> Done, like the dashboard's Accept. Refused for an agent
     (an agent in the environment, or any `by` that is not human:) and when the ticket is not in Review, so a
     second accept is refused. The relay's phone path calls it for an answer to the current review question
     (relay._apply_review_answer). person: a signed-in person or a paired phone; a ticket that carries a draft
-    is accepted only then, checked under the ticket's lock (ORCH-582)."""
+    is accepted only then, checked under the ticket's lock (ORCH-582). open_kids: how many open sub-tickets
+    the person was shown on the button they pressed; another number than now is refused (ORCH-4615)."""
     if not by.startswith("human:") or agent_tool():
         raise Refused("Only a person can accept.")
 
@@ -2186,9 +2200,18 @@ def accept_review(root: Path, tid: str, by: str, via: str = "phone", *, person: 
                 "This ticket is not waiting for your review. See what is: orch ticket list --status review"
             )
         ownerpick.refuse_ticket(ticket, person)
+        kids = _kids_count(root, ticket["id"])
+        if kids["open"] != open_kids:
+            raise Refused(
+                f"{kids_open_text(kids)}. Look at the card again, then answer."
+                if kids["open"]
+                else "Its sub-tickets are finished now. Look at the card again, then answer."
+            )
         ticket["status"] = "done"
         ticket["waiting_on"] = None
         add_history(ticket, by, "Status review -> done", via)
+        if kids["open"]:
+            add_history(ticket, by, f"Closed with {kids_open_text(kids)}; they stay open", via)
 
     return apply_op(root, tid, op, by=by)[0]  # apply_op takes the copy away (worktrees.on_closed)
 
@@ -2239,6 +2262,9 @@ def accept_for_owner(
         _check_can_finish(ticket, root)
         if _open_questions(ticket):
             raise Refused("A question on this ticket still waits for an answer.")
+        kids = _kids_count(root, ticket["id"])
+        if kids["open"]:  # ORCH-4615: only a person closes a ticket over its open sub-tickets
+            raise Refused(f"{kids_open_text(kids)}: only a person closes it before they are finished.")
         ticket["status"] = "done"
         ticket["waiting_on"] = None
         if auto is not None:
@@ -2477,6 +2503,9 @@ def ask_for_changes(
         raise Refused("Say what should change.")
     if len(note) > 2000:
         raise Refused("A note for changes is at most 2000 characters.")
+    from orch import phone_results
+
+    short = phone_results.cut_hidden(root, note, 200)
 
     def may_send_back(ticket) -> bool:
         return ticket["status"] == "review" or (not role and accepted_by_reviewer(root, ticket))
@@ -2494,7 +2523,7 @@ def ask_for_changes(
         if extra:
             add_history(ticket, by, extra, REVIEWER_VIA)
         said = line or (SENT_BACK_LINE if role else "Asked for changes: ")
-        add_history(ticket, by, said + note[:200], REVIEWER_VIA if role else via)
+        add_history(ticket, by, said + short, REVIEWER_VIA if role else via)
 
     from orch import runs  # runs imports tickets
 
@@ -2564,6 +2593,13 @@ def agent_stopped(
         if left:  # ORCH-4656: one of several waits woke it; the run ended, it waits on the others again
             ticket["status"], ticket["waiting_on"] = "waiting", wait_head(left)
             add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w) for w in left))
+            return True
+        if ticket.get("checklist") and children_wait(root, ticket):
+            # ORCH-4615: its own steps are done and only its sub-tickets are open: it waits for them. As Ready
+            # the dispatcher started a helper on it again and again with nothing to do.
+            ticket["status"], ticket["waiting_on"] = "waiting", {"kind": "tickets", "ref": ticket["id"]}
+            kids = _kids_count(root, ticket["id"])
+            add_history(ticket, by, f"The helper stopped; {KIDS_WAIT.format(**kids)}")
             return True
         ticket["status"] = "ready"
         ticket["waiting_on"] = None
@@ -5498,19 +5534,7 @@ def ask(
         expect_wait = start_when.pop("expect", None)
         act = {**(act or {}), "start_when": start_when}
     _guard_question(root, text, options, recommended, check)
-    no_secret(
-        root,
-        {
-            "text": text,
-            "options": list(options),
-            "recommended": recommended,
-            "because": because,
-            "if_wait": if_wait,
-            "facts": facts,
-            "ideas": ideas,
-        },
-        "question",
-    )
+    # ORCH-4718 (owner, 22 Dec): a question and its answer are saved with no password check
     for part in (
         text,
         *options,
@@ -5567,7 +5591,6 @@ def ask(
             from orch import cardcontext
 
             quoted = cardcontext.quote(root, ticket, said_ref)
-            no_secret(root, {"said": quoted["words"]}, "question")
         q = {
             "id": _next_id(ticket["questions"], "q"),
             "text": text.strip(),
@@ -5855,7 +5878,13 @@ def take_back(
         add_history(ticket, by, TAKEN_BACK + reason)
         return q
 
-    t, q = apply_op(root, tid, op, by=by)
+    def own(ticket) -> bool:  # ORCH-4727: who asked may settle its own open question on a closed ticket too
+        return any(
+            q.get("id") == qid and q.get("asked_by") == by and q.get("answer") is None
+            for q in ticket.get("questions") or []
+        )
+
+    t, q = apply_op(root, tid, op, by=by, closed_ok=own)
     if q is None:  # NO_WRITE: the same reason again
         q = next(x for x in t["questions"] if x["id"] == qid)
         return t, q, False
@@ -5981,7 +6010,6 @@ def answer(
     if not text.strip():
         raise Refused("An answer needs text. Write it: orch answer <ticket> <question> '<answer>'")
     text = text.strip()
-    no_secret(root, {"answer": text}, "answer")
 
     person_click = by.startswith("human:") and (via != "cli" or not agent_tool())
 
@@ -7643,7 +7671,16 @@ def children_counts(all_: list[dict], tid: str) -> dict:
 
 
 def open_children(root: Path, tid: str) -> list[dict]:
-    return [k for k in children_of(list_all(root), tid) if k.get("status") not in CLOSED]
+    """The open sub-tickets of one ticket, by creation time: their rows of the ticket index (id, key, title,
+    status ...), as _kids_count counts them. Never a read of every ticket file (ORCH-4889: each Review card
+    over open sub-tickets read all 10,000 files: the Review cards took 37 s to build instead of under 1)."""
+    from orch import ticketindex
+
+    try:
+        kids = ticketindex.children(root, tid)
+    except (OSError, ValueError):
+        kids = children_of(list_all(root), tid)
+    return [k for k in kids if k.get("status") not in CLOSED]
 
 
 KIDS_WAIT = (
@@ -7661,9 +7698,15 @@ def _kids_count(root: Path, tid: str) -> dict:
     from orch import ticketindex
 
     try:
-        return ticketindex.children_counts(ticketindex.rows(root)).get(tid) or ticketindex.no_children()
+        kids = ticketindex.children(root, tid)
+        return ticketindex.children_counts(kids).get(tid) or ticketindex.no_children()
     except (OSError, ValueError):
         return ticketindex.no_children()
+
+
+def kids_open_text(kids: dict) -> str:
+    """ "5 of 6 sub-tickets still open" (the card, a refusal and the history say it in the same words)."""
+    return f"{kids['open']} of {kids['total']} sub-ticket{'' if kids['total'] == 1 else 's'} still open"
 
 
 def waits_for_kids(t: dict | None) -> bool:

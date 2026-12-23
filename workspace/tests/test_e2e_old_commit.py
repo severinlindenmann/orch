@@ -37,7 +37,8 @@ else:
 def _git(cwd, *args):
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
-    r = subprocess.run(["git", "-C", str(cwd), *who, *args], env=env, capture_output=True, text=True, check=True)
+    cmd = ["git", "-C", str(cwd), *who, *args]
+    r = subprocess.run(cmd, env=env, capture_output=True, text=True, check=True)
     return r.stdout.strip()
 
 
@@ -81,5 +82,5 @@ def test_an_origin_that_cannot_be_reached_fails_in_ci_and_skips_outside(clones, 
     _git(shallow, "remote", "set-url", "origin", (tmp_path / "gone").as_uri())
     out = _harness(shallow, "run", ci=ci)
     assert out.split()[0] == said
-    if said == "fail":  # it names the fetch and gives git's own words, so nobody takes it for an upgrade fault
+    if said == "fail":  # it names the fetch and gives git's own words: no upgrade fault
         assert "not an upgrade fault" in out and "could not fetch" in out and "gone" in out
