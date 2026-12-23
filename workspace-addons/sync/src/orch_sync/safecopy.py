@@ -33,11 +33,15 @@ INDEX = (
     "run/sync/copy-index.json"  # what each file looked like at the last copy, so unchanged ones are not read
 )
 LOCK = "run/sync/copy.lock"
+ASKED = "run/sync/copy-asked"  # there = the person pressed Copy now; the next copy takes it away
 KEY = "sync-copy.json"  # in .orch/secrets/: {id, code, seen}
 # own-lines: which history lines this computer's person wrote (orch.history), so they read the same after a restore
 TOPS = ("tickets", "evidence", "chat", "run/own-lines")
 COUNTER = "ticket-counter.json"
 PART = 8 * 1024 * 1024  # a file is read and encrypted in parts of this size, never whole
+ICLOUD = "Library/Mobile Documents/com~apple~CloudDocs"
+_USER = os.environ.get("USER") or "-"
+DISKS = ("/Volumes", f"/media/{_USER}", f"/run/media/{_USER}")  # where macOS and Linux show a plugged-in disk
 KEEP = 14  # how many daily copies stay
 EVERY = 24 * 3600
 RETRY = 3600  # after a failed try
@@ -57,6 +61,14 @@ Get it back on a new computer: install orch, set up an empty workspace, turn on 
   orch sync copy restore "<this folder>"
 and type the recovery code. Do not rename or change the files in here.
 """
+
+
+class NotThere(repo.Refused):
+    """The copy's folder is gone. `plain` says it for a page, where no command helps."""
+
+    def __init__(self, text, plain):
+        super().__init__(text)
+        self.plain = plain
 
 
 class Stopped(Exception):
@@ -153,14 +165,88 @@ def _key(root, create=False):
     return rec
 
 
-def recovery_code(root):
-    """The code for the person's own eyes; remembers that it was shown (until then Needs reminds them)."""
+def recovery_code(root, seen=True):
+    """The code for the person's own eyes; remembers that it was shown (until then Needs reminds them). The page
+    asks with seen=False and says it once the person pressed "I wrote it down" (written_down)."""
     rec = _key(root)
     if not rec:
         raise repo.Refused("There is no encrypted copy yet. Turn it on: orch sync copy on <folder>")
-    if not rec.get("seen"):
+    if seen and not rec.get("seen"):
         net.write_json(net.secrets_dir(Path(root)) / KEY, {**rec, "seen": True}, private=True)
     return rec["code"]
+
+
+def written_down(root):
+    recovery_code(root)
+    return status(root)
+
+
+# ------------------------------------------------------------------ places a person can pick
+
+
+def _writable(p):
+    try:
+        return p.is_dir() and os.access(p, os.W_OK)
+    except OSError:
+        return False
+
+
+def _inside(folder):
+    """The folders in `folder`, by name; none when it is not there or may not be read."""
+    try:
+        return sorted(p for p in Path(folder).iterdir() if not p.name.startswith(".") and p.is_dir())
+    except OSError:
+        return []
+
+
+def _cloud_name(name):
+    """ "OneDrive-Personal" -> "OneDrive (Personal)", "GoogleDrive-me@x.ch" -> "Google Drive (me@x.ch)"."""
+    kind, _, account = name.partition("-")
+    kind = {"GoogleDrive": "Google Drive"}.get(kind, kind)
+    return f"{kind} ({account})" if account else kind
+
+
+def places():
+    """[{name, folder, kind}]: cloud drives and disks found here that orch can write to. Looks at names only."""
+    home, out = Path.home(), []
+
+    def add(name, folder, kind):
+        if _writable(folder) and all(o["folder"] != str(folder) for o in out):
+            out.append({"name": name, "folder": str(folder), "kind": kind})
+
+    add("iCloud Drive", home / ICLOUD, "cloud")
+    for p in _inside(home / "Library/CloudStorage"):
+        # Google Drive's own top folder takes no files; its "My Drive" (in the computer's language) does
+        add(_cloud_name(p.name), p if _writable(p) else next(filter(_writable, _inside(p)), p), "cloud")
+    if not any(o["name"].startswith("OneDrive") for o in out):
+        for var in ("OneDriveCommercial", "OneDriveConsumer", "OneDrive"):  # Windows sets these
+            if os.environ.get(var):
+                add("OneDrive", Path(os.environ[var]), "cloud")
+    if not any(o["name"].startswith("Dropbox") for o in out):
+        add("Dropbox", home / "Dropbox", "cloud")
+    for base in DISKS:
+        for p in _inside(base):
+            if not p.is_symlink() and p.is_mount():
+                add(p.name, p, "disk")
+    return out[:20]
+
+
+def example():
+    """How a whole path looks on this computer, for the field where the person types one."""
+    return str(Path.home() / "Documents" / "Copies")
+
+
+def place_name(folder):
+    """The folder as a person knows it: "iCloud Drive", "iCloud Drive, Backup", else its path."""
+    chosen = Path(folder)
+    for o in places():
+        base = Path(o["folder"]).resolve()
+        name = f"Disk “{o['name']}”" if o["kind"] == "disk" else o["name"]
+        if chosen == base:
+            return name
+        if base in chosen.parents:
+            return f"{name}, {chosen.relative_to(base).as_posix()}"
+    return str(folder)
 
 
 # ------------------------------------------------------------------ settings
@@ -204,7 +290,11 @@ def turn_on(root, folder, now=None):
         raise repo.Refused(f"orch can't write in {chosen} ({e.strerror}). Pick another folder.") from None
     old = settings(root)
     if not old or old["folder"] != str(chosen):
-        _save(root, SETTINGS, {"folder": str(chosen), "since": _iso(now or time.time())})
+        _save(
+            root,
+            SETTINGS,
+            {"folder": str(chosen), "since": _iso(now or time.time()), "place": place_name(chosen)},
+        )
         _save(root, STATE, {})  # a new place: the first copy there is due now
     return status(root)
 
@@ -212,7 +302,29 @@ def turn_on(root, folder, now=None):
 def turn_off(root):
     """Stops the daily copy. The folder and the key stay, so what was copied can still be read."""
     repo.safe(root, SETTINGS).unlink(missing_ok=True)
+    repo.safe(root, ASKED).unlink(missing_ok=True)
     return status(root)
+
+
+def ask_now(root):
+    """Copy now, by the background loop: a copy can take longer than a click may wait."""
+    if not is_on(root):
+        raise repo.Refused("The encrypted copy is off. Turn it on first.")
+    repo.local_dir(root)
+    repo.safe(root, ASKED).touch()
+
+
+def asked(root):
+    return repo.safe(root, ASKED).is_file()
+
+
+def copying(root):
+    """A copy is being made right now (its lock has a living owner)."""
+    p = repo.safe(root, LOCK)
+    try:
+        return p.is_file() and not procs.owner_dead(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
 
 
 def status(root):
@@ -227,6 +339,7 @@ def status(root):
         "since": s.get("since") if s else None,
         **{k: state.get(k) for k in ("last_ok", "last_try", "files", "bytes", "left_out")},
         "last_error": problem or state.get("last_error"),
+        "problem": problem or state.get("problem") or state.get("last_error"),  # the same without a command
         "code_seen": bool(rec and rec.get("seen")),
     }
 
@@ -240,6 +353,8 @@ def late(root, now=None):
 def due(root, now=None):
     if not is_on(root):
         return False
+    if asked(root):
+        return True
     now, state = now or time.time(), _read(root, STATE)
     ok, tried = _ts(state.get("last_ok")), _ts(state.get("last_try"))
     # a time in the future (the clock was set back) never holds the copy up
@@ -399,9 +514,12 @@ def _copy(root, now, stop):
     target = _target(root, folder, rec)
     # never made again by itself: a disk that is not plugged in leaves an empty folder where the copy was
     if not target.is_dir():
-        raise repo.Refused(
+        raise NotThere(
             f"The copy's folder is not there: {target}. Is the disk or cloud drive connected? "
-            f"To start again there: orch sync copy on {folder}"
+            f"To start again there: orch sync copy on {folder}",
+            "The copy is no longer in its folder. Press Change and choose the folder again to start a new one."
+            if folder.is_dir()
+            else "The folder is not there. Connect the disk or the cloud drive, then try again.",
         )
     for part in ("parts", "days"):
         (target / part).mkdir(exist_ok=True)
@@ -447,13 +565,17 @@ def run(root, now=None, stop=lambda: False):
     repo.local_dir(root)
     busy = "The encrypted copy is already being made."
     with statefile.locked(repo.safe(root, LOCK), wait=0.5, busy=busy, error=repo.Refused):
-        before = _read(root, STATE)
+        before, was_asked = _read(root, STATE), asked(root)
+        repo.safe(root, ASKED).unlink(missing_ok=True)
         try:
             result = _copy(root, now, stop)
         except Stopped:
+            if was_asked:
+                repo.safe(root, ASKED).touch()  # the next start makes it
             raise
         except Exception as e:
-            _save(root, STATE, {**before, "last_try": _iso(now), "last_error": _why(e)})
+            why = {"last_error": _why(e), "problem": getattr(e, "plain", None)}
+            _save(root, STATE, {**before, "last_try": _iso(now), **why})
             raise
         _save(root, STATE, {**result, "last_ok": _iso(now), "last_try": _iso(now), "last_error": None})
     return status(root)
