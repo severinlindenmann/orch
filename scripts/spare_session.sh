@@ -81,6 +81,13 @@ cd "$top" || exit 2
 EP=${EXTRA_POWER_CMD:-$HOME/workspace-orch/.agents/skills/extra-power/extra-power}
 [ -f "$EP" ] || die "the extra-power command is not on this computer ($EP). Run the agent command here instead."
 
+# without a git identity on this computer the copy could not be sent and the commits not taken back
+git var GIT_AUTHOR_IDENT >/dev/null 2>&1 && git var GIT_COMMITTER_IDENT >/dev/null 2>&1 || {
+  name=$(git config user.name); email=$(git config user.email)
+  export GIT_AUTHOR_NAME="${name:-spare-session}" GIT_COMMITTER_NAME="${name:-spare-session}"
+  export GIT_AUTHOR_EMAIL="${email:-spare-session@localhost}" GIT_COMMITTER_EMAIL="${email:-spare-session@localhost}"
+}
+
 w=$(mktemp -d); h="$top/.spare-session"
 trap 'rm -rf "$w" "$h"' EXIT
 mkdir "$h" || die "could not make $h"

@@ -85,9 +85,11 @@ out=$(run --name job1 -- true 2>"$S/err" </dev/null); rc=$?
 [ $rc = 0 ] && grep -q "sent no commits back" "$S/err" || fail "an idle session: code $rc, $(cat "$S/err")"
 [ "$(git rev-list --count HEAD)" = 3 ] || fail "an idle session changed the branch"
 
-# 2b. a spare Mac with no git identity still sends the work back (a repository here without user.name and user.email)
+# 2b. no git identity on either side: the work still comes back (useConfigOnly: git makes none up from the computer's
+# name, as on a CI machine)
+printf '[user]\n\tuseConfigOnly = true\n' > "$S/noident.gitconfig"
 git config --unset user.name; git config --unset user.email
-out=$(GIT_CONFIG_GLOBAL=/dev/null run --name job4 -- bash -c 'echo x > noident.txt' 2>"$S/err" </dev/null); rc=$?
+out=$(GIT_CONFIG_GLOBAL="$S/noident.gitconfig" run --name job4 -- bash -c 'echo x > noident.txt' 2>"$S/err" </dev/null); rc=$?
 [ $rc = 0 ] || fail "no identity: code $rc, $(cat "$S/err")"
 git config user.name "Test Person"; git config user.email person@example.invalid
 [ -f noident.txt ] || fail "no identity: the work did not come back: $(cat "$S/err")"
