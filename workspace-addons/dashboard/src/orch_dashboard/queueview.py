@@ -129,7 +129,7 @@ def _put_back(t: dict) -> list[dict] | None:
 def gather(root: Path, now: float | None = None) -> dict | None:
     """Every fact the Queue tab needs, read once from core. None with an older core."""
     try:
-        from orch import config, dispatcher, history, runs, runs_live, standing
+        from orch import config, dispatcher, history, mergequeue, runs, runs_live, standing
         from orch import tickets as core
     except ImportError:
         return None
@@ -217,6 +217,9 @@ def gather(root: Path, now: float | None = None) -> dict | None:
                 "paused": _paused(t),
             }
         )
+    merges = False
+    with contextlib.suppress(Exception):  # two queues at once: no word about who merges
+        merges = mergequeue.Queue(root).provider is not None
     # a Done or Dropped ticket that a listed one waits for: only its name is needed (ORCH-4959)
     waited = {str((r["waiting_on"] or {}).get("ref") or "").lower() for r in rows}
     others = [
@@ -241,6 +244,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         "picks": picks,
         "tickets": rows,
         "others": others,
+        "merge_queue": merges,
     }
 
 
@@ -496,6 +500,7 @@ def build(f: dict) -> dict:
         "full": bool(s.get("live_max")) and len(run_rows) >= s["live_max"],
         "running": (run_rows + own_rows)[:MAX_ROWS],
         "built": built_rows[:MAX_ROWS],
+        "merge_queue": bool(f.get("merge_queue")),
         "waits": wait_rows[:MAX_ROWS],
         "line": line_rows[:MAX_ROWS],
         "after": after_rows[:MAX_ROWS],

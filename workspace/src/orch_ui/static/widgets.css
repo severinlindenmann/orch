@@ -5188,6 +5188,11 @@ p.queue-sep{padding-top:var(--s2)}
 .queue-wont>summary{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:44px;padding:var(--s2) var(--s4);font-weight:500;color:var(--text-muted);cursor:pointer;list-style:none}
 .queue-wont>summary::-webkit-details-marker{display:none}
 .queue-wont[open]>summary{border-bottom:1px solid var(--border);color:var(--text)}
+.queue-wont>summary>.queue-st{margin-right:auto;font-weight:400}
+/* the rows under one reason of the Waiting card, and the button for the rest of a long list (ORCH-4982) */
+.queue-sub{padding-left:var(--s4)}
+.queue-rest{padding:var(--s1) var(--s2) var(--s2)}
+.queue-rest{border-top:1px solid var(--border)}
 .queue-wont-foot{margin:0;padding:var(--s2) var(--s4) var(--s3)}
 .queue-sheet{display:grid;gap:var(--s3)}
 .queue-sheet p,.queue-sheet ol{margin:0}
