@@ -387,9 +387,20 @@ async fn add_ws(
     })?;
     let desc = parse_description(&v["description"])?;
     let lk = crate::look::parse(&v)?;
-    let id = rand_id("ws_", 10);
     let token = rand_token("orn_", 32);
     let mut c = app.db.lock().unwrap();
+    // ORCH-3386: never an id a partner's linked workspace has
+    let id = loop {
+        let id = rand_id("ws_", 10);
+        let used: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM fed_links WHERE remote_ws=?1)",
+            [&id],
+            |r| r.get(0),
+        )?;
+        if !used {
+            break id;
+        }
+    };
     // One transaction: a bad group (or a taken new group name) creates nothing.
     let tx = c.transaction()?;
     let grp = match (v.get("group"), v.get("new_group")) {

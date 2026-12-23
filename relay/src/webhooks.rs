@@ -197,6 +197,12 @@ pub async fn call(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    // ORCH-4802: a HEAD only looks at the link (mail scanners, chat previews, uptime checks): it delivers
+    // nothing and uses up no `once` address. Answered before anything is read, so it says nothing about
+    // whether the address exists.
+    if method == Method::HEAD {
+        return StatusCode::NO_CONTENT.into_response();
+    }
     match deliver(app, method, id, q, headers, body) {
         Ok(Ok(s)) => s.into_response(),
         Err(e) => e.into_response(),

@@ -43,10 +43,17 @@ refused.
 
     orch mcp list                              # what helpers get: source, state, one sign-in state per server
     orch mcp add <name> --url https://...      # a server for this workspace (or: orch mcp add <name> -- <program> [args])
+    orch mcp add <name> --url https://... --block create_file,delete_file   # single tools helpers do not get
+    orch mcp import                            # the servers set up inside a helper tool (names only, no keys)
+    orch mcp import <name>                     # move one in: its key goes to orch's key store (a person only)
     orch mcp remove <name>
     orch mcp ok <name> --seen <version>        # a person's OK for a new or changed server (a person only)
     orch mcp signin <name>                     # sign in once for every tool; kept by orch outside the folder (a person only)
     orch mcp signout <name>
+
+Blocked tools (a read-only Drive): exact names, as the server lists them. Adding the server again keeps its list;
+`--block-none` clears it. Any change waits for a person's OK. A helper tool that cannot block single tools does not get
+that server. A blocked tool is not offered to helpers; for a hard limit give the server a sign-in with fewer rights.
 
 A server a helper adds waits for a person's OK. The relay admin's servers come with `orch relay refresh`; a workspace
 server cannot take their name. Never write a key into `.orch/mcp.json`: the sign-in is the only way a key reaches it.
@@ -68,6 +75,9 @@ Every change lands in `orch skills history` with who did it.
   counts for this workspace only.
 - Workspace and admin MCP servers: one sign-in per server, kept by orch (`orch mcp signin`), handed to every tool.
   The tool's own servers sign in inside the tool (`/mcp`); orch only shows their state.
+- `orch mcp import` never changes the tool's own files: its copy still works outside orch until the person removes it there.
+  A server from a file in the workspace folder (`.mcp.json`) still needs the person's `orch mcp ok` after the move.
+  A program that opens its own browser to sign in is marked "signs in on this computer"; its https address is better.
 - A tool's account connectors (the ones of its web account) are off in helper runs here until a person turns them on with
   the switch on the Skills page (Connected services) or `orch config set workspace.account_connectors on`.
 - Personal skills (this computer's and the ones of the tool's account) go off for helpers here when a second person is

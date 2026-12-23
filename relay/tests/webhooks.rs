@@ -273,3 +273,34 @@ async fn webhooks_are_capped_per_workspace() {
     assert_eq!(post(&t, &url, "ok").await.status(), 202);
     assert_eq!(t.call(&a, "POST", "/v1/webhooks", body()).await.0, 201);
 }
+
+/// ORCH-4802: a link preview's HEAD neither delivers nor uses up a one-time address, and tells a stranger
+/// nothing: a real address, a wrong token and an unknown address all answer alike.
+#[tokio::test]
+async fn webhooks_head_delivers_nothing_and_uses_nothing_up() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make(&t, &a, "once").await;
+    let unknown = format!("{}/webhook/wh_0000000000?token=whk_x", t.base);
+    for u in [
+        url.clone(),
+        url.replace("token=whk_", "token=whk_x"),
+        unknown,
+    ] {
+        assert_eq!(t.http.head(&u).send().await.unwrap().status(), 204, "{u}");
+    }
+    assert!(t.inbox(&a).await.is_empty());
+    let id = url
+        .split("/webhook/")
+        .nth(1)
+        .unwrap()
+        .split('?')
+        .next()
+        .unwrap();
+    assert_eq!(stored(&t, id), 0);
+    let r = t.http.post(&url).body("real").send().await.unwrap();
+    assert_eq!(r.status(), 202);
+    let again = t.http.post(&url).body("again").send().await.unwrap();
+    assert_eq!(again.status(), 410); // used once, by the real call
+    assert_eq!(t.inbox(&a).await.len(), 1);
+}
