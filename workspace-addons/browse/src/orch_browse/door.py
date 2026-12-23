@@ -83,6 +83,15 @@ WIPES = frozenset(
         "Storage.clearCookies",
         "Storage.clearDataForOrigin",
         "Storage.clearDataForStorageKey",
+        "Storage.deleteStorageBucket",
+        "Network.deleteCookies",
+        "IndexedDB.deleteDatabase",
+        "IndexedDB.clearObjectStore",
+        "IndexedDB.deleteObjectStoreEntries",
+        "DOMStorage.clear",
+        "DOMStorage.removeDOMStorageItem",
+        "CacheStorage.deleteCache",
+        "CacheStorage.deleteEntry",
     }
 )
 # Whole-browser settings Playwright sends by habit: answered, not done (they would change every ticket's tabs).
