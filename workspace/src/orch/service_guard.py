@@ -148,7 +148,7 @@ def command(root: Path, cmd: str, sub: str | None = None, by: str | None = None)
     own_workspace(root, cmd, sub)
     computer = cmd == "update" or (cmd == "addon" and sub in ("add", "remove"))
     if (
-        cmd in ("start", "stop", "restart", "update")
+        cmd in ("start", "stop", "restart", "update", "uninstall")  # uninstall stops every helper (ORCH-5171)
         or (cmd == "addon" and sub in ("add", "remove"))
         # an add-on's own stop (orch dashboard stop), unless the add-on checks it itself or stops a remote app
         or (

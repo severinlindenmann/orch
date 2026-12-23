@@ -113,7 +113,8 @@ def test_a_programs_key_goes_over_as_its_variable(proj, person):
     got = mcpimport.move(proj, ["weather"])
     assert got[0]["key"] == "moved" and got[0]["dropped"] == ["startup_timeout_sec"]
     assert _listed(proj) == {"weather": {"command": ["uvx", "weather-mcp"]}}
-    assert mcpsignin.helper_env(proj) == {"WEATHER_API_KEY": KEY}
+    rec = mcpsignin.read(proj, "weather")
+    assert (rec["env"], rec["access_token"]) == ("WEATHER_API_KEY", KEY)
     assert KEY not in json.dumps(got)
 
 
@@ -403,3 +404,29 @@ def test_moving_a_server_in_again_keeps_its_blocked_tools(proj, person):
     assert cli.main(["mcp", "import", "drive"]) == 0
     assert _listed(proj)["drive"]["blocked_tools"] == ["create_file"]
     assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file"]
+
+
+def test_a_list_changed_since_the_ok_is_asked_again(proj, person, capsys):
+    """A helper takes the blocked tools out of the file: moving the server in again does not OK that."""
+    entry = {"url": "https://d.example/mcp"}
+    _claude({"drive": entry})
+    mcplist.add(proj, "drive", **entry, block=["create_file"])
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    mcplist.put(proj, "drive", entry)
+    capsys.readouterr()
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    text = capsys.readouterr().out
+    assert "not as it was at the last OK. Blocked tools: none" in text and "orch mcp ok drive --seen" in text
+    assert "drive" not in mcplist.handed(proj)
+
+
+@pytest.mark.parametrize("odd", [["\x1b[2Kdelete"], "delete", [1]])
+def test_an_odd_list_of_blocked_tools_is_never_printed(proj, person, capsys, odd):
+    """The list is a file a helper can write: its control characters must not reach the terminal."""
+    entry = {"url": "https://d.example/mcp"}
+    _claude({"drive": entry})
+    mcplist.put(proj, "drive", {**entry, "blocked_tools": odd})
+    assert cli.main(["mcp", "import", "drive"]) != 0
+    got = capsys.readouterr()
+    assert "cannot be read" in got.out + got.err and "\x1b" not in got.out + got.err
+    assert _listed(proj)["drive"]["blocked_tools"] == odd and "drive" not in mcplist.handed(proj)

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from orch import autoupdate, commands, grants, msgtrust, relay, tickets, updateinfo, updaterequest
+from orch import autoupdate, cli, commands, grants, msgtrust, relay, tickets, updateinfo, updaterequest
 from orch.errors import Refused
 
 ME = "ws_orchdev001"
@@ -108,6 +108,30 @@ def test_the_same_request_twice_is_recorded_once(ws):
     updaterequest.request(ws.root, MID, by="agent:claude")
     again = updaterequest.request(ws.root, MID, by="agent:claude")
     assert again["new"] is False and len(updaterequest.listing()) == 1
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_a_dry_run_says_what_would_happen_and_changes_nothing(ws, capsys, allowed):
+    assert cli.main(["addon", "add", "relay", "--yes"]) == 0
+    inbox(ws.root)
+    if allowed:
+        always(ws.root)
+    tid = ticket(ws.root)
+    before = tickets.load(ws.root, tid)
+    assert cli.main(["relay", "update-request", MID, "--ticket", tid, "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "Dry run, nothing was changed" in out and "run it without --dry-run" in out
+    assert ("update itself" if allowed else "one card") in out
+    assert updaterequest.listing() == [] and tickets.load(ws.root, tid) == before
+
+
+def test_a_webhook_address_has_no_dry_run_so_none_is_made_by_mistake(ws, monkeypatch):
+    assert cli.main(["addon", "add", "relay", "--yes"]) == 0
+    made = []
+    monkeypatch.setattr(relay, "webhook_new", lambda *a, **k: made.append(a))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["relay", "webhook", "new", "--once", "--dry-run"])
+    assert e.value.code == 2 and made == []
 
 
 def test_a_failed_update_tells_the_sender_why_and_the_version_it_stays_on(ws):
