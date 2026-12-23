@@ -2281,9 +2281,12 @@ def _said_here(e: dict, root: Path, wid: str | None, name: str) -> bool:
     if e.get("workspace_id") != wid or e.get("name") != name:
         return False
     other = e.get("workspace")
-    if not isinstance(other, str) or other == str(root.resolve()):
-        return True
-    return not (Path(other).is_dir() and read_local_id(Path(other)) == wid)
+    try:  # by identity: on macOS and Windows one folder has several spellings
+        if not isinstance(other, str) or os.path.samefile(other, root):
+            return True
+        return read_local_id(Path(other)) != wid
+    except (OSError, ValueError):
+        return True  # gone or not readable: never a yes that outlives a no
 
 
 def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None:

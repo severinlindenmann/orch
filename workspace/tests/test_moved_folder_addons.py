@@ -44,3 +44,16 @@ def test_an_add_on_turned_on_in_a_duplicate_stays_on_in_the_first_folder(on, acc
 def test_a_yes_is_kept_once_per_folder(on):
     addons.record_consent(on, "sync")
     assert len(addons._consents()) == 1
+
+
+def test_a_no_counts_under_every_spelling_of_the_folder(on):
+    items = addons._consents()
+    other = on.with_name(on.name.upper())
+    if not other.exists():
+        other.symlink_to(
+            on, target_is_directory=True
+        )  # a case-sensitive disk: another name for the same folder
+    items[0]["workspace"] = str(other)
+    addons._write_consents(items)
+    addons.drop_consent(on, "sync")
+    assert addons._consents() == []
