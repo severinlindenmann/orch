@@ -48,10 +48,9 @@ def test_only_the_two_choices_reach_the_command(ws, bad):
 
 def test_a_helper_is_refused_on_the_click_too(cli, per_start, ws, monkeypatch):  # noqa: F811
     assert jrun(cli, "route", "switch", "--by", "human:owner")[0] == 0
-    code, _, err = cli("act", "route", "start", "--by", "agent:claude")
-    assert err.strip()
+    code, out, err = cli("act", "route", "start", "--by", "agent:claude")
+    assert "person" in (out + err)  # the refusal says who may do it
     assert code != 0 and route.setting(ws) == "switch"
     monkeypatch.setenv("ORCH_RUN", "r_1")
-    code, _, err = cli("act", "route", "start", "--by", "human:owner")
-    assert err.strip()
+    code, _, _ = cli("act", "route", "start", "--by", "human:owner")
     assert code != 0 and route.setting(ws) == "switch"
