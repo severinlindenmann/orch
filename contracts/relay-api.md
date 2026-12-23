@@ -627,7 +627,7 @@ that note (a bare `changes` is nothing to send: history line only). Attributed `
 **Review cards on the phone** (Review stack; message.schema.json `$defs/question` `digest`/`card`/`card_files`, `$defs/review_card`,
 `$defs/verdict`, `$defs/review_result`; phone-api.schema.json `answer_request.verdict`; vectors/review-card-v1.json and the
 `verdict_cases` of vectors/review-question-v1.json). A card question is a normal question of a ticket (`question_id` `q<n>`) that
-the workspace asked with a Review card (`orch review add`); it goes to `phones` like any question and is pushed like one. A review
+the workspace asked with a Review card (`orch ask` with a card option such as `--draft`); it goes to `phones` like any question and is pushed like one. A review
 question (above) may carry the Check card of its ticket. Nothing changes for a question without these fields (RULE A, below).
 
 *Question body (workspace → relay).* Optional, all three only together as said:

@@ -96,6 +96,23 @@ def _shipped_names() -> tuple[str, ...]:
 SHIPPED_ADDONS = _shipped_names()
 
 
+def _named_like_page(source: str) -> str | None:
+    """The shipped add-on a person means by the name its page shows ("live" is focus), else None."""
+    if source in SHIPPED_ADDONS:
+        return None
+    try:
+        data = json.loads(
+            (Path(__file__).resolve().parent / "shipped_addons.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    word = source.strip().lower()
+    return next(
+        (n for n, m in data.items() if str((m.get("dashboard") or {}).get("label", "")).lower() == word),
+        None,
+    )
+
+
 def _marketplace() -> dict[str, dict]:
     """orch's own marketplace index (ORCH-4319): {name: {tier, why, suggested?}} for every add-on orch
     ships. Generated from marketplace/orch-marketplace.toml into marketplace.json (gen_shipped_addons.py)."""
@@ -3162,6 +3179,9 @@ def add(
     if note and note not in _NOTES_SHOWN:  # once per command: init turns on many add-ons in one process
         _NOTES_SHOWN.add(note)
         print(note, file=sys.stderr)
+    meant = _named_like_page(source)
+    if meant and source not in CORE_ADDONS and not any(e["name"] == source for e in registry()):
+        raise Refused(f"The add-on shown as {source} is named {meant}. Turn it on: orch addon add {meant}")
     if project_only:
         if not consented(root, source):
             raise Refused(not_on_message(root, source))
