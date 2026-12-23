@@ -378,7 +378,7 @@ THROUGH_THE_BUDGET = {
     ("doctorpass.py", "soon"): ["doctor", "pass", "--json"],
     ("worktrees.py", "_spawn_clean"): ["copy", "clean"],
     ("renew.py", "start"): ["logins", "renew"],
-    ("mcpweb.py", "start"): ["mcp", "signin"],
+    ("mcpweb.py", "start"): ["mcp", "signin", "docs", "--page", "work"],
 }
 OWN_RULE = {
     ("runs.py", "start"): "a helper's run on a ticket: the run lock, the brake's cap per ticket, live_max",
@@ -476,13 +476,10 @@ def _mcp_signin_start(ws, monkeypatch):
     from orch import mcpsignin, mcpweb, renew
     from orch.errors import Refused
 
+    on_the_list = {"name": "docs", "server": {"url": "https://mcp.example.com"}}
+    monkeypatch.setattr(mcpsignin, "target", lambda root, name: on_the_list)
+    monkeypatch.setattr(renew, "person_only", lambda *a, **k: None)  # a person pressed it
     monkeypatch.setattr(mcpweb, "LINK_WAIT", 0)  # no worker runs here, so no link comes
-    monkeypatch.setattr(
-        mcpsignin, "target", lambda root, name: {"server": {"url": "https://mcp.example.com"}}
-    )
-    monkeypatch.setattr(
-        renew, "person_only", lambda root, by=None, reading=False: None
-    )  # a person pressed it
     try:
         mcpweb.start(ws, "docs")
     except Refused:

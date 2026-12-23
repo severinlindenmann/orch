@@ -97,6 +97,7 @@ def door(ws, new_ticket):
     tid = new_ticket("x")
     d = mcpdoor.open_for(ws, "r_1", tid, ws, dict(os.environ))
     assert isinstance(d, mcpdoor.Door)
+    d.upstreams["docs"]._whole = True  # its tool list is read (test_mcpdoor_apps.py tests that)
     yield d
     d.close()
 
@@ -428,7 +429,7 @@ def test_the_newer_protocols_tool_header_cannot_name_another_tool(door, web):
     assert calls[1][2]["Mcp-Name"] == "=?base64?w6t4cG9ydA==?=" and "mcp-name" not in calls[1][2]
 
 
-def test_a_quiet_stream_is_kept_alive(door, web, monkeypatch):
+def test_a_quiet_stream_gets_a_heartbeat(door, web, monkeypatch):
     monkeypatch.setattr(mcpdoor, "KEEPALIVE", 0.05)
 
     class Slow(Reply):

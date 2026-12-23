@@ -78,6 +78,27 @@ def test_the_calls_wait_and_go_on_once_the_person_signed_in(ws, door, web, quick
     assert len(quick) == 1  # one push for both
 
 
+def test_the_look_at_a_new_tool_waits_too(ws, door, web):  # noqa: F811
+    """A tool orch has not seen in the server's list yet is looked up before the call (ORCH-4670)."""
+    _signed_out(ws)
+    door.upstreams["docs"]._whole = False
+
+    def answer(m, u, h, b):
+        if b and b.get("method") == "tools/list" and h.get("Authorization", "").endswith("99999999"):
+            return Reply(200, {"jsonrpc": "2.0", "id": b["id"], "result": {"tools": [{"name": "read"}]}})
+        return _only_new(m, u, h, b)
+
+    web(answer)
+    out = []
+    t = threading.Thread(target=lambda: out.append(ask(door, "docs", tool("read"))))
+    t.start()
+    _until(lambda: mcpwaits.rows(ws))
+    assert not out
+    _sign_in(ws)
+    t.join(5)
+    assert out[0][1][-1]["result"] == {"content": []}
+
+
 def test_after_the_time_the_helper_goes_on_and_does_not_wait_again(ws, door, web, monkeypatch):  # noqa: F811
     monkeypatch.setattr(mcpwaits, "WAIT", 0.3)
     _signed_out(ws)

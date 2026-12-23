@@ -483,6 +483,17 @@ def handover_reach(names: list[str], root: Path | None = None) -> dict[str, str]
     return out
 
 
+def call_id(meta: dict) -> str | None:
+    """The helper tool's own id of a tool call, from its `_meta` (`call_id` in a tool's adapter data)."""
+    from orch import adapters
+
+    for n in adapters.builtin_names():
+        key = (adapters.load(n).get("mcp_handover") or {}).get("call_id")
+        if key and isinstance(meta.get(key), str):
+            return meta[key]
+    return None
+
+
 def account_tools(names: list[str], root: Path | None = None) -> list[dict]:
     """[{tool, label}] for the tools named with account-wide connectors (adapter `account_connectors`)."""
     from orch import adapters
