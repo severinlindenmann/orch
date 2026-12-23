@@ -132,12 +132,12 @@ def mq1(e):
     head = e.sh(["git", "--git-dir", str(home / "fakegh" / "acme-app.git"), "rev-parse", "feat/relay-auth"],
                 check_rc=True)[1].strip()  # fmt: skip
     e.orch(ws, "review", "security", "6", "problems", "the token is compared with ==", "--sha", head)
-    _, out, _ = e.orch(ws, "github", "release")
+    e.orch(ws, "github", "release")
     # ORCH-5045: #6 is not merged, so no release waits for it: the finding goes to its own ticket, and the
     # person gets no line (ORCH-4904 keeps the line for a merged pull request) and no card
-    check("#6: security review found problems" in out and "no release waits" in out, f"the keeper says so: {out!r}")
-    _, shown, _ = e.orch(ws, "ticket", "show", own)
-    check("compared with ==" in shown, f"the finding is on the pull request's ticket: {shown!r}")
+    shown = json.dumps(e.orchj(ws, "ticket", "show", own))
+    check("Security review of pull request #6 found a problem" in shown and "compared with ==" in shown,
+          f"the finding is on the pull request's ticket: {shown[-600:]}")  # fmt: skip
     lines = [q for q in e.orchj(ws, "ticket", "show", role)["questions"] if q.get("itself")]
     check(not lines, f"no line for a pull request that is not merged: {lines}")
     _, out, _ = e.orch(ws, "review", "list")
