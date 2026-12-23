@@ -493,11 +493,10 @@ def workspace_dashboards(root: Path) -> list[int] | None:
 def _starting(cmd: str, root: Path) -> bool:
     """A start of this workspace still waits for this server (its ready file is there): another start or stop
     running at the same moment never ends it (it is not in server.json yet)."""
-    m = re.search(r" --ready-file (\S+)", cmd)
-    if not m:
-        return False
-    f = Path(m.group(1))
-    return f.parent == _dir(root) and f.name.startswith("ready-") and f.exists()
+    d = _dir(root)
+    # the run folder is looked for as it is, never cut at a space: a folder named "My Workspace" (R1.6)
+    m = re.search(r" --ready-file " + re.escape(str(d) + os.sep) + r"(ready-[A-Za-z0-9]+\.json)(?= |$)", cmd)
+    return bool(m) and (d / m.group(1)).exists()
 
 
 def _gone(pid: int, born: str, timeout: float = EXIT_WAIT) -> bool:
