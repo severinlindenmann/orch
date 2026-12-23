@@ -116,13 +116,15 @@ impl Fixture {
             }
         }
         // Register after ordinary fixture texts so they cannot consume the text push budget.
-        for p in &f.phones {
+        // each device has its own push address (one address belongs to one install)
+        for (i, p) in f.phones.iter().enumerate() {
+            let tok = format!("abcdef012{i}{}", "0".repeat(54));
             let (s, v) =
                 f.t.phone(
                     p,
                     "POST",
                     "/v1/phone/push",
-                    Some(json!({"apns_token":"abcdef0123000000000000000000000000000000000000000000000000000000", "sandbox":true})),
+                    Some(json!({"apns_token": tok, "sandbox":true})),
                 )
                 .await;
             assert_eq!(s, 204, "{v}");

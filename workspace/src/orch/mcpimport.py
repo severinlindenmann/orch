@@ -137,7 +137,7 @@ def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
         # moved without its limit, helpers could use more of the server than the person allowed
         out["why"] = "it limits which of its tools may be used, and orch cannot keep that limit yet"
         return out
-    # an empty value says nothing (some tools write "env": {}); a key field of the other kind is an odd entry
+    # an empty value says nothing (one tool writes "env": {}); a key field of the other kind is an odd entry
     entry = {k: v for k, v in raw.items() if k not in skip and v not in (None, {}, [], "")}
     if entry.get("type") in ("streamable-http", "streamable_http"):
         entry["type"] = "http"
@@ -401,6 +401,10 @@ def move(
             raise Refused(f"{new} is an https address: orch signs in to it with orch mcp signin {new}.")
         if old and old.get("label"):  # the name a person gave it here stays
             row["entry"] = {**row["entry"], "label": old["label"]}
+        if old and mcplist.blocked(old) is None:
+            raise Refused(
+                f"The blocked tools of {new} in the workspace list cannot be read. Nothing was moved."
+            )
         if old and old.get("blocked_tools"):  # moving a server in again never unblocks a tool
             row["entry"] = {**row["entry"], "blocked_tools": old["blocked_tools"]}
         row["own_signin"] = own_signin or row["own_signin"] or (old or {}).get("signin") == "computer"
@@ -424,7 +428,12 @@ def move(
     oks = mcplist.oks(root)
     for new, row in todo.items():
         # a file in the folder is not the person's word: its server waits for the OK like any new one
-        row["waits"] = row["folder"] and oks.get(new) != mcplist.version(row["entry"])
+        same = oks.get(new) == mcplist.version(row["entry"])
+        # one that differs from the person's last OK (say, its blocked tools were taken out) is asked again;
+        # the mark "signs in on this computer" is only shown and may come later
+        plain = {k: v for k, v in row["entry"].items() if k != "signin"}
+        row["changed"] = new in oks and not same and oks[new] != mcplist.version(plain)
+        row["waits"] = row["changed"] or (row["folder"] and not same)
     done: list[dict] = []
     written: list[str] = []
     try:
@@ -459,6 +468,7 @@ def move(
                 "server": row["entry"],
                 "key": "kept" if row["kept"] else (("waits" if row["waits"] else "moved") if key else None),
                 "needs_ok": mcplist.short(mcplist.version(row["entry"])) if row["waits"] else None,
+                "changed": row["changed"],
                 "needs_key": row["need"] if not row["kept"] else None,
                 "own_signin": row["own_signin"],
                 "dropped": row["dropped"],

@@ -39,6 +39,10 @@ test('placeRows: state, needs, local link, pins and the summary line', () => {
   assert.strictEqual(R.placeRows([{ id: 'x', name: 'X', dashboard_url: 'https://x.example', online: true }], () => 1).summary, '1 thing needs you in 1 workspace.');
   assert.strictEqual(R.placeRows([], () => 0).summary, '');
   assert.deepStrictEqual(R.placeRows(null).rows, []);
+  // ORCH-4525: hidden ones are marked and still counted; an older relay says nothing = shown
+  const h = R.placeRows([{ id: 'x', name: 'X', dashboard_url: 'https://x.example', online: true, hidden: true }, { id: 'y', name: 'Y' }], (id) => (id === 'x' ? 2 : null));
+  assert.deepStrictEqual(h.rows.map((r) => r.hidden), [true, false]);
+  assert.strictEqual(h.summary, '2 things need you in 1 workspace.');
 });
 
 // ORCH-4941: links in chat (linkParts)

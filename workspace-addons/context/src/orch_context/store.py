@@ -69,6 +69,20 @@ def kind_label(kind: str) -> str:
     return KINDS.get(kind, "Item")
 
 
+OWN_KINDS = ("note", "text", "file")
+
+
+def from_outside(header: dict) -> bool:
+    """Someone else's words. Own is only what a person here put in as a note, a text or a file, with no sender
+    and no source; a mail, a call, a chat, a kind not known here and what a helper or orch stored are not."""
+    return not (
+        header.get("kind") in OWN_KINDS
+        and str(header.get("added_by") or "").startswith("human:")
+        and not header.get("from")
+        and not header.get("source")
+    )
+
+
 def one_line(value, what: str, limit: int) -> str:
     """A header text value: trimmed, one line, 1..limit characters."""
     value = (value or "").strip() if isinstance(value, str) else ""

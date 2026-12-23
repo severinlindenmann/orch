@@ -150,17 +150,18 @@ def test_one_entry_with_half_a_character_does_not_take_every_server_away(proj, p
 
 def test_a_tool_with_an_odd_visibility_does_not_stop_keeping_the_app(tmp_path):
     """`_meta.ui.visibility` comes from the server. `null` (some servers write every field) or a number made
-    app_tools, and with it mcpapps.keep, end in a TypeError."""
+    app_tools, and with it mcpapps.keep, end in a TypeError. develop reads it in mcpapps.visible_to since
+    ORCH-4670: a word is a list of one, any other odd value says nothing (both may)."""
     tools = [
         {"name": "unset", "_meta": {"ui": {"visibility": None}}},  # as if it were not there
-        {"name": "number", "_meta": {"ui": {"visibility": 5}}},  # not a list of who may call it: not offered
+        {"name": "number", "_meta": {"ui": {"visibility": 5}}},  # says nothing: both may
         {"name": "word", "_meta": {"ui": {"visibility": "app"}}},
         {"name": "fine", "_meta": {"ui": {"visibility": ["app"]}}},
     ]
-    assert set(mcpapps.app_tools(tools)) == {"unset", "fine"}
+    assert set(mcpapps.app_tools(tools)) == {"unset", "number", "word", "fine"}
     (tmp_path / ".orch").mkdir()
     app = mcpapps.keep(tmp_path, "weather", "<p>hi", {}, tools)
-    assert set(mcpapps.load(tmp_path, app)["tools"]) == {"unset", "fine"}
+    assert set(mcpapps.load(tmp_path, app)["tools"]) == {"unset", "number", "word", "fine"}
 
 
 # ------------------------------------------------------------------------------- 4.-7. the sign-in

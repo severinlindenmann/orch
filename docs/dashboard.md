@@ -98,6 +98,20 @@ owner first: run `orch login` in the workspace folder; or, when someone sent you
 sign-in link (from Settings > Sign-in, works once). `orch start` and `orch status` name `orch login` beside this
 workspace's dashboard address; `orch login --status` says how people sign in here.
 
+**What a person who is not the owner can do** (ORCH-4980, owner 22 Dec 2026): a person who signs in under their own
+name (password or relay) works on tickets; the owner runs the computer.
+- **They can:** make, change and finish tickets, answer questions and cards, add files, start, stop and write to a
+  ticket's helper, merge a finished pull request, use Chat (also with phones and connected workspaces), the Inbox and
+  Spaces, and see and sign out their own devices.
+- **Only the owner can:** run a command (a "!" line, a run card, the plain terminal, typing into a helper's screen or
+  allowing what it asks there, using or taking over a browser), and change helpers, add-ons, the relay, publish and shared links, logins and keys,
+  updates and every setting.
+- The page greys what they may not do, and the server refuses it with "Only the owner can …". The owner is the person
+  with the sign-in link, or the owner on their own password or relay sign-in; the people list, the Web app switch and
+  an add-on from a link need the sign-in link.
+- One rule, not a table of rights: `EVERYONE_OPS` in `orch_dashboard/actions.py` lists what everyone may do; an action
+  that is not on it is the owner's.
+
 Retired in Login 4 (ORCH-3034; never suggest them): the login token (`orch dashboard token`) and the "Who is using
 orch?" profile picker, the printed link of `orch start --print-launch-url` or `orch dashboard open --print`, and the
 standing bookmark of `orch dashboard remote link` (`/go/` addresses). The old commands say how to sign in now. An
