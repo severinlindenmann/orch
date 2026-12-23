@@ -705,7 +705,10 @@ class Scheduler:
                 i for i in ids if i not in done and tries.get(i, 0) < QUEUED_TRIES
             ]  # capped ids never again
             if not new:
-                update_state(self.root, tid, queued_started=done, queued_tries=tries)
+                # only when it changes what is stored: a Ready ticket with nothing waiting gets no entry and
+                # no rewrite of the whole state file on every pass
+                if (mine.get("queued_started") or []) != done or (mine.get("queued_tries") or {}) != tries:
+                    update_state(self.root, tid, queued_started=done, queued_tries=tries)
                 continue
             update_state(self.root, tid, queued_started=done + new, queued_tries=tries)  # first: never twice
             res = self.start_run(tid, "input was waiting for it", now, phone=True)

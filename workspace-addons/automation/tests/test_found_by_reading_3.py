@@ -168,7 +168,17 @@ def test_a_check_whose_first_card_was_lost_still_ends_with_a_card(ws, failing_sc
 
 def test_a_proposal_is_used_when_the_first_card_was_lost(ws, failing_script, capsys):
     code = cli.main(
-        ["--dir", str(ws), "fix", "propose", failing_script, "--script", "copy", "--cause", "It always exits 1"]
+        [
+            "--dir",
+            str(ws),
+            "fix",
+            "propose",
+            failing_script,
+            "--script",
+            "copy",
+            "--cause",
+            "It always exits 1",
+        ]
     )
     assert code == 0, capsys.readouterr()
     (q,) = [q for q in tk(ws, failing_script).get("questions", []) if q["answer"] is None]
