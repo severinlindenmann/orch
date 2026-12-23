@@ -157,6 +157,7 @@ A feature wish (ORCH-81, owner pick A, 16 Nov; `&about=feature`): the button kee
 
 - Properties: **Model** (ORCH-49). orch picks Sonnet or Opus before each start (shown as "Let orch decide (Opus)", the reason in the tooltip); a person picks Haiku, Sonnet, Opus or Fable, or hands it back. A running helper switches when its turn ends, else it applies from the next start. Haiku (fastest) and Fable (drafts) are only ever a person's choice (owner 17 Nov, ORCH-257); a ticket on Fable ends with one card of three or more drafts side by side. Shown in `ticket-working.html`.
 - A question with a card (16 Nov, ORCH-65; `ticket-question.html#card-question`): the question text and the card's pictures together (Today first on a choice, the suggested option marked), "Look and answer" opens Review at that card; the top line names the agent that asked ("Manager asks: …", the agent's own name), "Helper" only when none is known.
+- An ideas question (22 Dec, ORCH-4884; `ticket-question.html#ideas-question`): the question lists its ideas, one row each, and "Look and answer" opens its Review card, where they are sorted (Keep / Later / No).
 
 ## Released or only merged (ORCH-87, 17 Nov)
 
@@ -220,7 +221,7 @@ Saved from the real ticket page (draft ORCH-730 section 6, draft folder draft-74
 
 ## Role page (ORCH-827)
 `ticket-role.html`: a ticket that runs by itself, as the owner picked draft A2 on ORCH-812. Header chip "Runs by
-itself", Run now and Pause (Turn on while paused); tabs Overview · Runs · Schedule · Chat · Files. States by the
+itself", Run now and Pause (Turn on while paused); tabs Overview · Runs · Repeats · Chat · Files. States by the
 preview controls (`?state=running|question|paused`), tabs by `?tab=role-runs|role-schedule|role-chat|role-files`.
 About this role shows the same totals as the Automation page block "What the roles found": runs, findings, their
 tickets fixed / open / dropped, files nobody opened (unknown where nothing was measured). The look is in the master

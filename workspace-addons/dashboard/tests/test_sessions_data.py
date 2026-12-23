@@ -87,3 +87,26 @@ def test_a_bound_terminal_names_its_ticket(ws):
     row = load_sessions(ws)[0]
     assert row["bound"] == {"id": "t_work0001", "key": "ACME-7", "title": "x"}
     assert shape_sessions([row], {})[0]["bound"]["key"] == "ACME-7"
+
+
+def test_the_managers_open_questions_come_with_its_row(ws):
+    """ORCH-4704: the Manager said Needs you, but its questions sit on a hidden ticket the page never got."""
+    asked = [
+        {"id": "q1", "text": "Old?", "options": ["Yes", "No"], "answer": "Yes"},
+        {"id": "q2", "text": "Start it now?", "options": ["Yes", "Later"], "answer": None},
+    ]
+    _ticket(ws, "t_manager1", manager=True, questions=asked)
+    _ticket(ws, "t_term0001", session="terminal", questions=asked)
+    rows = load_sessions(ws)
+    on = {r["kind"]: r for r in shape_sessions(rows, {"t_manager1": {"running": True}})}
+    assert [(q["id"], q["text"], q["options"]) for q in on["manager"]["questions"]] == [
+        ("q2", "Start it now?", ["Yes", "Later"])
+    ]
+    assert on["manager"]["questions"][0]["digest"]  # without it the page cannot answer
+    assert "questions" not in on["terminal"]
+    assert all("questions" not in r for r in shape_sessions(rows, {}))  # closed: it asks nothing
+
+
+def test_a_session_without_an_open_question_carries_none(ws):
+    _ticket(ws, "t_manager1", manager=True, questions=[{"id": "q1", "text": "Old?", "answer": "Yes"}])
+    assert "questions" not in load_sessions(ws)[0]
