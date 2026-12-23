@@ -224,6 +224,8 @@ def test_a_missing_second_number_neither_starts_nor_breaks_nor_keeps():
     assert set(_run2([(2.0, None)] * 8)) == {None}
     assert _run2([(2.0, 95)] * 3 + [(2.0, None)] + [(2.0, 95)] * 2)[-1] == "fire"
     assert _run2([(2.0, 95)] * 6 + [(2.0, None), (0.4, None)])[-2:] == ["still", "clear"]
+    # the load calm while the second number is missing: the wait starts again
+    assert set(_run2([(2.0, 95)] * 3 + [(0.4, None)] + [(2.0, 95)] * 3)) == {None}
 
 
 def test_the_load_rule_says_both_numbers_it_watches():

@@ -92,8 +92,8 @@ def step(
             ep.pop("spoke_value", None)
             return "clear", ep
         return "still", ep
-    if also and second is None:
-        return None, ep  # unknown: neither starts nor breaks the wait
+    if also and second is None and met(when, value):
+        return None, ep  # unknown: neither starts nor breaks the wait (a calm first number still does)
     if met_all(when, value, second) and trending(when, ep["vals"], now):
         if ep["since"] is None:
             ep["since"] = now

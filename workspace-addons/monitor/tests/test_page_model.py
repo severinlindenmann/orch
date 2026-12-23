@@ -300,7 +300,7 @@ def test_every_built_in_rule_is_one_plain_sentence_without_a_technical_line():
         assert not any(x in then for x in ("->", "_", "|", ": ", "(")), then
     by = {r["id"]: r["then"] for r in rows}
     assert by["b-memory-busy"] == "When memory is over 90 % for 5 minutes, new helpers wait."
-    assert by["b-load-busy"] == "When processor load is over 100 % for 5 minutes, new helpers wait."
+    assert by["b-load-busy"] == "When processor load is over 100 % and the processor is over 70 % busy for 5 minutes, new helpers wait."
     assert by["b-test-homes"] == "When there are finished test folders, Monitor removes them."
     assert by["b-leftover-programs"] == (
         "When programs a finished helper left behind still run after 10 minutes, Monitor stops them."
