@@ -682,6 +682,7 @@ dialog.sheet{width:100%}
 /* ORCH-3902: the compact card of a Home Needs you row: the choices as small buttons at the row's end, Undo in place */
 .qcard.qcompact{padding:0;background:none;border:0;border-radius:0;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s2)}
 .qcompact .qcontrols,.qcompact .qoptions{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0}
+.qcompact .btn.primary .badge{color:inherit;border-color:currentColor;background:transparent}
 .qcompact .qstatus{font-size:var(--fs-meta);color:var(--text-muted)}
 .qcompact .qstatus.pending{padding:0;background:none}
 .qcompact .qstatus.error{color:var(--danger)}

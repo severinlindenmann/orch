@@ -466,7 +466,7 @@
   /* ORCH-61: the ONE state of a running helper, as the core words it (orch run status "helper"):
      {state: working|starting|you|waiting|idle|stuck|limit, word, detail}; null when no helper runs. An older core without
      the field: the same words from the claim, so the page never shows a second set. */
-  const HELPER_WORDS = {working: 'Working', starting: 'Starting', you: 'Needs you', waiting: 'On hold', idle: 'Idle', stuck: 'Blocked', limit: 'Stopped: usage limit'};
+  const HELPER_WORDS = {working: 'Working', starting: 'Starting', you: 'Needs you', waiting: 'Waiting', idle: 'Idle', stuck: 'Blocked', limit: 'Stopped: usage limit'};
   function helperState(run, ticket) {
     const r = run || null;
     if (!r || (r.running !== true && r.state !== 'maybe-stale')) return null;
@@ -850,15 +850,15 @@
   function needState(item) {
     const d = endOf(item), short = d ? ' · ' + DUE_DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + DUE_MONTHS[d.getMonth()] : '';
     const s = item && item.state;
-    if (item && ['new', 'changed'].includes(item.approve)) return {word:'Not approved yet', tone:'needs'};
+    if (item && ['new', 'changed'].includes(item.approve)) return {word:'Not allowed yet', tone:'needs'};
     if (item && item.approve === 'broken') return {word:'Cannot be read', tone:'error'};
     if (s === 'unchecked') return {word:'Not checked', tone:''};
     if (needNever(item)) return {word:'Not signed in yet', tone:'needs'};
     return s === 'works' ? {word:'✓ Works', tone:'done'} : s === 'soon' ? {word:'Runs out soon' + short, tone:'needs'}
       : s === 'renew' ? {word:'Needs renewing', tone:'error'} : {word:'Cannot be reached', tone:'error'};
   }
-  /* What the red banner says after the name: "… waits for you to approve it", "… cannot be reached", "… stopped working". */
-  const needStoppedWord = item => needApprove(item) ? ' waits for you to approve it' : item && item.approve === 'broken' ? ' cannot be read'
+  /* What the red banner says after the name: "… waits for you to allow it", "… cannot be reached", "… stopped working". */
+  const needStoppedWord = item => needApprove(item) ? ' waits for you to allow it' : item && item.approve === 'broken' ? ' cannot be read'
     : item && item.state === 'unreachable' ? ' cannot be reached' : ' stopped working';
   const needStopsWord = n => n ? 'Stops ' + n + (n === 1 ? ' ticket' : ' tickets') : '';
   /* Terminal commands a helper wrote in backticks in a question (ORCH-218: "Sign in again with `az login`"): at most two,
