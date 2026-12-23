@@ -1044,7 +1044,7 @@ function confirmOpenKids(t, open) {
     const names = open.slice(0, 3).map(k => k.key || clean(k.title)).join(', ') + (open.length > 3 ? ' and ' + (open.length - 3) + ' more' : '');
     actions.append(button('Mark Done anyway', 'primary', () => { yes = true; window.orch.close(d); }));
     d.append(h('div', {className:'stack'}, h('p', {className:'meta'}, clean(t.title)),
-      h('p', {}, (open.length === 1 ? '1 sub-ticket is' : open.length + ' sub-tickets are') + ' not done yet: ' + names + '.')), actions);
+      h('p', {}, (open.length === 1 ? '1 sub-ticket is' : open.length + ' sub-tickets are') + ' not done yet: ' + names + '. ' + (open.length === 1 ? 'It stays open.' : 'They stay open.'))), actions);
     d.showModal();
   });
 }
