@@ -1,5 +1,5 @@
 """ORCH-4618: orch's own MCP door per helper run. The helper gets an address and a run key; orch holds the
-sign-ins, renews them during the run, blocks tools and logs calls. `_send` is a fake web server; the program
+logins, renews them during the run, blocks tools and logs calls. `_send` is a fake web server; the program
 server is a real small one."""
 
 import http.client
@@ -429,7 +429,7 @@ def test_the_newer_protocols_tool_header_cannot_name_another_tool(door, web):
     assert calls[1][2]["Mcp-Name"] == "=?base64?w6t4cG9ydA==?=" and "mcp-name" not in calls[1][2]
 
 
-def test_a_quiet_stream_gets_a_sign_of_life(door, web, monkeypatch):
+def test_a_quiet_stream_gets_a_heartbeat(door, web, monkeypatch):
     monkeypatch.setattr(mcpdoor, "KEEPALIVE", 0.05)
 
     class Slow(Reply):
