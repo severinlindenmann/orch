@@ -309,7 +309,9 @@ def now(root, settings):
     error = result.get("last_error")
     text = "Synced."
     if error:  # the pass stopped (a secret in a file, the storage): never "Synced."
-        text = problems.status_line(error) or (error if error.startswith("Not synced") else f"Not synced: {error}")
+        text = problems.status_line(error) or (
+            error if error.startswith("Not synced") else f"Not synced: {error}"
+        )
     return {"last_error": error, "last_ok": result.get("last_ok"), "text": text}
 
 
@@ -374,7 +376,9 @@ def act(root, settings, args):
 
         result = resolve(root, target, verb.removeprefix("keep-"), args)
         text = "Kept your version." if verb == "keep-mine" else "Kept the other version."
-        if result.get("review_again"):  # nothing was kept: the choice was made on a copy that is no longer current
+        if result.get(
+            "review_again"
+        ):  # nothing was kept: the choice was made on a copy that is no longer current
             text = "The other computer changed it again. Look at it and choose again."
         return {"paused": bool(result.get("paused")), "text": text}
     if verb == "leave-out":
