@@ -100,16 +100,10 @@ async fn an_own_domain_is_not_ready_while_the_app_is_on_the_private_network() {
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.text());
-    t.st.dns_fixed
-        .lock()
-        .unwrap()
-        .as_mut()
-        .unwrap()
-        .txt
-        .insert(
-            orch_publish::domains::proof_name(HOST),
-            vec![orch_publish::domains::proof_value(&t.st, HOST, &ws.0)],
-        );
+    t.st.dns_fixed.lock().unwrap().as_mut().unwrap().txt.insert(
+        orch_publish::domains::proof_name(HOST),
+        vec![orch_publish::domains::proof_value(&t.st, HOST, &ws.0)],
+    );
     let r = t
         .api(
             &ws,
