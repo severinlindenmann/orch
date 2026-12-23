@@ -350,13 +350,13 @@ function liveAskWhy(q) {
 // disagree (the page's own state is polled at another time): a session that ended has no helper (never Working), one
 // that needs you says Needs you. Without an answer of the API yet, the page's own helper state (`own`) stays.
 const LIVE_LAYER_HELPER = {'needs-you':'you', working:'working', idle:'idle'};
-const LIVE_LAYER_FINE = {Starting:'starting', 'On hold':'waiting', Blocked:'stuck', 'Stopped: usage limit':'limit'};
+const LIVE_LAYER_FINE = {Starting:'starting', Waiting:'waiting', Blocked:'stuck', 'Stopped: usage limit':'limit'};
 function liveLayerHelper(live, own) {
   if (!live || typeof live.status !== 'string') return own || null;
   const st = LIVE_LAYER_HELPER[live.status];
   if (!st) return null;  // in line or closed: no helper runs
   if (own && (own.state === st || (st === 'working' && ['working', 'starting', 'waiting', 'stuck', 'limit'].includes(own.state)))) return own;
-  // a working session keeps the API's finer word (Starting, On hold, Blocked, Stopped: usage limit)
+  // a working session keeps the API's finer word (Starting, Waiting, Blocked, Stopped: usage limit)
   const fine = st === 'working' ? LIVE_LAYER_FINE[live.word] : null;
   // ORCH-2201: a helper at its prompt reads "Quiet 2 d", the time it has been quiet, instead of Idle or Blocked
   const quiet = st === 'idle' || LIVE_LAYER_FINE[live.word] === 'stuck';
@@ -948,6 +948,7 @@ function liveOkFill(box, id, live) {
     yes.addEventListener('click', () => liveOkAnswer(id, p, 'yes'));
     no.addEventListener('click', () => liveOkAnswer(id, p, 'no'));
     btns.push(yes, no);
+    if (window.orchLogin?.may && !window.orchLogin.may('term.confirm')) box.append(h('p', {className:'meta', 'data-key':'live-ok-owner'}, 'Only the owner can allow this. Ask the owner to answer it.'));  // ORCH-4980
   } else if (term) {
     box.append(h('p', {className:'meta', 'data-key':'live-ok-here'}, 'Answer it in the terminal.'));
   }

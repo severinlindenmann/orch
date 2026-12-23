@@ -57,6 +57,9 @@ def test_map() -> dict[str, tuple[str, int]]:
 class Filter:
     """One filter per broker. sites() is asked on every connection (the person may change the list)."""
 
+    full = False  # True only in OpenFilter: sends, live connections and long quiet connections are fine
+    idle: float | None = IDLE_TIMEOUT
+
     def __init__(
         self,
         sites: Callable[[], list[str]],
@@ -111,6 +114,9 @@ class Filter:
             return None, why
         return (addr, port), "allowed"
 
+    def dial(self, to) -> socket.socket:
+        return socket.create_connection(to, timeout=CONNECT_TIMEOUT)
+
     def authorized(self, headers: list[str]) -> bool:
         for line in headers:
             name, _, value = line.partition(":")
@@ -153,6 +159,46 @@ class Filter:
             self._log = None
 
 
+class OpenFilter(Filter):
+    """The workspace's real browser (ORCH-4534): every site, this computer and the local network open (owner,
+    ORCH-4531 q3). Refused: the cloud metadata addresses, whatever name leads there, and orch's own ports on this
+    computer (the browser's debugging port, the door, this filter): a page there could reach every ticket's tabs."""
+
+    full = True
+    idle = None  # a chat or a live page may be quiet for hours
+
+    def __init__(self, own_ports: Callable[[], set[int]], log_path: Path | None = None):
+        super().__init__(sites=list, log_path=log_path)
+        self.own_ports = own_ports
+
+    def authorized(self, headers: list[str]) -> bool:
+        return True  # it opens nothing a program on this computer could not open by itself
+
+    def note(self, host: str, port: int, verdict: str, why: str) -> None:
+        if verdict == "blocked":  # what was opened is written by the door, with its ticket
+            super().note(host, port, verdict, why)
+
+    def decide(self, host: str, port: int):
+        h = (host or "").strip().lower().rstrip(".")
+        if h in self.mapped:
+            to = self.mapped[h]
+            return ([to[0]], to[1]), "allowed (test site)"
+        own = port in self.own_ports() or port == self.port
+        addrs, why = netcheck.resolve_open(h, port, own, self.nat64)
+        return ((addrs, port) if addrs else None), why
+
+    def dial(self, to) -> socket.socket:
+        """The checked addresses in turn (a local preview may listen on ::1 or on 127.0.0.1 only)."""
+        addrs, port = to
+        last: OSError = OSError("no address")
+        for a in addrs:
+            try:
+                return socket.create_connection((a, port), timeout=CONNECT_TIMEOUT)
+            except OSError as e:
+                last = e
+        raise last
+
+
 class _Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = False
@@ -167,6 +213,19 @@ def _reply(c: socket.socket, status: str, text: str = "", extra: str = "") -> No
     )
     try:
         c.sendall(head.encode() + body)
+    except OSError:
+        pass
+
+
+def _send_body(c: socket.socket, up: socket.socket, left: int) -> None:
+    """Exactly the rest of this request's body: a next request on the connection could name another site."""
+    try:
+        while left > 0:
+            data = c.recv(min(65536, left))
+            if not data:
+                return
+            up.sendall(data)
+            left -= len(data)
     except OSError:
         pass
 
@@ -229,9 +288,10 @@ class _Handler(socketserver.BaseRequestHandler):
                 return
             host, port_s = u.hostname, str(u.port or 80)
             path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+        clen = "0"
         if method != "CONNECT":
             heads = [ln.split(":", 1)[0].strip().lower() for ln in lines[1:]]
-            if "upgrade" in heads:
+            if "upgrade" in heads and not f.full:
                 f.note(host, 0, "blocked", "live connections are off")
                 _reply(c, "403 Forbidden", "Blocked by the orch browser: live connections are off.")
                 return
@@ -239,7 +299,15 @@ class _Handler(socketserver.BaseRequestHandler):
                 (ln.split(":", 1)[1].strip() for ln in lines[1:] if ln.lower().startswith("content-length:")),
                 "0",
             )
-            if body or "transfer-encoding" in heads or clen not in ("", "0"):
+            if f.full:
+                if "transfer-encoding" in heads or not (clen or "0").isdigit():
+                    _reply(
+                        c,
+                        "411 Length Required",
+                        "Blocked by the orch browser: the size of the text is missing.",
+                    )
+                    return
+            elif body or "transfer-encoding" in heads or clen not in ("", "0"):
                 f.note(host, 0, "blocked", "this browser sends nothing")
                 _reply(c, "403 Forbidden", "Blocked by the orch browser: it sends nothing.")
                 return
@@ -255,11 +323,12 @@ class _Handler(socketserver.BaseRequestHandler):
             _reply(c, "403 Forbidden", f"Blocked by the orch browser: {why}.")
             return
         try:
-            up = socket.create_connection(to, timeout=CONNECT_TIMEOUT)
+            up = f.dial(to)
         except OSError:
             _reply(c, "502 Bad Gateway", "The site did not answer.")
             return
-        up.settimeout(IDLE_TIMEOUT)
+        up.settimeout(f.idle)
+        c.settimeout(f.idle)
         try:
             if method == "CONNECT":
                 c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
@@ -272,7 +341,10 @@ class _Handler(socketserver.BaseRequestHandler):
                     if not ln.lower().startswith(("proxy-connection:", "connection:", "proxy-authorization:"))
                 ]
                 hdr = [f"{method} {path} {ver}", *keep, "Connection: close"]
-                up.sendall("\r\n".join(hdr).encode("latin-1") + b"\r\n\r\n")
+                size = int(clen or 0)
+                up.sendall("\r\n".join(hdr).encode("latin-1") + b"\r\n\r\n" + body[:size])
+                if size > len(body):
+                    threading.Thread(target=_send_body, args=(c, up, size - len(body)), daemon=True).start()
         except OSError:
             up.close()
             return
