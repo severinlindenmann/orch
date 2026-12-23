@@ -1406,6 +1406,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                     )
                     page_csp = r.getheader("Content-Security-Policy")
                     where = r.getheader("Location")
+                    encoded = r.getheader("Content-Encoding")
                 finally:
                     conn.close()
                 break
@@ -1424,6 +1425,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if len(data) > PROXY_MAX_REPLY:
             return self._send(502, b"That page is too large.", "text/plain; charset=utf-8")
         extra = {"X-Revision": rev} if rev else {}
+        if encoded and encoded.lower() != "identity":  # packed by the add-on: the browser must be told
+            extra.update({"Content-Encoding": encoded, "Vary": "Accept-Encoding"})
         moved_to = _proxy_location(where, name, port) if 300 <= r.status < 400 else None
         if moved_to:  # an add-on's redirect keeps its place, under this server's address (ORCH-3709)
             extra["Location"] = moved_to
@@ -1441,9 +1444,49 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # agent's SVG or HTML), no script runs in it, so nothing in it can use a pass (ORCH-186 review H1)
             csp = FILE_CSP
         extra["Referrer-Policy"] = "no-referrer"  # a picture or file address may carry the frame pass
-        if method == "GET" and r.status == 200 and rest.lower().endswith(STATIC_EXT):
+        static = method == "GET" and r.status == 200 and rest.lower().endswith(STATIC_EXT)
+        if static:
             extra = {**extra, "Cache-Control": "private, max-age=60"}
+        if method == "GET" and r.status == 200:
+            # only a fixed file is tagged: an answer under /api/ or /page/ depends on who asks and when
+            fixed = static and not rest.lower().startswith(("/api/", "/page/"))
+            data, extra, unchanged = self._packed(data, ctype, extra, fixed)
+            if unchanged:
+                return self._send(304, b"", ctype, extra, csp=csp)
         self._send(r.status, data, ctype, extra or None, csp=csp)
+
+    def _packed(self, data: bytes, ctype: str, extra: dict, fixed: bool):
+        """(body, headers, unchanged) of an add-on's answer, sent on as the dashboard sends its own (ORCH-4802:
+        the add-ons' files went raw, 1.8 MB for the Files page): text compressed when the browser takes it, and a
+        fixed file tagged by its content, so asking again after its minute gets "unchanged" instead of the file.
+        Left as it is: pictures, fonts and other packed files, an event stream, an answer the add-on packed
+        itself, and a request for a part."""
+        kind = ctype.split(";")[0].strip().lower()
+        text = kind.startswith(GZIP_TYPES + ("application/javascript",)) and kind != "text/event-stream"
+        if (
+            text
+        ):  # also when this answer goes plain: a cache must not hand it to the next asker as the only one
+            extra = {**extra, "Vary": "Accept-Encoding"}
+        pack = (
+            text
+            and len(data) > GZIP_MIN
+            and "Content-Encoding" not in extra
+            and not self.headers.get("Range")
+            and _accepts_gzip(self.headers.get("Accept-Encoding"))
+        )
+        tag = content_tag(data) if fixed else ""
+        if fixed:
+            extra = {**extra, "ETag": f'"{tag}-gz"' if pack else f'"{tag}"'}
+            asked = {t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")}
+            if "*" in asked or extra["ETag"] in asked:
+                return b"", extra, True
+        if pack:
+            import gzip
+
+            # a file once per content, an answer (it changes) each time, quickly and without filling that store
+            data = _gzipped(tag, data) if fixed else gzip.compress(data, 3)
+            extra = {**extra, "Content-Encoding": "gzip"}
+        return data, extra, False
 
     def _same_origin(self) -> bool:
         origin = self.headers.get("Origin")
