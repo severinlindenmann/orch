@@ -221,6 +221,8 @@ def test_checkup_list_through_the_real_cli_feeds_the_card(insights_shim, monkeyp
     }  # fmt: skip
     code, out = run((ws, orch), "insights", "propose", "--json", "--draft", json.dumps(draft))
     assert code == 0 and out["status"] == "proposed", out
+    code, done = run((ws, orch), "insights", "propose", "--done", "--json")  # ORCH-5050
+    assert code == 0 and done == {"ticket": tid, "result": "done"}
     for k in ("ORCH_TICKET", "ORCH_RUN"):
         monkeypatch.delenv(k)
     code, listing = run((ws, orch), "insights", "checkup", "list", "--json")

@@ -529,7 +529,7 @@ def run(root: Path, tid: str, name: str, at: str, on_fail, member: bool = False)
             if timed_out:
                 on_fail(
                     f"the script {name} was still running after {minutes:g} minutes and was stopped. "
-                    f"Check what it waits for, or give the repeat a longer time limit.{where}",
+                    f"Check what it waits for.{where}",
                     ran=True,
                 )
             else:
