@@ -37,6 +37,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -1728,6 +1729,48 @@ def watch_submit(root: Path, tid: str, run: str, proc: subprocess.Popen, guard=N
             continue
 
 
+# ORCH-4764: a look at the screen starts a tmux program, and every live session looked 1.4 times a second,
+# all day. The wrapper runs on the pane's own terminal, whose time says when the tool last drew, for free.
+SCREEN_QUIET = 1.0  # drawn within this: the tool is at work (a question that waits for a person stands still)
+SCREEN_BUSY = 10.0  # ... but a tool that never stops drawing is looked at this often
+SCREEN_SAME = 30.0  # nothing drawn since a look that found nothing: look again only this often
+# Linux moves a terminal's time only once per 8 seconds: a look this soon after it proves nothing about later
+PANE_GRAIN = 8.0 if sys.platform.startswith("linux") else 0.0
+_PANE_FD = 1  # the wrapper's own stdout: the pane
+
+
+def _pane_drawn() -> float | None:
+    """When something was last drawn on the pane (its terminal's time), with no program started. None when
+    there is no terminal to ask (Windows, a pipe): then every look happens."""
+    try:
+        return os.fstat(_PANE_FD).st_mtime if os.name != "nt" and os.isatty(_PANE_FD) else None
+    except OSError:
+        return None
+
+
+def _look_due(memo: dict, what: str, now: float) -> bool:
+    """May the wrapper read the screen now for `what`? True notes the look; the caller takes the note back
+    (_look_again) when it found something or could not read the screen, so its next look is not held back.
+    now: time.time(), the clock of the terminal's time."""
+    drawn = _pane_drawn()
+    if drawn is None:
+        return True
+    at, seen = memo.get(f"look_{what}") or (None, None)
+    if at is not None and now >= at:  # (a clock set back never holds a look back)
+        if drawn == seen and at - drawn >= PANE_GRAIN:
+            due = now - at >= SCREEN_SAME
+        else:
+            due = now - drawn >= SCREEN_QUIET or now - at >= SCREEN_BUSY
+        if not due:
+            return False
+    memo[f"look_{what}"] = (now, drawn)
+    return True
+
+
+def _look_again(memo: dict, what: str) -> None:
+    memo.pop(f"look_{what}", None)
+
+
 ACCOUNT_EVERY = 5.0  # the wrapper looks for the tool's account question this often
 ACCOUNT_KEYS = 6  # at most this many Down keys to reach the row to choose
 ACCOUNT_PERSON_SECONDS = 10.0  # a key pressed in a window this lately: a person may be answering it
@@ -1770,15 +1813,18 @@ def _account_run(root: Path, tid: str, run: str) -> dict | None:
     return None if rec.get("closing") or rec.get("stop_requested") else rec
 
 
-def answer_account(root: Path, tid: str, run: str, stop=None) -> str | None:
+def answer_account(root: Path, tid: str, run: str, stop=None, memo: dict | None = None) -> str | None:
     """ORCH-4650: a live helper stopped on the tool's account question (account_question; the switch in the
     adapter's run_env normally keeps it away, ORCH-3267). Usage moved the subscription, so the answer is
     always: continue on the account in use now. One Down at a time, the screen read after each; Enter only
     while the right row is selected (the first row ends the tool). Then the message the question held back
-    goes in (_send_held). Returns the ticket's history line, or None when nothing was answered."""
+    goes in (_send_held). Returns the ticket's history line, or None when nothing was answered. memo: the
+    wrapper's state between polls; a question that is there is looked at again on the next one."""
     with runs.locked(root, tid):
         rec = _account_run(root, tid, run)
         q = account_question(root, rec) if rec else None
+        if q is not None and memo is not None:
+            _look_again(memo, "account")
         if q is None or _client_idle(root, tid) < ACCOUNT_PERSON_SECONDS:
             return None
         for _ in range(ACCOUNT_KEYS):
@@ -1838,9 +1884,9 @@ def check_account(root: Path, tid: str, run: str, memo: dict, now: float | None 
     if (stop is not None and stop.is_set()) or now - memo.get("account_at", -ACCOUNT_EVERY) < ACCOUNT_EVERY:
         return False
     memo["account_at"] = now
-    if brake.paused(root) is not None:
+    if brake.paused(root) is not None or not _look_due(memo, "account", time.time()):
         return False
-    line = answer_account(root, tid, run, stop=stop)
+    line = answer_account(root, tid, run, stop=stop, memo=memo)
     if line:
         with contextlib.suppress(Exception):
             tickets.log(root, tid, line, AUTOMATION_BY)
@@ -1946,9 +1992,14 @@ def check_attention(root: Path, tid: str, run: str, memo: dict, now: float | Non
     ):
         memo.pop("attention_gone", None)
         return False
-    if (stop is not None and stop.is_set()) or not session_exists(root, tid):
+    if (stop is not None and stop.is_set()) or not _look_due(memo, "attention", t):
+        return False
+    if not session_exists(root, tid):
+        _look_again(memo, "attention")
         return False
     why = _hold_reason(root, tid, _dialog_rule(rec["agent"], root), _prompt_box(rec["agent"], root))
+    if why != "dialog":  # only a dialog that stands there is the same on an unchanged screen
+        _look_again(memo, "attention")
     if why in ("dialog", "unreadable", "scrolled"):
         memo.pop("attention_gone", None)
         return False
@@ -2171,9 +2222,13 @@ def check_confirm(root: Path, tid: str, run: str, memo: dict, now: float | None 
         return False
     if (stop is not None and stop.is_set()) or t - memo.get("confirm_look", 0.0) < CONFIRM_SECONDS:
         return False  # one look per CONFIRM_SECONDS, not one per poll of the wrapper
+    if not _look_due(memo, "confirm", t):
+        return False
     memo["confirm_look"] = t
     pane = _screen_now(root, tid)
     prompt = confirm_prompt(pane) if pane is not None else None
+    if pane is None or prompt is not None:
+        _look_again(memo, "confirm")
     if prompt is None:
         memo.pop("confirm_seen", None)
         return False

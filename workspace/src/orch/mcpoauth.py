@@ -7,7 +7,8 @@
 
 Steps, each a test in test_mcpsignin.py:
 1. The server is asked without a token; a 401 names its protected-resource metadata (RFC 9728) in
-   WWW-Authenticate (`resource_metadata`, `scope`). Else the well-known places of the server's address.
+   WWW-Authenticate (`resource_metadata`, `scope`). Else the well-known places of the server's address, also
+   when it answers this first call without a token (Google). Nothing published there: it needs no sign-in.
    The metadata's `resource` must be the server's own address (same origin, a prefix of its path).
 2. Its first authorization server's metadata (RFC 8414, then OpenID): its `issuer` must be that server.
    Legacy servers (no resource metadata): the server's origin is the authorization server, with the default
@@ -16,7 +17,8 @@ Steps, each a test in test_mcpsignin.py:
    client_secret}), else one registered on the spot (RFC 7591), kept per authorization server with its exact
    loopback address and used again while that port is free.
 4. S256 PKCE only (refused when the metadata lists methods without S256), a random state, the resource
-   indicator (RFC 8707) = the server's address, the scopes from the 401 or the resource metadata.
+   indicator (RFC 8707) = the server's address, the scopes from the 401 or the resource metadata. Google only:
+   access_type=offline and prompt=consent, or the sign-in could not be renewed.
 5. The answer: state compared in constant time, `iss` checked when present or announced (RFC 9207), the code
    exchanged once at the token endpoint; Bearer tokens only.
 Every address orch talks to is https (the loopback callback is the only http one), redirects are never
@@ -45,6 +47,8 @@ LIMIT = 1024 * 1024
 PENDING_SECONDS = 600
 CALLBACK = "/callback"
 PROTOCOL = "2025-06-18"
+# Google gives a refresh token only when asked for offline access, on a repeat sign-in only after new consent
+GOOGLE_HOST = "accounts.google.com"
 
 
 class Denied(Refused):
@@ -230,9 +234,16 @@ def discover(server_url: str) -> dict:
     """Where and how to sign in to one MCP server: {issuer, authorization_endpoint, token_endpoint,
     registration_endpoint, scope, resource, iss_param, auth_methods}."""
     probe = _probe(server_url)
-    if probe.get("status") and probe["status"] < 300:
+    is_open = bool(probe.get("status")) and probe["status"] < 300
+    # Google's servers answer the first call openly, a token is for the tools: what they publish counts
+    try:
+        prm = resource_metadata(server_url, probe.get("resource_metadata"))
+    except Refused as e:
+        if is_open:
+            raise Refused(f"This server answered without a sign-in, so it may need none. {e}") from None
+        raise
+    if prm is None and is_open:
         raise Refused("This server answered without a sign-in: it needs none.")
-    prm = resource_metadata(server_url, probe.get("resource_metadata"))
     if prm is not None:
         issuer = prm["authorization_servers"][0]
         meta = server_metadata(issuer)
@@ -420,6 +431,8 @@ def start(
         }
         if meta.get("scope"):
             q["scope"] = meta["scope"]
+        if urllib.parse.urlsplit(meta["authorization_endpoint"]).hostname == GOOGLE_HOST:
+            q.update(access_type="offline", prompt="consent")
         sep = "&" if urllib.parse.urlsplit(meta["authorization_endpoint"]).query else "?"
         url = meta["authorization_endpoint"] + sep + urllib.parse.urlencode(q)
         mcpsignin.pending_write(
