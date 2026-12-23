@@ -70,3 +70,71 @@ def test_already_on_path_says_nothing_about_files(tmp_path):
 def test_zsh_uses_zshenv(tmp_path):
     _run(tmp_path, shell="/bin/zsh")
     assert "# orch: PATH" in (tmp_path / ".zshenv").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("answer", ["Yes", "yEs", "y", "YES"])
+def test_a_yes_in_any_case_is_a_yes(tmp_path, answer):
+    """ORCH-5142: "Yes" (as most people type it) was read as a no: nothing was added and nothing said why."""
+    r = _run(tmp_path, answer=answer)
+    assert r.returncode == 0 and "orch is on your PATH" in r.stdout
+    assert "# orch: PATH" in (tmp_path / ".profile").read_text(encoding="utf-8")
+
+
+def _install(tmp_path: Path, bin_dir: Path, answer: str, path_extra: str = ""):
+    """The whole install.sh with stand-ins for uv and tmux: uv puts an orch into `bin_dir` and names that folder
+    for `uv tool dir --bin`. HOME is a throwaway folder, so the add-on step is skipped and nothing real is read."""
+    home, stub, tools = tmp_path / "home", tmp_path / "stub", tmp_path / "tools"
+    for d in (home, stub):
+        d.mkdir()
+    uv = f"""#!/bin/sh
+case "$1 $2 ${{3:-}}" in
+  "tool install"*) mkdir -p '{tools}/orch-workspace' '{bin_dir}'
+     printf '#!/bin/sh\necho orch-ok\n' > '{bin_dir}/orch'; chmod +x '{bin_dir}/orch' ;;
+  "tool dir --bin") echo '{bin_dir}' ;;
+  "tool dir "*) echo '{tools}' ;;
+esac
+"""
+    for name, body in (("uv", uv), ("tmux", "#!/bin/sh\nexit 0\n")):
+        (stub / name).write_text(body, encoding="utf-8")
+        (stub / name).chmod(0o755)
+    env = {
+        "PATH": f"{stub}:/usr/bin:/bin{path_extra}",
+        "HOME": str(home),
+        "SHELL": "/bin/bash",
+        "ORCH_INSTALL_PATH": answer,
+        "ORCH_INSTALL_LOOK": "",
+    }
+    r = subprocess.run(
+        ["sh", str(ROOT / "install.sh")], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
+    )
+    return r, home
+
+
+def test_orch_in_another_bin_folder_is_not_called_on_path(tmp_path):
+    """ORCH-5142: uv can put orch somewhere else than ~/.local/bin (UV_TOOL_BIN_DIR, XDG_BIN_HOME). The check
+    looked for ~/.local/bin on PATH only, so the install ended with "open a new terminal and run orch init"
+    while no terminal would find orch."""
+    bin_dir = tmp_path / "my tools" / "bin"
+    r, home = _install(tmp_path, bin_dir, "no", path_extra=f":{tmp_path}/home/.local/bin")
+    assert r.returncode == 0, r.stderr
+    assert "Add this line" in r.stdout and str(bin_dir) in r.stdout
+
+
+def test_the_path_line_names_the_folder_orch_is_really_in(tmp_path):
+    """ORCH-5142: a yes wrote ~/.local/bin into the shell start files also when orch was put somewhere else."""
+    bin_dir = tmp_path / "my tools" / "bin"
+    r, home = _install(tmp_path, bin_dir, "yes")
+    assert r.returncode == 0 and "orch is on your PATH" in r.stdout, r.stderr
+    out = subprocess.run(
+        ["bash", "-c", f". '{home}/.bashrc'; command -v orch"],
+        env={"PATH": "/usr/bin:/bin", "HOME": str(home)},
+        capture_output=True,
+        text=True,
+    )
+    assert out.stdout.strip() == str(bin_dir / "orch")
+
+
+def test_the_usual_bin_folder_keeps_the_home_form_of_the_line(tmp_path):
+    r, home = _install(tmp_path, tmp_path / "home" / ".local" / "bin", "yes")
+    assert r.returncode == 0, r.stderr
+    assert 'export PATH="$HOME/.local/bin:$PATH"' in (home / ".profile").read_text(encoding="utf-8")

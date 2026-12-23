@@ -98,17 +98,8 @@ if [ "${1:-}" = register ]; then
 fi
 [ -z "${1:-}" ] || { echo "usage: sudo bash $0 [register]" >&2; exit 2; }
 
-# a running job is never killed by a re-install: stopping the runners would fail it in the middle (22 Nov: a re-install
-# failed three jobs of the release keeper's test run). ORCH_SETUP_FORCE=1 stops them anyway. A job GitHub hands a
-# runner in the seconds between this check and the stop below is still lost: re-install when no run is due.
-if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -x Runner.Worker >/dev/null 2>&1; then
-  echo "A CI job is running on orch edge right now; run setup again when every runner is idle (or ORCH_SETUP_FORCE=1)." >&2
-  exit 1
-fi
-# nothing of the runners runs while setup changes them (each loop also holds a lock, runner-loop.sh)
-stop_all
-
-# Memory: the machine minus 1.5 GB (relay, publish and hub test services, the system) for the runners. A job's user
+# Memory, worked out before anything is stopped (a refused count must leave the runners as they are): the machine
+# minus 1.5 GB (relay, publish and hub test services, the system) for the runners. A job's user
 # services (only the Services run starts some, one job per run) get a cap of their own, outside the runners': 1.5 GB
 # for one runner, 1 GB for several, counted once. The rest is one shared pool (the slice orch-edge-runners.slice):
 # the runners together never take more, but one heavy job (the relay build: one rustc takes 1.6 GB) may use most of
@@ -119,6 +110,16 @@ POOL_MB=$(( MEM_MB - 1536 - USER_MB ))
 [ $(( POOL_MB / N )) -ge 1024 ] || { echo "$N runners leave each less than 1 GB of memory; use a lower ORCH_RUNNER_COUNT." >&2; exit 1; }
 RUN_MAX=$POOL_MB; [ "$RUN_MAX" -gt 5120 ] && RUN_MAX=5120
 RUN_MAX=${RUN_MAX}M; POOL_MAX=${POOL_MB}M; USER_MAX=${USER_MB}M
+
+# a running job is never killed by a re-install: stopping the runners would fail it in the middle (22 Nov: a re-install
+# failed three jobs of the release keeper's test run). ORCH_SETUP_FORCE=1 stops them anyway. A job GitHub hands a
+# runner in the seconds between this check and the stop below is still lost: re-install when no run is due.
+if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -x Runner.Worker >/dev/null 2>&1; then
+  echo "A CI job is running on orch edge right now; run setup again when every runner is idle (or ORCH_SETUP_FORCE=1)." >&2
+  exit 1
+fi
+# nothing of the runners runs while setup changes them (each loop also holds a lock, runner-loop.sh)
+stop_all
 
 echo "== 1/6 packages"
 export DEBIAN_FRONTEND=noninteractive
