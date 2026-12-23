@@ -33,6 +33,18 @@
             "model": { "type": "boolean", "description": "A person set the model: an answer cannot change it." }
           }
         },
+        "empty": {
+          "type": "array", "maxItems": 20,
+          "description": "Accounts whose helper just stopped on their usage limit (ORCH-4784): do not pick one before `until`, whatever its numbers say. Left out when there is none.",
+          "items": {
+            "type": "object", "required": ["agent", "account", "until"], "additionalProperties": false,
+            "properties": {
+              "agent": { "$ref": "#/$defs/name", "description": "The helper tool that ran on it." },
+              "account": { "type": ["string", "null"], "maxLength": 64, "description": "The credit's or subscription's LABEL; null: the tool's own login on this computer." },
+              "until": { "$ref": "#/$defs/time" }
+            }
+          }
+        },
         "credit": {
           "type": "object", "required": ["account"], "additionalProperties": false,
           "description": "Only on a start on an API key: the credit it runs on. The answer may only refuse it (go false); its agent, model and account are not used and the ticket is not held.",

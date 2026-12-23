@@ -8,8 +8,8 @@
 // - the password door (ORCH-3035), once someone here signs in with a password: name + password, then the
 //   authenticator code or a recovery code (UI.doorPassword). After a sign-in with a recovery code the page asks for a
 //   new authenticator at once. A setup or invite link (`#setup=`) opens the setup steps (UI.doorSetup).
-// - otherwise the sign-in card (UI.doorLogin): open the sign-in link you were sent in this browser, and whom to ask
-//   for one; the command that says how people sign in here (`orch login --status`) comes last, for that person.
+// - otherwise the sign-in card (UI.doorLogin): the owner first (run `orch login`), then whom a guest asks for a
+//   sign-in link (ORCH-4897).
 // A sign-in link (`#launch=`) keeps working as before. Login tokens, the profile choice after a token and the
 // /go/ bookmark are retired (ORCH-3034, Login 4): an old bookmark lands here with a note (`#signin=bookmark`).
 (() => {
@@ -33,9 +33,6 @@
     window.dispatchEvent(new CustomEvent('orch:person', {detail: window.orchBrowserPerson}));
   }
 
-  const COMMANDS = [
-    {command: 'orch login --status', text: 'says how people sign in here (a sign-in link comes from Settings > Sign-in).'},
-  ];
   const BOOKMARK = 'This sign-in bookmark no longer works. Ask the person who runs this workspace for a sign-in link, then bookmark the dashboard itself.';
 
   const keep = secret => { try { localStorage.setItem(KEY, secret || ''); sessionStorage.removeItem(KEY); return true; } catch (_) { return false; } };
@@ -153,7 +150,7 @@
     if (on?.relay && showRelay(on.relay, notice)) return;  // pinned by the owner: no other door is offered
     if (on?.password === true && showPassword(notice)) return;
     if ((kind === 'login' && !notice) || !window.UI?.doorLogin) return;  // a note (an old bookmark) is never lost
-    mount(UI.doorLogin({commands: COMMANDS, notice: typeof notice === 'string' ? notice : null}), 'login');
+    mount(UI.doorLogin({notice: typeof notice === 'string' ? notice : null}), 'login');
   }
 
   async function logout() {
@@ -185,6 +182,7 @@
     try { sessionStorage.removeItem(AGAIN); } catch (_) { /* no storage */ }
     if (kind === 'login') close();  // a refused sign-in link in a browser that is still logged in: nothing to do
     me = await r.json();
+    window.ownerOnlySet?.(me.may);  // ORCH-4980: what only the owner may do is greyed (pages/owneronly.js)
     if (me.own_name) { setPerson(me.person); return; }  // ORCH-3035, ORCH-3033: signed in as themselves (password or relay)
     if (me.login === 'token') setPerson(me.person);  // a retired token's last session: the profile it picked (ORCH-3034)
     else if (notice && !me.login) showLogin(notice);  // an old bookmark in a browser that is not signed in
@@ -200,6 +198,8 @@
     kind: () => (me ? (me.login || null) : undefined),
     // ORCH-4350: the workspace's owner on their own password or relay sign-in (runs "!" lines and command cards)
     owner: () => !!me?.owner,
+    // ORCH-4980: may this person do the op? The owner: always (pages/owneronly.js)
+    may: (op, args) => typeof window.ownerMay !== 'function' || window.ownerMay(me?.may, op, args),
     ownName: () => !!me?.own_name,  // ORCH-3035, ORCH-3033: signed in as themselves (password and code, or the relay)
     // signed in for reading only (the cookie without this page's own part); false until the answer is here
     viewOnly: () => !!me && !me.login,

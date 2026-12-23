@@ -135,6 +135,11 @@ def per_start(root: Path, at: datetime | None = None) -> bool:
     return ensure(root) == "start" and probe(root, at)
 
 
+def in_use(root: Path, at: datetime | None = None) -> bool:
+    """per_start() for a look only (the page, a history line): never writes the setting."""
+    return setting(root) == "start" and probe(root, at)
+
+
 # ---------------------------------------------------------------- starts in flight
 
 

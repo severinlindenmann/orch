@@ -2334,7 +2334,18 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             and re.fullmatch(r"[0-9a-f]{64}", str(x.get("key")))
         ],
     }
-    keep = ("name", "label", "adapter", "found", "version", "can", "status", "chosen", "models")
+    keep = (
+        "name",
+        "label",
+        "adapter",
+        "found",
+        "version",
+        "can",
+        "status",
+        "chosen",
+        "models",
+        "install_url",
+    )
     perm = f_perm.result()
     perm = perm.get("workspace.permissions") if isinstance(perm, dict) else None
     from orch.config import (
@@ -3228,7 +3239,7 @@ def load_logins(root: Path) -> dict | None:
         sign_in = r.get("sign_in")
         if isinstance(sign_in, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._:=/@,'\"+-]{0,119}", sign_in):
             row["sign_in"] = sign_in
-        # #1549: a workspace check file that waits for the person: what it runs and the content hash Approve sends
+        # #1549: a workspace check file that waits for the person: what it runs and the content hash Allow sends
         if r.get("approve") in ("new", "changed", "broken"):
             row["approve"] = r["approve"]
             runs, short = r.get("runs"), r.get("hash")

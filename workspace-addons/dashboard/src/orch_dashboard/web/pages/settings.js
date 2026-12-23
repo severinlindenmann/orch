@@ -368,7 +368,7 @@ function terminalTypingCard(settings) {
   if (typeof on !== 'boolean' || !addons().some(a => a.active !== false && a.page?.live_session === true)) return null;
   return h('div', {className:'stack', 'data-key':'settings-terminal-typing'}, h('h2', {className:'set-sub'}, 'Plain terminal'),
     h('div', {className:'card'}, h('div', {className:'card-row name-row', 'data-key':'settings-terminal-typing-row'},
-      h('div', {className:'grow'}, settingsText('p', {}, 'Let me type into the plain terminal'), settingsText('p', {className:'meta'}, 'A plain terminal is a shell on this computer. When on, anyone signed in to this dashboard can type commands into it. Only the owner can change this.')),
+      h('div', {className:'grow'}, settingsText('p', {}, 'Let me type into the plain terminal'), settingsText('p', {className:'meta'}, 'A plain terminal is a shell on this computer. When on, the owner can type commands into it from this dashboard. Only the owner can change this.')),
       h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
       h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':'Let me type into the plain terminal', 'data-action':'terminal-typing', 'data-key':'settings-terminal-typing-switch', disabled:snapshot || settingsBusy.has('terminal-typing')}, on ? 'On' : 'Off'))));
 }
@@ -623,6 +623,7 @@ function copiesDiskText(d) {
     + (d.changed ? ' · ' + d.changed + (d.changed === 1 ? ' removed copy' : ' removed copies') + ' changed after being saved, kept for you to look at' : '')
     + array(d.stuck).map(() => ' · a copy could not be cleaned up').join('');
 }
+const SETTINGS_NO_COPIES = 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.';
 function copiesCard(settings) {
   const mode = copiesModeOf(settings), on = mode !== 'off', busy = settingsBusy.has('copies');
   const disk = settings.copies_disk, off = snapshot || busy, noCopies = settings.copies_possible === false;
@@ -636,13 +637,25 @@ function copiesCard(settings) {
     : h('div', {className:'row copies-setup-view'}, settingsText('p', {className:settings.copy_setup ? 'grow mono' : 'grow meta'}, settings.copy_setup || 'Nothing'),
       snapshot ? null : h('button', {type:'button', className:'btn sm', 'data-key':'settings-copy-setup-edit', 'data-action':'copies-setup-edit'}, 'Edit'));
   const row = (title, hint, ...rest) => h('div', {className:'copies-sub'}, settingsText('h3', {}, title), hint ? settingsText('p', {className:'meta'}, hint) : null, ...rest);
+  const diskRow = () => h('div', {className:'copies-sub', 'data-key':'settings-copies-disk'}, settingsText('h3', {}, 'Copies on this computer'), settingsText('p', {className:'meta'}, copiesDiskText(disk)),
+    h('div', {className:'row'},
+      array(disk?.stuck).length ? h('button', {type:'button', className:'btn sm ghost', 'data-key':'settings-copies-retry', 'data-action':'copies-retry', disabled:off || settingsBusy.has('copies-clean')}, 'Try again') : null,
+      array(disk?.orphaned).length ? h('button', {type:'button', className:'btn sm ghost', 'data-key':'settings-copies-orphaned', 'data-action':'copies-orphaned', disabled:off || settingsBusy.has('copies-clean')}, 'Remove the moved ones') : null,
+      h('button', {type:'button', className:'btn sm outline', 'data-key':'settings-copies-clean', 'data-action':'copies-clean', disabled:off || settingsBusy.has('copies-clean')}, 'Clean up now')),
+    reviewPanel('copies-clean', settings));
+  // ORCH-3405 (R1.3), ORCH-4899 (the owner's pick A): a folder with no saved earlier versions gets no copies, so the
+  // page is one sentence with no switch or choice. Copies left on this computer can still be cleaned up.
+  if (noCopies) {
+    const left = disk && (disk.copies > 0 || disk.changed > 0 || array(disk.stuck).length || array(disk.orphaned).length);
+    return h('div', {className:'stack', 'data-key':'settings-copies'},
+      settingsText('p', {'data-key':'settings-copies-none'}, SETTINGS_NO_COPIES),
+      left ? h('div', {className:'card'}, h('div', {className:'copies-details'}, h('div', {className:'stack copies-more'}, diskRow()))) : null);
+  }
   return h('div', {className:'stack', 'data-key':'settings-copies'},
     h('div', {className:'card'},
       h('div', {className:'card-row'}, h('div', {className:'grow'}, settingsText('h3', {}, 'Several helpers at once'),
         settingsText('p', {}, 'Each helper works in its own copy of your folder, so two helpers never change the same file.'),
-        settingsText('p', {className:'meta'}, 'Example: one helper writes the newsletter while another fixes the website.'),
-        // ORCH-3405 (R1.3): a folder with no saved earlier versions gets no copies; say what happens instead
-        noCopies ? settingsText('p', {className:'meta', 'data-key':'settings-copies-none'}, 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.') : null),
+        settingsText('p', {className:'meta'}, 'Example: one helper writes the newsletter while another fixes the website.')),
         h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':'Several helpers at once', 'data-key':'settings-switch-copies', 'data-action':'copies-switch', 'data-mode':on ? 'off' : 'together', disabled:off})),
       reviewPanel('copies-switch', settings),
       !on ? null : h('div', {className:'copies-details', 'data-key':'settings-copies-details'},
@@ -650,14 +663,9 @@ function copiesCard(settings) {
           row('When', '', h('div', {className:'row copies-choices', role:'radiogroup', 'aria-label':'When each helper gets its own copy'}, COPY_CHOICES.map(([id, label]) =>
             h('button', {type:'button', className:'btn sm ' + (mode === id ? 'primary' : 'ghost'), role:'radio', 'aria-checked':mode === id, 'data-key':'settings-copies-' + id, 'data-action':'copies-mode', 'data-mode':id, disabled:off || !on}, label)))),
           row('Most copies at the same time', 'When this many exist, the next helper works in your own folder.', cap),
-          h('div', {className:'copies-sub', 'data-key':'settings-copies-disk'}, settingsText('h3', {}, 'Copies on this computer'), settingsText('p', {className:'meta'}, copiesDiskText(disk)),
-            h('div', {className:'row'},
-              array(disk?.stuck).length ? h('button', {type:'button', className:'btn sm ghost', 'data-key':'settings-copies-retry', 'data-action':'copies-retry', disabled:off || settingsBusy.has('copies-clean')}, 'Try again') : null,
-              array(disk?.orphaned).length ? h('button', {type:'button', className:'btn sm ghost', 'data-key':'settings-copies-orphaned', 'data-action':'copies-orphaned', disabled:off || settingsBusy.has('copies-clean')}, 'Remove the moved ones') : null,
-              h('button', {type:'button', className:'btn sm outline', 'data-key':'settings-copies-clean', 'data-action':'copies-clean', disabled:off || settingsBusy.has('copies-clean')}, 'Clean up now')),
-            reviewPanel('copies-clean', settings)),
+          diskRow(),
           row('Get each working copy ready with', 'Runs once in each new copy, for example to install what the project needs.', setup),
-          noCopies ? null : settingsText('p', {className:'meta'}, 'Needs saved earlier versions in this folder. When a copy is removed, its saved changes stay in the saved earlier versions.')))));
+          settingsText('p', {className:'meta'}, 'Needs saved earlier versions in this folder. When a copy is removed, its saved changes stay in the saved earlier versions.')))));
 }
 // Sync (draft sync-card.html, Variant A): on the add-on's own Settings page (W-058d, W-059: one place to edit). Every fact and change goes through
 // the sync add-on's own verbs on the ONE generic op: `orch sync act status|check|set|now|use-public -- <target>`.
@@ -1148,6 +1156,11 @@ function addonSettingsPlace(name) {
   const phone = addons().find(a => a.dashboard?.panel === 'phone');
   return phone && phone.name === name ? '#settings/contacts' : '#settings/addons/' + encodeURIComponent(name);
 }
+// ORCH-4899: a helper tool that is not found leads to its own install page (the adapter's install_url), in a new tab.
+function installLink(agent) {
+  if (!/^https:\/\//.test(String(agent.install_url || ''))) return null;
+  return h('a', {className:'btn outline sm', href:agent.install_url, target:'_blank', rel:'noopener noreferrer', 'aria-label':'How to install ' + agent.label, 'data-key':'settings-install-' + agent.name}, 'How to install');
+}
 function settingsPage() {
   const settings = state.settings;
   const phoneAddon = addons().find(a => a.dashboard?.panel === 'phone');
@@ -1161,7 +1174,7 @@ function settingsPage() {
     const status = agent.status === 'your command' ? 'Your own helper' : agent.found ? 'Found' : 'Not found on this computer. Install it, then it shows up here.';
     return h('div', {className:'card card-row agent-opt agent-card' + (missing ? ' off' : '') + (agent.chosen ? ' sel' : ''), 'data-key':'settings-agent-row-' + agent.name}, h('label', {className:'tap-box'}, radio),
       h('div', {className:'grow'}, settingsText('h3', {}, agent.label), settingsText('p', {className:'meta'}, status)),
-      agent.chosen ? h('span', {className:'chip active def'}, 'Default') : null);
+      agent.chosen ? h('span', {className:'chip active def'}, 'Default') : null, missing ? installLink(agent) : null);
   }).map(row => row);
   array(settings.agents).forEach((agent, i) => {
     // An unavailable helper has nothing to test: its row already says how to get it.
@@ -1193,11 +1206,12 @@ function settingsPage() {
     h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id))));
   return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab},
     heading('Settings', typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
+    typeof ownerSettingsNote === 'function' ? ownerSettingsNote() : null,
     h('div', {className:'settings-layout set-layout'}, nav, h('div', {className:'settings-content'},
     pageName && !inDetail ? h('h2', {className:'set-page-h', 'data-key':'settings-page-name'}, pageName) : null,
     home && typeof settingsHomePage === 'function' ? panel('home', settingsHomePage(settings)) : null,
     snapshot ? null : panel('signin', settingsTab === 'signin' ? signinPanel() : []),
-    // ORCH-4002: Settings › Inbox (pages/inbox.js): one switch and level per source, locked until 30 decisions
+    // ORCH-4002: Settings › Inbox (pages/inbox.js): one switch and level per source
     snapshot ? null : panel('inbox', settingsTab === 'inbox' && typeof inboxSettingsPanel === 'function' ? inboxSettingsPanel() : []),
     panel('general', [snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Folder'), h('div', {className:'card'},
       // Folder: its name plainly and Copy path; the full path only on hover (ORCH-1693: no raw path at first level).
@@ -1631,9 +1645,10 @@ function pageStopped(r) {
   const svc = array(state?.services).filter(s => s && s.addon === r.id);
   if (snapshot || !svc.length || svc.some(s => s.running === true)) return null;
   const a = addons().find(a => a.name === r.id), label = addonLabel(a);
+  const fresh = svc.every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran here: nothing stopped
   // D5 (26 Nov): the page keeps its name; one notice under it says what happened, what still works, one green button.
   return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(r.id)}),
-    pageNotice({what:label + ' has stopped.', still:'Its work waits. Your tickets and everything else still work.', dataKey:'page-stopped',
+    pageNotice({what:label + (fresh ? ' is not started yet.' : ' has stopped.'), still:fresh ? 'Your tickets and everything else work without it.' : 'Its work waits. Your tickets and everything else still work.', dataKey:'page-stopped',
       action:h('button', {type:'button', className:'btn primary sm', 'data-action':'start', 'data-key':'page-start'}, 'Start ' + label)}));
 }
 // D5 (26 Nov): the one notice, from the master (UI.pageNotice): what happened, what still works, one button.

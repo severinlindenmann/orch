@@ -2,10 +2,14 @@
 the page model names the setting without writing it, the click (`orch usage act route`) changes it as the person,
 and a helper is refused as on the command line."""
 
+from pathlib import Path
+
 import pytest
 from conftest import jrun
+from orch import addons, runcard
 from test_route_start import per_start  # noqa: F401  the switcher that can run one helper alone
 
+import orch_usage
 from orch_usage import acts, page, route
 from orch_usage import cli as usage_cli
 from orch_usage.store import Refused
@@ -54,3 +58,15 @@ def test_a_helper_is_refused_on_the_click_too(cli, per_start, ws, monkeypatch): 
     monkeypatch.setenv("ORCH_RUN", "r_1")
     code, _, _ = cli("act", "route", "start", "--by", "human:owner")
     assert code != 0 and route.setting(ws) == "switch"
+
+
+@pytest.mark.parametrize("way", ["start", "switch"])
+def test_a_question_card_may_run_it_for_the_person(cli, ws, monkeypatch, way):
+    """Issue 5791: the card takes the command word for word, and it runs as the card runs it."""
+    m = addons.parse_manifest(Path(orch_usage.__file__).parent / "orch-addon.toml")
+    monkeypatch.setattr(addons, "active_manifests", lambda root: {"usage": m})
+    spec = runcard.parse(ws, f"orch usage route {way}")
+    assert spec["class"] == "orch" and spec["op"]["args"] == ["route", way]
+    code, out, err = cli("route", way, "--by", "human:pat")
+    assert code == 0, out + err
+    assert route.setting(ws) == way

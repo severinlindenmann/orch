@@ -184,6 +184,8 @@ pub struct App {
     pub feed_streams: Mutex<HashMap<String, u32>>,
     /// Sign in with the relay (signin.rs): the outside providers' discovery cache.
     pub signin: crate::signin::Live,
+    /// The MCP answers workspaces wait for (mcpreturn.rs), only here in memory.
+    pub mcp_returns: crate::mcpreturn::Live,
     /// The signed relay card body, built at start and after new keys (relaycard.rs); `None` = not served.
     pub relay_card: Mutex<Option<String>>,
 }
@@ -251,6 +253,7 @@ impl App {
         crate::relaycard::ensure(&mut conn, &key, &cfg.public_url).map_err(|e| e.to_string())?;
         crate::partners::init(&conn).map_err(|e| e.to_string())?;
         crate::fed::init(&conn).map_err(|e| e.to_string())?;
+        crate::fedlinks::init(&conn).map_err(|e| e.to_string())?;
         if let Ok(Some(crate::relaycard::KeyState::Lost)) = crate::relaycard::load(&conn, &key) {
             tracing::warn!("this relay's keys are lost: no relay card is served; run `orch-relay admin keys new --confirm-lost`");
         }
@@ -305,6 +308,7 @@ impl App {
             subs: Default::default(),
             feed_streams: Mutex::new(HashMap::new()),
             signin: Default::default(),
+            mcp_returns: Default::default(),
             relay_card,
         }))
     }

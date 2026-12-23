@@ -36,6 +36,11 @@ label = "Usage"
 icon = "bolt"
 order = 35
 
+# A question card may run this one command for the person (issue 5791); a helper is still refused
+[[run_card]]
+args = ["route", "{way:start|switch}"]
+changes = "How helpers get an account is set to {way}"
+
 [page]
 path = "/"
 label = "Open Usage"

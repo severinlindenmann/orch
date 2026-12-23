@@ -7,7 +7,7 @@ Independent of relay/src/relaycard.rs on purpose: the expected result of every c
 the relay (relay/tests/partners_vectors.rs) and contracts/validate.py are tested against the contract, not against
 each other. The seeds below are TEST keys made from public labels; they sign nothing real.
 ORCH-3383 writes the card part, ORCH-3384 the invite text and the hello, accept and state statements, ORCH-3385
-the signed calls and answers and the sealed items (`fed`); the link part comes with ORCH-3386.
+the signed calls and answers and the sealed items (`fed`); ORCH-3386 the link statements.
 """
 
 from __future__ import annotations
@@ -364,8 +364,14 @@ accept_obj = {"v": 1, "type": "relay-accept", "conn_id": CONN, "invite_id": INVI
               "b_card_sha256": B_SHA, "created_ms": T0 + 60000}
 state_obj = {"v": 1, "type": "relay-state", "conn_id": CONN, "from_relay": RELAYS["b"]["relay_id"],
              "to_relay": RELAYS["a"]["relay_id"], "state": "paused", "created_ms": T0 + 120000}
+LINK = ["v", "type", "conn_id", "from_relay", "to_relay", "link_id", "ver", "ws", "ws_name", "ws_key", "peer_ws",
+        "send", "recv", "created_ms"]
+link_obj = {"v": 1, "type": "relay-link", "conn_id": CONN, "from_relay": RELAYS["b"]["relay_id"],
+            "to_relay": RELAYS["a"]["relay_id"], "link_id": "fl_" + "d" * 20, "ver": T0 + 180000,
+            "ws": "ws_eeeeeeeeee", "ws_name": "Procurement", "ws_key": b64u(sign_pub(seed("workspace_e_sign"))),
+            "peer_ws": "", "send": "text", "recv": "", "created_ms": T0 + 180000}
 KINDS = {"relay-hello": (HELLO, hello_obj, "b"), "relay-accept": (ACCEPT, accept_obj, "a"),
-         "relay-state": (STATE, state_obj, "b")}
+         "relay-state": (STATE, state_obj, "b"), "relay-link": (LINK, link_obj, "b")}
 
 statements = []
 
@@ -393,6 +399,10 @@ for purpose, (fields, obj, who) in KINDS.items():
     stmt(f"{short}_duplicate_key", purpose, good[:-1] + b',"v":1}', "bad_json")
     stmt(f"{short}_fraction", purpose, ordered(fields, {**obj, "created_ms": 1.5}).replace(b"1.5", b"1.5"),
          "bad_json")
+# ORCH-3386: the number of a link statement is a whole number from 1
+for name, ver in (("zero", 0), ("negative", -1), ("as_text", "7"), ("true", True)):
+    stmt(f"link_ver_{name}", "relay-link", ordered(LINK, {**link_obj, "ver": ver}), "bad_field")
+stmt("link_ver_too_big", "relay-link", ordered(LINK, {**link_obj, "ver": 2**53}), "bad_json")
 # field order does not matter for the reading (the signature covers the bytes as sent)
 stmt("state_other_order_ok", "relay-state", compact(dict(reversed(list(state_obj.items())))), "ok")
 
