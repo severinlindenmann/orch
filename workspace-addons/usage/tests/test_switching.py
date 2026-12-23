@@ -179,17 +179,101 @@ def test_an_account_left_early_is_not_taken_back_until_its_use_drops(cli, switch
     assert [h["after"] for h in usage_rows(ws)] == ["TEAMCO", "first"]
 
 
-def test_when_the_work_slows_down_the_first_account_is_taken_back(cli, switcher, ws):
+def leave_first_early(cli, switcher, ws):
+    """first works from 80 to 90 % of its 5 hours (stop 95) and is left at 300 s; TEAMCO reports no 5 hours."""
     seed(cli)
     jrun(cli, "switching", "on", "--by", "human:owner")
     switcher.use(first=(80.0, 50.0))
     switching.look(ws, at(0))
     switcher.use(first=(90.0, 50.0))
-    assert switching.look(ws, at(300))["did"] == "switched"
-    for s in range(330, 630, 30):  # TEAMCO's use stays flat for five minutes: the work slowed down
-        switching.look(ws, at(s))
-    assert switcher.active() == 3
-    assert switching.look(ws, at(630))["did"] == "switched" and switcher.active() == 1
+    assert switching.look(ws, at(300))["did"] == "switched" and switcher.active() == 3
+
+
+def helper_start(ws, t):
+    from orch_usage import routing
+
+    r = {"ticket": "t_aaaaaa", "ext": {}, "agent": "main-tool", "agents": ["main-tool"], "chosen": {}}
+    return routing.decide(ws, r, at=t)
+
+
+@pytest.mark.parametrize("starts", [False, True], ids=["loop-alone", "with-helper-starts"])
+@pytest.mark.parametrize("window", [True, False], ids=["other-has-5-hours", "other-has-only-a-week"])
+def test_an_account_left_near_its_stop_is_taken_back_when_its_window_starts_again(
+    cli, switcher, ws, window, starts, monkeypatch
+):
+    """ORCH-4830: 22 Dec, the login went back 30 minutes later with nothing changed, by a helper start."""
+    leave_first_early(cli, switcher, ws)
+    if not window:
+        real = switching.cswap.read
+
+        def only_a_week(*a, **kw):
+            found = real(*a, **kw)
+            for f in found:
+                if f.label == "TEAMCO":
+                    f.windows.pop("5h", None)
+            return found
+
+        monkeypatch.setattr(switching.cswap, "read", only_a_week)
+    for s in range(330, 300 + 45 * 60, 30):  # its use stays flat, long after the pace is forgotten
+        assert switching.look(ws, at(s))["did"] == "stay", s
+        if starts and s % 300 == 0:
+            assert helper_start(ws, at(s + 5))["account"] == "TEAMCO", s
+    assert switcher.changes() == ["enable 3", "switch 3"]
+    switcher.use(first=(0.0, 51.0))  # first's 5 hours started again
+    switcher.reset_5h(1, "2026-11-17T04:00:00+00:00")
+    switching.look(ws, at(3030))
+    if starts:  # the loop keeps the account a start just ran on (ORCH-3841); the next start goes by the order
+        assert helper_start(ws, at(3035))["account"] == "first"
+    assert switcher.active() == 1
+
+
+@pytest.mark.parametrize("how", ["time passed", "use dropped", "new stop"])
+def test_what_frees_an_account_left_near_its_stop(how):
+    from orch_usage.readers import Window
+
+    a = _acc("main", 1)
+    a["rule"]["limits"] = [{"value": 95, "unit": "%", "period": "5h"}]
+    reset = "2026-11-16T20:00:00+00:00"
+
+    def use(pct, active):
+        w = {"5h": Window(pct, reset)}
+        return SubscriptionUse(key=a["source"]["key"], label="main", slot=1, active=active, windows=w)
+
+    memory = {}
+    switching.note_left(memory, switching.judge(a, use(90.0, True), {"5h": 1.0}, 10), T0)
+
+    def back(pct=90.0, t=T0):
+        return switching.judge(a, use(pct, False), {}, 10, left=switching.live_left(memory, t))
+
+    kept = back(91.0)  # a helper still at work there: more use, not less
+    assert kept.under and kept.left and not kept.good and "left near its stop" in kept.why
+    if how == "time passed":
+        assert back(t=T0 + timedelta(hours=2)).good
+    elif how == "use dropped":
+        assert back(3.0).good
+    else:
+        a["rule"]["limits"][0]["value"] = 100
+        assert back().good
+
+
+def test_an_account_left_near_its_stop_still_takes_a_start_when_no_other_has_room(cli, switcher, ws):
+    from orch_usage import asking
+
+    leave_first_early(cli, switcher, ws)
+    t = at(300 + 40 * 60)
+    switcher.use(first=(90.0, 50.0), second=(93.0, 40.0), third=(95.0, 50.0))
+    assert asking.ask(ws, "helpers", at=t) == {"go": True, "account": "first"}
+    assert helper_start(ws, t)["account"] == "first" and switcher.active() == 1
+
+
+def test_after_the_loops_own_switch_the_kept_look_names_the_new_account(cli, switcher, ws):
+    """ORCH-4830: a helper start seconds later read the old account as in use and switched a second time."""
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    assert switching.look(ws, at(0))["did"] == "switched"
+    assert [f.label for f in switching.last_found(ws, at(5)) if f.active] == ["TEAMCO"]
+    assert helper_start(ws, at(5))["account"] == "TEAMCO"
+    assert switcher.changes() == ["enable 3", "switch 3"]
 
 
 def test_weekly_limit_counts_too_and_an_account_turned_off_is_skipped(cli, switcher, ws):
