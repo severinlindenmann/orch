@@ -1,6 +1,6 @@
 // ORCH-4397 (owner picked draft D): Settings > Your helper shows every subscription with a Stop at row per window and
 // per model week the account switcher reports; a stop typed there is saved when the field is left and stays after a
-// reload; empty is no stop. The Usage page lists which account each helper started on today, and why. The account
+// reload; empty is no stop, or for the 5 hours the default 90 % (ORCH-4848). The Usage page lists which account each helper started on today, and why. The account
 // switcher is a stand-in (made-up accounts, no login); the Usage add-on is off again at the end.
 // SHOTS=<folder> also writes the pictures of both pages at the run's window size.
 const fs = require('node:fs');
@@ -82,6 +82,21 @@ for h, key, title, model, on, why in [
       await act('addon.act', () => k(`settings-stop-${north}-week`).press('Tab'));
       await reload();
       must((await k(`settings-stop-${north}-week`).inputValue()) === '', 'the week stop did not go back to no stop');
+
+      // an emptied 5 hours stop goes back to the default Usage applies, shown in the field and marked
+      const five = k(`settings-stop-${harbor}-5h`);
+      const fiveRow = page.locator('[data-key="settings-stop-row"]').filter({ has: five });
+      must((await five.inputValue()) === '90' && !/default/.test(await fiveRow.innerText()), 'an own 5 hours stop of 90 is marked as the default');
+      await five.fill('');
+      await act('addon.act', () => five.press('Tab'));
+      await fiveRow.locator('.stop-saved').waitFor();
+      must(await fiveRow.locator('.stop-box').evaluate(b => [...b.children].every(c => c.getBoundingClientRect().left >= b.getBoundingClientRect().left - 1
+        && c.getBoundingClientRect().right <= b.getBoundingClientRect().right + 1)), 'Saved and default do not fit beside the 5 hours field');
+      if (process.env.SHOTS) await fiveRow.screenshot({ path: path.join(process.env.SHOTS, `row-saved-${page.viewportSize().width}.png`) });
+      await reload();
+      must((await five.inputValue()) === '' && (await five.getAttribute('placeholder')) === '90', 'the empty 5 hours stop does not show 90');
+      must(/default/.test(await fiveRow.innerText()), 'the empty 5 hours stop is not marked as the default');
+      if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `settings-default-${page.viewportSize().width}.png`), fullPage: true });
 
       // the Usage page: the split and every start with its why
       await open('#addon/usage');

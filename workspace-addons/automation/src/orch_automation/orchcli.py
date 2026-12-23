@@ -47,7 +47,8 @@ def _run(*args, **kwargs):
     return subprocess.run(*args, check=False, **kwargs)
 
 
-READS = {"here": 0}  # reads answered without a new process (tests count them)
+# commands answered without a new process: in this one, by the permanent one (tests count them)
+READS = {"here": 0, "resident": 0}
 _REFUSED = threading.local()  # core's own words for the last refused write of this thread (#1771)
 
 
@@ -68,6 +69,9 @@ def call(root: Path, *args: str, by: bool | str = True, stdin: str | None = None
         got = _here(root, args)
         if got is not None:
             return got
+        answered = _resident(root, args)
+        if answered is not None:
+            return _value(answered)
     actor = by if isinstance(by, str) else BY
     head = list(args)
     tail = []
@@ -118,6 +122,48 @@ def _here(root: Path, args):
         return None
     READS["here"] += 1
     return value
+
+
+def _resident(root: Path, args, **how) -> tuple[int, str] | None:
+    """One of the commands every round asks again (core's resident.POLLS: the relay inbox, the pickups ...), run
+    by the workspace's one permanent process instead of a new process each (ORCH-4725): (exit code, stdout), or
+    None to start the command as before (it does not run or could not take it, a test's fake orch, an older
+    core)."""
+    try:
+        from orch import procs, resident
+    except ImportError:
+        return None
+    argv = [*args, "--json"]
+    try:
+        cmd = _orch_cmd()
+        if not resident.is_poll(argv):
+            return None
+        if cmd != procs.orch_python_argv() and not _same_orch(root, cmd[0]):
+            return None
+        got = resident.ask(Path(root), argv, **{"timeout": 120.0, **how})
+    except Exception:  # noqa: BLE001 - whatever went wrong, the command gets its chance
+        return None
+    if got is not None:
+        READS["resident"] += 1
+    return got
+
+
+def _same_orch(root: Path, orch_bin: str) -> bool:
+    from orch import reads
+
+    return hasattr(reads, "same_orch") and reads.same_orch(_launcher(root, orch_bin))
+
+
+def _value(answered: tuple[int, str]):
+    """The JSON of an answered command, None when it failed (as `call` for a command it started)."""
+    code, out = answered
+    if code != 0:
+        _REFUSED.error = _error(out)
+        return None
+    try:
+        return json.loads(out)
+    except ValueError:
+        return None
 
 
 def _launcher(root: Path, orch_bin: str) -> str | None:
@@ -325,6 +371,10 @@ def relay_since(root: Path, cursor: int, wait: int = 30):
     if STOPPING.is_set():
         return None
     args = ("relay", "inbox", "--since", str(cursor), "--wait", str(wait))
+    answered = _resident(root, args, timeout=wait + 60.0, wait=True, gone=STOPPING.is_set)
+    if answered is not None:
+        data = None if STOPPING.is_set() else _value(answered)
+        return data if isinstance(data, dict) else None
     if os.name == "nt":  # run_within ends the real Python behind the launcher; the orphan was seen on POSIX
         data = call(root, *args, by=False)
         return data if isinstance(data, dict) else None

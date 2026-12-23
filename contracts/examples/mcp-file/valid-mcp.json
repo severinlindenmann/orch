@@ -11,7 +11,11 @@
   },
   "crm": {
    "url": "https://mcp.crm.example/sse",
-   "profile": "crm"
+   "profile": "crm",
+   "blocked_tools": [
+    "delete_contact",
+    "files.create"
+   ]
   }
  },
  "allow": {
