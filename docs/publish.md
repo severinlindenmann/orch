@@ -160,6 +160,15 @@ A delete runs to its end even when the admin client gives up waiting (a running 
 for). One that was cut off anyway (a restart) can be run again: both routes still answer while files or apps of the
 deleted workspace are left, its files are no longer served, and the hourly sweep removes what is left (ORCH-4010).
 
+A delete, restart, stop or replace that cannot be saved (full disk, database error) answers `500` with one sentence and
+leaves the file or app as it was. The hourly sweep also removes what a crash left: files in `<data dir>/files` that belong
+to no upload and are older than a day, and folders of deleted apps (`.gone-...` in the apps folder). So after putting back
+an older `publish.db`, files uploaded since then are removed a day later: copy them first if you need them (ORCH-5028).
+
+An admin token file that is empty or cannot be read stops the start with a sentence that names the file; the server never
+goes on with another token. A number setting that is not a number (`PUBLISH_WORKSPACE_MAX_MB=10GB`) is named in the log
+and its default is used.
+
 `apps move` gives an app to another workspace (ORCH-2844). Its name, code, data folder and variables stay where they
 are (all are keyed by the app's name) and it is not restarted. The receiving workspace needs the apps right, and the
 public right when the app opens without a link on the internet. The old workspace no longer lists, changes or redeploys

@@ -28,7 +28,7 @@ async fn an_upload_cut_off_halfway_leaves_nothing_and_a_replace_keeps_the_old_co
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
-    assert_eq!(left, [id.clone()]);
+    assert_eq!(left, std::slice::from_ref(&id));
     let r = call(&t.public, "GET", &format!("/f/{id}/blob"), &[], vec![]).await;
     assert_eq!(r.body, vector_blob());
 }
