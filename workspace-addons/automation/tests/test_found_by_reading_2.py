@@ -95,7 +95,9 @@ def test_save_in_the_repeat_window_keeps_the_scripts_of_a_group(ws, monkeypatch)
 
 
 def test_save_in_the_repeat_window_keeps_a_ticket_for_each_run(ws):
-    add_ticket(ws, "t_each0051", ext={"automation": {**REPEAT, "cron": "0 7 * * *", "each_run": "sub-ticket"}})
+    add_ticket(
+        ws, "t_each0051", ext={"automation": {**REPEAT, "cron": "0 7 * * *", "each_run": "sub-ticket"}}
+    )
     actions.act(ws, "repeat", "t_each0051", by="human:tester", value="daily 08:30")
     a = _ext(ws, "t_each0051")
     assert a["cron"] == "30 8 * * *" and a["each_run"] == "sub-ticket"
@@ -106,7 +108,9 @@ def test_save_in_the_repeat_window_keeps_a_ticket_for_each_run(ws):
 
 def test_the_command_line_still_says_all_of_a_repeat(ws, capsys):
     """`orch automation repeat` without --each-run or --script means none, as before."""
-    add_ticket(ws, "t_each0052", ext={"automation": {**REPEAT, "cron": "0 7 * * *", "each_run": "sub-ticket"}})
+    add_ticket(
+        ws, "t_each0052", ext={"automation": {**REPEAT, "cron": "0 7 * * *", "each_run": "sub-ticket"}}
+    )
     assert cli.main(["--dir", str(ws), "repeat", "t_each0052", "daily 08:30"]) == 0
     assert "each_run" not in _ext(ws, "t_each0052")
 
@@ -126,7 +130,9 @@ def test_a_result_for_a_run_that_has_not_begun_lands_on_the_run_going_on(ws):
     line = roles.result(ws, tid, "All checked.", "ok", run=5)
     assert line["run"] == 4
     assert roles.runs(ws, t, running=False)[0]["text"] == "All checked."
-    assert roles.result(ws, tid, "Run 2 again.", "ok", run=2)["run"] == 2  # an earlier run by its number: as is
+    assert (
+        roles.result(ws, tid, "Run 2 again.", "ok", run=2)["run"] == 2
+    )  # an earlier run by its number: as is
 
 
 def test_a_finding_for_a_run_that_has_not_begun_lands_on_the_run_going_on(ws, capsys):
@@ -151,7 +157,9 @@ def test_a_stopped_script_names_no_time_limit_a_script_repeat_cannot_have(ws, mo
     tid = "t_scr00051"
     add_ticket(ws, tid, ext={"automation": {**REPEAT, "script": "hang"}})
     said = []
-    assert scripts.run(ws, tid, "hang", fmt(T(8)), lambda why, ran=False: said.append(why)) == scripts.TIMED_OUT
+    assert (
+        scripts.run(ws, tid, "hang", fmt(T(8)), lambda why, ran=False: said.append(why)) == scripts.TIMED_OUT
+    )
     assert len(said) == 1 and "was stopped" in said[0] and "Check what it waits for" in said[0]
     with pytest.raises(actions.Bad, match="has no time limit"):
         actions.act(ws, "limit", tid, by="human:tester", value="120")
@@ -179,7 +187,13 @@ def test_a_failure_question_for_that_run_still_hides_its_row(ws):
     ran = fmt(now - timedelta(hours=2))
     open_q = {"id": "q1", "kind": KIND, "text": "x", "answer": None, "asked_at": "2026-10-01T08:00:00Z"}
     add_ticket(ws, "t_need0052", status="waiting", questions=[open_q])  # open: core shows it
-    answered = {"id": "q1", "kind": KIND, "text": "x", "answer": "Leave it", "asked_at": fmt(now - timedelta(hours=1))}
+    answered = {
+        "id": "q1",
+        "kind": KIND,
+        "text": "x",
+        "answer": "Leave it",
+        "asked_at": fmt(now - timedelta(hours=1)),
+    }
     add_ticket(ws, "t_need0053", status="active", questions=[answered])  # asked for this run, and answered
     _failed_run(ws, "t_need0052", ran)
     _failed_run(ws, "t_need0053", ran)

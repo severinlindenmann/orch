@@ -803,10 +803,21 @@ class Scheduler:
             if not isinstance(st, dict) or not isinstance((st.get("current_run") or {}).get("limit"), int):
                 continue
             limit = roles.over_limit(self.root, tid, now)
-            if limit and orchcli.run_running(self.root, tid):
+            if limit and self._limited_run_goes_on(tid, st["current_run"], limit):
                 roles.mark_stopped(self.root, tid)
                 orchcli.call(self.root, "run", "stop", tid)
                 orchcli.log(self.root, tid, f"Stopped after {limit} minutes: the time limit of this repeat.")
+
+    def _limited_run_goes_on(self, tid: str, cur: dict, limit: int) -> bool:
+        """A helper runs on the ticket and it can be the run the limit was set for. One that began (core's own
+        record) after that limit was over is another run: a helper a person started later is never stopped for
+        the limit of a run that ended."""
+        st = orchcli.run_status(self.root, tid)
+        if not st or not st.get("running"):
+            return False
+        claim = st.get("claim") if isinstance(st.get("claim"), dict) else {}
+        began, at = parse(claim.get("started_at")), parse(cur.get("at"))
+        return not (began and at and began > at + timedelta(minutes=limit))
 
     def tick(self, now: datetime) -> list[str]:
         """One pass. Returns the ticket ids a run was started for.
