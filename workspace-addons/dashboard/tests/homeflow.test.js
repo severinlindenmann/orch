@@ -333,4 +333,11 @@ test('W-054 A: Home names a service only through the add-on’s own row (work de
   assert.equal(text(key(svc, 'background')), 'Sync has stopped.Its work waits. Your tickets and everything else still work.Start Sync');
   assert.equal(key(svc, 'background').attrs['data-blocked'], 'service');
 });
+test('ORCH-5407: a background add-on that does not run is one row of Blocked now, never a second bare row at the foot', () => {
+  const down = {id:'core:down:sync', source:'core', kind:'addon:not-running', ticket:null, since:at, title:'Sync', text:'Sync is not running (last seen never)', tone:'bad'};
+  const page = homeCtx([{id:'w', title:'Plan', status:'active'}], [down], {services:[{addon:'sync', running:false, last_seen:null}]}, {addons:() => [{name:'sync', dashboard:{label:'Sync'}}]}).home();
+  assert.match(text(key(page, 'background')), /^Sync is not started yet\./);
+  assert.ok(!key(page, 'need-core:down:sync'), 'no second row that only says "Sync"');
+  assert.ok(!key(page, 'needs-notes-card'), 'no empty-looking card for it');
+});
 

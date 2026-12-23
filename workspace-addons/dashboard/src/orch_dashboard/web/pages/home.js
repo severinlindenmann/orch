@@ -688,7 +688,8 @@ function home() {
   const waiting = Math.max(0, mainCount - stopped.length - failed.length);
   // what is neither blocked nor a card of Review, quiet at the foot: a login that runs out soon, an add-on's own
   // row, changes to put live, the notes, the merge queue and what is parked
-  const other = groups.filter(g => !broken.includes(g) && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
+  // a background add-on that does not run is the row of Blocked now (stoppedServicesRow), never a second one here (ORCH-5407)
+  const other = groups.filter(g => !broken.includes(g) && g.row.kind !== 'addon:not-running' && !isHelperRow(g.row) && !isFactoryDraftRow(g.row) && (needActs(g.row).length || !g.row.ticket || !g.row.answer?.question));
   const parked = parkedList();
   const also = [...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
     ...(notices.length ? [notesLine(notices), ...(notesOpen ? notices.map(noteRow) : [])] : []), queueLine(queued),
