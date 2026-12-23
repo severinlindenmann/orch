@@ -564,7 +564,7 @@ def _use_text(row: dict) -> str:
 
 
 def _propose_cmd(args, root: Path) -> int:
-    """A rule said in Chat or on the phone becomes one card (sentence.py); the helper never applies it."""
+    """A rule the person said is applied at once, with one line and Undo (sentence.py, ORCH-4904)."""
     from . import sentence
 
     if args.dry_run:
@@ -572,10 +572,10 @@ def _propose_cmd(args, root: Path) -> int:
         lines = [f"Now: {x}" for x in view["now"]] + [f"After: {x}" for x in view["after"]]
         return _emit(args, view, "\n".join(lines))
     ticket = args.ticket or os.environ.get("ORCH_TICKET") or None  # Chat or none: the Usage rules ticket
-    out = sentence.propose(root, args.said, args.change, _actor(args.by), ticket, args.message)
+    out = sentence.propose(root, args.said, args.change, _actor(args.by), ticket)
     lines = [f"Now: {x}" for x in out["now"]] + [f"After: {x}" for x in out["after"]]
     text = (
-        "\n".join(lines) + f"\nThe card is on the ticket ({out['question']}): the person applies or drops it."
+        "\n".join(lines) + "\nApplied. The person can undo it on Review under Answered. Say so in one line."
     )
     return _emit(args, out, text)
 
@@ -951,6 +951,11 @@ def run(args) -> int:
     rule_cmd = cmd in ("limit", "period", "end", "for", "model", "order")
     if changed and rule_cmd and not credit_end and result["rule"].get("ends"):
         nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result)}."
+    if cmd == "order" and changed and result["type"] == "subscription" and not result["rule"].get("ends"):
+        from . import evenpace
+
+        if evenpace.is_on(root):  # else the next look moves it back and nobody knows why
+            nxt += " Usage orders subscriptions by itself. To keep your order: orch usage pace off"
     ends = f", ends {_local(result['credit_ends'], root)}" if result.get("credit_ends") else ""
     if credit_end and changed:
         nxt = SAVED + (" From then on it is not used." if ends else "")
@@ -1276,8 +1281,8 @@ def _check_cmd(args, root: Path) -> int:
 
 
 def _pace_cmd(args, root: Path, who: str) -> int:
-    """`orch usage pace [on|off]` (ORCH-4653): the subscription furthest behind its even pace is used first. A
-    person's choice; without a value it only says how it is set."""
+    """`orch usage pace [on|off]` (ORCH-4653): the subscription that loses more at its weekly reset is used first. A
+    person's choice, on until they turn it off; without a value it only says how it is set."""
     from . import evenpace
 
     changed = False
@@ -1287,9 +1292,7 @@ def _pace_cmd(args, root: Path, who: str) -> int:
         changed = evenpace.set_on(root, who, args.state == "on")
     on = evenpace.is_on(root)
     if on:
-        text = (
-            "Usage puts the subscription furthest behind its even pace to its weekly reset first, by itself."
-        )
+        text = "Usage puts the subscription that loses more at its weekly reset first, by itself."
         if not cswap.command():
             text += " " + NO_SWITCHER
     else:
@@ -1549,7 +1552,7 @@ def main(argv=None) -> int:
     s.add_argument("warning", choices=switching.WARNINGS, help="which warning")
     s.add_argument("--since", help="the time of the warning that was seen")
     s.add_argument("--by", help=BY)
-    s = p("propose", "Turn a rule the person said into one card: the rule now and after, Apply or Drop")
+    s = p("propose", "Apply a rule the person said, with one line and Undo on Review")
     s.add_argument("--said", required=True, help="the person's own words")
     s.add_argument(
         "--change",
@@ -1559,10 +1562,10 @@ def main(argv=None) -> int:
     )
     s.add_argument(
         "--ticket",
-        help="the ticket the card goes on (default: this run's; from Chat: the Usage rules ticket)",
+        help="the ticket the line goes on (default: this run's; from Chat: the Usage rules ticket)",
     )
-    s.add_argument("--message", help="the chat message with the person's words, quoted on the card")
-    s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; no card")
+    s.add_argument("--message", help=argparse.SUPPRESS)  # quoted on the card before ORCH-4904; not used
+    s.add_argument("--dry-run", action="store_true", help="only show the rule now and after; change nothing")
     s.add_argument("--by", help=BY)
     p("stops", "Where each subscription stops taking new helpers: per window and per model, with its use now")
     s = p("history", "Every rule change and switch, newest first")
@@ -1768,9 +1771,7 @@ def main(argv=None) -> int:
     s.add_argument("name", help="the helper tool on a ChatGPT plan, or copilot (orch usage list names them)")
     s.add_argument("state", help="on or off")
     s.add_argument("--by", help=BY)
-    s = p(
-        "pace", "Use the subscription furthest behind its even weekly pace first, by itself (a person only)"
-    )
+    s = p("pace", "Use the subscription that loses more at its weekly reset first, by itself (a person only)")
     s.add_argument("state", nargs="?", choices=("on", "off"), help="leave out to see how it is set")
     s.add_argument("--by", help=BY)
     s = p("switching", "Turn switching accounts by itself on or off")

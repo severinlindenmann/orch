@@ -21,7 +21,9 @@ module.exports = {
     const stub = path.join(home, 'bin', 'cswap');
     const answer = path.join(home, 'switcher.json');
     const say = accounts => fs.writeFileSync(answer, JSON.stringify({ schemaVersion: 1, activeAccountNumber: 1, accounts }));
-    say([acct(1, 'NORTHWIND', true, 100, 44), acct(2, 'HARBOR', false, 42, 61), acct(3, 'LAKESIDE', false, 5, 20)]);
+    // Usage puts the account that loses more at its weekly reset first by itself (evenpace.py), a moment after it
+    // starts: HARBOR loses more per hour than LAKESIDE, so it is the next one before and after that look
+    say([acct(1, 'NORTHWIND', true, 100, 44), acct(2, 'HARBOR', false, 42, 61), acct(3, 'LAKESIDE', false, 5, 75)]);
     // it can run one helper alone (`run --help` names the two options), and refuses to switch
     fs.writeFileSync(stub, `#!/bin/sh\n[ "$1 $2" = "list --json" ] && exec cat '${answer}'\n[ "$1 $2" = "run --help" ] && echo '--share-history --require-session' && exit 0\nexit 3\n`);
     fs.chmodSync(stub, 0o755);
@@ -62,7 +64,7 @@ module.exports = {
       await shot('usage-per-helper');
 
       // every account full: the one box says so and when work goes on (ORCH-4912), no second line above it
-      say([acct(1, 'NORTHWIND', true, 100, 44), acct(2, 'HARBOR', false, 100, 61), acct(3, 'LAKESIDE', false, 100, 20)]);
+      say([acct(1, 'NORTHWIND', true, 100, 44), acct(2, 'HARBOR', false, 100, 61), acct(3, 'LAKESIDE', false, 100, 75)]);
       await look();
       await reload();
       const box = frame.locator('[data-box="all-full"]');
@@ -72,7 +74,7 @@ module.exports = {
       await shot('usage-per-helper-full');
 
       // set back to switching: the account in use and the switch are there again
-      say([acct(1, 'NORTHWIND', true, 30, 44), acct(2, 'HARBOR', false, 42, 61), acct(3, 'LAKESIDE', false, 5, 20)]);
+      say([acct(1, 'NORTHWIND', true, 30, 44), acct(2, 'HARBOR', false, 42, 61), acct(3, 'LAKESIDE', false, 5, 75)]);
       orchAsPerson('usage', 'route', 'switch');
       await look();
       await reload();

@@ -40,7 +40,7 @@ const LEGACY = [
 module.exports = {
   name: 'Sign-in card, an old bookmark and an old token browser',
   covers: ['session:me', 'session:logout'],
-  async run({ page, open, reload, python, workspace, must, signedOut }) {
+  async run({ page, open, reload, python, workspace, must, signedOut, shot }) {
     await open('#home');
     const base = new URL(page.url()).origin;
     // the click-throughs share one signed-in browser: keep its sign-in and put it back at the end
@@ -52,9 +52,14 @@ module.exports = {
     await page.click('#go');
     await page.locator('#side-nav a').first().waitFor({ timeout: 20000 });
     must(!(await page.locator('.door').count()), 'a signed-in browser from another site is asked to sign in');
+    // 4a. signed in, a broken sign-in link changes nothing (ORCH-4883)
+    await page.goto('about:blank');
+    await page.goto(`${base}/#launch=abc`);
+    await page.locator('#side-nav a').first().waitFor({ timeout: 20000 });
+    must(!(await page.locator('.door').count()), 'a signed-in browser loses its dashboard over a broken sign-in link');
     try {
       await ctx.clearCookies();
-      signedOut(true);  // every read is refused until a sign-in (ORCH-481): those 401s are no error
+      signedOut(true); // every read is refused until a sign-in (ORCH-481): those 401s are no error
       await page.evaluate(() => { localStorage.removeItem('orch_page_secret'); sessionStorage.removeItem('orch_page_secret'); });
       // 3a. the sign-in ended while the dashboard was open: the sign-in covers it, the dashboard behind is hidden and inert
       await page.evaluate(() => window.orchLogin.showLogin());
@@ -68,15 +73,24 @@ module.exports = {
       await page.locator('[data-testid="login-door"]').waitFor({ timeout: 20000 });
       must(!(await page.locator('.shell, #side-nav, .topbar').count()), 'the dashboard is in the signed-out page');
       must(!(await page.locator('#signin-wait').count()), 'the sign-in page still says Loading under the sign-in');
+      // 4. a sign-in link whose code is cut off, too long or has other characters (ORCH-4883): the sign-in says so
+      for (const code of ['abc', 'a'.repeat(70), 'abc.def%20ghi']) {
+        await page.goto('about:blank');  // a fresh load, not only a new hash
+        await page.goto(`${base}/#launch=${code}`);
+        await page.locator('[data-testid="login-door"]', { hasText: 'This sign-in link did not work.' }).waitFor({ timeout: 20000 });
+        must(!/launch=/.test(page.url()), `the broken code stays in the address bar: ${page.url()}`);
+        await shot(`cut-off-link-${code.length}`);
+      }
       // 1. an old bookmark
       await page.goto(`${base}/go/${'b'.repeat(43)}`);
       const door = page.locator('[data-testid="login-door"]');
-      await door.waitFor({ timeout: 20000 });
+      // the card can open a moment before its note and is then replaced by the one with the note
+      await door.locator('.door-notice').waitFor({ timeout: 20000 }).catch(() => {});
       const text = await door.innerText();
       must(/This sign-in bookmark no longer works/.test(text), 'an old bookmark gives no note');
-      must(/Ask the person who sent you this address/.test(text) && /sign-in link/.test(text), 'the sign-in card does not say whom to ask');
+      must(/Ask that person/.test(text) && /sign-in link/.test(text), 'the sign-in card does not say whom to ask');
       must(!/token/i.test(text) && !(await door.locator('input').count()), 'the sign-in card still asks for a token');
-      must(text.indexOf('orch login --status') > text.indexOf('Ask the person'), 'the command comes before the human route');
+      must(/run orch login\b/.test(text) && text.indexOf('Is this your own workspace?') < text.indexOf('Did someone send you this address?'), 'the sign-in card does not tell the owner first to run orch login');
       must(!/signin=bookmark|\/go\//.test(page.url()), `the old address stays in the address bar: ${page.url()}`);
       // 2. a browser that logged in with a token before the update
       const old = JSON.parse(python(LEGACY, workspace));

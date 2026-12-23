@@ -93,7 +93,7 @@
       const blob = new Blob(r.parts, { type: (r.mr.mimeType || 'audio/webm').split(';')[0] });
       const out = await api('POST', '/v1/phone/transcribe', undefined, blob);
       const box = r.where === 'new' ? $('#new-text') : $('[data-composer] [name=text]');
-      if (box && out && out.text) { box.value = (box.value ? box.value + ' ' : '') + out.text; box.focus(); }
+      if (box && out && out.text) { box.value = (box.value ? box.value + ' ' : '') + out.text; box.focus(); growBox(); }
       else if (out && !out.text) toast('Nothing could be understood. Try again or type it.', true);
     } catch (x) {
       if (x instanceof Cut) return cut();
@@ -166,6 +166,13 @@
     if (d.set === 'mute_all') return patchSettings({ mute_all_until: el.getAttribute('aria-checked') === 'true' ? null : 'forever' });
     if (d.set === 'swiss_german') return patchSettings({ swiss_german: el.getAttribute('aria-checked') !== 'true' });
     if (d.sharedSet !== undefined) return setShared(el.getAttribute('aria-checked') !== 'true');
+    if (d.picture) {
+      const u = blobUrl(d.picture); if (!u) return;
+      const dlg = $('#picture'), get = dlg.querySelector('[data-download]'), img = dlg.querySelector('img');
+      $('#picture-h').textContent = d.name; img.src = u; img.alt = d.name;
+      get.dataset.download = d.picture; get.dataset.name = d.name;
+      return dlg.showModal();
+    }
     if (d.download) {
       try {
         const h = DEV.web ? webHeaders() : { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token };
@@ -197,6 +204,16 @@
   // an open More… stays open while new items redraw the page
   document.addEventListener('toggle', (e) => { const det = e.target; if (!det.matches || !det.matches('[data-more]')) return; if (det.open) F.moreOpen = det.dataset.more; else if (F.moreOpen === det.dataset.more) F.moreOpen = null; }, true);
   document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text], [data-new] [name=text]') && !V.sending) V.sendId = null; if (e.target.matches('[data-comment]')) e.target.removeAttribute('aria-invalid'); });
+  document.getElementById('picture').addEventListener('close', pictureClear);
+  // The message box grows while it is typed in. With a mouse and keyboard Enter sends and Shift+Enter starts a new
+  // line; on a touch screen Enter starts a new line and the Send button sends.
+  document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text]')) growBox(); });
+  window.addEventListener('resize', () => growBox()); // a turned phone or a narrower window wraps the words anew
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229 || e.defaultPrevented || !e.target.matches('[data-composer] [name=text]')) return;
+    if (matchMedia('(pointer: coarse)').matches) return;
+    e.preventDefault(); e.target.form.requestSubmit();
+  });
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (t.matches('[data-attach]')) {
@@ -262,7 +279,7 @@
       // drawn again here, so the new composer's Send must not stay busy: a second text may wait too (ORCH-4144)
       if (how === 'queued') { V.sending = false; toast(QUEUED_WORDS); render(); }
       V.staged = V.staged.filter((x) => !staged.includes(x));
-      const box = V.kind + ':' + V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; }
+      const box = V.kind + ':' + V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; growBox(); }
       V.sending = false;
       await refresh();
       const inp = $('[data-composer] [name=text]'); if (inp) inp.focus();
