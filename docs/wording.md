@@ -13,12 +13,13 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | status of a ticket not started | Backlog (status chip; the button that shows a ticket stays "Open"; a just-saved ticket's own page says "Not started" above its title, ORCH-2149) | `open` | Open (as a status) |
 | status of a ticket a person or the dispatcher can start (ORCH-152, ORCH-3407) | To do (status chip, lane, `orch ticket list` and `show`, history lines) | `ready` (`orch ticket status <id> ready`, `--status ready`; "Ready" is also accepted) | Ready (as a status) |
 | list of things for the person | Needs you | `orch needs` | Over to you (Inbox is the drop place below, never this list) |
-| where dropped files and words wait until they are on a ticket (owner, ORCH-3997 draft M; ORCH-4001) | Inbox; "Put on <ticket>", "Other ticket", "New ticket", "Delete" (to the bin) | `orch inbox`, reason `drop` | Drop box, Inbox for Needs you |
+| where dropped files and words wait until they are on a ticket (owner, ORCH-3997 draft M; ORCH-4001) | Inbox; "Put on <ticket>", "Other ticket", "Make ticket and start", "New ticket", "Delete" (to the bin) | `orch inbox`, reason `drop` | Drop box, Inbox for Needs you |
 | one helper uses a shared browser, mailbox or app deploy while the others wait (owner, ORCH-4723) | Take turns | `orch lock`, `.orch/run/locks.json` | Mutex, Lease, Semaphore |
 | a ticket that asks nothing for now: in Backlog, or put off until a day, a ticket or by hand (owner, ORCH-2431) | Parked (the list on Home, `orch needs --parked`); "Not now" (the button that parks it); "Bring back" (the button that returns it) | `orch ticket wait`, `waiting_on` time, ticket or external | Snoozed, Muted, Hidden, On hold |
 | a person looking at a helper's finished result (owner, ORCH-2140) | Review (status, lane, page); "Result to review" (row), "Test results" (button, ORCH-2172), "I review the result" (switch) | `review` status, `orch needs` | Check (for this step), Check result, Result to check, Human review needed |
 | open tickets that need nobody (Home, `orch counts`; owner, ORCH-2140) | In progress (started: a task done, a helper on it, or worked on before) / Not started (saved, nobody on it yet) | `in_progress`, `not_started` | Quiet, Idle, Pending |
 | work that stopped and needs a look: an old question, no news for a day, past due, a helper that stopped (owner, ORCH-2626) | Blocked (Tickets view and pill, Review card, helper state, Home and Insights numbers) | `stuck` (`orch counts`, `?view=stuck`, helper state `stuck`) | Stuck |
+| a helper that waits for something that is not you: its own command, a time, another ticket, the checks of a pull request (owner, ORCH-4858) | Waiting (helper state on Live, Home and the ticket; the line beside it says for what) | helper state `waiting` | On hold |
 | question with options | Question / Your answer | `question`, `q1` | Approval, Sign-off |
 | a click that decides for the person (a sync address, which version to keep) | Confirm / Needs your OK / Confirmed | `sign` (the click), `seen` | Sign, Signed, Signature, signed, signature ("Sign in" for the page login stays) |
 | a question the helper withdrew | Taken back: <reason> | `--take-back`, `taken_back` | Cancelled, Deleted, Withdrawn |
@@ -32,7 +33,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | sort a list of ideas on Review (owner, 26 Nov, ORCH-2186) | Keep / Later / No per idea; Save (Save, N left for later) | `orch ask --idea`, `ideas`, `left_from` | Approve, Reject, Maybe, Remind me |
 | related item on a ticket (owner W-012 A, 28 Nov) | Link / Links; Add link | `ref`, `refs` | Reference, References, Add reference |
 | evidence on a task | Evidence | `evidence` | Proof, Artifact |
-| repeating work | Repeats | `ext.scheduler` | Scheduler, Cron, Schedule |
+| repeating work | Repeats (also the tab of a role that sets when it runs; owner, ORCH-4858) | `ext.scheduler` | Scheduler, Cron, Schedule |
 | an AI tool working | its adapter label (Claude, Codex, ...) | `agent:<tool>` | Bot, Agent, Agents (the screen word is helper; add-on texts are word-checked too) |
 | the person | You / first name | `human:<name>`; a password or relay sign-in `human:pw.p_…` / `human:relay.rp_…`, always shown as the current name | Human |
 | where it was done | dashboard, phone, terminal | `via` | CLI |
@@ -53,15 +54,23 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | a login that ends in a few days | Runs out soon · <date> | - | Expires, Ends in |
 | a login that stopped working | Needs renewing | - | Expired, Login ended |
 | a login whose check never passed here (a helper tool found but never signed in; ORCH-3402, ORCH-3732) | Not signed in yet ("Codex is not signed in yet. Helpers start no new work until you sign in." on every page; button Sign in) | `orch logins` | Stopped working, Needs renewing, Expired, Logged out, Open a terminal |
+| a login check that is new or changed and runs only after the person's click (owner, ORCH-4858) | Allow (button); "Not allowed yet"; "waits for you to allow it" | `orch checks approve` | Approve, Approved |
 | a connection that does not answer | Cannot be reached | - | Offline, Not answering |
 | a connection the helper tool did not test this time (ORCH-3154; never a warning) | Not checked | - | Unknown, Skipped |
 | start a new login for a tool | Renew (button) | - | Re-authenticate, Log in again |
 | swap a key for a new one | Replace (button) | - | Renew key, Rotate |
 | look at a connection or login again | Try again (connection) / Check again (after a renew done by hand) | - | Retry |
+| an add-on that was turned on and never ran here (owner, ORCH-4912) | "Usage is not started yet." (its page and Home, with Start Usage) | `last_seen` is null in `orch status` | has stopped (only for one that ran before) |
+| no account has room left on the Usage page (owner, ORCH-4912) | "All 3 accounts are full until today 21:53" (two: "Both accounts are full until ..."), "Helpers wait and go on by themselves when anna starts again. Nothing to do.", Add an API key | box `all-full` | Every account is at or near its limit (on the page) |
+| a full account whose work another one took over (owner, ORCH-4912) | in the top line only: "anna is full until today 22:19 and comes back by itself" | `status.full` | a warning box |
 | Home warning when several stopped | <n> things stopped working · See what to fix | - | <n> problems |
 | the place a key is typed in | Key entry | - | Safe key entry, Vault |
 | private network | private network (VPN) | - | NetBird (any product name) |
 | the card for a ticket's result to look at (owner, 26 Nov, ORCH-2178) | Test results | `test_results` | Check result |
+| the card for a finished ticket no check ran on (owner, 22 Dec, ORCH-4896) | Result; asks "You decide: Is <ticket> done?"; "All N steps are done, each with evidence." ("tested" only when a check ran) | `result` | Document (for a finished ticket) |
+| the card with ideas to sort (owner, 22 Dec, ORCH-4896) | Ideas | `ideas` (`orch ask --idea`) | Document (for ideas) |
+| the click that puts something live on Review (owner, 22 Dec, ORCH-4896) | Put it live (button, the strip after the click, Answered) | `put_live`, stored answer `Merge` | Merge (on a Review card that puts something live) |
+| an answered Review card that showed a file or a picture (owner, 22 Dec, ORCH-4896) | Kept exactly as you saw it. (nothing on a plain question) | `shown` | - |
 
 Rules
 - Words are the same in sentences: "Needs you (2)", "Answered Yes · Marco · phone", "Evidence on this task".

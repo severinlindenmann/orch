@@ -229,10 +229,25 @@ pub const MESSAGES_SQL: &str = "SELECT seq,id,from_addr,to_addr,type,created_at,
           WHERE m.type='text' AND m.from_addr=?1 AND m.to_addr=j.value AND m.seq<?2
      ) ORDER BY seq DESC LIMIT ?5";
 
+/// The person a phone belongs to.
+fn phone_person(c: &rusqlite::Connection, pid: &str) -> rusqlite::Result<Option<String>> {
+    Ok(
+        c.query_row("SELECT person_id FROM phones WHERE id=?1", [pid], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .flatten(),
+    )
+}
+
 async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     let open = open_questions(&c, &pid, &ws)?;
+    let hidden = match phone_person(&c, &pid)? {
+        Some(p) => crate::places::hidden_of(&c, &p)?,
+        None => vec![],
+    };
     let mut items = vec![];
     for w in &ws {
         let card = c
@@ -259,6 +274,7 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
             card["outdated"] = store::phone_outdated(&c, w).into();
             // ORCH-3542: the Start tab: its dashboard address and what it pinned in Publish
             crate::pins::add_to_phone_card(&c, &app.key, &mut card);
+            card["hidden"] = hidden.contains(w).into();
             items.push(card);
         }
     }
@@ -1540,6 +1556,8 @@ fn valid_group_id(id: &str) -> bool {
 }
 
 /// `PATCH /v1/phone/workspaces/<ws>`: mute or unmute a workspace for this phone (no push while muted).
+/// ORCH-4525: `hidden` hides it from (or shows it in) the lists of the phone's PERSON, on every device. Only the
+/// fields sent change.
 async fn patch_workspace(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -1553,17 +1571,34 @@ async fn patch_workspace(
         return Err(not_found("No such workspace."));
     }
     check("workspace_patch_request", &v)?;
-    let until = mute_until(&v["muted_until"])?;
-    match until {
-        Some(u) => c.execute(
-            "INSERT INTO phone_mutes(phone,ws,until) VALUES(?1,?2,?3) ON CONFLICT(phone,ws) DO UPDATE SET until=?3",
-            params![pid, wsid, u],
-        )?,
-        None => c.execute(
-            "DELETE FROM phone_mutes WHERE phone=?1 AND ws=?2",
-            params![pid, wsid],
-        )?,
+    // both are read before anything is written: a bad field changes nothing
+    let mute = match v.get("muted_until") {
+        Some(m) => Some(mute_until(m)?),
+        None => None,
     };
+    let tx = c.unchecked_transaction()?;
+    if let Some(hidden) = v["hidden"].as_bool() {
+        let person = phone_person(&tx, &pid)?.ok_or_else(|| not_found("No such workspace."))?;
+        if !crate::places::set_hidden(&tx, &person, &wsid, hidden)? {
+            return Err(not_found("No such workspace."));
+        }
+    }
+    match mute {
+        Some(Some(u)) => {
+            tx.execute(
+                "INSERT INTO phone_mutes(phone,ws,until) VALUES(?1,?2,?3) ON CONFLICT(phone,ws) DO UPDATE SET until=?3",
+                params![pid, wsid, u],
+            )?;
+        }
+        Some(None) => {
+            tx.execute(
+                "DELETE FROM phone_mutes WHERE phone=?1 AND ws=?2",
+                params![pid, wsid],
+            )?;
+        }
+        None => {}
+    }
+    tx.commit()?;
     let mut card = c.query_row(
         &format!("SELECT {} FROM workspaces WHERE id=?1", store::WS_CARD_COLS),
         [&wsid],
@@ -1577,6 +1612,11 @@ async fn patch_workspace(
         .into();
     card["muted_until"] = store::muted_until(&c, &pid, &wsid);
     card["can"] = store::phone_can(&c, &pid, &wsid);
+    card["hidden"] = match phone_person(&c, &pid)? {
+        Some(p) => crate::places::hidden_of(&c, &p)?.contains(&wsid),
+        None => false,
+    }
+    .into();
     Ok(Json(card))
 }
 
