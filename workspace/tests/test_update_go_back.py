@@ -254,12 +254,11 @@ def _failing_update(monkeypatch, tmp_path):
 def test_a_failed_update_that_would_leave_the_hold_keeps_it(_setup, monkeypatch, tmp_path):
     """ORCH-5068: the hold was dropped before the install ran. When the install failed, orch stayed on the
     held commit with no hold: a 'development build' that never saw an update again."""
-    _cli(monkeypatch, tmp_path)
+    _failing_update(monkeypatch, tmp_path)
     addons.switch_to("32")
     _installed_at(_setup, 32)
     held = addons.pinned()
-    _setup["line"] = [(34, SHA[34]), (33, SHA[33])]
-    _failing_update(monkeypatch, tmp_path)
+    _setup["line"] = [(34, SHA[34]), (33, SHA[33]), (32, SHA[32]), (31, SHA[31])]
     assert cli.main(["update"])  # refused: the install failed
     addons._SWITCH_TO = addons._SWITCH_REPO = None  # the next orch command
     assert addons.pinned() == held and addons.build() == "release"

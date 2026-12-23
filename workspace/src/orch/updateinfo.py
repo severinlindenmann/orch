@@ -266,7 +266,9 @@ def installed_since(at: float) -> bool:
         d = json.loads((addons.home() / "installed.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    p = d.get("pending") if isinstance(d, dict) else None
+    if not isinstance(d, dict):
+        return False
+    p = d.get("pending")
     if addons._sha_or_none(d.get("sha")) or not isinstance(p, dict):
         return False
     t = p.get("at")
