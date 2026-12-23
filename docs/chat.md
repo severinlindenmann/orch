@@ -32,7 +32,8 @@ Passwords: a password or key that a helper made is not written in the chat text.
 **Show** instead.
 
 What you or a helper write in a chat or a question is saved as written: orch does not check it for passwords, so a
-link or a key in a message never stops it. On the way to a phone a password in it is shown as `[hidden]`, and a
+link or a key in a message never stops it. One exception: when your answer to a question holds one API key or token that
+orch knows by its form, orch keeps it for that ticket and the answer shows only its name ([secrets.md](secrets.md)). On the way to a phone a password in it is shown as `[hidden]`, and a
 ticket made from such a chat leaves that line out. Ticket texts, evidence, files, sends to other workspaces and
 publish are still checked, and `orch ask` still refuses a question that asks a person for a password.
 
@@ -55,11 +56,9 @@ Every command also takes `--json` and `--by`. **You** means a person only. **Hel
 |---|---|---|---|
 | `orch chat say [text] [--new] [--chat ID] [--file NAME]... [--mention KIND:ID]... [--on KIND:ID] [--anyway] [--model M] [--fresh CHAT] [--id ID]` | write in Chat. `--file` names a file already attached to the Chat ticket. `--on` sets what a chat works on. `--fresh` (with `--new`) starts from another chat | You | no |
 | `orch chat say <text> --ticket T [--name NAME]` | write in a ticket's chat; its helper is told | You | no |
-| `orch chat reply <text> [--reply-to ID] [--ref KIND:VALUE]... [--summary LINE] [--follow Q]...` | the helper answers. `--ref` adds a card (`ticket:`, `reference:`, `file:`, `proposal:`, `connection:`); `--follow` adds up to 3 follow-up questions | Helper | yes, see note |
-| `orch chat reply ... --ref proposal:<title> [--about TEXT] [--done-when TEXT] [--step TEXT]...` | fill in the Make ticket card (up to 8 steps) | Helper | see note |
+| `orch chat reply <text> [--reply-to ID] [--ref KIND:VALUE]... [--summary LINE] [--follow Q]...` | the helper answers. `--ref` adds a card (`ticket:`, `reference:`, `file:`, `proposal:`, `connection:`); `--follow` adds up to 3 follow-up questions | Helper | yes |
+| `orch chat reply ... --ref proposal:<title> [--about TEXT] [--done-when TEXT] [--step TEXT]...` | fill in the Make ticket card (up to 8 steps) | Helper | yes |
 | `orch chat reply <text> --ticket T [--summary LINE]` | answer in a ticket's chat (plain text only) | Helper | no |
-
-Note: today orch refuses `--follow`, `--about`, `--done-when` and `--step` when the Chat helper uses them.
 
 ### Your chats
 
