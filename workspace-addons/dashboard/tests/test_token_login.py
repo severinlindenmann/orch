@@ -23,7 +23,8 @@ from orch_dashboard import actions, data, people, tokenlogin
 from orch_dashboard.server import make_server
 
 GATEWAY = "ws-orch.internal.severin.io"
-ACT = {"op": "answer", "args": {"ticket": "t_abc123", "question": "q1", "digest": "a" * 64, "answer": "x"}}
+# an action every signed-in person may do; answering a card reads whose card it is (ORCH-5001)
+ACT = {"op": "log", "args": {"ticket": "t_abc123", "text": "x"}}
 
 
 @pytest.fixture
@@ -639,16 +640,19 @@ def test_another_persons_click_without_the_page_key_is_refused(live, monkeypatch
     cookie, page, who = _other_signin(door, root, monkeypatch)
     calls.clear()
     body = {"op": op, "args": KEYLESS_ACTS[op]}
+    # testing a helper tool is the owner's alone since ORCH-4980: anybody else is told so, with the key or without
+    owner_only = op == "config.agent.test"
+    said = "Only the owner " if owner_only else "Sign in to "
     for key in (None, "x" * 43):
         st, _, text = req(port, "POST", "/api/act", body, cookie=cookie, page=key)
-        assert st == 403 and text.decode().startswith("Sign in to "), (op, key, st, text)
+        assert st == 403 and text.decode().startswith(said), (op, key, st, text)
     assert not calls
     st, _, text = req(port, "POST", "/api/act", body, cookie=cookie, page=page)
+    if owner_only:
+        assert st == 403 and text.decode().startswith(said) and not calls, (op, st, text)
+        return
     assert st != 403, (op, st, text)
     ran = [argv for argv in calls if any(str(a).startswith("human:") for a in argv)]
     assert not any("human:Severin" in argv for argv in calls)
-    # a helper test names no person; ticket.field stops earlier here (its add-on is not on in this workspace)
-    assert op in ("config.agent.test", "ticket.field") or (ran and all(who in argv for argv in ran)), (
-        op,
-        calls,
-    )
+    # ticket.field stops earlier here (its add-on is not on in this workspace)
+    assert op == "ticket.field" or (ran and all(who in argv for argv in ran)), (op, calls)

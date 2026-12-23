@@ -41,6 +41,11 @@
  if(options.has('many'))state.workspaces.push(...Array.from({length:46},(_,i)=>{const t=['Sales','Support','Finance','Research'][i%4],n=['Backend','Reports','Pricing','Website','Payroll','Newsletter'][i%6];
   return {...state.workspaces[0],id:'ws_many_'+i,name:t+' · '+n+' '+(1+Math.floor(i/12)),group:i%3?'g_work':'g_private',online:i%5!==2,last_seen:stamp,unread:i%7===3?i:0,orch_version:'33',phone_outdated:i%9===4,dashboard_url:i%4===1?null:'https://ws'+i+'.example.com'}}));
  if(options.has('pending'))state.workspaces[0].pending={description:'Campaigns and customer reports',tags:['team'],rev:1};
+ // Partners (ORCH-3384) and their links (ORCH-3386): one of every state a link can have.
+ const code=c=>Array(8).fill(c).join(' '),link=(id,ours,theirs,o)=>({id,mine:true,ours:ours&&{id:ours,name:state.workspaces.find(w=>w.id===ours)?.name},theirs:theirs&&{id:'ws_'+theirs.toLowerCase(),name:theirs},send:true,receive:true,their_send:true,their_receive:true,passes_out:true,passes_in:true,state:'live',refused:null,linked_before:false,...o});
+ state.partners=[{id:'pt_acme',name:'Acme AG',origin:'https://relay.acme.example',relay_id:'rl_acmeacme00',label:null,state:'active',shown:'connected',ours_ok:true,paused_us:false,paused_them:false,their_code:code('K8WD'),our_code:code('2MXA'),created_at:stamp,accepted_at:stamp,last_ok_at:stamp,last_fail:null,offers:1,
+  log:[{at:stamp,dir:'out',type:'text',result:'delivered',from:'ws_demo_a@rl_ours000000',to:'ws_procurement@rl_acmeacme00'},{at:stamp,dir:'in',type:'text',result:'refused',why:'no_link',from:'ws_support@rl_acmeacme00',to:'ws_demo_b@rl_ours000000'},{at:stamp,dir:'admin',type:'link',result:'ok',why:'both ways'}],
+  links:[link('fl_1','ws_demo_a','Procurement'),link('fl_2','ws_demo_b','Support',{receive:false,passes_in:false}),link('fl_3',null,'Engineering',{mine:false,send:false,receive:false,passes_out:false,passes_in:false,state:'offer'}),link('fl_4','ws_demo_b',null,{their_send:false,their_receive:false,passes_out:false,passes_in:false,state:'waiting_them'})]}];
  window.portalDemo=state;
  window.fetch=async(url,options={})=>{
   const u=new URL(url,location.href),path=u.pathname.replace('/admin/api',''),method=options.method||'GET',body=typeof options.body==='string'?JSON.parse(options.body):{};
@@ -50,6 +55,8 @@
    if(path==='/workspaces')value={items:state.workspaces};
    else if(path==='/old-browser-links')value={count:0,url:'https://relay.example/app',ends:null,ended:true};
    else if(path==='/history')value={items:[]};
+   else if(path==='/partners')value={items:state.partners,invites:[],blocks:[],our_code:code('2MXA')};
+   else if(path.startsWith('/partners/'))value=state.partners.find(p=>p.id===path.split('/')[2])||null;
    else if(path==='/version')value=state.version||{version:'0.2.0',commit:'1a2b3c4d',latest:'0.3.0',newer:true,checked_at:1796400000,command:'sudo /opt/orch/bin/orch-server-update relay'};
    // ORCH-3440: with limit the relay answers one page, searched and filtered (contracts/relay-signin.md, relay-api.md)
    else if(path==='/phones'){const sp=u.searchParams,named=p=>({...p,person_name:state.people.find(x=>x.id===p.person)?.name||null});if(!sp.has('limit'))value={items:state.phones.map(named),next:null};else{const word=(sp.get('q')||'').toLowerCase(),st=p=>p.paired===false?'waiting':p.online?'online':Date.parse(p.last_seen||0)<Date.now()-7*864e5?'away':'offline';

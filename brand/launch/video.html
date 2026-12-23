@@ -1,0 +1,75 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>orch demo video</title>
+<link rel="stylesheet" href="../tokens.css"><link rel="stylesheet" href="kit.css"></head><body><script src="parts.js"></script><script>
+// video.html?cut=wide (1920x1080, 79 s) or ?cut=tall (1080x1920, 30 s). seek(seconds) draws one frame; opened in a
+// browser it plays by itself. Every scene: [seconds, tone, caption, draw(t)] - t counts from the start of the scene.
+const TALL = new URLSearchParams(location.search).get('cut') === 'tall';
+const W = TALL ? 1080 : 1920, H = TALL ? 1920 : 1080, M = TALL ? 72 : 140;
+const ease = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+const inn = (t, from, d = .45) => { const e = ease((t - from) / d); return `opacity:${e.toFixed(3)};transform:translateY(${((1 - e) * 36).toFixed(1)}px)`; };
+const at = (l, t, html, css = '') => `<div class="abs" style="left:${l}px;top:${t}px;${css}">${html}</div>`;
+const typed = (s, t, cps = 26) => s.slice(0, Math.max(0, Math.floor(t * cps)));
+const term = (px, w, html) => `<div class="term" style="font-size:${px}px;width:${w}px;padding:${px * 1.3}px ${px * 1.5}px;border-radius:20px">${html}</div>`;
+const FW = W - 2 * M;                         // full width between the margins
+const BIG = TALL ? 210 : 300;
+
+const claim = t => at(M, TALL ? 520 : 250, `<div class="row" style="font-size:${BIG}px">${box(t > .5)}Done</div>`)
+  + (t > 1.6 ? at(M, TALL ? 820 : 640, `<h1 style="font-size:${TALL ? 88 : 96}px">says your AI agent.</h1>`, inn(t, 1.6)) : '');
+const doubt = t => at(M, TALL ? 520 : 250, `<div class="row" style="font-size:${BIG}px;opacity:.5">${box(0)}Done</div>`)
+  + at(M, TALL ? 820 : 640, `<h1 style="font-size:${TALL ? 88 : 96}px">But did the test run?</h1>`, inn(t, .2));
+const ticket = t => at(M, TALL ? 420 : 170, `<h1 style="font-size:${TALL ? 92 : 104}px;max-width:${FW}px">Nightly import stopped on Tuesday</h1>`, inn(t, 0))
+  + at(M, TALL ? 760 : 470, crop(...ASKED, FW), inn(t, .8));
+const split = t => at(M, TALL ? 480 : 250, crop(...TASKS1, FW), inn(t, 0));
+const cmd = 'orch check done PIL-3 c2', cmd2 = cmd + ' --command "pytest: 14 passed"';
+const refused = t => { const px = TALL ? 40 : 52, end = .3 + cmd.length / 26 + .4;
+  return at(M, TALL ? 520 : 260, term(px, FW, `<span class="dim">$</span> ${typed(cmd, t - .3)}\n${t > end ? `<span class="no">Refused:</span> ${TALL ? REFUSED.replace('only with', 'only\nwith') : REFUSED}` : ' '}${TALL && t > end ? '' : '\n '}`)); };
+const proven = t => { const px = TALL ? 40 : 52, end = .3 + cmd2.length / 32 + .4, c = TALL ? cmd2.replace(' --', ' \\\n  --') : cmd2;
+  return at(M, TALL ? 480 : 200, term(px, FW, `<span class="dim">$</span> ${typed(c, t - .3, 32)}\n${t > end ? '<span class="yes">Done:</span> Fix it, with a test' : ' '}`))
+    + (t > end + .6 ? at(M, TALL ? 860 : 630, `<div class="row" style="font-size:${TALL ? 130 : 180}px">${box(1)}14 passed</div>`, inn(t, end + .6)) : ''); };
+const TAP = TALL ? 2.6 : 6;                   // the finger lands on "Load them now"
+const ask = t => { const w = TALL ? 860 : 640, x = TALL ? (W - w) / 2 : 1120, y = TALL ? 280 : 120, k = (w - 20) / 390, up = 330;
+  const px = x + 10 + 114 * k, py = y + 10 + (552 - up) * k, hit = t >= TAP, r = ease((t - TAP) / .35), near = ease((t - TAP + .8) / .7);
+  return (TALL ? '' : at(M, 250, `<h1 style="font-size:104px">It touches production. So it asks you.</h1>`, `width:900px;${inn(t, 0)}`)
+      + (t > TAP + .4 ? at(M, 610, `<div class="row" style="font-size:104px">${box(1)}One tap.</div>`, inn(t, TAP + .4)) : ''))
+    + at(x, y, phone(w, up), inn(t, .2))
+    + (t > TAP - .8 ? at(px - 38, py - 38 + (1 - near) * 160, '', `width:76px;height:76px;border-radius:50%;background:rgb(255 255 255/.85);opacity:${(near * (hit ? 1 - r * .5 : 1)).toFixed(3)};transform:scale(${hit ? (.8 + .2 * r).toFixed(3) : 1});box-shadow:0 0 0 ${hit ? Math.round(46 * r) : 0}px rgb(97 213 184/.45)`) : ''); };
+const result = t => TALL ? at(M, 420, evidence(56, 38), inn(t, 0)) + at(M, 980, crop(...FILE, FW), inn(t, .9))
+  : at(M, 170, evidence(52, 34), `width:800px;${inn(t, 0)}`) + at(1000, 170, crop(...FILE, 780), inn(t, .9));
+const open = t => at(M, 100, crop(...RESULT, 1500), `left:210px;${inn(t, 0)}`);
+const decide = t => at(M, 150, `<h1 style="font-size:104px">You decide only what</h1>`) + ['costs money', 'touches production', 'goes public'].map((x, i) =>
+  t > .5 + i * .7 ? at(M, 330 + i * 150, `<div class="row" style="font-size:104px">${box(1)}${x}</div>`, inn(t, .5 + i * .7, .3)) : '').join('');
+const end = t => at(M, TALL ? 430 : 180, `<h1 style="font-size:${TALL ? 118 : 150}px;max-width:${FW}px">No evidence, not done.</h1>`)
+  + at(M, TALL ? 850 : 430, `<p style="font-size:${TALL ? 46 : 52}px;line-height:1.4;font-weight:500;max-width:${FW}px;text-wrap:balance">Open source. Runs on your own computer.<br>Built and tested with Claude Code. A working prototype.</p>`, inn(t, .5))
+  + at(M, TALL ? 1240 : 720, `<p style="font-size:${TALL ? 48 : 56}px;font-weight:700">github.com/severinlindenmann/orch</p>`, inn(t, 1)) + at(M, TALL ? 1420 : 860, logo(TALL ? 90 : 84), inn(t, 1));
+
+const WIDE_CUT = [
+  [4.5, 'mint', '', claim], [4, 'mint', '', doubt],
+  [8, 'dark', 'You write what you want, in one ticket.', ticket],
+  [7.5, 'dark', 'Your agent splits it into tasks and starts.', split],
+  [8, 'dark', 'It can’t tick a task off just by saying so.', refused],
+  [9.5, 'dark', 'So it runs the test and attaches the result.', proven],
+  [11, 'mint', '', ask],
+  [8, 'dark', 'Each task carries what shows it.', result],
+  [6.5, 'dark', 'You check one result, not a long chat.', open],
+  [6, 'mint', '', decide], [6, 'mint', '', end]];
+const TALL_CUT = [
+  [2.5, 'mint', '', claim], [2.5, 'mint', '', doubt],
+  [4.5, 'dark', 'It can’t tick a task off just by saying so.', refused],
+  [6, 'dark', 'It runs the test and attaches the result.', proven],
+  [5.5, 'mint', 'Production? It asks you. One tap.', ask],
+  [4.5, 'dark', 'Each task carries what shows it.', result],
+  [4.5, 'mint', '', end]];
+const CUT = TALL ? TALL_CUT : WIDE_CUT;
+window.SIZE = [W, H]; window.LENGTH = CUT.reduce((a, s) => a + s[0], 0);
+// Captions as text, for the .srt beside the video. Scenes without a caption bar say their words on the picture.
+const SPOKEN = new Map([[claim, '“Done”, says your AI agent.'], [doubt, 'But did the test run?'], [ask, 'It touches production, so it asks you. One tap.'],
+  [decide, 'You decide only what costs money, touches production or goes public.'], [end, 'No evidence, not done. orch: open source, runs on your own computer.']]);
+window.CAPTIONS = (() => { let a = 0; return CUT.map(([d, , c, f]) => { const x = [a, a + d, c || SPOKEN.get(f)]; a += d; return x; }); })();
+let last = '';
+window.seek = s => { let a = 0, i = 0; while (i < CUT.length - 1 && s >= a + CUT[i][0]) a += CUT[i++][0];
+  const [, tone, cap, draw] = CUT[i];
+  const html = `<div class="p ${tone}" style="width:${W}px;height:${H}px">${draw(s - a)}${cap ? at(M, TALL ? 1480 : 880, `<p style="font-size:${TALL ? 58 : 56}px;text-wrap:balance;font-weight:650;line-height:1.2;letter-spacing:-.03em;max-width:${FW}px">${cap}</p>`) : ''}</div>`;
+  if (html === last) return false; document.body.innerHTML = last = html; return true; };
+// keep every picture decoded, so no frame shows an empty card
+window.READY = Promise.all(['1-new', '2-tasks', '3-phone', '5-review'].map(n => { const i = new Image(); i.src = `shots/${n}.png`; (window.KEEP ||= []).push(i); return i.decode(); }));
+if (!navigator.webdriver) { const t0 = performance.now(); (function f() { seek(((performance.now() - t0) / 1000) % LENGTH); requestAnimationFrame(f); })(); } else seek(0);
+</script></body></html>
