@@ -230,7 +230,8 @@ def test_cli_signin_list_signout(two, run, monkeypatch):
 def test_a_start_env_carries_the_sign_in(two, new_ticket):
     mcpsignin.save_token(two, "docs", TOKEN)
     tid = new_ticket("x")
-    assert runs._mcp_env(two, tid) == {DOCS: TOKEN}
+    mcplist.hand_over(two, "claude", list(CLAUDE), "r_1")  # the start hands docs to its tool (ORCH-5165)
+    assert runs._mcp_env(two, tid, "r_1") == {DOCS: TOKEN}
 
 
 # ------------------------------------------------------------------------------- the sign-in flow

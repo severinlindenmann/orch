@@ -299,9 +299,7 @@ def _gateway_handoff(
         raise Refused("This helper cannot run through this kind of model gateway here.")
     _record_use(root, run, tid, credit["key"], program, "env")
     cfg = gateway.signed_in(cfg)  # a service principal: a fresh token per turn
-    names = [s["url_env"], s["token_env"], *s["models_env"].values(), s["headers_env"], *s["set"]]
-    # the names are written down: a helper this one starts does not run on its address and token (ORCH-5165)
-    h = Handoff(launchenv.mark_handed(gateway.helper_env(s, cfg, env), names))
+    h = Handoff(gateway.helper_env(s, cfg, env))
     h.secret = cfg["token"]
     return h
 

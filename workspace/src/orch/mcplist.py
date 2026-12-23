@@ -765,9 +765,7 @@ def hand_over(
     The names of the servers that really went to the tool are written down for the run (handed_in): only
     those bring their sign-in token into the helper's environment (ORCH-5165)."""
     given: list[str] = []
-    out = _hand_over(
-        root, name, argv, run, given, folder=folder, account_home=account_home, environ=environ
-    )
+    out = _hand_over(root, name, argv, run, given, folder=folder, account_home=account_home, environ=environ)
     with contextlib.suppress(Exception):  # nothing written down: no token goes
         f = handed_file(root, run)
         if given:

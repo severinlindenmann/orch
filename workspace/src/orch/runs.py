@@ -1027,7 +1027,13 @@ def _release_locked(root: Path, tid: str, rec: dict) -> None:
 
 
 def _drop_run_files(root: Path, run: str) -> None:
-    for leftover in (f"env-{run}.json", f"prompt-{run}.txt", f"hooks-{run}.json", f"mcp-{run}.json", f"mcp-handed-{run}.json"):
+    for leftover in (
+        f"env-{run}.json",
+        f"prompt-{run}.txt",
+        f"hooks-{run}.json",
+        f"mcp-{run}.json",
+        f"mcp-handed-{run}.json",
+    ):
         (run_dir(root) / leftover).unlink(missing_ok=True)  # files made for this run only
 
 
@@ -2947,7 +2953,11 @@ def start(
                 cmd,
                 cwd=root,
                 # a start from inside a helper: that helper's key, gateway and MCP tokens stay with it
-                env={**launchenv.without_handed(dict(os.environ)), "ORCH_ROOT": str(root), **diag.trace_env()},
+                env={
+                    **launchenv.without_handed(dict(os.environ)),
+                    "ORCH_ROOT": str(root),
+                    **diag.trace_env(),
+                },
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=errlog,
