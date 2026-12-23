@@ -684,14 +684,14 @@ def fix_now(root: Path, t: dict, q: dict, start_script) -> str:
 ALLOWED_NOW = "The script is allowed now, so this needs no answer. It runs at its next time."
 
 
-def allow(root: Path, name: str, given_key: str, by: str | None = None) -> None:
+def allow(root: Path, name: str, given_key: str, by: str | None = None, runs: str | None = None) -> None:
     """A person's yes for a script (scripts.allow), and the end of the cards it settles: an open failure card is
     about the script as it was before the yes, and it would hold the repeat (holds_repeat) until answered too."""
     from .loop import group_of, script_of
 
     argv = scripts.load(root).get(name) if isinstance(name, str) else None
     before = argv is not None and scripts.approved(root, name, argv)
-    scripts.allow(root, name, given_key, by)
+    scripts.allow(root, name, given_key, by, runs=runs)
     if before:
         return  # nothing new was allowed: a failure card stays the person's to answer
     for t in orchcli.tickets(root):

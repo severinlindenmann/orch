@@ -6182,6 +6182,14 @@ def answer(
     text = text.strip()
 
     person_click = by.startswith("human:") and (via != "cli" or not agent_tool())
+    kept = None  # ORCH-5203: the name of the key a person pasted into this answer, kept for the ticket
+    if person_click and decision is None:
+        from orch import keepkey
+
+        found = keepkey.in_answer(root, text)
+        if found and _new_to_question(root, tid, qid, found[1]):
+            if keepkey.keep_answer(root, found[0], found[1], tid, by):
+                kept, text = found[0], found[2]  # the ticket, its history and the helper see the name only
 
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
@@ -6224,6 +6232,13 @@ def answer(
             q["decision"], q["at"] = dict(decision), now()
         _release_wait(root, tid, ticket, qid)
         add_history(ticket, by, f"Answered {qid}: {ans}", via)
+        if kept:
+            add_history(
+                ticket,
+                by,
+                f"Kept {kept} as a key for this ticket: the answer says [key {kept}] where it was. "
+                f"The helper uses it with: orch secret env {kept} -- <command>",
+            )
         _ideas_left(ticket, q, decision, by)
         history.created("answers", q)  # the answer point: this question, as answered, is core's own
         # A click on the dashboard or a phone is a person even when that server was started from a helper's
@@ -6249,6 +6264,8 @@ def answer(
     except BaseException:
         if adding:
             chat_groups.add_done(root, tid, qid)
+        if kept and not _answer_names(root, tid, qid, kept):  # written already: the key stays
+            keepkey.drop_answer(root, kept, resolve(root, tid))
         raise
     q = res[1] if isinstance(res, tuple) else res
     if str(by).startswith("human:") and isinstance(q, dict):
@@ -6270,6 +6287,29 @@ def answer(
 
         startwhen.after_answer(root, tid, q, by)
     return res
+
+
+def _new_to_question(root: Path, tid: str, qid: str, value: str) -> bool:
+    """Is `qid` there, still without an answer, and without `value` in its own text or options? Asked before
+    a pasted key is kept for it (ORCH-5203): a key the question shows is on the ticket already."""
+    try:
+        t = load(root, resolve(root, tid))
+    except (Refused, OSError, ValueError):
+        return False
+    q = next((x for x in t.get("questions", []) if x.get("id") == qid), None)
+    if not isinstance(q, dict) or q.get("answer") is not None:
+        return False
+    return value not in json.dumps(q, ensure_ascii=False)
+
+
+def _answer_names(root: Path, tid: str, qid: str, name: str) -> bool:
+    """Does the saved answer of `qid` say [key <name>]? Unreadable counts as yes: a key is never lost."""
+    try:
+        t = load(root, resolve(root, tid))
+    except (Refused, OSError, ValueError):
+        return True
+    q = next((x for x in t.get("questions", []) if x.get("id") == qid), None)
+    return f"[key {name}]" in str((q or {}).get("answer") or "")
 
 
 def _asks_to_add(root: Path, tid: str, qid: str) -> bool:

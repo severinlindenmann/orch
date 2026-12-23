@@ -531,7 +531,16 @@ def test_only_changed_runs_are_read_and_pending_is_listed_once(ws, monkeypatch, 
     real = os.lstat
     monkeypatch.setattr(cli_record, "_LOOK_MANY", many)
     monkeypatch.setattr(cli_record, "_known", lambda root: names)
-    monkeypatch.setattr(cli_record.os, "lstat", lambda p, **k: (looks.append(str(p)), real(p, **k))[1])
+    # os.lstat is the whole process's: a thread an earlier test left behind looks at files too (a path made
+    # real is one look per part), so only the looks at this record count (ORCH-4837)
+    own = os.fspath(base)
+
+    def lstat(p, **k):
+        if os.fspath(p).startswith(own):
+            looks.append(str(p))
+        return real(p, **k)
+
+    monkeypatch.setattr(cli_record.os, "lstat", lstat)
     monkeypatch.setattr(cli_record, "_events", lambda root, runs, t, **k: (picked.extend(runs), ({}, []))[1])
     cli_record.events_since(root, datetime.now(UTC) - timedelta(hours=1))
     assert picked == ["r_old00002", "r_new00001"]
