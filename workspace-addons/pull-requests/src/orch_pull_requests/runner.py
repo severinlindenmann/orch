@@ -24,7 +24,10 @@ branch, in line order:
   most). It merges only after the group before it merged; when that one does not merge, its wait is stopped and
   its pull requests go back to the front without a try used, to run again from the base branch. Nothing that runs
   alone, is proved for a person or comes from a fork goes on top of another group, and nothing does while the
-  base branch is red.
+  base branch is red. A part of a group that was just red (the suspects first, or a half) gets the next group
+  BESIDE it, built on the base branch itself (ORCH-5336: such a part ended red in 9 of 11 cases on 22 and 23 Dec
+  and took the group on top with it): that one merges once the part ended without a merge, and goes back to
+  the front without a try used when the part merged first (the base branch moved under it).
 - its own checks first (ORCH-1377): an entry whose own checks still run waits in line in its place and holds up
   nobody; a red own check is run again ONCE per head by the queue; red again, it leaves the queue with the failed
   check and its first failing test. Red only because its jobs were cancelled (or timed out; CI's roll-up check
@@ -154,9 +157,15 @@ class Lead:
     sha: str
     done: threading.Event
     merged: bool = False
+    # the next group is built on the base branch, beside this one, not on top of it (ORCH-5336)
+    beside: bool = False
 
     def failed(self) -> str | None:
-        """For the follower's waiter: a reason to stop once the group before it ended without a merge."""
+        """For the follower's waiter: a reason to stop once the group before it ended without a merge. Beside
+        it, the other way round: a reason once this group merged, as the base branch moved under the follower."""
+        if self.beside:
+            moved = self.done.is_set() and self.merged
+            return f"the group {self.url} beside it merged first" if moved else None
         return (
             f"the group {self.url} before it was not merged"
             if self.done.is_set() and not self.merged
@@ -1128,7 +1137,8 @@ class Runner:
         if moved:  # pushed to since it was looked at: looked at again next round
             store.back_to_front(self.root, [e["url"] for e in moved], "it got a new commit; waits again")
             return self.group([e for e in batch if e not in moved], alone)
-        start = ahead.sha if ahead is not None else heads["base"]  # on top of the running group's commit
+        # on top of the running group's commit; beside a part of a red group: on the base branch itself
+        start = ahead.sha if ahead is not None and not ahead.beside else heads["base"]
         try:
             sha, included, conflicted = git.build(start, [(n, heads[str(n)]) for n in nums])
         except Refused as e:
@@ -1150,6 +1160,8 @@ class Runner:
         for e in apart:
             if ahead is not None:  # it conflicts with the group before it: a round of its own, no try used
                 why = f"it conflicted with the group {ahead.url} before it; waits again"
+                if ahead.beside:  # with the base branch or the others: looked at in a round of its own
+                    why = f"it conflicted in the group built beside the group {ahead.url}; waits again"
                 store.back_to_front(self.root, [e["url"]], why)
             elif alone:  # it conflicts with the base branch itself
                 line = f"{e['url']} conflicts with {base}: merge {base} into the branch by hand, push, add it again."
@@ -1296,7 +1308,8 @@ class Runner:
             return self._proof(repo, base, url, inside[0])
         if self._ahead is not None:
             for e in inside:
-                why = f"in the group {url}, checked on top of the group {self._ahead.url}"
+                how = "beside" if self._ahead.beside else "on top of"
+                why = f"in the group {url}, checked {how} the group {self._ahead.url}"
                 store.set_state(self.root, e["url"], RUNNING, why, group=url)
         o = self.wait_group(repo, base, url, branch, sha, inside)
         merged = bool(o.ok and o.status == "merged")
@@ -1435,7 +1448,8 @@ class Runner:
         what = f"the local check of the group commit {sha[:12]}"
         self.log(f"Red: {what}: {res.line} (" + ", ".join(f"#{e['number']}" for e in inside) + ")")
         if self._ahead is not None:  # on top of a running group: again from the base branch, no try used
-            why = f"{what} built on top of the group {self._ahead.url} was red; waits again"
+            how = "beside" if self._ahead.beside else "on top of"
+            why = f"{what} built {how} the group {self._ahead.url} was red; waits again"
             store.back_to_front(self.root, [e["url"] for e in inside], why)
             return []
         self.red_checks = frozenset(res.failed)
@@ -1470,7 +1484,7 @@ class Runner:
                 )
             if not self.may_follow(inside):
                 return self.wait_checks(repo, url, before, inside)
-            me = Lead(repo, base, url, sha, threading.Event())
+            me = Lead(repo, base, url, sha, threading.Event(), beside=self.red_part(inside))
             got: list = []
 
             def wait() -> None:
@@ -1572,14 +1586,22 @@ class Runner:
             return False
         return not self.red_base(inside[0]["repo"], inside[0]["base"])
 
+    @staticmethod
+    def red_part(inside: list[dict]) -> bool:
+        """This group is a part of a group that was just red (process marks its members): most likely red
+        again, so the next group is checked beside it, not on top of it (ORCH-5336)."""
+        return any(e.get("red") for e in inside)
+
     def follow(self, lead: Lead) -> None:
-        """Build the next group on top of the running one and check it at the same time."""
+        """Build the next group on top of the running one (beside it when it is a part of a red group) and
+        check it at the same time."""
         if lead.done.is_set():  # it ended already: the next round starts from the base branch
             return
         batch = self.next_batch(follow=lead)
         if not batch:
             return
-        self.log(f"Next group on top of {lead.url}: " + ", ".join(f"#{e['number']}" for e in batch))
+        how = "beside" if lead.beside else "on top of"
+        self.log(f"Next group {how} {lead.url}: " + ", ".join(f"#{e['number']}" for e in batch))
         self._since_lone += 1  # a round of its own for the lone ones' turn
         self._ahead = lead
         try:
@@ -1602,7 +1624,8 @@ class Runner:
         base branch in a round of their own, where a red run is split and counted as always."""
         good = self.check_members(inside, base)  # one that changed is settled there
         if good:
-            why = f"its group {url} was checked on top of another group and not merged ({o.line[:160]}); waits again"
+            how = "beside" if self._ahead is not None and self._ahead.beside else "on top of"
+            why = f"its group {url} was checked {how} another group and not merged ({o.line[:160]}); waits again"
             store.back_to_front(self.root, [e["url"] for e in good], why)
             self.log(f"Back in line, no try used ({why}): " + ", ".join(e["url"] for e in good))
         return []
