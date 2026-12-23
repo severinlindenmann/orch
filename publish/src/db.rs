@@ -416,6 +416,33 @@ pub fn file_use(c: &Connection, workspace: &str, except: &str) -> rusqlite::Resu
     )
 }
 
+/// The workspaces that can have running app code: those with the apps right, and those that still own an app
+/// with a process (losing the right does not stop it). Those that own one come first, then the oldest.
+pub fn app_workspaces(c: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare(
+        "SELECT id,rights,EXISTS(SELECT 1 FROM apps a WHERE a.workspace=workspaces.id AND a.stack!='static') AS owns
+         FROM workspaces ORDER BY owns DESC,created_at,rowid",
+    )?;
+    let mut out: Vec<String> = st
+        .query_map([], |r| {
+            let rights: String = r.get(1)?;
+            let rights: Rights = serde_json::from_str(&rights).unwrap_or_default();
+            Ok((r.get::<_, String>(0)?, rights.apps || r.get(2)?))
+        })?
+        .filter(|r| !matches!(r, Ok((_, false))))
+        .map(|r| r.map(|(id, _)| id))
+        .collect::<Result<_, _>>()?;
+    // a workspace that is being deleted: its apps run until the purge has stopped them
+    let mut st = c.prepare(
+        "SELECT DISTINCT workspace FROM apps WHERE stack!='static'
+         AND workspace NOT IN (SELECT id FROM workspaces) ORDER BY workspace",
+    )?;
+    for id in st.query_map([], |r| r.get(0))? {
+        out.push(id?);
+    }
+    Ok(out)
+}
+
 /// How many apps a workspace owns.
 pub fn app_count(c: &Connection, workspace: &str) -> rusqlite::Result<i64> {
     c.query_row(

@@ -249,7 +249,8 @@ pub fn check(c: &Connection, me: &str, msg: &mut Value) -> Res<Gate> {
     };
     let key = usable_key(c, me)?;
     let read_err = std::cell::RefCell::new(None);
-    let lookup = |id: &str| -> Option<String> { crate::msgsig::stored_digest(c, id, &read_err) };
+    let lookup =
+        |id: &str| -> Option<String> { crate::msgsig::own_stored_digest(c, id, me, &read_err) };
     let (outcome, v) = msgsig::relay_check(&env, me, &[key], lookup).map_err(refused)?;
     // a read error is never "not seen before" (fail closed)
     if let Some(e) = read_err.into_inner() {
@@ -345,7 +346,8 @@ pub fn check_v2(c: &Connection, me: &str, msg: &mut Value) -> Res<V2Check> {
     };
     let key = usable_key(c, me)?;
     let read_err = std::cell::RefCell::new(None);
-    let lookup = |id: &str| -> Option<String> { crate::msgsig::stored_digest(c, id, &read_err) };
+    let lookup =
+        |id: &str| -> Option<String> { crate::msgsig::own_stored_digest(c, id, me, &read_err) };
     let (outcome, v) = msgsig::relay_check_v2(&env, me, &[key], lookup).map_err(refused)?;
     if let Some(e) = read_err.into_inner() {
         return Err(e.into());

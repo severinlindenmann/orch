@@ -480,6 +480,8 @@ function loadArtifacts(t, selected, parentId = null) {
   artifactData.set(t.id, {...hit, busy:true});
   fetch('/api/artifacts/' + encodeURIComponent(t.id)).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
     const before = JSON.stringify(artifactData.get(t.id)?.data);
+    // a read that failed (the network blinked, the dashboard restarts) keeps the list already shown; the next read is due as usual
+    if (data == null && before !== undefined && before !== 'null') { artifactData.set(t.id, {at:Date.now(), data:JSON.parse(before)}); return; }
     artifactData.set(t.id, {at:Date.now(), data});
     if (JSON.stringify(data) === before) return;
     if (parentId) { if (route().kind === 'ticket' && ticketOf(route().id)?.id === parentId) subFilesRender(); return; }
@@ -1128,6 +1130,11 @@ async function taskEditSave(tid, cid) {
   if (mode === 'text' && (!value || value === task.text)) { taskEditEnd(); return; }
   taskEdit.busy = true;
   const r = mode === 'reason' ? await act('check.wont_do', {ticket:tid, check:cid, reason:value}) : await act('check.edit', {ticket:tid, check:cid, text:value, was:task.text});
+  if (taskEdit.tid !== tid || taskEdit.cid !== cid) {  // the person edits another task by now: that box stays as it is
+    locks.delete(taskEditKey(tid, cid));
+    if (!r.ok) window.orch.toast(changeError(r), 'error'); else render();
+    return;
+  }
   taskEdit.busy = false;
   if (!r.ok) { window.orch.toast(changeError(r), 'error'); return; }  // the field stays, with what was typed
   taskEditEnd();
@@ -2015,11 +2022,18 @@ function ticketEyeline(title, words, next) {
 function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
   const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
+  const ideas = array(q.ideas).filter(x => typeof x === 'string' && x.trim());
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
-    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, card ? ticketCardShown(t, q, card) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
-    card || snapshot ? null : ticketAfterAnswer(t));
+    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    card || ideas.length || snapshot ? null : ticketAfterAnswer(t));
 }
+// ORCH-4884: an ideas question (orch ask --idea) lists its ideas; they are sorted (Keep / Later / No) on its Review card.
+function ticketIdeasShown(t, q, ideas) {
+  return h('div', {className:'stack', 'data-key':'ideas-shown-' + q.id}, window.UI.docBox({rows:ideas.map(x => ({title:clean(x)}))}),
+    snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {className:'row'}, ticketCardLink(t, q)));
+}
+const ticketCardLink = (t, q) => h('a', {className:'btn outline sm', href:'#review?card=' + encodeURIComponent('core:q:' + t.id + ':' + q.id), 'data-key':'card-go-' + q.id}, 'Look and answer');
 // ORCH-2140 W3: what happens after the answer, true with and without a running helper.
 function ticketAfterAnswer(t) {
   const next = array(t.checklist).find(c => !c.done && !c.wont_do);
@@ -2037,7 +2051,7 @@ function ticketCardShown(t, q, card) {
   const tiles = window.UI?.cardShown ? window.UI.cardShown({card:{...card, preview:pv}, ticket:t.id}, {fileUrl:api ? api.fileUrl : () => ''}) : null;
   const sug = q.recommended === 'ok' ? 'Suggested: ' + (card.ok_label || 'Looks good') : q.recommended === 'no' ? "Suggested: Don't do" : '';
   const go = snapshot ? h('p', {className:'meta'}, 'Waiting for an answer')
-    : h('a', {className:'btn outline sm', href:'#review?card=' + encodeURIComponent('core:q:' + t.id + ':' + q.id), 'data-key':'card-go-' + q.id}, 'Look and answer');
+    : ticketCardLink(t, q);
   return h('div', {className:'stack', 'data-key':'card-shown-' + q.id}, tiles, card.why ? (window.UI?.moreText ? window.UI.moreText(clean(card.why)) : h('p', {className:'meta'}, clean(card.why))) : null, h('div', {className:'row'}, go, sug ? h('span', {className:'swipe-sug'}, sug) : null,
     array(q.links).filter(l => l && /^https?:\/\//i.test(String(l.url || ''))).slice(0, 5).map((l, i) => h('a', {className:'btn ghost sm', href:String(l.url), target:'_blank', rel:'noopener', 'data-key':'card-link-' + q.id + '-' + i}, iconEl('link'), clean(l.label)))));
 }
@@ -2332,7 +2346,8 @@ function ticketStripModel(t, run, fresh) {
   // ORCH-2140 W3: the question itself shows once, in its card below; the header only says since when it waits
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
-  if (s.word === 'Waiting') return m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.');
+  // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
+  if (s.word === 'Waiting' && !s.helper) return m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.');
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
@@ -3195,7 +3210,8 @@ function ticketStartWhenCard(t) {
     const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
     const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
     const other = tickets().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
-    const now = other ? (other.key || other.id) + ' is ' + window.DashHelpers.statusWord(other.status, other.started) + ' now.' : 'That ticket is not found here.';
+    // ORCH-5104: the word of that ticket's own chip: one that only waits is Waiting, never Needs you
+    const now = other ? (other.key || other.id) + ' is ' + statusWord(other) + ' now.' : 'That ticket is not found here.';
     const clear = async (start) => {
       const r = await act('ticket.patch', {ticket:t.id, data:{status:'ready'}, if_revision:t.revision});
       if (!r?.ok) return;
@@ -4123,12 +4139,12 @@ async function sendEmbedMessage(req) {
   embedSendBusy = true;
   try {
     const r = await sendAndStart(req.ticket, req.text);
-    reply(r.ok ? {type:'orch.send.done', ticket:req.ticket, delivered:r.delivered, queued:r.queued, started:r.started} : {type:'orch.send.failed', error:r.error});
+    reply(r.ok ? {type:'orch.send.done', ticket:req.ticket, delivered:r.delivered, queued:r.queued, started:r.started, busy:r.busy} : {type:'orch.send.failed', error:r.error});
   } finally { embedSendBusy = false; }
 }
 // The person's words to the agent on a ticket (`run.send`), and an agent started when none is on it (`run.start`):
 // the Factory page's Plan the run / Ask for changes, and the same buttons on Home and Review (ORCH-479).
-// {ok, delivered, queued, started} or {ok:false, error}.
+// {ok, delivered, queued, started, busy} or {ok:false, error}.
 async function sendAndStart(ticket, text) {
   const sent = await act('run.send', {ticket, text});
   if (!sent.ok) return {ok:false, error:String(sent.text || '').slice(0, 300)};
@@ -4141,9 +4157,35 @@ async function sendAndStart(ticket, text) {
   // words itself, and a second start would only be refused (422) and toast an error.
   const nothingOn = r.state === 'none' && !delivered;
   const started = nothingOn ? await act('run.start', {ticket}) : null;
-  return {ok:true, delivered, queued, started:!!started?.ok};
+  // busy: a helper is on the ticket, or every helper place is in use and the start waits in line (act: queued)
+  return {ok:true, delivered, queued, started:!!started?.ok, busy:!nothingOn || !!started?.queued};
 }
 addEventListener('message', e => { const req = embedSendRequest(e); if (req) sendEmbedMessage(req); });
+
+// Start helper on a Factory order whose helper stopped before the first draft (ORCH-5051): the shown shipped add-on page
+// names a ticket of ITS OWN and the dashboard runs `run.start`, the same start as Start helper on the ticket page.
+function embedRunRequest(e) {
+  const data = e && e.data;
+  if (!data || typeof data !== 'object' || data.type !== 'orch.run') return null;
+  const shown = shippedFrame(e);
+  if (!shown || typeof data.id !== 'string' || !EMBED_IDEA_ID.test(data.id)) return null;
+  if (typeof data.ticket !== 'string' || !EMBED_TICKET.test(data.ticket)) return null;
+  const t = ticketOf(data.ticket);
+  if (!t || t.id !== data.ticket || !t.ext || typeof t.ext !== 'object' || !t.ext[shown.addon]) return null;  // only its own tickets
+  return {...shown, id:data.id, ticket:data.ticket, clicked:personClicked()};
+}
+let embedRunBusy = false;  // one start at a time
+async function startEmbedHelper(req) {
+  const reply = msg => { try { req.frame.contentWindow?.postMessage({...msg, id:req.id}, '*'); } catch (_) { /* The page was left. */ } };
+  if (!req.clicked) return reply({type:'orch.run.failed', error:NO_CLICK});
+  if (embedRunBusy) return reply({type:'orch.run.failed', error:'Another helper is starting. Try again in a moment.'});
+  embedRunBusy = true;
+  try {
+    const r = await act('run.start', {ticket:req.ticket}, {quiet:true});  // the add-on page says what went wrong
+    reply(r.ok || r.queued ? {type:'orch.run.done', ticket:req.ticket, queued:!!r.queued} : {type:'orch.run.failed', error:String(r.text || '').slice(0, 300)});
+  } finally { embedRunBusy = false; }
+}
+addEventListener('message', e => { const req = embedRunRequest(e); if (req) startEmbedHelper(req); });
 
 // The Services add-on owns the process state. Read its CLI list; never infer running from a saved port.
 const ticketServiceRead = {at:0, pending:false, rows:[], error:false};

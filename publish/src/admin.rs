@@ -120,11 +120,18 @@ fn check(st: &State, h: &HeaderMap) -> ApiResult<()> {
     let t = h.get("x-orch-admin").and_then(|v| v.to_str().ok());
     match t {
         Some(t) if !st.cfg.admin_token.is_empty() && util::ct_eq(t, &st.cfg.admin_token) => Ok(()),
-        _ => Err(ApiError::new(
-            401,
-            "unauthorized",
-            "Missing or wrong admin token.",
-        )),
+        t => {
+            if t.is_some() {
+                static REFUSED: std::sync::Mutex<util::Refusals> =
+                    std::sync::Mutex::new(util::Refusals::new());
+                util::refused_key(&REFUSED, "admin");
+            }
+            Err(ApiError::new(
+                401,
+                "unauthorized",
+                "Missing or wrong admin token.",
+            ))
+        }
     }
 }
 
@@ -189,6 +196,13 @@ struct NewWs {
     rights: Option<Rights>,
 }
 
+/// ORCH-4841: see `apps::apps_taken`.
+fn apps_refused() -> ApiError {
+    ApiError::conflict(
+        "Only one workspace can have apps on this server, and another one has them. Turn Apps off here, or first turn Apps off there and delete its apps. Servers in container mode allow apps for every workspace.",
+    )
+}
+
 fn clean_tags(t: Vec<String>) -> ApiResult<Vec<String>> {
     util::valid_tags(&t).map_err(ApiError::invalid)
 }
@@ -207,14 +221,21 @@ async fn ws_create(St(st): St<State>, h: HeaderMap, body: Bytes) -> ApiResult<Re
         return Err(ApiError::invalid("The name must be 1-60 characters."));
     }
     let token = util::rand_token("orp_", 32);
+    let id = format!("ws_{}", util::rand_id(10));
+    // one lock from the check to the insert: two calls at once never both get the apps right
+    let c = st.db.lock().unwrap();
+    let taken = apps::apps_taken(&st, &c, &id)?;
+    if taken && b.rights.as_ref().is_some_and(|r| r.apps) {
+        return Err(apps_refused());
+    }
     let w = Workspace {
-        id: format!("ws_{}", util::rand_id(10)),
+        id,
         name: b.name.trim().into(),
         description: clean_description(&b.description)?,
         tags: clean_tags(b.tags)?,
         rights: b.rights.unwrap_or(Rights {
             files: true,
-            apps: true,
+            apps: !taken,
             permanent: false,
             public: false,
         }),
@@ -232,7 +253,8 @@ async fn ws_create(St(st): St<State>, h: HeaderMap, body: Bytes) -> ApiResult<Re
         look_by: (w.icon.is_some() || w.color.is_some()).then(|| "admin".to_string()),
         ..w
     };
-    db::insert_workspace(&st.db.lock().unwrap(), &w, &util::now())?;
+    db::insert_workspace(&c, &w, &util::now())?;
+    drop(c);
     let p = prompt(&st, &w, &token);
     Ok((
         StatusCode::CREATED,
@@ -288,6 +310,10 @@ async fn ws_patch(
         w.tags_by = "admin".into();
     }
     if let Some(r) = b.rights {
+        // only turning it on is refused: every other change of a workspace that has it still saves
+        if r.apps && !w.rights.apps && apps::apps_taken(&st, &tx, &id)? {
+            return Err(apps_refused());
+        }
         w.rights = r;
     }
     db::update_workspace(&tx, &w)?;
