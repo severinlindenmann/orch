@@ -1,14 +1,14 @@
 """One whole helper session on a spare computer, its commits back here (ORCH-5363; owner decision ORCH-4747).
 
 A helper session fills this computer's memory. A spare computer (a Linux or macOS machine the person reaches
-with `ssh <name>` and no password prompt) can take it: the files of the last commit go there, the agent
+with `ssh <name>` and no password prompt) can take it: the files of the last commit go there, the helper's
 command runs there, and what it commits comes back as commits in this folder. Push, pull request and the
 ticket stay here: a spare computer needs no orch, no GitHub login and no ticket store.
 
     python -m orch.spare add <name> <ssh host> [--sessions N]    a spare computer (N at once, default 2)
     python -m orch.spare remove <name>
     python -m orch.spare list                                    each computer: room now, or why not
-    python -m orch.spare run [--name <job>] [--env VAR]... -- <agent command...>   < prompt
+    python -m orch.spare run [--name <job>] [--env VAR]... -- <command...>   < prompt
 
 The limits, checked by a program before anything is sent (no AI call):
 - here: nothing uncommitted in this folder (the session starts from the last commit); at least HOME_MIN_MEM_GB
@@ -32,7 +32,7 @@ program in it is run. The job folder on the spare computer is removed once every
 something did not fit, it stays and the message names it.
 
 The list is `<orch folder>/spare-computers.json` (per person and computer, readable and fixable by hand).
-The agent is any command (R1.5). This replaces the bridge scripts of the sprint (R4.6).
+The helper is any command (R1.5). This replaces the bridge scripts of the sprint (R4.6).
 """
 
 from __future__ import annotations
@@ -635,7 +635,7 @@ def _list() -> int:
             print(f"{c['name']} ({c['ssh']}): " + (f"no room: {no}" if no else "has room") + f" · {facts}")
         else:
             print(f"{c['name']} ({c['ssh']}): {no}")
-    print("Next: python -m orch.spare run -- <agent command...> < prompt")
+    print("Next: python -m orch.spare run -- <command...> < prompt")
     return 0
 
 
@@ -650,10 +650,10 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--sessions", type=int, default=SESSIONS_DEFAULT, help="sessions at once there")
     sub.add_parser("remove", help="take a spare computer off the list").add_argument("name")
     sub.add_parser("list", help="each spare computer and its room now")
-    r = sub.add_parser("run", help="run an agent command there, from this folder's last commit")
+    r = sub.add_parser("run", help="run a helper's command there, from this folder's last commit")
     r.add_argument("--name", help="the job's name (default: this folder's name)")
     r.add_argument("--env", action="append", default=[], metavar="VAR", help="a variable the session gets")
-    r.add_argument("command", nargs=argparse.REMAINDER, help="-- <agent command...>")
+    r.add_argument("command", nargs=argparse.REMAINDER, help="-- <command...>")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "add":
@@ -671,7 +671,7 @@ def main(argv: list[str] | None = None) -> int:
             return _list()
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
         if not command:
-            raise Refused("Give the agent command after --: python -m orch.spare run -- <agent command...>")
+            raise Refused("Give the helper's command after --: python -m orch.spare run -- <command...>")
         return run(Path.cwd(), command, _stdin_bytes(), args.env, args.name)
     except (Refused, ValueError) as e:
         say(str(e))
