@@ -114,7 +114,8 @@ name (password or relay) works on tickets; the owner runs the computer.
   updates and every setting.
 - The page greys what they may not do, and the server refuses it with "Only the owner can …". The owner is the person
   with the sign-in link, or the owner on their own password or relay sign-in; the people list, the Web app switch and
-  an add-on from a link need the sign-in link.
+  an add-on from a link need the sign-in link. An add-on made in this workspace does not: the owner turns it on with
+  any sign-in of theirs (ORCH-5304).
 - One rule, not a table of rights: `EVERYONE_OPS` in `orch_dashboard/actions.py` lists what everyone may do; an action
   that is not on it is the owner's.
 
