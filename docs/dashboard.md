@@ -153,9 +153,9 @@ tokens file is removed once no such browser is left.
 
 ![A ticket](images/dashboard-ticket.png)
 
-The board has six columns: Backlog, Ready, Working, Waiting, Review, and Done. Done initially shows three tickets. Review cards offer **Mark done** and **Send back**. An agent's activity appears separately on its ticket; Start moves the card to Working immediately.
+The board has one row per state: Needs you, Review, Working, Waiting, To do, Backlog, Done, Won't do and Superseded. The last three start folded; one click shows them. Drag a card, or use its **⋯** menu, to move it. **Start** moves the card to Working at once.
 
-Settings ends with **Let helpers finish tickets**, off by default. Browser actions are recorded as a person, including when an agent started the dashboard.
+**Settings > What helpers may do > Finish its own tickets** says who marks finished work Done: Asks first (you review it) or Alone. Asks first is the default. Browser actions are recorded as a person, including when an agent started the dashboard.
 
 **References** holds tickets, web addresses, project files, and artifacts. Project text and image previews use stored references and the core's safe file reader. Files outside the project say **On this computer only** and remain text. Shared snapshots keep references but do not open files or artifacts.
 
@@ -184,12 +184,12 @@ width that the pane still sizes the helper's screen and no key goes. The bridge 
 
 ## Workspace look and the switcher
 
-Settings > General > **Workspace look** holds the icon and colour of this workspace, its description, and one switch. **Change** opens
-the picker: group chips (Recent, Suggested, then the ten groups of 100 icons), 12 colours plus Automatic (the colour comes from the
+Settings > **This workspace** holds the name, description, tags, icon and colour of this workspace. **Edit** changes the first
+three, **Suggest** fills them in for you to check. **Change** opens the icon picker: group chips (Recent, Suggested, then the ten groups of 100 icons), 12 colours plus Automatic (the colour comes from the
 name), and a preview (dashboard, phone, browser tab; dark and light). Save applies it at once: the dashboard, the browser tab
 (favicon and title "<name> · orch"), the phone, the relay and publish show it. An agent may pick a look too until a person has;
-a person's pick is never replaced by an agent. **Description**: Edit sends a proposal; it shows "Waiting for approval" until the owner approves it
-in the relay (or publish) admin page. **Show workspace name and icon on shared pages** is on by default and only a person can change it.
+a person's pick is never replaced by an agent. **Description** and tags: with a relay (or publish) connected, Save and send also proposes them there; the page says
+they wait until the owner of that server accepts them on its admin page. **Shared pages: show workspace name and icon** (Settings > Add-ons > Publish) is on by default and only a person can change it.
 The workspace box in the sidebar is a switcher: it lists the workspaces `orch status` knows on this computer (the ones running), with
 their badges; another one opens its dashboard in this tab. The dashboard only calls `orch look show|set|shared-pages|link-previews`,
 `orch status --json` and `orch <service> profile`; the signed-in user is the caller (`--by human:<user>`), never a request field.
