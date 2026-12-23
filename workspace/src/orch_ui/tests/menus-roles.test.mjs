@@ -128,6 +128,10 @@ test('a menu opened inside an open menu leaves that one open; a menu beside it s
   press(outer.children[1].children[1]);
   press(outside);
   assert.equal(outer.open, false, 'the outer menu stayed open after a press outside');
+  // the outer menu closes (its button, Escape): the one inside closes with it, so it is not open the next time
+  toggle(outer, true); toggle(inner, true);
+  toggle(outer, false);
+  assert.equal(inner.open, false, 'the inner menu stayed open inside the closed one');
   // two menus side by side: opening one closes the other, as before
   toggle(outer, true);
   toggle(beside, true);
