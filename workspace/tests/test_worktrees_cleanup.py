@@ -4,6 +4,7 @@ the decoy tests prove that nothing but this workspace's own, exactly-named copie
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -1815,3 +1816,124 @@ def test_uninstall_with_no_copies_leaves_no_copies_folder(repo, run):
     code, out, _ = run("uninstall")
     assert code == 0 and not copy.exists() and not copy.parent.exists()
     assert branches(repo) == [] and "Still there" not in out
+
+
+# ---------------------------------------------------------------- ORCH-5141: five bugs found by reading
+
+
+def test_a_copy_deleted_by_hand_is_made_again_at_the_next_start(repo):
+    """git still lists a copy whose folder a person deleted, and refused to make it again ("a missing but
+    already registered worktree"): the start then worked in the project folder. Its branch is kept."""
+    t = repo.tids[0]
+    p = make(repo, 0)
+    (p / "work.txt").write_text("saved\n")
+    git(p, "add", "-A")
+    git(p, "commit", "-qm", "work")
+    shutil.rmtree(p)
+    e = worktrees.create(repo, t)
+    assert e and Path(e["path"]) == p and (p / "code.py").is_file()
+    assert (p / "work.txt").read_text() == "saved\n"  # the same branch, with what was committed on it
+
+
+def test_the_note_of_a_trash_folder_deleted_by_hand_goes(repo):
+    """A removed copy that changed after it was saved stays for the person to look at. Once they deleted it,
+    Settings kept saying "1 removed copy changed after being saved" for ever: its note never went."""
+    make(repo, 0)
+    close(repo, repo.tids[0])
+    (entry,) = trash(repo)
+    age_trash(repo)
+    (entry / "late.txt").write_text("written after the copy was removed\n")
+    assert worktrees.empty_trash(repo) is False and worktrees.usage(repo)["changed"] == 1
+    shutil.rmtree(entry)
+    assert worktrees.empty_trash(repo) is True
+    assert worktrees.usage(repo)["changed"] == 0 and pending(repo)["trash"] == []
+    shutil.rmtree(entry.parent)  # no trash folder at all: a note left behind goes as well
+    worktrees._trash_note(repo, repo.tids[0], entry.name)
+    assert worktrees.empty_trash(repo) is True and pending(repo)["trash"] == []
+
+
+def test_a_note_of_a_trash_folder_that_is_there_stays(repo):
+    make(repo, 0)
+    close(repo, repo.tids[0])
+    (entry,) = trash(repo)
+    assert worktrees.empty_trash(repo) is False  # inside the day it waits
+    assert [i["name"] for i in pending(repo)["trash"]] == [entry.name]
+
+
+def test_a_done_ticket_opened_again_no_longer_says_its_work_waits(repo):
+    """Home showed "Apply the changes?" for a ticket in work again, and the click was refused ("Mark this
+    ticket done before bringing it back"). What keeps the copy and its branch does not change."""
+    from orch import needs
+
+    t = repo.tids[0]
+    p = make(repo, 0)
+    (p / "new.txt").write_text("work\n")
+    tickets.set_status(repo, t, "done", "human:test")
+    worktrees.sweep(repo)
+    assert tickets.load(repo, t)["work"]["bring_back"]["state"] == "waiting"
+    assert [r["ticket"] for r in needs.core_rows(repo) if r["kind"] == "copies:bring-back"] == [t]
+
+    tickets.set_status(repo, t, "active", "human:test")
+    assert "bring_back" not in tickets.load(repo, t)["work"]
+    assert [r for r in needs.core_rows(repo) if r["kind"] == "copies:bring-back"] == []
+    worktrees.sweep(repo)
+    assert p.is_dir() and branches(repo) == ["+", f"orch/{t}"]  # the copy and its work stay
+    assert worktrees._unmerged_done_work(repo, t)  # the keep rule still knows this work waits
+
+    tickets.set_status(repo, t, "done", "human:test")  # Done again: judged anew, the row is back
+    worktrees.sweep(repo)
+    assert tickets.load(repo, t)["work"]["bring_back"]["state"] == "waiting"
+    assert [r["ticket"] for r in needs.core_rows(repo) if r["kind"] == "copies:bring-back"] == [t]
+
+
+def test_a_done_ticket_that_is_dropped_keeps_saying_its_work_waits(repo):
+    """Only opening it again withdraws the answer: a dropped Done ticket's work still waits (kept)."""
+    t = repo.tids[0]
+    p = make(repo, 0)
+    (p / "new.txt").write_text("work\n")
+    tickets.set_status(repo, t, "done", "human:test")
+    worktrees.sweep(repo)
+    tickets.set_status(repo, t, "dropped", "human:test")
+    assert tickets.load(repo, t)["work"]["bring_back"]["state"] == "waiting" and p.is_dir()
+
+
+def test_no_cleanup_is_started_once_nothing_is_left_to_clean(repo, monkeypatch):
+    """The copies folder keeps its own .owner file and an empty trash, and the notes file stays (empty):
+    that counted as "something to clean", so every start, run end and status change started a cleanup
+    process, for ever."""
+    called = []
+    monkeypatch.setattr(worktrees, "_spawn_clean", lambda r, flag: called.append(flag))
+    t0, t1 = repo.tids[0], repo.tids[1]
+    make(repo, 0)
+    close(repo, t0)  # dropped: the copy goes to the trash, its merged branch goes
+    p = make(repo, 1)
+    (p / "new.txt").write_text("work\n")
+    close(repo, t1, "done")  # brought back, then removed
+    assert (repo / "new.txt").is_file() and branches(repo) == []
+    called.clear()
+    worktrees.schedule_sweep(repo)
+    assert called == ["--background"]  # two folders wait in the trash
+    assert empty(repo)
+    d = worktrees.copies_dir(repo)
+    assert sorted(x.name for x in d.iterdir()) == [".owner", ".trash"]
+    assert (repo / worktrees.REGISTRY_PENDING).is_file()
+    called.clear()
+    worktrees.schedule_sweep(repo)
+    assert called == []
+    make(repo, 2)  # a copy is there again
+    worktrees.schedule_sweep(repo)
+    assert called == ["--background"]
+
+
+def test_uninstall_names_the_removed_copies_that_still_wait_in_the_trash(repo, run):
+    """R8.5: a closed ticket's copy waits a day in the trash, which nothing empties once orch is gone from
+    the folder; `orch uninstall` left it there (a whole copy of the project) without a word."""
+    t = repo.tids[0]
+    p = make(repo, 0)
+    (p / "ignored.log").write_text("only here\n")
+    close(repo, t)
+    (waiting,) = trash(repo)
+    code, out, err = run("uninstall")
+    assert code == 0, out + err
+    assert waiting.is_dir()  # still inside its day: not deleted
+    assert f"({waiting.parent})." in out and "Delete that folder when you no longer need" in out

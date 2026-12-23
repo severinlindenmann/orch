@@ -787,12 +787,11 @@ def _create_inner(root: Path, ticket: str) -> tuple[dict | None, str]:
     why = _copies_folder(root, dest)
     if why:
         return None, why
+    # A copy somebody deleted by hand is still on git's list, and git then refuses to make it again ("a
+    # missing but already registered worktree"): git forgets its missing folders first, folder there or not.
+    _git(["worktree", "prune"], top, filters=False)
     if dest.exists() or dest.is_symlink():
-        _git(
-            ["worktree", "prune"], top, filters=False
-        )  # a copy somebody deleted by hand is still on git's list
-        if dest.exists() or dest.is_symlink():
-            return None, "That copy folder is already there."
+        return None, "That copy folder is already there."
     entry, why = _add_copy(root, ticket, top, rel, head, dest, bring_back=True)
     if entry is None:
         return None, why
@@ -4158,10 +4157,40 @@ def on_closed(root: Path, ticket: str) -> None:
         pass
 
 
+def _withdraw_waiting(root: Path, ticket: str) -> None:
+    """A Done ticket was opened again: "its work waits to be brought back" was the answer to that Done, and
+    the ticket no longer says it (Home showed "Apply the changes?" for a ticket in work, and the click was
+    refused: only a Done ticket's work is brought back). The next Done is judged anew. What keeps the copy
+    and its branch does not change: the local note that this work waits stays (_unmerged_done_work)."""
+    back = (tickets.load(root, ticket).get("work") or {}).get("bring_back") or {}
+    if back.get("state") != "waiting":
+        return
+    _mark(  # written first: the work is never without a record that it waits
+        root,
+        "kept",
+        ticket,
+        reason=str(back.get("reason") or ""),
+        reason_code=str(back.get("reason_code") or "waiting"),
+        bring_back=True,
+    )
+
+    def fn(t: dict):
+        work = t.get("work")
+        now = work.get("bring_back") if isinstance(work, dict) else None
+        if not isinstance(now, dict) or now.get("state") != "waiting" or t.get("status") in _DONE:
+            return tickets.NO_WRITE
+        del work["bring_back"]
+
+    tickets.apply_op(root, ticket, fn, by=tickets.SYSTEM)
+
+
 def on_status(root: Path, ticket: str, before: str | None, after: str | None) -> None:
     """A status change that starts or ends a review round (tickets.apply_op calls it after the ticket lock is
     released; never raises). Any change forgets the tip recorded for an earlier review; entering Review
     records the one shown now; leaving Done (reopened for more work) forgets the whole finished round."""
+    if before == "done" and after not in _DONE:
+        with contextlib.suppress(Exception):
+            _withdraw_waiting(root, ticket)
     try:
         if not _has_work(root, ticket) or _multi_ticket(root, ticket):
             return
@@ -4234,6 +4263,20 @@ def _changed_since(top: Path, since: float, cap: int = 100_000) -> bool:
     return False
 
 
+def _forget_trash_notes(root: Path, trash: Path) -> None:
+    """Drop orch's notes about trash folders that are not there any more (a person looked at a folder that
+    "changed after being saved" and deleted it by hand): the note would be counted for ever. A note is
+    written only after its folder was moved in, so one without a folder is never a move in progress."""
+    with contextlib.suppress(OSError, Refused):
+        doc = _pending(root)
+        there = [
+            i for i in doc["trash"] if _TRASH_NAME.fullmatch(i["name"]) and os.path.lexists(trash / i["name"])
+        ]
+        if len(there) != len(doc["trash"]):
+            doc["trash"] = there
+            _save_pending(root, doc)
+
+
 def _empty_trash_in(root: Path, wsdir: Path, deadline: float, grace: bool = True) -> bool:
     """Delete what is in <wsdir>/.trash (renamed copies whose work is saved on its branch). Only direct
     children named <ticket>-<8 hex>, never a link. With `grace` (every automatic run): an entry is
@@ -4244,6 +4287,8 @@ def _empty_trash_in(root: Path, wsdir: Path, deadline: float, grace: bool = True
     when the trash is empty."""
     trash = wsdir / TRASH
     if not trash.exists():
+        if grace:
+            _forget_trash_notes(root, trash)
         return True
     if _is_link(trash) or not trash.is_dir():
         return False
@@ -4252,6 +4297,8 @@ def _empty_trash_in(root: Path, wsdir: Path, deadline: float, grace: bool = True
         names = sorted(e.name for e in os.scandir(trash))
     except OSError:
         return False
+    if grace:
+        _forget_trash_notes(root, trash)
     doc = _pending(root) if grace else None
     notes = {i["name"]: i for i in doc["trash"]} if doc else {}
     dirty = False
@@ -4334,13 +4381,27 @@ def spawn_trash_clean(root: Path) -> None:
         pass
 
 
+def _holds_copies(d: Path) -> bool:
+    """The copies folder `d` holds something a cleanup could take: anything but orch's own `.owner` file and
+    an empty trash (both stay for as long as the workspace uses copies)."""
+    for e in os.scandir(d):
+        if e.name == ".owner":
+            continue
+        if e.name == TRASH and e.is_dir(follow_symlinks=False) and not any(True for _ in os.scandir(e.path)):
+            continue
+        return True
+    return False
+
+
 def schedule_sweep(root: Path) -> None:
     """Schedule cleanup without holding up starts, including branches whose copies vanished."""
     try:
         d = copies_dir(root)
-        pending = (d is not None and d.is_dir() and any(True for _ in os.scandir(d))) or (
-            root / REGISTRY_PENDING
-        ).exists()
+        pending = (
+            (d is not None and d.is_dir() and _holds_copies(d))
+            or any(_pending(root).values())
+            or bool(registry(root))  # a listed copy whose folder is somewhere else (the old place) or gone
+        )
         if not pending:
             with _scoped(root):
                 rc, refs, _ = _git(
@@ -4643,6 +4704,21 @@ def leave(root: Path) -> dict:
                         )
     except Exception:  # noqa: BLE001 - leaving never fails on the copies; what is there stays
         pass
+    with contextlib.suppress(Exception):
+        # Copies taken back in the last day wait in the trash (files git ignores are only there). Nothing
+        # empties it once orch is gone from this folder, so it is named like everything else that stays.
+        d = copies_dir(root)
+        trash = d / TRASH if d is not None else None
+        if trash is not None and not _is_link(trash) and trash.is_dir() and any(True for _ in os.scandir(trash)):
+            out["kept"].append(
+                {
+                    "ticket": None,
+                    "path": str(trash),
+                    "why": "copies of finished tickets that orch took back in the last day wait in a folder "
+                    "of their own",
+                    "command": "",
+                }
+            )
     with contextlib.suppress(Exception):
         d = copies_dir(root)
         if d is not None and not out["kept"] and d.is_dir() and not _is_link(d):
