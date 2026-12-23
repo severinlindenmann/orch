@@ -268,10 +268,11 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "relay": ('orch relay send Design "The report is ready"', "orch relay inbox"),
     "relay invite": (
         "orch relay invite web --folder ~/work/web --admin-url https://relay-admin.example.com",
+        "orch relay invite web --code --admin-url https://relay-admin.example.com",
     ),
     "relay connect": (
         "orch relay connect https://relay.example.com --workspace web",
-        "orch relay connect --paste",
+        "orch relay connect https://relay.example.com --code",
     ),
     "relay whoami": ("orch relay whoami",),
     "relay status": ("orch relay status",),
@@ -410,7 +411,7 @@ NEXT = {
     "relay move": "orch run status <ticket>  (its helper gets the message)",
     "relay link": "orch ticket show <ticket>  (their answers land there)",
     "publish invite": "open the folder in your helper; it is connected to publish.",
-    "relay invite": "open the folder in your helper; it is connected to the relay.",
+    "relay invite": "open the folder in your helper, or run the printed lines on the other computer.",
     "addon check": "fix what it lists, then: orch addon add <name>",
     "addon new": "write its commands in main.py, then: orch addon check ./.orch/own-addons/<name>",
     "config get": "change one: orch config set <key> <value>",

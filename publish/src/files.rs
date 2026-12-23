@@ -44,6 +44,15 @@ pub fn quota(
     stored: i64,
 ) -> ApiResult<()> {
     let (n, bytes) = db::file_use(c, ws, except)?;
+    // plain files on their way in hold their place already (ORCH-5069)
+    let (rn, rbytes) = st
+        .raw_reserved
+        .lock()
+        .unwrap()
+        .get(ws)
+        .copied()
+        .unwrap_or_default();
+    let (n, bytes) = (n + rn, bytes.saturating_add(rbytes));
     let max_files = st.cfg.workspace_max_files;
     if max_files > 0 && n + 1 > max_files {
         return Err(ApiError::new(
@@ -85,6 +94,12 @@ pub fn own_live(st: &State, w: &Workspace, id: &str) -> ApiResult<FileRow> {
                 .is_some_and(|e| e <= util::now().as_str())
             {
                 return Err(ApiError::gone("This link has expired."));
+            }
+            // ORCH-5069: its end is fixed, its content stays, and it has no chat preview
+            if f.raw_name.is_some() {
+                return Err(ApiError::conflict(
+                    "A plain download link cannot be changed. Delete it and share the file again.",
+                ));
             }
             Ok(f)
         }
@@ -181,6 +196,7 @@ pub fn upload(
         size,
         created_at: util::now(),
         expires_at: expires_at.clone(),
+        raw_name: None,
     };
     // checked again with the insert under one lock: parallel uploads of one workspace cannot all pass
     let stored_row = {
@@ -225,7 +241,8 @@ pub(crate) fn state_of(st: &State, id: &str) -> ApiResult<FileRow> {
     let c = st.db.lock().unwrap();
     let f = db::get_file(&c, id)?.ok_or_else(|| ApiError::not_found("No such file."))?;
     // ORCH-4010: the file of a deleted workspace is gone even before its blob is cleaned up
-    if db::get_workspace(&c, &f.workspace)?.is_none() {
+    // and a plain file has only its own address (`rawfiles`), never the page or the blob of an encrypted one
+    if f.raw_name.is_some() || db::get_workspace(&c, &f.workspace)?.is_none() {
         return Err(ApiError::not_found("No such file."));
     }
     drop(c);
