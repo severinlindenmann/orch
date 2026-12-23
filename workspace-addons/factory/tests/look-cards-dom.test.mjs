@@ -32,7 +32,7 @@ function kit({embedded = true} = {}) {
   win.parent = win;
   const doc = {documentElement: {dataset: {prefix: '/a/factory'}}, getElementById: () => new Node_('div'), createElement: t => new Node_(t), createTextNode: t => t};
   const head = js.slice(js.indexOf("'use strict';") + 13, js.indexOf('  function stopPage('));
-  const make = new Function('window', 'document', 'location', 'setTimeout', head + '\nreturn {lookCards};');
+  const make = new Function('window', 'document', 'location', 'setTimeout', head + '\nreturn {lookCards, shipWords};');
   return {...make(win, doc, {origin: 'http://x', hash: ''}, () => 0), posted, opened};
 }
 
@@ -138,4 +138,13 @@ test('W-056: initial failure has one Try again; later failures keep content and 
   await new Promise(r => setImmediate(r));
   assert.equal(k.notices.children.length, 0, 'unchanged home data still clears a failed refresh');
   assert.match(k.view.words(), /Last good page/);
+});
+
+test('the Put it live page says what Ship it does and how to undo it, other pauses do not (ORCH-5114)', () => {
+  const {shipWords} = kit();
+  const order = {id: ORDER, proposal: {ship: {does: 'Merges the reviewed page into develop.', undo: 'A revert task.'}}};
+  const [box] = shipWords(order, {stage: 'ship'});
+  assert.equal(box.words(), 'What putting it live does Merges the reviewed page into develop. Undo: A revert task.');
+  assert.deepEqual(shipWords(order, {stage: 'build'}), []);
+  assert.deepEqual(shipWords({id: ORDER, proposal: null}, {stage: 'ship'}), []);
 });
