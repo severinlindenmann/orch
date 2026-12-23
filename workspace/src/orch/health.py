@@ -975,11 +975,21 @@ def sign_in_command(helper: str) -> str | None:
     return r.get("sign_in") or (" ".join([r["command"][0], *renew]) if renew else None)
 
 
+def _never_asked(root: Path, agent: str) -> bool:
+    """This helper tool has a login check, and no result of it is saved here yet."""
+    helper = adapters.load(agent, root)["adapter"]
+    if not any(r["name"] == helper for r in helper_recipes()):
+        return False
+    rows = (last(root) or {}).get("items") or []
+    return not any(isinstance(r, dict) and r.get("name") == helper for r in rows)
+
+
 def refuse_signed_out(root: Path, agent: str, again: str) -> None:
     """ORCH-4887: a start somebody asked for on a helper tool that is signed out is refused with the waiting
     line and its next step (again: the start command). The saved result can be older than a sign-in just done
-    in a terminal, so this one login is asked again first (its status command, no AI call)."""
-    if not signed_out(root, agent):
+    in a terminal, so this one login is asked again first (its status command, no AI call). It is also asked
+    when nothing is saved about it yet: the first start right after orch init (ORCH-5285)."""
+    if not signed_out(root, agent) and not _never_asked(root, agent):
         return
     if not os.environ.get("ORCH_NO_HEALTH_CHECK"):  # tests: never the real tools
         with contextlib.suppress(Exception):  # a check that cannot run leaves the saved result

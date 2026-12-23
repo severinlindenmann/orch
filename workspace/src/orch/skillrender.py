@@ -291,6 +291,8 @@ def refresh_skills(root: Path, say: bool = True) -> list[str]:
             changed.append(name)
     if sync_github(root):
         changed.append(GITHUB_SKILL)
+    if changed:  # where links are not allowed (Windows) agents read copies: they get the new text too
+        harness.sync_copies(root, skills._skill_places(root), skip=skills.off_names(root))
     if changed and say:
         print(MESSAGE, file=sys.stderr)
     return changed
