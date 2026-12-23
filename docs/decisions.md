@@ -477,6 +477,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   Chromium that keeps its logins, one profile per workspace, a VNC view in the dashboard; only the cloud metadata
   address stays blocked, local addresses open. On a Mac its window starts minimised. Helpers never get its debugging
   port: orch's own door shows each one its own ticket's tabs. The walled browser per ticket stays as the later locked mode.
+- 2026-12-22 (ORCH-4737, owner): a person can choose up to **20** helpers (before: 10) for Helpers at once
+  (`workspace.live_max`) and Helpers working at once (`workspace.auto_max`). The defaults stay (no limit; 3), and only a
+  person raises them.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard

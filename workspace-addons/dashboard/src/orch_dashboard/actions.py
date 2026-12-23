@@ -811,26 +811,26 @@ def _prepare_set(a):
 
 
 def _live_set(a):
-    """Settings > Helper > Helpers at once: null = no limit, else 2 to 10; `orch config set workspace.live_max`."""
+    """Settings > Helper > Helpers at once: null = no limit, else 2 to 20; `orch config set workspace.live_max`."""
     _only(a, ("max",))
     if "max" not in a:
-        raise BadRequest("Pick No limit or a number from 2 to 10.")
+        raise BadRequest("Pick No limit or a number from 2 to 20.")
     v = a["max"]
     if v is None:
         return ["config", "set", "workspace.live_max", "none"], [], []
-    if type(v) is not int or not 2 <= v <= 10:
-        raise BadRequest("Pick No limit or a number from 2 to 10.")
+    if type(v) is not int or not 2 <= v <= 20:
+        raise BadRequest("Pick No limit or a number from 2 to 20.")
     return ["config", "set", "workspace.live_max", str(v)], [], []
 
 
 # ORCH-4150: the settings that were terminal-only, one op for all of them. Each key: what the page may send.
 # The core decides who may change it (orch.settingrules, `--by` the signed-in person); this only checks shape.
 SETTING_NUMBERS = {
-    "workspace.auto_max": (1, 10),
+    "workspace.auto_max": (1, 20),
     "workspace.background_max": (1, 64),
     "workspace.live_idle_minutes": (1, 10080),
     "workflow.prepare_daily_limit": (0, 500),
-    "workflow.dispatcher_helpers": (1, 10),
+    "workflow.dispatcher_helpers": (1, 20),
     "workflow.budget_cap_percent": (50, 100),  # ORCH-4520: the Queue tab's Use of the weekly budget
     "github.merge_per_hour": (1, 200),
     "github.pr_per_hour": (1, 200),
