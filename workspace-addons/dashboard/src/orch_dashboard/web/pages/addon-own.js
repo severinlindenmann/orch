@@ -11,6 +11,16 @@ const OWN_WAIT = 5000, OWN_MIN = 48, OWN_MAX = 4000, OWN_PER_SEC = 30, OWN_SAFE_
 const ownLive = new Map();     // host element -> its running frame
 const ownFailed = new Set();   // `<add-on>/<file>` that did not open; tried again on "Open it again"
 const ownKey = (id, file) => id + '/' + file;
+// A page that never stops working freezes the whole tab, and the same address would freeze the next one. So a note is
+// kept while a page opens; one still there at the next visit means it never got that far: orch draws the blocks.
+const OWN_NOTE = 'orch-own-opening';
+function ownNote(key, on) {
+  try {
+    const was = localStorage.getItem(OWN_NOTE) === key;
+    if (on) localStorage.setItem(OWN_NOTE, key); else if (was) localStorage.removeItem(OWN_NOTE);
+    return was;
+  } catch { return false; }
+}
 const OWN_COLOURS = {text:'--text', muted:'--text-muted', surface:'--surface', border:'--border', brand:'--brand', good:'--success', warn:'--warning', bad:'--danger'};
 
 // One message of a frame, checked: {kind, ...} or null.
@@ -60,6 +70,7 @@ function ownFrames(root, id) {
     const file = host.dataset.ownFile, live = ownLive.get(host);
     if (live) { live.update(); return; }
     if (ownFailed.has(ownKey(id, file))) { if (!host.childNodes.length) host.append(ownFailedCard(id, file, 'This piece did not open.')); return; }
+    if (ownNote(ownKey(id, file), false)) { ownFailed.add(ownKey(id, file)); paintAddon(id); return; }
     host.replaceChildren();
     ownMount(host, id, file);
   });
@@ -72,7 +83,8 @@ function ownMount(host, id, file) {
   frame.title = label + ': page designed in your workspace';
   frame.className = 'vb-frame';
   let ready = false, n = 0, sent = '', timer = 0, second = 0, count = 0, safeAt = 0, openAt = 0, loads = 0;
-  const end = () => { clearTimeout(timer); window.removeEventListener('message', onMessage); ownLive.delete(host); mounts.delete(host); };
+  const leave = () => ownNote(ownKey(id, file), false);
+  const end = () => { leave(); window.removeEventListener('pagehide', leave); clearTimeout(timer); window.removeEventListener('message', onMessage); ownLive.delete(host); mounts.delete(host); };
   const fail = () => { end(); ownFailed.add(ownKey(id, file)); host.replaceChildren(); if (shownAddon() === id) paintAddon(id); };
   // the wait counts only while the page is looked at: a hidden tab slows every frame down
   const wait = () => { clearTimeout(timer); timer = setTimeout(() => { if (!host.isConnected) end(); else if (document.visibilityState === 'hidden') wait(); else fail(); }, OWN_WAIT); };
@@ -96,12 +108,13 @@ function ownMount(host, id, file) {
     if (!m) return;
     if (m.kind === 'ready') { ready = true; update(true); }
     else if (m.kind === 'error') fail();
-    else if (m.kind === 'shown') { if (m.n === n) clearTimeout(timer); }
+    else if (m.kind === 'shown') { if (m.n === n) { clearTimeout(timer); leave(); } }
     else if (m.kind === 'height') frame.style.height = m.px + 'px';
     else ownAct(m, now);
   }
   function ownAct(m, now) {
-    if (shownAddon() !== id || document.visibilityState === 'hidden') return;
+    // another action still runs: drop it, else its question would open later, past these checks
+    if (shownAddon() !== id || document.visibilityState === 'hidden' || locks.has('addon-act')) return;
     if (document.querySelector('dialog[open]')) { openAt = now; return; }   // one question at a time
     if (navigator.userActivation?.isActive === false) return;
     const b = ownButton(OrchBlocks.viewButtons(addonViews[id]?.view?.blocks), m);
@@ -124,6 +137,8 @@ function ownMount(host, id, file) {
   // the one load is ours; a second one means the page moved itself somewhere else: it gets nothing more
   frame.addEventListener('load', () => { if (++loads > 1) fail(); });
   window.addEventListener('message', onMessage);
+  window.addEventListener('pagehide', leave);
+  ownNote(ownKey(id, file), true);
   frame.src = '/api/own-page/' + encodeURIComponent(id) + '/' + encodeURIComponent(file);
   host.append(frame);
   const live = {id, update:() => update(false), stop:end};

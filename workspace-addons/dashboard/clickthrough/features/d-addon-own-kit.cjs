@@ -125,6 +125,19 @@ module.exports = {
       await shot('own-page-not-open');
       await page.getByRole('button', { name: 'Open it again' }).click();
       await page.locator('.vb-frame').waitFor({ timeout: 5000 });
+
+      // ---- a page that never stops: its tab hangs, but the next visit is not caught again
+      fs.writeFileSync(file, '<script>orch.show(() => { for (;;); })</script>');
+      await open('#home');
+      yes('kit-own-page');
+      const stuck = await page.context().newPage();
+      await stuck.goto(base + '/#addon/kit-own-page', { waitUntil: 'commit' });
+      await page.waitForFunction(() => localStorage.getItem('orch-own-opening') === 'kit-own-page/page.html', null, { timeout: 20000 });
+      await page.waitForTimeout(1500);
+      await stuck.close({ runBeforeUnload: false });
+      await page.reload();
+      await open('#addon/kit-own-page');
+      await page.getByText('The own page did not open. Below is the same add-on, drawn by orch.').waitFor({ timeout: 20000 });
     } finally {
       for (const n of made) {
         try { orchAsPerson('addon', 'remove', n); } catch { /* not on */ }

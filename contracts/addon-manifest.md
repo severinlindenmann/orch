@@ -396,7 +396,8 @@ opaque origin, `default-src 'none'`, an empty `Connection-Allowlist`, no frames,
 `orch.show(fn)` gets the view's `data` (an object, at most 64 KB) now and at each change; `orch.act(verb, target)` asks for a
 button. It counts only when the current view offers exactly that button (`board` or `split`), and orch asks the person first
 unless the button says `safe: true`. `blocks` stay needed: orch writes what they call wrong above an own page, and draws them
-when the page fails or does not draw within 5 seconds, on a Home card and in older dashboards.
+when the page fails, does not draw within 5 seconds or did not finish opening the last time (a page that loops forever
+freezes its tab), on a Home card and in older dashboards.
 
 **One product:** the dashboard renders blocks with the orch design system only (tokens, the fixed icon set, motion, skeleton
 while loading, the same empty and error states and wording); add-on tabs sit in the same nav list as Tickets/Inbox, ordered by

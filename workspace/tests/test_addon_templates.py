@@ -158,6 +158,19 @@ def test_a_changed_own_page_is_shown_before_the_yes():
     assert any("read it in the folder" in ln for ln in small["diff"])
 
 
+def test_no_change_of_a_file_is_silent_on_the_card():
+    """New code comes before other files, a file the cap cuts is named, and odd line breaks are seen."""
+    m = {"name": "x", "permissions": {}}
+    got = addonown.changes(
+        {"zz.md": b"a\n" * 200}, {"zz.md": b"b\n" * 200, "page.html": b"<p>new</p>"}, None, m
+    )
+    assert "+<p>new</p>" in got["diff"] and "(not shown in full, read it in the folder: zz.md)" in got["diff"]
+    for old, new in ((b"a\nb", b"a\rb"), (b"a\nb", "a\u2028b".encode()), (b"a", b"a\n")):
+        assert addonown.changes({"main.py": old}, {"main.py": new}, None, m)["diff"], (old, new)
+    odd = "\n".join(addonown.changes({"main.py": b"a"}, {"main.py": "a\u2028b".encode()}, None, m)["diff"])
+    assert "<U+2028>" in odd
+
+
 @pytest.mark.parametrize("actions", [5, "x", {"a": 1}, [{"label": "Go", "action": "restart"}], [7]])
 def test_a_wrong_button_is_said_in_words_and_never_crashes(actions):
     b = {"type": "board", "items": [{"id": "a", "title": "A", "state": {"label": "Ok"}, "actions": actions}]}

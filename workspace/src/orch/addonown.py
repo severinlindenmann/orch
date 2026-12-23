@@ -51,7 +51,7 @@ DIFF_MAX_LINES = 120
 TEXT_EXT = {".py", ".toml", ".md", ".txt", ".json", ".html"}
 # control characters (a terminal escape could redraw the card) and bidi overrides (text that reads in another
 # order than it runs) never reach the card: each shows as a visible mark
-_HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+_HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]")
 
 
 def plain(text: str) -> str:
@@ -229,7 +229,7 @@ def _text_files(files: dict[str, bytes]) -> dict[str, list[str]]:
     for rel, data in files.items():
         if Path(rel).suffix in TEXT_EXT:
             try:
-                out[rel] = data.decode("utf-8").splitlines()
+                out[rel] = data.decode("utf-8").split("\n")  # only real lines: other breaks show as a mark
             except UnicodeDecodeError:
                 out[rel] = [_unread(data)]
         else:
@@ -245,10 +245,15 @@ def changes(old: dict[str, bytes], new: dict[str, bytes], old_m: dict | None, ne
     changed = sorted((k for k in set(old) & set(new) if old[k] != new[k]), key=_first)
     a, b = _text_files(old), _text_files(new)
     diff: list[str] = []
-    for rel in [*changed, *sorted(added, key=_first), *removed]:
+    part: list[str] = []  # files the cap keeps from being shown in full: named, never silent
+    for rel in [*sorted([*changed, *added], key=_first), *removed]:
         lines = difflib.unified_diff(a.get(rel, []), b.get(rel, []), f"a/{rel}", f"b/{rel}", lineterm="", n=2)
-        diff += [_cut(plain(ln)) for ln in lines]
+        new_lines = [_cut(plain(ln)) for ln in lines] or [f"{rel}: {_unread(new.get(rel, b''))}"]
+        if len(diff) + len(new_lines) > DIFF_MAX_LINES:
+            part.append(rel)
+        diff += new_lines
     cut = len(diff) > DIFF_MAX_LINES or any(ln.endswith(_CUT_MARK) for ln in diff)
+    diff = diff[:DIFF_MAX_LINES] + [f"(not shown in full, read it in the folder: {rel})" for rel in part]
     perms_old = (old_m or {}).get("permissions") or {}
     perms_new = new_m.get("permissions") or {}
     new_perms = {
@@ -263,7 +268,7 @@ def changes(old: dict[str, bytes], new: dict[str, bytes], old_m: dict | None, ne
         "added": added,
         "removed": removed,
         "changed": changed,
-        "diff": diff[:DIFF_MAX_LINES],
+        "diff": diff,
         "diff_cut": cut,
         "new_permissions": new_perms,
         "helper_text_changed": helper_changed,
