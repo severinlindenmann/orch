@@ -4,7 +4,7 @@
 // draws them: small on a wall tile, inside a session's chat, and on the ticket page; a click opens the big overlay.
 //   files     the ticket's result files (orch ticket artifacts), not the files the person attached themselves
 //   evidence  the files a step proved, a check run (command, exit, last output lines), a pull request, an address
-//   links     the pull requests and addresses on the ticket (its references)
+//   links     the pull requests and addresses on the ticket (its references): https and http, no other scheme
 // Text kinds (document, text, code, data, table, change) are read through /api/file once and kept for a while;
 // an archive's listing and a PDF's pages come from /api/file-info. A JSON file shaped {labels: [...], values: [...]}
 // is a chart. Everything else the widget shows by its address (picture, video, audio, PDF, web page in its frame).
@@ -85,8 +85,17 @@ function resultsLinkItem(url, ref = {}, ev = {}) {
   }
   let host = url;
   try { host = new URL(url).host; } catch { /* kept as written */ }
-  return {type:'link', name:title || host, meta:host, href:url, key:'url:' + url, at:ref.at || ev.at || ''};
+  const item = {type:'link', name:title || host, meta:host, key:'url:' + url, at:ref.at || ev.at || ''};
+  // 127.0.0.1 and localhost mean the viewer's own device: a link only when the dashboard is open on the workspace's own
+  // computer, elsewhere the address as plain words (ORCH-4849, the rule of places.js and of Chat > Files and links)
+  const P = globalThis.OrchPlaces;
+  if (P?.isLocal(url) && !P.isLocal(globalThis.location?.origin)) {
+    const address = url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+    return {...item, plain:true, name:title || address, meta:(title ? address + ' · ' : '') + 'Runs on the workspace\'s computer'};
+  }
+  return {...item, href:url};
 }
+const RESULTS_WEB = /^https?:\/\//i;  // the addresses that are results; a script address never is
 // Every result of one ticket as widget items, oldest first (the order they were made); files is the answer of
 // /api/artifacts/<id> ({files: [{name, size, mtime}]}) or null while it is not read yet.
 // withOwn: the files the person sent are results too (a live pane's Results show what was sent from its message box,
@@ -125,7 +134,7 @@ function resultsItems(t, files, withOwn = false) {
         if (shown) extra.name = shown;
         if (!own.has(file.name)) add(resultsFileItem(tid, file.kind, known || {name:file.name}, extra), task.id);
       } else if (kind === 'command' && (typeof ev.exit === 'number' || ev.output_tail)) runs.push(resultsRunItem(tid, task, ev, i));
-      else if ((kind === 'pr' || kind === 'url') && /^https:\/\//.test(String(ev.ref || ''))) {
+      else if ((kind === 'pr' || kind === 'url') && RESULTS_WEB.test(String(ev.ref || ''))) {
         // ORCH-2347: the reference of the same pull request gives the live state, also when the two addresses differ
         // in their tail (/files, #comment): one pull request reads the same in Results and References
         const same = u => { const m = RESULTS_PR.exec(String(u || '')); return m ? m[1].toLowerCase() + '/' + m[2] + '/' + m[3] : String(u || ''); };
@@ -142,7 +151,7 @@ function resultsItems(t, files, withOwn = false) {
   kept.forEach((r, n) => { if (n < kept.length - RESULTS_RUNS) r.stepOnly = true; add(r, r.step); });
   for (const r of resultsArr(t.refs)) {
     const url = r && typeof (r.url || r.ref) === 'string' ? (r.url || r.ref) : '';
-    if (r && (r.kind === 'url' || !r.kind) && /^https:\/\//.test(url)) add(resultsLinkItem(url, r));
+    if (r && (r.kind === 'url' || !r.kind) && RESULTS_WEB.test(url)) add(resultsLinkItem(url, r));
   }
   // files and runs first in the order made, then pull requests, then plain links
   const rank = it => it.type === 'link' ? 2 : it.type === 'pr' ? 1 : 0;
