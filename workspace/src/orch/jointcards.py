@@ -63,7 +63,10 @@ def _refs(text: str, prefix: str) -> tuple[list[str], list[tuple[str, str]]]:
             pull = (m["way"] or m["noun"]).lower() in ("pull", "pull request", "pr")
             number = m["url"] or m["num"]
             where = f" of {m['repo']}" if m["repo"] else ""
-            ref = ("pull" if pull else "issue", f"{'Pull request' if pull else 'GitHub issue'} #{number}{where}")
+            ref = (
+                "pull" if pull else "issue",
+                f"{'Pull request' if pull else 'GitHub issue'} #{number}{where}",
+            )
         parts.append(text[at : m.start()])
         refs.append(ref)
         at = m.end()
