@@ -2344,6 +2344,8 @@ def answer_for_owner(root: Path, tid: str, qid: str, digest: str, why: str, away
             q["decision"], answer = d, review._plain_answer(q, d)  # noqa: SLF001
         q["answer"], q["answered_by"], q["via"] = answer, REVIEWER, REVIEWER_VIA
         q["answered_at"] = now()
+        if "decision" in q:  # ORCH-5120: a decision has its time (`at`), as `answer` records a person's pick:
+            q["at"] = q["answered_at"]  # `orch review list --answered` shows and sorts by it
         _release_wait(root, tid, ticket, qid)
         add_history(ticket, REVIEWER, f"Answered {qid}: {answer}", REVIEWER_VIA)
         said = autoreview.AUTO_ANSWERED_LINE if away else ANSWERED_LINE
@@ -4807,7 +4809,7 @@ def _mark_wont_do(t: dict, cid: str, by: str, why: str = "") -> dict:
     "won't do?" question tied to the step)."""
     item = _item(t, cid)
     if item.get("done"):
-        raise Refused(f"{cid} is already done. Open it again first.")
+        raise Refused(f"{item['id']} is already done. Open it again first.")
     item["evidence"] = []
     _clear_doing(item)
     item["wont_do"] = True
@@ -4817,7 +4819,7 @@ def _mark_wont_do(t: dict, cid: str, by: str, why: str = "") -> dict:
         item.pop("reason", None)
     item.update({"by": by, "at": now(), "wont_by": by, "wont_at": now()})
     history.created("steps", item)  # the step mark is core's own (like check_start)
-    add_history(t, by, f"Marked {cid} as won't do")
+    add_history(t, by, f"Marked {item['id']} as won't do")
     return item
 
 
@@ -4913,7 +4915,8 @@ def check_record(
         add_history(
             t,
             by,
-            f"Recorded a check run for {cid}" + (f" (exit {exit_code})" if exit_code is not None else ""),
+            f"Recorded a check run for {item['id']}"
+            + (f" (exit {exit_code})" if exit_code is not None else ""),
         )
         return item
 
@@ -4938,7 +4941,7 @@ def check_note(root: Path, tid: str, cid: str, text: str, by: str) -> tuple[dict
         item = _item(t, cid)
         _refuse_if_wont_do(item, tid, cid)
         add_evidence(item, [ev])
-        add_history(t, by, f"Note on {cid}")
+        add_history(t, by, f"Note on {item['id']}")
         return item
 
     return apply_op(root, tid, op, by=by)
@@ -4995,27 +4998,30 @@ def check_edit(
             before = item.get("text")
             item["text"] = text.strip()
             # ORCH-240: the Activity shows the old and the new task text
-            add_history(t, by, f"Renamed {cid} (was: {_edit_snip(before)} | now: {_edit_snip(item['text'])})")
+            add_history(
+                t, by, f"Renamed {item['id']} (was: {_edit_snip(before)} | now: {_edit_snip(item['text'])})"
+            )
         if covers is not None:
             item["covers"] = covers
             if text is None:
-                add_history(t, by, f"Linked {cid} to Done when")
+                add_history(t, by, f"Linked {item['id']} to Done when")
         return item
 
-    expect = (f"checklist.{cid}.text", was) if was is not None else None
+    expect = None
+    if was is not None:  # ORCH-5120: the step as stored (c1), also when it was named by its number (1)
+        expect = (f"checklist.{_item(load(root, tid), cid)['id']}.text", was)
     return apply_op(root, tid, op, expect=expect, if_revision=if_revision, by=by)
 
 
 def check_move(root: Path, tid: str, cid: str, after: str, by: str) -> tuple[dict, dict]:
     def op(t):
         item = _item(t, cid)
-        _item(t, after)
-        if after == cid:
+        other = _item(t, after)  # ORCH-5120: either may be named by its plain number
+        if other is item:
             raise Refused("A check cannot follow itself.")
         t["checklist"].remove(item)
-        idx = next(i for i, c in enumerate(t["checklist"]) if c["id"] == after)
-        t["checklist"].insert(idx + 1, item)
-        add_history(t, by, f"Moved {cid} after {after}")
+        t["checklist"].insert(t["checklist"].index(other) + 1, item)
+        add_history(t, by, f"Moved {item['id']} after {other['id']}")
         return item
 
     return apply_op(root, tid, op, by=by)
@@ -5034,7 +5040,9 @@ def check_remove(root: Path, tid: str, cid: str, by: str) -> tuple[dict, dict]:
         add_history(
             t,
             by,
-            f"Removed step {cid} '{item['text']}' ({state}" + (f"; evidence: {proof})" if proof else ")"),
+            # the id as stored: _next_step_id reads this line, so the number is never handed out again
+            f"Removed step {item['id']} '{item['text']}' ({state}"
+            + (f"; evidence: {proof})" if proof else ")"),
         )
         return item
 
@@ -5053,13 +5061,13 @@ def check_reopen(root: Path, tid: str, cid: str, by: str) -> tuple[dict, dict]:
             for k in ("wont_do", "reason", "wont_by", "wont_at"):
                 item.pop(k, None)
             _clear_doing(item)
-            add_history(t, by, f"Reopened {cid}")
+            add_history(t, by, f"Reopened {item['id']}")
             return item
         proof = ", ".join(proof_label(e) for e in item.get("evidence", []))
         item["done"] = False
         item["evidence"] = []
         _clear_doing(item)
-        add_history(t, by, f"Reopened {cid}" + (f" (old evidence: {proof})" if proof else ""))
+        add_history(t, by, f"Reopened {item['id']}" + (f" (old evidence: {proof})" if proof else ""))
         return item
 
     return apply_op(root, tid, op, by=by)
@@ -5687,9 +5695,8 @@ def ask(
                 return NO_WRITE  # no new revision: no Conflict for a person's open editor (ORCH-3725)
         if check is not None:
             _item(ticket, check)
-        if start_when is not None and (
-            ticket.get("status") != "waiting" or ticket.get("waiting_on") != expect_wait
-        ):
+        if start_when is not None and expect_wait not in active_waits(ticket):
+            # ORCH-5120: any of its waits (`orch wait --also`), not only the one shown as waiting_on
             raise Refused("The ticket no longer waits on that ticket: nothing to ask.")  # ORCH-4060, locked
         quoted = None
         if said_ref:  # copied from the record itself, on the locked ticket (ORCH-2183)
@@ -6164,9 +6171,12 @@ def answer(
         # A click on the dashboard or a phone is a person even when that server was started from a helper's
         # session (its environment then shows an agent tool, which only says who runs the CLI). #1354.
         if person_click and _wont_do_yes(q, ans):
-            item = _item(ticket, q["check"])
-            if not item.get("done") and not item.get("wont_do"):
-                _mark_wont_do(ticket, q["check"], by, f"Answered yes to {qid}")
+            try:
+                item = _item(ticket, q["check"])
+            except Refused:
+                item = None  # ORCH-5120: the step was removed meanwhile: the answer is kept, nothing to mark
+            if item is not None and not item.get("done") and not item.get("wont_do"):
+                _mark_wont_do(ticket, item["id"], by, f"Answered yes to {qid}")
         return q
 
     adding = person_click and _asks_to_add(root, tid, qid)
@@ -6536,7 +6546,14 @@ def _clear_one(
             + ("; ".join(wait_words(x) for x in ws) if ws else "on nothing")
             + "."
         )
-    if all(match(x) for x in ws):
+
+    def held(ticket) -> bool:
+        """ORCH-5120: it waits on something `orch wait` did not set (an open question, its sub-tickets, a
+        held start): that wait stays when the last plain wait goes."""
+        cur = ticket.get("waiting_on")
+        return ticket.get("status") == "waiting" and isinstance(cur, dict) and not plain_wait(cur)
+
+    if all(match(x) for x in ws) and not held(t):
         return wait(root, tid, None, None, by, clear=True)
 
     def op(ticket):
@@ -6544,15 +6561,17 @@ def _clear_one(
         gone = [x for x in waits_of(ticket) if match(x)]
         if not gone:
             return NO_WRITE
-        ticket["waits"] = left
         cur = ticket.get("waiting_on")
-        if ticket["status"] == "waiting" and (not isinstance(cur, dict) or plain_wait(cur)):
+        if not left and not held(ticket):
+            raise Refused("The ticket changed meanwhile. Run it again.")  # the full clear is another write
+        ticket["waits"] = left  # an empty list goes in the write (settle_waits)
+        if left and ticket["status"] == "waiting" and (not isinstance(cur, dict) or plain_wait(cur)):
             ticket["waiting_on"] = wait_head(left)
         add_history(
             ticket,
             by,
             f"Wait {'; '.join(wait_words(x) for x in gone)} removed; it still waits "
-            + "; ".join(wait_words(x) for x in left),
+            + "; ".join(wait_words(x) for x in (left or [cur])),
         )
 
     return apply_op(root, tid, op, by=by)[0]
@@ -6697,6 +6716,13 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
         if not isinstance(w, dict) or set(w) - {"kind", "until", "ref"}:
             raise Refused("waiting_on is {kind, until} or {kind, ref}, or null.")
         w = waiting_value(str(w.get("kind")), w.get("ref"), w.get("until"))
+        if w["kind"] == "ticket":
+            try:  # a ticket that is not known here is taken, as before (the watcher asks about it later)
+                itself = resolve(root, w["ref"]) == load(root, tid)["id"]
+            except Refused:
+                itself = False
+            if itself:  # ORCH-5120: as `orch wait` refuses it (startwhen.check): nothing would ever wake it
+                raise Refused("A ticket cannot wait on itself. Pick the other ticket it should start after.")
     if obj.get("superseded_by") and obj.get("status", "dropped") != "dropped":
         raise Refused("superseded_by goes with the status dropped (Won't do).")
     other = superseded_value(root, tid, obj.get("superseded_by")) if "superseded_by" in obj else None
@@ -6720,6 +6746,11 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
             if k in obj:
                 _set_field(ticket, k, obj[k])
         if "waiting_on" in obj:
+            if w is not None and status != "waiting":
+                # ORCH-5120: it was dropped in silence two lines below, and the patch still said "changed"
+                raise Refused(
+                    'waiting_on goes with the status waiting: add "status": "waiting" to the patch.'
+                )
             ticket["waiting_on"] = w
         if status != "waiting":
             ticket["waiting_on"] = None
