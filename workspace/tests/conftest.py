@@ -138,6 +138,8 @@ def _snapshot_one(base: Path, files: dict) -> None:
 _REAL_AT_START, _TRACE_AT_START = _snapshot_real_tool_home()
 _PYTEST_TMP = Path(tempfile.gettempdir()).resolve()
 
+# no test starts the workspace's permanent process by the way (orch.resident); its own tests take this away
+os.environ["ORCH_NO_RESIDENT"] = "1"
 workspace_guard.start()  # the helper's ORCH_ROOT and friends are gone; writes into its workspace are refused
 
 

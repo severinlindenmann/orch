@@ -396,15 +396,16 @@ test('O-12 improved: a task is edited in place; what was typed survives render()
   c.window.orch.toast = (text, kind) => { if (kind === 'error') errors.push(text); };
   vm.runInContext(source.slice(source.indexOf('// A change request (origin'), source.indexOf('// "+ Add task"')), c);
   const nodes = n => n && typeof n === 'object' ? [n, ...n.children.flatMap(nodes)] : [];
-  const draw = () => { const all = c.taskRows(t).flatMap(nodes); return {all, title:all.find(n => n.attrs['data-key'] === 'task-title-c1'), input:all.find(n => n.tag === 'input'), row:all.find(n => n.attrs['data-key'] === 'task-c1')}; };
+  const draw = () => { const all = c.taskRows(t).flatMap(nodes); return {all, title:all.find(n => n.attrs['data-key'] === 'task-title-c1'), input:all.find(n => n.tag === 'input'), row:all.find(n => n.attrs['data-key'] === 'task-c1'), grip:all.find(n => n.attrs.className === 'menu-grip')}; };
   let ui = draw();
   assert.equal(ui.title.tag, 'button');
-  assert.equal(ui.row.attrs.draggable, 'true');
+  assert.equal(ui.grip.attrs.draggable, 'true');
+  assert.equal(ui.row.attrs.draggable, undefined, 'the words of a row can be marked');
   ui.title.onclick();
   ui = draw();
   assert.equal(ui.input.attrs['data-key'], 'task-edit-t_test-c1');
   assert.equal(ui.input.value, 'Try this');
-  assert.equal(ui.row.attrs.draggable, null, 'a row being edited is not dragged');
+  assert.equal(ui.grip.attrs.draggable, null, 'a row being edited is not dragged');
   ui.input.value = 'Try that'; ui.input.listeners.input(); ui.input.listeners.focusin();
   assert.ok(locks.has('task-edit-t_test-c1'), 'the field is not redrawn while it is used');
   ui = draw();  // the background refresh
