@@ -129,7 +129,8 @@ module.exports = {
     ].join('\n')).trim().split('\n').pop());
     await reload();
     const zipCard = page.locator(`article[data-drop="${zip.group}"]`);
-    await act('inbox.new', () => zipCard.getByRole('button', { name: 'New ticket' }).click());
+    await zipCard.locator('details.menu summary').click();  // ORCH-4702: New ticket is in the … menu
+    await act('inbox.new', () => zipCard.getByRole('menuitem', { name: 'New ticket' }).click());
     await zipCard.waitFor({ state: 'detached' });
     const kept = python(['from pathlib import Path', 'print([p.name for p in Path(".orch/tickets").glob("*/artifacts/handover.zip")])'].join('\n'));
     must(/handover\.zip/.test(kept), 'the zip is not on the new ticket: ' + kept);
