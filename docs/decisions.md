@@ -373,6 +373,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4890, owner pick A on q1; changes "one or two choices" of ORCH-3902): **up to three short answers on
+  Home.** A plain question (the core's one tap) with up to three answers of 60 letters together is answered in its
+  Needs you row, the suggested one marked Suggested, with the same 5 s Undo and the ticket page's send. More or longer
+  answers, cards and anything the one-tap rule keeps (money, sending, deleting, keys, starting) keep "Open to decide".
 - 2026-12-22 (ORCH-4718, owner picked "Full version" on q1): **no password check on what is written in a chat or a
   question.** Chat texts, chat names, chat cards, commands typed in a chat, questions with their options and answers
   and Run cards are saved as written, also with a publish link, a token or a password in them. A ticket made from
@@ -392,7 +396,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
-- 2026-12-22 (ORCH-4890, owner pick A on q1; changes "one or two choices" of ORCH-3902): **up to three short answers on
-  Home.** A plain question (the core's one tap) with up to three answers of 60 letters together is answered in its
-  Needs you row, the suggested one marked Suggested, with the same 5 s Undo and the ticket page's send. More or longer
-  answers, cards and anything the one-tap rule keeps (money, sending, deleting, keys, starting) keep "Open to decide".
+- 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
+  waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
+  in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
+  refused and forgotten. The ticket still says why it waits; a person's own start still goes ahead.
