@@ -187,3 +187,147 @@ def test_publish_stop_of_a_remote_app_is_not_a_service_change(workspace, monkeyp
     service_guard.command(workspace, "publish", "stop")  # no Refused
     with pytest.raises(cli.Refused):
         service_guard.command(workspace, "dashboard", "stop")
+
+
+# ---- ORCH-5169: two workspaces on one computer
+
+
+COMPUTER_WIDE = [c for c in COMMANDS if c[0] == "update" or c[:2] in (["addon", "add"], ["addon", "remove"])]
+
+
+def other_workspace(workspace):
+    live = workspace.parent / "live"
+    (live / ".orch").mkdir(parents=True)
+    busy(live, "helper")
+    return live
+
+
+@pytest.mark.parametrize("command", COMPUTER_WIDE)
+def test_computer_wide_change_refused_while_helpers_work_in_another_workspace(
+    workspace, effects, command, monkeypatch, capsys
+):
+    live = other_workspace(workspace)
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {live.resolve()})
+    assert cli.main(command) == 2
+    assert effects == []
+    err = capsys.readouterr().err
+    assert "while helpers work in another workspace" in err
+    assert "orch ask" in err
+
+
+@pytest.mark.parametrize("command", COMPUTER_WIDE)
+def test_pointing_orch_root_at_an_idle_workspace_does_not_lift_the_refusal(
+    workspace, effects, command, monkeypatch
+):
+    """The proof of the finding: a helper of the busy workspace sends the command to an idle one."""
+    live = other_workspace(workspace)
+    monkeypatch.chdir(live)
+    monkeypatch.setenv("ORCH_ROOT", str(workspace))
+    assert cli.main(command) == 2
+    assert effects == []
+
+
+@pytest.mark.parametrize("command", [c for c in COMMANDS if c not in COMPUTER_WIDE])
+def test_change_of_one_workspace_ignores_helpers_elsewhere(workspace, effects, command, monkeypatch):
+    live = other_workspace(workspace)
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {live.resolve()})
+    assert cli.main(command) == 0
+    assert effects
+
+
+def test_person_changes_the_computer_while_helpers_work_elsewhere(workspace, effects, monkeypatch):
+    live = other_workspace(workspace)
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {live.resolve()})
+    monkeypatch.delenv("ORCH_AGENT")
+    assert cli.main(["update", "--project-only"]) == 0
+    assert effects
+
+
+@pytest.fixture
+def two(tmp_path, monkeypatch, capsys):
+    """Workspaces A and B, a ticket in each, and this process inside a live helper run of A."""
+    ids = {}
+    for name in "AB":
+        root = tmp_path / name
+        (root / ".orch").mkdir(parents=True)
+        monkeypatch.chdir(root)
+        assert cli.main(["ticket", "new", f"ticket of {name}", "--json"]) == 0
+        ids[name] = json.loads(capsys.readouterr().out)["id"]
+    a, b = tmp_path / "A", tmp_path / "B"
+    monkeypatch.chdir(a)
+    assert cli.main(["run", "claim", ids["A"], "--by", "agent:claude", "--json"]) == 0
+    run = json.loads(capsys.readouterr().out)["run"]
+    monkeypatch.setenv("ORCH_AGENT", "claude")
+    monkeypatch.setenv("ORCH_RUN", run)
+    monkeypatch.setenv("ORCH_TICKET", ids["A"])
+    return SimpleNamespace(a=a, b=b, ticket_a=ids["A"], ticket_b=ids["B"], run=run)
+
+
+OTHER = [
+    lambda w: ["run", "claim", w.ticket_b],
+    lambda w: ["run", "claim", w.ticket_b, "--pid", str(os.getpid())],
+    lambda w: ["run", "start", w.ticket_b],
+    lambda w: ["secret", "env", "demo-key", "--", "true"],
+    lambda w: ["config", "set", "workflow.reviewer", "on"],
+    lambda w: ["resume"],
+    lambda w: ["update", "--project-only"],
+    lambda w: ["addon", "add", "relay", "--project-only"],
+]
+
+
+@pytest.mark.parametrize("command", OTHER)
+@pytest.mark.parametrize("how", ["ORCH_ROOT", "cd"])
+def test_run_of_another_workspace_cannot_claim_use_keys_or_change_settings(
+    two, effects, command, how, monkeypatch, capsys
+):
+    if how == "cd":
+        monkeypatch.chdir(two.b)
+    else:
+        monkeypatch.setenv("ORCH_ROOT", str(two.b))
+    settings = (two.b / ".orch" / "config.toml").read_bytes()
+    assert cli.main(command(two)) == 2
+    assert "belongs to another workspace" in capsys.readouterr().err
+    assert effects == []
+    assert runs.read(two.b, two.ticket_b) is None  # no claim was made in B
+    assert (two.b / ".orch" / "config.toml").read_bytes() == settings
+
+
+def test_run_of_another_workspace_may_still_read(two, monkeypatch, capsys):
+    monkeypatch.setenv("ORCH_ROOT", str(two.b))
+    for command in (["ticket", "list"], ["ticket", "show", two.ticket_b], ["run", "status", two.ticket_b]):
+        assert cli.main(command) == 0, command
+    assert "ticket of B" in capsys.readouterr().out
+
+
+def test_run_of_another_workspace_may_still_pause(two, monkeypatch):
+    """R8.6: the brake works from anywhere; turning automation back on does not."""
+    from orch import brake
+
+    monkeypatch.setenv("ORCH_ROOT", str(two.b))
+    assert cli.main(["pause"]) == 0
+    assert brake.paused(two.b)
+    assert cli.main(["resume"]) == 2
+    assert brake.paused(two.b)
+
+
+def test_run_in_its_own_workspace_is_not_refused(two):
+    assert service_guard.run_is_from_here(two.a)
+    assert not service_guard.run_is_from_here(two.b)
+    for cmd, sub in (("run", "claim"), ("secret", "env"), ("config", "set"), ("resume", None)):
+        service_guard.own_workspace(two.a, cmd, sub)  # no Refused
+
+
+def test_run_that_ended_still_counts_as_its_workspace(two, monkeypatch):
+    """A helper orch started keeps its run on the ticket after the claim is gone."""
+    from orch import tickets
+
+    tickets.run_started(two.a, two.ticket_a, two.run, "claude")
+    runs.release(two.a, two.ticket_a)
+    assert runs.read(two.a, two.ticket_a) is None
+    assert service_guard.run_is_from_here(two.a)
+    assert not service_guard.run_is_from_here(two.b)
+
+
+def test_no_run_means_no_workspace_check(two, monkeypatch):
+    monkeypatch.delenv("ORCH_RUN")
+    service_guard.own_workspace(two.b, "run", "claim")  # a person's own session, or an agent with no run
