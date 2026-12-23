@@ -820,7 +820,7 @@ def host_slot(first: bool = False):
         d = hostslots.folder()
         WORKERS = hostslots.limits(d)["workers"]
         say = lambda line: print(line, flush=True)  # noqa: E731
-        return hostslots.acquire("tests", "ci_light " + ROOT.name, say=say, d=d, first=first)
+        return hostslots.acquire("tests", "ci_light " + ROOT.name, say=say, d=d, first=first, workers=WORKERS)
     except Exception as e:  # noqa: BLE001 - the check runs anyway
         print(f"local check: host test slot not used ({e.__class__.__name__}: {e})", flush=True)
         return None
