@@ -283,6 +283,42 @@ def test_a_wait_core_did_not_start_is_asked_about_again_only_after_ten_minutes(w
     assert len(_wakes_calls(ws)) == 2
 
 
+def _in_line(ws, tid, **more):
+    d = ws / ".orch" / "run" / "pending"
+    d.mkdir(parents=True, exist_ok=True)
+    item = {"id": "i_1", "by": "agent:automation", "via": "slots", "text": "start", **more}
+    (d / f"{tid}.jsonl").write_text(json.dumps(item) + "\n")
+
+
+def test_the_line_for_a_free_place_is_looked_at_on_every_pass(ws):
+    """ORCH-4787: a free helper place was filled only by the full pass, every 5 minutes."""
+    add_ticket(ws, "t_line0001", status="ready")
+    s = Scheduler(ws)
+    s.tick(T(8))
+    assert _wakes_calls(ws) == []  # nobody in line: no process
+    _in_line(ws, "t_line0001")
+    (ws / "tend-wakes.json").write_text(
+        json.dumps({"paused": False, "queue": [{"ticket": "t_x"}], "actions": [{"action": "start"}]})
+    )
+    s.tick(T(8, 1))
+    assert len(_wakes_calls(ws)) == 1 and s.line_moves is True  # more in line: the next pass comes sooner
+    (ws / "tend-wakes.json").write_text(json.dumps({"paused": False, "queue": [{}], "actions": []}))
+    s.tick(T(8, 2))
+    assert len(_wakes_calls(ws)) == 2 and s.line_moves is False  # no place free: the usual minute
+    _in_line(ws, "t_line0001", delivered_at="2026-11-04T08:02:00Z")
+    s.tick(T(8, 3))
+    assert len(_wakes_calls(ws)) == 2
+
+
+def test_a_ticket_in_line_that_waits_for_a_time_asks_nothing(ws):
+    add_ticket(
+        ws, "t_line0002", status="waiting", waiting_on={"kind": "time", "until": "2026-11-04T09:00:00Z"}
+    )
+    _in_line(ws, "t_line0002")
+    Scheduler(ws).tick(T(8))
+    assert _wakes_calls(ws) == []
+
+
 def test_due_start_waits():
     from orch_automation.startwaits import due
 
