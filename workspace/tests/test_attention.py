@@ -109,6 +109,23 @@ def test_review_list_carries_the_group_and_filters_by_it(proj, run, new_ticket):
     assert "1 thing waits on you in Take your time." in out
 
 
+def test_review_list_names_the_set_beside_its_cards(run, new_ticket):
+    """ORCH-5058: cards asked with one `--group` name say it; a card alone in its set does not."""
+    for title, name in (("Four groups", "Settings"), ("One name", " settings "), ("Header", "Home look")):
+        args = ("--draft", title, "--then", "I ship it.", "--group", name, "--by", "agent:helper")
+        code, out, err = run("ask", new_ticket(title), "Is this right?", *args)
+        assert code == 0, out + err
+    code, out, err = run("review", "list")
+    assert code == 0, out + err
+    line = {
+        t: next(x for x in out.splitlines() if x.endswith(t) or f"{t}  (" in x)
+        for t in ("Four groups", "One name", "Header")
+    }
+    assert line["Four groups"].endswith("Four groups  (set: Settings)")
+    assert line["One name"].endswith("One name  (set: settings)")
+    assert "set:" not in line["Header"]
+
+
 def test_groups_never_change_what_passes_by_itself():
     # neither the Reviewer nor Away mode reads the groups: what passes by itself stays their own setting
     src = Path(attention.__file__).parent

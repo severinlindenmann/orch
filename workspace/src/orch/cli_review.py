@@ -12,6 +12,7 @@ import re
 import sys
 import tempfile
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -806,6 +807,10 @@ def _week(args, root: Path) -> None:
     )
 
 
+def _set_name(card: dict) -> str:
+    return " ".join(str(card.get("group") or "").split())
+
+
 def _list(args, root: Path) -> None:
     if getattr(args, "week", False):
         return _week(args, root)
@@ -833,6 +838,8 @@ def _list(args, root: Path) -> None:
         if not group:  # each Space's number as its Review tab says it, what has no card too
             in_spaces = _space_numbers(root)
     n = len(cards)
+    # ORCH-5058: the set a helper named (orch ask --group), said beside its cards when two or more of it wait
+    sets = Counter(_set_name(c).lower() for c in cards)
     lines, lane = [], None
     for c in cards:  # grouped as on the Review page (R2 A): what holds up work first, then by what you do
         ck = c.get("card_kind") or {}
@@ -840,8 +847,10 @@ def _list(args, root: Path) -> None:
             lane = ck.get("lane")
             lines.append(cardkinds.LANES.get(lane, ""))
         name = ck.get("name") or c["kind"]
+        of = _set_name(c)
         lines.append(
             f"  {c['ticket_key'] or c['ticket']}  {c['key']}  [{name}]  {c['card'].get('title', '')}"
+            + (f"  (set: {of})" if of and sets[of.lower()] > 1 else "")
         )
     where = f" in {attention.GROUPS[group]}" if group else ""
     # ORCH-3569: the Review page lists everything the one needs-you number counts; what has no card (a

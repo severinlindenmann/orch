@@ -631,11 +631,20 @@ function reviewCauseOf(it) {
   const title = reviewRowTitle(it).replace(/\s+/g, ' ').trim();
   return title && title !== 'Review' ? {key:'title:' + String(it.kind || '') + ':' + title.toLowerCase(), label:title} : null;
 }
+// ORCH-5058: the set a helper named (orch ask --group NAME); two or more waiting cards of it are one row under that name
+function reviewSetOf(it) {
+  const name = clean(it?.group || '').replace(/\s+/g, ' ').trim();
+  return name ? {key:'set:' + name.toLowerCase(), label:name} : null;
+}
 // {total, rows, all, from, more, back}: the waiting cards in the deck's order, five rows at a time; two or more cards
 // with one cause are one group row. The five shown are the ones that hold the card on screen when it changes.
 function reviewListModel(deck, follow = false) {
   const items = array(deck?.items), answers = deck?.answers || {}, cur = deck?.index;
   const waiting = items.map((it, i) => ({it, i, now:i === cur, cause:reviewCauseOf(it)})).filter(x => x.it && !answers[x.it.id]);
+  // a named set comes before the cards' own words; a card alone in its set is listed as if it had none
+  const sets = new Map();
+  waiting.forEach(x => { x.set = reviewSetOf(x.it); if (x.set) sets.set(x.set.key, (sets.get(x.set.key) || 0) + 1); });
+  waiting.forEach(x => { if (x.set && sets.get(x.set.key) > 1) x.cause = x.set; });
   const count = new Map();
   waiting.forEach(x => { if (x.cause) count.set(x.cause.key, (count.get(x.cause.key) || 0) + 1); });
   const rows = [], groups = new Map();
