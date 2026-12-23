@@ -45,7 +45,7 @@ import re
 import time
 from pathlib import Path
 
-from orch import adapters, keystore
+from orch import adapters, keystore, launchenv
 from orch.errors import Refused
 
 SPEND_LOG = "helper-spend.jsonl"
@@ -274,6 +274,7 @@ def handoff(root: Path, run: str, tid: str, name: str, credit: dict, env: dict, 
         raise Refused(f"The key {credit['key']} is not one short line, so it is not an API key.")
     out = {k: v for k, v in env.items() if k not in s["drop"] and k not in (s["fd_env"], s["env"])}
     out.update(s["set"])
+    out = launchenv.mark_handed(out, [s["env"] or s["fd_env"], *s["set"]])  # not for a helper it starts
     if s["env"]:
         out[s["env"]] = value
         h = Handoff(out)
@@ -298,7 +299,9 @@ def _gateway_handoff(
         raise Refused("This helper cannot run through this kind of model gateway here.")
     _record_use(root, run, tid, credit["key"], program, "env")
     cfg = gateway.signed_in(cfg)  # a service principal: a fresh token per turn
-    h = Handoff(gateway.helper_env(s, cfg, env))
+    names = [s["url_env"], s["token_env"], *s["models_env"].values(), s["headers_env"], *s["set"]]
+    # the names are written down: a helper this one starts does not run on its address and token (ORCH-5165)
+    h = Handoff(launchenv.mark_handed(gateway.helper_env(s, cfg, env), names))
     h.secret = cfg["token"]
     return h
 

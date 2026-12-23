@@ -478,16 +478,20 @@ def fresh(root: Path, name: str, *, now: float | None = None) -> tuple[str | Non
         return rec["access_token"], None
 
 
-def helper_env(root: Path, tid: str | None = None) -> dict[str, str]:
+def helper_env(root: Path, tid: str | None = None, only: set[str] | None = None) -> dict[str, str]:
     """The environment values one helper start gets: for every handed server with a sign-in, its token under
-    the name the handover wrote. Never raises; a server whose sign-in cannot be used is said once on the
-    ticket's history (when tid is given) and left without a token."""
+    the name the handover wrote. only: the servers this start really handed to its tool
+    (mcplist.handed_in); a server the handover left out for that tool brings no token (ORCH-5165). Never
+    raises; a server whose sign-in cannot be used is said once on the ticket's history (when tid is given)
+    and left without a token."""
     out: dict[str, str] = {}
     notes: list[str] = []
     try:
         from orch import mcplist
 
         servers = mcplist.handed(root)
+        if only is not None:
+            servers = {n: s for n, s in servers.items() if n in only}
         sources = _sources(root)
         got = refs(root, servers, sources)
         for name, ref in got.items():

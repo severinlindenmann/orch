@@ -734,6 +734,21 @@ def run_file(root: Path, run: str) -> Path:
     return runs.run_dir(root) / f"mcp-{run}.json"
 
 
+def handed_file(root: Path, run: str) -> Path:
+    from orch import runs
+
+    return runs.run_dir(root) / f"mcp-handed-{run}.json"
+
+
+def handed_in(root: Path, run: str) -> set[str]:
+    """The servers hand_over really gave to the tool of this run; none when it wrote nothing down."""
+    try:
+        doc = json.loads(handed_file(root, run).read_text(encoding="utf-8"))
+        return {n for n in doc["servers"] if isinstance(n, str)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
 def hand_over(
     root: Path,
     name: str,
@@ -746,7 +761,37 @@ def hand_over(
 ) -> tuple[list[str] | None, str | None]:
     """The argv of one helper start with orch's server list in it, and a note (None when everything went).
     A tool without `mcp_handover` (or whose installed version lacks the start option it needs) is left as it
-    is, with a note. Never raises: a start is never blocked by this."""
+    is, with a note. Never raises: a start is never blocked by this.
+    The names of the servers that really went to the tool are written down for the run (handed_in): only
+    those bring their sign-in token into the helper's environment (ORCH-5165)."""
+    given: list[str] = []
+    out = _hand_over(
+        root, name, argv, run, given, folder=folder, account_home=account_home, environ=environ
+    )
+    with contextlib.suppress(Exception):  # nothing written down: no token goes
+        f = handed_file(root, run)
+        if given:
+            from orch import runs
+
+            f.parent.mkdir(parents=True, exist_ok=True)
+            runs._atomic(f, json.dumps({"servers": sorted(given)}) + "\n", 0o600)
+        else:
+            f.unlink(missing_ok=True)
+    return out
+
+
+def _hand_over(
+    root: Path,
+    name: str,
+    argv: list[str] | None,
+    run: str,
+    given: list[str],
+    *,
+    folder: Path | None = None,
+    account_home: Path | None = None,
+    environ: dict | None = None,
+) -> tuple[list[str] | None, str | None]:
+    """hand_over's work; given: filled with the names that went to the tool, only when they did."""
     from orch import adapters
 
     if not argv:
@@ -794,6 +839,7 @@ def hand_over(
             doc = servers_json_doc(servers, auth) if fmt == "servers-json/1" else local_json_doc(servers)
             if not servers and not strict:
                 return argv, None
+            went = list(servers)
             f = run_file(root, run)
             f.parent.mkdir(parents=True, exist_ok=True)
             from orch import runs
@@ -814,6 +860,7 @@ def hand_over(
             table, skipped = toml_table(servers, own, strict, auth)
             if not table:
                 return argv, None
+            went = [n for n in servers if (table.get(n) or {}).get("enabled")]
             text = _toml(table)
             if len(text) > MAX_TABLE:
                 return (
@@ -830,6 +877,8 @@ def hand_over(
                 label, left_out(root, name, folder=folder, account_home=account_home, environ=environ)
             )
         )
-        return out, " ".join(n for n in notes if n) or None
+        note = " ".join(n for n in notes if n) or None
+        given += went  # last: nothing after this can fail and leave the argv without the servers
+        return out, note
     except Exception as e:  # noqa: BLE001 - a start is never blocked by the server list
         return argv, f"The workspace's MCP servers were not handed over: {str(e)[:200]}"

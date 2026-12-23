@@ -1027,7 +1027,7 @@ def _release_locked(root: Path, tid: str, rec: dict) -> None:
 
 
 def _drop_run_files(root: Path, run: str) -> None:
-    for leftover in (f"env-{run}.json", f"prompt-{run}.txt", f"hooks-{run}.json", f"mcp-{run}.json"):
+    for leftover in (f"env-{run}.json", f"prompt-{run}.txt", f"hooks-{run}.json", f"mcp-{run}.json", f"mcp-handed-{run}.json"):
         (run_dir(root) / leftover).unlink(missing_ok=True)  # files made for this run only
 
 
@@ -2946,7 +2946,8 @@ def start(
             proc = subprocess.Popen(
                 cmd,
                 cwd=root,
-                env={**os.environ, "ORCH_ROOT": str(root), **diag.trace_env()},
+                # a start from inside a helper: that helper's key, gateway and MCP tokens stay with it
+                env={**launchenv.without_handed(dict(os.environ)), "ORCH_ROOT": str(root), **diag.trace_env()},
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=errlog,
@@ -3121,23 +3122,33 @@ def workdir_for(root: Path, rec: dict | None, tid: str | None = None) -> Path:
 def _agent_environ(root: Path) -> dict:
     """The agent's environment: ours without ORCH_VIA and ORCH_ADDON. A page or an add-on that started the run
     is not where the agent's own changes come from. ORCH_ROOT (always overwritten) names the workspace, so an
-    agent working in a copy of the folder still writes to the real tickets."""
+    agent working in a copy of the folder still writes to the real tickets. When a helper starts this run,
+    what orch handed to that helper alone (its key, its gateway address and token, its MCP tokens) is left
+    behind (ORCH-5165)."""
     drop = ("ORCH_VIA", "ORCH_ADDON")
-    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env = {k: v for k, v in launchenv.without_handed(dict(os.environ)).items() if k not in drop}
     if os.name != "nt":  # a run started from a terminal app: none of its variables or folders (ORCH-3317)
         env = launchenv.without_terminal(env)
     return {**env, "ORCH_ROOT": str(root)}
 
 
-def _mcp_env(root: Path, tid: str) -> dict:
-    """ORCH-4406: the MCP sign-in tokens of the servers this start hands over, as env (refreshed
-    first; never in a file). Never blocks a start."""
+def _mcp_env(root: Path, tid: str, run: str) -> dict:
+    """ORCH-4406: the MCP sign-in tokens of the servers this start handed to its tool (mcplist.hand_over wrote
+    their names down for the run; a server it left out brings no token, ORCH-5165), as env (refreshed first;
+    never in a file). Never blocks a start."""
     try:
-        from orch import mcpsignin
+        from orch import mcplist, mcpsignin
 
-        return mcpsignin.helper_env(root, tid)
+        return mcpsignin.helper_env(root, tid, only=mcplist.handed_in(root, run))
     except Exception:  # noqa: BLE001
         return {}
+
+
+def _first_env(root: Path, tid: str, run: str) -> dict:
+    """What a run's wrapper starts its tool's environment with: ours (_agent_environ) plus this start's MCP
+    tokens, their names written down (launchenv.HANDED)."""
+    mcp = _mcp_env(root, tid, run)
+    return launchenv.mark_handed({**_agent_environ(root), **mcp}, mcp)
 
 
 def open_log(path: Path):
@@ -3453,8 +3464,7 @@ def _wrap(
     with contextlib.suppress(Exception):
         tickets.run_started(root, tid, run, name)
     env = {
-        **_agent_environ(root),
-        **_mcp_env(root, tid),  # before the tool's own settings and orch's names: never over them
+        **_first_env(root, tid, run),  # before the tool's own settings and orch's names: never over them
         **adapters.run_env(name, root),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
@@ -3718,8 +3728,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
     with contextlib.suppress(Exception):
         tickets.run_started(root, tid, run, name)
     env = {
-        **_agent_environ(root),
-        **_mcp_env(root, tid),  # before the tool's own settings and orch's names: never over them
+        **_first_env(root, tid, run),  # before the tool's own settings and orch's names: never over them
         **adapters.run_env(name, root),
         "ORCH_RUN": run,
         "ORCH_TICKET": tid,
