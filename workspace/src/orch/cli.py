@@ -1542,7 +1542,7 @@ def _branch(command: str):
 
 
 def _held_command(root: Path, text: str) -> tuple[str, bool] | None:
-    """The orch command a plain question holds, and whether a run card takes it; None when it holds none."""
+    """The orch command a plain question holds, and whether Run it now takes it; None when it holds none."""
     from orch import addons, runcard
 
     held = [m.group() for m in re.finditer(r"\borch [a-z][a-z-]+ [a-z][^`\n]*", text)]
@@ -1554,7 +1554,8 @@ def _held_command(root: Path, text: str) -> tuple[str, bool] | None:
 
 
 def _command_hint(t: dict, q: dict, held: tuple[str, bool]) -> str:
-    """ORCH-4855: a run card is named only for a command it takes; any other gets the step that works."""
+    """ORCH-4855: the hint fills in a command that Run it now takes. Any other orch command is for the
+    helper, or for a run card the person starts in the terminal (ORCH-4903); where it ends is unknown."""
     tid = t.get("key") or t["id"]
     back = f'orch ask {tid} "<reason>" --take-back {q["id"]}'
     if held[1]:
@@ -1563,9 +1564,9 @@ def _command_hint(t: dict, q: dict, held: tuple[str, bool]) -> str:
             f"a run card: orch ask {tid} \"<question>\" --run '{held[0]}' (then take this one back: {back})."
         )
     return (
-        "Hint: the question holds an orch command that no card runs by a click. If you may run it, run it "
-        f"and take this question back: {back}. If only the person may, the question must say: type it in a "
-        "terminal in the workspace folder."
+        "Hint: the question holds an orch command. If you may run it, run it and take this question back: "
+        f"{back}. If only the person may, make it a run card, which has Copy and Run in terminal: "
+        f'orch ask {tid} "<question>" --run "<command>" (then take this one back).'
     )
 
 
