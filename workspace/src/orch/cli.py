@@ -63,6 +63,22 @@ def _hint() -> str:
     return f"Clear ORCH_ROOT in this window only ({ways}), or point it at a folder with .orch in it."
 
 
+def _other_root(here: Path) -> str:
+    """When the folder this ran in is a workspace of its own: that it was left alone, and the line that works
+    there (a helper's ORCH_ROOT sent its commands in another workspace to its own one, ORCH-4460)."""
+    if not (here / ".orch").is_dir():
+        return ""
+    if _windows():
+        ways = ", ".join(f"{label}: {line}" for label, line in _clear_root_lines())
+        how = f"clear ORCH_ROOT in this window first ({ways})"
+    else:
+        how = "start the command with env -u ORCH_ROOT, for example: env -u ORCH_ROOT orch ticket list"
+    return (
+        f"\n  The workspace in {here} was not read or changed: ORCH_ROOT is set by whoever started this "
+        f"terminal or helper, and it wins over the folder you are in.\n  To work in {here}: {how}"
+    )
+
+
 def _env_root() -> Path | None:
     """ORCH_ROOT, when set and not empty (an empty value counts as unset): the workspace of whoever started
     this process (an agent in a copy of the folder must write to the real tickets). Strict: absolute, an
@@ -110,7 +126,7 @@ def _find_root() -> Path:
         _noted = True
         here = _walk_up()
         if here != env and not any(c in (here, *here.parents) for c in _copies_folders()):
-            print(f"Note: ORCH_ROOT sends this to {env}, not to {here}.", file=sys.stderr)
+            print(f"Note: ORCH_ROOT sends this to {env}, not to {here}.{_other_root(here)}", file=sys.stderr)
     return env
 
 
@@ -1689,6 +1705,13 @@ def run(args: argparse.Namespace) -> None:
             elif names := init_mod.recommended_names(root):
                 more.append(init_mod.optional_line(names))
                 text.append(more[-1])
+            for note in (
+                init_mod.reach_note(root),  # ORCH-4460: what the helper can not reach here
+                init_mod.passed_over_note(root),  # ORCH-4460: a helper it found is not signed in yet
+            ):
+                if note:
+                    more.append(note)
+                    text.append(note)
             text.append(init_mod.DETAILS)
         except (EOFError, KeyboardInterrupt):  # Ctrl-D / Ctrl-C at a question: no traceback
             raise init_mod.stopped(
