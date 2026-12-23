@@ -3295,7 +3295,8 @@ def human_env(root: Path, orch_bin: str) -> dict:
 
 
 SHARE_PIECE = 3 * 1024 * 1024  # raw bytes of one piece of a picked file; the page sends a file piece by piece
-SHARE_SECONDS = 960  # the most one upload to the sharing server may take (the server itself gives it 900 s)
+# The most one upload to the sharing server may take (500 MB; the server gives 900 s per 100 MB).
+SHARE_SECONDS = 4800
 _UPLOAD = re.compile(r"[0-9a-f]{32}")
 
 

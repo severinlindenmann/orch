@@ -114,8 +114,11 @@ publish/
 - SQLite `/var/lib/orch-publish/publish.db`: workspaces (name, description, tags, token hash, rights), files (id, workspace, size, expiry), apps.
 - Blobs: `/var/lib/orch-publish/files/<id>` (ciphertext only).
 - Apps: `/srv/orch-publish/apps/<name>/` (code), `/var/lib/orch-publish/apps/<name>/data` (DATA_DIR).
+- Bigger files (ORCH-5204): set `PUBLISH_MAX_FILE_MB` (500 is tried) and let the proxy in front pass 5 % more for
+  `/v1/files` (`request_body` in `deploy/publish.caddy`). The workspaces follow what the server says. The person who
+  opens the link needs about three times the file's size in free memory, as the browser decrypts it in one go.
 - Sweep every hour: deletes expired files and stops + removes expired apps. Env: `PUBLISH_MAX_FILE_MB` (100), `PUBLISH_DEFAULT_DAYS` (7), `PUBLISH_MAX_DAYS` (90).
-- Upload and storage limits (ORCH-4008): at most `PUBLISH_UPLOADS_AT_ONCE` (4) upload bodies (files and app bundles) are held in memory over all workspaces; a further one waits `PUBLISH_UPLOAD_WAIT_MS` (5000) for its turn, then gets 503 `busy`. One workspace reads at most `PUBLISH_UPLOADS_PER_WORKSPACE` (1; capped at a quarter of `PUBLISH_UPLOADS_AT_ONCE`, so a few workspaces cannot take every turn) uploads at once (a further one gets 429) and one app deploy (its place is taken before the bundle is read). An upload sending nothing for `PUBLISH_UPLOAD_IDLE_SECS` (30), taking longer than `PUBLISH_UPLOAD_SECS` (900), or past `PUBLISH_UPLOAD_GRACE_SECS` (30) averaging under `PUBLISH_UPLOAD_MIN_KBPS` (32) KB/s gets 408 (checked on the clock, so a trickle of bytes cannot hold a turn). 32 KB/s is about 0.26 Mbit/s: for honest workspaces on a weak uplink lower it, or 0 turns the floor off. An app bundle gives its turn back once read; it stays in memory through its deploy, one per workspace. Per workspace: `PUBLISH_WORKSPACE_MAX_FILES` (2000) files, `PUBLISH_WORKSPACE_MAX_MB` (5120) MB of stored file bytes and `PUBLISH_WORKSPACE_MAX_APPS` (20) apps; past them an upload or a new app gets 507 `quota_exceeded` (0 = no limit). The quota counts the stored blob bytes, never the size the client claims.
+- Upload and storage limits (ORCH-4008): at most `PUBLISH_UPLOADS_AT_ONCE` (4) uploads (files and app bundles) come in at the same time over all workspaces. A shared file goes to the disk as it comes in, whatever its size (ORCH-5204); an app bundle (up to 100 MB) is held in memory; a further one waits `PUBLISH_UPLOAD_WAIT_MS` (5000) for its turn, then gets 503 `busy`. One workspace reads at most `PUBLISH_UPLOADS_PER_WORKSPACE` (1; capped at a quarter of `PUBLISH_UPLOADS_AT_ONCE`, so a few workspaces cannot take every turn) uploads at once (a further one gets 429) and one app deploy (its place is taken before the bundle is read). An upload sending nothing for `PUBLISH_UPLOAD_IDLE_SECS` (30), taking longer than `PUBLISH_UPLOAD_SECS` (900) for each 100 MB, or past `PUBLISH_UPLOAD_GRACE_SECS` (30) averaging under `PUBLISH_UPLOAD_MIN_KBPS` (32) KB/s gets 408 (checked on the clock, so a trickle of bytes cannot hold a turn). 32 KB/s is about 0.26 Mbit/s: for honest workspaces on a weak uplink lower it, or 0 turns the floor off. An app bundle gives its turn back once read; it stays in memory through its deploy, one per workspace. Per workspace: `PUBLISH_WORKSPACE_MAX_FILES` (2000) files, `PUBLISH_WORKSPACE_MAX_MB` (5120) MB of stored file bytes and `PUBLISH_WORKSPACE_MAX_APPS` (20) apps; past them an upload or a new app gets 507 `quota_exceeded` (0 = no limit). The quota counts the stored blob bytes, never the size the client claims.
 - Start page (the bare address): says it is a private server, one line on what orch is and a "Get orch on GitHub" button. `ORCH_PUBLISH_OPERATOR_NAME`, `ORCH_PUBLISH_OPERATOR_ROLE` and `ORCH_PUBLISH_OPERATOR_URL` (http/https) add "This server is run by <name>, <role>" below it; without a name it shows "Made with orch.".
 
 ## Tests
@@ -514,14 +517,14 @@ For a program that cannot open a private link, such as a print shop's that fetch
   and does nothing without `--yes`; an agent asks the person first, for each file or for a batch with every file named.
 - Off for every workspace until the admin turns on "Plain download links" for it on the admin page. Turning it off stops
   its links at once (on again within their time, they work again).
-- One file up to 200 MB (encrypted files stay at 100 MB), 1 to 168 hours, never longer: it cannot be extended, replaced
+- One file up to 200 MB (encrypted files have their own limit, `PUBLISH_MAX_FILE_MB`), 1 to 168 hours, never longer: it cannot be extended, replaced
   or made permanent. `orch publish delete <id>` stops it. A download that already runs is finished.
 - Always a download, never shown as a page. A download that broke off can go on (`Range`, `curl -C -`).
 - It counts against the workspace's files and MB like every other file, from the moment the upload starts.
 - Big ones move to the S3 store like other files and are still sent through publish. Stop and expiry (hourly clean-up)
   delete the copy there too; the link itself ends on time.
 
-The proxy in front must let 200 MB through for `/v1/files/raw` only: see the two `request_body` lines in
+The proxy in front must let 200 MB through for `/v1/files/raw`: see the two `request_body` lines in
 `publish/deploy/publish.caddy` (an existing server's Caddyfile needs them once, by hand). The address is the only
 protection of the file, so keep it out of every log: publish never writes it, and the Caddy block has no access log (if
 you turn one on, add `log_skip /d/*`). Caddy's own error log names it when publish does not answer: the comment in
