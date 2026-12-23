@@ -2513,6 +2513,9 @@ function appAddresses(app, d, down) {
     status.textContent = done(dom);
     return true;
   };
+  // an app on the private network answers nothing on its own domain: its DNS entries are right already, so the
+  // server's reason is shown and no DNS guide (ORCH-5325)
+  const off = dom => !!dom && dom.status !== 'ready' && app.reach === 'private';
   const draw = () => {
     const rows = [];
     const plain = app.url || (app.link || '').split('?')[0];
@@ -2524,7 +2527,7 @@ function appAddresses(app, d, down) {
     const dom = app.domain;
     if (dom) {
       const ready = dom.status === 'ready';
-      const chip = h('span', {className:'chip ' + (ready ? 'success' : 'warning')}, ready ? 'Working' : 'Waiting for your DNS entries');
+      const chip = h('span', {className:'chip ' + (ready ? 'success' : 'warning')}, ready ? 'Working' : off(dom) ? 'Off on the private network' : 'Waiting for your DNS entries');
       const remove = button('Remove', 'ghost sm', async () => {
         await window.orch.close(d);
         settingsConfirm('Remove ' + dom.host + '?', dom.host + ' stops opening ' + app.name + ' at once. The default link stays.', '', 'Remove domain', async () => {
@@ -2542,7 +2545,8 @@ function appAddresses(app, d, down) {
     }
     const list = h('div', {className:'card', role:'list', 'aria-label':'Addresses'}, ...rows);
     const parts = [h('h3', {}, 'Addresses'), list];
-    if (dom && dom.status !== 'ready') parts.push(...guide(dom));
+    if (off(dom)) parts.push(h('p', {className:'meta'}, dom.problem || 'This app is on the private network now, so nothing answers on its own domain. Let anyone on the internet reach it and the domain works again, or remove the domain.'));
+    else if (dom && dom.status !== 'ready') parts.push(...guide(dom));
     else if (!dom && app.domains) parts.push(...addPart());
     box.replaceChildren(...parts, status, failed);
   };

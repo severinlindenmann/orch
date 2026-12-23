@@ -1482,6 +1482,19 @@ def domain_text(app: dict) -> str:
             f"{d['host']} works: {d.get('url') or 'https://' + d['host']} (the default link stays).\n"
             "Keep its TXT entry: the server looks it up again now and then."
         )
+    if app.get("reach") == "private":
+        # an app on the private network answers nothing on its own domain. Its DNS entries are right already:
+        # say why, never ask for the entries again (ORCH-5325)
+        why = (
+            _plain(str(d["problem"]), 400)
+            if d.get("problem")
+            else (f"{name} is on the private network now, so nothing answers on its own domain.")
+        )
+        return (
+            f"{d['host']} does not work right now.\n{why}\n"
+            f"Make the app public again: orch publish settings {name} --public\n"
+            f"Or remove the domain: orch publish domain {name} --remove"
+        )
     lines = [f"{d['host']} is waiting for its DNS entries."]
     if d.get("problem"):
         lines.append(_plain(str(d["problem"]), 400))
