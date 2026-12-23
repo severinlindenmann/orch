@@ -3,10 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
-- 2026-12-22 (ORCH-4619, owner): **a person signs in to an MCP server in one window, right where the person is** (Skills,
-  Home, the ticket, Chat; draft A). Nothing is kept before the person confirmed the account. When a sign-in runs out
-  and cannot be renewed, a helper's tool call waits 5 minutes for the person, then the helper goes on without the
-  server; it does not ask with a question card.
+- 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
+  cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
+  Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.
 - 2026-12-22 (ORCH-4620): **an MCP sign-in from another device comes back to an https address**, the workspace's own or
   the relay's, one per sign-in server and on the relay also per workspace, so no consent is shared between
   workspaces. Google: the Desktop client stays for the way back on the same computer; the https address needs a "Web
@@ -19,6 +18,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   `--note` are still scanned, and secret-looking files (dot files, keys, `credentials*.json`) stay left out of a
   folder and an app. Relay sends, evidence writes and `orch secret scan` keep the full content scan. Owner picked
   "remove completely" over "skip only media" (q1) and confirmed the R5.2 change (q2).
+- 2026-12-22 (ORCH-4619, owner): **a person signs in to an MCP server in one window, right where the person is** (Skills,
+  Home, the ticket, Chat; draft A). Nothing is kept before the person confirmed the account. When a sign-in runs out
+  and cannot be renewed, a helper's tool call waits 5 minutes for the person, then the helper goes on without the
+  server; it does not ask with a question card.
 - 2026-11-21 (ORCH-1036/ORCH-1273, owner): The workspace switcher keeps the person's own "Saved places" (dashboards,
   relay and publish pages) per browser and lists other networks because the person added them; this ends the 8 Nov
   rule that a workspace in another network is never listed. Places from a link are kept only after a tap; local
@@ -378,6 +381,14 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   its place, and the phone view sends a ticket's files byte for byte. The password check reads the metadata
   (compressed PNG text unpacked) instead of dropping it; a file it can not read whole is not sent, never cut.
   This replaces "no location metadata" of the 2026-12-08 phone video line.
+- 2026-12-22 (ORCH-4718, owner picked "Full version" on q1): **no password check on what is written in a chat or a
+  question.** Chat texts, chat names, chat cards, commands typed in a chat, questions with their options and answers
+  and Run cards are saved as written, also with a publish link, a token or a password in them. A ticket made from
+  such a chat leaves that line out. A chat text to the phones is never refused: a password leaves this computer only
+  as [hidden]. This narrows R5.2 for these texts only: ticket texts, evidence, files, relay sends to other
+  workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
+  Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
+  computer that wrote it stays as written, and sync does not pause for it.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard
@@ -388,3 +399,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.
   Known limit: a helper runs as the same user, so it could swap the files of a local server program and get that one
   program's key.
+- 2026-12-22 (ORCH-4787, owner: what the Manager does by hand becomes a fix in orch): **a free helper place is
+  filled within a minute.** The automation add-on's pass (every minute, no AI call) also moves the line for a free
+  place, not only a full `orch run tend`. While others wait in line, the session of a finished ticket ends after 2
+  quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
+  `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
+  rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.

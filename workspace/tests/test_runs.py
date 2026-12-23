@@ -945,7 +945,7 @@ def test_a_dropped_ticket_leaves_the_line_and_an_older_place_is_never_shown(proj
     tickets.set_status(proj, a, "dropped", "agent:helper")  # whoever closes it
     assert runs_live.waiting_line(proj) == []
     tickets.set_status(proj, b, "done", "human:tester")
-    _in_line(proj, b)  # a place written by an older orch for a ticket that is Done
+    runs.pending_add(proj, b, "human:tester", "event", "start", "slots")  # a place an older orch wrote
     assert runs_live.waiting_line(proj) == []
     assert runs_live.start_waiting(proj) == []
     assert not [i for i in runs.undelivered(proj, b) if i.get("via") == "slots"]
