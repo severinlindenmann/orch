@@ -38,6 +38,10 @@ subtle = "2"
 unicode-general-category = "0.6"
 unicode-normalization = "0.1"
 hmac = "0.12"
+# chat preview cards (src/card.rs): draws our own SVG; no pictures, no system fonts
+resvg = { version = "0.45", default-features = false, features = ["text"] }
+ttf-parser = "0.25"
+png = "0.17"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 
 [dev-dependencies]
