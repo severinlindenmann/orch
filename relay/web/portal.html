@@ -187,7 +187,7 @@ function renderReviews(){const box=reviewSheet&&reviewSheet.isConnected?reviewSh
  items.length?null:el('p',{class:'meta muted'},'Nothing left to review.'))}
 // ORCH-3440 (overview A): one "Needs you" list, one line each with what it is about and one button.
 let newProblems=0,newestProblem='',peopleCount=null,oldLinks={count:0};
-async function stopOldLinks(){if(!await confirmDialog('Stop all old browser links now?','Every browser that signed in with a link is signed out now. People sign in with their relay account where the workspace has the Web app on.','Stop old links'))return;const r=await api('/old-browser-links/stop','POST');oldLinks={count:0,ended:true};toast((r.stopped||0)+' old browser links stopped');await route()}
+async function stopOldLinks(){if(!await confirmDialog('Stop all old browser links now?','Every browser that signed in with a link is signed out now. People sign in with their relay account where the workspace has the Web app on.','Stop old links'))return;const r=await api('/old-browser-links/stop','POST');oldLinks={count:0,ended:true};const n=r.stopped||0;toast(n+(n===1?' old browser link stopped':' old browser links stopped'));await route()}
 function needsRows(){
  const rows=[],few=(list,n=3)=>list.slice(0,n).map(w=>w.name).join(', ')+(list.length>n?' and '+(list.length-n)+' more':'');
  const go=(label,href)=>el('a',{class:'btn outline sm',href},label);

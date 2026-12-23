@@ -68,8 +68,11 @@
   let rec = null;
   async function startRec(where) {
     if (V.rec) return stopRec(false);
+    if (startRec.asking) return; // a second press while the browser still asks for the microphone: one recording
+    startRec.asking = true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const dev = DEV, stream = await navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => { startRec.asking = false; });
+      if (DEV !== dev) { stream.getTracks().forEach((t) => t.stop()); return; } // signed out while the browser asked
       const type = ['audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
       const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined), parts = [];
       rec = { mr, stream, parts, where, drop: false, timer: setTimeout(() => stopRec(false), 115000) };
@@ -81,10 +84,15 @@
   }
   function stopRec(drop) {
     if (!rec) return;
-    rec.drop = drop; clearTimeout(rec.timer);
+    if (drop) { recDrop(); return render(); }
+    rec.drop = false; clearTimeout(rec.timer);
     try { rec.mr.stop(); } catch (_) { finishRec(rec); }
     rec.stream.getTracks().forEach((t) => t.stop());
-    if (drop) { rec = null; V.rec = null; V.recBusy = false; render(); }
+  }
+  // The recording is thrown away and the microphone let go, with nothing drawn (also at sign-out, signin.js).
+  function recDrop() {
+    if (rec) { rec.drop = true; clearTimeout(rec.timer); try { rec.mr.stop(); } catch (_) { /* not started */ } rec.stream.getTracks().forEach((t) => t.stop()); }
+    rec = null; V.rec = null; V.recBusy = false;
   }
   async function finishRec(r) {
     if (!r || r.drop) return;

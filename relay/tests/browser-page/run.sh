@@ -44,6 +44,8 @@ curl -fs "$PUB/health" > /dev/null || { echo "the relay did not answer on $PUB/h
 # ORCH-4140: the web app's sign-in and switch first (webapp.mjs), then the page itself (clickthrough.mjs).
 # the screens' rules first: plain cases, no browser (contracts/vectors/web-app-rules-v1.json)
 node --test "$here/../../web/app/rules.test.js"
+# the page's own script against a stand-in page, no browser: sign-out, read aloud, the microphone, waiting texts
+node --test "$here/../web-app-page-more.test.cjs"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
 for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat}; do node "$here/$s.mjs"; done

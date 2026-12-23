@@ -203,8 +203,11 @@
       }
     } catch (x) { if (x instanceof Cut) { P.flushing = false; return cut(); } } finally { P.flushing = false; }
     await outboxRead();
-    if (gone.length) toast(gone.length === 1 ? `A text could not be sent: “${firstLine(gone[0].text).slice(0, 60)}”. Write it again.` : `${gone.length} texts could not be sent. Write them again.`, true);
-    if (sent) { toast(sent === 1 ? 'Your waiting text was sent.' : `Your ${sent} waiting texts were sent.`); refresh(); } else render();
+    // one line for both: the page shows one line at a time, so "was sent" must not cover a text that was lost
+    const lost = !gone.length ? '' : gone.length === 1 ? `A text could not be sent: “${firstLine(gone[0].text).slice(0, 60)}”. Write it again.` : `${gone.length} texts could not be sent. Write them again.`;
+    const went = !sent ? '' : sent === 1 ? 'Your waiting text was sent.' : `Your ${sent} waiting texts were sent.`;
+    if (lost || went) toast([went, lost].filter(Boolean).join(' '), !!lost);
+    if (sent) refresh(); else render();
   }
   window.addEventListener('online', () => { outboxFlush(); });
 

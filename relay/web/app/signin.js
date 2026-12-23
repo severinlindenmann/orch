@@ -20,6 +20,10 @@
     get.dataset.download = ''; delete get.dataset.name;
   }
   function endSession(state) {
+    // what still runs stops too: a text being read aloud, the microphone, an open file; the person's settings go
+    recDrop(); speakStop();
+    if (V.view && V.view.src) URL.revokeObjectURL(V.view.src);
+    Object.assign(V, { view: null, pins: [], pinMode: false, pinEdit: null, settings: null, settingsAsked: false });
     webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
     DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer);
     Object.assign(D, { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false });
