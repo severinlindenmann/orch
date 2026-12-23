@@ -1609,9 +1609,23 @@ def load_sessions(root: Path) -> list[dict]:
                 row.update(title="Sign-in", signin=True)  # a sign-in card's window in front (ORCH-865)
             if isinstance(t.get("bound_to"), str) and (b := _bound(root, t["id"])):
                 row["bound"] = b
+            if kind != "terminal" and (qs := _open_questions(root, t)):
+                row["questions"] = qs
             found[(kind, num)] = row
     order = list(SESSION_TITLES)
     return [found[k] for k in sorted(found, key=lambda k: (order.index(k[0]), k[1]))]
+
+
+def _open_questions(root: Path, t: dict) -> list[dict]:
+    """The open questions of a session without a ticket (ORCH-4704): its ticket is hidden, so the live page reads
+    them here, each with its digest, as a ticket's own questions."""
+    raw = t.get("questions") if isinstance(t.get("questions"), list) else []
+    if not any(isinstance(q, dict) and q.get("answer") is None for q in raw):
+        return []
+    t = {**shown(root, t)}
+    t["questions"] = [q for q in t.get("questions") or [] if isinstance(q, dict) and q.get("answer") is None]
+    _add_question_digests(t, root)
+    return t["questions"]
 
 
 def _bound(root: Path, tid: str) -> dict | None:
@@ -1676,7 +1690,8 @@ def _next_model(t: dict) -> str | None:
 
 def shape_sessions(sessions: list[dict], runs: dict) -> list[dict]:
     """[{id, kind, number, title, open, model?, bound?}] for the bar and the wall: a helper is open while its
-    session runs; the Empty helper says the model it starts on; bound: the ticket it works on (ORCH-3976)."""
+    session runs; the Empty helper says the model it starts on; bound: the ticket it works on (ORCH-3976);
+    questions: what an open one asks the person (ORCH-4704)."""
     out = []
     for s in sessions:
         on = (runs.get(s["id"]) or {}).get("running") is True
@@ -1690,6 +1705,7 @@ def shape_sessions(sessions: list[dict], runs: dict) -> list[dict]:
                 **({"signin": True} if s.get("signin") else {}),
                 **({"bound": s["bound"]} if s.get("bound") else {}),
                 **({"model": s["model"]} if s.get("model") else {}),
+                **({"questions": s["questions"]} if on and s.get("questions") else {}),
             }
         )
     return out
@@ -2318,7 +2334,18 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             and re.fullmatch(r"[0-9a-f]{64}", str(x.get("key")))
         ],
     }
-    keep = ("name", "label", "adapter", "found", "version", "can", "status", "chosen", "models")
+    keep = (
+        "name",
+        "label",
+        "adapter",
+        "found",
+        "version",
+        "can",
+        "status",
+        "chosen",
+        "models",
+        "install_url",
+    )
     perm = f_perm.result()
     perm = perm.get("workspace.permissions") if isinstance(perm, dict) else None
     from orch.config import (
@@ -2908,7 +2935,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         parts_total=before.get("parts_total", 0),
     )
     tickets = [t if x["id"] == tid else x for x in state.get("tickets") or []]
-    if tid not in old:
+    hidden = _session_kind(raw) is not None  # ORCH-4773: the Manager's own ticket is never one of the list
+    if tid not in old and not hidden:
         tickets.insert(0, t)
     parent = t.get("parent")
     if isinstance(parent, str) and parent in old:  # its parent counts done parts
@@ -2956,6 +2984,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     out["runs"] = {k: v for k, v in (state.get("runs") or {}).items() if k != tid}
     if runs.get(tid):
         out["runs"][tid] = runs[tid]
+    if hidden:  # its questions are read from its session row: the answered one leaves at once
+        out["sessions"] = shape_sessions(load_sessions(root), out["runs"])
     add_warmth(root, [t], out["runs"])
     out["review"] = review
     out["counts"] = load_counts(
@@ -2966,7 +2996,7 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         logins=state.get("logins"),
         services=state.get("services"),
     )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
-    if isinstance(state.get("ticket_counts"), dict):  # the per-status totals too (ORCH-3709)
+    if isinstance(state.get("ticket_counts"), dict) and not hidden:  # the per-status totals too (ORCH-3709)
         out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], before, t)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
