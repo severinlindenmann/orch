@@ -293,6 +293,12 @@ def whoami_quick(root: Path) -> dict:
 def invite(root: Path, name: str, folder: str, group: str | None, admin_url: str, token: str) -> dict:
     """`orch relay invite`: add a workspace on the relay (admin API) and connect `folder` to it.
     `group`: a group id (grp_…) or name; without it the workspace is in no group."""
+    body = _invite_body(name, group, admin_url, token)
+    r = net.invite_service(root, "relay", folder, connect, admin_url, token, body)
+    return {**r, "group": body.get("group")}
+
+
+def _invite_body(name: str, group: str | None, admin_url: str, token: str) -> dict:
     body: dict = {"name": name.strip(), "description": "", "tags": []}
     if not body["name"]:
         raise Refused("Give the new workspace a name.")
@@ -303,8 +309,108 @@ def invite(root: Path, name: str, folder: str, group: str | None, admin_url: str
             names = ", ".join(str(g.get("name")) for g in groups) or "none yet"
             raise Refused(f"There is no group {group} on the relay (groups: {names}). Pick one of them.")
         body["group"] = hit[0]["id"]
-    r = net.invite_service(root, "relay", folder, connect, admin_url, token, body)
-    return {**r, "group": body.get("group")}
+    return body
+
+
+CODE_PREFIX = "orcc_"
+CODE_FILE = "relay-code.json"  # in the private folder, only while a code is being used
+_CODE_RE = re.compile(r"orcc_[A-Za-z0-9_-]{43}")
+
+
+def invite_code(root: Path, name: str, group: str | None, admin_url: str, token: str, move: bool) -> dict:
+    """`orch relay invite --code`: a one-time connect code for a workspace on another computer (ORCH-4461).
+    `move`: `name` (or id) is a workspace the relay has already; using the code disconnects its old computer.
+    Returns {id, name, group, url, code, expires, moved}; the code is shown once and saved nowhere."""
+    name = name.strip()
+    if not name:
+        raise Refused("Give the new workspace a name.")
+    if move:
+        if group:
+            raise Refused("A moved workspace keeps its group. Leave out --group.")
+        all_ws = net.items(net.admin_call(admin_url, token, "GET", "/admin/api/workspaces"))
+        hit = [w for w in all_ws if w.get("id") == name] or [w for w in all_ws if w.get("name") == name]
+        if len(hit) != 1:
+            why = f"more than one workspace is called {name}" if hit else f"there is no workspace {name}"
+            raise Refused(f"On the relay {why}. Pass the workspace's id (ws_…) from the relay admin page.")
+        ws, body = hit[0]["id"], {}
+    else:
+        body = _invite_body(name, group, admin_url, token)
+        made = net.admin_call(admin_url, token, "POST", "/admin/api/workspaces", body)
+        if not isinstance(made, dict) or not made.get("id"):
+            raise Refused("The admin page answered without a new workspace; nothing was made.")
+        ws = made["id"]
+    path = f"/admin/api/workspaces/{urllib.parse.quote(ws)}"
+    try:
+        got = net.admin_call(admin_url, token, "POST", f"{path}/connect-code", {"move": move})
+        if not isinstance(got, dict) or not _CODE_RE.fullmatch(str(got.get("code"))) or not got.get("url"):
+            raise Refused("the admin page answered without a code")
+    except Refused as e:
+        why = str(e)
+        if getattr(e, "status", None) == 404:
+            why = "this relay is too old for connect codes; update it first"
+        if move:
+            raise Refused(f"No connect code was made: {why}") from None
+        try:
+            net.admin_call(admin_url, token, "DELETE", path)
+        except Refused:
+            raise Refused(
+                f"No connect code was made: {why}. The new workspace {name} ({ws}) is still on the relay; "
+                "delete it on the relay admin page."
+            ) from None
+        raise Refused(f"No connect code was made: {why}. The new workspace was taken back.") from None
+    return {
+        "id": ws,
+        "name": got.get("name") or name,
+        "group": body.get("group"),
+        "url": got["url"],
+        "code": got["code"],
+        "expires": got.get("expires"),
+        "moved": move,
+    }
+
+
+def connect_code(root: Path, url: str, code: str) -> tuple[dict, str]:
+    """`orch relay connect <address> --code`: become the workspace of a one-time code. This computer makes the
+    access key itself and keeps it privately until the connect is through, so the same line can simply be run
+    again when the answer was lost; the signing key is this computer's own too. No key file is ever copied."""
+    url = net.clean_url(url)
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" and parts.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise Refused("A connect code is only sent to an https:// address. Check the relay's address.")
+    if not _CODE_RE.fullmatch(code):
+        raise Refused("That is not a whole connect code (orcc_ and 43 characters). Copy it again.")
+    # everything that can fail here comes before the code is used
+    net.ensure_init(root)
+    skills.ensure_gitignore(root)
+    orch_home.key_dir(root, create=True)
+    f = net.secrets_dir(root) / CODE_FILE
+    mark = hashlib.sha256(code.encode("ascii")).hexdigest()
+    kept = net.read_json(f, None)
+    if isinstance(kept, dict) and kept.get("code_sha256") == mark and kept.get("token"):
+        token = kept["token"]
+    else:
+        token = "orn_" + secrets.token_urlsafe(32)
+        net.write_json(f, {"code_sha256": mark, "token": token}, True)
+    try:
+        # never after a redirect: the code goes to the address the person typed and nowhere else
+        body = {"code": code, "token": token}
+        _, got = net.call_json("POST", url + "/v1/connect", {}, body, timeout=30, redirects=False)
+    except Refused as e:
+        st = getattr(e, "status", None)
+        if st is None or st >= 500:
+            raise Refused(f"{e} Nothing is lost: run the same line again with the same code.") from None
+        f.unlink(missing_ok=True)
+        if st == 404:
+            raise Refused(
+                f"{net.shown_host(url)} does not know connect codes. Check the address, or ask your relay "
+                "admin to update the relay."
+            ) from None
+        raise
+    if not isinstance(got, dict) or not got.get("workspace"):
+        raise Refused("The relay answered without a workspace. Run the same line again with the same code.")
+    done = connect(root, url, got["workspace"], token)
+    f.unlink(missing_ok=True)
+    return done
 
 
 # Speech to text through the relay's one Deepgram key (relay-api.md: POST /v1/transcribe, workspace auth).
