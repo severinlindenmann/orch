@@ -861,6 +861,9 @@ def claim(
     record. prepare: a prepare-only run (ORCH-738): the ticket stays in Backlog, marked Preparing.
     lead: the space whose lead helper holds the ticket (ORCH-4226, a hand claim): the same lock and the same
     one-run-per-ticket rule as every other claim; see lead_renew, lead_release and stale_hand_claim."""
+    from orch import service_guard
+
+    service_guard.work(root)  # ORCH-5296: never for a helper run of another workspace
     ticket = tickets.load(root, tid)
     with locked(root, tid):
         if prepare:
@@ -2763,8 +2766,9 @@ def start(
     addons_win: an add-on's wait (Usage, Monitor) refuses also a person's start (`orch space send`,
     ORCH-4226).
     signin_first: refuse the start while the helper tool is signed out (`orch run start`, ORCH-4887)."""
-    from orch import runs_live, worktrees
+    from orch import runs_live, service_guard, worktrees
 
+    service_guard.work(root)  # ORCH-5296: before anything is planned, queued or spawned
     if prepare and not _prepare:
         return start_prepare(root, tid, by, agent=agent)
     tickets.load(root, tid)  # an unknown ticket is refused before anything is planned or spawned
