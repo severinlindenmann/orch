@@ -326,7 +326,7 @@ impl From<&str> for StartFail {
     }
 }
 
-/// Starts the process under `key` and waits for the health check.
+/// Starts the process under `key` and waits for the health check. Returns the app's own variables it started with.
 async fn start_and_check(
     st: &State,
     key: &str,
@@ -335,7 +335,7 @@ async fn start_and_check(
     m: &Manifest,
     port: u16,
     poll_ms: u64,
-) -> Result<(), StartFail> {
+) -> Result<Vec<(String, String)>, StartFail> {
     let image = if m.stack == "docker" {
         let v = vdir_of(st, name, dir).ok_or("no version folder")?;
         Some(
@@ -396,7 +396,7 @@ async fn start_and_check(
             break;
         }
         if health_ok(st, port, &path).await {
-            return Ok(());
+            return Ok(spec.env);
         }
         if Instant::now() > deadline {
             if !st.runner.is_alive(key) {
@@ -407,8 +407,10 @@ async fn start_and_check(
         tokio::time::sleep(Duration::from_millis(poll_ms)).await;
     }
     let secs = started.elapsed().as_secs();
+    // what this start wrote, not the whole log: that also holds the lines of the version still running
+    let output = st.runner.output(key);
     st.runner.stop(key).await;
-    let log = std::fs::read_to_string(st.cfg.log_path(name)).unwrap_or_default();
+    let log = output.map(|o| o.text()).unwrap_or_default();
     let mut out = util::tail(&log, 4000);
     if let Some(code) = &ended {
         let code = code.as_deref().unwrap_or("no exit code");
@@ -497,6 +499,8 @@ async fn deploy_now(
                 ApiError::internal("The old variables of this name could not be cleared.")
             })?;
         }
+        // from here on a stop counts against this deploy
+        st.stopped.lock().unwrap().remove(name);
         existing
     };
     let root = st.cfg.app_root(name);
@@ -655,12 +659,14 @@ async fn deploy_inner(
     drop(test_res);
     let mut port = 0;
     let mut _port_res = None;
+    let mut started_env = None;
     if m.stack != "static" {
         let r = reserve_port(st).await?;
         port = r.port.unwrap_or_default();
         _port_res = Some(r);
-        if let Err(f) = start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
-        {
+        match start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await {
+            Ok(env) => started_env = Some(env),
+            Err(f) => {
             let why = if f.ended && m.stack == "docker" {
                 "The app stopped by itself before it answered its health check: check that the image runs your server."
             } else if f.ended {
@@ -674,6 +680,7 @@ async fn deploy_inner(
                 ApiError::new(422, "health_failed", kept(why, existing.is_some()))
                     .with_output(f.log),
             );
+            }
         }
     }
     // switch, under the global lock: read the row again, the app may have changed while this deploy ran
@@ -697,6 +704,16 @@ async fn deploy_inner(
     if !same {
         return Err(ApiError::conflict(
             "The app was changed or deleted while this deploy ran. Deploy again.",
+        ));
+    }
+    if st.stopped.lock().unwrap().contains(name) {
+        return Err(ApiError::conflict(
+            "The app was stopped while this deploy ran, so it stays stopped. Deploy again to start it.",
+        ));
+    }
+    if started_env.is_some_and(|e| crate::appenv::for_process(&st.cfg, name) != Ok(e)) {
+        return Err(ApiError::conflict(
+            "The app's variables were changed while this deploy ran. Deploy again.",
         ));
     }
     // settings changed during the build (link, reach, expiry) are the base for the new row
@@ -958,15 +975,16 @@ pub async fn env_change(
 
 /// (re)starts the stored version of an app. Caller holds app_lock.
 async fn start_existing(st: &State, a: &AppRow) -> &'static str {
+    st.stopped.lock().unwrap().remove(&a.name);
     st.runner.stop(&a.name).await;
     st.sleep.sleeping.lock().unwrap().remove(&a.name);
     st.sleep.cooldown.lock().unwrap().remove(&a.name);
     touch(st, &a.name);
     if a.stack == "docker" && !crate::runner::docker_apps_enabled() {
         // keep the reason where the owner looks: the app's log
-        let _ = std::fs::write(
-            st.cfg.log_path(&a.name),
-            "This server doesn't run apps with their own Dockerfile.\n",
+        crate::runner::append_log(
+            &st.cfg.log_path(&a.name),
+            b"This server doesn't run apps with their own Dockerfile.\n",
         );
         let mut row = a.clone();
         row.status = "running".into();
@@ -1015,7 +1033,9 @@ pub async fn restart(st: &State, name: &str, owner: Option<&str>) -> ApiResult<V
 pub async fn stop(st: &State, name: &str, owner: Option<&str>) -> ApiResult<Value> {
     let _g = st.app_lock.lock().await;
     let mut a = locked_app(st, name, owner)?;
+    st.stopped.lock().unwrap().insert(name.to_string());
     st.runner.stop(name).await;
+    st.runner.stop(&format!("{name}~wake")).await;
     st.sleep.sleeping.lock().unwrap().remove(name);
     a.status = "stopped".into();
     db::put_app(&st.db.lock().unwrap(), &a, &util::now())?;
@@ -1033,6 +1053,9 @@ pub async fn remove(st: &State, name: &str) {
         return;
     }
     st.runner.stop(name).await;
+    // a wake under way: its process must not outlive the app
+    st.runner.stop(&format!("{name}~wake")).await;
+    st.stopped.lock().unwrap().remove(name);
     st.sleep.sleeping.lock().unwrap().remove(name);
     st.sleep.activity.lock().unwrap().remove(name);
     st.sleep.cooldown.lock().unwrap().remove(name);
@@ -1156,12 +1179,21 @@ pub async fn resume_all(st: &State) {
         .into_iter()
         .filter(|a| a.status == "running" && a.stack != "static")
     {
+        let _g = st.app_lock.lock().await;
+        // read again under the lock: stopped, deleted, redeployed or restarted while the apps before it started
+        let found = db::get_app(&st.db.lock().unwrap(), &a.name);
+        let a = match found {
+            Ok(Some(a)) if a.status == "running" && a.stack != "static" => a,
+            _ => continue,
+        };
+        if st.runner.is_alive(&a.name) {
+            continue;
+        }
         if st.cfg.idle_secs > 0 && (a.stack != "docker" || crate::runner::docker_apps_enabled()) {
             // scale to zero: apps start on their first request (saves memory after a restart)
             st.sleep.sleeping.lock().unwrap().insert(a.name.clone());
             continue;
         }
-        let _g = st.app_lock.lock().await;
         start_existing(st, &a).await;
     }
 }
@@ -2272,7 +2304,8 @@ impl Drop for Reserved {
 }
 
 /// Starts a sleeping app for a request. One wake per app at a time (others wait for it), at most 4 wakes at once.
-/// The global app_lock is only taken briefly (re-check before, commit after), never during the start.
+/// The start runs in a task of its own, like a deploy: when the visitor goes away meanwhile, it still finishes
+/// or cleans up, and no process stays under `<name>~wake` (ORCH-5027).
 async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
     let lock = st
         .sleep
@@ -2282,7 +2315,19 @@ async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
         .entry(name.to_string())
         .or_default()
         .clone();
-    let _w = lock.lock().await;
+    // waiting for an earlier wake ends with the visitor; only the wake itself is a task
+    let turn = lock.lock_owned().await;
+    let (st, name) = (st.clone(), name.to_string());
+    tokio::spawn(async move {
+        let _turn = turn;
+        wake_now(&st, &name).await
+    })
+    .await
+    .unwrap_or_else(|_| Err(wake_503()))
+}
+
+/// The global app_lock is only taken briefly (re-check before, commit after), never during the start.
+async fn wake_now(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
     let t0 = Instant::now();
     // a failed wake is not retried for 30 s
     if st
@@ -2343,7 +2388,14 @@ async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
     let dir = PathBuf::from(&row.code_dir);
     let key = format!("{name}~wake");
     if let Err(f) = start_and_check(st, &key, name, &dir, &m, port, 25).await {
-        return Err(wake_fail(st, name, f.log));
+        // stopped or deleted meanwhile (that ends this start): say so, and no cooldown for it
+        let _g = st.app_lock.lock().await;
+        let found = db::get_app(&st.db.lock().unwrap(), name);
+        return Err(match found {
+            Ok(None) => Box::new(notice_gone()),
+            Ok(Some(r)) if r.status == "stopped" => Box::new(paused_page()),
+            _ => wake_fail(st, name, f.log),
+        });
     }
     // commit: still the same app, still asleep, not stopped/deleted/redeployed meanwhile
     let _g = st.app_lock.lock().await;
