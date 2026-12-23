@@ -1827,13 +1827,13 @@ def test_copies_set_builds_one_config_set_argv_and_refuses_odd_values():
 
 
 def test_live_set_builds_the_helpers_at_once_argv_and_refuses_odd_values():
-    """ORCH-16: Settings > Helper > Helpers at once: null = no limit, 2 to 10 a number."""
+    """ORCH-16: Settings > Helper > Helpers at once: null = no limit, 2 to 20 a number."""
     from orch_dashboard.actions import BadRequest, build_argv
 
     assert build_argv("live.set", {"max": None})[:4] == ["config", "set", "workspace.live_max", "none"]
-    for n in (2, 5, 10):
+    for n in (2, 5, 20):
         assert build_argv("live.set", {"max": n})[:4] == ["config", "set", "workspace.live_max", str(n)]
-    for bad in ({"max": 1}, {"max": 11}, {"max": "3"}, {"max": True}, {}, {"max": 3, "extra": 1}):
+    for bad in ({"max": 1}, {"max": 21}, {"max": "3"}, {"max": True}, {}, {"max": 3, "extra": 1}):
         with pytest.raises(BadRequest):
             build_argv("live.set", bad)
 
@@ -1844,6 +1844,7 @@ def test_setting_set_builds_config_argv_for_terminal_only_settings_and_refuses_t
 
     argv = build_argv("setting.set", {"key": "workspace.auto_max", "value": 3})
     assert argv[:3] == ["config", "set", "workspace.auto_max"] and argv[-2:] == ["--", "3"]
+    assert build_argv("setting.set", {"key": "workspace.auto_max", "value": 20})[-1] == "20"
     assert build_argv("setting.set", {"key": "workspace.ios_builds", "value": "ci"})[-1] == "ci"
     argv = build_argv(
         "setting.set", {"key": "workspace.protected_machines", "value": ["shop.example", "db1"]}
@@ -1852,7 +1853,7 @@ def test_setting_set_builds_config_argv_for_terminal_only_settings_and_refuses_t
     assert build_argv("setting.set", {"key": "workspace.protected_machines", "value": []})[-1] == ""
     assert "--by" in argv  # the core decides who may change it
     for bad in (
-        {"key": "workspace.auto_max", "value": 11},
+        {"key": "workspace.auto_max", "value": 21},
         {"key": "workspace.auto_max", "value": "3"},
         {"key": "workspace.auto_max", "value": True},
         {"key": "workspace.ios_builds", "value": "both"},
@@ -1898,7 +1899,7 @@ def test_settings_page_rows_match_the_core_table_and_the_save_op():
     send passes setting.set (the numbers it offers lie in the op's range, its switches and choices are the op's)."""
     from pathlib import Path
 
-    from orch import settingrules
+    from orch import config, settingrules
 
     web = Path(actions.__file__).parent / "web" / "pages" / "settings-limits.js"
     code = (
@@ -1911,6 +1912,9 @@ def test_settings_page_rows_match_the_core_table_and_the_save_op():
         subprocess.run(["node", "-e", code, str(web)], capture_output=True, text=True, check=True).stdout
     )
     assert set(rows) <= set(settingrules.RULES)
+    # ORCH-4737: the page, the op and the command end at the same number of helpers
+    assert max(rows["workspace.auto_max"]["o"]) == config.HELPERS_MOST == 20
+    assert actions.SETTING_NUMBERS["workspace.auto_max"] == (1, config.HELPERS_MOST)
     for key, d in rows.items():
         if d["o"]:
             lo, hi = actions.SETTING_NUMBERS[key]
