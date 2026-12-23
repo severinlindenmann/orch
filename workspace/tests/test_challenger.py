@@ -130,6 +130,21 @@ def test_a_part_the_answer_leaves_out_is_not_seen():
     assert challenger.parse('{"parts": [{"part": "a", "verdict": "maybe"}]}', ["a"]) is None
 
 
+def test_a_left_out_part_never_gets_its_neighbours_verdict():
+    parts = ["A works", "B works", "C works"]
+    v = challenger.parse(_answer(("B works", "seen", "b"), ("C works", "seen", "c")), parts)
+    assert [p["verdict"] for p in v["parts"]] == ["not seen", "seen", "seen"]
+    # as many answers as parts, one in other words: still read by its place
+    v = challenger.parse(_answer(("the A thing", "seen", "a"), ("B works", "contradicted", "b"),
+                                 ("C works", "seen", "c")), parts)  # fmt: skip
+    assert [p["verdict"] for p in v["parts"]] == ["seen", "contradicted", "seen"]
+    # a part answered twice and one left out: the one left out is not seen
+    v = challenger.parse(
+        _answer(("B works", "seen", "b"), ("B works", "seen", "b"), ("C works", "seen", "c")), parts
+    )
+    assert v["parts"][0]["verdict"] == "not seen"
+
+
 def test_watch_mode_is_off_by_default_and_only_a_person_turns_it_on(proj, run):
     assert challenger.mode(proj) == "off"
     code, _out, err = run("config", "set", "workflow.evidence_challenger", "watch", "--by", "agent:claude")
