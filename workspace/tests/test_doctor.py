@@ -216,6 +216,21 @@ def test_a_stopped_background_part_is_one_problem_with_orch_start(proj, run, mon
     assert not _problems(proj)
 
 
+def test_doctor_names_what_a_running_part_could_not_open(proj, run, monkeypatch):
+    """ORCH-4446: the dashboard runs, but its port for other computers is held by another program."""
+    assert run("init")[0] == 0
+    rows = [{"addon": "dashboard", "name": "dashboard", "running": True, "pid": 4242}]
+    monkeypatch.setattr(services, "workspace_rows", lambda root: rows)
+    f = proj / ".orch" / "run" / "dashboard" / "problems.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fact = "The dashboard could not listen on 100.64.0.9:8791 for other computers: ssh (pid 7) uses it."
+    f.write_text(json.dumps({"pid": 4242, "problems": [{"fact": fact, "next": "Stop that program."}]}))
+    r = _only(proj, "start of dashboard")
+    assert r["fact"] == fact and r["next"] == "Stop that program."
+    rows[0]["pid"] = 4243  # it was started again: what an earlier process said is over
+    assert not _problems(proj)
+
+
 def test_a_background_part_with_a_load_problem_has_one_row(proj, run, monkeypatch):
     assert run("init")[0] == 0
     monkeypatch.setattr(addons, "active", lambda root: {"fake": {}})
