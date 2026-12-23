@@ -215,6 +215,17 @@ def without_terminal(env: dict[str, str]) -> dict[str, str]:
     return out
 
 
+def own_dirs(orch_bin: str) -> tuple[str, ...]:
+    """Folders a helper needs on PATH whatever started the add-on: orch's own, the person's ~/.local/bin and
+    their npm folders."""
+    out = []
+    if orch_bin and os.path.isabs(orch_bin):
+        out.append(os.path.dirname(orch_bin))
+    if home := user_home():
+        out += [str(home / ".local" / "bin"), *map(str, npm_dirs(home))]
+    return tuple(out)
+
+
 def npm_dirs(home: Path) -> tuple[Path, ...]:
     """Where `npm install -g` puts programs when it was set to a folder in the person's home (no admin
     rights): the folder npm itself is set to (NPM_CONFIG_PREFIX, else `prefix` in ~/.npmrc), then the usual
@@ -237,17 +248,6 @@ def npm_dirs(home: Path) -> tuple[Path, ...]:
         out.append(Path(prefix) / "bin")
     out += [home / ".npm-global" / "bin", home / ".local" / "npm" / "bin", home / ".npm-packages" / "bin"]
     return tuple(dict.fromkeys(out))
-
-
-def own_dirs(orch_bin: str) -> tuple[str, ...]:
-    """Folders a helper needs on PATH whatever started the add-on: orch's own, the person's ~/.local/bin and
-    their npm folders."""
-    out = []
-    if orch_bin and os.path.isabs(orch_bin):
-        out.append(os.path.dirname(orch_bin))
-    if home := user_home():
-        out += [str(home / ".local" / "bin"), *map(str, npm_dirs(home))]
-    return tuple(out)
 
 
 def service_env(env: dict[str, str], extra: tuple[str, ...] = ()) -> dict[str, str]:
