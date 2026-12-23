@@ -35,6 +35,13 @@ ACT_VERBS = (
     "restored",
     "undo-address",
     "keep-address",
+    # the encrypted copy's card (safecopy.py); copy-code only through the dashboard's own route
+    "copy-places",
+    "copy-on",
+    "copy-off",
+    "copy-now",
+    "copy-code",
+    "copy-written",
 )
 
 
@@ -90,19 +97,45 @@ def copy_line(c):
     return line
 
 
+def copy_soon(root):
+    """The background loop looks now: True when it runs."""
+    from . import loop, service
+
+    service.set_idle(root, False)
+    if service.running_pid(root) is None:
+        return service.ensure_running(root) is not None
+    loop.wake_up(root)
+    return True
+
+
+def copy_on(root, folder):
+    """(status, does the background loop run and make the first copy?)"""
+    from . import safecopy
+
+    result = safecopy.turn_on(root, folder)
+    safecopy.ask_now(root)  # also when the same folder was chosen again: a fresh copy, at once
+    return result, copy_soon(root)
+
+
+def copy_off(root):
+    from . import loop, safecopy, service
+
+    result = safecopy.turn_off(root)
+    if (DEFAULTS | read(root, "settings"))["mode"] == "off":
+        service.set_idle(root, True)
+        if service.running_pid(root):
+            loop.wake_up(root)  # nothing left to do: it ends
+    return result
+
+
 def _copy(root, args):
     """`orch sync copy ...`: (result for --json, the line a person reads)."""
     import getpass
 
-    from . import loop, safecopy, service
+    from . import safecopy
 
     if args.what == "on":
-        result = safecopy.turn_on(root, args.folder)
-        service.set_idle(root, False)
-        if running := service.running_pid(root) is not None:
-            loop.wake_up(root)
-        else:
-            running = service.ensure_running(root) is not None
+        result, running = copy_on(root, args.folder)
         first = (
             "The first copy is made in the background."
             if running
@@ -110,12 +143,7 @@ def _copy(root, args):
         )
         return result, f"{first}\n{copy_line(result)}"
     if args.what == "off":
-        result = safecopy.turn_off(root)
-        if (DEFAULTS | read(root, "settings"))["mode"] == "off":
-            service.set_idle(root, True)
-            if service.running_pid(root):
-                loop.wake_up(root)  # nothing left to do: it ends
-        return result, "The encrypted copy is off. What was copied stays in its folder."
+        return copy_off(root), "The encrypted copy is off. What was copied stays in its folder."
     if args.what == "now":
         result = safecopy.run(root)
         return result, copy_line(result)

@@ -159,6 +159,7 @@ def status(root, settings):
         "folder_path": str(Path(root).resolve() / ".orch"),
         "counts": _counts(root),
         "history": history.read(root),
+        "copy": copy_card(root),
     }
 
 
@@ -345,8 +346,63 @@ def _pair(target):
     return tid, addon
 
 
+def copy_card(root):
+    """The encrypted copy as its card shows it (part of status)."""
+    from . import safecopy, service
+
+    c = safecopy.status(root)
+    # waiting for its first copy counts as copying only while something runs that will make it
+    waits = c["on"] and safecopy.due(root) and service.running_pid(root) is not None
+    c["shown"] = (
+        "off"
+        if not c["on"]
+        else "copying"
+        if safecopy.copying(root) or waits
+        else "problem"
+        if c["last_error"]
+        else "copied"
+        if c["last_ok"]
+        else "never"
+    )
+    c["place"] = safecopy.place_name(c["folder"]) if c["on"] else None
+    return c
+
+
+def copy_act(root, verb, target):
+    """The buttons of the encrypted copy's card. Only `copy-code` answers with the code: the manifest lets only a
+    person run it, and the dashboard asks for it through a route that keeps no answer (contracts/crypto.md §5)."""
+    from . import safecopy
+
+    if verb == "copy-places":
+        return {"places": safecopy.places()}
+    if verb == "copy-code":
+        return {"value": safecopy.recovery_code(root, seen=False)}
+    if verb == "copy-on":
+        _, running = cli.copy_on(root, target)
+        if not running:
+            return {"copy": copy_card(root), "text": "On, but Backup is not running. Turn Backup off and on."}
+        return {"copy": copy_card(root), "text": "The encrypted copy is on."}
+    if verb == "copy-off":
+        cli.copy_off(root)
+        return {
+            "copy": copy_card(root),
+            "text": "The encrypted copy is off. What was copied stays in its folder.",
+        }
+    if verb == "copy-now":
+        safecopy.ask_now(root)
+        if not cli.copy_soon(root):
+            raise repo.Refused("Backup is not running. Turn Backup off and on, then try again.")
+        return {"copy": copy_card(root), "text": "Copying…"}
+    if verb == "copy-written":
+        safecopy.written_down(root)
+        return {"copy": copy_card(root), "text": "Good. Keep it safe."}
+    raise repo.Refused("That action is not available")
+
+
 def act(root, settings, args):
     verb, target = args.verb, args.target
+    if verb.startswith("copy-"):
+        return copy_act(root, verb, target)
     if verb == "status":
         return status(root, settings)
     if verb == "check":
