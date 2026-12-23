@@ -959,3 +959,16 @@ def test_an_add_on_added_without_its_version_gets_no_0_0_0_line(proj, run, sourc
         "Updated add-ons: dashboard 0.3.2",
     ]
     assert addons.registry()[0]["version"] == "0.3.2"  # the real version from now on
+
+
+def test_the_snapshot_keeps_a_fix_release(proj, source):  # noqa: F811
+    """ORCH-5068: a fix release ("33.1") was dropped when the snapshot was read back. An update from 33.1
+    then said 'Updated orch to 34' instead of '33.1 → 34', a failed self-check offered no way back to 33.1,
+    and an update that changed nothing could lose the number from installed.json."""
+    _snap(proj, sha=A40, release="33.1")
+    assert addons._load_snapshot(proj, "n1")["release"] == "33.1"
+    _snap(proj, sha=A40, release=33)
+    assert addons._load_snapshot(proj, "n1")["release"] == 33
+    for junk in (True, "9", "x", 0, -1, 33.5, ["33"]):
+        _snap(proj, sha=A40, release=junk)
+        assert addons._load_snapshot(proj, "n1")["release"] is None, junk

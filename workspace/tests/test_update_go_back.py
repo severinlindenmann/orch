@@ -227,3 +227,51 @@ def test_a_bare_file_source_recorded_without_dot_git(tmp_path):
     assert addons.file_repo(bare.as_uri()) == bare
     assert addons.file_repo((tmp_path / "nothing").as_uri()) is None
     assert addons.file_repo("https://x/y") is None
+
+
+def test_going_back_with_no_release_recorded_still_holds(_setup):
+    """ORCH-5068: an install whose release number is not recorded (the install could not ask the source, or a
+    development build) left 'the release it went back from' at the release it went TO, so the very next
+    update (the automatic one too) took the newest release again."""
+    (addons.home() / "installed.json").write_text(json.dumps({"sha": SHA[33]}))
+    addons.switch_to("32")
+    assert addons.pinned()["left"] == 33  # the newest release out when it went back
+    _installed_at(_setup, 32)
+    assert addons.leave_pin_if_newer()[0] == "stay"
+    _setup["line"] = [(34, SHA[34]), (33, SHA[33]), (32, SHA[32])]
+    assert addons.leave_pin_if_newer()[0] == "leave"
+
+
+def _failing_update(monkeypatch, tmp_path):
+    _cli(monkeypatch, tmp_path)
+
+    def broken(root, project_only, after_install, **kw):
+        raise Refused("uv could not download orch.")
+
+    monkeypatch.setattr(addons, "update", broken)
+
+
+def test_a_failed_update_that_would_leave_the_hold_keeps_it(_setup, monkeypatch, tmp_path):
+    """ORCH-5068: the hold was dropped before the install ran. When the install failed, orch stayed on the
+    held commit with no hold: a 'development build' that never saw an update again."""
+    _cli(monkeypatch, tmp_path)
+    addons.switch_to("32")
+    _installed_at(_setup, 32)
+    held = addons.pinned()
+    _setup["line"] = [(34, SHA[34]), (33, SHA[33])]
+    _failing_update(monkeypatch, tmp_path)
+    assert cli.main(["update"])  # refused: the install failed
+    addons._SWITCH_TO = addons._SWITCH_REPO = None  # the next orch command
+    assert addons.pinned() == held and addons.build() == "release"
+    assert cli.main(["update", "--to", "release"])
+    addons._SWITCH_TO = addons._SWITCH_REPO = None
+    assert addons.pinned() == held
+    assert cli.main(["update", "--to", "31"])  # going back further fails as well: still held at 32
+    addons._SWITCH_TO = addons._SWITCH_REPO = None
+    assert addons.pinned() == held
+
+
+def test_a_failed_go_back_leaves_no_hold_behind(_setup, monkeypatch, tmp_path):
+    _failing_update(monkeypatch, tmp_path)
+    assert cli.main(["update", "--to", "32"])
+    assert not (addons.home() / "pinned.json").exists()

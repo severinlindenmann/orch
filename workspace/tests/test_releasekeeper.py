@@ -423,6 +423,13 @@ def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
             ],
             "pending",
         ),
+        (  # ORCH-5068: a status GitHub still expects has not failed (not_reported reads it the same way)
+            [
+                {"context": "x", "state": "EXPECTED"},
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "pending",
+        ),
     ],
 )
 def test_checks_green(rollup, want):
@@ -3221,3 +3228,14 @@ def test_no_named_pull_request_falls_back_to_the_commit_subjects(tmp_path, monke
     )
     merged_release(tmp_path, merged_between=[], companion_log=["Companion: menu text"])
     assert "- Companion: menu text" in seen["note"]
+
+
+def test_a_status_github_still_expects_is_not_a_failed_check():
+    """ORCH-5068: an expected status counted as red: the release's failed jobs were run again and a fix
+    ticket opened for a check that had not reported yet."""
+    rollup = [
+        {"context": "x", "state": "EXPECTED", "targetUrl": "https://github.com/o/r/actions/runs/7"},
+        {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    ]
+    assert rk.failed_checks(rollup) == []
+    assert rk.failed_runs(rollup) == []

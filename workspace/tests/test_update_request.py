@@ -258,3 +258,29 @@ def test_a_helper_hands_it_over_from_the_cli_while_it_runs_itself(ws, monkeypatc
     assert cli.main(["relay", "update-request", MID]) == 0
     assert "Handed to orch" in capsys.readouterr().out
     assert updaterequest.listing()[0]["state"] == "allowed"
+
+
+def test_a_card_that_could_not_be_made_is_asked_again_on_the_next_try(ws, monkeypatch):
+    """ORCH-5068: the request was recorded as 'asking' before its card was made. When the card was refused
+    (or the command died in between), every later try said 'your person got one card' while no card existed
+    and the request sat there for a week."""
+    inbox(ws.root)
+    tid = ticket(ws.root)
+    real = tickets.ask
+
+    def refused(*a, **kw):
+        raise Refused("orch could not write the ticket just now.")
+
+    monkeypatch.setattr(tickets, "ask", refused)
+    with pytest.raises(Refused):
+        updaterequest.request(ws.root, MID, ticket=tid, by="agent:claude")
+    assert tickets.load(ws.root, tid).get("questions") in (None, [])
+    monkeypatch.setattr(tickets, "ask", real)
+    r = updaterequest.request(ws.root, MID, ticket=tid, by="agent:claude")
+    assert r["state"] == "asking" and "card" in r["text"]
+    [q] = tickets.load(ws.root, tid)["questions"]  # the card is there now, once
+    assert q["kind"] == "update:request"
+    [item] = updaterequest.listing()
+    assert item["qid"] == q["id"]
+    updaterequest.request(ws.root, MID, ticket=tid, by="agent:claude")
+    assert len(tickets.load(ws.root, tid)["questions"]) == 1  # a third try makes no second card
