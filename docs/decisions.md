@@ -35,6 +35,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
+- 2026-12-23 (ORCH-4747, owner): **a whole agent session may run on the owner's spare computers.** The only secret it may
+  bring is an Anthropic API key with a spend limit, never a subscription login. Push and pull requests stay on the home
+  computer.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
