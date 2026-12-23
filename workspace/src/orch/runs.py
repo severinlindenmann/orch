@@ -57,7 +57,7 @@ HANG_AGAIN = (
     "The agent hung before it could read the latest input; it is delivered again after a hang with the next "
     "start. Check if it already acted on it."
 )
-NOT_STARTED = "orch could not start the agent"  # how a turn whose program never started begins (rc 127)
+NOT_STARTED = "orch could not start the agent: "  # how a turn whose program never started begins (rc 127)
 START_WATCHDOG_SECONDS = 90  # a streaming agent that prints nothing for this long after its start is hung
 PENDING_KINDS = ("answer", "message", "event", "text")
 _ALPHA = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -3221,7 +3221,7 @@ def _run_turn(
         except OSError as e:
             if hand is not None:
                 hand.close()
-            said = f"{NOT_STARTED}: {e}\n"
+            said = f"{NOT_STARTED}{e}\n"
             out.write(said.encode())
             return 127, said
         finally:
