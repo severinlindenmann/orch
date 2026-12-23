@@ -81,6 +81,7 @@ HELD = "held_start"  # automation state: when a start of this ticket was held
 FAILED = "The helper could not start: "
 HELD_REFUSAL = "Not started: "  # core refusing a held start (runs.py); a refused credit says "Not started on"
 HELD_WORDS = FAILED + HELD_REFUSAL  # how a question asked for a held start read
+CRASHED_WORDS = "crashed twice in a row"  # core's stop of automatic starts (orch.crashstop.REFUSED)
 HELD_OVER = "It starts by itself once new helpers may start again, so this needs no answer."
 
 
@@ -403,8 +404,8 @@ class Scheduler:
     def fail(self, tid: str, reason: str) -> None:
         """A run that did not work becomes one question (kind automation:failure), asked once. Not while
         automation is paused (W-043): the pause is the cause, and the person already knows about it."""
-        if paused_cause(reason):
-            return
+        if paused_cause(reason) or CRASHED_WORDS in reason:
+            return  # ORCH-4721: after two crashes the ticket waits with that reason; it is no question
         # ORCH-4353: core's hold refusal, and the ticket shows why: no question, tried again once the hold ends
         if reason.startswith(HELD_REFUSAL) and start_held(orchcli.ticket(self.root, tid)):
             update_state(self.root, tid, **{HELD: fmt(datetime.now(UTC))})

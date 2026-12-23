@@ -3104,7 +3104,7 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .ticket-talk.talk-line{display:grid;gap:var(--s2)}
 
 /* Sign-in doors (ORCH-1035, ORCH-3035, ORCH-3033): a full-page screen over the app before it can be used. .door covers
-   the page; .door-card is a sign-in card (title, fields, one button); .door-help says whom to ask for a sign-in link. */
+   the page; .door-card is a sign-in card (title, fields, one button); .door-help is one case with its next step (your own workspace, a guest). */
 .door{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:24px 16px;overflow:auto;background:var(--bg);animation:door-in var(--dur-base) var(--ease-enter)}
 @keyframes door-in{from{opacity:0}to{opacity:1}}
 .door-inner{display:grid;justify-items:center;gap:24px;width:min(640px,100%)}
@@ -3119,9 +3119,7 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .door-help-title{margin:0;font-size:16px;line-height:24px;font-weight:600}
 .door-help p{margin:0;color:var(--text-muted);font-size:14px;line-height:20px}
 .door-help strong{color:var(--text);font-weight:600}
-.door-hint{display:grid;gap:4px;margin:8px 0 0;padding-top:12px;border-top:1px solid var(--border)}
-.door-help .door-hint p{color:var(--text-faint);font-size:12px;line-height:16px}
-.door-hint code{font-family:var(--font-mono);color:var(--text-muted);white-space:nowrap}
+.door-help code{font-family:var(--font-mono);white-space:nowrap}
 /* Password door and setup (ORCH-3035): the 6-digit code field, the authenticator QR box, the ten recovery codes */
 .door-steps-box{display:grid;justify-items:center;width:min(400px,100%)}
 .door-steps-box>.door-card{width:100%}
@@ -3748,6 +3746,16 @@ tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
 }
 .review-main:not(:has(.swipe.pairing))>*{max-width:var(--review-card-w)}
 @media (max-width:720px){
+ /* ORCH-4905 (owner picked A, 22 Dec): one row above the card on a phone (UI.reviewBar); the deck's own top row (its
+    count, its bar, a second list button) gives its room to the card, and Undo stands in this row */
+ .review-bar{display:flex;gap:var(--s2);min-width:0}
+ .review-bar>.btn{min-height:var(--touch)}
+ .review-bar-list{flex:1;justify-content:flex-start;min-width:0}
+ .review-bar-list>.meta{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .review-main:has(.review-bar) .swipe-top{display:none}
+ .review-bar-sheet{padding-bottom:var(--s5)}
+ .review-bar-sheet .segmented .btn{min-height:var(--touch)}
+ .review-bar-sheet .state-menu>.menu-pop{position:static;width:auto;max-width:none;max-height:none;margin-top:var(--s2)}/* in the sheet the switches open in place, in its own scroll */
  body[data-live-layer] .swipe-actions{bottom:var(--live-pad,0px)}
  body[data-live-layer]:has(>.tabbar) .swipe-actions{bottom:calc(var(--touch) + var(--live-pad,0px) + env(safe-area-inset-bottom))}
  :where(html:not([data-window=wide])) .review-queue-row{min-height:var(--touch)}
@@ -4727,7 +4735,8 @@ a.plan-ask:hover{text-decoration:underline}
    the ending stays) or a link (.space-list-main: bold .space-list-title with a state .badge, .space-list-addr), the
    facts (.space-list-places: the ticket .space-list-ticket, for a link .space-list-from "where · who" and
    .space-list-also), size, time, then Download or Copy link (.space-list-act; Copy shows on hover or focus at a desk).
-   Space notes fold to one line with their first words (.space-notes-fold). */
+   Space notes fold to one line with their first words (.space-notes-fold); Settings > Safety rules folds its
+   software-only .card-row lines the same way, its small text wraps and names them (ORCH-4899). */
 .space-list-tools{margin:0;gap:var(--s3)}
 .space-list-count{white-space:nowrap;font-variant-numeric:tabular-nums}
 .space-list-find{display:flex;align-items:center;gap:var(--s2);margin-left:auto;min-width:0}
