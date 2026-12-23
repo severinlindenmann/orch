@@ -103,6 +103,7 @@ def _may_need(r: dict, live: set[str]) -> bool:
         or r.get("failing")  # a step that keeps failing (stuck.py)
         or isinstance(w.get("until"), str)
         or isinstance(w.get("hold"), str)  # a start hold an add-on set (ORCH-4047)
+        or (r.get("status") == "waiting" and w.get("kind") in ("ticket", "pr"))  # it can start (ORCH-5105)
         or r.get("status") == "review"
         or r["id"] in live
     )
@@ -150,6 +151,28 @@ def _hold_row(t: dict, title: str) -> list[dict]:
             "tone": "warn",
             "since": (t.get("waiting_on") or {}).get("at") or _now(),
             "cli": f"orch run start {key}",
+        }
+    ]
+
+
+def _can_start_row(root: Path, t: dict, title: str) -> list[dict]:
+    """ORCH-5105: the ticket or pull request it waited on is finished and nothing here starts it by itself."""
+    from orch import startwhen
+
+    why = startwhen.ready_why(root, t)
+    if not why or startwhen.starts_waits(root):
+        return []
+    return [
+        {
+            "id": f"core:wait:{t['id']}",
+            "source": "core",
+            "kind": "overdue-wait",
+            "ticket": t["id"],
+            "title": title,
+            "text": _clip(f"It can start now: {why}.", 500),
+            "tone": "warn",
+            "since": (t.get("waiting_on") or {}).get("at") or _now(),
+            "cli": f"orch run start {t.get('key') or t['id']}",
         }
     ]
 
@@ -224,6 +247,8 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
             rows.append(row)
         elif isinstance(w.get("hold"), str):
             rows += _hold_row(t, title)
+        elif w.get("kind") in ("ticket", "pr"):
+            rows += _can_start_row(root, t, title)
     from orch import worktrees
 
     for item in worktrees._pending(root)["kept"]:

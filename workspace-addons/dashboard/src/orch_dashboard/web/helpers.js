@@ -46,12 +46,13 @@
   }
   /* ORCH-235: what a Waiting ticket waits for, in one line: "Waits until Mon 09:00 · The price list",
      "Waits for ORCH-12", "Waits: the supplier". `all` finds the other ticket, `stamp(at)` says a time. '' = nothing known. */
-  function waitWords(t, all, stamp) {
+  function waitWords(t, all, stamp, startsWaits) {
     const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
     if (w.kind === 'ticket' && ref) {
       const other = arr(all).find(o => o && (o.id === ref || (o.key && String(o.key).toLowerCase() === ref.toLowerCase())));
       // ORCH-4061: a wait with an event says when it starts: "Starts when ORCH-12 is in Review"
-      if (w.on === 'review' || w.on === 'done') return 'Starts when ' + (other ? other.key || other.title : /^t_[a-z0-9]+$/.test(ref) ? 'another ticket' : ref) + (w.on === 'done' ? ' is Done' : ' is in Review');
+      // ORCH-5105: startsWaits false = nothing starts it by itself here, so no promise
+      if (w.on === 'review' || w.on === 'done') return (startsWaits === false && !w.workspace ? 'Waits until ' : 'Starts when ') + (other ? other.key || other.title : /^t_[a-z0-9]+$/.test(ref) ? 'another ticket' : ref) + (w.on === 'done' ? ' is Done' : ' is in Review');
       return 'Waits for ' + (other ? other.key || other.title : 'another ticket');
     }
     // ORCH-4302: an epic waits for its sub-tickets and moves to Review by itself after the last one
@@ -62,6 +63,7 @@
     // ORCH-2523: a wake time that has passed is due now, never "Waits until" a time that is gone
     if (w.kind === 'time' && w.until && Date.parse(w.until) <= Date.now()) return 'Due now, set for ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     if (w.kind === 'time' && w.until) return 'Waits until ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
+    if (w.kind === 'pr' && ref && startsWaits === false) return 'Waits for a pull request';
     // ORCH-1688: a helper that could not start says so in plain words, never the tool's own text ("Please run /login")
     // ORCH-3774: no helper started because it is signed out: the core's one plain line, as it is
     if (w.signin === true && ref) return ref;

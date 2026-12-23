@@ -44,6 +44,7 @@ NOT_LIGHT_TRUE = {
     "needs": "Home rows",
     "leave": "a leave command",
     "before_start": "a check before helper starts",
+    "starts_waiting": "starting waiting tickets",
 }
 TRY_TIMEOUT = 30
 DIFF_MAX_LINES = 120

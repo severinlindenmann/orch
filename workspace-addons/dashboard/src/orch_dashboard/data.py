@@ -3003,12 +3003,22 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     return out
 
 
+def _starts_waits(root: Path) -> bool | None:
+    """The core's answer: does an add-on that is on here start waiting tickets? None with an older core."""
+    try:
+        from orch.startwhen import starts_waits
+    except ImportError:
+        return None
+    return starts_waits(root)
+
+
 def patch_settings(root: Path, orch_bin: str | None, state: dict, op: str) -> dict:
     """A Settings click's answer (ORCH-227): the last full state with the Settings values read again; everything
     else stays until the background build replaces it. Before, every choice
     waited for a full build and the page showed the old choice for 4 to 12 s."""
     out = dict(state)
     out["settings"] = load_settings(root, orch_bin)
+    out["starts_waits"] = _starts_waits(root)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
     return out
@@ -3135,6 +3145,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "session_modes": load_session_modes(root, sessions) if with_settings else None,
         "groups": groups,  # group chats; snapshots carry none
         "look": look_,  # the live page only, never a snapshot
+        # ORCH-5105: false = nothing here starts a waiting ticket, so the pages say how to start it
+        "starts_waits": _starts_waits(root) if with_settings else None,
         "settings": settings,  # only the live local server: it holds the folder path
         # Home: the note after an automatic update (new version and what changed, or why it failed); live page only
         "auto_update_note": _auto_update_note() if with_settings else None,

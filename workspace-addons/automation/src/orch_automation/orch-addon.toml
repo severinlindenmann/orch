@@ -12,6 +12,7 @@ agents_block = "skills/orch-automation/AGENTS-block.md"
 ticket_ext = "ext.schema.json"             # byte-identical copy of contracts/addons/automation/ext.schema.json
 needs = true                               # orch automation needs --json
 background = true                          # has `orch automation start|stop`
+starts_waiting = true                      # each pass starts tickets whose wait is over (startwaits.py)
 
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]

@@ -124,7 +124,54 @@ def note(w: dict, root: Path | None = None) -> str:
         return watch.note(root, w)
     other = _load(root, str(w["ref"])) if root is not None else None
     name = _key(other) if other else w["ref"]
-    return f"Waiting on ticket {name}: starts when it is {event_words(w)}"
+    starts = "starts" if root is None or starts_waits(root) else "can start"
+    return f"Waiting on ticket {name}: {starts} when it is {event_words(w)}"
+
+
+# ---------------------------------------------------------------- who starts it (ORCH-5105)
+
+
+def starts_waits(root: Path) -> bool:
+    """True while an add-on that is on here starts waiting tickets (manifest `starts_waiting`). Without one
+    nothing looks at the waits, so no words may promise a start."""
+    from orch import addons
+
+    try:
+        return any(m.get("starts_waiting") is True for m in addons.active_manifests(root).values())
+    except Exception:  # noqa: BLE001 - unreadable: promise nothing
+        return False
+
+
+def ready_why(root: Path, t: dict) -> str | None:
+    """Why this waiting ticket can start now ("PIL-6 is in Review"), by the watcher's own rule, else None."""
+    from orch import runs, tend, tickets
+
+    ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
+    if not ws or runs.read(root, t["id"]):
+        return None
+    rows = [r for r in (tend._wake_row(root, t, w) for w in ws) if r is not None]
+    row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
+    if row is None:
+        return None
+    if row["action"] == "ask":
+        return f"{row['other']} " + ("was dropped" if row["why"] == "dropped" else "is not found")
+    name = row["other"][:1].upper() + row["other"][1:]
+    word = row["other_status"] if row.get("kind") == "pr" else WORDS.get(row["other_status"], "finished")
+    return f"{name} is {word}"
+
+
+def start_line(root: Path, t: dict) -> str | None:
+    """What a person or helper does about a ticket that waits on a ticket or a pull request, or None while
+    an add-on starts it (or it waits on nothing of the kind; another workspace's ticket starts on arrival)."""
+    from orch import tickets
+
+    ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr") and not w.get("workspace")]
+    if not ws or starts_waits(root):
+        return None
+    why = ready_why(root, t)
+    if why:
+        return f"It can start now, {why}: orch run start {_key(t)}"
+    return f"Nothing starts it by itself here. When that is so, run: orch run start {_key(t)}"
 
 
 # ---------------------------------------------------------------- the watcher's pass

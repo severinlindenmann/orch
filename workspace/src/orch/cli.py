@@ -418,6 +418,11 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             out.append(
                 "Waiting for: " + ("an answer" if w["kind"] == "question" else f"{w['kind']} {w['ref']}")
             )
+        if root is not None:
+            from orch import startwhen
+
+            if line := startwhen.start_line(root, t):  # ORCH-5105: no promise when nothing starts it
+                out.append(line)
     more = [w for w in tickets.waits_of(t) if w != t.get("waiting_on")]
     if more:  # ORCH-4656: every other wait it keeps (any one wakes it)
         lead = "Also waiting " if t.get("status") == "waiting" else "Waits again after this run "
@@ -811,8 +816,7 @@ def _ticket_parsers(sub, common):
     x.add_argument(
         "--start-when",
         metavar="KEY",
-        help="it waits and starts by itself when this other ticket is in Review (or Done, with --event "
-        "done); no Prepare",
+        help="it waits until this other ticket is in Review (or Done, with --event done); no Prepare",
     )
     x.add_argument(
         "--event", choices=("review", "done"), help="with --start-when: in Review (default) or Done"
@@ -1884,7 +1888,7 @@ def run(args: argparse.Namespace) -> None:
                 if args.keep_key
                 else ""
             )
-            + (f". {_start_when_line(root, start_when)}" if start_when else "")
+            + (f". {_start_when_line(root, start_when, t)}" if start_when else "")
             + (f". {watch_line}" if watch_line else "")
             + (f". {bound_line}." if bound_line else ""),
         )
@@ -2246,7 +2250,7 @@ def run(args: argparse.Namespace) -> None:
         _out(
             args,
             t,
-            _wait_said(t, args)
+            _wait_said(t, args) + _wait_start(root, t)
             if args.clear or len(tickets.waits_of(t)) > 1
             else f"{t['id']} is waiting"
             + (
@@ -2259,7 +2263,8 @@ def run(args: argparse.Namespace) -> None:
                 f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
                 if t.get("replaced_wait")
                 else ""
-            ),
+            )
+            + _wait_start(root, t),
         )
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
@@ -2837,6 +2842,14 @@ def _ref(args, root: Path, by) -> None:
         )
 
 
+def _wait_start(root: Path, t: dict) -> str:
+    """ORCH-5105: how the ticket starts once its wait is over, when nothing here starts it by itself."""
+    from orch import startwhen
+
+    line = startwhen.start_line(root, t)
+    return f". {line}" if line else ""
+
+
 def _wait_said(t: dict, args) -> str:
     """ORCH-4656: what `orch wait` left: cleared, or every wait the ticket keeps now."""
     ws = tickets.waits_of(t)
@@ -2933,7 +2946,7 @@ def _resolve_keys(args: argparse.Namespace, root: Path | None) -> None:
         )
 
 
-def _start_when_line(root: Path, w: dict) -> str:
+def _start_when_line(root: Path, w: dict, t: dict) -> str:
     from orch import startwhen
 
     if w.get("workspace"):
@@ -2945,6 +2958,8 @@ def _start_when_line(root: Path, w: dict) -> str:
         name = other.get("key") or other["id"]
     except Exception:  # noqa: BLE001 - the stored ref then
         name = w["ref"]
+    if not startwhen.starts_waits(root):  # ORCH-5105
+        return f"Waiting until {name} is {startwhen.event_words(w)}. {startwhen.start_line(root, t)}"
     return f"Waiting: it starts by itself when {name} is {startwhen.event_words(w)}"
 
 
