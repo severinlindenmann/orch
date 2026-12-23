@@ -1869,16 +1869,22 @@ def meetings_service(
 ) -> dict:
     """Where orch Companion sends recordings: our transcription service (address and key), or the one the relay
     admin gives this workspace (relay). Only the person sets it."""
+    if url is None and not relay and not off:
+        return meetings_live.service_status(root)
     if relay:
         need_person(who, "use the transcription service from the relay")
-        return meetings_live.use_relay(root)
-    if off:
+        ans = meetings_live.use_relay(root)
+    elif off:
         need_person(who, "turn the transcription service off")
-        return meetings_live.remove_service(root)
-    if url is None:
-        return meetings_live.service_status(root)
-    need_person(who, "set where call recordings are sent")
-    return meetings_live.set_service(root, url, token or "")
+        ans = meetings_live.remove_service(root)
+    else:
+        need_person(who, "set where call recordings are sent")
+        ans = meetings_live.set_service(root, url, token or "")
+    # Companion hears of the change at once (the wanted file is renewed), not at the next look: a service that
+    # was turned off must not stay in that file, where the self-check would keep it.
+    with contextlib.suppress(Refused, OSError):
+        meetings_live.look(root)
+    return ans
 
 
 def meetings_now(root: Path, who: Who) -> dict:

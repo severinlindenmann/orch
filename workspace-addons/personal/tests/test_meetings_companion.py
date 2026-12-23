@@ -471,6 +471,7 @@ def test_the_self_check_keeps_the_transcription_service_in_the_wanted_file(cli, 
     assert json.loads(wanted.read_text())["service"] == service
     ways.check(ws, "companion")
     assert json.loads(wanted.read_text())["service"] == service
-    server._act(ws, "meet_service", {"off": True})  # turned off: the next look takes it out again
-    meetings_live.look(ws)
+    server._act(ws, "meet_service", {"off": True})  # turned off: out of the file at once, and it stays out
+    assert "service" not in json.loads(wanted.read_text())
+    ways.check(ws, "companion")
     assert "service" not in json.loads(wanted.read_text())
