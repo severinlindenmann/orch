@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import drivers, onetime, service, store, watch
+from . import afterupdate, drivers, onetime, service, store, watch
 from .store import Refused
 
 START_WAIT_TRIES = 12  # after start / restart: look up to 12 x 0.25 s before saying it did not stay running
@@ -1022,6 +1022,7 @@ def refresh_pass(root: Path) -> list[str]:
                     watch.note_own_start(root, drv, spec)  # a reload is no stop of its own
                 said.append(f"{rec['name']}: now runs at normal priority (its entry was from an older orch).")
         except Exception as e:  # noqa: BLE001 - one job never stops the others
+            afterupdate.owe(root, rec["id"])  # it may be stopped now: the next rounds start it (ORCH-4727)
             said.append(f"{rec['name']}: could not bring its entry up to date ({str(e)[:200]}).")
     return said
 
@@ -1071,7 +1072,10 @@ def run(args) -> int:
         def one_round() -> None:
             if fresh:
                 fresh.clear()
-                for line in refresh_pass(root):
+                for line in [*refresh_pass(root), *afterupdate.run(root, first=True)]:
+                    print(f"{store.now()} {line}", flush=True)
+            else:
+                for line in afterupdate.run(root):
                     print(f"{store.now()} {line}", flush=True)
             _checker_round(root)
 

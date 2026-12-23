@@ -708,20 +708,40 @@ def _clean_full(t: str) -> str:
     return clean_untrusted(t, len(t) * 3 + 16)  # NFC grows a text by at most three times
 
 
-def _has_secret(data: bytes) -> bool:
+_PICTURE_STARTS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"RIFF")
+
+
+def _has_secret(data: bytes, name: str | None = None) -> bool:
     """The file scan is the SAME function as `orch secret scan` (secretscan.find, line by line with the
     detection of redact: patterns, key=value, spaced values, flag values and URL userinfo), so a file the
     CLI passes reaches the phone (#2543); in its raw, NFKC and cleaned (invisible characters and comments
     gone) form. A PNG whose compressed pixel runs are proven (secretscan.passes) gets every rule on its
-    label_view and the token patterns on every byte."""
-    return any(_scrubbed(blob, labels) for blob, labels in secretscan.passes(data))
+    label_view and the token patterns on every byte. A secret name counts only with a value of a value's
+    shape, and `name` says how the file is read (program code, a page, a style sheet, a test), as at every
+    other file door (secretscan.scan_file, ORCH-4718)."""
+    scans = secretscan.passes(data)
+    # a picture's own bytes with no proof: a label counts only in a run of plain text (#997). Never its
+    # unpacked metadata (_meta_readings): that is text, and every line of it is read.
+    picture = data.startswith(_PICTURE_STARTS) or data[4:8] == b"ftyp"
+    coded = picture and len(scans) == 1 and not secretscan._is_utf8_text(data)
+    return any(_scrubbed(blob, labels, name, coded) for blob, labels in scans)
 
 
-def _scrubbed(data: bytes, labels: bool) -> bool:
+def _scrubbed(data: bytes, labels: bool, name: str | None = None, coded: bool = False) -> bool:
     text = data.decode(errors="ignore")
     cleaned = _clean_full(text)
     forms = (text, cleaned, unicodedata.normalize("NFKC", text), unicodedata.normalize("NFKC", cleaned))
-    return any(secretscan.find(t, labels=labels) for t in dict.fromkeys(forms))
+    if coded and labels:  # the runs of each form: a label split by coded bytes or in full width counts too
+        if _scrubbed(data, False):
+            return True
+        forms = tuple(secretscan._text_lines(t, True) for t in (data.decode("latin-1"), *forms))
+    how = {
+        "code": secretscan.is_code(name),
+        "markup": secretscan.is_markup(name),
+        "style": secretscan.is_style(name),
+        "test": secretscan.is_test(name),
+    }
+    return any(secretscan.find(t, labels=labels, shape=True, **how) for t in dict.fromkeys(forms))
 
 
 def _holds_stored_value(root: Path, data: bytes, texts: list[str]) -> bool:
@@ -771,7 +791,7 @@ def _scan_texts(data: bytes, name: str) -> tuple[str, list[str]]:
                 return "unknown", []
             if "\x00" in text:
                 return "unknown", []
-            return ("secret" if _has_secret(text.encode()) else "ok"), [text]
+            return ("secret" if _has_secret(text.encode(), name) else "ok"), [text]
     if _is_image(data, name):
         meta = _png_meta(data)
         if meta is None:  # unknown chunks or data after the end: can not be checked
@@ -787,7 +807,7 @@ def _scan_texts(data: bytes, name: str) -> tuple[str, list[str]]:
             return "unknown", []
         if b"\x00" in data:
             return "unknown", []
-    return ("secret" if _has_secret(data) else "ok"), [data.decode(errors="ignore")]
+    return ("secret" if _has_secret(data, name) else "ok"), [data.decode(errors="ignore")]
 
 
 _ROUNDS = 3

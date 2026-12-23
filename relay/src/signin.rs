@@ -850,7 +850,7 @@ async fn check(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Js
 
 // ---------- admin API ----------
 
-/// Sign out every web-app browser of a person (Reset, removal).
+/// Sign out every web-app browser of a person (Reset, removal, "Phones and browsers" off).
 fn end_web_devices(c: &Connection, key: &Key, person: &str) -> Res<()> {
     let devs: Vec<String> = c
         .prepare("SELECT id FROM phones WHERE kind='web' AND person_id=?1")?
@@ -1190,6 +1190,10 @@ async fn edit_person(
                 if d { "turned on" } else { "turned off" }
             ),
         );
+        // off signs every browser of the person out; on again asks for a new sign-in (ORCH-4842)
+        if !d {
+            end_web_devices(&tx, &app.key, &id)?;
+        }
     }
     // the web app and phone reach follow the rights at once, in the same transaction (ORCH-4140, ORCH-4504)
     crate::webapp::sync(&tx, &app.key)?;
