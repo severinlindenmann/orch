@@ -1154,7 +1154,9 @@ def test_add_says_when_its_command_names_a_share_port_without_port(cli, ws):
     (ws / ".orch" / "config.toml").write_text(
         '[services]\nshare_ports = "8780-8799"\nshare_name = "my-server.example"\n', encoding="utf-8"
     )
-    code, out = jrun(cli, "add", "Decision page", "--id", "decision", "--", "python3", "serve.py", "--port=8784")
+    code, out = jrun(
+        cli, "add", "Decision page", "--id", "decision", "--", "python3", "serve.py", "--port=8784"
+    )
     assert code == 0, out
     assert "names port 8784" in out["note"] and "--port 8784" in out["note"]
     code, out = jrun(

@@ -270,7 +270,9 @@ def taken_text(holder: dict, what: str = "its port") -> str:
     port = f"{what} {holder.get('port')}"
     if holder.get("service"):
         return f"The service {holder['service']} holds {port}"
-    who = f"{holder['name']}, process {holder['pid']}" if holder.get("name") else f"process {holder.get('pid')}"
+    who = (
+        f"{holder['name']}, process {holder['pid']}" if holder.get("name") else f"process {holder.get('pid')}"
+    )
     return f"Another program holds {port}" + (f" ({who})" if holder.get("pid") else "")
 
 
@@ -487,7 +489,9 @@ def row_extra(root: Path, rec: dict, st: drivers.Status | None) -> dict:
     stale = age is not None and age > STALE
     owner = _owner_seen(rec, st, w, stale or age is None)
     h = health(rec, st, wanted, just_started(root, rec["id"]), w.get("ended") is True, down, owner)
-    taken = _held(rec, w) if wanted and not down and not stale and not h["ok"] and not h.get("starting") else None
+    taken = (
+        _held(rec, w) if wanted and not down and not stale and not h["ok"] and not h.get("starting") else None
+    )
     if taken:
         h = _taken_health(h, taken)
     failing = w["failing"] and wanted and not down

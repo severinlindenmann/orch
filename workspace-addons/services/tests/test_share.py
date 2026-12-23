@@ -749,7 +749,7 @@ def test_a_share_whose_port_another_program_took_moves_to_a_free_port(cli, ws, f
         assert f"http://my-server.example:{base + 1}/" in out
         code, again = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
         assert code == 0 and again["again"] is True and again["port"] == base + 1
-        status, headers, body = _get(f"http://127.0.0.1:{base + 1}/")
+        status, _, body = _get(f"http://127.0.0.1:{base + 1}/")
         assert status == 200 and "hello share" in body
     code, rows = jrun(cli, "list")
     assert [(r["id"], r["port"], r["state"]) for r in rows["services"]] == [(sid, base + 1, "running")]

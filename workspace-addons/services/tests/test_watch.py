@@ -1133,7 +1133,9 @@ def test_a_taken_port_names_the_program_and_never_recommends_restart(cli, fake, 
     assert res["failing"] is True
     assert res["health"]["text"] == "Another program holds its port 8784 (python3.12, process 9999)"
     q = orch.ticket()["questions"][0]
-    assert "Another program holds its port 8784 (python3.12, process 9999), so Restart cannot help." in q["text"]
+    assert (
+        "Another program holds its port 8784 (python3.12, process 9999), so Restart cannot help." in q["text"]
+    )
     assert q["recommended"] == "Look into it"
     code, out = jrun(cli, "list")
     row = out["services"][0]
@@ -1141,7 +1143,21 @@ def test_a_taken_port_names_the_program_and_never_recommends_restart(cli, fake, 
     assert row["question"]["suggested"] == "Look into it"
     assert "so Restart cannot help. Suggested: Look into it." in row["question"]["text"]
     code, page = jrun(cli, "view")
-    assert "Restart cannot help" in json.dumps(page) and '"Suggested: Restart."' not in json.dumps(page)
+    assert code == 0 and "Restart cannot help" in json.dumps(page)
+    assert "Suggested: Restart." not in json.dumps(page)
+
+    def questions(x):
+        if isinstance(x, dict):
+            if "buttons" in x and "keeps stopping" in str(x.get("title")):
+                yield x
+            for v in x.values():
+                yield from questions(v)
+        elif isinstance(x, list):
+            for v in x:
+                yield from questions(v)
+
+    (asked,) = questions(page)
+    assert asked["buttons"][0]["label"] == "Look into it"  # the filled button: never Restart here
 
     monkeypatch.setattr(watch, "port_answers", lambda port: False)  # the other program is gone: as before
     clock["t"] = T0 + 240
@@ -1155,7 +1171,9 @@ def test_a_taken_port_of_a_share_says_how_to_move_it():
     assert "The service Decision page (decision-page) holds its port 8784, so Restart cannot help." in text
     assert "orch services share" in text
     assert "orch services share" not in watch.question_text("Budget guard", 3, None, held)
-    assert watch.taken_text({"port": 8784, "pid": None, "name": None}) == "Another program holds its port 8784"
+    assert (
+        watch.taken_text({"port": 8784, "pid": None, "name": None}) == "Another program holds its port 8784"
+    )
 
 
 def test_the_holder_is_named_as_a_service_when_it_is_one(cli, fake, ws, monkeypatch):
@@ -1164,7 +1182,9 @@ def test_the_holder_is_named_as_a_service_when_it_is_one(cli, fake, ws, monkeypa
     _add(cli, "--port", "8784")
     code, out = jrun(cli, "add", "Decision page", "--id", "decision", "--start", "--", "python3", "-V")
     assert code == 0, out
-    monkeypatch.setattr(watch, "parents", lambda: {7001: 4242, 4242: 1})  # 7001: a child of the service's 4242
+    monkeypatch.setattr(
+        watch, "parents", lambda: {7001: 4242, 4242: 1}
+    )  # 7001: a child of the service's 4242
     fake.entries["budget"]["running"] = False
     name = watch.holder_service(ws, fake, store.get(ws, "budget"), 7001)
     assert name == "Decision page (decision)"
