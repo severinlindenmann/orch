@@ -1016,6 +1016,14 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
         new_round = (
             not closed_now and after != eff_status and (after == "review" or eff_status in ("review", "done"))
         )
+    if after != eff_status and (after == "review" or after in CLOSED or eff_status in CLOSED):
+        try:  # ORCH-5103: into Review, closed or reopened: a claim made by hand is over. Not on Review ->
+            # Working: that move is made by the new claim itself (mark_working)
+            from orch import runs  # runs imports tickets
+
+            runs.free_finished_hand(root, tid)
+        except Exception:  # noqa: BLE001 - the status move is made; run tend still looks after the claim
+            pass
     if closed_now:
         # THE one place a ticket becomes done/dropped, whatever op did it (accept, status, patch from the
         # dashboard, ...): its live agent run stops when a person closed it (#542) and its separate copy
