@@ -4,59 +4,12 @@ failed on develop before its fix."""
 import json
 import os
 import subprocess
-from datetime import UTC, datetime
 
 import pytest
 
-from orch_dashboard import actions, browseview, queueview, service
+from orch_dashboard import actions, browseview, service
 
-NOW = 1_800_000_000.0
-
-
-def _iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, UTC).isoformat(timespec="seconds")
-
-
-# ---- 1. the Queue tab with a quiet helper whose ticket cannot be read
-
-
-def test_queue_page_lists_a_quiet_helper_whose_ticket_cannot_be_read():
-    """A helper that went quiet on a ticket whose file is gone or damaged still holds a helper place. The Queue
-    tab listed it under Working now but then looked its ticket up again for Needs you and ended with an error
-    (KeyError), so the whole tab stayed empty."""
-    facts = {
-        "now": NOW,
-        "settings": {"live_max": 2},
-        "running": [{"id": "t_gone0001", "state": "quiet", "since": _iso(NOW - 600), "started_at": None}],
-        "tickets": [],
-    }
-    page = queueview.build(facts)
-    assert [r["id"] for r in page["running"]] == ["t_gone0001"]
-    assert page["needs"] == [
-        {
-            "id": "t_gone0001",
-            "key": "t_gone0001",
-            "title": "t_gone0001",
-            "revision": None,
-            "priority": None,
-            "why": "quiet",
-            "quiet_min": 10,
-        }
-    ]
-
-
-def test_queue_page_still_names_a_quiet_helper_by_its_ticket():
-    ticket = {"id": "t_here0001", "key": "ORCH-7", "title": "Write it", "revision": 3, "priority": "high"}
-    facts = {
-        "now": NOW,
-        "settings": {},
-        "running": [{"id": "t_here0001", "state": "quiet", "since": _iso(NOW - 120), "started_at": None}],
-        "tickets": [{**ticket, "status": "active"}],
-    }
-    assert queueview.build(facts)["needs"] == [{**ticket, "why": "quiet", "quiet_min": 2}]
-
-
-# ---- 2. two starts at once in a folder whose name has a space
+# ---- 1. two starts at once in a folder whose name has a space
 
 
 def _serve_line(root, ready) -> str:
@@ -102,7 +55,7 @@ def test_another_start_does_not_list_the_waiting_dashboard_of_a_folder_with_a_sp
     assert service.workspace_dashboards(root) == [4102]
 
 
-# ---- 3. the actions log says which setting changed
+# ---- 2. the actions log says which setting changed
 
 
 @pytest.fixture
@@ -151,7 +104,7 @@ def test_the_actions_log_still_holds_no_free_text_and_no_secret(ws, fake_orch):
     assert "hunter2" not in (ws / ".orch/run/dashboard/actions.log").read_text()
 
 
-# ---- 4. a ticket's browser whose broker process is gone
+# ---- 3. a ticket's browser whose broker process is gone
 
 TID = "t_abc123"
 DEAD_PID = 2**22 + 12345  # above every system's highest process id

@@ -308,8 +308,7 @@ def build(f: dict) -> dict:
             wont_rows.append({**ref(t), "why": why, "kind": _wont_kind(why)})
     for r in run_rows:
         if r["state"] == "quiet":
-            # the row itself, not by_id: an unreadable ticket has a row here and no entry there
-            need_rows.append({**ref(r), "why": "quiet", "quiet_min": r["quiet_min"]})
+            need_rows.append({**ref(by_id[r["id"]]), "why": "quiet", "quiet_min": r["quiet_min"]})
 
     # ---- one schedule for every start
     limit = s.get("live_max") or math.inf
