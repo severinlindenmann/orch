@@ -953,6 +953,7 @@ def dispatch(args, root: Path) -> bool:
             agent=agent,
             priority=args.priority or "normal",
             credit=_credit(args),
+            signin_first=True,
         )
         for note in r["notes"]:
             print(note, file=sys.stderr)

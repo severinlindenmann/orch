@@ -2673,6 +2673,7 @@ def start(
     model: str | None = None,
     _retry_of: str | None = None,
     addons_win: bool = False,
+    signin_first: bool = False,
 ) -> dict:
     """Start (or continue) the agent on a ticket. mode None = live in tmux when the agent and the machine can,
     else one turn at a time (oneshot). agent: a registry name for this run instead of [workspace] agent.
@@ -2685,7 +2686,8 @@ def start(
     does not change it, a person's choice on the ticket still wins.
     prepare: only prepare the ticket (Save without starting, ORCH-738); see start_prepare.
     addons_win: an add-on's wait (Usage, Monitor) refuses also a person's start (`orch space send`,
-    ORCH-4226)."""
+    ORCH-4226).
+    signin_first: refuse the start while the helper tool is signed out (`orch run start`, ORCH-4887)."""
     from orch import runs_live, worktrees
 
     if prepare and not _prepare:
@@ -2763,6 +2765,9 @@ def start(
         # helper that ends between that look and the claim never lets a start through on a spent credit
         if not _prepare:
             _credit_allowed(root, tid, by, name, credit)
+    # only a new start on the tool's own login: a key or a stored subscription brings its own
+    if signin_first and asks and credit is None and not subscription:
+        health.refuse_signed_out(root, name, f"orch run start {runs_live.ref(root, tid)}")
     one_step = None  # why this credit cannot open a live session (keystart.live_refusal); None: it can
     if credit is not None:
         from orch import keystart

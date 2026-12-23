@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import struct
+import subprocess
 import time
 from pathlib import Path
 
@@ -416,3 +417,65 @@ def p11(e):
     check(not ws_hits, f"workspace files outside .orch/secrets hold the key: {ws_hits}")
     tj = "".join(p.read_text("utf-8") for p in (e.ws("Pilatus") / ".orch" / "tickets").glob("t_*.json"))
     check(f"/f/{fid}#k=\u2026" in tj, "the ticket lost the link without its key")
+
+
+@scenario("P12", local_only=True)
+def p12(e):
+    """A person shares a 20 MB file from the dashboard for 30 days with a note, no terminal (ORCH-5077), on the real
+    publish server: `orch publish list` shows the end 30 days ahead, the opened link shows the note and holds the same
+    bytes, Extend offers the same three choices. Pictures at 1280, 1920 and 390. Browser half: dash_share_big.cjs."""
+    from scenarios_look import browser_half
+
+    # the run's own publish server takes 2 MB (P4): this one has the normal limit
+    pp, pa = lib.free_port(e.used_ports), lib.free_port(e.used_ports)
+    url, admin, pd = f"http://127.0.0.1:{pp}", f"http://127.0.0.1:{pa}", e.tmp / "p12-publish-data"
+    pd.mkdir()
+    env = {**e.pub.env, "ORCH_PUBLISH_DATA_DIR": str(pd), "ORCH_PUBLISH_LISTEN": f"127.0.0.1:{pp}",
+           "ORCH_PUBLISH_ADMIN_LISTEN": f"127.0.0.1:{pa}", "ORCH_PUBLISH_PUBLIC_ORIGIN": url}
+    del env["ORCH_PUBLISH_MAX_FILE_MB"]
+    shared = e.pub
+    with open(e.tmp / "p12-publish.log", "w") as log:
+        proc = subprocess.Popen([e.bins["publish"]], env=env, stdout=log, stderr=log, cwd=e.tmp)
+    e.pids.append(proc.pid)
+    try:
+        check(lib.wait_http(url + "/health"), "the second publish server did not start; see p12-publish.log")
+        e.pub = lib.Server("publish", url, admin, lib.Admin(admin, env["ORCH_PUBLISH_ADMIN_TOKEN"]), proc, pd)
+        return _p12(e, browser_half)
+    finally:
+        e.pub = shared
+        proc.terminate()
+        proc.wait(10)
+
+
+def _p12(e, browser_half):
+    from datetime import UTC, datetime
+
+    e.connect_publish("Deck")
+    ws = e.ws("Deck")
+    data = os.urandom(1024) * (20 * 1024)
+    f = e.tmp / "p12-deck.bin"
+    f.write_bytes(data)
+    rc, out, err = e.addon_add(ws, "dashboard")
+    check(rc == 0, f"addon add dashboard: {(err or out)[-300:]}")
+    try:
+        e.orch(ws, "start", "--no-open")
+        url = next((a["url"] for r in e.orchj(ws, "status") for a in r["addons"] if a["addon"] == "dashboard"), "")
+        launch = next((x["url"] for x in e.orchj(ws, "start", "--print-launch-url").get("launch") or []
+                       if x.get("addon") == "dashboard"), "")
+        check(url and "#launch=" in launch, "the dashboard did not start or gave no sign-in link")
+        got = browser_half(e, "dash_share_big.cjs", url, launch, str(f), "Slides for Monday", os.environ.get("E2E_SHOTS", ""))
+    finally:
+        e.sh(["orch", "stop", "--all"], cwd=ws)
+    row = next(x for x in e.orchj(ws, "publish", "list")["files"] if x["name"] == f.name)
+    left = datetime.fromisoformat(row["expires_at"]) - datetime.now(UTC)
+    check(row["size"] == len(data) and 29.9 < left.total_seconds() / 86400 <= 30, f"the list shows {row['size']} bytes, {left} left")
+    check(got["status"].endswith("It works for 30 days."), got["status"])
+    check(got["note"], "the file page does not show the note")
+    _, fid, key = link_parts(got["link"])
+    head, body = opf1_decrypt(http("GET", f"{e.pub.url}/f/{fid}/blob").body, key)
+    check(body == data and head.get("note") == "Slides for Monday", "the shared file differs from the picked one")
+    want = ["For 7 days", "For 30 days", "For 90 days"]
+    check(got["choices"] == want and got["extend"] == [w + " from today" for w in want], f"{got['choices']} {got['extend']}")
+    check(not got["errors"] and not got["hscroll"], f"page errors {got['errors'][:2]}, scrolls sideways {got['hscroll']}")
+    check(not list((ws / ".orch" / "run" / "share").iterdir()), "a copy of the shared file was left behind")
+    return "20 MB from the dashboard, 30 days, note on the file page"

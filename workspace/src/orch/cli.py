@@ -1669,6 +1669,8 @@ def run(args: argparse.Namespace) -> None:
         try:
             shown()
             agent = init_mod.choose_agent(root, args.yes, asking)
+            # ORCH-4887: then Next: is the sign-in, not a start that is refused
+            args._signin_first = init_mod.picked_signed_out(root)
             more: list[str] = []
             start = None
             if new and (asking if args.starter is None else args.starter):
