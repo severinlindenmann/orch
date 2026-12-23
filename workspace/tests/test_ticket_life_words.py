@@ -107,6 +107,11 @@ def test_ask_prints_one_next_line(proj, run, key):
     code, out, err = run("ask", key, "Which one?", "--option", "a", "--option", "b")
     assert code == 0, err
     assert len(_next(out)) == 1 and "Hint: a question with 2 to 4 --option and a --recommend" in out
+    # the ideas question printed two as well
+    code, out, err = run("ask", key, "Which ideas?", "--idea", "Sledge", "--idea", "Igloo", "--by", "agent:x")
+    assert code == 0, err
+    (line,) = _next(out)
+    assert "the person sorts each idea (Keep, Later or No)" in line
 
 
 def test_a_move_from_the_page_and_from_the_cli_read_the_same(proj, run, key):
