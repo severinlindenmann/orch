@@ -1016,6 +1016,14 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
         new_round = (
             not closed_now and after != eff_status and (after == "review" or eff_status in ("review", "done"))
         )
+    if after != eff_status and (after == "review" or after in CLOSED or eff_status in CLOSED):
+        try:  # ORCH-5103: into Review, closed or reopened: a claim made by hand is over. Not on Review ->
+            # Working: that move is made by the new claim itself (mark_working)
+            from orch import runs  # runs imports tickets
+
+            runs.free_finished_hand(root, tid)
+        except Exception:  # noqa: BLE001 - the status move is made; run tend still looks after the claim
+            pass
     if closed_now:
         # THE one place a ticket becomes done/dropped, whatever op did it (accept, status, patch from the
         # dashboard, ...): its live agent run stops when a person closed it (#542) and its separate copy
@@ -5388,6 +5396,27 @@ def repeat_off_only(cur: dict, new: dict, off: dict) -> bool:
     never switches one on there or changes anything else."""
     changed = {k for k in set(cur) | set(new) if cur.get(k) != new.get(k)}
     return all(k in off and new.get(k) is off[k] for k in changed)
+
+
+def outside_ext() -> dict[str, dict]:
+    """The mark "words from outside" (a mail, a call, a webhook, another workspace, a tool) for a new ticket's
+    first write: `create(..., ext=outside_ext())`. The dispatcher never moves such a ticket out of Backlog by
+    itself; a person starts it (R3.2). For the core and every add-on."""
+    return {"relay": {"outside": True}}
+
+
+def mark_outside(root: Path, tid: str) -> bool:
+    """The same mark on a ticket that is there already, set before the words go on it. It stays when they are
+    taken off again. True when it is new; marked already: nothing is written."""
+
+    def op(ticket):
+        r = ticket.setdefault("ext", {}).setdefault("relay", {})
+        if r.get("outside") is True:
+            return NO_WRITE
+        r["outside"] = True
+        return True
+
+    return apply_op(root, tid, op, by=SYSTEM)[1] is True
 
 
 def ext_set(

@@ -382,6 +382,33 @@ def _downloaded() -> bool:
     return r.returncode == 0 and bool(m) and (Path(m.group(1).strip()) / "INSTALLATION_COMPLETE").is_file()
 
 
+def _real_missing() -> bool:
+    """The workspace's real browser (ORCH-4534) needs the full Chromium: Linux, when the system has none."""
+    from . import realbrowser
+
+    return realbrowser.supported() and not (realbrowser.system_browser() or realbrowser.downloaded_browser())
+
+
+def _real(root: Path, ref: str | None, run: str | None, rest: list[str], as_json: bool) -> tuple[int, str]:
+    """`orch browse real ...` (ORCH-4534): the workspace's one real browser. Plumbing for the parts that attach to it
+    (contract, "The real browser"); not in the usage text until helpers use it."""
+    from . import realbrowser, shared
+
+    def ticket() -> str:
+        own = os.environ.get("ORCH_TICKET")
+        if os.environ.get("ORCH_RUN") and not own:
+            raise Refused("This run has no ticket of its own, so it cannot attach.")
+        tid = _ticket(root, ref)
+        if own and _in_helper() and tid != _ticket(root, own):
+            raise Refused("A helper attaches for its own ticket only.")
+        return tid
+
+    try:
+        return shared.command(root, rest, ticket, run or "", as_json)
+    except (shared.Refused, realbrowser.NoBrowser) as e:
+        return 2, str(e)
+
+
 def _setup(rest: list[str]) -> tuple[int, str]:
     if rest[:1] == ["--check"]:  # read-only: what orch checks after an update
         return (0, "The browser is downloaded.") if _downloaded() else (2, NOT_DOWNLOADED)
@@ -391,6 +418,10 @@ def _setup(rest: list[str]) -> tuple[int, str]:
     r = subprocess.run(
         [sys.executable, "-P", "-m", "playwright", "install", "chromium-headless-shell"], check=False
     )
+    if r.returncode == 0 and _real_missing():
+        r = subprocess.run(
+            [sys.executable, "-P", "-m", "playwright", "install", "--no-shell", "chromium"], check=False
+        )
     return (0, "The browser is ready.") if r.returncode == 0 else (2, "The browser download did not finish.")
 
 
@@ -414,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     p.add_argument("--workspace", action="store_true")
     p.add_argument("--by")
+    p.add_argument("--run")
     known, rest = p.parse_known_args(argv)
     cmd, rest = rest[0] if rest else "", rest[1:]
     try:
@@ -430,6 +462,8 @@ def main(argv: list[str] | None = None) -> int:
                 if not ref and len(rest) > 1 and TICKET_RE.match(rest[1]):
                     ref, rest = rest[1], [rest[0], *rest[2:]]
                 code, out = _sites(root, _ticket(root, ref), rest, known.json, known.by)
+            elif cmd == "real":
+                code, out = _real(root, known.ticket, known.run, rest, known.json)
             elif cmd in BROWSER_CMDS:
                 code, out = _browser(root, _ticket(root, known.ticket), cmd, rest)
             else:
