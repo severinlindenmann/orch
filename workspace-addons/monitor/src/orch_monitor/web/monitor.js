@@ -74,7 +74,7 @@
     if (control) control.disabled = true;
     const r = await ask({type: 'orch.act', verb: a.verb, target: a.target}, 60000);
     busy = false;
-    if (r.ok) say((WHAT[a.verb] || 'Done') + '. Monitor writes it on the ticket.');
+    if (r.ok) say((WHAT[a.verb] || 'Done') + '.');
     else say(r.error || 'That did not work. Nothing was changed.', 'error');
     await load(true);
   }
@@ -201,15 +201,16 @@
   }
   function rulesCard(r) {
     const rows = r.rows.map(x => h('div', {className: 'mon-rule'},
-      h('span', {className: 'pill ' + (x.pill_tone || ''), text: x.pill}),
-      h('div', null, h('p', {text: x.title}),
+      h('div', null, h('h3', {text: x.title}),
         x.then ? h('p', {className: 'mon-then', text: x.then}) : null,
         x.last ? h('p', {className: 'mon-then'}, 'Last: ' + stamp(x.last.at) + ', ', ...withKeys(x.last.text)) : null,
         x.who ? h('p', {className: 'mon-then'}, ...withKeys(x.who)) : null),
-      x.action ? button(x.action, 'btn ghost sm') : null));
+      h('div', {className: 'mon-rule-act'}, h('span', {className: 'pill ' + (x.pill_tone || ''), text: x.pill}),
+        x.action ? button(x.action, 'btn outline sm') : null)));
     if (!rows.length) rows.push(h('div', {className: 'mon-rule'}, h('p', {className: 'muted', text: 'No rules yet.'})));
     return h('section', {className: 'card', id: 'rules'},
-      h('div', {className: 'card-h'}, h('h2', {text: 'Rules'}), h('span', {className: 'grow'}), h('span', {className: 'meta', text: r.meta})), rows);
+      h('div', {className: 'card-h'}, h('h2', {text: 'Rules'}), h('span', {className: 'grow'}), h('span', {className: 'meta', text: r.meta})), rows,
+      r.more ? h('div', {className: 'mon-rule-more'}, h('p', {className: 'meta', text: r.more})) : null);
   }
   function overview(m) {
     const cards = m.overview.map(c => {
@@ -239,7 +240,8 @@
       parts.push(sentenceCard(v.sentence), numbersCard(v),
         h('div', {className: 'mon-grid'},
           h('div', {className: 'mon-col'}, helpersCard(v.helpers, sel === 'this' ? '' : m.computers.find(c => c.id === sel)?.name), canGoCard(v.can_go)),
-          h('div', {className: 'mon-col'}, feedCard(v.feed), rulesCard(m.rules))));
+          h('div', {className: 'mon-col'}, feedCard(v.feed))),
+        rulesCard(m.rules));
     }
     const keep = document.activeElement && root.contains(document.activeElement) ? document.activeElement.textContent : null;
     root.replaceChildren(...parts.filter(Boolean));
