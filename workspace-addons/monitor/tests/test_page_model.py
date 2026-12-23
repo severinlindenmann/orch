@@ -83,7 +83,7 @@ def test_feed_newest_first_and_rules_with_their_last_action(busy):
     assert (sim["pill"], sim["action"]["label"], sim["action"]["verb"]) == ("Trying", "Turn on", "on")
     assert sim["who"] == "Set up by the helper on ORCH-1234"
     busy_rule = next(x for x in r["rows"] if x["id"] == "busy")
-    assert busy_rule["last"]["text"] == "New helper starts wait" and busy_rule["who"] == "Built in"
+    assert busy_rule["last"]["text"] == "New helper starts wait" and busy_rule["who"] == ""
     assert busy_rule["then"] == "When memory under pressure or load over 6 for 5 min: new helpers wait."
 
 
@@ -223,7 +223,7 @@ def test_m1_documents_draw_the_same_page():
     # the rule's title already says what happens: no "New helper starts wait" after it; checks are left out
     assert [f["text"] for f in v["feed"]] == ["Busy computer: new helpers wait."]
     busy = next(r for r in m["rules"]["rows"] if r["id"] == "b-busy")
-    assert busy["then"] == "When memory is under pressure for 5 min: new helpers wait." and busy["who"] == "Built in"
+    assert busy["then"] == "When memory is under pressure for 5 min: new helpers wait." and busy["who"] == ""
     assert m["rules"]["meta"] == "1 on, 1 trying"
 
 
@@ -279,3 +279,62 @@ def test_a_memory_hold_with_download_in_its_words_stays_memory():
     status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
     status["holding"] = [{"rule": "r_x", "why": "Memory short while a download runs", "since": None}]
     assert "memory" in page.build(page.from_api(status))["views"]["this"]["sentence"]["say"]
+
+
+def _rules_page(*computers: str) -> dict:
+    """The built-in rules as M1 hands them over, on a workspace with these computers beside its own."""
+    from orch_monitor import rules
+
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    for name in computers:
+        status["computers"].append({**copy.deepcopy(status["computers"][0]), "id": name, "name": name})
+    docs = [{**r, "describe": rules.describe(r)} for r in rules.builtins()]
+    return page.build(page.from_api(status, {"rules": docs}))["rules"]
+
+
+def test_every_built_in_rule_is_one_plain_sentence_without_a_technical_line():
+    rows = _rules_page("relay")["rows"]
+    for r in rows:
+        then = r["then"]
+        assert then.startswith("When ") and then.endswith("."), r["id"]
+        assert not any(x in then for x in ("->", "_", "|", ": ", "(")), then
+    by = {r["id"]: r["then"] for r in rows}
+    assert by["b-memory-busy"] == "When memory is over 90 % for 5 minutes, new helpers wait."
+    assert by["b-load-busy"] == "When processor load is over 100 % for 5 minutes, new helpers wait."
+    assert by["b-test-homes"] == "When there are finished test folders, Monitor removes them."
+    assert by["b-leftover-programs"] == (
+        "When programs a finished helper left behind still run after 10 minutes, Monitor stops them."
+    )
+    assert by["b-heavy-programs"] == (
+        "When more than 12 heavy programs run for 10 minutes, Monitor suggests stopping them."
+    )
+    assert by["b-disk-full-soon"] == "When the disk will be full within 2 days, Monitor suggests what to do."
+    assert by["b-others-down"] == "When another computer does not answer for 3 minutes, Monitor tells you."
+
+
+def test_a_changed_number_changes_the_sentence():
+    from orch_monitor import rules
+
+    changed = rules.builtins({"b-disk-low": {"when": {"under": 15}}})
+    r = next(r for r in changed if r["id"] == "b-disk-low")
+    assert words.rule_sentence(r) == (
+        "When less than 15 GB is free on the disk for 5 minutes, Monitor suggests what to do."
+    )
+
+
+def test_rules_for_another_computer_show_only_when_one_is_connected():
+    alone = _rules_page()
+    assert not [r for r in alone["rows"] if r["id"].startswith("b-others-")]
+    assert alone["more"] == "5 more rules are for another computer. They show here once one is connected."
+    assert alone["count"] == len(alone["rows"]) and alone["meta"] == "12 on, 3 trying"
+    connected = _rules_page("relay")
+    assert len([r for r in connected["rows"] if r["id"].startswith("b-others-")]) == 5
+    assert "more" not in connected
+
+
+def test_a_stop_rule_says_which_ones_go():
+    rule = {"watch": {"programs": "node"}, "when": {"metric": "count", "over": 4, "for": "10m"},
+            "then": {"do": "stop", "pick": "oldest", "keep": 2}}  # fmt: skip
+    assert words.rule_sentence(rule) == (
+        "When more than 4 node programs run for 10 minutes, Monitor stops the oldest until 2 are left."
+    )
