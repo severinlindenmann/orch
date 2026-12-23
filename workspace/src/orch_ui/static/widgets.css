@@ -4328,7 +4328,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .item-dialog .drop-decide{margin-top:0}
 .item-view{display:block;max-width:100%;max-height:60vh;margin:0 auto;border-radius:var(--radius);object-fit:contain;background:var(--surface-3)}
 .item-words{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
-/* Settings > Inbox: one row per source; its level choice and switch stay greyed until it unlocks. */
+/* Settings > Inbox: one row per source; a line under it (.source-more) for a note. */
 .source-rows{display:grid;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
 .source-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;gap:var(--s2) var(--s3);align-items:center;padding:var(--s4)}
 .source-row+.source-row{border-top:1px solid var(--border)}
@@ -4340,7 +4340,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .source-row .source-more{grid-column:2/-1;display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);color:var(--text-muted);font-size:var(--fs-meta)}
 .source-row .source-more .ic{width:14px;height:14px}
 .source-row .source-more .progress{width:56px}
-@media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}}
+@media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}.source-row .source-level{flex-wrap:wrap}}
 /* Pulse (ORCH-4232, owner picked C2 on ORCH-3984, 15 Dec): one trace per ticket like the lines of a heart monitor.
    .pulse-row = label | trace | numbers. In the trace (.pulse-tr, UI.pulseTrace) a spike is a helper's step, a small dot
    above it a file written, the thin line under it (.pulse-base) the ticket's state over time, a mark a line that
