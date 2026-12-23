@@ -47,6 +47,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "mcp ok": ("orch mcp ok <name>",),
     "mcp signin": ("orch mcp signin <name>", "orch mcp signin <name> --token"),
     "mcp signout": ("orch mcp signout <name>",),
+    "mcp log": ("orch mcp log", "orch mcp log --ticket <id> --server <name>"),
     "addon check": ("orch addon check <name>", "orch addon check ./my-addon"),
     "addon outdated": ("orch addon outdated",),
     "addon update": ("orch addon update <name> --preview", "orch addon update <name>"),
