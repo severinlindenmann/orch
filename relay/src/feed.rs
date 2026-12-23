@@ -1087,7 +1087,7 @@ pub(crate) const DEVICE_VISIBLE: &str = "stored_at>=:since AND seq IN (
     WHERE f.dev=1 AND f.seq>:after)";
 
 /// One page of a device's feed (§12.2): rows it is a target of through a workspace on its list (read now), stored
-/// since it paired, after `after`, oldest first.
+/// since it paired (a web app browser: since the person's first device, `webapp::reads`), after `after`, oldest first.
 fn page(
     c: &Connection,
     key: &crate::crypto::Key,
@@ -1095,11 +1095,10 @@ fn page(
     after: i64,
     limit: usize,
 ) -> Res<(Vec<Value>, Option<i64>, bool)> {
-    let (list, since): (String, i64) = c.query_row(
-        "SELECT workspaces, COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
-        [pid],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let list: String = c.query_row("SELECT workspaces FROM phones WHERE id=?1", [pid], |r| {
+        r.get(0)
+    })?;
+    let since = crate::webapp::reads(c, pid)?.since;
     let list = serde_json::to_string(&store::parse_ws_list(&list)).unwrap_or("[]".into());
     let mut st = c.prepare(&format!(
         "SELECT {MSG_COLS} FROM messages WHERE {DEVICE_VISIBLE} ORDER BY seq LIMIT :limit"

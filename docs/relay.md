@@ -133,6 +133,10 @@ of their tickets" (the line on the wire stays as it is). A text or file about an
 person on that ticket (Ask again / Keep waiting / Go on without an answer), so no helper has to look again and again;
 when the answer still comes, the helper that gets it is told the line that takes the question back (a received
 message never settles a question by itself).
+A file that waits in their Inbox says "In their Inbox", then the ticket it is put on (ORCH-4711). `orch ticket show`
+lists every message sent for a ticket with where it is now ("Sent to other workspaces").
+Results go back by themselves (ORCH-4711): a ticket made from another workspace's message sends its summary and files
+back to that workspace when it reaches Review, as a handed-over task does; the person here still gets the review card.
 Read and Answered (ORCH-3017): when the person there opens the conversation in Chat (or writes in it), their orch
 sends one more fixed line, "Read", about the newest message of ours they have now read; our messages up to that one
 show "Read". A reply that names one of our messages (`reply_to`) makes it "Answered", with "See the answer" linking
