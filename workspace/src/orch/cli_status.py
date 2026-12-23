@@ -338,7 +338,8 @@ def _failed_rows(rows: list) -> list:
 
 def _warn_rows(rows: list) -> None:
     """An add-on's warning for the person (stderr, so --json output stays clean)."""
-    for w in dict.fromkeys(r["warning"] for r in rows if r.get("warning")):
+    said = [w for r in rows for w in (*services.problem_lines(r), r.get("warning")) if w]
+    for w in dict.fromkeys(said):
         print(f"Warning: {w}", file=sys.stderr)
 
 
