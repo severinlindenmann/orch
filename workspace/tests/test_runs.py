@@ -309,6 +309,8 @@ def test_a_queued_item_with_quoted_lines_keeps_them_and_orchs_own_lines():
     assert lines[-2].startswith("(orch cut ") and "> late" not in lines
     assert all(ln.startswith(">") for ln in lines[1:-2]) and sum(map(len, lines[1:-2])) <= 1500
     assert "\n- " not in runs._items_text([{"by": "agent:relay", "text": text}])  # no line starts a new item
+    many = runs._item_text("Head:\n" + ">\n" * 5000 + "Answer it: go")  # line breaks count as well
+    assert len(many) < 2000 and many.endswith("Answer it: go")
     # a plain item stays one line, cut at the end as before
     assert runs._item_text("a\nb  c") == "a b c" and len(runs._item_text("y" * 4000)) == 1500
 

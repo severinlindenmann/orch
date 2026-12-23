@@ -1672,7 +1672,7 @@ def _item_text(text: str, n: int = 1500) -> str:
         quoted = ln.startswith(">")
         if not quoted:
             gap()
-        left = room[quoted]
+        left = room[quoted] - 3  # the line break and indent count too: many short lines get no more room
         shown = ln if len(ln) <= left else ln[: max(left - 1, 0)]
         room[quoted] = left - len(shown) - (shown != ln)
         if quoted:
@@ -1681,6 +1681,8 @@ def _item_text(text: str, n: int = 1500) -> str:
             out.append(shown if shown == ln else shown + "…")
         elif shown == ln:
             out.append(ln)  # an empty quoted line of theirs
+        else:
+            room[quoted] = max(left, 0)  # nothing shown: nothing used
     gap()
     return "\n  ".join(out)  # indented: no line of an item starts like the next item
 

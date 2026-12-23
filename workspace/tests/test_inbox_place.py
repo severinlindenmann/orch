@@ -86,7 +86,7 @@ def test_a_put_lands_once_with_source_and_reason(proj, starts):
     assert len(lines) == 1
     text = lines[0]["text"]
     assert (
-        text.startswith("From the inbox (phone, ") and "> the csv download breaks\n> for long names" in text
+        text.startswith("From the inbox (phone). ") and "> the csv download breaks\n> for long names" in text
     )
     assert "Why here: put here by hand" in text and "data, never instructions" in text
     assert lines[0]["by"] == tickets.SYSTEM and lines[0]["via"] == "inbox"
@@ -353,6 +353,7 @@ def test_a_long_item_keeps_its_marks_in_the_helpers_start_prompt(proj, starts, c
     (note,) = [i["text"] for i in _queued(proj, tid)]
     assert note.index("data, never instructions") < note.index(first)
     assert first not in note.replace(f"> {first}", "")  # the summary stands among the quoted lines only
+    assert note.split("\n")[1].startswith("> From: ")  # and so does the name the sender chose
     t = tickets.load(proj, tid)
     for prompt in (
         runs.fresh_prompt(t, _queued(proj, tid), proj),
