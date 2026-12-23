@@ -44,6 +44,8 @@ def ident(port: int, challenge: str) -> dict | None:
 
 
 ANSWER_WAIT = 10.0
+ASK_TRIES = 3  # how often a server that is ours by pid, start time and command is asked before it counts as silent
+ASK_PAUSE = 0.5
 
 
 def _wait_answer(port: int, pid: object) -> None:
@@ -70,8 +72,16 @@ def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -
         cmd = runfiles.command(pid)
         if not runfiles.runs_args(cmd, ["-m", "orch_personal", "--dir", str(root.resolve()), "serve"]):
             return False
-    c = secrets.token_hex(16)
-    got = ident(port, c)
+    # The process is ours by pid, start time and command. No answer at all (a busy moment, the computer just woke
+    # up) is asked again: dropping the record of a server that still runs leaves it running for good and lets the
+    # next start put a second page server next to it. A wrong answer is refused at once.
+    for n in range(ASK_TRIES):
+        c = secrets.token_hex(16)
+        got = ident(port, c)
+        if got is not None:
+            break
+        if n + 1 < ASK_TRIES:
+            time.sleep(ASK_PAUSE)
     if not got or got.get("pid") != pid or not isinstance(got.get("mac"), str):
         return False
     try:

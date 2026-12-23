@@ -239,7 +239,27 @@ def test_identity_check_against_a_real_server(odd, live):
     assert service.running(odd) == {"pid": live.pid, "port": live.port}
 
 
+def test_one_missed_answer_does_not_forget_the_running_server(odd, live, monkeypatch):
+    """A busy moment: the page server answers /ready a little late. Personal asks again; a dropped record would
+    leave that server running for good (stop says "not running") and the next start would add a second one."""
+    monkeypatch.setattr(service, "ASK_PAUSE", 0, raising=False)
+    real, asked = service.ident, []
+
+    def late(port, c):
+        asked.append(c)
+        return None if len(asked) == 1 else real(port, c)
+
+    monkeypatch.setattr(service, "ident", late)
+    _rec(odd, port=live.port, started=live.started)
+    assert service.running(odd) == {"pid": live.pid, "port": live.port}
+    assert (service._dir(odd) / "server.json").exists() and len(asked) == 2
+    monkeypatch.setattr(service, "ident", lambda port, c: asked.append(c))  # never answers: silent, dropped
+    assert service.running(odd) is None and len(asked) == 2 + service.ASK_TRIES
+    assert not (service._dir(odd) / "server.json").exists()
+
+
 def test_identity_check_refuses_a_wrong_answer(odd, monkeypatch):
+    monkeypatch.setattr(service, "ASK_PAUSE", 0, raising=False)
     me = os.getpid()
     started = runfiles.proc_start(me)
     root = str(odd.resolve())
