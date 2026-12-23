@@ -111,7 +111,25 @@
   "recommended": true,
   "requires": [],
   "run": "orch_automation",
-  "run_card": [],
+  "run_card": [
+   {
+    "args": [
+     "script",
+     "allow",
+     "{name}",
+     "--expect",
+     "{hash}",
+     "--runs",
+     "{command}"
+    ],
+    "changes": "Lets the script {name} run by itself on this computer. It runs: {command}",
+    "undo": [
+     "script",
+     "remove",
+     "{name}"
+    ]
+   }
+  ],
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
@@ -435,7 +453,8 @@
   "docs_pages": [
    {
     "good": [
-     "Other computers need a sign-in link; a read-only snapshot can be shared as a private link."
+     "Other computers need a sign-in link; a read-only snapshot can be shared as a private link.",
+     "Someone you invite works on tickets, chat and spaces. Running commands and changing the setup stay with the owner."
     ],
     "icon": "home",
     "id": "dashboard",
@@ -2267,23 +2286,24 @@
    "label": "Usage",
    "order": 35
   },
-  "description": "Every account the helpers spend on, its limits, its order and a history of every change.",
+  "description": "Every account the helpers spend on, where it stops, its order and a history of every change.",
   "docs": "docs.json",
   "docs_pages": [
    {
     "good": [
-     "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+     "Usage keeps only names, numbers and rules, never a login. Where a subscription stops is a percent, set with Change rules on the Usage page; an empty 5 hours field means 90%.",
+     "With one account per helper the computer's login is never switched: each helper starts on the first account with room, and the page names the one the next helper starts on.",
      "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
     ],
     "icon": "bolt",
     "id": "usage",
-    "one": "The accounts helpers spend on, their limits and order, and switching before one runs out.",
+    "one": "The accounts helpers spend on, where each one stops, their order, and switching before one runs out.",
     "related": [
      "models"
     ],
     "steps": [
      {
-      "text": "You set limits and the order",
+      "text": "You set where each one stops and the order",
       "who": "you"
      },
      {
@@ -2291,7 +2311,7 @@
       "who": "orch"
      },
      {
-      "text": "Keeps the first account that is under its limit and stays under for 10 more minutes",
+      "text": "Keeps the first account that is under its stop and stays under for 10 more minutes",
       "who": "orch"
      },
      {
@@ -2310,7 +2330,7 @@
      },
      {
       "end": true,
-      "text": "All near their limit: one warning on Home",
+      "text": "All full or near their stop: one warning on Home",
       "who": "orch"
      }
     ],
@@ -2318,7 +2338,7 @@
      "cmds": [
       [
        "orch usage list",
-       "accounts, limits and order"
+       "accounts, where each one stops, and the order"
       ],
       [
        "orch usage history",
@@ -2329,8 +2349,8 @@
        "only when you ask"
       ],
       [
-       "orch usage pace on",
-       "use the subscription furthest behind its even weekly pace first"
+       "orch usage pace off",
+       "keep your own order of the subscriptions"
       ],
       [
        "orch usage show copilot on",

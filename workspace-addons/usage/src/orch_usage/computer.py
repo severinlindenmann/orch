@@ -32,7 +32,7 @@ from pathlib import Path
 # The words people see (owner's pick on ORCH-943, card q2). {name} = the workspace that switches.
 WORDS = {
     "title": "{name} switches the accounts on this computer",
-    "text": "This workspace follows: same accounts, limits and order, and its helpers go on after each switch.",
+    "text": "This workspace follows: same accounts, stops and order, and its helpers go on after each switch.",
     "follow": "Follow",
     "take": "Take over",
     "tag": "Switched by {name}",
@@ -222,15 +222,16 @@ def _merge_history(old: Path, new: Path, name: str) -> None:
 
 
 def _merge_accounts(old: dict, new: dict, name: str) -> tuple[dict, list[str]]:
-    """Accounts already kept for the computer win; accounts only this workspace had are added at the end.
-    Returns (accounts file, plain notes of what was not taken)."""
+    """Accounts already kept for the computer win; accounts only this workspace had are added at the end. The
+    same for a limit over all accounts of a provider (`together`): the computer's own wins, one only this
+    workspace had comes along. Returns (accounts file, plain notes of what was not taken)."""
     accounts = [a for a in new.get("accounts") or [] if isinstance(a, dict)]
     notes = []
     by_source = {
         (a.get("source") or {}).get("key") or a.get("label"): a for a in accounts if isinstance(a, dict)
     }
     ids = {a.get("id") for a in accounts if isinstance(a, dict)}
-    from .store import _check_account
+    from .store import _check_account, _check_together
 
     for a in old.get("accounts") or []:
         if not isinstance(a, dict) or not _check_account(a):
@@ -249,7 +250,25 @@ def _merge_accounts(old: dict, new: dict, name: str) -> tuple[dict, list[str]]:
         a["order"] = len(accounts) + 1
         accounts.append(a)
         ids.add(a["id"])
-    return {**new, "accounts": accounts}, notes
+    out = {**new, "accounts": accounts}
+    mine = new.get("together") if isinstance(new.get("together"), list) else []
+    theirs = old.get("together") if isinstance(old.get("together"), list) else []
+    have = {t.get("provider") for t in mine if isinstance(t, dict)}
+    more = []
+    for t in theirs:
+        if not _check_together(t):
+            continue  # a row Usage would not read itself is not taken over
+        if t["provider"] in have:
+            if next(m for m in mine if isinstance(m, dict) and m.get("provider") == t["provider"]) != t:
+                notes.append(
+                    f"{t['provider']} accounts together: kept the limit already set for this computer, not {name}'s"
+                )
+            continue
+        have.add(t["provider"])
+        more.append(t)
+    if more:
+        out["together"] = [*mine, *more]
+    return out, notes
 
 
 def import_local(root: Path, shared: Path) -> bool:
@@ -448,10 +467,10 @@ def take_over(root: Path, shared: Path, who: str) -> bool:
 
 def _switching_on(root: Path) -> bool:
     """Switch by itself (switching.switching_on, read here without importing switching)."""
-    from . import switching
+    from . import route, switching
 
     try:
-        return switching.switching_on(root)
+        return switching.switching_on(root) and not route.in_use(root)  # ORCH-4911: then nothing is switched
     except Exception:  # noqa: BLE001 - the history line is words only
         return False
 
