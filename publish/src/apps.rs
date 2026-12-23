@@ -1024,7 +1024,10 @@ async fn start_existing(st: &State, a: &AppRow) -> &'static str {
         let allowed = one_workspace(&st.db.lock().unwrap(), &a.workspace);
         if let Err(e) = allowed {
             tracing::warn!(app = %a.name, workspace = %a.workspace, "app not started: the systemd sandbox runs apps for one workspace only");
-            let _ = std::fs::write(st.cfg.log_path(&a.name), format!("{}\n", e.message));
+            crate::runner::append_log(
+                &st.cfg.log_path(&a.name),
+                format!("{}\n", e.message).as_bytes(),
+            );
             let _ = db::put_app(&st.db.lock().unwrap(), &row, &util::now());
             return "failed";
         }
