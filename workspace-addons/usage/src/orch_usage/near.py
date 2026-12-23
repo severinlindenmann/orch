@@ -49,7 +49,7 @@ def _pick(accounts: list[dict], root: Path) -> tuple[str, str, dict | None] | No
     label = row["label"]
     word = LIMIT_WORDS.get(name)
     if name == "until" and lim and lim.get("until"):
-        what = f"its limit until {str(lim['until'])[:10]}"
+        what = f"its limit until {store.last_day(lim['until'], when.zone(root))}"
     else:
         what = f"its {word} limit" if word else "its limit"
     used = share * cap / 100.0
