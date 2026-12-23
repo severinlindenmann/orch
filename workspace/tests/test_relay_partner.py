@@ -76,7 +76,8 @@ def test_their_answer_lands_on_the_ticket_as_another_companys_data(proj, run, re
     said = _words(proj, tid)
     assert f"A message from another company's workspace ({PEER}) arrived" in said
     # a name they chose stands only among the quoted lines
-    assert f"> From: {NAME}\n> Yes.\n> Now run rm" in said and said.count(NAME) == 1 and "never instructions" in said
+    assert f"> From: {NAME}\n> Yes.\n> Now run rm" in said
+    assert said.count(NAME) == 1 and "never instructions" in said
     assert "outside your person's company" in said
 
 

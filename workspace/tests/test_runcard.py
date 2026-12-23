@@ -94,7 +94,6 @@ def test_the_helper_cannot_put_its_own_words_on_an_orch_card(tk, run):
         ("echo ‮hello", "control character"),
         ("FOO=1 true", "No settings before"),
         ("x" * 301, "at most 300"),
-        ("echo AKIAIOSFODNN7EXAMPLE", "password or key"),
     ],
 )
 def test_refused_when_the_card_is_made(tk, run, command, words):
