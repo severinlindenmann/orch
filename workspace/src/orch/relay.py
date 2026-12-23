@@ -4877,8 +4877,8 @@ def apply_allow_answers(root: Path) -> list[str]:
                     continue
                 if same and not person:
                     skip(
-                        "Only a person's answer counts here, so this one is not applied - run: "
-                        f"orch relay allow {mid} --once (or --permanent), or: orch relay done {mid} to ignore it"
+                        "Only a person's answer counts here, so this one is not applied - run: orch relay "
+                        f"allow {mid} --once (or --permanent), or: orch relay done {mid} to ignore it"
                     )
                     continue
                 # an answer this machine cannot prove (e.g. synced from another computer) decides nothing here

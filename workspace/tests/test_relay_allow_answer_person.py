@@ -127,7 +127,7 @@ def test_after_a_helpers_answer_the_person_still_allows(waiting, run, rel):
 @pytest.mark.parametrize("mode", ["once", "permanent"])
 @pytest.mark.parametrize("by", ["agent:claude-code", "agent:unknown", "severin", None])
 def test_no_answer_is_proven_for_anyone_but_a_person(waiting, rel, mode, by):
-    """`proven` means: checked as a person's own answer. The one place that gives the allow holds it to that."""
+    """`proven` means: checked as a person's own answer. The place that gives the allow holds it to that."""
     with pytest.raises(Refused, match="Only a person"):
         relay.give_allow(waiting, TASK, mode, by, "dashboard", proven=True)
     _nothing_given(waiting, rel)
@@ -145,7 +145,9 @@ def test_a_helper_cannot_answer_a_command_card(proj, run, rel, monkeypatch):
             assert code == 2 and "Only" in err and "person" in err, out + err
     monkeypatch.delenv("ORCH_AGENT")
     # and one that is on the card all the same opens no chat
-    tickets.answer(proj, tid, "q1", "Always allow chats from this phone in this chat", "agent:claude-code", "cli")
+    tickets.answer(
+        proj, tid, "q1", "Always allow chats from this phone in this chat", "agent:claude-code", "cli"
+    )
     for _ in range(2):
         relay.apply_allow_answers(proj)
     assert _rec(proj, cmd)["state"] == "waiting"
@@ -162,14 +164,20 @@ def test_a_person_at_a_terminal_still_allows_by_the_card(waiting, run, rel):
 
 
 @pytest.mark.parametrize("via", ["dashboard", "phone"])
-@pytest.mark.parametrize("word,mode", [("Allow this task", "once"), ("Always allow tasks from Reports", "permanent")])
-def test_a_persons_answer_on_the_dashboard_or_phone_still_allows(waiting, run, rel, monkeypatch, via, word, mode):
+@pytest.mark.parametrize(
+    "word,mode", [("Allow this task", "once"), ("Always allow tasks from Reports", "permanent")]
+)
+def test_a_persons_answer_on_the_dashboard_or_phone_still_allows(
+    waiting, run, rel, monkeypatch, via, word, mode
+):
     tid = _card(waiting, TASK)
     assert run("answer", tid, "q1", word, "--via", via, "--by", "human:Marco")[0] == 0
     monkeypatch.setenv("ORCH_RUN", "r_later")  # whoever picks the answer up (a helper's `orch relay inbox`)
     assert run("relay", "inbox")[0] == 0
     assert [m["reply_to"] for m in rel.sent if m["type"] == "allow"] == [TASK]
-    assert [(g["message_id"], g["mode"], g["via"]) for g in relay.allows(waiting)["given"]] == [(TASK, mode, via)]
+    assert [(g["message_id"], g["mode"], g["via"]) for g in relay.allows(waiting)["given"]] == [
+        (TASK, mode, via)
+    ]
     assert _only_a_person_lines(waiting, tid) == []
 
 
