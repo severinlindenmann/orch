@@ -111,11 +111,12 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Drop what has ended. Flows stay an hour so the per-hour count sees them.
+/// Drop what has ended. Flows stay an hour so the per-hour count sees them; the web app's own stay a day, so a
+/// sign-in page left open still knows its way back to /app (ORCH-4938).
 pub fn purge(c: &Connection, now: i64) {
     let _ = c.execute(
-        "DELETE FROM signin_flows WHERE expires_at<?1 AND created_at<?2",
-        params![now, now - 3600],
+        "DELETE FROM signin_flows WHERE expires_at<?1 AND created_at<CASE workspace WHEN ?3 THEN ?4 ELSE ?2 END",
+        params![now, now - 3600, crate::webapp::APP_FLOW, now - 86400],
     );
     let _ = c.execute("DELETE FROM signin_codes WHERE expires_at<?1", [now]);
     let _ = c.execute("DELETE FROM signin_oidc WHERE expires_at<?1", [now]);
@@ -238,13 +239,16 @@ pub fn new_recovery_codes() -> Vec<String> {
         .collect()
 }
 
+/// A typed code without the spaces and dashes people and apps put in it ("123 456" is "123456").
+pub fn code_norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect()
+}
+
 /// A typed recovery code in its stored form (upper case, no dash or spaces), or None when it cannot be one.
 pub fn recovery_norm(s: &str) -> Option<String> {
-    let n: String = s
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .collect::<String>()
-        .to_ascii_uppercase();
+    let n = code_norm(s).to_ascii_uppercase();
     (n.len() == 10 && n.bytes().all(|b| RECOVERY_ALPHABET.contains(&b))).then_some(n)
 }
 
@@ -466,7 +470,7 @@ pub fn check_second(
     person: &str,
     typed: &str,
 ) -> rusqlite::Result<bool> {
-    let typed = typed.trim();
+    let typed = &code_norm(typed);
     if typed.len() == 6 && typed.bytes().all(|b| b.is_ascii_digit()) {
         let row: Option<(Option<Vec<u8>>, i64)> = c
             .query_row(
@@ -589,6 +593,16 @@ pub fn open_flow(c: &Connection, id: &str) -> rusqlite::Result<Option<Flow>> {
         },
     )
     .optional()
+}
+
+/// Whether this sign-in (open, ended or finished) is the web app's own.
+pub fn is_app_flow(c: &Connection, id: &str) -> bool {
+    c.query_row(
+        "SELECT workspace=?2 FROM signin_flows WHERE id=?1",
+        [id, crate::webapp::APP_FLOW],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// The end of a sign-in: the person has the right, a one-time code is made, the flow is done. Returns the

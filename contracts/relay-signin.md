@@ -93,6 +93,7 @@ and no token yet. Routes, bodies and answers are in `relay-api.md` "A person's M
 | A right on a workspace | Not needed to sign in: the person's rights decide later what the Mac may be asked for (reach, relay-api.md) |
 | The exchange | `POST /v1/computer/token {code, code_verifier}`. The code works once, for 60 s, only with the verifier; a wrong verifier burns it. Any problem with the code is `400 invalid_grant` |
 | Refused after a good code | `403 devices_off` (the person's `devices` switch is off), `403 blocked` (the admin blocked this key), `409 other_person` (this key is signed in for another person: sign that person out on the Mac first). Nothing is stored then |
+| Another person, after a sign-out | Once the Mac is signed out (by itself, by the admin, or because its person was reset), another person may sign in on it (ORCH-4851). The Mac gets a **new device id** and the other person's device is removed, so no tick and no key check carries over; Companion then forgets its ticks, checks and "Always" answers too |
 | Signing in again | The same sign key of the same person keeps the device id, takes a new token and ends the old one, so earlier key checks stay valid. A block is never undone this way: a blocked key is refused until the admin unblocks it |
 | Reset, removal | A Reset of the person (higher `gen`) or their removal ends the Mac's token at the next call; the person signs in again with the new password and code |
 

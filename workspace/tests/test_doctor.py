@@ -259,11 +259,16 @@ def test_a_failing_helper_login_is_one_problem_with_its_fix_command(proj, run, m
     assert r["next"].endswith("run: claude auth login"), r
     code, out, _ = run("doctor")
     assert "1 thing to fix." in out and "claude auth login" in out, out
-    _saved_logins(monkeypatch, [{"name": "codex", "state": "renew", "helper": "codex", "stops": []}])
+    _saved_logins(monkeypatch, [{**item, "name": "codex", "helper": "codex"}])
     (r,) = _problems(proj)
     # ORCH-3732: Codex signs in from the dashboard too (login.json renew), so doctor names that first
     assert r["next"] == "Press Renew on dashboard Home, or open a terminal and run: codex login", r
-    assert "No new work" not in r["fact"], r
+    # ORCH-4891: another helper is chosen here: nobody uses this tool, so there is nothing to fix (as on Home)
+    _saved_logins(monkeypatch, [{**item, "name": "codex", "helper": "codex", "chosen": False}])
+    assert not _problems(proj)
+    # a check of the workspace's own (no helper tool) always counts
+    _saved_logins(monkeypatch, [{"name": "claude", "state": "renew", "helper": None, "chosen": False}])
+    assert len(_problems(proj)) == 1
     for state in ("works", "soon", "unchecked"):
         _saved_logins(monkeypatch, [{**item, "state": state}])
         assert not _problems(proj), state
@@ -288,9 +293,11 @@ def test_a_never_signed_in_helper_login_says_not_signed_in_yet(proj, run, monkey
     (r,) = _problems(proj)
     assert r["fact"].startswith("Codex is not signed in yet"), r
     assert "no longer works" not in r["fact"] and "until you sign in" in r["fact"], r
+    # ORCH-4891: the button on Home reads "Sign in" the first time, "Renew" later (renew.js)
+    assert r["next"].startswith("Press Sign in on dashboard Home, or open a terminal"), r
     _saved_logins(monkeypatch, [{**item, "worked": True}])
     (r,) = _problems(proj)
-    assert "no longer works" in r["fact"], r
+    assert "no longer works" in r["fact"] and r["next"].startswith("Press Renew on dashboard Home"), r
 
 
 def test_a_background_add_on_with_no_process_reads_from_the_real_list(proj, run, monkeypatch):

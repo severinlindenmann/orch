@@ -295,6 +295,33 @@ pub fn purge(c: &Connection, at: i64) -> Vec<String> {
     gone
 }
 
+/// Files in `mac-blobs/` no row names any more (left behind by a crash or an older version). A file is written just
+/// before its row, so only one older than an hour counts.
+pub fn stray_files(c: &Connection, dir: &std::path::Path, at: i64) -> Vec<String> {
+    let Ok(list) = std::fs::read_dir(dir) else {
+        return vec![];
+    };
+    list.flatten()
+        .filter(|f| {
+            f.metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .is_some_and(|t| (t.as_secs() as i64) < at - ORPHAN_SECS)
+        })
+        .filter_map(|f| f.file_name().into_string().ok())
+        .filter(|id| {
+            // any doubt (a database error) keeps the file
+            c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM mac_blobs WHERE id=?1)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )
+            .is_ok_and(|known| !known)
+        })
+        .collect()
+}
+
 async fn delete_files(app: &AppState, ids: Vec<String>) {
     for id in ids {
         let _ = tokio::fs::remove_file(blob_path(app, &id)).await;
@@ -531,6 +558,7 @@ pub fn admin_router() -> Router<AppState> {
             "/admin/api/people/:id/mac-blocks/:key",
             axum::routing::delete(admin_unblock),
         )
+        .route("/admin/api/mac-blocks", get(admin_left_blocks))
         .route("/admin/api/mac-limits", get(admin_limits).put(put_limits))
 }
 
@@ -703,14 +731,23 @@ async fn signin_token(State(app): State<AppState>, body: Bytes) -> Res<Json<Valu
         )
         .optional()?;
     let tx = c.unchecked_transaction()?;
-    let id = match known {
-        Some((_, other)) if other != person => {
-            return Err(err(
-                StatusCode::CONFLICT,
-                "other_person",
-                "This Mac is signed in for another person. Sign that person out on the Mac first.",
-            ));
+    let known = match known {
+        Some((old, other)) if other != person => {
+            if mac_row(&c, &old)?.is_some() {
+                return Err(err(
+                    StatusCode::CONFLICT,
+                    "other_person",
+                    "This Mac is signed in for another person. Sign that person out on the Mac first.",
+                ));
+            }
+            // signed out: the other person's device goes, this person gets a new one with a new id, so no tick
+            // and no key check of the other person counts for it
+            crate::idle::remove_phone(&c, &old)?;
+            None
         }
+        k => k,
+    };
+    let id = match known {
         Some((id, _)) => {
             c.execute(
                 "UPDATE phones SET token_hash=?2, name=?3, last_seen=?4, paired_at=?4, idle_warned_at=NULL WHERE id=?1",
@@ -1891,9 +1928,22 @@ async fn mac_send(
     h: HeaderMap,
     body: Bytes,
 ) -> Res<(StatusCode, Json<Value>)> {
+    let (code, out, gone) = store_answer(&app, &method, &uri, &h, &body)?;
+    delete_files(&app, gone).await;
+    Ok((code, out))
+}
+
+/// Checks and stores what the Mac sent; also gives back the files to delete (outside the lock).
+fn store_answer(
+    app: &AppState,
+    method: &Method,
+    uri: &Uri,
+    h: &HeaderMap,
+    body: &Bytes,
+) -> Res<(StatusCode, Json<Value>, Vec<String>)> {
     let c = app.db.lock().unwrap();
-    let mac = computer_auth(&app, &c, &h, &method, &uri, &body)?;
-    let v = parse_body(&body)?;
+    let mac = computer_auth(app, &c, h, method, uri, body)?;
+    let v = parse_body(body)?;
     let env = v["envelope"].clone();
     let signed = macsig::verify(&env, "msg", &mac.sign_key).map_err(sig_refused)?;
     let m =
@@ -2015,6 +2065,7 @@ async fn mac_send(
             return Ok((
                 StatusCode::OK,
                 Json(json!({"id": id, "status": "duplicate"})),
+                vec![],
             ));
         }
         return Err(sig_refused(SigError::Replayed));
@@ -2022,6 +2073,7 @@ async fn mac_send(
     if !reachable(&c, &mac, &to, kind == "res")? {
         return Err(not_reachable());
     }
+    let mut gone: Vec<String> = vec![];
     let tx = c.unchecked_transaction()?;
     if let Some(reply) = &reply_to {
         // one answer per request, to the workspace that sent it to this Mac
@@ -2032,10 +2084,15 @@ async fn mac_send(
         )?;
         // the request's file goes with its answer (as when it is taken)
         if n == 1 {
-            c.execute(
-                "DELETE FROM mac_blobs WHERE id=(SELECT blob_id FROM mac_msgs WHERE id=?1 AND blob_id IS NOT NULL)",
-                [reply],
-            )?;
+            gone.extend(
+                c.query_row(
+                    "DELETE FROM mac_blobs WHERE id=(SELECT blob_id FROM mac_msgs WHERE id=?1 AND blob_id IS NOT NULL)
+                     RETURNING id",
+                    [reply],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?,
+            );
         }
         if n != 1 {
             return Err(err(
@@ -2065,6 +2122,7 @@ async fn mac_send(
     Ok((
         StatusCode::CREATED,
         Json(json!({"id": id, "status": "stored"})),
+        gone,
     ))
 }
 
@@ -2468,6 +2526,30 @@ async fn admin_unblock(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The blocked Macs whose person was removed: they show on no person, and the admin may still unblock them (the same
+/// `DELETE /admin/api/people/<person>/mac-blocks/<key>`).
+async fn admin_left_blocks(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    auth::admin(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    let items: Vec<Value> = c
+        .prepare(
+            "SELECT person, sign_key, name, at FROM computer_blocks WHERE person NOT IN (SELECT id FROM people)
+             ORDER BY at DESC",
+        )?
+        .query_map([], |r| {
+            let mut b = block_json(r.get(1)?, r.get(2)?, r.get(3)?);
+            b["person"] = r.get::<_, String>(0)?.into();
+            Ok(b)
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(Json(json!({ "items": items })))
+}
+
+fn block_json(key: String, name: String, at: i64) -> Value {
+    json!({"key": key, "name": name,
+        "fingerprint": macsig::fingerprint(&hex::decode(&key).unwrap_or_default()), "at": fmt_time(at)})
+}
+
 /// The person's Macs for the People page: `[{id, name, last_seen, online, signed_in, fingerprint}]`, and the
 /// Macs the admin blocked: `[{key, name, fingerprint, at}]`.
 pub fn macs_of(
@@ -2498,10 +2580,7 @@ pub fn macs_of(
     let blocks = c
         .prepare("SELECT sign_key, name, at FROM computer_blocks WHERE person=?1 ORDER BY at DESC")?
         .query_map([person], |r| {
-            let key: String = r.get(0)?;
-            Ok(json!({"key": key, "name": r.get::<_, String>(1)?,
-                "fingerprint": macsig::fingerprint(&hex::decode(&key).unwrap_or_default()),
-                "at": fmt_time(r.get(2)?)}))
+            Ok(block_json(r.get(0)?, r.get(1)?, r.get(2)?))
         })?
         .collect::<Result<_, _>>()?;
     Ok((macs, blocks))
