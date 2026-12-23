@@ -310,3 +310,15 @@ def test_python3_in_a_way_in_means_orchs_own_python_on_windows(ws, monkeypatch):
     )
     for argv in (doc["selfcheck"], *doc["actions"].values()):
         assert ways._resolve(argv, where)[0] == sys.executable
+
+
+def test_a_python_way_in_writes_utf8_whatever_the_computers_code_page(ws):
+    """Windows: a Python program writes to a pipe in the computer's code page (cp1252), so "Zürich" came back as
+    "not text" and a letter outside the code page stopped the program. Every way in is started in Python's
+    UTF-8 mode; the shipped Outlook calendar way in prints its events with their own letters."""
+    from orch_personal import ways
+
+    code = "import sys\nprint(sys.flags.utf8_mode, sys.stdout.encoding.lower(), 'Zürich Łódź ☕')\n"
+    make_way(ws, actions={"read": [PY, "read.py"]}, files={"read.py": code})
+    ways.turn(ws, "teams", True)
+    assert ways.ask(ws, "teams", "read")["text"] == "1 utf-8 Zürich Łódź ☕\n"

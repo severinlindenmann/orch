@@ -350,7 +350,15 @@ def _env(where: Path) -> dict:
     )  # Windows
     keep = {k: os.environ[k] for k in names if k in os.environ}
     keep.setdefault("PATH", "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin")
-    return {**keep, "ORCH_PERSONAL_WAY": str(where), "ORCH_PERSONAL_WAY_DATA": str(_data_dir(where))}
+    # A way in answers in UTF-8 (_text reads it so). A Python program on Windows writes to a pipe in the computer's
+    # own code page unless told otherwise: "Zürich" then came back as "not text", and a letter outside that code
+    # page stopped the program. PYTHONUTF8 makes every Python way in read and write UTF-8; other programs ignore it.
+    return {
+        **keep,
+        "PYTHONUTF8": "1",
+        "ORCH_PERSONAL_WAY": str(where),
+        "ORCH_PERSONAL_WAY_DATA": str(_data_dir(where)),
+    }
 
 
 def _group_kw() -> dict:
