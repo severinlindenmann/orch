@@ -4054,6 +4054,7 @@ def _restart_locked(
         by = {r["addon"]: r for r in rows}
         for n in list(todo):
             if by.get(n, {}).get("running") and _is_up(services, root, n, olds[n]):
+                lines += [f"{label(n)}: {x}" for x in services.problem_lines(by[n])]
                 todo.discard(n)
                 errors.pop(n, None)
             elif by.get(n, {}).get("error"):
@@ -4101,6 +4102,8 @@ def update(
     if not project_only:
         import time
 
+        from orch import updatenotes
+
         nonce = secrets.token_hex(16)
         snapshot = {
             "nonce": nonce,
@@ -4110,6 +4113,7 @@ def update(
             "addons": {e["name"]: e["version"] for e in registry()},
             "sha": _stored_sha(),
             "release": _stored_release(),
+            "notes": updatenotes.ids(),
         }
         before_path = home() / "update-before.json"
         _write_atomic(before_path, json.dumps(snapshot))
@@ -4177,10 +4181,12 @@ def update(
     sha = _source_sha()
     if before is not None:
         lines, _changed = _update_lines(before, found, sha)
-        from orch import updateinfo
+        from orch import updateinfo, updatenotes
 
         new_release, more = updateinfo.after_update(before.get("sha"), before.get("release"), sha, root)
         lines += more  # "Updated orch 15 → 16", then what changed
+        if arrived := updatenotes.arrived(before.get("notes")):
+            lines += [updatenotes.HEADING, *[f"  - {t}" for t in arrived]]
         if not json_output:
             _say("\n".join(lines))
         restart_lines = _restart_updated(root)  # whatever changed: what runs is the old install
