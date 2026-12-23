@@ -461,7 +461,7 @@ def test_start_makes_a_read_only_ticket_and_lists_it(ws, fake, capsys):
     assert "invoice-export failed 3 of 4" in summary[3]
     assert ["run", "start", CHK, "--fresh", "--mode", "oneshot"] in fake.calls
     last = cc.listing(ws)["last"]
-    assert last["ticket"] == CHK and last["runs"] == 40 and last["found"] == 0
+    assert last["ticket"] == CHK and last["runs"] == 40 and last["found"] is None  # no answer yet (ORCH-5050)
     fake.running = True
     assert cc.start(ws)["result"] == "busy"
     assert "starting" not in cc._state(ws)  # a busy answer gives the claim back
@@ -606,3 +606,73 @@ def test_ORCH_3806_an_old_claim_runs_out(ws, fake):
     st["starting"] = {"at": cc.time.time() - cc.STARTING_FOR - 1, "token": "gone"}  # a Start that was killed
     cc._save_state(ws, st)
     assert cc.start(ws)["result"] == "started"
+
+
+# ------------------------------------------------------------------------------------------ ORCH-5050: did it answer?
+
+
+def as_run(monkeypatch, on=True):
+    for k, v in (("ORCH_TICKET", CHK), ("ORCH_RUN", "r_run00001")):
+        monkeypatch.setenv(k, v) if on else monkeypatch.delenv(k, raising=False)
+
+
+def test_ORCH_5050_a_running_check_names_no_result(ws, fake):
+    cc.start(ws)
+    fake.running = True
+    view = cc.listing(ws)
+    assert view["running"] is True
+    assert view["last"]["answered"] is None and view["last"]["found"] is None
+
+
+def test_ORCH_5050_a_check_that_ended_without_an_answer_says_so(ws, fake):
+    cc.start(ws)
+    fake.calls.clear()
+    view = cc.listing(ws)
+    assert view["running"] is False
+    assert view["last"]["answered"] is False and view["last"]["found"] is None
+    assert (
+        len([c for c in fake.calls if c[:2] == ["run", "status"]]) == 1
+    )  # no second ask for the same ticket
+
+
+def test_ORCH_5050_a_finished_check_with_nothing_to_propose_is_zero(ws, fake, monkeypatch, capsys):
+    cc.start(ws)
+    as_run(monkeypatch)
+    assert cli.main(["--dir", str(ws), "propose", "--done", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ticket": CHK, "result": "done"}
+    last = cc.listing(ws)["last"]
+    assert last["answered"] is True and last["found"] == 0
+
+
+def test_ORCH_5050_an_earlier_answer_and_its_proposals_are_not_the_next_checks(ws, fake, monkeypatch):
+    """One ticket holds every check: the next one that stops early must not borrow the answer before it."""
+    clock = {"now": "2026-12-23T00:00:00Z"}
+    monkeypatch.setattr(cc, "_now", lambda: clock["now"])
+    cc.start(ws)
+    as_run(monkeypatch)
+    proposed(ws)
+    cc.done(ws)
+    assert cc.listing(ws)["last"]["found"] == 1
+    clock["now"] = "2026-12-23T01:00:00Z"
+    cc.start(ws)
+    assert cc.listing(ws)["last"]["answered"] is False
+    cc.done(ws)
+    assert cc.listing(ws)["last"]["found"] == 0
+
+
+def test_ORCH_5050_done_only_from_a_check_run(ws, fake, monkeypatch):
+    cc.start(ws)
+    as_run(monkeypatch, on=False)
+    with pytest.raises(cc.CheckupError) as e:
+        cc.done(ws)
+    assert e.value.code == "not_checkup"
+
+
+def test_ORCH_5050_not_known_is_not_called_stopped(ws, fake, monkeypatch):
+    """A check from before the done line, a run that cannot be read, a claim that may still be at work."""
+    cc.start(ws)
+    st = cc._state(ws)
+    for status in (None, {"running": False, "state": "maybe-stale"}):
+        assert cc._answered(st, st["last"], status) is None
+    old = {k: v for k, v in st["last"].items() if k != "run"}
+    assert cc._answered(st, old, {"running": False}) is None

@@ -515,6 +515,17 @@ def propose(root: Path, draft) -> dict:
     return {"id": pid, "status": "proposed"}
 
 
+def done(root: Path) -> dict:
+    """The check-up run says it has looked at everything, also with nothing to propose. Without this line a run that
+    stopped half way reads the same as one that found nothing (ORCH-5050)."""
+    tid, run = caller_ticket(root)
+    with _lock(root):
+        st = _state(root)
+        st["answered"] = {"ticket": tid, "run": run, "at": _now()}
+        _save_state(root, st)
+    return {"ticket": tid, "result": "done"}
+
+
 # ------------------------------------------------------------------------------------------------ the test
 
 _WORD = re.compile(r"[a-z0-9]{4,}")
@@ -844,12 +855,21 @@ def listing(root: Path, light: bool = False) -> dict:
     st = _state(root)
     docs = all_proposals(root)
     last = st.get("last")
+    seen: dict = {}
+    running = False if light else _running(root, st, seen)
     if isinstance(last, dict):
+        answered = None if light or running else _answered(st, last, seen.get(last.get("ticket")))
+        since = str(last.get("at"))  # one ticket holds many check-ups: only this one's proposals count
+        found = sum(
+            1
+            for d in docs
+            if d["checkup"]["ticket"] == last.get("ticket") and str(d.get("created_at")) >= since
+        )
         last = {**{k: last.get(k) for k in ("ticket", "at", "runs", "tickets")},
-                "found": sum(1 for d in docs if d["checkup"]["ticket"] == last.get("ticket"))}  # fmt: skip
+                "answered": answered, "found": found if answered else None}  # fmt: skip
     return {
         "last": last or None,
-        "running": False if light else _running(root, st),
+        "running": running,
         "weekly": "unavailable" if light else weekly_state(root),
         "proposals": [_item(d) for d in docs],
     }
@@ -875,11 +895,25 @@ def _watched(st: dict) -> list[str]:
     return out
 
 
-def _running(root: Path, st: dict) -> bool:
+def _running(root: Path, st: dict, seen: dict | None = None) -> bool:
+    """`seen` gets each `run status` answer by ticket, for a caller that needs more of it than running or not."""
     for tid in _watched(st):
         s = orchcall(root, "run", "status", tid, timeout=STATUS_TIMEOUT)
+        if seen is not None:
+            seen[tid] = s
         if isinstance(s, dict) and s.get("running") is True:
             return True
+    return False
+
+
+def _answered(st: dict, last: dict, status) -> bool | None:
+    """Did the last check-up answer (`propose --done`)? None = not known: a check-up from before that line existed
+    (no `run` kept), or its run cannot be read right now."""
+    said = st.get("answered") if isinstance(st.get("answered"), dict) else {}
+    if said and said.get("ticket") == last.get("ticket") and str(said.get("at")) >= str(last.get("at")):
+        return True
+    if not last.get("run") or not isinstance(status, dict) or status.get("state") == "maybe-stale":
+        return None
     return False
 
 
@@ -1040,9 +1074,12 @@ def start(root: Path) -> dict:
         tid = _ensure_ticket(root)
         f = finder(root)
         orchcall(root, "ticket", "summary", tid, finder_text(f))
-        if orchcall(root, "run", "start", tid, "--fresh", "--mode", "oneshot") is None:
+        at = _now()  # before the run: whatever it sends is from then on
+        run = orchcall(root, "run", "start", tid, "--fresh", "--mode", "oneshot")
+        if run is None:
             raise CheckupError("The check-up could not be started.", "not_available")
-        last = {"ticket": tid, "at": _now(), "runs": f["runs"], "tickets": f["tickets"]}
+        run = run.get("run") if isinstance(run, dict) else None
+        last = {"ticket": tid, "run": run, "at": at, "runs": f["runs"], "tickets": f["tickets"]}
     finally:
         _unclaim(root, token, last)
     return {"ticket": tid, "result": "started"}
