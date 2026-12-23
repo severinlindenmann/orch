@@ -13,6 +13,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
   tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
   and Chat are never ended by this, and a person's own session is never refused.
+- 2026-12-23 (ORCH-5021): **no page is written for a test that reads the commands named in README and docs/.** It
+  is a check, not a feature a person uses; ORCH-4855 adds the parser test it would extend.
+- 2026-12-23 (ORCH-5021, owner on q1): the docs say proof once, as "proof, called Evidence in orch", then Evidence.
 - 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
   person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
   release shows.
