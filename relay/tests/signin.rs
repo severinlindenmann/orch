@@ -2116,6 +2116,61 @@ async fn a_setup_restarted_in_another_tab_never_keeps_an_unseen_secret() {
     }
 }
 
+/// ORCH-NEWID: the setup page loaded again (a reload, or a phone that drops the tab while the person is in the
+/// authenticator app) shows the same key as before. Before, every load made a new one, so the code of the entry
+/// the person had already scanned was refused.
+#[tokio::test]
+async fn a_setup_page_loaded_again_shows_the_same_authenticator_key() {
+    let t = start().await;
+    let (id, token) = add_person(&t, "Anna", json!({})).await;
+    let start_key = || async {
+        let r = post_json(
+            &t,
+            "/signin/setup/start",
+            json!({"token": token}),
+            Some(ORIGIN),
+        )
+        .await;
+        assert_eq!(r.status(), 200);
+        let v: Value = r.json().await.unwrap();
+        v["key"].as_str().unwrap().to_string()
+    };
+    let first = start_key().await;
+    let again = start_key().await;
+    assert_eq!(first, again, "the key the person scanned is still the one");
+    // the code of the first scan finishes the setup
+    let code = setup_code(&b32dec(&first)).await;
+    let r = post_json(
+        &t,
+        "/signin/setup/finish",
+        json!({"token": token, "password": PW, "code": code}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 200);
+    // a Reset makes a new link, and that one a new key
+    let (s, v) = t
+        .admin_json("POST", &format!("/admin/api/people/{id}/reset"), None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let token = v["setup_url"]
+        .as_str()
+        .unwrap()
+        .split('#')
+        .nth(1)
+        .unwrap()
+        .to_string();
+    let r = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some(ORIGIN),
+    )
+    .await;
+    let v: Value = r.json().await.unwrap();
+    assert_ne!(v["key"].as_str().unwrap(), first);
+}
+
 /// ORCH-3731: when the provider rotates its keys, the next sign-in fetches them again instead of failing for up to
 /// an hour on the cached ones; trouble at the provider is not counted against the person's address.
 #[tokio::test]

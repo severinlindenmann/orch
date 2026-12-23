@@ -469,7 +469,11 @@ pub fn cut_old_links(c: &Connection, key: &crate::crypto::Key, by: &str) -> rusq
             c,
             "old_links",
             by,
-            &format!("{} old browser links stopped", ids.len()),
+            &format!(
+                "{} old browser link{} stopped",
+                ids.len(),
+                if ids.len() == 1 { "" } else { "s" }
+            ),
         );
     }
     Ok(ids.len() as i64)
@@ -1359,6 +1363,8 @@ async fn step_up(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<
             message: "That code is not right. Use the newest code in your app, or one of your recovery codes.".into(),
         });
     }
+    // a right code starts the count of wrong ones again, as at the sign-in (signin_pages::code_step)
+    si::clear_failures(&c, &k);
     c.execute(
         "UPDATE web_sessions SET stepup_at=?2 WHERE device=?1",
         params![dev, now()],
