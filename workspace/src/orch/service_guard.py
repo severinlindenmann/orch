@@ -94,6 +94,7 @@ _READS = {  # every other subcommand is refused
     "mcp": frozenset({"list"}),
     "look": frozenset({"list", "show", "link-previews", "shared-pages"}),
     "manager": frozenset({"status"}),
+    "session": frozenset({"list"}),
 }
 _REFUSED = {  # these subcommands are refused (_ALL: the whole command)
     "space": frozenset({"hold", "run", "send"}),  # they claim a ticket or start a helper on one
@@ -101,8 +102,8 @@ _REFUSED = {  # these subcommands are refused (_ALL: the whole command)
     **dict.fromkeys(("resume", "update", "start", "stop", "restart", "uninstall"), _ALL),
 }
 OTHER_WORKSPACE = (
-    "This helper session belongs to another workspace: here it can read, but not start or claim work, use "
-    "keys or change settings. Run this in your own workspace, or use orch ask there to ask the person."
+    "This helper session was not started in this workspace: here it can read, but not start or claim work, "
+    "use keys or change settings. Run this in your own workspace, or use orch ask there to ask the person."
 )
 
 
@@ -131,6 +132,10 @@ def own_workspace(root: Path, cmd: str, sub: str | None = None) -> None:
         refused = sub is not None and sub not in _READS[cmd]
     else:
         refused = cmd in _REFUSED and (_REFUSED[cmd] is _ALL or sub in _REFUSED[cmd])
+        # an add-on's own service here (orch dashboard stop); a stop on a server is no change here
+        refused = refused or (
+            sub in ("start", "stop", "restart") and cmd not in REMOTE_STOP and cmd in addons.active(root)
+        )
     if refused and not run_is_from_here(root):
         raise Refused(OTHER_WORKSPACE)
 

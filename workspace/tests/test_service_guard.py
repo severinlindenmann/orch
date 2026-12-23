@@ -272,6 +272,8 @@ OTHER = [
     lambda w: ["resume"],
     lambda w: ["update", "--project-only"],
     lambda w: ["addon", "add", "relay", "--project-only"],
+    lambda w: ["dashboard", "stop"],
+    lambda w: ["session", "new", "empty"],
 ]
 
 
@@ -286,7 +288,7 @@ def test_run_of_another_workspace_cannot_claim_use_keys_or_change_settings(
         monkeypatch.setenv("ORCH_ROOT", str(two.b))
     settings = (two.b / ".orch" / "config.toml").read_bytes()
     assert cli.main(command(two)) == 2
-    assert "belongs to another workspace" in capsys.readouterr().err
+    assert "was not started in this workspace" in capsys.readouterr().err
     assert effects == []
     assert runs.read(two.b, two.ticket_b) is None  # no claim was made in B
     assert (two.b / ".orch" / "config.toml").read_bytes() == settings
