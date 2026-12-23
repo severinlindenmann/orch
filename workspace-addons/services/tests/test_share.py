@@ -731,3 +731,33 @@ def test_another_website_cannot_read_a_share_by_pointing_its_name_here(tmp_path)
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ---- another program took a share's port (ORCH-5305)
+
+
+def test_a_share_whose_port_another_program_took_moves_to_a_free_port(cli, ws, fake, base, folder):
+    """Seen on ORCH-4569: the stopped share kept its port, another program took it, and share only refused."""
+    code, first = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    assert code == 0 and first["port"] == base
+    sid = first["service"]["id"]
+    assert cli("stop", sid)[0] == 0
+    with listener("127.0.0.1", base, reuse=True):  # reuse: the port is still closing after the share's stop
+        code, out, _ = cli("share", str(folder), "--ticket", "DM1-12")
+        assert code == 0, out
+        assert f"Another program holds the old port {base}" in out and f"moved to port {base + 1}" in out
+        assert f"http://my-server.example:{base + 1}/" in out
+        code, again = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+        assert code == 0 and again["again"] is True and again["port"] == base + 1
+        status, _, body = _get(f"http://127.0.0.1:{base + 1}/")
+        assert status == 200 and "hello share" in body
+    code, rows = jrun(cli, "list")
+    assert [(r["id"], r["port"], r["state"]) for r in rows["services"]] == [(sid, base + 1, "running")]
+
+
+def test_a_stopped_share_whose_port_is_free_is_not_moved(cli, fake, base, folder):
+    code, first = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    sid = first["service"]["id"]
+    assert cli("stop", sid)[0] == 0
+    code, out = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    assert code == 2 and f"orch services start {sid}" in out["error"]
