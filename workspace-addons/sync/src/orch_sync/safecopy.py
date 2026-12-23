@@ -55,7 +55,8 @@ Nobody can read it without the recovery code.
 
 Get it back on a new computer: install orch, set up an empty workspace, turn on Backup, then run
   orch sync copy restore "<this folder>"
-and type the recovery code. Do not rename or change the files in here.
+and type the recovery code. Settings, sign-ins and keys are not in here: you set those again.
+Do not rename or change the files in here.
 """
 
 
@@ -518,13 +519,61 @@ def _fetch(box, target, size, ids, out):
     return done == size
 
 
+NOT_EMPTY = (
+    "This workspace already has tickets. Restore into a new, empty one: make a new folder, run "
+    "orch init --no-starter there, turn on Backup, then restore."
+)
+
+
+def _tickets_here(base):
+    return sorted(base.glob("tickets/t_*.json"))
+
+
+def _unused_starter(base):
+    """The only ticket here is the starter task `orch init` added and nobody touched: its file, else None."""
+    from orch import init
+
+    found = _tickets_here(base)
+    if len(found) != 1 or repo.is_link(found[0]):
+        return None
+    try:
+        t = statefile.read_json(found[0])
+    except (OSError, ValueError):
+        return None
+    lines = [str(h.get("text", "")) for h in t.get("history") or []]
+    files = base / "tickets" / found[0].stem
+    untouched = (
+        t.get("title") == init.STARTER_TITLE
+        and t.get("note") == init.STARTER_NOTE
+        and t.get("status") == "open"
+        and not (t.get("questions") or t.get("refs"))
+        and [c.get("text") for c in t.get("checklist") or []] == list(init.STARTER_STEPS)
+        and not any(c.get("done") or c.get("evidence") or c.get("state") for c in t["checklist"])
+        and all(x == "Created" or x.startswith("Added check ") for x in lines)
+        and not any(p.is_file() or repo.is_link(p) for p in files.rglob("*"))
+    )
+    return found[0] if untouched else None
+
+
+def _old_code(root, moved):
+    """The ticket code most restored tickets use (ABC of ABC-7), or None."""
+    keys = []
+    for rel in moved:
+        if paths.TICKET.fullmatch(rel):
+            key = str(_read(root, rel).get("key") or "")
+            if "-" in key:
+                keys.append(key.rsplit("-", 1)[0])
+    return max(sorted(set(keys)), key=keys.count) if keys else None
+
+
 def restore(root, folder, code, day=None):
-    """Bring a copy back into a workspace that has no tickets. Everything is read and checked in a folder of its own
-    first; only then the files move to their places."""
+    """Bring a copy back into a workspace that has no tickets (the unused starter task of `orch init` does not
+    count and makes way). Everything is read and checked in a folder of its own first; only then the files move to
+    their places."""
     root = Path(root)
     base = repo.safe(root, "")
-    if any(base.glob("tickets/t_*.json")):
-        raise repo.Refused("This workspace already has tickets. Restore into a new, empty workspace.")
+    if _tickets_here(base) and not _unused_starter(base):
+        raise repo.Refused(NOT_EMPTY)
     box, target = Box(code), _find(folder)
     days = [d for d in _days(target) if day is None or d.name.startswith(day + "T")]
     if not days:
@@ -558,11 +607,18 @@ def restore(root, folder, code, day=None):
                 failed.append(rel)
         # the tickets themselves last: a ticket never shows up before its files
         ready.sort(key=lambda r: (r[0] == COUNTER, bool(paths.TICKET.fullmatch(r[0]))))
-        if any(base.glob("tickets/t_*.json")):
-            raise repo.Refused("A ticket was made here meanwhile. Restore into a new, empty workspace.")
-        if doc.get("synced") is not False:
+        starter = _unused_starter(base)
+        if _tickets_here(base) and not starter:
+            raise repo.Refused("A ticket was made or changed here meanwhile. " + NOT_EMPTY)
+        synced = doc.get("synced") is not False
+        if synced:
             # before any ticket is here: another computer's lines never turn into this person's own
             history.enable_sync(root, adopt=False)
+        # only when the copy brings tickets to take its place (its counter and its key would clash with theirs)
+        starter_removed = bool(starter) and any(paths.TICKET.fullmatch(rel) for rel, _ in ready)
+        if starter_removed:
+            starter.unlink()
+            shutil.rmtree(starter.with_suffix(""), ignore_errors=True)  # only empty folders: checked above
         for rel, tmp in ready:
             try:
                 place = repo.safe(root, rel)
@@ -582,4 +638,7 @@ def restore(root, folder, code, day=None):
         "tickets": sum(bool(paths.TICKET.fullmatch(r)) for r in moved),
         "failed": failed,
         "kept": kept,
+        "synced": synced,
+        "starter_removed": starter_removed,
+        "code": _old_code(root, moved),
     }
