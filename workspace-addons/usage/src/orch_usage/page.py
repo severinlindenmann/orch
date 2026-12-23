@@ -542,7 +542,8 @@ def build(data: dict, root: Path) -> dict:
 def stops(data: dict, root: Path) -> dict:
     """ORCH-4397: what Settings > Your helper shows under Subscriptions: every account in its order; a subscription
     with one row per window (5 hours, week) and per model week the switcher reports, each with how far it is, when
-    it starts again and its stop (None: no stop); an API credit or helper tool as one line. Labels, numbers and
+    it starts again and its stop (None: no stop of its own; `default_stop` is where new helpers then go elsewhere,
+    None: nowhere, ORCH-4848); an API credit or helper tool as one line. Labels, numbers and
     times only (R5.2)."""
     view = build(data, root)
     out = []
@@ -556,9 +557,10 @@ def stops(data: dict, root: Path) -> dict:
                     "used": b.get("used"),
                     "resets_at": b.get("resets_at"),
                     "stop": b.get("limit"),
+                    "default_stop": early if early < 100.0 else None,
                 }
                 for b in a["bars"]
-                if b.get("unit") == "%" and b["period"] in ("5h", "week")
+                if b.get("unit") == "%" and (early := switching.DEFAULT_EARLY.get(b["period"])) is not None
             ]
             row["rows"] += [
                 {

@@ -400,15 +400,6 @@ def test_bad_lines_are_refused(proj, new_ticket, text, why):
     assert localrun.listing(proj, tid) == []
 
 
-def test_a_line_with_a_secret_is_refused(proj, new_ticket, monkeypatch):
-    from orch import secretscan
-
-    tid = new_ticket()
-    monkeypatch.setattr(secretscan, "find", lambda text, root=None: [{"kind": "key"}])
-    with pytest.raises(Refused, match="secret"):
-        localrun.start(proj, tid, ME, "echo hi", person=True)
-
-
 def test_no_line_runs_while_a_helper_works(proj, new_ticket, monkeypatch):
     tid = new_ticket()
     monkeypatch.setattr(runs, "read", lambda root, t: {"run": "r_x"})

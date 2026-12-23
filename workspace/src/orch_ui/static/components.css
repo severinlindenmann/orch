@@ -29,7 +29,7 @@ svg{flex-shrink:0;vertical-align:middle}
 button svg,a svg{pointer-events:none}
 [hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--brand);outline-offset:3px}
-::selection{background:var(--brand-soft);color:var(--text)}
+::selection{background:var(--brand);color:var(--on-brand)}/* solid: brand-soft is a fill (your own messages, the row you are on) and hid the marking on it */
 .meta,.eyebrow,.faint{font-size:12px;line-height:16px;color:var(--text-faint)}
 .muted{color:var(--text-muted)}
 .meta.muted{color:var(--text-muted)}
@@ -1123,6 +1123,9 @@ dialog.chat-fl-sheet>.chat-fl{flex:1 1 auto;border:0;background:none}
 .chat-up>summary .ic{width:var(--s3);height:var(--s3)}
 .chat-up[open]>summary,.chat-up>summary:hover{color:var(--text)}
 .chat-up>.menu-pop{left:0;right:auto;width:max-content;max-width:calc(100vw - var(--s6))}
+/* the menus of a chat (three dots, +, Make it bigger): as wide as their words, never as narrow as the button (ORCH-4785) */
+.chat-page details.menu:not(.chat-up)>.menu-pop{width:max-content;max-width:calc(100vw - var(--s6))}
+.chat-page details.menu-up:not(.chat-up)>.menu-pop{left:0;right:auto}
 .chat-model .menu-item{align-items:flex-start;gap:var(--s3)}
 .chat-model .menu-item>.grow{display:grid;flex:1}
 .chat-model [aria-checked=false]>.ic-wrap{visibility:hidden}

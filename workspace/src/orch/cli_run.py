@@ -106,7 +106,8 @@ def add_parsers(sub, common) -> None:
             x.add_argument(
                 "--wakes",
                 action="store_true",
-                help="only start tickets whose wait on another ticket or a pull request is over",
+                help="only start tickets whose wait on another ticket or a pull request is over, and the "
+                "ones in line while a place is free",
             )
             continue
         x.add_argument(
@@ -437,7 +438,7 @@ def _line_place(root: Path, tid: str, line: list[str]) -> dict:
     starts it by itself: {at, of, why, watched}."""
     why = None
     with contextlib.suppress(Exception):
-        why = runs_live._held(root)
+        why = runs_live._held(root) or runs_live._line_limit(root, tid)
         if not why and (hit := runs_live._full(root)):
             why = f"{hit} helpers are working at once, the most you allowed"
         if not why:
@@ -851,6 +852,8 @@ def dispatch(args, root: Path) -> bool:
         )
     elif sub == "claim":
         name = args.agent or adapters.detect_env(os.environ) or _chosen_or_generic(root)
+        if not args.pid:  # a job with a process of its own is its own session
+            runs.one_ticket(root, tid)
         try:
             rec = runs.claim(
                 root,

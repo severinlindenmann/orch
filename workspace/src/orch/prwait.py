@@ -43,6 +43,10 @@ from orch.ghmerge import is_pr_url  # noqa: F401  (orch ref wait checks addresse
 
 NO_CHECKS_SECS = 900  # a fresh push reports no checks for a while; after this long that is an answer
 TIMEOUT_SECS = 3600
+# How much longer a wait goes on past TIMEOUT_SECS while nothing failed and every unfinished check still
+# waits for a machine at GitHub (ORCH-5099). Giving up there helps nobody: the next try joins the same line
+# at its end.
+MACHINE_WAIT_SECS = 5400
 POLL_SECS = 60
 SAY_SECS = 60  # at most one progress line a minute while it waits
 FIRST_NAP = 30
@@ -491,6 +495,16 @@ def _waiting_line(src, el, checks, pending, required, names, open_runs) -> str:
     return f"{_mins(el)}: waiting for the checks of {url}: " + "; ".join(parts or ["reading them"]) + "."
 
 
+def _only_machines(checks: list) -> bool:
+    """Nothing failed and every unfinished check still waits for a machine: GitHub has not started it."""
+    left = [c for c in checks if c.get("bucket") == "pending"]
+    return (
+        bool(left)
+        and all(c.get("state") == "QUEUED" for c in left)
+        and not any(c.get("state") in OLD for c in checks)
+    )
+
+
 def _room_line(url: str, kind: str, left: float, waited: float) -> str:
     """The wait for room in this computer's hourly GitHub write limit, in one line."""
     try:
@@ -614,6 +628,7 @@ def _wait_once(
     required = [r for r in required if r != own] if own else required
     src.sleep(FIRST_NAP)  # a fresh push reports "no checks" for a moment
     idle_since = None  # since when nothing runs any more although a required check is missing
+    machines = False  # at the last list, every unfinished check waited for a machine at GitHub
     seen = False  # checks were listed once: an empty answer after that is a failed read, never "no checks"
     while True:
         halt = _stopped(src)
@@ -650,7 +665,13 @@ def _wait_once(
             idle_since = None
         if not checks and not lost and el >= no_checks:
             return Verdict(False, f"no checks after {int(el)}s", unknown=True)
-        if el >= timeout:
+        # ORCH-5099: what is left has no machine yet (23 Dec: GitHub's macOS machines were busy for over an
+        # hour). Ending here would close a merge queue group with every other check green; the next group's
+        # run would stand at the end of the same line.
+        # One look without a list keeps the last answer: a dropped call must not end that wait either.
+        machines = machines if lost else _only_machines(checks)
+        for_machine = el >= timeout and el < timeout + MACHINE_WAIT_SECS and machines
+        if el >= timeout and not for_machine:
             why = f"still waiting after {int(el)}s (pending checks: {pending}"
             if lost:
                 why += "; GitHub did not list the checks at the last look"
@@ -661,9 +682,13 @@ def _wait_once(
             return Verdict(False, why + ")", _sorted(checks), unknown=True)
         if lost:
             url = getattr(src, "url", "") or "the pull request"
-            _say(src, f"{_mins(el)}: GitHub did not list the checks of {url} just now; looking again.")
+            line = f"{_mins(el)}: GitHub did not list the checks of {url} just now; looking again."
         else:
-            _say(src, _waiting_line(src, el, checks, pending, required, names, open_runs))
+            line = _waiting_line(src, el, checks, pending, required, names, open_runs)
+        if for_machine:
+            more = _mins(timeout + MACHINE_WAIT_SECS - el)
+            line += f" What is left waits for a machine at GitHub, so the wait goes on (at most {more} more)."
+        _say(src, line)
         src.sleep(POLL_SECS)
     rows = _sorted(checks)
     bad = [f"{n} {s}" for n, s in rows if s != "SUCCESS"]
