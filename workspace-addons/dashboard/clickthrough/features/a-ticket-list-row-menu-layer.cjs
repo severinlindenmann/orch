@@ -129,6 +129,7 @@ module.exports = {
       }
       await closeAll();
     }
+    if (process.env.ROW_MENU_REPORT) require('node:fs').writeFileSync(process.env.ROW_MENU_REPORT, problems.join('\n') + '\n');  // the run output keeps only the first lines
     must(!problems.length, `${problems.length} problems with the row menu:\n  ${problems.join('\n  ')}`);
   },
 };
