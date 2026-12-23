@@ -1213,8 +1213,8 @@ def test_secret_change_by_must_be_a_person_or_reset():
 
 
 def test_every_refusal_code_the_secret_commands_write_is_in_the_record_contract(ws):
-    """A refusal is recorded too (secrets.md). The code `get_agent` (a helper asked to print a key) was missing
-    from the record's list, so its line was refused by the record itself and dropped without a word."""
+    """A refusal is recorded too (secrets.md). The code `get_agent` (a helper asked to print a key) was
+    missing from the record's list, so its line was refused by the record itself and dropped silently."""
     import inspect
     import re
 

@@ -4910,7 +4910,9 @@ def sync_peer_results(root: Path) -> list[str]:
             and isinstance(r.get("message"), str)
         ):
             continue
-        finished = t.get("status") in ("review", "done")
+        # a group task's result leaves only once this workspace's person accepted it (chat-groups.md 3.4:
+        # at Review the host hears "Ready for review" and nothing of the result)
+        finished = t.get("status") in (("done",) if r.get("group_task") else ("review", "done"))
         if finished and r.get("result_sent"):
             continue  # told already (the usual case: no file is read for it)
         if (
