@@ -44,7 +44,13 @@ def test_the_same_words_about_other_pull_requests_join_with_a_row_each():
 
 
 def test_an_issue_a_ticket_and_an_address_can_be_the_thing_that_differs():
-    assert _joined(_q(1, "Close issue #4 now?"), _q(2, "Close issue #5 now?")) == [True, True]
+    issues = [i["joint"] for i in _tag(_q(1, "Close issue #4 now?"), _q(2, "Close issue #5 now?"))]
+    assert [(j["name"], j["noun"]) for j in issues] == [
+        ("GitHub issue #4", "GitHub issue"),
+        ("GitHub issue #5", "GitHub issue"),
+    ]
+    shared = _tag(_q(1, "Close PIL-4 for issue #9?"), _q(2, "Close PIL-5 for issue #9?"))
+    assert shared[0]["joint"]["words"]["text"] == ["Close ", " for GitHub issue #9?"]
     assert _tag(_q(1, "Drop PIL-4?"), _q(2, "Drop PIL-5?"))[1]["joint"]["name"] == "PIL-5"
     url = "Look at https://github.com/a/{}/pull/{} first?"
     got = _tag(_q(1, url.format("b", 4)), _q(2, url.format("c", 4)))

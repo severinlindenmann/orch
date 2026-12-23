@@ -168,11 +168,11 @@ const weigh=items=>items.reduce((n,it)=>n+weight(it),0);
 const jointOf=it=>{const j=it&&it.raw&&it.raw.joint;return j&&typeof j.key==='string'&&j.key&&j.words&&Array.isArray(j.words.text)&&j.words.text.every(x=>typeof x==='string')?j:null};
 const jointWords=(ms,name)=>{const j=jointOf(ms[0]),p=Array.isArray(j.words[name])?j.words[name]:[''],names=[...new Set(ms.map(m=>jointOf(m).name))];
  /* at the start of a sentence or after "is" the verb is about one thing: "Each of 4 pull requests has a problem" */
- const one=String(names[0]).replace(/^(Pull request|Issue) /,x=>x.toLowerCase()),many=names.length+' '+j.noun+'s';
+ const one=String(names[0]).replace(/^Pull request /,x=>x.toLowerCase()),many=names.length+' '+j.noun+'s';
  const s=p.reduce((a,b)=>a+(names.length===1?one:(/(?:^|[.?!:]\s+|\b(?:is|was|has|does)\s+)$/i.test(a)?'each of ':'')+many)+b).trim();return s?s[0].toUpperCase()+s.slice(1):''};
 /* a row: what the question is about and its facts, all of them: what differs must be seen before one answer goes to all.
    Only the address of the very pull request or issue the row names is left out, when every row's is in one repository. */
-const ownAddress=(m,f)=>{const n=/^(Pull request|Issue) #(\d+)(?: of (\S+))?$/.exec(jointOf(m).name||''),u=/^(?:(?:Pull request|Issue): ?)?https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)$/.exec(f.trim());
+const ownAddress=(m,f)=>{const n=/^(Pull request|GitHub issue) #(\d+)(?: of (\S+))?$/.exec(jointOf(m).name||''),u=/^(?:(?:Pull request|(?:GitHub )?[Ii]ssue): ?)?https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)$/.exec(f.trim());
  return n&&u&&u[3]===n[2]&&(u[2]==='pull')===(n[1]==='Pull request')&&(!n[3]||n[3]===u[1])?u[1]:''};
 const jointRows=ms=>{const repos=new Set(ms.flatMap(m=>(m.facts||[]).map(f=>ownAddress(m,f)).filter(Boolean)));
  return ms.map(m=>{const facts=(m.facts||[]).filter(f=>repos.size!==1||!ownAddress(m,f)),name=jointOf(m).name||'';return {name,text:facts.join(' \u00b7 ')||(name?'':'Asked '+m.when)}})};

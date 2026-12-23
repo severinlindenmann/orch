@@ -40,7 +40,7 @@ _KNOWN = frozenset(
 )
 _SAME = ("options", "recommended", "asked_by", "check", "due")
 _WORDS = ("text", "because", "if_wait")
-_NOUNS = {"pull": "pull request", "issue": "issue", "ticket": "ticket"}
+_NOUNS = {"pull": "pull request", "issue": "GitHub issue", "ticket": "ticket"}
 _REF = re.compile(
     r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/(?P<way>pull|issues)/(?P<url>\d+)(?![\w/#?-])"
     r"|\b(?P<noun>pull request|PR|issue) ?#(?P<num>\d+)\b(?![.,]\d)"
@@ -63,7 +63,7 @@ def _refs(text: str, prefix: str) -> tuple[list[str], list[tuple[str, str]]]:
             pull = (m["way"] or m["noun"]).lower() in ("pull", "pull request", "pr")
             number = m["url"] or m["num"]
             where = f" of {m['repo']}" if m["repo"] else ""
-            ref = ("pull" if pull else "issue", f"{'Pull request' if pull else 'Issue'} #{number}{where}")
+            ref = ("pull" if pull else "issue", f"{'Pull request' if pull else 'GitHub issue'} #{number}{where}")
         parts.append(text[at : m.start()])
         refs.append(ref)
         at = m.end()
@@ -112,7 +112,7 @@ def _parts(read: list[dict]) -> list[dict] | None:
 
 
 def _said(ref: tuple[str, str]) -> str:
-    return ref[1][0].lower() + ref[1][1:] if ref[0] != "ticket" else ref[1]
+    return ref[1][0].lower() + ref[1][1:] if ref[0] == "pull" else ref[1]
 
 
 def tag(items: list[dict], tickets: dict) -> list[dict]:

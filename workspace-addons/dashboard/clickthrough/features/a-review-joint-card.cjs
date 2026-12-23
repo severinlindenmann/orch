@@ -38,11 +38,10 @@ module.exports = {
       if (await all.count()) await all.first().click();
       must(await side.locator('[data-review-group]', {hasText:'2 · Website releases'}).count() === 1, 'the other two cards are not one row');
       must(await side.locator('[data-review-row]', {hasText:'pull request #77'}).count() === 1, 'a question of another ticket joined');
-      await shot('joint-1280');
+      await shot('joint', null, [[1280, 800], [1920, 1080], [390, 844], [320, 700]]);
       for (const [w, h] of [[1920, 1080], [390, 844], [320, 700]]) {
         await page.setViewportSize({width:w, height:h}); await page.waitForTimeout(400);
         must(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'the page scrolls sideways at ' + w);
-        await shot('joint-' + w);
       }
       await page.setViewportSize(size);
 
@@ -50,7 +49,7 @@ module.exports = {
       await rows.nth(1).locator('.swipe-alone').click();
       await card.getByRole('button', {name:'Answer all 4 together'}).waitFor();
       must((await card.locator('.swipe-decide').innerText()).includes('pull request #34'), 'the row opened another question');
-      await shot('alone-1280');
+      await shot('alone');
       await card.getByRole('button', {name:'Answer all 4 together'}).click();
       await rows.first().waitFor();
       must(await rows.count() === 4, 'back to all four');
