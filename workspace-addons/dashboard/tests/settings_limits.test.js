@@ -21,8 +21,7 @@ function load() {
   const src = read('settings.js');
   const part = (from, to) => src.slice(src.indexOf(from), src.indexOf(to));
   const c = vm.createContext({h, array:v => Array.isArray(v) ? v : [], snapshot:false, settingsBusy:new Set(), settingsPending:new Map(), settingsSaving:() => null,
-    settingsText:(tag, a, t) => h(tag, a, t), state:{}, render() {}, document:{querySelector:() => null}, window:{orch:{toast() {}}},
-    subscriptionStops:s => h('div', {'data-key':'settings-section-stops'}, 'stops of ' + s.usage_stops.accounts.length)});
+    settingsText:(tag, a, t) => h(tag, a, t), state:{}, render() {}, document:{querySelector:() => null}, window:{orch:{toast() {}}}});
   vm.runInContext(part('const LIVE_MAX_CHOICES', 'function shareCard') + part('function prepareRow', 'async function prepareSwitch') + read('settings-limits.js'), c);
   return c;
 }
@@ -31,8 +30,7 @@ const settings = (more = {}) => ({live_max:null, prepare_on_save:true, prepare_c
   budget:{used:61, word:'on pace'},
   setting_rules:[rule('workspace.auto_max', 3), rule('workflow.dispatcher', true), rule('workflow.budget_cap_percent', 100), rule('workflow.prepare_daily_limit', 30),
     rule('workspace.background_max', 4), rule('workspace.live_idle_minutes', 60)],
-  usage_stops:{accounts:[{id:'n', label:'NORTHWIND', type:'subscription', rows:[{window:'5h', stop:70}, {model:'fable', label:'Fable', stop:48}, {window:'week', stop:null}]},
-    {id:'k', label:'Key', type:'api-key', rows:[]}]}, ...more});
+  addons:[{name:'usage', active:true}], ...more});
 
 test('Limits: three cards hold every cap, each row with its one name, in the order of the proposal', () => {
   const c = load(), page = c.settingsLimitsPage(settings());
@@ -67,21 +65,15 @@ test('Limits: who may change the numbers is said once on top, never under each r
   assert.equal(text(key(c.slRow(settings(), 'workflow.dispatcher'), 'set-who-workflow.dispatcher')), 'Only you turn this on');
 });
 
-test('Limits: Where each account stops says the stops in one line; Change opens them under the Money card, Done closes them', () => {
-  const c = load();
-  let page = c.settingsLimitsPage(settings());
-  assert.equal(text(key(page, 'set-stops-line')), 'NORTHWIND: 5 hours 70 %, Fable 48 %, week no stop');
-  const open = key(page, 'set-stops-open');
-  assert.equal(text(open), 'Change'); assert.equal(open.attrs['aria-expanded'], 'false'); assert.equal(open.attrs['data-action'], 'setting-stops-open');
-  assert.equal(key(page, 'settings-section-stops'), undefined);
-  c.settingStopsOpen(true);
-  page = c.settingsLimitsPage(settings());
-  assert.equal(text(key(page, 'set-stops-open')), 'Done'); assert.equal(key(page, 'set-stops-open').attrs['aria-expanded'], 'true');
-  assert.ok(key(key(page, 'settings-section-limits-money'), 'settings-section-stops'), 'the stops open inside Money');
-  c.settingStopsOpen(false);
-  assert.equal(key(c.settingsLimitsPage(settings()), 'settings-section-stops'), undefined);
-  // no Usage add-on, or no subscription: no row, and the rest of Money stays
-  const none = c.settingsLimitsPage(settings({usage_stops:null, budget:null}));
+test('Limits: Where each account stops is a row in Money that opens Usage and holds no field (ORCH-4914: set in one place)', () => {
+  const c = load(), page = c.settingsLimitsPage(settings());
+  const row = key(key(page, 'settings-section-limits-money'), 'set-row-stops');
+  assert.match(text(key(row, 'set-stops-line')), /set on the Usage page with Change rules/);
+  const link = key(row, 'settings-stops-link');
+  assert.equal(link.tag, 'a'); assert.equal(link.attrs.href, '#addon/usage'); assert.equal(text(link), 'Open Usage');
+  assert.equal(all(row, n => ['input', 'select', 'button'].includes(n.tag)).length, 0);
+  // no Usage add-on: no row, and the rest of Money stays
+  const none = c.settingsLimitsPage(settings({addons:[], budget:null}));
   assert.equal(key(none, 'set-row-stops'), undefined); assert.equal(key(none, 'set-budget-line'), undefined);
   assert.ok(key(none, 'set-num-workflow.budget_cap_percent'));
 });
@@ -95,6 +87,4 @@ test('one name per setting: Queue, Settings, the core and docs/wording.md say th
     assert.ok(wording.includes(name) && wording.includes('`' + setting + '`'), 'docs/wording.md: ' + name);
   }
   for (const old of OLD) for (const [where, src] of [['queue.js', queue], ['settings-limits.js', limits], ['settings.js', settingsJs]]) assert.ok(!src.includes("'" + old + "'") && !src.includes('“' + old + '”'), where + ' still says ' + old);
-  const app = fs.readFileSync(path.join(pages, '../app.js'), 'utf8');
-  assert.ok(app.includes("action === 'setting-stops-open'"), 'the Change button is wired');
 });

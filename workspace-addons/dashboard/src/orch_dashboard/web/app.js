@@ -458,7 +458,7 @@ function sync(target, source) {
     else target.setAttribute(attr.name, attr.value);
   }
   reconcile(target, source);
-  if (target.matches('[data-settings-agent],[data-settings-permissions],[data-sync-where],[data-show-opt],[data-sp-tick]')) target.checked = source.checked;
+  if (target.matches('[data-settings-agent],[data-settings-permissions],[data-sync-where],[data-copy-place],[data-show-opt],[data-sp-tick]')) target.checked = source.checked;
   if (target.matches('[data-pick]')) { target.checked = source.checked; target.indeterminate = source.dataset.mixed === 'true'; }
   if (target.matches('[data-settings-field]')) {
     if (target.type === 'checkbox') target.checked = source.checked;
@@ -1524,7 +1524,6 @@ main.addEventListener('click', async event => {
   if (action === 'setting-switch') { await settingSwitch(control); return; }
   if (action === 'setting-machines-edit') { settingMachinesEdit(true); return; }
   if (action === 'setting-machines-cancel') { settingMachinesEdit(false); return; }
-  if (action === 'setting-stops-open') { settingStopsOpen(control.getAttribute('aria-expanded') !== 'true'); return; }  // ORCH-5017: Limits > Where each account stops
   if (action === 'setting-machines-save') { await settingMachinesSave(); return; }
   if (action === 'ask-when-edit') { askWhenEdit(true); return; }
   if (action === 'ask-when-cancel') { askWhenEdit(false); return; }

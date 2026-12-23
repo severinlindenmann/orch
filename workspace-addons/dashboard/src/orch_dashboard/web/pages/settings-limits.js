@@ -34,7 +34,7 @@ const SL = {
   'diag.report_tickets': {n:'Problem reports become tickets', say:'A saved problem report opens a ticket, so a helper looks into it.', sw:['on', 'off']},
   // Notifications: what your phone is told about (orch.notify)
   'notify.questions': {n:'Questions that wait for me', say:'A question a helper asked you.', sw:['on', 'off']},
-  'notify.budget': {n:'Budget nearly used', say:'Usage’s warning when an account runs out soon or every account is at its limit.', sw:['on', 'off']},
+  'notify.budget': {n:'Budget nearly used', say:'Usage’s warning when an account runs out soon or every account is full or at its stop.', sw:['on', 'off']},
   'notify.logins': {n:'Logins that run out', say:'A login, connection or key a helper needs stops working or ends soon.', sw:['on', 'off']},
   'notify.quiet': {n:'Quiet hours', say:'Nothing is sent then, except a login that runs out today. One summary follows.'},
 };
@@ -87,15 +87,14 @@ function slHelpersCard(settings) {
   return slCard('helpers', [slLimitRow(settings, 'workspace.auto_max', line), neverMoreRow(settings), slLimitRow(settings, 'workflow.dispatcher')]);
 }
 // Money: how much of the week orch uses, where each account stops, and preparing new tickets beside its daily cap.
-let slStopsOpen = false;
+// Where each subscription stops is set in one place, Change rules on the Usage page (owner, ORCH-4914): the row links
+// there and holds no field. Only while the Usage add-on is on.
 function slStopsRow(settings) {
-  const subs = array(settings?.usage_stops?.accounts).filter(a => a.type === 'subscription' && array(a.rows).length);
-  if (!subs.length) return null;
-  const word = r => (r.model ? r.label : r.window === '5h' ? '5 hours' : 'week') + ' ' + ((r.stop ?? r.default_stop) != null ? (r.stop ?? r.default_stop) + ' %' : 'no stop');
+  if (snapshot || !array(settings?.addons).some(a => a.name === 'usage' && a.active)) return null;
   return h('div', {className:'card-row', 'data-key':'set-row-stops'},
     h('div', {className:'grow'}, h('h3', {}, 'Where each account stops'),
-      settingsText('p', {className:'meta', 'data-key':'set-stops-line'}, subs.map(a => a.label + ': ' + array(a.rows).map(word).join(', ')).join(' · '))),
-    settingsText('button', {type:'button', className:'btn outline sm', 'data-action':'setting-stops-open', 'data-key':'set-stops-open', 'aria-expanded':String(slStopsOpen)}, slStopsOpen ? 'Done' : 'Change'));
+      settingsText('p', {className:'meta', 'data-key':'set-stops-line'}, 'Which one helpers use first, and where each one stops taking new helpers, is set on the Usage page with Change rules.')),
+    h('a', {className:'btn outline sm', href:'#addon/usage', 'data-key':'settings-stops-link'}, 'Open Usage'));
 }
 function slMoneyCard(settings) {
   const b = settings?.budget;
@@ -112,14 +111,11 @@ function slGithubCard(settings) {
     keys.map(k => h('div', {className:'card-row', 'data-key':'set-row-' + k}, h('div', {className:'grow'}, h('span', {}, SL[k].n, ' ', settingsSaving('set:' + k))), slSelect(settings, k))));
 }
 function settingsLimitsPage(settings) {
-  const stops = slStopsOpen && typeof subscriptionStops === 'function' ? subscriptionStops(settings) : null;
   return [settingsText('p', {className:'meta', 'data-key':'set-limits-who'}, 'Every cap in one place. A helper may lower these; only you raise them.'),
     namedSection('limits-helpers', 'Helpers', slHelpersCard(settings)),
-    namedSection('limits-money', 'Money', slMoneyCard(settings), stops),
+    namedSection('limits-money', 'Money', slMoneyCard(settings)),
     namedSection('limits-computer', 'This computer', slCard('limits', ['workspace.background_max', 'workspace.live_idle_minutes'].map(k => slLimitRow(settings, k))), slGithubCard(settings))];
 }
-// Change opens the stops under the Money card and Done closes them; the keyboard stays on the button.
-function settingStopsOpen(on) { slStopsOpen = on; render(); document.querySelector('[data-key="set-stops-open"]')?.focus(); }
 
 // ---- Safety rules: what no helper may ever touch. Only a person changes these.
 let slMachinesEditing = false;

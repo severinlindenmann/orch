@@ -47,13 +47,12 @@
 - `settings-limits.html` has three cards under one line ("Every cap in one place. A helper may lower these; only you
   raise them." said once, no "who may change it" line under each row): **Helpers** (Helpers working at once with its
   "Now:" line, Never more than, Start tickets by themselves), **Money** (Use of the weekly budget with the week's use,
-  Where each account stops with Change, Prepare new tickets when I save, Tickets prepared per day) and **This
+  Where each account stops with Open Usage, Prepare new tickets when I save, Tickets prepared per day) and **This
   computer** (Background tasks, Close a quiet live session after; Writes to GitHub per hour only with Pull requests
   on, not in this demo). This replaces the layout notes of ORCH-4530 and ORCH-4150 below for the Limits page.
-- Change on "Where each account stops" opens the Subscriptions stops under the Money card
-  (`settings-limits-stops.html`), Done closes them. The stops and the prepare switch left Your helper
-  (`settings-helper.html`), which now ends with one line that points to Limits. Usage's "Change where each one
-  stops" goes to Limits.
+- "Where each account stops" is a row with one line and the button Open Usage: the stops are set in one place, Change
+  rules on the Usage page (owner, ORCH-4914), so Limits holds no field for them. The prepare switch left Your helper
+  (`settings-helper.html`), which now ends with one line that points to Limits.
 - The five names are the same on Tickets > Queue (`board/queue.js`), in the core's refusals and in `docs/wording.md`:
   Helpers working at once, Never more than, Start tickets by themselves, Prepare new tickets when I save, Use of the
   weekly budget. "Helpers at once", "Start waiting tickets by budget", "Prepare tickets when I save" and "Prepare new
@@ -91,7 +90,7 @@
 ## New parts (ORCH-4150 part B)
 
 - Limits starts with **Budget for this workspace**: one read-only line, "N % of this week's budget used, on pace"
-  while Usage reports the accounts, else "Each account has its own limit."; "Change in Usage" when Usage is on.
+  while Usage reports the accounts, else "Each account has its own stop or limit."; "Change in Usage" when Usage is on.
 - Your helper: **Model for each kind of work**, one row per kind (orch picks, or Small / Big / Biggest / Design
   model with the model's name). Only you. A model picked on a ticket still comes first.
 - What helpers may do: **When helpers ask you**, the list helpers read before they ask (`.orch/ask-when.md`);
@@ -490,6 +489,13 @@ the page is new work, not a move, and was not built here.
 - Words settled for Login 2-4 (owner plan, ORCH-3027): a person's right is "works here" or "manages people"
   (invite: "Work here" / "Work here and manage people"); an invite link works once for 24 hours; the first-person
   setup link and a recovery link work once for 10 minutes.
+
+## A part that did not load (ORCH-4856)
+
+- Allowed without asking, Signed-in devices and Password sign-in: one row in the part's own card (`.card-row`,
+  role alert): one plain sentence ("The list of allowed commands could not be loaded.") and **Try again**. Never
+  "None yet" for a list that was not read. The page asks again by itself at most once a minute.
+- When neither Sign-in read answered, only Signed-in devices says it; its Try again asks for both.
 
 ## Inbox (ORCH-4002)
 
