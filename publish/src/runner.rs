@@ -1610,7 +1610,9 @@ mod tests {
             ("TOKEN".to_string(), "s3cr3t".to_string()),
             ("PORT".to_string(), "1".to_string()),
         ];
-        let c = make_cmd_env(false, "true", "u", &d, 9100, "/a/x", &d, "files", None, &own, None);
+        let c = make_cmd_env(
+            false, "true", "u", &d, 9100, "/a/x", &d, "files", None, &own, None,
+        );
         assert_eq!(c.as_std().get_program(), "sh");
         let envs: Vec<(String, String)> = c
             .as_std()
