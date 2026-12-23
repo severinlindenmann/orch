@@ -130,3 +130,59 @@ def test_reach_words_from_adapter_data():
     assert reach["Claude"] == "yes" and reach["Codex"] == "yes"
     assert reach["Copilot"] == "version"  # only a version that has the start option
     assert list(reach.values()).count("no") == 1  # a generic command gets no list
+
+
+# ---- off here counts for every helper tool (ORCH-5364) ---------------------------------------------------------
+
+
+def test_turn_off_takes_a_workspace_server_from_every_helper_tool(ws, tmp_path, monkeypatch):
+    """The page's switch sets orch's own mark, so the handover leaves the server out for every tool: Claude,
+    and Codex and Copilot too, which have no switch of their own for it."""
+    from orch import adapters, mcplist, runs
+
+    server = {"url": "https://stock.example/mcp"}
+    _ws_server(ws, "stock", server)
+    monkeypatch.setattr(mcplist, "oks", lambda root: {"stock": mcplist.version(server)})
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "nocodex"))
+    monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "nocopilot"))
+    monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config --disable-mcp-server")
+
+    def got(tool, argv):
+        out, _ = mcplist.hand_over(ws, tool, argv, "r_1")
+        if tool == "codex":
+            return "stock" in " ".join(out)
+        return "stock" in json.loads((runs.run_dir(ws) / "mcp-r_1.json").read_text())["mcpServers"]
+
+    starts = {
+        "claude": ["claude", "-p", "--", "x"],
+        "codex": ["codex", "exec", "--", "x"],
+        "copilot": ["copilot", "--autopilot"],
+    }
+    assert all(got(t, list(a)) for t, a in starts.items())
+    row = _item(model.build(ws), "stock")
+    assert row["on"] and row["can_off"] and row["reach"].startswith("Claude")
+    res = model.turn(ws, "service:workspace:stock", on=False)
+    row = res["item"]
+    assert res["changed"] and not row["on"] and row["can_off"]
+    assert "reach" not in row and "reach_not" not in row and "note" not in row  # it names no tool that gets it
+    assert not any(got(t, list(a)) for t, a in starts.items())
+    res = model.turn(ws, "service:workspace:stock", on=True)
+    assert res["changed"] and res["item"]["on"] and res["item"]["reach"].startswith("Claude")
+    assert all(got(t, list(a)) for t, a in starts.items())
+
+
+def test_a_tools_own_server_is_off_for_helpers_while_they_get_only_orchs_list(ws, monkeypatch):
+    """workspace.tool_mcp off (the default): a helper run does not get the tool's own servers, so the row is off
+    and says why; with the setting on it is a server helpers get, with its switch."""
+    from orch import inventory, mcplist
+
+    conns = [
+        {"name": "mine", "source": "harness", "command": "npx", "host": None, "state": "unknown", "shadowed": False}
+    ]
+    monkeypatch.setattr(inventory, "connections", lambda root, **kw: (conns, {}))
+    row = _item(model.build(ws), "mine")
+    assert row["on"] is False and not row["can_off"]
+    assert row["note"].startswith("Off for helpers here") and "orch mcp import" in row["note"]
+    mcplist.set_tool_mcp(ws, "on")
+    row = _item(model.build(ws), "mine")
+    assert row["on"] is True and row["can_off"] and "note" not in row

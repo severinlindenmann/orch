@@ -41,7 +41,10 @@ MAX_SERVERS = 64
 SHORT = 16  # hex characters of the version a person sees and confirms (64 bits)
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MAX_TABLE = 32 * 1024  # a config override longer than this would not fit a command line everywhere
-RECORD = "mcp"  # the key-store record that holds the person's OKs: {"ok": {name: version}}
+# the key-store record that holds the person's OKs and the servers turned off here (ORCH-5364):
+# {"ok": {name: version}, "off": [name]}
+RECORD = "mcp"
+OFF_WHY = "turned off here: no helper tool gets it"
 # what orch hands over; anything else needs a key. signin "computer": the program opens its own browser to
 # sign in (ORCH-4622), only shown, never handed over
 SHAPE_KEYS = {"command", "args", "url", "type", "label", "signin", "blocked_tools"}
@@ -201,14 +204,34 @@ def oks(root: Path) -> dict[str, str]:
     )
 
 
+def off_here(root: Path) -> set[str]:
+    """The servers of orch's list a person turned off in this workspace on this computer (ORCH-5364): no
+    helper tool gets them, whatever switches the tool has itself. A missing or unreadable record: none."""
+    off = _record(root).get("off")
+    return {n for n in off if isinstance(n, str)} if isinstance(off, list) else set()
+
+
+def set_off(root: Path, name: str, off: bool) -> bool:
+    """Turn one server of orch's list off (or on again) for every helper tool here. True when it changed."""
+    rec = _record(root)
+    now = off_here(root)
+    if (name in now) == off:
+        return False
+    rec["off"] = sorted(now | {name} if off else now - {name})
+    _write_record(root, rec)
+    return True
+
+
 def entries(root: Path) -> list[dict]:
     """Every server of both sources with its state, admin first, then by name:
-    {name, source: admin|workspace, state, why, server (the handed shape or None), version}.
-    state: on (handed over), needs-ok (a workspace entry without a person's OK for this version), shadowed (an
-    admin server has the name), bad-name, waits (needs a key or has an odd shape)."""
+    {name, source: admin|workspace, state, why, server (the shape, None when it cannot be handed), version}.
+    state: on (handed over), off (turned off here, set_off), needs-ok (a workspace entry without a person's OK
+    for this version), shadowed (an admin server has the name), bad-name, waits (needs a key or has an odd
+    shape)."""
     root = Path(root)
     admin = admin_servers(root)
     approved = oks(root)
+    off = off_here(root)
     out: list[dict] = []
     for source, table in (("admin", admin), ("workspace", workspace_servers(root))):
         for name in sorted(table):
@@ -235,6 +258,8 @@ def entries(root: Path) -> list[dict]:
                 e.update(
                     state="needs-ok", why="new or changed: a person's OK is needed before helpers get it"
                 )
+            elif name in off:
+                e.update(state="off", why=OFF_WHY, server=got)  # its shape stays: the sign-in is kept
             else:
                 e["server"] = got
             out.append(e)
@@ -336,6 +361,7 @@ def remove(root: Path, name: str) -> bool:
         doc["allow"].pop(name, None)
     _ws_write(root, doc)
     _set_ok(root, name, None)
+    set_off(root, name, False)
     return True
 
 
