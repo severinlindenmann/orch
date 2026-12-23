@@ -84,12 +84,23 @@ function permissionsCard(settings) {
 // ORCH-3274: Allowed without asking (the words the owner picked, 6 Dec): the scripts a helper may run here without asking
 // (orch run allowed), each with when it was last used and Remove. Only the person adds one (after Run once, its line in
 // the chat) or removes one; GET /api/allowed reads the list for the sign-in link's session only.
-const allowedUi = {rows:null, loading:false, busy:new Set()};
+const allowedUi = {rows:null, loading:false, failed:false, at:0, busy:new Set()};
+// A read of Settings that failed is asked again by itself at most once a minute (every answer draws the page, and every
+// drawing asks); Try again asks at once (ORCH-4856).
+const SETTINGS_ASK_MS = 60000;
+const settingsAskedJustNow = ui => Date.now() - ui.at < SETTINGS_ASK_MS;
+function settingsLoadFailed(key, text, again, busy = false) {
+  const b = button('Try again', 'outline sm', again);
+  b.dataset.key = key + '-retry';
+  b.disabled = busy;
+  return h('div', {className:'card-row', role:'alert', 'data-key':key + '-failed'}, settingsText('p', {className:'meta grow'}, text), b);
+}
 function allowedLoad(force = false) {
-  if (snapshot || typeof fetch !== 'function' || allowedUi.loading || (allowedUi.rows && !force)) return;
-  allowedUi.loading = true;
-  fetch('/api/allowed', {cache:'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(d => {
-    allowedUi.rows = Array.isArray(d?.allowed) ? d.allowed : [];
+  if (snapshot || typeof fetch !== 'function' || allowedUi.loading || (!force && (allowedUi.rows || settingsAskedJustNow(allowedUi)))) return;
+  allowedUi.loading = true; allowedUi.at = Date.now();
+  fetch('/api/allowed', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+    allowedUi.failed = !Array.isArray(d?.allowed);
+    allowedUi.rows = allowedUi.failed ? null : d.allowed;  // not read: the page says so, never "None yet"
     allowedUi.loading = false;
     if (route().kind === 'settings') render();
   });
@@ -100,7 +111,8 @@ function allowedCard() {
   const rows = allowedUi.rows || [];
   const day = at => Number.isFinite(Date.parse(at || '')) ? new Date(at).toLocaleDateString('en-GB', {day:'numeric', month:'short'}) : '';
   const used = r => r.last_used ? 'Last used ' + (typeof age === 'function' ? age(r.last_used) : String(r.last_used).slice(0, 10)) : 'Not used yet';
-  const body = !allowedUi.rows ? [settingsText('p', {className:'card-row meta'}, 'Loading\u2026')]
+  const body = allowedUi.failed ? [settingsLoadFailed('settings-allowed', 'The list of allowed commands could not be loaded.', () => { allowedUi.failed = false; allowedLoad(true); render(); })]
+    : !allowedUi.rows ? [settingsText('p', {className:'card-row meta'}, 'Loading\u2026')]
     : !rows.length ? [settingsText('p', {className:'card-row meta', 'data-key':'settings-allowed-empty'}, 'None yet. After you Run once a script from a helper\u2019s card, its line in the chat offers Allow without asking next time.')]
     : rows.map(r => h('div', {className:'card-row', 'data-key':'settings-allowed-' + r.id},
         h('div', {className:'grow'}, settingsText('code', {className:'run-code'}, String(r.command || '')), settingsText('p', {className:'meta'}, used(r) + (day(r.added) ? ' \u00b7 allowed on ' + day(r.added) : ''))),
@@ -2840,7 +2852,7 @@ function bindAddonControls(host) {
 // Sign out everywhere. The list comes from GET /session/list (no secrets); a sign-out posts /session/end.
 const signinUi = {data:null, loading:false, at:0, failed:false};
 function signinLoad(force) {
-  if (signinUi.loading || (!force && signinUi.data && Date.now() - signinUi.at < 60000)) return;
+  if (signinUi.loading || (!force && settingsAskedJustNow(signinUi))) return;
   signinUi.loading = true; signinUi.at = Date.now();
   fetch('/session/list', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
     signinUi.loading = false;
@@ -2891,8 +2903,7 @@ function signinPanel() {
       h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Signed-in devices'), everywhere),
       h('div', {className:'card'},
         !data && !signinUi.failed ? h('div', {className:'card-row'}, h('div', {className:'grow'}, aboutLoading('Loading the signed-in devices\u2026', 2, 'signin-loading')))
-          : !data ? h('div', {className:'card-row'}, settingsText('p', {className:'meta grow', 'data-key':'signin-failed'}, 'The signed-in devices could not be loaded.'),
-            (() => { const b = button('Try again', 'outline sm', () => signinLoad(true)); b.dataset.key = 'signin-retry'; return b; })())
+          : !data ? settingsLoadFailed('signin', 'The signed-in devices could not be loaded.', () => { signinUi.failed = false; signinLoad(true); if (pwUi.failed) pwLoad(true); render(); })
           : rows.length ? rows.map(signinRow)
           : h('div', {className:'card-row'}, settingsText('p', {className:'meta', 'data-key':'signin-empty'}, 'No device is signed in.')))),
     passwordCard(),
@@ -2904,12 +2915,14 @@ function signinPanel() {
 // authenticator; a person who manages people also invites, resets and removes, and sees the recent sign-in activity. A
 // change asks for a fresh code when the sign-in is older than 10 minutes (step-up). Links and codes live only in
 // the open dialog: never in page state, storage or diagnostics.
-const pwUi = {data:null, loading:false, at:0};
+const pwUi = {data:null, loading:false, at:0, failed:false};
 function pwLoad(force) {
-  if (pwUi.loading || (!force && pwUi.data && Date.now() - pwUi.at < 60000)) return;
+  if (pwUi.loading || (!force && settingsAskedJustNow(pwUi))) return;
   pwUi.loading = true; pwUi.at = Date.now();
   fetch('/signin/people', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
-    pwUi.loading = false; pwUi.data = data; render();
+    pwUi.loading = false; pwUi.failed = !data;
+    if (data) pwUi.data = data;
+    render();
   });
 }
 // POST a change; a 401 asks for the authenticator code once (step-up), then sends again with it
@@ -3034,6 +3047,9 @@ function passwordCard() {
   if (snapshot) return null;
   if (settingsTab === 'signin') pwLoad();
   const data = pwUi.data, me = data?.me, people = array(data?.people);
+  // not read: say so, once (when the devices above did not load either, their Try again asks for both)
+  if (!data && pwUi.failed && signinUi.data) return h('section', {className:'stack', 'data-key':'pw-signin'}, h('h2', {className:'set-sub'}, 'Password sign-in'),
+    h('div', {className:'card'}, settingsLoadFailed('pw', 'The people who sign in with a password could not be loaded.', () => { pwLoad(true); render(); }, pwUi.loading)));
   if (!data || (!me && !people.length)) return null;  // nobody signs in with a password here: nothing to show
   const mine = me ? h('div', {className:'card-row', 'data-key':'pw-me'},
     h('div', {className:'grow'}, settingsText('p', {}, 'You sign in as ' + me.name + ' with password and code.'),
