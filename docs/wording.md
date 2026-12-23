@@ -58,6 +58,9 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | start a new login for a tool | Renew (button) | - | Re-authenticate, Log in again |
 | swap a key for a new one | Replace (button) | - | Renew key, Rotate |
 | look at a connection or login again | Try again (connection) / Check again (after a renew done by hand) | - | Retry |
+| an add-on that was turned on and never ran here (owner, ORCH-4912) | "Usage is not started yet." (its page and Home, with Start Usage) | `last_seen` is null in `orch status` | has stopped (only for one that ran before) |
+| no account has room left on the Usage page (owner, ORCH-4912) | "All 3 accounts are full until today 21:53" (two: "Both accounts are full until ..."), "Helpers wait and go on by themselves when anna starts again. Nothing to do.", Add an API key | box `all-full` | Every account is at or near its limit (on the page) |
+| a full account whose work another one took over (owner, ORCH-4912) | in the top line only: "anna is full until today 22:19 and comes back by itself" | `status.full` | a warning box |
 | Home warning when several stopped | <n> things stopped working · See what to fix | - | <n> problems |
 | the place a key is typed in | Key entry | - | Safe key entry, Vault |
 | private network | private network (VPN) | - | NetBird (any product name) |
