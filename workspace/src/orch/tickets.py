@@ -6634,7 +6634,7 @@ def _clear_one(
             raise Refused("The ticket changed meanwhile. Run it again.")  # the full clear is another write
         ticket["waits"] = left  # an empty list goes in the write (settle_waits)
         if not left and cur.get("kind") == "question":
-            cur.pop("wait", None)  # ORCH-4859: the wait its open question keeps goes, so no answer puts it back
+            cur.pop("wait", None)  # ORCH-4859: the wait its open question keeps goes; no answer restores it
         if left and ticket["status"] == "waiting" and (not isinstance(cur, dict) or plain_wait(cur)):
             ticket["waiting_on"] = wait_head(left)
         add_history(
