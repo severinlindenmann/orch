@@ -12,7 +12,7 @@ const model = source.slice(0, source.indexOf('// --- the page ---'));
 function load() {
   const ctx = {};
   vm.createContext(ctx);
-  vm.runInContext(model + '\nthis.api = {liveBesideNote, liveBesideHidden, liveLayerFresh, liveLayerRead, liveLayerWrite, liveLayerWhere, liveLayerStep, liveLayerNarrow, liveLayerTight, liveLayerCompact, liveLayerCrowded, liveLayerSort, liveAskModel, liveLayerHelper, liveFoldRead, LIVE_FOLD_KEY, LIVE_LAYER_KEY, LIVE_MAX, liveLayerFit, liveLayerRightMax, liveLayerFirstPlace, liveAskWhy, liveLayerBottomCap, liveTreeLeaves, liveTreeSplit, liveTreeDrop, liveTreeSize, liveTreeEqual, liveTreeOk, liveTreeAt, liveLayerRailWanted, liveLayerHoldStep, LIVE_LAYER_HOLD};', ctx);
+  vm.runInContext(model + '\nthis.api = {liveWhereModel, liveBesideNote, liveBesideHidden, liveLayerFresh, liveLayerRead, liveLayerWrite, liveLayerWhere, liveLayerStep, liveLayerNarrow, liveLayerTight, liveLayerCompact, liveLayerCrowded, liveLayerSort, liveAskModel, liveLayerHelper, liveFoldRead, LIVE_FOLD_KEY, LIVE_LAYER_KEY, LIVE_MAX, liveLayerFit, liveLayerRightMax, liveLayerFirstPlace, liveAskWhy, liveLayerBottomCap, liveTreeLeaves, liveTreeSplit, liveTreeDrop, liveTreeSize, liveTreeEqual, liveTreeOk, liveTreeAt, liveLayerRailWanted, liveLayerHoldStep, LIVE_LAYER_HOLD};', ctx);
   return ctx.api;
 }
 const L = load();
@@ -808,4 +808,40 @@ test('ORCH-4607: a selection in a pane holds a repaint the person did not cause,
   assert.equal(step(null, {changed:true, mine:false, selecting:true, now:1}).hold, false, 'a pane opened, closed or moved paints');
   assert.equal(step(null, {changed:true, mine:true, selecting:false, now:1}).hold, false);
   assert.equal(step(null, {changed:false, mine:true, selecting:true, now:1}).hold, false);
+});
+
+// ORCH-5080: the fixed line of a ticket's pane: the step with its task, what it waits on, the newest link.
+test('the fixed line says the step with its task, what the helper waits on and the newest link', () => {
+  const t = {id:'t_1', checklist:[{text:'Read the code'}, {text:'Build  the\npage'}, {text:'Open the pull request'}]};
+  const items = [
+    {type:'link', name:'Old draft', href:'https://draft.example.org/a', at:'2026-12-22T10:00:00Z'},
+    {type:'pr', name:'Pull request 12', href:'https://github.com/o/r/pull/12', at:'2026-12-23T12:00:00Z'},
+    {type:'link', name:'New draft', href:'http://preview.example.org:8790/', at:'2026-12-23T09:00:00Z'},
+    {type:'picture', name:'shot.png', at:'2026-12-23T13:00:00Z'}];
+  const m = L.liveWhereModel({status:'working', waiting_on:[{kind:'external', what:'the checks'}, {kind:'person', what:'you'}]}, t, {n:2, of:3}, items);
+  assert.equal(m.step.text, 'Step 2 of 3');
+  assert.equal(m.step.task, 'Build the page', 'the task in one line');
+  assert.equal(m.waits, 'Waiting for the checks');
+  assert.deepEqual({...m.link}, {name:'New draft', href:'http://preview.example.org:8790/', more:1}, 'the newest link; a pull request is not the link to open');
+  assert.equal(L.liveWhereModel({status:'working', waiting_on:[{kind:'time', what:'until 18:00'}]}, t, {n:1, of:3}, []).waits, 'Waiting until 18:00');
+});
+test('the fixed line leaves out what the status pill says already, and is not there with nothing to say', () => {
+  const t = {id:'t_1', checklist:[{text:'One'}]};
+  assert.equal(L.liveWhereModel({status:'needs-you', detail:'Pick one', waiting_on:[{kind:'external', what:'the checks'}]}, t, {n:1, of:1}, []).waits, '', 'Needs you is on the pill');
+  assert.equal(L.liveWhereModel({status:'working'}, {id:'t_2', checklist:[]}, null, []), null);
+  assert.equal(L.liveWhereModel({status:'working'}, null, {n:1, of:2}, []), null, 'no ticket, no line');
+  assert.equal(L.liveWhereModel(null, t, {n:3, of:1}, []), null, 'a step outside the list is not shown');
+  const long = L.liveWhereModel(null, {id:'t_3', checklist:[{text:'x'.repeat(200)}]}, {n:1, of:1}, []);
+  assert.equal(long.step.task.length, 90);
+});
+test('the fixed line: a link that only works on the workspace\'s computer stays words, a script address is never a link', () => {
+  const t = {id:'t_1', checklist:[]};
+  const plain = L.liveWhereModel(null, t, null, [{type:'link', plain:true, name:'127.0.0.1:8790', meta:'Runs on the workspace\'s computer', at:'1'}]);
+  assert.deepEqual({...plain.link}, {name:'127.0.0.1:8790', href:'', more:0});
+  assert.equal(L.liveWhereModel(null, t, null, [{type:'link', name:'x', href:'javascript:alert(1)', at:'1'}]), null);
+});
+test('the fixed line sits under the pane header of a ticket\'s session and is filled with every fill', () => {
+  assert.match(source, /function livePane\([^]*?sess && !sess\.kind && sess\.id \? h\('div', \{className:'live-where'[^]*?hidden:true\}\)/, 'only a ticket\'s pane has the line');
+  assert.match(source, /function liveLayerFill\(\) \{\n  liveWhereFill\(/);
+  assert.match(source, /target:'_blank', rel:'noopener noreferrer'/);
 });
