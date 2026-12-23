@@ -390,7 +390,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the `make_ticket` Always for the whole workspace). Files sent within 2 minutes of a request's first message join that
   ticket. Only a file with no words and no request waits in the Inbox (narrows ORCH-4006). Everything else in the
   dashboard's Inbox gets one button, "Make ticket and start"; a guess or a helper still never starts anything.
-
 - 2026-12-22 (ORCH-4890, owner pick A on q1; changes "one or two choices" of ORCH-3902): **up to three short answers on
   Home.** A plain question (the core's one tap) with up to three answers of 60 letters together is answered in its
   Needs you row, the suggested one marked Suggested, with the same 5 s Undo and the ticket page's send. More or longer
