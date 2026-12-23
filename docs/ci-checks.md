@@ -131,7 +131,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | contract-vectors (rules): every vector in `contracts/vectors` has a consumer replay test; changed examples that are not additive are warnings (R9.4, `scripts/check_contracts.py`) | runs (the queue stops on it) | required | | | runs |
 | workspace, Linux (2 parts) | ² | required, always | runs unless proven | runs | required |
 | workspace, macOS (5 parts) | | | runs | runs | required |
-| workspace, Windows (20 parts, split by measured time, 20-minute limit) | ² | file, process or path code only, not while known red ¹ ³ | shown (known red), also when proven ³ | shown (known red) | shown (known red), in the release check |
+| workspace, Windows (16 parts, split by measured time, 20-minute limit) | ² | file, process or path code only, not while known red ¹ ³ | shown (known red), also when proven ³ | shown (known red) | shown (known red), in the release check |
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
 | CLI smoke, Windows + macOS | required (R3.4) | required, always | | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |

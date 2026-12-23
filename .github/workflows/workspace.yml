@@ -35,7 +35,9 @@ jobs:
   # Each part runs every N-th test by a hash of its name (workspace/tests/ci_parts.py, --part K/N). Windows is
   # split by measured time instead (--part-times, ORCH-1050): by hash, part 12 of 16 got most of the 60-110 s
   # bring-back tests and was killed at 15m0s with every test passed (releases 35 and 38) while part 1 took 3 min.
-  # Time-split 20 parts take ~9 min of their 20; the "Time used" step warns once a part passes 70 percent.
+  # 16 parts since 23 Dec (ORCH-4928): a bring-back starts half as many git programs, so its tests take ~2600 s
+  # instead of ~4000 s. A part should take ~7-8 min of its 20 (20 parts took 3.3-9.5 min before the new times);
+  # the "Time used" step warns once a part passes 70 percent.
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -67,7 +69,7 @@ jobs:
           if os.environ["FULL"] == "true":
               parts["macos-latest"] = 1 if own_mac else 5
           if os.environ["WINDOWS"] == "true":
-              parts["windows-latest"] = 20
+              parts["windows-latest"] = 16
           LIMIT = {"windows-latest": 20}  # minutes per part; 15 elsewhere (the Time used step reads it too)
           if own_mac:
               LIMIT["macos-latest"] = 45  # the one macOS part on this Mac's own runner
