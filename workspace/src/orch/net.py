@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import http.client
 import io
 import json
 import os
@@ -79,7 +80,48 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # the 3xx comes back as an HTTPError: an answer, never followed
 
 
+class _EarlyAnswer:
+    """A server that refuses a big upload (no room left, too big) answers and hangs up while the body is still
+    being sent. Its answer is read then, not "can't be reached" said (ORCH-5204)."""
+
+    _cut = False
+
+    def send(self, data):
+        if self._cut:
+            return
+        try:
+            super().send(data)
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+            if not self.sock or not self._sent:
+                raise
+            self._cut = True
+        self._sent = True
+
+    _sent = False  # the head went out: only then can there be an answer
+
+
+class _EarlyHTTP(_EarlyAnswer, http.client.HTTPConnection):
+    pass
+
+
+class _EarlyHTTPS(_EarlyAnswer, http.client.HTTPSConnection):
+    pass
+
+
+class _BigHTTP(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_EarlyHTTP, req)
+
+
+class _BigHTTPS(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_EarlyHTTPS, req, context=self._context)
+
+
 def _open(req, timeout, redirects: bool):
+    if hasattr(req.data, "size"):  # a body sent piece by piece (publish.Sealed): never redirected
+        opener = urllib.request.build_opener(_NoRedirect, _BigHTTP, _BigHTTPS(context=_tls()))
+        return opener.open(req, timeout=timeout)
     if redirects:
         return urllib.request.urlopen(req, timeout=timeout, context=_tls())
     opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=_tls()))
@@ -149,6 +191,12 @@ def call(
     if isinstance(body, dict):
         data = json.dumps(body).encode("utf-8")
         hdrs.setdefault("Content-Type", "application/json")
+    elif hasattr(
+        body, "size"
+    ):  # sent piece by piece: the time limit counts per piece, not for the whole body
+        data = body
+        hdrs.setdefault("Content-Type", "application/octet-stream")
+        hdrs["Content-Length"] = str(body.size)
     elif body is not None:
         data = body
         hdrs.setdefault("Content-Type", "application/octet-stream")
