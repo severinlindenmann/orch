@@ -1,8 +1,8 @@
 """ORCH-5205 (report r-1223-0800-t_4tt1cx): a test script that sets a dummy cookie
 (`document.cookie='session=1; path=/'`) was refused as evidence when it was not a code file by its name (a
-`.command` script, and packed in a zip), while the same line in a `.mjs` file passed. A one or two digit
-number after a secret name is a flag or a count, and a cookie text of only such pairs and cookie settings
-holds no secret. Each case has its real value that must still be found; those are built at run time."""
+`.command` script, and packed in a zip), while the same line in a `.mjs` file passed. One digit after a
+secret name is a flag or a count, and a cookie text of only such pairs and cookie settings holds no secret.
+Each case has its real value that must still be found; those are built at run time."""
 
 import io
 import zipfile
@@ -44,7 +44,7 @@ def test_the_reported_script_passes_inside_a_zip():
         "session: 0",
         "session = 1,",
         "check(token=1)",
-        "sid=12; path=/",
+        "sid=2; path=/",
         "document.cookie='session=1'",
         'document.cookie = "kept=1";',
         "Cookie: sid=1; theme=2",
@@ -52,7 +52,7 @@ def test_the_reported_script_passes_inside_a_zip():
         "document.cookie='kept=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'",
     ],
 )
-def test_a_dummy_number_is_no_secret(line):
+def test_a_dummy_digit_is_no_secret(line):
     assert _hits(line) == []
 
 
@@ -62,6 +62,8 @@ def test_a_dummy_number_is_no_secret(line):
         "session=" + RANDOM,
         "session=" + PW,
         "session=123456",
+        "sid=12; path=/",
+        "document.cookie='kept=12; path=/'",
         "password: 1234",
         "pin: 12 " + PW,
         "document.cookie='session=" + RANDOM + "; path=/'",

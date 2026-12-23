@@ -924,12 +924,13 @@ def _value_shape(value: str) -> bool:
 
 # ORCH-5205: a test script that sets a dummy cookie (`document.cookie='kept=1; path=/'`, `session=1`) was
 # refused in every file that is no code file by its name (a `.command` script, a note, a file inside a zip).
-# In a text a number of one or two digits after a secret name is a flag or a count, never a key (`session=1`,
-# `token=0`; digits followed by more words stay judged as before, and so does `pin: 1234`). After a cookie
-# name a cookie text (`name=value; name=value`) is no value when each pair is such a number or a cookie
-# setting (path, max-age, ...) with nothing random in it; the names inside it are still judged one by one.
+# In a text one digit after a secret name is a flag or a count, never a key (`session=1`, `token=0`; a digit
+# with more joined to it or words after it stays judged as before, and so do `session=12` and `pin: 1234`).
+# After a cookie name a cookie text (`name=value; name=value`) is no value when each pair is such a digit or
+# a cookie setting (path, max-age, ...) with nothing random in it; the names inside it are still judged one
+# by one.
 _VALUE_END = r"\s*+(?:[,;)\]}](?=[\s\"'`)\]},;]|\Z)|\Z)"  # the value ends here: nothing is joined to it
-_SMALL_NUMBER = re.compile(r"[\"'`]?+\d{1,2}+[\"'`]?+" + _VALUE_END)
+_SMALL_NUMBER = re.compile(r"[\"'`]?+\d[\"'`]?+" + _VALUE_END)
 _COOKIE_END = re.compile(_VALUE_END)
 _COOKIE_SETTINGS = frozenset(
     "path domain max-age expires samesite secure httponly partitioned priority".split()
@@ -937,7 +938,7 @@ _COOKIE_SETTINGS = frozenset(
 
 
 def _dummy_cookie(value: str) -> bool:
-    """Is the text after a cookie name a cookie text whose pairs are all small numbers or cookie settings?"""
+    """Is the text after a cookie name a cookie text whose pairs are all one digit or cookie settings?"""
     q = _quoted(value.strip())
     if q is not None and _COOKIE_END.match(q[1]) is None:
         return False  # 'kept=1' + more: what is joined to it is not read here
@@ -948,7 +949,7 @@ def _dummy_cookie(value: str) -> bool:
         if name.lower() in _COOKIE_SETTINGS:
             if _random_piece(v):
                 return False
-        elif not eq or re.fullmatch(r"[\w.-]++", name) is None or re.fullmatch(r"\d{1,2}+", v) is None:
+        elif not eq or re.fullmatch(r"[\w.-]++", name) is None or re.fullmatch(r"\d", v) is None:
             return False
         else:
             seen = True
