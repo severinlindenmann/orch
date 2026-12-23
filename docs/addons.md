@@ -309,7 +309,7 @@ Personal page has it as one page of cards:
   is the same switch; only a person changes it.
 - **Mouse and keyboard** is off until you turn it on. A helper may then click, type, press keys, scroll, drag and read
   the front window, but only inside a watched session you allowed on the Mac, for the apps (and for a browser, the
-  sites) it named. A sign on the Mac says a helper is using it, with Stop; your own key, click or move, a locked
+  sites) it named. A frame and a small panel on the Mac say a helper is using it, with Stop; your own key, click or move, a locked
   screen or the end of the time stops the session.
 - **What helpers did with it lately** (the last 7 days, with the ticket) and **Turn off This Mac**.
 
