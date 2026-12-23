@@ -1094,6 +1094,10 @@ def code_id(names) -> str | None:
 
     try:
         where = list(dict.fromkeys([sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))
+        # Python keeps a folder's package list for as long as the folder's change time stays the same; a file
+        # system counts that time in coarse steps, so a package written right after a read was missed
+        # (ORCH-4837)
+        md.MetadataPathFinder.invalidate_caches()
         h = hashlib.sha256()
         for name in sorted(names):
             d = next(iter(md.distributions(name=name, path=where)), None)
