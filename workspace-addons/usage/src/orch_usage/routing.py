@@ -494,41 +494,13 @@ def _more_rooms(rest: list[dict], req: dict, subs: _Subs) -> list[tuple[dict, sw
     return out
 
 
-def decide(
-    root: Path,
-    req: dict,
-    at: datetime | None = None,
-    switch=None,
-    clock: _Clock | None = None,
-    probe: str | None = None,
-) -> dict:
-    """The answer for one start. Writes history and held.json; never raises for missing data.
-    `probe` (settle, below): only tell whether this kind of work has room; nothing starts, switches or is written
-    down, and numbers that cannot be read are no room.
-    switch: tests pass a fake; by default the switcher's own, inside the answer's time (`clock`)."""
-    clock = clock or _Clock()
-    if switch is None:
-
-        def switch(slot: int) -> bool:  # keeps PROOF_SECONDS for the read that proves the switch
-            return switching._switch(slot, timeout=SWITCH_SECONDS, left=lambda: clock.left() - PROOF_SECONDS)
-
-    if isinstance(req.get("credit"), dict):
-        return credit_start(root, req, at)
-    at = at or datetime.now(UTC)
-    kind = probe or kind_of(req)
-    go, hold, room_again = _go, _hold, _room_again
-    if probe:
-        go, hold, room_again = (lambda *_a, **_kw: {"go": True}), _nothing, _nothing
-    word = store.KIND_WORDS[kind]
+def _usable(
+    root: Path, accounts: list[dict], kind: str, req: dict, at: datetime, tz
+) -> tuple[list[dict], str | None, bool]:
+    """The accounts a start for this kind of work may run on, in the order they are tried, with the gateway policy
+    and whether only API keys count: one list for the start (decide) and the page's preview (next_start)."""
     agents = [x for x in req.get("agents") or [] if isinstance(x, str)]
     given = bool((req.get("chosen") or {}).get("agent"))
-    tz = when.zone(root)
-    gateway.from_admin(root)  # ORCH-4377: a gateway the relay admin shares with this workspace, or took back
-    apikey.from_admin(root)  # ORCH-4315: a key the relay admin gave this workspace, with nothing typed
-    with store.change(root) as (accounts, rows):
-        store.expire(accounts, rows, at, say=lambda ends: when.words(ends, tz))
-    doc = store.load(root)
-    accounts = doc["accounts"]
     allowed = [
         a
         for a in accounts
@@ -561,6 +533,89 @@ def decide(
         usable = [a for a in usable if a.get("gateway")]
     elif policy == "fallback":
         usable = [a for a in usable if a.get("gateway")] + [a for a in usable if not a.get("gateway")]
+    return usable, policy, only
+
+
+def next_start(root: Path, found: list | None, at: datetime | None = None) -> dict | None:
+    """ORCH-4911: with one account per helper, where the next helper (an ordinary ticket) would start: the same
+    accounts, order and judgement as decide(), but nothing is written, switched or asked over the network.
+    None: helpers do not start this way here. Else {account: id or None, rooms, until}: `rooms` counts the accounts
+    with room; no account and `until` None means it cannot be told now."""
+    if not route.in_use(root, at):
+        return None
+    from orch import adapters
+
+    at = at or datetime.now(UTC)
+    doc = store.load(root)
+    # the helper tools set up here count only for an account that has one: no lookup without it
+    req = {"agents": adapters.found_names(root) if any(a.get("tool") for a in doc["accounts"]) else []}
+    usable, policy, _ = _usable(root, doc["accounts"], "helpers", req, at, when.zone(root))
+    unknown = {"account": None, "rooms": 0, "until": None}
+    subs = _Subs(root, at)
+    subs.found = list(found or [])
+    subs.starts = route.recent(root, at)
+    checks = gateway.last_checks(root)
+    first, rooms, wakes = None, 0, []
+    for a in usable:
+        if a.get("gateway"):
+            if (checks.get(a["id"]) or {}).get("ok") is False:
+                if first or policy in ("fallback", "gateway"):
+                    continue
+                return unknown  # its last check failed: the start asks it again and waits when it fails again
+            ok, _, wake = _credit_room(a, at, doc["accounts"], doc["together"], root)
+        elif a["type"] == "subscription":
+            use = next((f for f in subs.found if f.key == (a.get("source") or {}).get("key")), None)
+            if use is None:
+                if not first:
+                    return unknown  # not read: the start goes, and where it runs cannot be told
+                rooms += 1  # never a reason to say that `first` is the last one with room
+                continue
+            ok, _, wake, _ = subs.check(a, _model(a, req))
+        else:
+            ok, _, wake = _credit_room(a, at, doc["accounts"], doc["together"], root)
+        if ok:
+            rooms += 1
+            first = first or a["id"]
+        elif wake:
+            wakes.append(wake)
+    until = min(wakes) if wakes and not first and not subs.stale else None
+    return {"account": first, "rooms": rooms, "until": until}
+
+
+def decide(
+    root: Path,
+    req: dict,
+    at: datetime | None = None,
+    switch=None,
+    clock: _Clock | None = None,
+    probe: str | None = None,
+) -> dict:
+    """The answer for one start. Writes history and held.json; never raises for missing data.
+    `probe` (settle, below): only tell whether this kind of work has room; nothing starts, switches or is written
+    down, and numbers that cannot be read are no room.
+    switch: tests pass a fake; by default the switcher's own, inside the answer's time (`clock`)."""
+    clock = clock or _Clock()
+    if switch is None:
+
+        def switch(slot: int) -> bool:  # keeps PROOF_SECONDS for the read that proves the switch
+            return switching._switch(slot, timeout=SWITCH_SECONDS, left=lambda: clock.left() - PROOF_SECONDS)
+
+    if isinstance(req.get("credit"), dict):
+        return credit_start(root, req, at)
+    at = at or datetime.now(UTC)
+    kind = probe or kind_of(req)
+    go, hold, room_again = _go, _hold, _room_again
+    if probe:
+        go, hold, room_again = (lambda *_a, **_kw: {"go": True}), _nothing, _nothing
+    word = store.KIND_WORDS[kind]
+    tz = when.zone(root)
+    gateway.from_admin(root)  # ORCH-4377: a gateway the relay admin shares with this workspace, or took back
+    apikey.from_admin(root)  # ORCH-4315: a key the relay admin gave this workspace, with nothing typed
+    with store.change(root) as (accounts, rows):
+        store.expire(accounts, rows, at, say=lambda ends: when.words(ends, tz))
+    doc = store.load(root)
+    accounts = doc["accounts"]
+    usable, policy, only = _usable(root, accounts, kind, req, at, tz)
     subs = _Subs(root, at, clock, sure=bool(probe))
     # a look asks what is used up now, not what was when the start was held (ORCH-4784)
     subs.empty = empty_now(root, at)[0] if probe else _empties(req, at)

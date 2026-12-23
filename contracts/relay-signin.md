@@ -29,7 +29,8 @@ Words (docs/wording.md, plan Q4): "Sign in with <relay name>", "People", "authen
 | POST | `/v1/signin/exchange` | `{code, code_verifier}` | `200 {ticket: "<JSON text>", sig: "<base64url Ed25519 over the ticket bytes>", key: "<base64url public key>", handover: "sh_…"}` (`handover`, additive, ORCH-4249: an opaque id of this sign-in for `places`; the workspace keeps it with the relay session and never shows it). Any problem (unknown, used, expired, other workspace, wrong verifier): `400 invalid_grant`, and the code is spent |
 | GET | `/v1/signin/key` | – | `{alg: "ed25519", public_key}` |
 | POST | `/v1/signin/check` | `{people: ["rp_…", …]}` (1–50) | `200 {people: {"rp_…": {name, right, gen} \| null}}` (`null`: removed, or no right on this workspace). The workspace ends a relay session whose ticket `gen` is lower than the answer's `gen` (after a Reset the person is signed out everywhere) |
-| POST | `/v1/signin/places` | `{handover: "sh_…"}` | `200 {items: [{id, name, icon, color, current, dashboard_url, online, last_seen, web_app}]}` (ORCH-4249): every workspace the person of that sign-in has a right on, sorted by name; `current: true` for the asking workspace; `dashboard_url` null when the admin set none; `online` = heard from in the last minutes. Never pins, local ports or rights of others. `403 handover_ended` when the hand-over is unknown, made for another workspace, older than 30 days, or its person was removed, reset (higher `gen`) or lost the right on the asking workspace: the workspace then drops its copy of the list. Ask at sign-in and with the 10-minute check, not per page view |
+| POST | `/v1/signin/places` | `{handover: "sh_…"}` | `200 {items: [{id, name, icon, color, current, dashboard_url, online, last_seen, web_app, hidden}]}` (ORCH-4249): every workspace the person of that sign-in has a right on, sorted by name; `current: true` for the asking workspace; `dashboard_url` null when the admin set none; `online` = heard from in the last minutes. Never pins, local ports or rights of others. `403 handover_ended` when the hand-over is unknown, made for another workspace, older than 30 days, or its person was removed, reset (higher `gen`) or lost the right on the asking workspace: the workspace then drops its copy of the list. Ask at sign-in and with the 10-minute check, not per page view (and when the person opens the switcher and the copy is older than a minute) |
+| POST | `/v1/signin/places/hidden` | `{handover: "sh_…", workspace: "ws_…", hidden: bool}` | `200 {id, hidden}` (ORCH-4525): hides `workspace` from, or shows it in, the lists of the person of that sign-in. `workspace` may be any the person has a right on, not only the asking one; else `404` (the same for one that does not exist). `403 handover_ended` as above. Setting the same value again changes nothing |
 
 Ticket (the signed text, compact JSON, keys in this order):
 `{"v":1,"iss":"<public origin>","aud":"ws_…","sub":"rp_…","name":"Anna","right":"owner"|"member","nonce":"…","iat":<unix>,"exp":<iat+60>,"amr":["pwd","otp"],"gen":<n>}`
@@ -40,11 +41,24 @@ The relay's Ed25519 key is derived from its master key (`SHA-256("orch-relay sig
 there is no new key file. The workspace pins the key on its first exchange (next to its relay settings) and refuses
 a ticket signed by another key; connecting the relay again (`orch relay connect …`) clears the pin.
 
+## Hidden workspaces (ORCH-4525)
+
+A person can hide a workspace from their own list. The relay keeps it per person, so the switcher of every dashboard,
+"Your workspaces" and the phone's Start tab show the same list; each item says `hidden: true | false`.
+
+- **Display only.** Rights, sign-in, chats, questions, pushes and counts never look at it. A hidden workspace still opens.
+- Set by the person only: their browser session, a live hand-over (a dashboard they are signed in to), their phone.
+- The mark goes with the right, the person or the workspace. A right that stays when the admin edits the others keeps
+  its mark; a right given again later starts as shown.
+- An older relay sends no `hidden`: the client shows everything and does not offer Hide.
+
 ## Browser pages (relay public listener)
 
 - `GET /login` (ORCH-4249): `303` to `/app#start`, the web app, whose home is "Your workspaces" (`GET /app/places`, web
   session: every workspace the person has a right on, with its dashboard address, `online`, pins, `local_port` and
   how many things need the person there when the web app may show it).
+- `POST /app/places/hidden {workspace, hidden}` (ORCH-4525, web session and its browser checks): Hide and Show there;
+  answers and refusals as `POST /v1/signin/places/hidden`.
 
 - `GET /signin/<flow>`: "Sign in to <workspace name>" with the destination host shown, name + password, and one
   button per outside provider. `POST /signin/<flow>/password`, then `POST /signin/<flow>/code` (authenticator code
