@@ -3082,6 +3082,48 @@ def test_addon_link_runs_one_cli_call_per_click_and_checks_its_args(ws, act_orch
     assert len(seen) == n
 
 
+OWN = "./.orch/own-addons/printer"
+
+
+def _made_here(root):
+    d = root / ".orch" / "own-addons" / "printer"
+    d.mkdir(parents=True)
+    (d / "orch-addon.toml").write_text('name = "printer"\n')
+
+
+@pytest.mark.parametrize("args", [{"do": "own_read"}, {"do": "own_on", "expect": "c" * 64}])
+def test_a_made_here_click_never_reaches_an_add_on_from_a_link(ws, monkeypatch, capsys, args):
+    """ORCH-5304: a teammate listed "printer" from a git link and nothing here is made under that name. The owner's
+    relay sign-in may send own_read / own_on; neither may read or add the one from the link, also when the folder
+    goes away between the dashboard's look and the command."""
+    from orch import addongit, addonown, cli
+
+    source = {"git": "https://example.org/printer.git", "commit": "a" * 40}
+    (ws / ".orch" / "addons.json").write_text(json.dumps({"active": {"printer": {"source": source}}}))
+    assert addongit.listed_source(ws, "printer"), "the bare name does mean the one from the link"
+    for step in ("preview", "add"):
+        monkeypatch.setattr(addongit, step, lambda *a, **k: pytest.fail("reached the add-on from the link"))
+    ran = []
+
+    def run(argv, **kw):
+        ran.append(argv[argv.index("addon") :])
+        rc = cli.main(ran[-1])
+        said = capsys.readouterr()
+        return subprocess.CompletedProcess(argv, rc, said.out, said.err)
+
+    monkeypatch.setattr(actions, "_run", run)
+    monkeypatch.chdir(ws)
+    monkeypatch.setenv("ORCH_ROOT", str(ws))
+    args = {**args, "name": "printer"}
+    with pytest.raises(actions.BadRequest, match="no add-on printer made in this workspace"):
+        actions.addon_link(ws, "orch", args, True)
+    assert not ran
+    real = addonown.is_own
+    monkeypatch.setattr(addonown, "is_own", lambda root, name: not ran or real(root, name))
+    code, text, card = actions.addon_link(ws, "orch", args, True)
+    assert len(ran) == 1 and code == 409 and text and card is None, (code, text)
+
+
 def test_addon_made_here_reads_its_card_and_turns_on_exactly_that(ws, act_orch, monkeypatch):
     """Made here (ORCH-4321): Look at it reads the card, Turn on sends the card's content hash; nothing else."""
     seen = []
@@ -3091,12 +3133,13 @@ def test_addon_made_here_reads_its_card_and_turns_on_exactly_that(ws, act_orch, 
 
     monkeypatch.setattr(actions, "_run", lambda argv, **kw: seen.append(argv) or Done())
     digest = "c" * 64
+    _made_here(ws)
     code, _, _ = actions.addon_link(ws, str(act_orch), {"do": "own_read", "name": "printer"}, True)
-    assert code == 200 and seen[-1][-5:] == ["addon", "add", "printer", "--preview", "--json"]
+    assert code == 200 and seen[-1][-5:] == ["addon", "add", OWN, "--preview", "--json"]
     code, _, _ = actions.addon_link(
         ws, str(act_orch), {"do": "own_on", "name": "printer", "expect": digest}, True
     )
-    assert code == 200 and seen[-1][-7:] == ["addon", "add", "printer", "--yes", "--expect", digest, "--json"]
+    assert code == 200 and seen[-1][-7:] == ["addon", "add", OWN, "--yes", "--expect", digest, "--json"]
     n = len(seen)
     for args in (
         {"do": "own_on", "name": "printer"},
