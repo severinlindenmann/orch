@@ -119,3 +119,39 @@ test('5: a missing order leads back to Factory; Try again only where it can help
   assert.deepEqual(slow.buttons, ['Try again', 'Back to Factory']);
   assert.deepEqual((await open('#/', {'/api/home': 503})).buttons, ['Try again']);
 });
+
+// ORCH-5055: an order that is only an idea shows what has content and one line about the rest.
+const EMPTY = ['The stages are not planned yet.', 'Budget health: not known yet.', 'Nobody assigned yet.', 'Nothing changed during the run.', 'No activity recorded.', 'No changes proposed.', 'No checks yet.'];
+const REST = 'Stages, time and budget, team, changes, activity and pauses show here once ';
+const idea = more => order({drafts: [{v: 1, at: ETA}], agent_draft: false, ...more});
+const ideaPage = o => open('#/order/' + ID, {['/api/order/' + ID]: o, ['/api/order/' + ID + '/draft/1']: {v: 1, text: 'Show the opening hours on one page\n'}});
+
+test('5055: a new idea shows where it stands, your idea, and one line about the rest', async () => {
+  const page = await ideaPage(idea());
+  for (const sentence of EMPTY) assert.ok(!page.words.includes(sentence), sentence);
+  assert.match(page.words, /Waiting for your helper to write the first draft\./);
+  assert.match(page.words, /Your idea\s+Show the opening hours on one page\s+Version 1/);
+  assert.ok(page.words.includes(REST + 'the draft is there.'), page.words);
+  assert.deepEqual(page.buttons, ['Open the ticket']);
+});
+
+test('5055: a section with content stays and leaves the line', async () => {
+  const page = await ideaPage(idea({activity: [{at: ETA, text: 'Factory: idea filed'}], tiny: [{what: 'New words', minutes: 4}]}));
+  assert.match(page.words, /Factory: idea filed/);
+  assert.match(page.words, /New words/);
+  assert.match(page.words, /Stages, time and budget, team, changes and pauses show here once/);
+});
+
+test('5055: a ready draft keeps Drafts, and the line waits for the run', async () => {
+  const page = await ideaPage(idea({agent_draft: true, drafts: [{v: 1}, {v: 2}]}));
+  assert.match(page.words, /Your draft is ready/);
+  assert.doesNotMatch(page.words, /Your idea/);
+  assert.match(page.words, /Version 2/);
+  assert.ok(page.words.includes(REST + 'the run is planned.'));
+});
+
+test('5055: after the draft stage every section is there as before', async () => {
+  const page = await ideaPage(order({phase: 'started', proposal: PLAN}));
+  for (const sentence of EMPTY) assert.ok(page.words.includes(sentence), sentence);
+  assert.ok(!page.words.includes(REST));
+});

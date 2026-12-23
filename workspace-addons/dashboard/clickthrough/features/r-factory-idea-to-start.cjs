@@ -35,6 +35,15 @@ module.exports = {
     const order = orders[0].order;
     must(orders[0].stage === 'draft', `the new order is in ${orders[0].stage}, not draft`);
 
+    // while it is only an idea, its page shows the idea and one line about the rest, no empty sections (ORCH-5055)
+    await open('#addon/factory');
+    await open('#addon/factory/#/order/' + order);
+    const bodyText = () => frame.locator('body').innerText({ timeout: 5000 }).catch(() => '');
+    let ideaPage = '';
+    for (const end = Date.now() + 60000; !/show here once/.test(ideaPage = await bodyText()) && Date.now() < end;) await page.waitForTimeout(500);
+    must(/Your idea/.test(ideaPage) && /show here once the draft is there/.test(ideaPage), 'the new order page lacks the idea or the line:\n' + ideaPage.slice(0, 600));
+    must(!/not planned yet|not known yet|No checks yet|No changes proposed/.test(ideaPage), 'the new order page shows empty sections:\n' + ideaPage.slice(0, 600));
+
     // the helper's move, written as the stand-in helper (no model writes it here): propose the whole run (the contract's
     // own example, with this order's title)
     const repo = path.resolve(__dirname, '..', '..', '..', '..');

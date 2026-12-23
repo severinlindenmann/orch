@@ -686,7 +686,11 @@
   function tiny(order) { return card('Changed during the run', list(array(order.tiny).map(t => text(t.what) + ' · +' + text(t.minutes) + ' min'), 'Nothing changed during the run.')); }
   // Every ticket status in plain words (ORCH-5112); one this page does not know shows no word, never the raw one.
   const statusWord = {open: 'not started', todo: 'not started', ready: 'to do', doing: 'working', active: 'working', waiting: 'waiting', review: 'in review', done: 'done', dropped: "won't do", blocked: 'blocked'};
-  function orderPage(order) {
+  // ORCH-5055: an order that is still an idea or a draft shows only what has content; one line names what comes later.
+  const andWords = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  function orderPage(order, idea) {
+    const isDraft = order.phase === 'draft', later = [];
+    const has = (name, filled) => { if (isDraft && !filled && !later.includes(name)) later.push(name); return !isDraft || filled; };
     const phase = order.phase === 'started' ? (waitWords(order) ? 'Waiting' : 'Running') : phaseWord(order.phase);
     view.append(inner(heading(order.title, [phase, order.stage && order.phase !== 'shipped' ? 'Stage: ' + stageName(order, order.stage) : '', order.eta ? 'Ready around ' + when(order.eta) : ''].filter(Boolean).join(' · '), ...(order.proposal ? [orderLink(order, 'Read proposal', '/proposal')] : [])), 'Factory', '#/'));
     if (order.kind === 'autopilot') {
@@ -695,7 +699,9 @@
     }
     const lineCard = card('Stages', stages(order), ...waitNote(order), ...startingNote(order), ...(order.kind === 'run' && order.phase === 'started' ? [nextStop(order)].filter(Boolean) : []));
     // the stage review sits right under the line (ORCH-335): on a phone it comes before the long lists, not after them
-    const main = group('stack', lineCard, ...reviews(order).map(r => reviewCard(order, r, false)), card('Time + budget', budget(order), ...(order.due ? [meta('Due ' + when(order.due))] : [])));
+    const b = order.budget || {};
+    const main = group('stack', ...(has('stages', array(order.line).length || waitWords(order) || order.starting) ? [lineCard] : []), ...reviews(order).map(r => reviewCard(order, r, false)),
+      ...(has('time and budget', (b.used != null && Number(b.cap) > 0) || order.due) ? [card('Time + budget', budget(order), ...(order.due ? [meta('Due ' + when(order.due))] : []))] : []));
     const crew = card('Team now');
     for (const c of array(order.crew)) {
       const label = c.with ? [roleName(c.role), c.with.name, c.with.words].filter(Boolean).join(' · ') : [roleName(c.role), c.agent ? toolName(c.agent) : '', statusWord[c.status]].filter(Boolean).join(' · ');
@@ -706,16 +712,17 @@
       crew.append(row);
     }
     if (!array(order.crew).length) crew.append(meta('Nobody assigned yet.'));
-    main.append(crew, tiny(order));
+    if (has('team', array(order.crew).length)) main.append(crew);
+    if (has('changes', array(order.tiny).length)) main.append(tiny(order));
     const timeline = node('ol', null, 'f-timeline');
     for (const a of array(order.activity)) { const li = node('li'); li.append(meta(when(a.at)), p(noIso(a.text))); timeline.append(li); }
-    main.append(card('Activity', timeline.children.length ? timeline : meta('No activity recorded.')));
+    if (has('activity', timeline.children.length)) main.append(card('Activity', timeline.children.length ? timeline : meta('No activity recorded.')));
     const aside = group('stack');
     if (order.phase === 'draft') {  // the same rule as Factory home and the draft page (draftWaiting)
       const c = draftWaiting(order)
         ? card('Your draft is ready', meta('Read the draft, then plan the run or ask for changes.'),
           tail(orderLink(order, 'Read draft', '/draft')), draftActions(order, render))
-        : card('Draft', draftNote(order));
+        : card('Draft', draftNote(order), ...(validId(order.id) ? [tail(ticket(order.id, 'Open the ticket', false))] : []));
       if (draftWaiting(order)) c.classList.add('f-attention');
       aside.append(c);
     }
@@ -729,13 +736,20 @@
     const changes = card('Changes');
     for (const c of array(order.changes)) changes.append(group('f-record', badge(capital(c.state)), node('h3', c.title), meta('+' + text(c.adds_min) + ' min'), ...(c.state === 'open' ? [group('actions', decide(order))] : [])));
     if (!array(order.changes).length) changes.append(meta('No changes proposed.'));
-    aside.append(changes);
+    if (has('changes', array(order.changes).length)) aside.append(changes);
     const stops = card('Pauses');
     const stateWord = {open: 'waiting for you', decided: 'decided by your helper', answered: 'answered', ignored: 'not counted'};
     for (const s of array(order.stops)) if (validVersion(s.n)) stops.append(group('f-record', orderLink(order, stageName(order, s.stage) + ' · round ' + s.n, '/stop/' + s.n), meta([stateWord[s.state] || s.state, s.answer].filter(Boolean).join(' · '))));
     if (!stops.querySelector('a')) stops.append(meta('No checks yet.'));
-    aside.append(stops, card('Drafts', draftTabs(order)));
-    view.append(group('f-order', main, aside));
+    if (has('pauses', stops.querySelector('a'))) aside.append(stops);
+    const own = String(idea?.text || '').trim(), first = array(order.drafts).find(d => Number(d.v) === 1);
+    aside.append(own
+      ? card('Your idea', p(own), meta(['Version 1', first?.at ? when(first.at) : ''].filter(Boolean).join(' · ')))
+      : card('Drafts', draftTabs(order)));
+    if (!isDraft) { view.append(group('f-order', main, aside)); return; }
+    // one column: where it stands first, then whatever the order already has
+    view.append(group('stack', ...aside.children, ...main.children));
+    if (later.length) view.append(meta(capital(andWords(later)) + ' show here once ' + (draftWaiting(order) ? 'the run is planned.' : 'the draft is there.')));
   }
   function imageName(value) {
     // The API also accepts an explicit stop-round folder (for example s1/before.png).
@@ -1085,7 +1099,13 @@
           // an empty draft says so in words, never an empty box (bug hunt 17 Nov)
           const body = typeof draft.text === 'string' && draft.text.trim() ? node('pre', draft.text, 'card f-draft') : card('This draft is empty', meta('Nothing has been written in this version yet.'));
           draw = () => view.append(toOrder(heading(order.title, 'Draft · version ' + version, orderLink(order)), order), draftTabs(order, version), ...questionCards(order), body, ...(draft.truncated ? [meta('This draft is too long to show in full here. The end is cut off.')] : []), ...(draftWaiting(order) ? [draftActions(order)] : order.phase === 'draft' ? [draftNote(order)] : []));
-        } else draw = () => orderPage(order);
+        } else {
+          // ORCH-5055: while there is no draft from your helper yet, the page shows your own words (version 1)
+          const own = order.phase === 'draft' && order.agent_draft !== true && array(order.drafts).some(d => Number(d.v) === 1)
+            ? await read('/api/order/' + match[1] + '/draft/1', signal).catch(() => null) : null;
+          if (serial !== request) return;
+          draw = () => orderPage(order, own);
+        }
       }
       if (serial !== request) return;
       const before = titles;
