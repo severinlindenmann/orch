@@ -514,3 +514,14 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
   refused and forgotten. The ticket still says why it waits; a person's own start still goes ahead.
+- 2026-12-23 (ORCH-5175, security review s4, R3.2): **with Backup to another computer on, only a wait set on this
+  computer starts a helper by itself.** A wait on a pull request, a ticket or a time, and a 'Try again' answer, that
+  arrived or changed through sync start nothing here: the ticket says so once and a person goes on with
+  `orch run start` (or sets the wait here again). Core records the waits it set in its local store
+  (`history.wait_here`, contracts/history.md). Without sync nothing changes. Left open: the words of a ticket that
+  waits here can still be changed by the other computer.
+- 2026-12-23 (ORCH-5298, second look r41, R3.2): **the same for every other start orch makes by itself.** With
+  Backup to another computer on, the dispatcher starts only a ticket this computer made or set to Ready
+  (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
+  and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
+  or was moved through sync waits for a person (`orch run start`, or its status set here again).
