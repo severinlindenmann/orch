@@ -606,6 +606,7 @@ async fn del_ws(
         "DELETE FROM phone_mutes WHERE ws=?1",
         // sign in with the relay (signin.rs): rights on it, its flows and codes
         "DELETE FROM person_rights WHERE workspace=?1",
+        "DELETE FROM person_hidden WHERE workspace=?1",
         "DELETE FROM signin_flows WHERE workspace=?1",
         "DELETE FROM signin_codes WHERE workspace=?1",
         // its own keys of shared model gateways (gateways.rs)
