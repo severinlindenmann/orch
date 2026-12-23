@@ -105,7 +105,11 @@
     setState('joining');
     try {
       const r = await fetch('/app/signin/finish', { method: 'POST', headers: webHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ code, state, code_verifier: p.verifier, shared: p.shared }), credentials: 'same-origin', cache: 'no-store' });
-      if (!r.ok) return signinError('Sign-in did not work. Press Sign in again.');
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        // switched off by the admin: trying again cannot help, so the relay's sentence says who can (ORCH-5287)
+        return signinError((j.error === 'devices_off' && j.message) || 'Sign-in did not work. Press Sign in again.');
+      }
       const me = await meWeb();
       if (!me || me.kind !== 'web') return signinError('Sign-in did not work. Press Sign in again.');
       if (DEV && !DEV.web) { dropDev(); keysDrop(); } // the old browser link on this browser is no longer needed
