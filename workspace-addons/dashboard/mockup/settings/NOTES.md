@@ -1,5 +1,15 @@
 # settings redesign notes
 
+## Four headings (ORCH-5016, option A; prepared, waits for the owner's answer)
+
+- The same pages and addresses, sorted under four headings in the left column: Add-ons (All add-ons, the phone
+  add-on's page when it is on, Inbox), Helpers (Your helper, What helpers may do, Limits, Safety rules), This workspace
+  (Name and look, People, Sign-in, Notifications, Working copies), Help (Report a problem, About & updates).
+- Below 760 px Settings opens as that list (`settings.html`): one card per heading, each row with one line saying how
+  it is set now. A page hides the list and starts with "Back to Settings". The add-on list is `settings-addons.html`
+  (`#settings/addons`); a wide window shows it on `#settings` too.
+- The page This workspace is called Name and look, so no page is called like its heading. Its content is unchanged.
+
 ## The Marketplace (ORCH-4319, the owner's pick B on ORCH-3575)
 
 - The Add-ons tab (`settings.html`) is ONE list of every add-on, a card per tier from orch's marketplace index
