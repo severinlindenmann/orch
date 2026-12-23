@@ -53,11 +53,12 @@ def test_ask_refuses_a_bad_list(proj, run, new_ticket, extra, ideas, says):
     assert tickets.load(proj, tid)["questions"] == []
 
 
-def test_ideas_are_secret_scanned(proj, run, new_ticket):
+def test_ideas_are_saved_with_no_password_check(proj, run, new_ticket):
+    """ORCH-4718: nothing in a question is refused for a password; sync and the phones hide it."""
     tid = new_ticket("Ideas")
-    code, out, err = _ask(run, tid, ideas=["Post the key ghp_" + "a" * 36, "Advent calendar"])
-    assert code == 2
-    assert tickets.load(proj, tid)["questions"] == []
+    ideas = ["Post the key ghp_" + "a" * 36, "Advent calendar"]
+    assert _ask(run, tid, ideas=ideas)[0] == 0
+    assert tickets.load(proj, tid)["questions"][0]["ideas"] == ideas
 
 
 def test_review_list_carries_them_in_take_your_time(proj, run, new_ticket):
