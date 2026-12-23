@@ -88,3 +88,13 @@ test('ORCH-3495: a list below its edge says how many and which (UI.moreBelow), a
   assert.match(app, /window\.UI\?\.moreBelow\?\.\(sideScroll\)/);
   assert.match(app, /window\.UI\?\.moreBelow\?\.\(null, \{page: true/);
 });
+
+// ORCH-4755: on a phone these three were 24, 26 and 32 px high. The browser measures them in l-phone-fit and g-pulse.
+test('ORCH-4755: Pulse rows, the state on a ticket and the headings in Live are 44 px to tap on a phone', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  const phone = widgets.split('@media(max-width:720px){').slice(1);
+  const has = re => phone.some(block => re.test(block));
+  assert.ok(has(/^[^@]*button\.pulse-l,\.pulse-go\{min-height:var\(--touch\)\}\.pulse-tr \.pulse-mark\{top:0;height:100%/), 'Pulse');
+  assert.ok(has(/^[^@]*\.wall-bt\{min-height:var\(--touch\)\}/), 'Live');
+  assert.ok(has(/^[^@]*summary\.pill:after\{[^}]*height:var\(--touch\)/), 'the state on a ticket');
+});

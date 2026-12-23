@@ -422,6 +422,7 @@ pub fn spawn(app: AppState) {
         loop {
             sweep(&app, now()).await;
             crate::partners::retry_notes(&app).await; // ORCH-3728
+            crate::fedlinks::retry(&app).await; // ORCH-3386
             tokio::time::sleep(std::time::Duration::from_secs(SWEEP_SECS)).await;
         }
     });
