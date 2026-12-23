@@ -15,6 +15,9 @@
 @keyframes orch-spin{to{transform:rotate(360deg)}}
 .pill{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex:none;padding:2px 10px 2px 6px;border:1px solid var(--border);border-radius:99px;font-size:13px;line-height:18px;background:var(--surface-2);color:var(--text)}
 .pill.needs{color:var(--warning)}.pill.working{color:var(--working)}.pill.done{color:var(--success)}
+/* a pill that opens a menu keeps its look on a phone; the area a finger can hit is 44 px high, more
+   above it than below, where the title begins (ORCH-4755) */
+@media(max-width:720px){:where(html:not([data-window=wide])) summary.pill{position:relative}:where(html:not([data-window=wide])) summary.pill:after{content:"";position:absolute;inset:auto 0 calc(-1 * var(--s1));height:var(--touch)}}
 .dot-ok,.dot-warn,.dot-work,.dot-err,.dot-off{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
 .dot-off{box-sizing:border-box;border:1.5px solid var(--text-faint);background:none}
 .dot-ok{background:var(--success)}.dot-warn{background:var(--warning)}.dot-work{background:var(--working)}.dot-err{background:var(--danger)}
@@ -1023,7 +1026,9 @@ a.short-title{color:var(--text);text-decoration:none}a.short-title:hover{text-de
 .short-ic[data-tone=attn]{background:var(--warning-soft);color:var(--warning)}
 .short-ic[data-tone=info]{background:var(--info-soft);color:var(--info)}
 .short-ic[data-tone=ok]{background:var(--success-soft);color:var(--success)}
-@media(max-width:720px){.short-row.short-wrap{flex-wrap:wrap}.short-row.short-wrap>.short-side{flex-basis:100%;padding-left:calc(28px + var(--s3));flex-wrap:wrap}}
+/* ORCH-4890: three answers never squeeze the question away: on a narrow window they wrap at the row's end */
+.short-row.short-wrap>.short-side{flex:0 1 auto;max-width:65%}
+@media(max-width:720px){.short-row.short-wrap{flex-wrap:wrap}.short-row.short-wrap>.short-side{flex-basis:100%;max-width:none;padding-left:calc(28px + var(--s3));flex-wrap:wrap}}
 /* A switch's own words (an add-on view's toggle `text`) sit just before it. */
 .switch-text{color:var(--text-muted);font-size:var(--fs-meta);margin-right:var(--s2);align-self:center;flex:none;white-space:nowrap}
 /* phone width (ORCH-136): a table block row is a card: first cell is the name line, the other cells show "label: value" below, the buttons sit in one row at the end */
@@ -1704,6 +1709,7 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
   .wall-tiles{grid-template-columns:minmax(0,1fr)}
   .wall-bands[data-many] .wall-lines[data-many]{max-height:none}
   .wall-lopen{flex-wrap:wrap}
+  .wall-bt{min-height:var(--touch)}
   .wall-lnow{flex-basis:100%;white-space:normal}
 }
 @media(prefers-reduced-motion:reduce){.wall-tile,.wall-open{transition:none}.wall-open:active{transform:none}}
@@ -2963,6 +2969,13 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-start-grid>.x-start.is-off{border-style:dashed;background:transparent}
 .device-app .x-start-name{display:grid;min-width:0;gap:2px;min-height:2.5rem;align-content:center}
 .device-app .x-start-busy{color:var(--needs-you)}
+.device-app .x-start-more{flex:none;margin-left:auto}
+.device-app .x-start:has(.x-start-more[open]){overflow:visible}
+.device-app .x-away{margin-top:var(--s3)}
+.device-app .x-away>summary{min-height:var(--touch);color:var(--text-muted)}
+.device-app .x-away>.card{margin-top:var(--s1)}
+.device-app .x-away-row{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) var(--s4)}
+.device-app .x-away-row+.x-away-row{border-top:1px solid var(--border)}
 .device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
 .device-app .x-start-body>.meta{margin:0}
 .device-app .x-start-open{justify-content:center;width:100%}
@@ -3058,6 +3071,8 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 /* 20 Nov, ORCH-840 (Skills page: Edit, draft A): .sheet-actions keeps Save and Cancel in view at the foot of a side
    panel (dialog.sheet, 24px padding) while its form scrolls. */
 .sheet-actions{position:sticky;bottom:calc(-1 * var(--s5));z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin:0 calc(-1 * var(--s5)) calc(-1 * var(--s5));padding:var(--s3) var(--s5);background:var(--surface);border-top:1px solid var(--border)}
+/* ORCH-5057 (Skills Edit): the less used fields of a side panel form, plainly under a line, never behind a toggle. */
+.sheet-section{margin-top:var(--s4);padding-top:var(--s4);border-top:1px solid var(--border)}
 /* Draft E tabs (ORCH-778): a tab's head line (stepped bar or segmented filter, then one action on the right), the
    stepped progress bar (one step per task: done = brand, the one the helper is on = working, skipped = muted) and a
    count inside a segmented button. */
@@ -3099,7 +3114,7 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .ticket-talk.talk-line{display:grid;gap:var(--s2)}
 
 /* Sign-in doors (ORCH-1035, ORCH-3035, ORCH-3033): a full-page screen over the app before it can be used. .door covers
-   the page; .door-card is a sign-in card (title, fields, one button); .door-help says whom to ask for a sign-in link. */
+   the page; .door-card is a sign-in card (title, fields, one button); .door-help is one case with its next step (your own workspace, a guest). */
 .door{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:24px 16px;overflow:auto;background:var(--bg);animation:door-in var(--dur-base) var(--ease-enter)}
 @keyframes door-in{from{opacity:0}to{opacity:1}}
 .door-inner{display:grid;justify-items:center;gap:24px;width:min(640px,100%)}
@@ -3114,9 +3129,7 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .door-help-title{margin:0;font-size:16px;line-height:24px;font-weight:600}
 .door-help p{margin:0;color:var(--text-muted);font-size:14px;line-height:20px}
 .door-help strong{color:var(--text);font-weight:600}
-.door-hint{display:grid;gap:4px;margin:8px 0 0;padding-top:12px;border-top:1px solid var(--border)}
-.door-help .door-hint p{color:var(--text-faint);font-size:12px;line-height:16px}
-.door-hint code{font-family:var(--font-mono);color:var(--text-muted);white-space:nowrap}
+.door-help code{font-family:var(--font-mono);white-space:nowrap}
 /* Password door and setup (ORCH-3035): the 6-digit code field, the authenticator QR box, the ten recovery codes */
 .door-steps-box{display:grid;justify-items:center;width:min(400px,100%)}
 .door-steps-box>.door-card{width:100%}
@@ -3743,6 +3756,16 @@ tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
 }
 .review-main:not(:has(.swipe.pairing))>*{max-width:var(--review-card-w)}
 @media (max-width:720px){
+ /* ORCH-4905 (owner picked A, 22 Dec): one row above the card on a phone (UI.reviewBar); the deck's own top row (its
+    count, its bar, a second list button) gives its room to the card, and Undo stands in this row */
+ .review-bar{display:flex;gap:var(--s2);min-width:0}
+ .review-bar>.btn{min-height:var(--touch)}
+ .review-bar-list{flex:1;justify-content:flex-start;min-width:0}
+ .review-bar-list>.meta{margin-left:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .review-main:has(.review-bar) .swipe-top{display:none}
+ .review-bar-sheet{padding-bottom:var(--s5)}
+ .review-bar-sheet .segmented .btn{min-height:var(--touch)}
+ .review-bar-sheet .state-menu>.menu-pop{position:static;width:auto;max-width:none;max-height:none;margin-top:var(--s2)}/* in the sheet the switches open in place, in its own scroll */
  body[data-live-layer] .swipe-actions{bottom:var(--live-pad,0px)}
  body[data-live-layer]:has(>.tabbar) .swipe-actions{bottom:calc(var(--touch) + var(--live-pad,0px) + env(safe-area-inset-bottom))}
  :where(html:not([data-window=wide])) .review-queue-row{min-height:var(--touch)}
@@ -4316,7 +4339,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .item-dialog .drop-decide{margin-top:0}
 .item-view{display:block;max-width:100%;max-height:60vh;margin:0 auto;border-radius:var(--radius);object-fit:contain;background:var(--surface-3)}
 .item-words{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
-/* Settings > Inbox: one row per source; its level choice and switch stay greyed until it unlocks. */
+/* Settings > Inbox: one row per source; a line under it (.source-more) for a note. */
 .source-rows{display:grid;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
 .source-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;gap:var(--s2) var(--s3);align-items:center;padding:var(--s4)}
 .source-row+.source-row{border-top:1px solid var(--border)}
@@ -4328,7 +4351,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .source-row .source-more{grid-column:2/-1;display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);color:var(--text-muted);font-size:var(--fs-meta)}
 .source-row .source-more .ic{width:14px;height:14px}
 .source-row .source-more .progress{width:56px}
-@media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}}
+@media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}.source-row .source-level{flex-wrap:wrap}}
 /* Pulse (ORCH-4232, owner picked C2 on ORCH-3984, 15 Dec): one trace per ticket like the lines of a heart monitor.
    .pulse-row = label | trace | numbers. In the trace (.pulse-tr, UI.pulseTrace) a spike is a helper's step, a small dot
    above it a file written, the thin line under it (.pulse-base) the ticket's state over time, a mark a line that
@@ -4408,7 +4431,7 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .chip-row{display:flex;flex-wrap:wrap;gap:var(--s2);min-width:0}
 @media(max-width:1100px){.pulse{--pulse-l:184px;--pulse-r:184px}}
 @media(max-width:720px){.pulse-tools>.grow{display:none}.pulse-tools>.chip-row{flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:var(--s1)}.pulse-tools>.chip-row .chip-btn{flex:none;min-height:var(--touch)}.pulse-tools>.segmented{flex:1 1 0;min-width:0;flex-wrap:nowrap}.pulse-tools>.segmented .btn{flex:1 1 0;justify-content:center;min-height:var(--touch);padding-inline:var(--s2);white-space:nowrap}.pulse-tools>.btn{min-height:var(--touch)}}
-@media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}.pulse-tr{height:var(--touch);margin-inline:var(--s3)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
+@media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}button.pulse-l,.pulse-go{min-height:var(--touch)}.pulse-tr .pulse-mark{top:0;height:100%;transform:translateX(-50%)}.pulse-tr .pulse-mark::after{top:75%}.pulse-tr .pulse-mark.is-needs::before{bottom:calc(25% + var(--s2))}.pulse-tr{height:var(--touch);margin-inline:var(--s3)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
 /* Activity line (ORCH-4232): time, kind icon, ticket with its short title, one sentence, an end mark. Tiers: a person
    is stronger, a helper plain, orch and small updates step back, needs you in the warning colour. .is-fold = several
    lines of one helper folded into one. Built by UI.actRow; on a phone the sentence goes under time and ticket. */
@@ -4583,7 +4606,8 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-head-main p{margin:0}
 .space-head-main a{display:inline-block;min-height:24px;color:var(--text-muted)}
 .space-head-main a:hover{color:var(--text)}
-.space-goal{margin:0;font-size:var(--fs-4);line-height:28px;font-weight:600;color:var(--text)}
+.space-name{overflow-wrap:anywhere}
+.space-goal{color:var(--text);overflow-wrap:anywhere}
 .space-head-prog{width:calc(var(--s9)*3);flex:none}
 .space-head-acts{display:flex;align-items:center;gap:var(--s2);flex:none}
 .space-tabs{position:sticky;top:var(--topbar-height,0);z-index:15;background:var(--bg);flex-wrap:nowrap}
@@ -4722,7 +4746,8 @@ a.plan-ask:hover{text-decoration:underline}
    the ending stays) or a link (.space-list-main: bold .space-list-title with a state .badge, .space-list-addr), the
    facts (.space-list-places: the ticket .space-list-ticket, for a link .space-list-from "where · who" and
    .space-list-also), size, time, then Download or Copy link (.space-list-act; Copy shows on hover or focus at a desk).
-   Space notes fold to one line with their first words (.space-notes-fold). */
+   Space notes fold to one line with their first words (.space-notes-fold); Settings > Safety rules folds its
+   software-only .card-row lines the same way, its small text wraps and names them (ORCH-4899). */
 .space-list-tools{margin:0;gap:var(--s3)}
 .space-list-count{white-space:nowrap;font-variant-numeric:tabular-nums}
 .space-list-find{display:flex;align-items:center;gap:var(--s2);margin-left:auto;min-width:0}
