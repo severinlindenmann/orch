@@ -56,6 +56,12 @@ pub fn router(st: State) -> Router {
             "/admin/api/apps/:name/move",
             get(app_move_preview).post(app_move),
         )
+        .route("/admin/api/apps/:name/ops", patch(app_ops))
+        .route(
+            "/admin/api/apps/:name/backups",
+            get(app_backups).post(app_backup),
+        )
+        .route("/admin/api/apps/:name/restore", post(app_restore))
         .with_state(st)
 }
 
@@ -552,6 +558,50 @@ async fn app_domain_delete(
     } else {
         Err(ApiError::not_found("This app has no own domain."))
     }
+}
+
+/// Memory, processor, stay awake and backups of one app (ORCH-5269).
+async fn app_ops(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    let b = serde_json::from_slice(&body).map_err(|e| ApiError::invalid(e.to_string()))?;
+    crate::backup::change(&st, &n, b).await.map(Json)
+}
+
+/// The backups of an app name, also when the app is gone.
+async fn app_backups(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    crate::backup::list(&st, &n).map(Json)
+}
+
+async fn app_backup(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    app_exists(&st, &n)?;
+    crate::backup::run(&st, &n).await.map(Json)
+}
+
+async fn app_restore(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    app_exists(&st, &n)?;
+    let b = serde_json::from_slice(&body).map_err(|e| ApiError::invalid(e.to_string()))?;
+    crate::backup::restore(&st, &n, b).await.map(Json)
 }
 
 #[derive(Deserialize)]
