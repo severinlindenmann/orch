@@ -138,7 +138,7 @@ much and what happens then; a small program checks, never an AI. Full guide: [mo
 
 ```sh
 $ orch addon add monitor --yes
-$ orch monitor status
+$ orch monitor now
 $ orch monitor rules
 ```
 
