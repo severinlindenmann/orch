@@ -213,14 +213,23 @@ def test_rust_and_testflight_workflows_reach_only_pinned_third_party_actions(nam
     assert not_fixed(reached(text, WORKFLOWS.parents[1]), also_github=False) == [], name
 
 
+NO_CACHE_ON_TEST_BRANCH = "if: ${{ !startsWith(github.ref_name, 'release-test/') }}"
+CACHE_STEP = re.compile(r"uses:\s*\S*cache", re.I)
+
+
 @pytest.mark.parametrize("part", ["relay", "publish"])
 def test_no_build_cache_on_the_release_keepers_test_branch(part):
     """ORCH-5297: the program built on release-test/<n>-<commit> can be the one a release deploys, and GitHub
-    keeps caches per branch name; every step of that build that restores a cache is skipped there."""
-    lines = (WORKFLOWS / f"{part}.yml").read_text(encoding="utf-8").splitlines()
-    at = [i for i, x in enumerate(lines) if re.search(r"uses:\s*(Swatinem/rust-cache|actions/cache)", x)]
-    assert at, "no cache step found: update this test when the build changes"
-    for i in at:
-        assert lines[i + 1].strip() == "if: ${{ !startsWith(github.ref, 'refs/heads/release-test/') }}", lines[i]
-    text = "\n".join(x for x in lines if not x.lstrip().startswith("#"))
-    assert not re.search(r"^\s+cache\s*:", text, re.MULTILINE), "a setup step with its own cache"
+    keeps caches per branch (or tag) name. Up to the release build, the one step that restores a cache is
+    skipped under that name, and no other step restores one, neither here nor in an action of this repo."""
+    text = (WORKFLOWS / f"{part}.yml").read_text(encoding="utf-8")
+    before, build, _ = text.partition("cargo build --release")
+    assert build, "no release build found: update this test when the build changes"
+    lines = [x for x in before.splitlines() if not x.lstrip().startswith("#")]
+    at = [i for i, x in enumerate(lines) if CACHE_STEP.search(x)]
+    assert len(at) == 1 and "Swatinem/rust-cache@" in lines[at[0]], [lines[i] for i in at]
+    assert lines[at[0] + 1].split("  #")[0].strip() == NO_CACHE_ON_TEST_BRANCH
+    local = reached("\n".join(lines), WORKFLOWS.parents[1])[len("\n".join(lines)) :]
+    assert not CACHE_STEP.search(local), "an action of this repo restores a cache before the release build"
+    for body in ("\n".join(lines), local):
+        assert not re.search(r"^\s+cache\s*:", body, re.MULTILINE), "a setup step with its own cache"
