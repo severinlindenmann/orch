@@ -1089,6 +1089,25 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return True
         return tokenlogin.is_owner(self, tokenlogin.current(self, need_page=True))
 
+    def _other_person(self) -> bool:
+        """This request comes from a person signed in under their own name who is not the owner (ORCH-4980): the
+        cookie alone says so, with or without the page key. An add-on page's pass speaks for who asked for it."""
+        if getattr(self, "_frame", None) is not None:
+            return bool(getattr(self, "_frame_owner", None)) and not tokenlogin.is_owner(
+                self, getattr(self, "_frame_tok", None)
+            )
+        if self._launch_session():
+            return False
+        tok = tokenlogin.current(self, need_page=False)
+        return tok is not None and not tokenlogin.is_owner(self, tok)
+
+    def _type_refused(self) -> bool:
+        """Typing into a helper's screen or answering its prompt is the owner's (ORCH-4980). True: refused, sent."""
+        if not self._other_person():
+            return False
+        self._send(403, actions.TYPE_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        return True
+
     def _launch_session(self) -> bool:
         """The sign-in link's session (not a password or remote sign-in)."""
         if getattr(self, "session", None) is None:
@@ -1641,7 +1660,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
 
             tid = parse_qs(self.path.partition("?")[2]).get("ticket", [""])[0]
             snap = termsession.snapshot(self.root, self.orch_bin, tid)
-            snap["typing_allowed"] = _typing_allowed(self.root)
+            snap["typing_allowed"] = _typing_allowed(self.root) and not self._other_person()
             return self._send(
                 200, json.dumps(snap).encode(), "application/json", {"Cache-Control": "no-store"}
             )
@@ -2261,7 +2280,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|queue|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|queue|owneronly|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2496,6 +2515,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from orch.pagesession import SIGNIN_MSG
 
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
+        if self._type_refused():
+            return
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         try:
@@ -2524,6 +2545,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from orch.pagesession import SIGNIN_MSG
 
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
+        if self._type_refused():
+            return
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         try:
@@ -2570,9 +2593,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 self.send_header("Access-Control-Allow-Origin", "null")
                 self.send_header("Vary", "Origin")
             self.end_headers()
-            # the setting only, as /api/term says it: a stream cannot carry the page secret, typing checks it
+            # the setting and who is signed in, as /api/term says it: a stream cannot carry the page secret, typing checks it
+            other = self._other_person()
+            typing = not other and _typing_allowed(self.root, getattr(w, "plain", False))
             write(
-                f"event: hello\ndata: {json.dumps({'typing_allowed': _typing_allowed(self.root, getattr(w, 'plain', False)), 'page': page})}\n\n".encode()
+                f"event: hello\ndata: {json.dumps({'typing_allowed': typing, 'page': page, **({'owner_only': True} if other else {})})}\n\n".encode()
             )
             if isinstance(w, str):
                 write(f"event: end\ndata: {json.dumps({'state': w})}\n\n".encode())
@@ -2656,6 +2681,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from orch.pagesession import SIGNIN_MSG
 
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
+        if (
+            self._other_person()
+        ):  # which sites open is a setting, the browser runs on this computer (ORCH-4980)
+            said = actions.OWNER_ONLY if path == "/api/browse/sites" else actions.BROWSE_OWNER_ONLY
+            return self._send(403, said.encode(), "text/plain; charset=utf-8")
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         fields, most = BROWSE_OWN[path]
@@ -2697,6 +2727,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
+        if (
+            path != "/api/browse/give" and self._other_person()
+        ):  # as typing into a helper's screen (ORCH-4980)
+            return self._send(403, actions.BROWSE_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         cmd, fields, most = BROWSE_PERSON[path]
         try:
             n = int(self.headers.get("Content-Length") or "")
@@ -2730,6 +2764,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from orch.pagesession import SIGNIN_MSG
 
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
+        if path.endswith("/input") and self._type_refused():
+            return
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         from . import termbridge
@@ -2759,6 +2795,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         # giving the typing back: always; the box size too (ORCH-2461): a size is no key, so a watching page of the
         # signed-in person sizes the helper's screen also with typing off, and its lines no longer wrap at the pane
         off = (path.endswith("/typing") and body.get("on") is False) or path.endswith("/size")
+        if not off and self._type_refused():  # taking the typing; giving it back and the size are open
+            return
         root = self.root
 
         def may(plain: bool) -> str:
@@ -3144,20 +3182,16 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # a "!" line is a shell with the owner's logins and keys: the sign-in link's session or the owner's
             # own password or remote sign-in only (ORCH-3279, ORCH-4350); never another person or a page's pass
             return self._send(403, actions.LOCAL_RUN_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
-        if (
-            body.get("op") in actions.OWNER_SIGNIN_OPS
-            and self._frame is None
-            and not launch
-            and self._owner_session()
-        ):
-            actions.REQUEST_OWNER.set(
-                True
-            )  # the owner's own sign-in: run_op lets these ops through (ORCH-4350)
+        if self._frame is None and not launch and self._owner_session():
+            actions.REQUEST_OWNER.set(True)  # the owner's own sign-in (ORCH-4350): run_op does not refuse it
         if body.get("op") in actions.OWNER_ONLY_OPS and (self._frame is not None or not launch):
             return self._send(403, actions.WEB_APP_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         if body.get("op") == "addon.link" and (self._frame is not None or not launch):
             # outside code that runs as the owner: the sign-in link's session only (ORCH-4320)
             return self._send(403, actions.ADDON_LINK_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if self._other_person() and not actions.everyone_may(body.get("op"), body.get("args"), self.root):
+            why = actions.owner_only_why(body.get("op"))  # ORCH-4980
+            return self._send(403, why.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
         if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
             if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."

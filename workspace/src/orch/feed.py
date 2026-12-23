@@ -305,6 +305,8 @@ _SAFE_CARD_KINDS = frozenset(
         "before_after",
         "pictures",
         "document",
+        "result",
+        "ideas",
         "changed_words",
         "numbers",
         "test_results",
