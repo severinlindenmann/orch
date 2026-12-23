@@ -130,7 +130,8 @@ def argv_for(root: Path, verb: str, target: str, by: str | None) -> list[str]:
         accounts = store.load(root)["accounts"]
         a = store.find(accounts, acc)
         place = a["order"] - 1 if way == "up" else a["order"] + 1 if way == "down" else int(way)
-        return ["order", acc, str(max(1, min(place, len(accounts)))), *who]
+        shown = sum(1 for x in accounts if not x.get("removed")) or len(accounts)
+        return ["order", acc, str(max(1, min(place, shown))), *who]
     if verb in ("on", "off"):
         return [verb, g[0], *who]
     if verb == "end":

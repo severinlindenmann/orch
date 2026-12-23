@@ -922,6 +922,69 @@ def _value_shape(value: str) -> bool:
     return not _names_a_value(first.rstrip(",;`"))  # `token: String` in backticks: the type, not "String`"
 
 
+# ORCH-5205: a test script that sets a dummy cookie (`document.cookie='kept=1; path=/'`, `session=1`) was
+# refused in every file that is no code file by its name (a `.command` script, a note, a file inside a zip).
+# In a text one digit after a secret name is a flag or a count, never a key (`session=1`, `token=0`; see
+# _nothing_follows for what may come after it, so `session=12` and `pin: 1234` stay judged as before).
+# After a cookie name a cookie text (`name=value; name=value`) is no value when each pair is such a digit or
+# a cookie setting (path, max-age, ...) with a value of that setting's own shape; the names inside it are
+# still judged one by one.
+_SMALL_NUMBER = re.compile(r"[\"'`]?+\d[\"'`]?+")
+# the line's end, closing brackets, or `,`/`;` and a space with the next `name=`, call or
+# cookie flag: never a next item of a list (`pin: 4, 8, 1`) or a bare value (`token=1, <key>`)
+_AFTER_DUMMY = re.compile(
+    r"\s*+(?:[)\]}]\s*+)*+"
+    r"(?:\Z|[,;](?:\s*+\Z|\s++(?:[\w.-]++\s*+[=(]|(?i:secure|httponly|partitioned)(?![^\s;\"'`]))))"
+)
+_COOKIE_SETTINGS = {
+    name: re.compile(shape, re.I)
+    for name, shape in (
+        ("path", r"/[\w./-]*+"),
+        ("domain", r"\.?+(?:localhost|[a-z0-9-]++(?:\.[a-z0-9-]++)++)"),
+        ("max-age", r"-?+\d++"),
+        ("expires", r"(?:[a-z]{3,9},\s*+)?+\d{1,2}[ -][a-z]{3}[ -]\d{2,4} \d\d:\d\d:\d\d(?: GMT)?+"),
+        ("samesite", r"lax|strict|none"),
+        ("priority", r"low|medium|high"),
+        ("secure", ""),
+        ("httponly", ""),
+        ("partitioned", ""),
+    )
+}
+
+
+def _nothing_follows(rest: str) -> bool:
+    """Is `rest`, what follows a dummy digit or cookie text, no part of its value?"""
+    return _AFTER_DUMMY.match(rest) is not None and not _random_piece(rest)
+
+
+def _dummy_digit(value: str) -> bool:
+    m = _SMALL_NUMBER.match(value)
+    return m is not None and _nothing_follows(value[m.end() :])
+
+
+def _dummy_cookie(value: str) -> bool:
+    """Is the text after a cookie name a cookie text whose pairs are all one digit or cookie settings?"""
+    q = _quoted(value.strip())
+    if q is not None and not _nothing_follows(q[1]):
+        return False  # 'kept=1' + more: what is joined to it is not read here
+    seen = False
+    for pair in (q[0] if q is not None else value).split(";"):
+        name, eq, v = (x.strip() for x in pair.partition("="))
+        if not name and not eq:
+            continue
+        shape = _COOKIE_SETTINGS.get(name.lower())
+        if shape is not None:
+            if shape.fullmatch(v) is None or _random_piece(v):
+                return False
+        elif not eq or re.fullmatch(r"[\w.-]++", name) is None or _random_piece(name):
+            return False
+        elif re.fullmatch(r"\d", v) is None:
+            return False
+        else:
+            seen = True
+    return seen
+
+
 # an empty pair of quotes with a word right after it (not a third quote: a docstring)
 _DOUBLED = re.compile(r"""(["'])\1(?=[^\s,;:)\]}+"'`])""")
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
@@ -965,6 +1028,10 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         # Only quoted code (backticks, a fenced block) and a literal of plain letters (a key or state name);
         # prose, a bare word, or a literal with digits or other marks keeps the text rule.
         return _literal(t[start:], name=name, test=test, lenient=True)
+    if not _password_name(name) and _dummy_digit(t[start:]):
+        return False  # session=1, token=0: a flag or a count (ORCH-5205)
+    if words[-1] in ("cookie", "cookies") and _dummy_cookie(t[start:]):
+        return False  # document.cookie='kept=1; path=/': a cookie text with no value in it (ORCH-5205)
     bold = _BOLD_END.match(t, start)
     if bold is not None and not _kv_shape(t[:start] + " " + t[bold.end() :], code, test):
         return False  # no value without the bold marks: none with them

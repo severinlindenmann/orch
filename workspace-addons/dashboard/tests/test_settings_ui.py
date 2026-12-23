@@ -82,7 +82,7 @@ def test_shared_links_are_optional_and_use_plain_actions():
         "catch (_) { sharedLinks = null; sharedApps = null; sharedLinksDown = false; }",
         "if (!link.copy) return;",
         "window.UI.copyText(link.link)",
-        "act('link.extend', {id:link.id, days:7})",
+        "act('link.extend', {id:link.id, days})",
         "act('link.stop', {id:link.id})",
         "'The link stops working.'",
         "'Stop sharing', send",

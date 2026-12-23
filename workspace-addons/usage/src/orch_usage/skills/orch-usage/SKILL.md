@@ -8,13 +8,14 @@ metadata:
 # orch usage
 
 Every place the helpers can spend is an **Account**: a subscription, an API key or credit. Each account has a rule:
-one or two limits (any number, in % or $), the period each counts over (5 hours, week, month or until a date), its
+where it stops (a subscription: its stop, a % of its 5 hours, week or one model's week; a credit: its limit in $ over a
+week, month or until a date), its
 place in the order, on or off, and an optional end. Every change lands in the history with who and when.
 The person sees and changes the same on the Usage page of the dashboard; its clicks run these commands.
 
 ## When to use
 - The person asks how much of a subscription or credit is used, or which account is in use now.
-- The person asks to change a limit, a period, the order, to turn an account on or off, or "only until <date>".
+- The person asks to change a stop, a limit, a period, the order, to turn an account on or off, or "only until <date>".
 - You need to know whether an account still has room before heavy work, or before a subagent or a credit
   skill spends: `orch usage ask <kind of work>`.
 
@@ -25,15 +26,16 @@ The person sees and changes the same on the Usage page of the dashboard; its cli
     orch usage list
     orch usage history
 
-When an account is past 80% of a limit, `list` prints one `Warning:` line with the fix (the Usage page shows the
+When an account is past 80% of its stop or limit, `list` prints one `Warning:` line with the fix (the Usage page shows the
 same line); tell the person, change a rule only when they ask.
 
 **Change a rule** (only what the person asked for)
 
-    orch usage limit <account> 70%                 # the weekly limit when it has one limit
-    orch usage limit <account> 95% --period 5h     # a subscription has a 5-hour and a weekly limit
-    orch usage limit <account> '$100' --period month
-    orch usage limit <account> none --period 5h    # take a limit away
+    orch usage limit <account> 70%                 # a subscription stops at 70% (of its week when it has one stop)
+    orch usage limit <account> 95% --period 5h     # and at 95% of its 5 hours (without one: 90%)
+    orch usage limit <account> 48% --model fable   # only Fable helpers stop there
+    orch usage limit <account> '$100' --period month   # a credit's limit, in dollars
+    orch usage limit <account> none --period 5h    # take a stop or limit away
     orch usage period <account> month --of week
     orch usage order <account> 1                   # first in the order
     orch usage on <account>
@@ -158,7 +160,8 @@ skill lists the credits it knows the first time it asks; the person changes thei
 A credit that is switched off, removed, past its end or has nothing left (what the person set minus what was spent
 since) is refused the same way (exit 3, the reason in one sentence); the next credit with room is picked instead.
 
-**How work is spread** (the share; change it only when the person asks)
+**How work is spread** (the share; change it only when the person asks). No helper start uses it yet, so the Usage page does
+not show it.
 
     orch usage share                               # read it back as one sentence, with what each number counts
     orch usage share --preset even                 # save | even | sub: a ready-made spread
@@ -178,8 +181,8 @@ A share that contradicts itself is refused with the reason; every change is one 
     orch usage switching off                       # show and warn only
 
 Usage looks every 30 seconds while it runs (`orch start`). It keeps the first account in order that is under its
-limits and would not reach one within 10 minutes at the current pace, and moves on before the limit. Every switch, a
-switch it would make while switching is off, and a warning when every account is at or near its limit land in the
+stops and would not reach one within 10 minutes at the current pace, and moves on before the stop. Every switch, a
+switch it would make while switching is off, and a warning when every account is full or near its stop land in the
 history. Switching is off until the person turns it on. Without the account switcher Usage shows and warns only.
 
 **Order by pace** (subscriptions, on until a person turns it off)
@@ -189,7 +192,7 @@ history. Switching is off until the person turns it on. Without the account swit
     orch usage pace off                            # a person only: the order stays as it is now
 
 Each look puts the subscription that loses more at its weekly reset first: the unused part of its week (up to its own
-weekly limit) per hour left to its own reset. The order moves only when another one loses 1.25 times as much or more, or
+weekly stop) per hour left to its own reset. The order moves only when another one loses 1.25 times as much or more, or
 when the first one has no room, and an account with 85 % or more of its 5 hours used is not moved up. API credits, gateways and
 helper tools keep their places, and a place set until a date wins until then. Every move is in the history with both
 numbers. While it is on, a place set by hand for a subscription (`orch usage order`) can move again at the next look.
@@ -208,7 +211,7 @@ keeps `switch`; a new one gets `start`, used only while the account switcher can
 The person changes it with one click on the Usage page ("How helpers get an account") or with the command; a helper
 is refused both ways, so name the page when you ask for it.
 
-The warnings "every account is at or near its limit" and "could not switch to an account" reach the person once each
+The warnings "every account is full or near its stop" and "could not switch to an account" reach the person once each
 as a row in `orch usage needs` (Home shows it). The same warning shows again only after it was gone for 10 minutes
 and came back. `orch usage seen <warning>` (Got it) hides it until then; that is the person's click, not yours.
 
@@ -217,11 +220,11 @@ order at the pace of the last day's use (both the 5-hour and the weekly window),
 When a kind of work would run out within 6 hours (`[usage] warn_hours` in .orch/config.toml, 1 to 72) the warning
 "runs-out" names it with how long it lasts; it reaches Home and the paired phone once and clears only when the work
 lasts clearly longer again. The line of a rule said in words (`orch usage propose`) ends with what the change means for how
-long the work lasts; the page says the same while a limit is typed, before it is saved.
+long the work lasts; the page says the same while a stop or limit is typed, before it is saved.
 
 When another program changes the account in use, Usage writes that in the history and switches away once more. When
 it is switched back again, Usage stops and asks the person once which rule should win (`orch usage needs`, also on
-Home). Their answer is `switching on` (Usage's limits win) or `switching off` (the other program wins); never answer
+Home). Their answer is `switching on` (Usage's rules win) or `switching off` (the other program wins); never answer
 it for them.
 
 **One switcher per computer** (the logins belong to the computer user, not to a workspace)
