@@ -1250,9 +1250,11 @@ def session_title(kind: str, number: int = 1) -> str:
 
 def sessions_of(root: Path, kind: str) -> list[dict]:
     """Every hidden ticket of a session without a ticket of this kind, by number (one per number: the
-    oldest wins when a number was made twice)."""
+    oldest wins when a number was made twice). Only the hidden tickets are read (ORCH-5299: every ticket
+    was read, for each kind and each id of `orch session list`: 3 s at 5,000 tickets, and a terminal's
+    screen in the dashboard waits for that list)."""
     out: dict[int, dict] = {}
-    for t in list_all(root, include_general=True):
+    for t in _hidden_tickets(root):
         if isinstance(t, dict) and t.get("session") == kind and hidden_kind(t) == kind:
             out.setdefault(session_number(t), t)
     return [out[n] for n in sorted(out)]
