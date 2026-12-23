@@ -285,17 +285,22 @@ def hold_as_before_on_failure():
     """Around an update that may leave, change or begin a hold (switch_to, leave_pin_if_newer): they write
     the hold before the install runs. When that install fails, orch is still what it was, so the hold is put
     back as it was: a held release stays held (without its hold it would count as a development build that
-    never sees an update again), and a go-back that did not happen leaves no hold. On Windows the install
-    finishes after this command; a failure there is not seen here."""
+    never sees an update again), and a go-back that did not happen leaves no hold. When the install itself
+    worked and only a step after it failed (the recorded install source changed), the hold stays as this
+    update wrote it: orch IS the new build then. On Windows the install finishes after this command; a
+    failure there is not seen here."""
     try:
         before = _pin_path().read_text(encoding="utf-8")
     except (OSError, ValueError):
         before = None
+    source = _install_origin().get("ref")
     try:
         yield
     except BaseException:
         try:
-            if before is None:
+            if _install_origin().get("ref") != source:
+                pass  # the install happened: what the update wrote fits the orch that is in place now
+            elif before is None:
                 _pin_path().unlink(missing_ok=True)
             else:
                 _write_atomic(_pin_path(), before)

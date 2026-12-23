@@ -274,3 +274,36 @@ def test_a_failed_go_back_leaves_no_hold_behind(_setup, monkeypatch, tmp_path):
     _failing_update(monkeypatch, tmp_path)
     assert cli.main(["update", "--to", "32"])
     assert not (addons.home() / "pinned.json").exists()
+
+
+def test_a_step_that_fails_after_the_install_keeps_the_new_hold(_setup, monkeypatch, tmp_path):
+    """ORCH-5068 (review): the install put release 32 in place and only the project step after it failed.
+    orch IS release 32 then: without its hold it would count as a development build."""
+    _cli(monkeypatch, tmp_path)
+
+    def half(root, project_only, after_install, **kw):
+        _setup["origin"] = {"repo": OFFICIAL, "ref": SHA[32]}  # uv finished: the source is release 32 now
+        raise Refused("The project step failed.")
+
+    monkeypatch.setattr(addons, "update", half)
+    assert cli.main(["update", "--to", "32"])
+    addons._SWITCH_TO = addons._SWITCH_REPO = None  # the next orch command
+    assert addons.pinned() == {"release": 32, "sha": SHA[32], "left": 33, "repo": OFFICIAL}
+    assert addons.build() == "release" and addons.leave_pin_if_newer()[0] == "stay"
+
+
+def test_a_step_that_fails_after_leaving_the_hold_leaves_it(_setup, monkeypatch, tmp_path):
+    """The other way round: the newest release was installed, a later step failed: no hold comes back."""
+    _cli(monkeypatch, tmp_path)
+    addons.switch_to("32")
+    _installed_at(_setup, 32)
+    _setup["line"] = [(34, SHA[34]), (33, SHA[33]), (32, SHA[32])]
+
+    def half(root, project_only, after_install, **kw):
+        _setup["origin"] = {"repo": OFFICIAL, "ref": "main"}
+        raise Refused("The project step failed.")
+
+    monkeypatch.setattr(addons, "update", half)
+    assert cli.main(["update"])
+    addons._SWITCH_TO = addons._SWITCH_REPO = None
+    assert not (addons.home() / "pinned.json").exists() and addons.build() == "release"
