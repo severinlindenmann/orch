@@ -3264,7 +3264,7 @@ def test_copy_approve_says_brought_back_when_it_did(done_copy, run):
 
 
 # ---- ORCH-4928: how many git programs one bring-back starts (each costs about 100 ms on Windows)
-# The number of today is the limit: lower it when a change needs fewer, never raise it to get a test green.
+# The number measured now is the limit: lower it when a change needs fewer, never raise it to get a test green.
 GIT_STARTS_CLEAN = 151  # 324 before ORCH-4928
 GIT_STARTS_REFUSED = 88  # 190 before
 
