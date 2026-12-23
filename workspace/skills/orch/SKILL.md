@@ -132,6 +132,7 @@ Limits of `orch check done`:
 Only the person marks a step "Won't do"; you cannot. Ask instead, with the step on the question:
 
     orch ask <id> "Mark step c2 as won't do?" --option yes --option "No, run it in CI" --check c2
+    orch ask <id> "Mark steps c2, c3 and c5 as won't do?" --option yes --option "No, run them in CI" --check c2 --check c3 --check c5   # several: ONE card
 
 Ask in exactly these words (other words are refused: their yes would not mark the step); give the reason in a step
 note first. Say in the no option where the step would run; a bare yes and no is refused. Never offer a protected
@@ -268,8 +269,10 @@ switches when its turn ends.
     orch ask <id> "<question>" ... --said <m_... | history:<time> | rules:<line>>  # quote the person: their chat line id, the time of their line, or a line of .orch/ask-when.md; orch copies the words (never type a quote)
     orch ask <id> "<question>" ... --due 2026-12-01T09:00  # optional: when the answer is needed; Review shows it as the next deadline
     orch ask <id> "<which ones should I work out?>" --idea "<idea>" --idea "<idea>" ...  # 2 to 12 ideas, no --option: the person sorts each (Keep, Later or No); work on the kept ones, the rest comes back as its own card
-    orch ask <id> --take-back <q> "<why>"          # the question no longer matters: take it back (it leaves the person's list)
+    orch ask <id> --take-back <q> "<why>"          # the question no longer matters: take it back (it leaves the person's list); do it at once when new input, a merge or your own work settled it
     orch ask <id> --in-conversation <q> "<their words>"  # the person answered you in your window, not on the card: write their words on it, it closes
+
+One card per decision, with every variant as an option. `orch ask` keeps the list short by itself: the very same question (words, options, facts) answered less than 12 hours ago is not asked again (it prints the answer: go on with it), the same question with other options replaces the open one, and a question tied to a step (`--check`) is taken back when that step is finished.
 
 Limits of `orch ask`:
 - A question has answers to pick: two or more --option, and --recommend one of them.
@@ -338,7 +341,7 @@ Write the card as a JSON file and pass it with `--file card.json` on `--draft` o
      "diff": [{"op": "-", "text": "Approve"}, {"op": "+", "text": "Looks good"}], "details": ["Long text here."]}
 Chip tones: ok, warn, bad, info. Use only the fields you need. Add a screenshot (`--before`/`--after`) whenever the work has something to look at.
 
-A GitHub pull request only the person may merge: `orch ask <id> "Merge release 3?" --link "Release 3" --open <pull request address> --merge --then "<what follows>"`. The person's Merge click merges it with their own GitHub login; never merge it yourself.
+A GitHub pull request only the person may merge: `orch ask <id> "Merge release 3?" --link "Release 3" --open <pull request address> --merge --then "<what follows>"`. The person's Merge click merges it with their own GitHub login; never merge it yourself. A new commit later: orch replaces the open card by itself once the checks pass.
 
 The ticket now waits for the answer (Waiting). Keep working on the steps that do not depend on it; stop only when
 nothing is left that you can do without the answer. Do not treat silence as an answer. On your next run, when the

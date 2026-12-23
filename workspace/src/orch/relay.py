@@ -2166,7 +2166,8 @@ def _question_task(root: Path, ticket: dict, q: dict) -> dict:
     item = next((c for c in items if isinstance(c, dict) and c.get("id") == cid), None)
     if not isinstance(cid, str) or not re.fullmatch(r"c[0-9]{1,4}", cid) or item is None:
         return {}
-    about = _phone_line(root, item.get("text") or "")
+    many = [c.get("text") or "" for c in items if isinstance(c, dict) and c.get("id") in tickets.checks_of(q)]
+    about = _phone_line(root, "; ".join(many))  # one card for several steps names them all (ORCH-4722)
     return {"task": cid, "about": about} if about else {}
 
 
@@ -2720,6 +2721,15 @@ def _phone_by(phone: dict, frm: str) -> str:
         return actor
     name = personid.not_an_id(re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64])
     return f"human:{name or frm}"
+
+
+def _device_name(root: Path, msg: dict) -> str | None:
+    """The name of the paired phone a message came from (ORCH-4722: "answered on Viki iPhone"), cleaned as
+    everywhere; None for anything that is not a paired phone or has no name of its own."""
+    frm = str(msg.get("from", ""))
+    phone = _paired_phone(root, frm) if frm.startswith("ph_") else None
+    name = " ".join(re.sub(r"[^\w.@ '-]", " ", str((phone or {}).get("name") or "")).split())[:64]
+    return personid.not_an_id(name) or None
 
 
 def _clean_note(v):
@@ -3280,9 +3290,10 @@ def _apply_answer(root: Path, msg: dict, final: bool = False) -> tuple[str, str 
             return f"refused: {e}", None
         if who is not None and action == "allow":
             people.remember_answer(root, str(asked["ticket"]), str(asked["question_id"]), who[1])
-        with people.acting(who):
+        with people.acting(who), tickets.answered_on(_device_name(root, msg)):
             return _apply_answer_checked(root, msg, final)
-    return _apply_answer_checked(root, msg, final)
+    with tickets.answered_on(_device_name(root, msg)):
+        return _apply_answer_checked(root, msg, final)
 
 
 def _real_option(root: Path, asked: dict, answer: str) -> str:

@@ -235,7 +235,7 @@ function tcQuestion(t, item, previous, g = null) {
 // Where a question was answered (message-standard.md §6.2): the same words on the phone and here.
 function tcAnsweredWhere(q) {
   const via = String(q?.via || '');
-  return via === 'phone' ? 'Answered on the phone' : via === 'relay' ? 'Answered in another workspace' : 'Answered in the workspace';
+  return via === 'phone' ? 'Answered on ' + (q.device ? clean(q.device) : 'the phone') : via === 'relay' ? 'Answered in another workspace' : 'Answered in the workspace';
 }
 function tcAnswer(item, previous, g = null) {
   const q = item.q;

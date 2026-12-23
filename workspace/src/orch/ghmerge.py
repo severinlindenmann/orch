@@ -768,35 +768,48 @@ def _whole_texts(read, gh: str, repo: str, head: str, files: list) -> dict:
     return out
 
 
-def workflow_check(url: str, head: str, own: bool = False) -> dict | None:
+COMPARE_MAX = (
+    300  # GitHub's compare lists no more files than this: a workflow file may be missing from a full list
+)
+
+
+def workflow_check(url: str, head: str, own: bool = False, must_read: bool = False) -> dict | None:
     """check_workflows() for exactly the commit `head` of the pull request at `url` (GitHub's compare of its
     base branch with that commit, and each changed workflow read whole at that commit), read-only with
     whatever login this process has (own: the person's own gh login, with no helper token, as on a Merge
-    click). None when it changes no CI workflow or GitHub cannot be read."""
+    click). None when it changes no CI workflow or GitHub cannot be read; must_read (ORCH-4722, a card nobody
+    looks at while it is made): GitHubUnreachable when it cannot be read, so None only says "no workflow"."""
+
+    def unread() -> None:
+        if must_read:
+            raise GitHubUnreachable(UNREACHABLE)
+
     gh = shutil.which("gh")
     if gh is None or not is_pr_url(url) or not SHA.fullmatch(str(head or "")):
-        return None
+        return unread()
     repo, _ = _parts(url)
     try:
         read = (lambda *a: _answered(_gh(*a))) if own else _gh_plain  # own: a Merge click retries
         v = read(gh, ["pr", "view", url, "--json", "baseRefName"], 15)
         base = (json.loads(v.stdout) if v.returncode == 0 else {}).get("baseRefName")
         if not isinstance(base, str) or not base:
-            return None
+            return unread()
         c = read(gh, ["api", f"repos/{repo}/compare/{base}...{head}", "--jq", ".files"], 30)
         files = json.loads(c.stdout) if c.returncode == 0 else None
-        if not isinstance(files, list) or not any(
+        if not isinstance(files, list) or (must_read and len(files) >= COMPARE_MAX):
+            return unread()
+        if not any(
             isinstance(f, dict) and (_is_ci(f.get("filename")) or _is_ci(f.get("previous_filename")))
             for f in files
         ):
             return None
         whole = _whole_texts(read, gh, repo, head, files)
     except GitHubUnreachable:
-        if own:  # ORCH-1415: a blip here would skip the review and make the merge look refused
+        if own or must_read:  # ORCH-1415: a blip here would skip the review and make the merge look refused
             raise
         return None
     except (Refused, ValueError, AttributeError):
-        return None
+        return unread()
     return check_workflows(files, whole)
 
 
