@@ -181,17 +181,52 @@
     const { rows, summary } = R.placeRows(D.places, (id) => (wsById(id) ? wsNeeds(id) : null));
     if (!rows.length) return `<div class="empty-state"><span class="ico">${ic('pinned', 20)}</span><strong>No workspace yet</strong><p>Your relay admin gives you the workspaces you may open.</p></div>`;
     const at = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
-    return (summary ? `<p class="muted x-start-sum">${esc(summary)}</p>` : '') + `<div class="x-start-grid">${rows.map((r, i) => {
-      const w = wsById(r.id) || { name: r.name, c: COLORS[i % COLORS.length], last_seen: r.state === 'open' ? new Date().toISOString() : r.last_seen };
-      const sub = r.state === 'offline' ? 'Offline' : r.state === 'noaddress' ? 'Address not set' : r.needs > 0 ? r.needs + ' need you' : r.needs === 0 ? 'Nothing waiting' : '';
+    const badge = (r) => {
+      const w = wsById(r.id) || { name: r.name, c: COLORS[rows.indexOf(r) % COLORS.length], last_seen: r.state === 'open' ? new Date().toISOString() : r.last_seen };
+      return wsb(r.state === 'open' ? w : { ...w, last_seen: null });
+    };
+    const subOf = (r) => (r.state === 'offline' ? 'Offline' : r.state === 'noaddress' ? 'Address not set' : r.needs > 0 ? r.needs + ' need you' : r.needs === 0 ? 'Nothing waiting' : '');
+    const subHtml = (r) => (subOf(r) ? `<span class="meta${r.needs > 0 && r.state === 'open' ? ' x-start-busy' : ''}">${esc(subOf(r))}</span>` : '');
+    const shown = rows.filter((r) => !r.hidden), away = rows.filter((r) => r.hidden);
+    return (summary ? `<p class="muted x-start-sum">${esc(summary)}</p>` : '') + `<div class="x-start-grid">${shown.map((r) => {
       const why = r.state === 'offline' ? (r.last_seen ? 'Not heard from since ' + at(r.last_seen) : 'Not heard from yet') : r.state === 'noaddress' ? 'Your relay admin can set it' : '';
-      return `<section class="card x-start${r.state === 'open' ? '' : ' is-off'}" aria-label="${esc(r.name)}"><div class="card-h x-start-h">${wsb(r.state === 'open' ? w : { ...w, last_seen: null })}<span class="grow x-start-name"><strong class="truncate">${esc(r.name)}</strong>${sub ? `<span class="meta${r.needs > 0 && r.state === 'open' ? ' x-start-busy' : ''}">${esc(sub)}</span>` : ''}</span></div>
+      return `<section class="card x-start${r.state === 'open' ? '' : ' is-off'}" aria-label="${esc(r.name)}"><div class="card-h x-start-h">${badge(r)}<span class="grow x-start-name"><strong class="truncate">${esc(r.name)}</strong>${subHtml(r)}</span><details class="dropdown x-start-more" data-place-menu="${esc(r.id)}"${V.placeMenu === r.id ? ' open' : ''}><summary class="btn ghost icon sm" aria-label="More for ${esc(r.name)}">⋯</summary><div class="menu-pop"><button type="button" class="menu-item" data-place-hide="${esc(r.id)}">Hide</button></div></details></div>
         <div class="x-start-body">${r.state === 'open'
           ? `<a class="btn outline x-start-open" href="${esc(r.dashboard)}" target="_blank" rel="noopener noreferrer" data-dashboard>${ic('external', 14)}Open dashboard</a>${r.local ? `<a class="meta x-start-local" href="${esc(r.local)}" target="_blank" rel="noopener noreferrer" title="${esc(r.local)}">Open on its own computer</a>` : ''}`
           : `<p class="meta">${esc(why)}</p>`}</div>
         ${r.state === 'open' && r.tiles.length ? tilesHtml(r.tiles) : ''}</section>`;
-    }).join('')}</div><p class="meta x-list-note">A dashboard opens in a new tab and asks for its own sign-in. Some are only on the private network.</p>`;
+    }).join('')}</div>${away.length ? `<details class="x-fold x-away"${V.hiddenOpen ? ' open' : ''} data-places-hidden><summary class="btn ghost sm"><span class="chev" aria-hidden="true"></span>Hidden (${away.length})</summary><div class="card" role="list">${away.map((r) => `<div class="x-away-row" role="listitem">${badge(r)}<span class="grow x-start-name"><strong class="truncate">${esc(r.name)}</strong>${subHtml(r)}</span>${r.state === 'open' ? `<a class="btn ghost sm" href="${esc(r.dashboard)}" target="_blank" rel="noopener noreferrer" data-dashboard aria-label="Open dashboard of ${esc(r.name)}">${ic('external', 14)}<span class="wide-only">Open dashboard</span></a>` : ''}<button type="button" class="btn outline sm" data-place-show="${esc(r.id)}" aria-label="Show ${esc(r.name)}">Show</button></div>`).join('')}</div></details>` : ''}<p class="meta x-list-note">A dashboard opens in a new tab and asks for its own sign-in. Some are only on the private network.</p>`;
   }
+  // Hide and Show (ORCH-4525): the relay keeps it for this person, so the dashboards and the phone show the same list.
+  // The list changes at once; when the relay does not take it, the row goes back and a line says so.
+  async function placeHide(id, hidden) {
+    const set = (v) => { const p = (D.places || []).find((x) => x.id === id); if (p) p.hidden = v; V.hideN++; V.placeMenu = null; render(); return p; };
+    const p = set(hidden);
+    if (!p) return;
+    const press = {}, latest = () => placeHide.last[id] === press;
+    placeHide.last = { ...placeHide.last, [id]: press };
+    const next = $('[data-places-hidden] > summary'); if (next) next.focus(); // the pressed button is gone
+    try {
+      // one after the other, so the relay ends with the last press; only the last press speaks or goes back
+      const sent = (placeHide.sent || Promise.resolve()).catch(() => {}).then(() => api('POST', '/app/places/hidden', { workspace: id, hidden }));
+      placeHide.sent = sent;
+      await sent;
+      if (latest()) toast(p.name + (hidden ? ' is hidden. You find it under Hidden.' : ' is shown again.'));
+    } catch (x) { if (x instanceof Cut) return cut(); if (!latest()) return; set(!hidden); toast('The change was not saved. Try again.', true); }
+  }
+  // What is open stays open when the list is drawn again; a click elsewhere or Escape closes the menu.
+  document.addEventListener('toggle', (e) => {
+    const el = e.target;
+    if (!el.dataset || !el.isConnected) return;
+    if (el.dataset.placesHidden !== undefined) V.hiddenOpen = el.open;
+    else if (el.dataset.placeMenu) { if (el.open) V.placeMenu = el.dataset.placeMenu; else if (V.placeMenu === el.dataset.placeMenu) V.placeMenu = null; }
+  }, true);
+  const placeMenus = (keep) => $$('[data-place-menu][open]').forEach((x) => { if (x !== keep) x.open = false; });
+  document.addEventListener('click', (e) => placeMenus(e.target.closest('[data-place-menu]')));
+  document.addEventListener('keydown', (e) => {
+    const m = e.key === 'Escape' && $('[data-place-menu][open]');
+    if (m) { m.open = false; m.querySelector('summary').focus(); }
+  });
   function startHtml() {
     if (Array.isArray(D.places)) return placesHtml();
     const rows = R.startRows(D.ws);
@@ -361,6 +396,8 @@
     if (d.player) { if (d.player === 'stop') speakStop(); else if (S.audio) { if (S.audio.paused) S.audio.play().catch(() => {}); else S.audio.pause(); } return true; }
     if (d.openGroup) { go('group', d.openGroup); return true; }
     if (d.teamOpen) { V.teamFor = d.teamOpen; teamDialog(); return true; }
+    if (d.placeHide) { placeHide(d.placeHide, true); return true; }
+    if (d.placeShow) { placeHide(d.placeShow, false); return true; }
     if (d.teamAdd) { teamAdd(d.teamAdd); return true; }
     if (d.mention) { mentionPick(d.mention); return true; }
     if (d.viewPub) { const pub = R.publishLink(d.viewPub); if (pub) openView({ title: d.title || 'Page', kind: 'pub', pub, url: d.viewPub }); return true; }
