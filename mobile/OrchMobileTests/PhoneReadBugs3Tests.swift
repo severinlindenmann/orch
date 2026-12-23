@@ -9,7 +9,10 @@ final class PhoneReadBugs3Tests: XCTestCase {
         Keychain.delete()
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("read3-" + UUID().uuidString, isDirectory: true)
     }
-    override func tearDown() async throws { Keychain.delete(); try? FileManager.default.removeItem(at: dir) }
+    override func tearDown() async throws {
+        Keychain.delete(); try? FileManager.default.removeItem(at: dir)
+        UserDefaults.standard.removeObject(forKey: "shareLastOpen")
+    }
 
     @MainActor private func model() -> AppModel {
         AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
@@ -37,6 +40,8 @@ final class PhoneReadBugs3Tests: XCTestCase {
         XCTAssertEqual(SpokenText.make(text: "**Done.** See `report.md`\n\n# Next\nhttps://example.ch/x?y=1 for details."),
                        "Done. See report.md Next link for details.")
         XCTAssertEqual(SpokenText.make(text: "** ``` #"), "")
+        // a summary of blanks only is no summary (relay `spoken_text`): the text is read
+        XCTAssertEqual(SpokenText.make(text: "Report is ready.", summary: "  \n"), "Report is ready.")
     }
 
     // MARK: 2. Sign-out left the Inbox actions of the old pairing
@@ -70,6 +75,7 @@ final class PhoneReadBugs3Tests: XCTestCase {
         await m.signOut()
         XCTAssertTrue(m.ticketLoadAsked.isEmpty && m.ticketLoads.isEmpty && m.inboxLoadAsked.isEmpty && m.teamAsked.isEmpty,
                       "what the old pairing asked for is forgotten")
+        XCTAssertNil(UserDefaults.standard.object(forKey: AppModel.shareLastOpenKey), "which ticket was open last is forgotten too")
         await pair(m)
         await m.loadTicket(workspace: MockRelay.pilatus, ticket: "t_q3sum1")
         let after = await mock.requests.filter { $0.load == true }.count

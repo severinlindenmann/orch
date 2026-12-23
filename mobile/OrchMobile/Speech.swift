@@ -8,11 +8,33 @@ import Observation
 enum SpokenText {
     static let maxChars = 900
 
+    /// A word that holds a link, a view token (`token=`) or a file key (`#k=`): read as "link", whole. A link may sit
+    /// anywhere in the word (in brackets or quotes, glued to a word, any scheme, any case); the marks are dropped
+    /// before the check, so `https:*//…` is a link too (relay `speech.rs` holds_link, ORCH-3693).
+    static func holdsLink(_ word: Substring.UnicodeScalarView) -> Bool {
+        var probe = String.UnicodeScalarView()
+        for u in word where u != "*" && u != "`" {
+            probe.append((65...90).contains(u.value) ? Unicode.Scalar(u.value + 32)! : u)
+        }
+        let p = String(probe)
+        return p.replacingOccurrences(of: "#", with: "").contains("://") || p.contains("token=") || p.contains("#k=")
+    }
+
+    /// Links become "link", the markdown marks go, runs of whitespace become one space.
+    static func clean(_ text: String) -> String {
+        var words: [String] = []
+        for w in text.unicodeScalars.split(whereSeparator: { $0.properties.isWhitespace }) {
+            if holdsLink(w) { words.append("link"); continue }
+            var plain = String.UnicodeScalarView()
+            for u in w where u != "*" && u != "`" && u != "#" { plain.append(u) }
+            if !plain.isEmpty { words.append(String(plain)) }
+        }
+        return words.joined(separator: " ")
+    }
+
     static func make(text: String, summary: String? = nil) -> String {
-        var s = (summary?.isEmpty == false ? summary! : text)
-        s = s.replacingOccurrences(of: "https?://\\S+", with: "link", options: .regularExpression)
-        s.removeAll { "*`#".contains($0) }
-        s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        let raw = summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? summary! : text
+        let s = clean(raw)
         let chars = Array(s)
         guard chars.count > maxChars else { return s }
         let head = Array(chars.prefix(maxChars + 1))                   // one more, so a space right after the 900th character counts
