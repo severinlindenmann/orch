@@ -151,7 +151,8 @@ orch start                   # opens the dashboard in your browser
 
 Windows (PowerShell): `irm https://raw.githubusercontent.com/severinlindenmann/orch/main/install.ps1 | iex`.
 No admin rights and no git needed, with one exception: orch uses tmux on macOS and Linux. The installer gets it with
-Homebrew on a Mac (without Homebrew, [install that first](https://brew.sh)) or with apt or dnf on Linux.
+Homebrew on a Mac (without Homebrew, [install that first](https://brew.sh)) or with apt or dnf on Linux, which asks
+for your admin password.
 orch is a plain Python tool: it never installs or needs an `.exe` or a Mac app.
 Then just tell your agent what you want: it makes the ticket itself.
 

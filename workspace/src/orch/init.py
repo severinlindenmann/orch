@@ -240,8 +240,9 @@ def recommended(root: Path, yes: bool = False, interactive: bool = False) -> lis
     before = set(addons.active(root))  # whatever is on already stays on, whatever fails
     now: list[str] = []  # turned on at once (already installed); the rest wait for the one reinstall
     out = io.StringIO()
-    if set(names) - installed:  # to stderr, so init --json stays clean
-        sys.stderr.write(f"Installing {', '.join(names)} (up to a minute) ...\n")
+    missing = [n for n in names if n not in installed]
+    if missing:  # to stderr, so init --json stays clean
+        sys.stderr.write(f"Installing {', '.join(missing)} (up to a minute) ...\n")
         sys.stderr.flush()
     try:
         # one reinstall for all of them (on Windows a second background install is refused while one runs)
