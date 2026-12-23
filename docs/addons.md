@@ -282,6 +282,16 @@ $ orch sync now
 $ orch sync needs                  # choices waiting for you
 ```
 
+**Encrypted copy.** Once a day, tickets, their files and evidence, and chats go to a folder you choose, for example in
+iCloud Drive. Only your recovery code opens it: write it down. The last 14 copies stay. Keys and settings are never copied.
+
+```sh
+$ orch sync copy on "<folder>"
+$ orch sync copy code              # your recovery code, shown in your terminal only
+$ orch sync copy status
+$ orch sync copy restore "<folder>"   # on a new computer, in an empty workspace
+```
+
 ## Write your own add-on
 
 First one? [Write your own add-on](write-an-addon.md) makes one in ten minutes, step by step. This section is the reference.
