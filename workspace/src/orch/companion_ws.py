@@ -406,8 +406,13 @@ def new_ticket(wid: str, title: str, rec: str) -> dict:
         return _err("unknown_workspace", id=wid)
     if not REC_RE.match(rec or ""):
         return _err("bad_recording", id=wid)
-    clean = (title or "").strip()
-    if not 3 <= len(clean) <= 120 or _clean(clean, 200) != clean:
+    # Companion sends "<the meeting's calendar title, up to 120> <date>" as it is: every kind of space (a
+    # no-break space is not printable) becomes a plain one and a long title is cut, so the meeting still
+    # gets its ticket.
+    clean = " ".join((title or "").split())
+    if len(clean) > 120:
+        clean = clean[:119].rstrip() + "…"
+    if len(clean) < 3 or _clean(clean, 200) != clean:
         return _err("bad_title", id=wid)
     slot = f"{wid}:{rec}"
     try:

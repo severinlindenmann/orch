@@ -93,6 +93,15 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS relay_history(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
             kind TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL);",
     )?;
+    // ORCH-4940: every phone and web app browser a person had, also after it ended: what a new browser of theirs reads.
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS person_devices(device TEXT PRIMARY KEY, person TEXT NOT NULL,
+            since INTEGER NOT NULL, ended_at INTEGER);
+        CREATE INDEX IF NOT EXISTS person_devices_person ON person_devices(person);
+        INSERT OR IGNORE INTO person_devices(device,person,since)
+            SELECT id, person_id, COALESCE(paired_at, created_at) FROM phones
+            WHERE kind IN ('web','phone') AND person_id IS NOT NULL AND token_hash IS NOT NULL;",
+    )?;
     // ORCH-4249: the continue cookie's hash (only on a session that is not on a shared computer)
     let _ = c.execute("ALTER TABLE web_sessions ADD COLUMN cont_hash TEXT", []);
     c.execute(
@@ -140,6 +149,62 @@ pub fn history_json(c: &Connection, limit: i64) -> rusqlite::Result<Value> {
         })?
         .collect::<Result<_, _>>()?;
     Ok(json!({ "items": items }))
+}
+
+// ---------- what a device reads ----------
+
+/// Which stored messages a device reads, next to its workspace list: broadcasts stored since `since`, and what was sent
+/// to or by one of `ids`.
+pub struct Reads {
+    pub since: i64,
+    pub ids: Vec<String>,
+}
+
+impl Reads {
+    pub fn ids_json(&self) -> String {
+        serde_json::to_string(&self.ids).unwrap_or("[]".into())
+    }
+}
+
+/// A phone reads what came after it paired, and its own texts. A web app browser reads what any phone or browser of the
+/// same person could read (ORCH-4940, owner 22 Dec): signing in again does not empty the chats. The workspace list
+/// (`reach_of`) is not touched by this: it is the person's rights as they are now.
+pub fn reads(c: &Connection, pid: &str) -> rusqlite::Result<Reads> {
+    let (kind, person, since): (String, Option<String>, i64) = c.query_row(
+        "SELECT kind, person_id, COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
+        [pid],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let mut out = Reads {
+        since,
+        ids: vec![pid.to_string()],
+    };
+    if let (true, Some(person)) = (kind == "web", person) {
+        let mut st =
+            c.prepare_cached("SELECT device, since FROM person_devices WHERE person=?1")?;
+        for row in st.query_map([person], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })? {
+            let (dev, since) = row?;
+            out.since = out.since.min(since);
+            if dev != pid {
+                out.ids.push(dev);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Call when a phone is paired or a browser signed in. Paired again, the first time stays. A device never changes its
+/// person (ORCH-4504).
+pub fn remember_device(c: &Connection, pid: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT OR IGNORE INTO person_devices(device,person,since)
+         SELECT id, person_id, COALESCE(paired_at, created_at) FROM phones
+         WHERE id=?1 AND kind IN ('web','phone') AND person_id IS NOT NULL",
+        [pid],
+    )?;
+    Ok(())
 }
 
 // ---------- reach ----------
@@ -1188,6 +1253,7 @@ async fn finish(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<R
          VALUES(?1,?2,?3,?4,?5,?5,?5,'web',?6)",
         params![pid, name, serde_json::to_string(&reach).unwrap(), token_hash(&rand_token("web_", 32)), t, person],
     )?;
+        remember_device(&c, &pid)?;
         let sv = rand_token("", 32);
         // ORCH-4249: one-click continue only after a typed code, never on a shared computer
         let cont = (typed_code && !shared).then(|| rand_token("", 32));
