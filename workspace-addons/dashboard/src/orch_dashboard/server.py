@@ -1800,8 +1800,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 # ticket page is an ordinary "not found" there, not a failure
                 # (ORCH-5108: with the reason when its file is broken)
                 why = broken_ticket(self.root, ref)
-                gone = json.dumps({"ticket": None, **({"broken": why} if why else {})}).encode()
-                return self._send(200, gone, "application/json", {"Cache-Control": "no-store"})
+                gone = json.dumps({"ticket": None, **({"broken": why} if why else {})}, separators=(",", ":"))
+                return self._send(200, gone.encode(), "application/json", {"Cache-Control": "no-store"})
             body = json.dumps({"ticket": t}).encode()
             hdr = {"Cache-Control": "no-store"}
             if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):

@@ -205,6 +205,10 @@
   }
   if (new URLSearchParams(location.search).has('missing')) {
     const main=document.querySelector('main'), section=el('section','not-found');
-    section.append(el('h1','','This ticket is not here')); const link=el('a','btn primary','Go to Tickets');link.href='../board/list.html';section.append(link);main?.replaceChildren(section);
+    // ?missing: no such ticket; ?missing=broken: its file cannot be read (ORCH-5108)
+    const broken=new URLSearchParams(location.search).get('missing')==='broken';
+    section.append(el('h1','',broken?'This ticket can’t be read':'This ticket is not here'));
+    if(broken)section.append(el('p','','Ticket MB-2 can\'t be read. The ticket file .orch/tickets/t_00yr24.json is broken (not valid JSON): fix the JSON by hand, or delete the file to drop the ticket.'));
+    const link=el('a','btn primary','Go to Tickets');link.href='../board/list.html';section.append(link);main?.replaceChildren(section);
   }
 })();
