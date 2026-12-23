@@ -798,6 +798,53 @@
   "chat_notes": [],
   "checks_own_stop": false,
   "description": "Set up a whole orch installation on a Linux server from one fleet file.",
+  "docs": "docs.json",
+  "docs_pages": [
+   {
+    "good": [
+     "Nothing on the server changes: this version only shows the plan.",
+     "Secret values never go into the file, only the name they have in the store."
+    ],
+    "icon": "box",
+    "id": "fleet-file",
+    "one": "See what one fleet file would set up on a Linux server. This version shows the plan and changes nothing.",
+    "related": [],
+    "steps": [
+     {
+      "detail": "It names the server, its versions, where secrets are kept and the workspaces.",
+      "text": "You or a helper write the fleet file",
+      "who": "you"
+     },
+     {
+      "detail": "A name it does not know is refused with its line. A file with a value that looks like a password or key is refused too.",
+      "text": "Reads the file and checks every line",
+      "who": "orch"
+     },
+     {
+      "text": "Compares it with what was saved about this server",
+      "who": "orch"
+     },
+     {
+      "end": true,
+      "text": "Read the plan: what would be added, changed or kept",
+      "who": "you"
+     }
+    ],
+    "tech": {
+     "cmds": [
+      [
+       "orch fleet apply fleet.yaml --plan",
+       "what the file would add, change or keep"
+      ],
+      [
+       "orch fleet apply fleet.yaml --plan --json",
+       "the same for a program"
+      ]
+     ]
+    },
+    "title": "One file for a whole server"
+   }
+  ],
   "gitignore": [],
   "home_card": [],
   "leave": false,

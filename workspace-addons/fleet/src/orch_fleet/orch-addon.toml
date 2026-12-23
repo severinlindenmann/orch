@@ -5,6 +5,7 @@ orch_api = 1
 name = "fleet"
 version = "0.1.0"
 description = "Set up a whole orch installation on a Linux server from one fleet file."
+docs = "docs.json"                         # its page on the Documentation page (contracts/docs-pages.md)
 run = "orch_fleet"
 skill = "skills/orch-fleet"
 agents_block = "skills/orch-fleet/AGENTS-block.md"
