@@ -81,7 +81,17 @@ def call(root: Path, *args: str, by: bool | str = True, stdin: str | None = None
     cmd = [*_orch_cmd(), *head, "--json"] + (["--by", actor] if by else []) + tail
     try:
         extra = {"input": stdin} if stdin is not None else {}
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=120, **extra)
+        # utf-8 both ways: the core writes UTF-8 and reads --texts-stdin as UTF-8; Windows would use its code page
+        p = _run(
+            cmd,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=120,
+            **extra,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if p.returncode != 0:
@@ -303,7 +313,10 @@ def run_start(
     if text:
         cmd += ["--text", text]
     try:
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=RUN_START_TIMEOUT)
+        p = _run(
+            cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=RUN_START_TIMEOUT,
+        )  # fmt: skip
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"result": "failed", "reason": f"orch could not be run ({e.__class__.__name__})"}
     try:
