@@ -852,6 +852,8 @@ def dispatch(args, root: Path) -> bool:
         )
     elif sub == "claim":
         name = args.agent or adapters.detect_env(os.environ) or _chosen_or_generic(root)
+        if not args.pid:  # a job with a process of its own is its own session
+            runs.one_ticket(root, tid)
         try:
             rec = runs.claim(
                 root,

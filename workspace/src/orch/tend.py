@@ -1,9 +1,8 @@
 """One pass of the helper watcher (`orch run tend`, ORCH-78): what a person watching the helpers did by hand.
 
-- Sessions stay open as long as possible, so the tool's prompt cache stays warm (ORCH-149). A live
-  session at its prompt on a ticket that is in Review, Done or Dropped stays open until the idle limit (the
-  cache is gone then), never ended only because its ticket closed (ORCH-3974); it is ended after
-  END_FINISHED_MINUTES only when the sessions are full (runs_live._crowded, about five open). One on a
+- Sessions stay open while their ticket is worked on, so the tool's prompt cache stays warm (ORCH-149). A
+  live session at its prompt on a ticket that is in Review, Done or Dropped is ended after
+  END_FINISHED_MINUTES (ORCH-4721), and the next start is fresh from the ticket. One on a
   ticket that only waits (on a person's answer, a time or another ticket) is ended early only
   when the sessions are full (runs_live._crowded); otherwise it stays open until the idle limit
   (workspace.live_idle_minutes, an hour). Its conversation stays on the ticket, so the answer, the time or
@@ -79,7 +78,7 @@ OPEN_STEPS_SECONDS = 45  # ORCH-318: idle with open steps, no question, no wait:
 EARLY_RESTART_MINUTES = 5  # ... and is started fresh when nothing changed this long after it
 RESTART_MINUTES = 10  # at least this long after the message (and idle the full limit), nothing changed: fresh
 END_WAITING_MINUTES = 5  # quiet this long, waiting on a time or ticket (not a person), sessions full
-END_FINISHED_MINUTES = 10  # quiet this long on a Review/Done/Dropped ticket, only when the sessions are full
+END_FINISHED_MINUTES = 10  # quiet this long on a Review/Done/Dropped ticket
 BEFORE_LIMIT = 5 * 60  # a stuck helper starts fresh this long before any `orch run` call closes it silently
 RESTART_EVERY = 6 * 3600  # at most one fresh start per ticket in this time
 FINISHED = runs_live.FINISHED
@@ -437,8 +436,8 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
                 out.append({**row, "action": "end", "why": "scheduled"})
             continue
         if t.get("status") in FINISHED:
-            # ORCH-3974: a closed ticket keeps its warm session until the cache runs out, unless full
-            if quiet >= (END_FINISHED_MINUTES * 60 if crowded else limit):
+            # ORCH-4721 (owner, 22 Dec): a session ends at Review, full or not
+            if quiet >= min(END_FINISHED_MINUTES * 60, limit):
                 out.append({**row, "action": "end", "why": "finished"})
             continue
         kinds = [w["kind"] for w in waits if w.get("kind") in WAIT_KINDS]

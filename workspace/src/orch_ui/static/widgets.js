@@ -1227,10 +1227,9 @@ UI.actRow=o=>{o=o||{};const li=el('li','act-row is-'+(o.tier||'orch')+(o.fold?' 
  const end=el('span','act-end');(o.end||[]).forEach(n=>n&&end.append(n));
  b.append(w,ic,tk,say,end);li.append(b);return li};
 })();
-/* Sign-in card (ORCH-1035, ORCH-1851; login tokens and the profile choice retired, ORCH-3034). UI.doorLogin({commands,
-   notice}) is the full-page sign-in for a browser with no other door here (no password, no relay): open the sign-in
-   link you were sent in this browser, and whom to ask for one. commands: [{command, text}] for the person who runs the
-   workspace, shown last and small. notice: a line above (a sign-in link that no longer works, a retired bookmark).
+/* Sign-in card (ORCH-1035, ORCH-1851; login tokens and the profile choice retired, ORCH-3034). UI.doorLogin({notice})
+   is the full-page sign-in for a browser with no other door here (no password, no relay): the owner
+   first (run orch login), then a guest: whom to ask for a sign-in link (ORCH-4897). notice: a line above (a sign-in link that no longer works, a retired bookmark).
    Returns the .door element (the caller adds it to the page and removes it when done). Text only through
    textContent. */
 (()=>{'use strict';const UI=window.UI=window.UI||{};
@@ -1242,13 +1241,11 @@ const shell=(title,text)=>{const g=el('div','door');g.setAttribute('role','dialo
  inner.append(mark(),h);if(text)inner.append(el('p','door-text',text));g.append(inner);return [g,inner]};
 UI.doorLogin=o=>{o=o||{};const [g,inner]=shell('Sign in','Open your sign-in link in this browser.');
  if(o.notice){const n=el('div','banner error door-notice',o.notice);n.setAttribute('role','alert');inner.append(n)}
- const help=el('section','door-help'),ht=el('h2','door-help-title',o.notice?'Need a new link?':'No sign-in link yet?');
- ht.id='door-help-'+Math.random().toString(36).slice(2,8);help.setAttribute('aria-labelledby',ht.id);
- const ask=el('p');ask.append(el('strong','','Ask the person who sent you this address'),' for a sign-in link, just for you. It works once; then this browser stays signed in.');
- help.append(ht,ask);
- if(o.commands&&o.commands.length){const c=el('div','door-hint');c.append(el('p','','For the person who runs this workspace, in their terminal:'));
-  o.commands.forEach(x=>{const p=el('p');p.append(el('code','',x.command),' '+x.text);c.append(p)});help.append(c)}
- inner.append(help);return g};
+ const part=(title,...nodes)=>{const s=el('section','door-help'),t=el('h2','door-help-title',title),p=el('p');
+  t.id='door-help-'+Math.random().toString(36).slice(2,8);s.setAttribute('aria-labelledby',t.id);p.append(...nodes);s.append(t,p);inner.append(s)};
+ part('Is this your own workspace?','In your terminal, in the workspace folder, run ',el('code','','orch login'),'. The dashboard opens, signed in.');
+ part('Did someone send you this address?',el('strong','','Ask that person'),' for a sign-in link, just for you. It works once; then this browser stays signed in.');
+ return g};
 /* Password door (ORCH-3035, look A of ORCH-3027). UI.doorPassword({title, onPassword, onCode, onRecovery,
    notice}) is the full-page sign-in on a network address: name + password, then the 6-digit code of the authenticator
    app, or one recovery code ("Lost your authenticator?"). onPassword(name, password) / onCode(code) /

@@ -383,7 +383,8 @@ def input_notice(environ) -> str | None:
 
 def stop_notice(environ, payload: dict | None, names: dict | None = None) -> str | None:
     """ORCH-1760: at the end of a turn of the run named by ORCH_RUN/ORCH_TICKET in ORCH_ROOT, the nudge line
-    when the last reply asks the person something and the ticket has no open question; else None. Once per
+    when the last reply asks the person something and the ticket has no open question, or (ORCH-4721) when
+    tasks are open and nothing is asked or waited for; else None. Once per
     turn: a turn the hook already sent back (`stop_hook_active`) ends as it is, and the same reply never
     gets a second nudge. Only the questions the helper itself wrote go back to it."""
     run, tid, base = environ.get("ORCH_RUN"), environ.get("ORCH_TICKET"), environ.get("ORCH_ROOT")
@@ -406,7 +407,7 @@ def stop_notice(environ, payload: dict | None, names: dict | None = None) -> str
             )
         found = askcheck.nudge(root, tid, text)
         if not found:
-            return None
+            return _tasks_notice(root, tid, run, rec)
         sig = hashlib.sha256(f"stop|{run}|{text}".encode("utf-8", "replace")).hexdigest()
         if not first_time(root, sig):
             return None
@@ -415,6 +416,34 @@ def stop_notice(environ, payload: dict | None, names: dict | None = None) -> str
         return askcheck.line(*found)
     except Exception:  # noqa: BLE001 - a hook never gets in the agent's way
         return None
+
+
+def _tasks_notice(root: Path, tid: str, run: str, rec: dict) -> str | None:
+    """ORCH-4721: the line that sends a helper on when it ends its turn with open tasks and asked nothing.
+    Not while a command or a helper of its own still runs (it is waiting on purpose), a person talks to it
+    in its window, or automation is paused. Once per run and state of the tasks: a helper that stops again
+    with nothing done is the watcher's (tend)."""
+    from orch import askcheck, bgwork, brake, runs_live, runwatch, tickets
+
+    line = askcheck.open_tasks_line(root, tid)
+    if not line or brake.paused(root) is not None:
+        return None
+    if (
+        bgwork.subagents(root, rec)
+        or bgwork.talking(root, rec)
+        or runwatch.tool_commands(rec.get("agent_pid"))
+    ):
+        return None
+    steps = [
+        (c.get("id"), bool(c.get("done")), len(c.get("evidence") or []))
+        for c in tickets.load(root, tid).get("checklist") or []
+    ]
+    sig = hashlib.sha256(f"tasks|{run}|{steps}".encode("utf-8", "replace")).hexdigest()
+    if not first_time(root, sig):
+        return None
+    with contextlib.suppress(Exception):  # a live run works on, as with a question left in the reply
+        runs_live.hold_for_nudge(root, tid, run)
+    return line
 
 
 def step_answer(tool: str, text: str) -> str | None:

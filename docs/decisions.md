@@ -3,6 +3,13 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-22 (ORCH-4721, owner picked the full version): **a helper session ends.** Ten quiet minutes after its
+  ticket reaches Review, Done or Dropped, or after a day idle; the next start is fresh from the ticket (this replaces
+  ORCH-3974, "a closed ticket's session stays until its cache runs out"). After two crashes in a row orch starts the
+  helper by itself no more until a person starts it or writes, or a day passed. Each ticket has its own helper
+  session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
+  tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
+  and Chat are never ended by this, and a person's own session is never refused.
 - 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
   cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
   Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.
@@ -391,6 +398,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
   Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
   computer that wrote it stays as written, and sync does not pause for it.
+- 2026-12-22 (ORCH-3386, relay partners step 4): **a link between two workspaces is live only while both admins have
+  it on, per direction, and passes plain texts only.** Workspaces keep their real ids across relays, so a message
+  travels byte for byte and no message format changes (this replaces the stand-in ids and the `fed` field
+  of the 9 Dec plan). Each relay decides with its own row; the partner's workspace key is pinned on the link and
+  vouched for by the partner's relay only. What our ticket is about (title, ticket line) never goes to a partner. A
+  text that ends undelivered is told to its sender. Contract `contracts/relay-partners.md` section 10.
 - 2026-12-22 (ORCH-4716, owner pick F on q1): **the small model first.** Every ticket starts on Sonnet and no word in
   its text picks the model. orch picks Opus itself only for a fact of the plan: the kind of work is a draft or
   design, the ticket holds several tickets, or 8 or more tasks are open. The helper judges the rest (security, a hard

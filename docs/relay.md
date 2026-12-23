@@ -217,7 +217,7 @@ subscribers that no longer exist): `POST /admin/api/cleanup?dry_run=1` counts it
 ## Partners: connect with another company's relay
 
 A partner is another company's relay you trust (ORCH-3384). Nothing of your workspaces is visible to a partner, and
-nothing passes, until later steps add links between single workspaces.
+nothing passes, until both admins switched on a link between two workspaces (below).
 
 1. **Partners > Add partner**: give their company a name (only you see it) and copy the invite text. It works once,
    for 24 hours. Send it to their admin any way you like.
@@ -228,7 +228,25 @@ nothing passes, until later steps add links between single workspaces.
 4. **Pause** stops the partner at once (their pause stays theirs). **Remove** ends it on both sides. **Block** also
    refuses their relay's code for good; they can only come back with new keys and a new call.
 
-The same on the server: `orch-relay admin partners list|invite|accept|confirm|pause|resume|remove|block|log`.
+### Links: one workspace of yours and one of theirs
+
+A link lets texts pass between two workspaces, each direction only while **both** admins have it on (ORCH-3386). Files,
+questions and tasks do not pass.
+
+1. Open the partner, **Share a workspace**: pick one of yours and the direction (both ways, you send only, you receive
+   only). Their admin sees its name, never your other workspaces.
+2. Their admin presses **Answer**, picks one of theirs and the direction. **Decline** says no.
+3. The link shows **Live**, with what each side allows. **Change** narrows or widens your side; **Switch off** stops it
+   at once, without the other admin.
+
+Your workspace then finds the other one as `Acme AG · Procurement` in `orch relay`, and writes to it like to any
+workspace: `orch relay send "Acme AG · Procurement" "…" --ticket <id>`. The answer lands on that ticket. What arrives
+is data from another company: a new request waits for a person's OK, and the title of your ticket never goes to them.
+A text that could not be delivered (their relay away for 6 days, the link switched off) shows **Not delivered** on its
+ticket. At most 500 texts a day are taken per link. A workspace that got a new key must be shared again.
+
+The same on the server: `orch-relay admin partners list|invite|accept|confirm|pause|resume|remove|block|log`, and for
+links `partners links <id>`, `partners link <id> <workspace id> both|send|receive`, `partners unlink <id> <link id>`.
 The partner log (who did what, never content) is on the partner's panel and as CSV. Contract:
 `contracts/relay-partners.md`.
 
