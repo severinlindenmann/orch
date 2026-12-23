@@ -1139,6 +1139,15 @@ def _route_cmd(args, root: Path, who: str) -> int:
     return _emit(args, {"route": value, "per_start": value == "start" and works}, text)
 
 
+def _setting_line(root: Path, who: str, what: str, before: str, after: str) -> None:
+    """One history line for a setting of how helpers start that really changed: Usage's history and, through it,
+    the workspace's rules log (ORCH-4334)."""
+    if before == after:
+        return
+    row = {"at": store.now(), "who": who, "what": what, "account": None, "label": "Usage"}
+    store._append_history(root, [{**row, "before": before, "after": after}])
+
+
 def _only_keys_cmd(args, root: Path, who: str) -> int:
     """`orch usage only-keys [on|off]` (ORCH-4314): helpers here never start on a subscription login; when no API
     credit has room their starts wait. A person's choice; without on or off it only says how it is set."""
@@ -1146,7 +1155,9 @@ def _only_keys_cmd(args, root: Path, who: str) -> int:
         _person_only(who)
         from orch import config
 
+        before = "on" if routing.only_keys(root) else "off"
         config.set_key(root, "usage", "only_keys", True if args.state == "on" else None)
+        _setting_line(root, who, f"start only on API keys: {args.state}", before, args.state)
     on = routing.only_keys(root)
     keyed = [a for a in store.load(root)["accounts"] if a.get("keyname") or a.get("gateway")]
     if on:
@@ -1174,7 +1185,9 @@ def _gateway_policy_cmd(args, root: Path, who: str) -> int:
         _person_only(who)
         from orch import config
 
+        before = routing.gateway_policy(root) or "off"
         config.set_key(root, "usage", "gateway_policy", None if args.state == "off" else args.state)
+        _setting_line(root, who, f"gateway policy: {args.state}", before, args.state)
     policy = routing.gateway_policy(root)
     return _emit(args, {"gateway_policy": policy}, POLICY_WORDS[policy])
 
