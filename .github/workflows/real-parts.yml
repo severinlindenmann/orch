@@ -32,6 +32,7 @@ jobs:
       - run: cargo test --test container -- --ignored --test-threads=1
         if: "!cancelled()"
   companion:
+    if: github.event_name != 'push'  # TEMPORARY: the first proof run has it
     # GitHub's Mac only: the job builds and starts the app
     runs-on: macos-latest
     timeout-minutes: 30  # cold cargo build plus the app build

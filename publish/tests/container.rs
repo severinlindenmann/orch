@@ -88,21 +88,10 @@ async fn container_python_and_docker_apps_deploy_redeploy_stop() {
         )
         .await;
         assert_eq!(g.status, 302);
-        let cookie = g.headers["set-cookie"]
-            .to_str()
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap()
-            .to_string();
-        let b = call(
-            &t.public,
-            "GET",
-            &format!("/a/{n}/"),
-            &[("cookie", &cookie)],
-            vec![],
-        )
-        .await;
+        // a private app is served under its own secret path, where the token link leads
+        let home = g.headers["location"].to_str().unwrap().to_string();
+        let b = call(&t.public, "GET", &home, &[], vec![]).await;
+        assert_eq!(b.status, 200, "{n}: {}", b.text());
         assert!(b.text().contains("0.0.0.0"), "{n}: {}", b.text());
         let s = t
             .api(&ws, "POST", &format!("/v1/apps/{n}/stop"), vec![])
