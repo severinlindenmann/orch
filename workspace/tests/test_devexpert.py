@@ -485,6 +485,31 @@ def test_hourly_live_check_with_one_slot_a_day_is_no_late_nightly():
     assert de.missed_nightlies(old, B, now) == []
 
 
+def test_a_nightly_started_twice_within_12_hours_is_still_checked():
+    # ORCH-5658: a second hand start of "ci (nightly)" 8 h after the first (a second look after a red night)
+    # read as "scheduled more than once a day" and turned the whole check off for that workflow
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+
+    def hand(at, rid, concl="success", status="completed"):
+        return {**ghrun("ci", "workflow_dispatch", concl, at, rid, status=status), "displayTitle": "ci (nightly)"}
+
+    def causes(runs_, t=now):
+        return [m["cause"] for m in de.missed_nightlies(runs_, B, t)]
+
+    again = hand("2026-12-20T09:00:00Z", 3)
+    old = [hand("2026-12-19T01:00:00Z", 1), hand("2026-12-20T01:00:00Z", 2)]
+    assert causes(old) == ["missing"]
+    assert causes([*old, again]) == ["missing"]
+    newer = [*old, hand("2026-12-23T01:00:00Z", 4), hand("2026-12-24T01:00:00Z", 5, concl="cancelled")]
+    assert causes(newer) == ["cancelled"]
+    assert causes([*newer, again]) == ["cancelled"]
+    stuck = [*old, again, hand("2026-12-24T01:00:00Z", 5, concl=None, status="in_progress")]
+    assert causes(stuck) == ["stuck"]
+    # the second start itself is not "8 h late", and neither is a later run of that workflow
+    assert causes([*old, again, hand("2026-12-24T09:00:00Z", 5)]) == []
+    assert causes([*old, again], datetime(2026, 12, 20, 12, 0, tzinfo=UTC)) == []
+
+
 def test_a_missed_nightly_opens_one_top_ticket_and_each_new_night_is_a_line(proj, role, starts):
     gh = FakeGH()
     gh.runs_ = [_night("2026-11-16T01:05:00Z", 1), _night("2026-11-15T01:05:00Z", 0)]
