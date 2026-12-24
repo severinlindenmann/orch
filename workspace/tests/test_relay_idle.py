@@ -146,3 +146,91 @@ def test_page_notice_of_a_browser_with_a_long_name_fits_the_page(proj, run, rel)
     n = json.loads(run("relay", "view", "--json")[1])["notice"]
     assert n.startswith('The browser "Smoke r66 browser') and "ph_" not in n and "()" not in n
     assert len(n) <= 200 and n.endswith("2 more are removed soon too.")
+
+
+# ---------- ORCH-5605: the relay unlinked this workspace (or its access key was replaced) ----------
+
+UNLINKED_ANSWER = {
+    "error": "unlinked",
+    "message": "The relay unlinked this workspace after a long time without contact. "
+    "Ask your relay admin for a new access key, then connect again.",
+}
+
+
+def unlink(rel):
+    """The relay unlinked this workspace: every call with its access key gets the relay's own 401."""
+    hooks = [(m, r"/v1/.*", lambda *_: (401, UNLINKED_ANSWER)) for m in ("GET", "POST", "PUT", "DELETE")]
+    rel.routes[0:0] = hooks
+    return hooks
+
+
+def link_again(rel, hooks):
+    rel.routes[:] = [r for r in rel.routes if r not in hooks]
+
+
+def test_an_unlinked_workspace_is_told_so_in_status_and_on_the_page(proj, run, rel):
+    connect(run, rel, [PHONE])
+    hooks = unlink(rel)
+    code, out, _ = run("relay", "status")
+    assert code == 0
+    assert "Can't reach" not in out and "go out by themselves" not in out, out
+    assert "The relay unlinked this workspace after a long time without contact." in out
+    assert "Ask your admin for a new access key, then connect again." in out
+    assert "orch relay connect --paste" in out
+    st = json.loads(run("relay", "status", "--json")[1])
+    assert st["unlinked"] is True and st["key_refused"] is True and st["reachable"] is False
+    # the page says it without a call of its own, with the one button that connects
+    view = json.loads(run("relay", "view", "--json")[1])
+    assert view["notice"].startswith("The relay unlinked this workspace")
+    assert view["notice_tone"] == "warn" and "orch relay" not in view["notice"] and len(view["notice"]) <= 200
+    assert view["header"]["status"] == {"label": "Not connected", "tone": "warn"}
+    assert view["header"]["link"] == {"label": "Connect Relay", "to": "app:settings/phone"}
+    # linked again: back to normal
+    link_again(rel, hooks)
+    code, out, _ = run("relay", "status")
+    assert code == 0 and "Connected to" in out and "unlinked" not in out
+    view = json.loads(run("relay", "view", "--json")[1])
+    assert view["header"]["status"]["label"] == "Connected" and "unlinked" not in view["notice"]
+
+
+def test_a_replaced_access_key_is_not_called_unreachable(proj, run, rel):
+    connect(run, rel, [PHONE])
+    good, rel.token = rel.token, "orn_" + "Z" * 43  # the admin replaced the access key
+    code, out, _ = run("relay", "status")
+    assert code == 0 and "Can't reach" not in out
+    assert "The relay no longer accepts this workspace's access key." in out
+    st = json.loads(run("relay", "status", "--json")[1])
+    assert st["key_refused"] is True and st["unlinked"] is False
+    rel.token = good
+    assert "Connected to" in run("relay", "status")[1]
+
+
+def test_a_401_keeps_the_waiting_messages_and_they_go_out_after_linking_again(proj, run, rel):
+    connect(run, rel, [PHONE])
+    hooks = unlink(rel)
+    save(proj, "m_aaaaaaaaaaaaaaa1", PHONE["id"], "written offline, one")
+    save(proj, "m_aaaaaaaaaaaaaaa2", PHONE["id"], "written offline, two")
+    # opening the Relay page tries to send: the 401 says nothing about the messages, so both stay
+    view = json.loads(run("relay", "view", "--json")[1])
+    assert outbox(proj) == ["m_aaaaaaaaaaaaaaa1", "m_aaaaaaaaaaaaaaa2"]
+    assert view["notice"].startswith("2 messages wait to be sent: The relay unlinked this workspace")
+    code, out, err = run("relay", "inbox")
+    assert outbox(proj) == ["m_aaaaaaaaaaaaaaa1", "m_aaaaaaaaaaaaaaa2"]
+    assert "could not be sent" not in err
+    code, out, _ = run("relay", "status")
+    assert "2 messages not sent yet: The relay unlinked this workspace" in out
+    assert "They go out once this is fixed." in out
+    # a replaced key is the same: kept
+    link_again(rel, hooks)
+    good, rel.token = rel.token, "orn_" + "Z" * 43
+    run("relay", "view", "--json")
+    assert outbox(proj) == ["m_aaaaaaaaaaaaaaa1", "m_aaaaaaaaaaaaaaa2"]
+    # linked again: they go out, in order, and nothing is left to fix
+    rel.token = good
+    view = json.loads(run("relay", "view", "--json")[1])
+    assert outbox(proj) == []
+    assert [m["id"] for m in rel.sent if m["id"].startswith("m_aaaaaaaaaaaaaaa")] == [
+        "m_aaaaaaaaaaaaaaa1",
+        "m_aaaaaaaaaaaaaaa2",
+    ]
+    assert "wait to be sent" not in view["notice"] and "unlinked" not in view["notice"]
