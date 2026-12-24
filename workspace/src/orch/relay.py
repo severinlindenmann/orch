@@ -7068,15 +7068,15 @@ def _asked_without_ticket(root: Path, msg: dict) -> dict | None:
     return e if not isinstance(had, str) or _is_general(root, had) else None
 
 
-def _typed_line(root: Path, msg: dict) -> bool:
+def _typed_line(msg: dict) -> bool:
     """ORCH-5124: a plain text a person typed for no ticket (body.via says who wrote it; the sender's own
     ticket and a reply link make it a request or an answer). Saying "a person typed it" never opens anything:
-    it only keeps the text from starting work here. Only while [workflow] chat_lines is on."""
-    from orch import config, relay_view
+    it only keeps the text from starting work here."""
+    from orch import relay_view
 
     if msg.get("type") != "text" or msg.get("ticket") or msg.get("reply_to") or _update_kind(msg["body"]):
         return False
-    return relay_view.wrote(msg["body"]) == "person" and config.chat_lines_on(root)
+    return relay_view.wrote(msg["body"]) == "person"
 
 
 def _asking_ticket(root: Path, frm: str) -> str | None:
@@ -7166,7 +7166,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
             if asked.get("by") == "person":
                 return _stays_in_chat(root, msg, who, CHAT_ANSWER_WHY)
             hit, answers = (tickets.ensure_general(root, by), True, "chat"), True
-        elif hit is None and _typed_line(root, msg):
+        elif hit is None and _typed_line(msg):
             # the one open ticket that waits on them takes it as their answer; else it is a chat line
             if (waits := _asking_ticket(root, frm)) is None:
                 return _stays_in_chat(root, msg, who, CHAT_LINE_WHY)

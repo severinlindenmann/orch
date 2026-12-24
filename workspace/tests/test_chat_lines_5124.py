@@ -6,7 +6,7 @@ For everyone:
    helper. A helper asked: the Chat helper gets it.
 2. After Work on it / Allow this task the ticket no longer says that sending is not allowed.
 
-Behind `workflow.chat_lines` (off until the owner decides):
+Typed lines (the owner picked this for everyone, no switch):
 3. A line a person typed for no ticket stays a chat line: no ticket, no card, no helper, Move under it.
 4. While exactly one open ticket here waits on that workspace, the typed line is its answer and lands there.
 A helper's text, a file and anything sent for a ticket stay requests.
@@ -38,10 +38,6 @@ def _cards(proj) -> list[dict]:
 
 def _typed(rel, mid, text="Is the car ready on Friday?", **kw):
     rel.inbox.append(msg(mid, "text", {"text": text, "via": "dashboard"}, **kw))
-
-
-def _on(run):
-    assert run("config", "set", "workflow.chat_lines", "on", "--by", ME)[0] == 0
 
 
 # ------------------------------------------------------------------ 1: the answer to a text with no ticket
@@ -112,29 +108,11 @@ def test_a_reply_link_to_nothing_we_sent_is_a_new_request_as_before(proj, run, r
     assert len(_requests(proj)) == 1 and len(_cards(proj)) == 1
 
 
-# ------------------------------------------------------------------ 3: a typed line, behind the switch
+# ------------------------------------------------------------------ 3: a typed line
 
 
-def test_the_switch_is_off_until_turned_on(proj, run, rel):
-    assert config.chat_lines_on(proj) is False
-    assert run("config", "get", "workflow.chat_lines")[1].strip().endswith("False")
-    assert run("config", "set", "workflow.chat_lines", "maybe", "--by", ME)[0] != 0
-    _on(run)
-    assert config.chat_lines_on(proj) is True
-    assert run("config", "set", "workflow.chat_lines", "off", "--by", ME)[0] == 0
-    assert config.chat_lines_on(proj) is False
-
-
-def test_off_a_typed_line_is_a_new_request_as_before(proj, run, rel):
+def test_a_typed_line_stays_a_chat_line(proj, run, rel):
     connect(run, rel)
-    _typed(rel, "m_line512400000001")
-    assert "waiting for your OK" in run("relay", "inbox")[1]
-    assert len(_requests(proj)) == 1 and len(_cards(proj)) == 1
-
-
-def test_on_a_typed_line_stays_a_chat_line(proj, run, rel):
-    connect(run, rel)
-    _on(run)
     _typed(rel, "m_line512400000002")
     _typed(rel, "m_line512400000003", "Thanks, see you then")
     out = run("relay", "inbox")[1]
@@ -155,9 +133,8 @@ def test_on_a_typed_line_stays_a_chat_line(proj, run, rel):
         ({"text": "Please check our invoice", "via": "dashboard"}, {"ticket": "t_theirs01"}),  # for a ticket
     ],
 )
-def test_on_a_helpers_text_and_one_sent_for_a_ticket_stay_requests(proj, run, rel, body, kw):
+def test_a_helpers_text_and_one_sent_for_a_ticket_stay_requests(proj, run, rel, body, kw):
     connect(run, rel)
-    _on(run)
     rel.inbox.append(msg("m_line512400000004", "text", body, **kw))
     assert "waiting for your OK" in run("relay", "inbox")[1]
     assert len(_requests(proj)) == 1 and len(_cards(proj)) == 1
@@ -165,7 +142,6 @@ def test_on_a_helpers_text_and_one_sent_for_a_ticket_stay_requests(proj, run, re
 
 def test_move_makes_a_ticket_of_a_chat_line_when_the_person_wants_one(proj, run, rel):
     connect(run, rel)
-    _on(run)
     _typed(rel, "m_line512400000005", "Can you look at the brakes too?")
     run("relay", "inbox")
     res = inbox_chat.move(proj, "m_line512400000005", "new", by=ME)
@@ -178,9 +154,8 @@ def test_move_makes_a_ticket_of_a_chat_line_when_the_person_wants_one(proj, run,
 # ------------------------------------------------------------------ 4: the ticket that waits takes it
 
 
-def test_on_a_typed_line_reaches_the_one_ticket_that_waits_on_them(proj, run, rel, new_ticket):
+def test_a_typed_line_reaches_the_one_ticket_that_waits_on_them(proj, run, rel, new_ticket):
     connect(run, rel)
-    _on(run)
     tid = new_ticket("Offer for the Golf")
     assert run("relay", "send", PEER, "Do you want winter tyres?", "--ticket", tid, "--by", "agent:x")[0] == 0
     _typed(rel, "m_line512400000006", "Yes, winter tyres please")
@@ -193,9 +168,8 @@ def test_on_a_typed_line_reaches_the_one_ticket_that_waits_on_them(proj, run, re
     assert _requests(proj) == [] and _cards(proj) == []
 
 
-def test_on_two_waiting_tickets_are_a_guess_so_it_stays_a_chat_line(proj, run, rel, new_ticket):
+def test_two_waiting_tickets_are_a_guess_so_it_stays_a_chat_line(proj, run, rel, new_ticket):
     connect(run, rel)
-    _on(run)
     for title in ("Offer for the Golf", "Offer for the Polo"):
         tid = new_ticket(title)
         assert (
@@ -204,15 +178,6 @@ def test_on_two_waiting_tickets_are_a_guess_so_it_stays_a_chat_line(proj, run, r
     _typed(rel, "m_line512400000007", "Yes please")
     assert "stays in Chat: a line a person typed" in run("relay", "inbox")[1]
     assert relay.pickups(proj) == [] and _requests(proj) == []
-
-
-def test_off_a_typed_line_does_not_reach_the_waiting_ticket(proj, run, rel, new_ticket):
-    connect(run, rel)
-    tid = new_ticket("Offer for the Golf")
-    assert run("relay", "send", PEER, "Do you want winter tyres?", "--ticket", tid, "--by", "agent:x")[0] == 0
-    _typed(rel, "m_line512400000008", "Yes, winter tyres please")
-    assert "waiting for your OK" in run("relay", "inbox")[1]
-    assert len(_requests(proj)) == 1
 
 
 # ------------------------------------------------------------------ 2: the sentence after Work on it
@@ -244,10 +209,9 @@ def test_after_no_the_old_sentence_stays(proj, run, rel):
     assert "Not allowed by this answer: publishing, sending, anything outside" in block
 
 
-def test_on_a_ticket_that_only_answered_them_does_not_take_the_typed_line(proj, run, rel, new_ticket):
+def test_a_ticket_that_only_answered_them_does_not_take_the_typed_line(proj, run, rel, new_ticket):
     """The ticket made for their earlier request answered them and stays open: it waits for nothing."""
     connect(run, rel)
-    _on(run)
     old, tid = new_ticket("From them: an earlier request"), new_ticket("Offer for the Golf")
     assert (
         run("relay", "send", PEER, "The scan is fixed since Monday.", "--ticket", old, "--by", "agent:x")[0]
@@ -260,9 +224,8 @@ def test_on_a_ticket_that_only_answered_them_does_not_take_the_typed_line(proj, 
     assert row["ticket"] == tid and row["rule"] == "waiting"
 
 
-def test_on_an_answered_question_waits_no_more(proj, run, rel, new_ticket):
+def test_an_answered_question_waits_no_more(proj, run, rel, new_ticket):
     connect(run, rel)
-    _on(run)
     tid = new_ticket("Offer for the Golf")
     assert run("relay", "send", PEER, "Do you want winter tyres?", "--ticket", tid, "--by", "agent:x")[0] == 0
     _typed(rel, "m_line512400000010", "Yes, winter tyres please")

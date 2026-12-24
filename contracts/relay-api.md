@@ -91,11 +91,11 @@ nothing. It is a display hint and never a right: the receiver's Chat folds a lon
 first, then Details) and shows a person's as written. A text without it, or with any other value, is treated as
 before (folded when long); an older receiver ignores the field. Example body: `{"text": "…", "via": "helper"}`.
 
-ORCH-5124 (additive, no new field): a receiver with `[workflow] chat_lines` on also reads `via: "dashboard"` on a
+ORCH-5124 (additive, no new field): a receiver also reads `via: "dashboard"` on a
 text with no `ticket` and no `reply_to` as "a person typed this in Chat" and keeps it a line of the conversation
 (no ticket, no card, no helper, no `Passed on` receipt; `Read` follows as usual), or passes it to the one ticket
-of its own that waits for an answer from the sender. It is still never a right: claiming it only keeps a text from
-starting work on the other side. A sender sets `dashboard` only for words a person wrote (the dashboard's Chat,
+of its own that waits for an answer from the sender (as a reply link to that ticket's question would). It never
+makes a new ticket, a card or a right: the only work it can continue is a ticket that itself asked the sender. A sender sets `dashboard` only for words a person wrote (the dashboard's Chat,
 `orch chat send`, a person's own `orch relay send`); a text without the field, or with `helper`, is handled as
 before on every receiver.
 

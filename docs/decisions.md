@@ -565,3 +565,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
   and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
   or was moved through sync waits for a person (`orch run start`, or its status set here again).
+- 2026-12-24 (ORCH-5124, owner): **a chat between two workspaces stays a chat, for everyone.** A line a person
+  types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
+  a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
+  file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).

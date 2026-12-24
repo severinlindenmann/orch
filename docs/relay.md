@@ -133,10 +133,6 @@ What works today and stays: the whole text in the conversation, Delivered / Read
 card for real requests, Always for a workspace you trust, and answers to a ticket's question landing on that
 ticket.
 
-Chat lines and the typed answer are behind one switch while the owner decides: `orch config set
-workflow.chat_lines on` (off: a typed line is a request, as before). The answer landing in Chat is on for
-everyone.
-
 ## Webhooks
 
 A webhook is a private web address for this workspace. GitHub, a payment service or a form calls it, and the call
@@ -259,7 +255,7 @@ message (`orch relay pickups`). Status updates and group copies are not passed o
 Two kinds of text reach no ticket and still make none (ORCH-5124, "A chat line, a request, an answer" above): the
 answer (`reply_to`) to a text this workspace sent for no ticket lands in Chat (a person asked: it stays a line of
 the conversation, no pickup; a helper asked: the Chat ticket, rule `chat`, "answer to a message sent with no
-ticket"); and, with `[workflow] chat_lines` on, a text whose `body.via` says a person typed it, with no `ticket` and
+ticket"); and a text whose `body.via` says a person typed it, with no `ticket` and
 no `reply_to`, stays a chat line (the Sorted list's `chat` line with no ticket, no pickup, no receipt), or lands on
 the one open ticket whose newest text to that workspace asks for something and has no answer yet (rule `waiting`).
 Any other message that reaches no ticket here, with or without a file, is a new request (ORCH-2575, files ORCH-4702): core makes a ticket of its own for it ("From

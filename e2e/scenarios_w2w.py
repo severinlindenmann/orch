@@ -875,20 +875,20 @@ def flow_chat(e):
     1. For everyone: the answer to a text sent for no ticket lands in the asking side's Chat, as the answer, and
        makes no new request ticket and no Work on it card there: a text Personal's person typed in Chat, and one
        its helper sent with `orch relay send --no-ticket`.
-    2. With `workflow.chat_lines` on: a line a person types stays a chat line on the other side (no ticket, no
+    2. A line a person types stays a chat line on the other side (no ticket, no
        card, no helper, Move under it), in both directions; and while one ticket there waits for an answer from
        that workspace, the typed line lands on that ticket and its helper gets it."""
     n = net(e)
     i = n.ids
 
-    # 1a. Personal's person types in Chat; Fernscout works on it (the old way: the switch is off) and answers
+    # 1a. Personal's person types in Chat; Fernscout's helper answers that line (its reply link)
     before = _real(n, P)
     q1 = e.orchj(P, "chat", "send", i[F], "CHAT1 The plant scan shows no ferns since Monday.", by="human:e2e")
     check(q1.get("state") == "delivered" and q1.get("relay_id"), f"the typed text did not go out: {q1}")
     n.tick(F)
-    asked = _work_on_it(n, F)
-    check(asked["title"].startswith("From Personal: CHAT1"), f"off: a typed line is a request as before: {asked['title']}")
-    n.tick(F)
+    check(not _request_cards(n, F), f"the typed question is a request at Fernscout: {_request_cards(n, F)}")
+    e.orchj(F, "relay", "send", i[P], "Answer from Fernscout: CHAT1 the scanner was off.", "--reply-to", q1["relay_id"],
+            "--no-ticket", by="agent:e2e")
     n.tick(P)
     th = n.thread(P, F)
     back = [m for m in th if m.get("reply_to") == q1["relay_id"] and "CHAT1" in str(m.get("text"))]
@@ -914,9 +914,7 @@ def flow_chat(e):
     rec = _picked(n, P).get(back[0]["id"]) or {}
     check(rec.get("general") is True, f"the answer to the helper's text was not picked up in Chat: {rec}")
 
-    # 2. chat lines on, on both sides
-    for ws in (P, F):
-        e.orch(ws, "config", "set", "workflow.chat_lines", "on", by="human:e2e")
+    # 2. typed lines
     try:
         at_f, runs_f = _real(n, F), len(n.log(F, "prompt"))
         l3 = e.orchj(P, "chat", "send", i[F], "CHAT3 The moss photos are in the shared folder now.", by="human:e2e")
@@ -947,7 +945,7 @@ def flow_chat(e):
 
         # the ticket that waits takes the typed answer: Fernscout's helper asks from a ticket, Personal's person
         # answers by typing in Chat
-        # Fernscout's person closes the two requests its helper answered: an open ticket whose last text to
+        # Fernscout's person closes the request its helper answered: an open ticket whose last text to
         # Personal asks for something would wait for an answer too, and two waiting tickets are a guess
         for t in n.tickets(F):
             if t["title"].startswith(("From Personal: CHAT1", "From Personal: CHAT2")) and t["status"] not in ("done", "dropped"):
@@ -967,8 +965,6 @@ def flow_chat(e):
         rec = _picked(n, F).get(l6["relay_id"]) or {}
         check(rec.get("ticket") == f2 and rec.get("rule") == "waiting", f"where the typed answer went: {rec}")
     finally:
-        for ws in (P, F):
-            e.orch(ws, "config", "set", "workflow.chat_lines", "off", by="human:e2e", ok=False)
         # Personal's person says No to the one request that is left, so no card waits for a later flow
         for t in n.tickets(P):
             for q in t.get("questions") or []:
@@ -976,7 +972,7 @@ def flow_chat(e):
                     e.person(P, "answer", t["id"], q["id"], "No, just answer them", ok=False)
         n.tick(P)
     return ("the answer to a text with no ticket (typed in Chat, and relay send --no-ticket) is in Chat with no ticket "
-            "and no card; with chat lines on a typed line stays a chat line both ways, Move makes a ticket, and the "
+            "and no card; a typed line stays a chat line both ways, Move makes a ticket, and the "
             "typed answer reaches the one ticket that waits")
 
 
@@ -984,22 +980,10 @@ def flow_chat(e):
 def flow_chat_ui(e):
     """ORCH-5124, the click-through: two people talk in the Chat of two real dashboards (Personal and Fernscout)
     over the local relay. Personal's person types a line, Fernscout's person reads it and types back, Personal
-    answers. With `workflow.chat_lines` on, both conversations show the three lines and nothing else: no ticket,
+    answers. Both conversations show the three lines and nothing else: no ticket,
     no New request card on Home, no helper run; then Fernscout's person presses Move > New ticket under the first
     line and it becomes a ticket with no card. Pictures at 1280, 1920 and 390 go to $E2E_SHOTS (after-*.png). Needs node
     and Playwright."""
-    return _chat_ui(e, now=False)
-
-
-@scenario("MSG-CHAT-NOW", local_only=True)
-def flow_chat_now(e):
-    """ORCH-5124: the same conversation in the same two dashboards with the switch off, as it comes: every typed
-    line is a ticket with a Work on it card on the other side (two at Fernscout, one at Personal). It guards the
-    default until the owner decides, and takes the Now pictures (now-*.png in $E2E_SHOTS)."""
-    return _chat_ui(e, now=True)
-
-
-def _chat_ui(e, now: bool) -> str:
     import os
 
     from scenarios_look import browser_half, find_node, find_pw_dir
@@ -1008,7 +992,7 @@ def _chat_ui(e, now: bool) -> str:
         raise lib.Skip("node + playwright not available (set PW_DIR to a node_modules folder)")
     n = net(e)
     i = n.ids
-    shots, mode = os.environ.get("E2E_SHOTS", ""), "now" if now else "after"
+    shots, mode = os.environ.get("E2E_SHOTS", ""), "after"
     if shots:
         Path(shots).mkdir(parents=True, exist_ok=True)
     lines = ["UI1 Is the plant scan ready by Friday?", "UI2 Yes, Friday at noon.", "UI3 Good, I will tell the garden team."]
@@ -1027,8 +1011,6 @@ def _chat_ui(e, now: bool) -> str:
         for ws in (P, F):
             rc, out, err = e.addon_add(ws, "dashboard")
             check(rc == 0, f"{ws}: addon add dashboard: {(err or out)[-300:]}")
-            if not now:  # Now leaves the switch alone: off is how it comes
-                e.orch(ws, "config", "set", "workflow.chat_lines", "on", by="human:e2e")
             e.orch(ws, "start", "--no-open")
             e.sh(["orch", "automation", "stop"], cwd=e.ws(ws))  # every pass stays a step of the scenario
             urls[ws] = next((a["url"] for r in e.orchj(ws, "status") for a in r["addons"] if a["addon"] == "dashboard"), "")
@@ -1048,10 +1030,6 @@ def _chat_ui(e, now: bool) -> str:
             said = [ln["text"] for ln in seen["lines"] if ln["text"] in lines]
             check(said == lines, f"{who}'s conversation is not the three lines in order: {[ln['text'] for ln in seen['lines']]}")
         made = {ws: sorted(t["title"] for t in n.tickets(ws) if t["id"] in _real(n, ws) - at[ws]) for ws in (P, F)}
-        if now:
-            check(len(_request_cards(n, F)) == 2 and len(_request_cards(n, P)) == 1,
-                  f"off: each typed line is a request with a card: {_request_cards(n, F)} {_request_cards(n, P)}")
-            return f"Now (switch off): the three typed lines made {len(made[F])} tickets at Fernscout and {len(made[P])} at Personal, each with a Work on it card"
         check(not made[P] and not made[F], f"typed lines made tickets: {made}")
         check(not _request_cards(n, P) and not _request_cards(n, F), "typed lines made a New request card")
         check(all(len(n.log(ws, "prompt")) == runs[ws] for ws in (P, F)), "a typed line started a helper")
@@ -1071,7 +1049,6 @@ def _chat_ui(e, now: bool) -> str:
     finally:
         for ws in (P, F):
             e.sh(["orch", "stop", "--all"], cwd=e.ws(ws))
-            e.orch(ws, "config", "set", "workflow.chat_lines", "off", by="human:e2e", ok=False)
             for t in n.tickets(ws):  # no card waits for a later flow
                 for q in t.get("questions") or []:
                     if q.get("kind") == "relay:request" and q.get("answer") is None:
