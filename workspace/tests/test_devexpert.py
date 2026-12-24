@@ -491,7 +491,8 @@ def test_a_nightly_started_twice_within_12_hours_is_still_checked():
     now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 
     def hand(at, rid, concl="success", status="completed"):
-        return {**ghrun("ci", "workflow_dispatch", concl, at, rid, status=status), "displayTitle": "ci (nightly)"}
+        run = ghrun("ci", "workflow_dispatch", concl, at, rid, status=status)
+        return {**run, "displayTitle": "ci (nightly)"}
 
     def causes(runs_, t=now):
         return [m["cause"] for m in de.missed_nightlies(runs_, B, t)]
