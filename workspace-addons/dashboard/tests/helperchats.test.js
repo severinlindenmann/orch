@@ -278,3 +278,9 @@ test('a live card in yesterday\'s chat has Show, Copy and Delete, and the chat i
   assert.equal(reads, 3, 'a failed read is not repeated on every draw');
   assert.equal(c.hcMessages(cid).length, 2);
 });
+
+test('ORCH-5123: No chats yet only when nothing is listed below', () => {
+  const c = context();
+  assert.match(c.hcList().textContent, /No chats yet/);
+  assert.doesNotMatch(c.hcList(true).textContent, /No chats yet/);
+});

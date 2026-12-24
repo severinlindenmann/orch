@@ -97,7 +97,7 @@ function hcListRow(c, open) {
     busy ? h('span', {className:'chat-hist-dot working', role:'img', 'aria-label':'Your helper is working'}) : null,
     chatText('span', 'truncate grow', c.title), draft ? chatText('span', 'meta chat-hist-draft', 'Draft') : null, hcChip(c.made));
 }
-function hcList() {
+function hcList(below = false) {
   const open = hcSelected(), q = String(chatUi.search || '').trim().toLowerCase();
   const rows = hcRows().filter(c => !q || String(c.title).toLowerCase().includes(q));
   const pinned = rows.filter(c => c.pinned), rest = rows.filter(c => !c.pinned), parts = [];
@@ -108,7 +108,7 @@ function hcList() {
     if (day !== last) { parts.push(h('h2', {className:'chat-hist-day', 'data-key':'hc-day-' + day}, day)); last = day; }
     parts.push(hcListRow(c, open));
   }
-  if (!hcRows().length) parts.push(chatText('p', 'meta chat-hist-none', 'No chats yet. Your chats show up here, the newest on top.'));
+  if (!hcRows().length) { if (!below) parts.push(chatText('p', 'meta chat-hist-none', 'No chats yet. Your chats show up here, the newest on top.')); }
   else if (!rows.length) parts.push(h('p', {className:'meta chat-hist-none', role:'status'}, 'No chats found for “' + clean(chatUi.search) + '”. ',
     h('button', {type:'button', className:'btn ghost sm', 'data-hc':'search-clear'}, 'Show all chats')));
   return h('nav', {className:'chat-hist-list', 'aria-label':'Your chats', 'data-key':'hc-list'}, parts);
@@ -118,7 +118,9 @@ chatList = function () {
   const aside = hcListWithoutChats();
   if (!state?.chat || !Array.isArray(state.chat.chats) || !aside?.querySelector) return aside;
   const helper = aside.querySelector('[data-key="row-chat"]');
-  helper?.replaceWith(hcList());
+  // "No chats yet" only when nothing is listed below either (or still loading there)
+  const below = [...aside.querySelectorAll('.chat-list-row')].some(r => r !== helper) || !!aside.querySelector('[data-key="dm-pending"]');
+  helper?.replaceWith(hcList(below));
   // New chat starts a chat with your helper; workspaces and groups keep their own way in (the list below)
   const add = aside.querySelector('[data-key="new-chat"]');
   if (add) { add.removeAttribute('data-chat-action'); add.setAttribute('data-hc', 'new'); }

@@ -648,7 +648,7 @@ def _peer_items(
         if e.get("update") in ("result", "failure"):
             item["auto"] = True
         pid = e["to"]
-        name = relay.name_of(root, pid)
+        name = relay._shown_name(root, pid, "them")
         if e["type"] == "file":
             item["file"] = {"name": line, **({"size": str(e["extra"])} if e.get("extra") else {})}
         elif e["type"] in ("delegate", "start"):

@@ -418,3 +418,22 @@ test('ORCH-3017: our message shows Read, then Answered with a link to the reply;
   assert.match(view, /message-m_them000000000001-answers/);
   assert.doesNotMatch(view, /message-m_them000000000002-answers/);  // a reply to something unknown says nothing
 });
+
+test('ORCH-5123: a removed workspace keeps its conversation and says why nobody writes there', () => {
+  const c = context();
+  vm.runInContext(`chatDm.contacts = [{ws:'${WS}',name:'Home',can:{chat:false},gone:true,count:2}];
+    chatDm.threads.set('${WS}', {messages:[{id:'1',by:'${WS}',text:'the red bike is ready'},{id:'2',by:'you',text:'lost',state:'failed'}]});`, c);
+  const view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /the red bike is ready/);
+  assert.match(view, /Nobody can write here now, because this workspace is no longer in your list/);
+  assert.match(view, /Not sent\./);
+  assert.doesNotMatch(view, /textarea|Try again|Check the connection|not in your contacts/);
+  assert.match(JSON.stringify(c.chatList()), /row-ws_/);
+});
+test('ORCH-5123: a text waiting for the relay says Not sent yet, not Sending', () => {
+  const c = context();
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[{id:'1',by:'you',text:'hi',state:'sending',status:{label:'Not sent yet',tone:'warn'}}]});`, c);
+  const view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /Not sent yet/);
+  assert.doesNotMatch(view, /Sending/);
+});

@@ -3556,7 +3556,7 @@ def _chat_fingerprint(root: Path) -> tuple:
     # who can be messaged changes when an add-on is turned on or off or a connection is made: the add-on list and
     # the connection files in .orch/secrets (time and size only, never read). Without them a contacts list read
     # before the connection stayed for CHAT_TTL and a ticket chat showed no + Add (ORCH-1652).
-    paths = [root / ".orch" / "addons.json"]
+    paths = [root / ".orch" / "addons.json", root / ".agents" / "skills" / "orch-relay" / "workspaces.json"]
     try:
         with os.scandir(root / ".orch" / "secrets") as it:
             paths += [Path(e.path) for e in it if e.name.endswith(".json")]

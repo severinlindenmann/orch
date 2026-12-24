@@ -1194,3 +1194,25 @@ def test_an_imported_reply_keeps_what_it_answers(dm):
     )
     (m,) = chat.dm_sync(root, WS)["messages"]
     assert m["reply_to"] == "m_ours000000000001"
+
+
+def test_conversation_stays_readable_when_the_pair_is_taken_away(dm, monkeypatch):
+    """ORCH-5123: no longer listed: the thread stays, marked gone, under its last name; nothing goes there."""
+    root, directory = dm
+    monkeypatch.setattr(relay, "send_text", lambda *a: {"id": "m_0000000000000001", "sent": False})
+    chat.dm_send(root, WS, "hello")
+    directory["workspaces"] = []
+    (gone,) = chat.contacts(root)
+    assert (gone["ws"], gone["name"], gone["gone"], gone["count"]) == (WS, "Home", True, 1)
+    assert not any(gone["can"].values())
+    assert [m["text"] for m in chat.dm_conversation(root, WS)["messages"]] == ["hello"]
+    assert chat.dm_mark_read(root, WS)["workspace"] == WS
+    with pytest.raises(Refused, match="You may not message Home"):
+        chat.dm_send(root, WS, "still there?")
+    assert chat._contacts_list(root) == []  # never offered to the helper or a picker
+
+
+def test_a_workspace_never_written_with_is_not_kept(dm):
+    root, directory = dm
+    directory["workspaces"] = []
+    assert chat.contacts(root) == []
