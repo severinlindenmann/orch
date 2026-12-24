@@ -76,7 +76,8 @@
     const whyLine = el('p', 'start-why');
     whyLine.hidden = true;
     /* o.fix(reason): the page's one way out of a greyed start (ORCH-3732: the Sign in button of a helper tool that
-       needs it), shown under the reason; null when the reason has none (already in line, no tool) */
+       needs it), shown under the reason; null when the reason has none (already in line, no tool). The inline choice (the
+       Live panel) has no main button, so it shows it under the first line with that reason (ORCH-4886). */
     const fixSlot = el('span', 'start-fix');
     fixSlot.hidden = true;
     host.replaceChildren(wrap, whyLine, fixSlot);
@@ -99,6 +100,16 @@
       const p = S.places(o.runs, o.settings, o.line);
       return Object.assign({starting: starter.starting(o.ticket), running: !!o.running, inLine: !!S.inLine(p, o.ticket), tools: pickOf().tools, unavailable:unavailable(extra?.how, extra?.row)}, extra || {});
     };
+    let fixedNow = new Set(); /* the reasons whose way out this draw of the inline choice already shows: once each */
+    function inlineFix(reason, box) {
+      if (!o.inline || typeof o.fix !== 'function' || fixedNow.has(reason)) return;
+      const fix = o.fix(reason);
+      if (!fix) return;
+      fixedNow.add(reason);
+      const slot = el('span', 'start-fix');
+      slot.append(fix);
+      box.append(slot);
+    }
     /* A greyed button and its reason: the reason is a visible line, tied to the button with aria-describedby. */
     function greyable(btn, reason, box) {
       if (!reason) return btn;
@@ -107,6 +118,7 @@
       w.id = me + '-why-' + (box.children.length + 1);
       btn.setAttribute('aria-describedby', w.id);
       box.append(w);
+      inlineFix(reason, box);
       return btn;
     }
     /* A small picker (owner, ORCH-484: tool and model as two small selects; the kit's select.js dresses them). */
@@ -150,6 +162,7 @@
       return li;
     }
     function body() {
+      fixedNow = new Set();
       /* while the list loads, Continue shows only when the page does not know the ticket never ran (o.hasSessions) */
       const v = view(), lastRow = S.last(v.rows), hasLast = !!lastRow || (v.state === 'loading' && o.hasSessions !== false), name = o.name || 'this ticket';
       const p = S.places(o.runs, o.settings, o.line), at = S.inLine(p, o.ticket);
@@ -243,7 +256,7 @@
       main.dataset.start = hasLast ? 'continue' : 'fresh';
       main.addEventListener('click', () => { if (hasLast) go([['run.start', {ticket: o.ticket}]], 'continue'); else { const pk = pickOf(); go(S.freshOps(o.ticket, pk, pk.tools.usual, pk.cur), 'fresh'); } });
       const reason = hasLast ? S.why('continue', ctx()) : S.why('fresh', ctx({how: 'fresh'}));
-      if (reason) { main.disabled = true; row.append(main, el('p', 'start-why', reason)); } else row.append(main);
+      if (reason) { main.disabled = true; row.append(main, el('p', 'start-why', reason)); inlineFix(reason, row); } else row.append(main);
       if (hasLast) {
         const fl = attr(el('button', 'btn ghost sm live-why-link', 'Fresh start…'), {type: 'button', 'aria-expanded': String(freshOpen)});
         fl.dataset.key = 'start-fresh-link';
