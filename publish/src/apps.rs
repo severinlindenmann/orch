@@ -144,8 +144,8 @@ pub(crate) async fn rm_tree(p: &FsPath) {
 }
 
 /// Version folders (`v<8>`, `.step-v<8>`) under the apps folder that no app row names (ORCH-5032). An app's data
-/// folder and anything else is never listed. A database that cannot be read, or a row whose own folder is not
-/// there, lists nothing.
+/// folder and anything else is never listed. A database that cannot be read lists nothing; an app whose row names a
+/// folder that is not there is left alone, and so is one with data but no row (it was live once: an older database).
 pub(crate) fn leftover_folders(st: &State) -> Vec<PathBuf> {
     let Ok(rows) = db::all_apps(&st.db.lock().unwrap()) else {
         return Vec::new();
@@ -176,6 +176,11 @@ pub(crate) fn leftover_folders(st: &State) -> Vec<PathBuf> {
                     continue;
                 }
             },
+            // the data folder is made when a deploy goes live: with no row, this database is older than the app
+            None if root.join("data").exists() => {
+                tracing::warn!(app = ?app.file_name(), "an app with data that the database does not know; left as it is");
+                continue;
+            }
             None => None,
         };
         let Ok(entries) = std::fs::read_dir(&root) else {

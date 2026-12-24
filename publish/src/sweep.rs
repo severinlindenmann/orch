@@ -98,7 +98,8 @@ const LEFTOVER_AFTER: std::time::Duration = std::time::Duration::from_secs(3600)
 /// that never switched (up to 500 MB each) and stored files with no row (`.part` uploads: `files::remove_parts`). Only at start, before any request is taken,
 /// so no deploy or upload runs. It deletes only what the database clearly does not name:
 /// - nothing at all when the database has no workspace (a new or lost one, while the folders are still there);
-/// - nothing of an app whose row names a folder that is not there (an older database, or a moved apps folder).
+/// - nothing of an app whose row names a folder that is not there (an older database, or a moved apps folder);
+/// - nothing of an app with data but no row (made after the backup an older database came from).
 ///
 /// Returns how many folders and files went and their bytes.
 pub async fn leftovers_at_start(st: &State, now: std::time::SystemTime) -> (usize, u64) {
