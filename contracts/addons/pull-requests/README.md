@@ -191,7 +191,9 @@ under the ticket's Details; set with `orch ticket set <ticket> pull-requests.mer
 - `orch pull-requests tend [--json]`: one pass, no AI call. For every ticket with the switch on, each open pull
   request reference (not recorded merged or closed) that GitHub shows open and not a draft, and that no unanswered
   Merge card on any ticket names, is added to the queue (`by = "agent:merge-when-green"`, `ticket` = that ticket);
-  the runner is started when something was added. Tickets unreadable: nothing is queued (refused). Switch off: a
+  the runner is started when something was added, and in every pass while entries are in line and no runner is alive
+  (a computer restart killed it), except after a runner that gave up on repeated errors (file `runner.gave-up`: the
+  next entry put in line starts one). Tickets unreadable: nothing is queued (refused). Switch off: a
   `waiting` entry this switch added for that ticket is taken out; a `running` one finishes its round.
   Prints `{"added": [url], "removed": [url], "skipped": [[url, why]]}`.
 - Not every minute again: `switch.json` remembers per pull request the commit put in line (`head`, `tries`, `at`).

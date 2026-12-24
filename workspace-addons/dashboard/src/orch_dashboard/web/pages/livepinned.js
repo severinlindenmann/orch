@@ -51,7 +51,7 @@ function livePinDone(q, me = '') {
   else if (run) said = 'answered: ' + livePinCut(q.answer, 40);
   else said = 'answered: ' + livePinCut(q.answer, 60);
   const lead = !person ? 'Answered for you: ' + livePinCut(q.answer, 60) : (name || 'You') + ' ' + said;
-  const where = person && q.via === 'phone' ? ' · on the phone' : q.via === 'relay' ? ' · in another workspace' : '';
+  const where = person && q.via === 'phone' ? ' · on ' + (String(q.device || '').trim() || 'the phone') : q.via === 'relay' ? ' · in another workspace' : '';
   return {w:'d', at, text:lead + where, ask:livePinCut(q.text), who:person ? name : ''};
 }
 // What a command row says it is: a "!" line, a Run once of a card, or a command a helper ran without asking.

@@ -589,6 +589,9 @@ test('ORCH-4701: a long answer in your own words is your message, whole; a picke
   const q = answer => ({id:'q1', text:'Which colour?', answer, answered_by:'human:lume', answered_at:'2026-12-22T09:00:00Z'});
   const rows = plain(C.liveChatModel({questions:[q(long), {...q('Blue'), id:'q2'}]}, 'human:lume'));
   assert.deepEqual(rows.map(r => [r.w, r.text, r.ask]), [['y', long, 'Which colour?'], ['d', 'You answered: Blue', 'Which colour?']]);
+  // ORCH-4722: an answer from a phone names it, also when it shows as your own message
+  const phone = o => plain(C.liveChatModel({questions:[{...q(long), ...o}]}, 'human:lume'))[0].phone;
+  assert.deepEqual([phone({via:'phone', device:'Viki iPhone'}), phone({via:'phone'}), phone({via:'dashboard'})], ['Viki iPhone', 'the phone', '']);
 });
 
 test('ORCH-4701: only the own helper\'s line written on this computer can offer a command to run; all else is text', () => {

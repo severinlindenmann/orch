@@ -1423,7 +1423,26 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             runs._write(root, rec)
     if items:
         runs.notify_working(root)
-    return input_text(items), len(items)
+    return input_text(items) + _still_open(root, tid, items), len(items)
+
+
+def _still_open(root: Path, tid: str, items: list[dict]) -> str:
+    """ORCH-4722: a person's new words can settle a question that is still open. The helper that reads them is
+    told which ones were asked before, so it takes an outdated one back instead of leaving it on the list."""
+    times = [str(i.get("at") or "") for i in items if str(i.get("by") or "").startswith("human:")]
+    if not times:
+        return ""
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        t = tickets.load(root, tid)
+        ids = set(tickets._open_questions(t))
+        old = [q for q in t["questions"] if q["id"] in ids and str(q.get("asked_at") or "") < max(times)]
+        if old:
+            rows = "\n".join(f"- {q['id']}: {clean(' '.join(str(q['text']).split()))}" for q in old)
+            return (
+                f"\n\nStill open for the person, asked before this:\n{rows}\nIf the new input settles one: "
+                f'orch ask {t.get("key") or tid} --take-back <q> "<why>"'
+            )
+    return ""
 
 
 def notice_context(root: Path, tid: str | None, run: str | None, payload: dict | None) -> str | None:
@@ -2475,7 +2494,10 @@ def _asked(q: dict) -> str:
 
 
 def _answer_words(root: Path, tid: str, q: dict) -> str:
-    return f"Answer to your question {q['id']} on {ref(root, tid)}{_asked(q)}: {q['answer']}"
+    phone = tickets.answered_device(q)
+    return f"Answer to your question {q['id']} on {ref(root, tid)}{_asked(q)}: {q['answer']}" + (
+        f" (answered on the phone {phone})" if phone else ""
+    )
 
 
 def _pass_to_asker(root: Path, tid: str, target: str, q: dict, by: str, wait: bool) -> dict | None:

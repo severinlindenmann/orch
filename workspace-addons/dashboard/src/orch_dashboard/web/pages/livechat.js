@@ -204,7 +204,7 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = [], events
     if (q.answer == null) continue;
     const line = done ? done(q, me) : null, said = clean0(q.answer);
     // an answer in the person's own words is their message, whole, with the question it answers (ORCH-4701)
-    if (line && said.length > 60 && /^human:/.test(String(q.answered_by || '')) && q.card?.kind !== 'run') rows.push({w:'y', text:said, at:line.at, who:line.who, ask:line.ask});
+    if (line && said.length > 60 && /^human:/.test(String(q.answered_by || '')) && q.card?.kind !== 'run') rows.push({w:'y', text:said, at:line.at, who:line.who, ask:line.ask, phone:q.via === 'phone' ? clean0(q.device) || 'the phone' : ''});
     else if (line) rows.push(line);
   }
   for (const e of Array.isArray(t.history) ? t.history : []) {
@@ -997,7 +997,7 @@ function liveChatRow(r, tid = '') {
     ...(r.w === 'h' && fold.fold && typeof chatBody === 'function'
       ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at}), ...fold.parts.filter(p => p.t === 'cmd').map(part)]
       : (r.w === 'h' && r.text ? fold.parts : r.text ? [{t:'text', text:r.text}] : []).map(part)),
-    r.ask ? h('span', {className:'meta'}, 'Answered: ' + r.ask) : null,
+    r.ask ? h('span', {className:'meta'}, 'Answered' + (r.phone ? ' on ' + r.phone : '') + ': ' + r.ask) : null,
     liveChatFiles(tid, r.files),
     links.length ? h('div', {className:'live-links'}, links) : null,
     widgets ? resultsHost(tid, {key:'chat-results-' + tid + '-' + r.step, step:r.step, cls:'live-results', label:'Results of this step'}) : null);
