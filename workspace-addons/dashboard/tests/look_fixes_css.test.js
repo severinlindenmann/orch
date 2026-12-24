@@ -94,7 +94,25 @@ test('ORCH-4755: Pulse rows, the state on a ticket and the headings in Live are 
   const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
   const phone = widgets.split('@media(max-width:720px){').slice(1);
   const has = re => phone.some(block => re.test(block));
-  assert.ok(has(/^[^@]*button\.pulse-l,\.pulse-go\{min-height:var\(--touch\)\}\.pulse-tr \.pulse-mark\{top:0;height:100%/), 'Pulse');
+  assert.ok(has(/^[^@]*button\.pulse-l,\.pulse-go\{min-height:var\(--touch\)\}/), 'Pulse');
+  // the marks' tall hit area comes with the stacked rows, from a page area under 900 px (ORCH-5421)
+  const stacked = widgets.split('@media(max-width:899px){').slice(1);
+  assert.ok(stacked.some(b => /^[^@]*\.pulse-tr \.pulse-mark\{top:0;height:100%/.test(b.split('\n}')[0])), 'Pulse marks');
   assert.ok(has(/^[^@]*\.wall-bt\{min-height:var\(--touch\)\}/), 'Live');
   assert.ok(has(/^[^@]*summary\.pill:after\{[^}]*height:var\(--touch\)/), 'the state on a ticket');
+});
+
+test('ORCH-5421: a focus ring is never an outline made of --focus-ring (that token is a shadow, so no ring showed)', () => {
+  const dir = path.join(__dirname, '../../../workspace/src/orch_ui/static');
+  for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.css'))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /outline:[^;}]*var\(--focus-ring\)/, f);
+  }
+});
+
+test('ORCH-5421: Webhooks, Inbox sources, the calendar and what helpers may do ask their own width, not the window', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  for (const box of ['.wh-list', '.source-rows', '.cal-page', '.settings-content:has(.may-row)']) assert.ok(widgets.includes(box + '{container-type:inline-size'), box);
+  const own = widgets.split('@container (max-width:').slice(1).map(b => b.split('\n}')[0]);
+  for (const row of ['.wh-head{grid-template-columns:minmax(0,1fr)}', '.source-row{grid-template-columns:24px minmax(0,1fr)}', '.cal-body>.cal-phone{display:block!important}', '.may-row{grid-template-columns:minmax(0,1fr)}'])
+    assert.ok(own.some(b => b.includes(row)), row);
 });

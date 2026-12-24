@@ -311,6 +311,11 @@ squeezes ("Save ticket" wrapped letter by letter in a 210 px box).
   query stands down under the mark with `:where(body:not([data-live-narrow])) .x{…}`; `:where()` adds no weight, so
   nothing else in the cascade moves. Shared pieces carry both already (`.columns`, `.grid-3`, `.table-wrap`,
   `.page-heading-actions`, the top bar, Review, the ticket page, Chat, New ticket, Home, Tickets, Documentation).
+- **A list with columns of its own asks its own box** (ORCH-5421). With the menu beside it a 768 px window leaves a page
+  about 540 px, so a rule that starts at a 720 px *window* comes too late. Webhooks rows, Inbox sources, the calendar and
+  What helpers may do are a container (`container-type:inline-size`) and take their narrow form in
+  `@container (max-width:…)`. A focus ring is `outline:2px solid var(--brand)` or `box-shadow:var(--focus-ring)`:
+  that token is a shadow and draws nothing in an outline.
 - **Never stack every page by force.** Each page says what its narrow form is; a page with no narrow form keeps its
   layout and scrolls a table inside its own box, never the window.
 - **A short table with number columns is a table block** (ORCH-3010): `table.blk-table.data-table` with
