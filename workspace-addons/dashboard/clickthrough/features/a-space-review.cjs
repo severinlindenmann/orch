@@ -36,6 +36,29 @@ module.exports = {
     must(!(await page.locator('main').innerText()).includes('Send the tax form now?'), 'a question outside the Space shows in its Review');
     await shot('space-review');
 
+    // ORCH-5456 (W-039 in a Space): opening the card's ticket beside the deck and closing it keeps the scroll place
+    await page.setViewportSize({ width: 1280, height: 420 });  // short, so the page has somewhere to scroll
+    const tripCard = page.locator('.swipe-card:not(.under):not(.under2)', { hasText: 'Which flights do I book now?' }).first();
+    await tripCard.waitFor({ timeout: 15000 });
+    await page.evaluate(() => window.scrollTo(0, 120));
+    const y0 = await page.evaluate(() => window.scrollY);
+    must(y0 > 40, 'the Space Review does not scroll at 420 px height: ' + y0);
+    if (await tripCard.locator('.swipe-more > summary').count()) {
+      await tripCard.locator('.swipe-more > summary').click();
+      await tripCard.getByRole('menuitem', { name: /^Open ticket/ }).click();
+    } else await tripCard.getByRole('link', { name: /^Open ticket/ }).click();
+    await page.locator('.review-ticket').waitFor({ timeout: 15000 });
+    must(page.url().includes('#space/' + sid + '/review') && page.url().includes('ticket=' + trip), 'the ticket did not open in the Space Review: ' + page.url());
+    await page.waitForTimeout(600);  // the shell's own scroll to the top would have landed by now
+    const y1 = await page.evaluate(() => window.scrollY);
+    must(Math.abs(y1 - y0) <= 2, 'opening the ticket moved the page: ' + y0 + ' -> ' + y1);
+    await page.locator('.review-ticket').getByRole('link', { name: 'Close ticket' }).click();
+    await page.locator('.review-ticket:not([data-leaving])').waitFor({ state: 'detached' });
+    await page.waitForTimeout(600);
+    const y2 = await page.evaluate(() => window.scrollY);
+    must(Math.abs(y2 - y0) <= 2, 'closing the ticket moved the page: ' + y0 + ' -> ' + y2);
+    await page.setViewportSize({ width: 1280, height: 900 });
+
     // the Work tab: one line in the head, "Asks you" on the ticket's row, no Needs you list
     await open('#space/' + sid);
     const wait = page.locator('[data-key="space-wait"]');
