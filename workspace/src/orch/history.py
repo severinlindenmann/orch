@@ -70,6 +70,9 @@ _OPTIONAL_KINDS = (
     "status",
 )  # in the store file only once they hold a digest
 _FOLLOW_KINDS = ("waits", "status", "asked")  # recorded only while the ticket holds them (register_written)
+# ORCH-5391: in every store file this core writes. A file without it and without any of _FOLLOW_KINDS was
+# written by an orch that did not record them: _made_before says what its lines prove
+_TAKEN = "taken"
 _REF_LOOSE = ("title", "status", "thumb")  # an add-on or a person edits these later; not part of the digest
 # a step's "doing" mark (tickets.check_start), bound to the step's CONTENT (text, covers): a rewritten
 # step is not the one the person started. The rest (done, evidence, ...) changes.
@@ -447,7 +450,8 @@ def _own_path(root: Path, tid: str) -> Path:
 
 def _own_record(tid: str, have: dict) -> dict:
     # "steps" is in the record (and the file) only once it holds a digest: a store written before it verifies
-    return {"ticket": tid, **{k: have[k] for k in KINDS if k not in _OPTIONAL_KINDS or have.get(k)}}
+    kept = {k: have[k] for k in KINDS if k not in _OPTIONAL_KINDS or have.get(k)}
+    return {"ticket": tid, **kept, _TAKEN: True}
 
 
 def _parse_own(raw: bytes, tid: str) -> dict | None:
@@ -465,6 +469,7 @@ def _parse_own(raw: bytes, tid: str) -> dict | None:
         if not all(isinstance(d, str) and _DIGEST_RE.fullmatch(d) for d in v):
             return None
         have[k] = v
+    have[_TAKEN] = data.get(_TAKEN) is True or any(k in data for k in _FOLLOW_KINDS)
     return have
 
 
@@ -493,7 +498,9 @@ def _own(root: Path, tid) -> dict | None:
     if key in _OWN_CACHE:
         return _OWN_CACHE[key]
     have = _read_own(root, tid)
-    out = {k: frozenset(v) for k, v in have.items()} if have is not None else None
+    out = None
+    if have is not None:
+        out = {**{k: frozenset(have[k]) for k in KINDS}, _TAKEN: have[_TAKEN]}
     if len(_OWN_CACHE) > 4096:
         _OWN_CACHE.clear()
     _OWN_CACHE[key] = out
@@ -518,6 +525,7 @@ def remember(root: Path, tid, found: dict[str, list], held_now: dict[str, set] |
     merged = {k: list(dict.fromkeys([*have[k], *new[k]]))[-OWN_MAX:] for k in KINDS}
     for k in _FOLLOW_KINDS if held_now is not None else ():
         merged[k] = [d for d in merged[k] if d in held_now.get(k, ())]
+    merged[_TAKEN] = True
     if merged == have:
         return True
     body = {"schema": "orch.own-lines/2", **_own_record(tid, merged)}
@@ -536,6 +544,156 @@ def remember(root: Path, tid, found: dict[str, list], held_now: dict[str, set] |
     except OSError:
         return False
     return True
+
+
+# -------------------------------------------- a store from before the waits and the status (ORCH-5391)
+
+# What a history line of core says about the ticket's status. A person or an agent put it there:
+_SET_LINE = re.compile(r"(?:Status (\w+) -> (\w+)(?:: .*)?|Patched .*\(status (\w+) -> (\w+)\))")
+# Core moved it on, from one of these statuses to that one (None: back to where it was before the wait):
+_NOT_WAITING = ("open", "ready", "active", "review")
+_MOVE_LINES = (
+    (re.compile(r"(?:Waiting(?: until | on | again\b|: )|Asked q\d+, waiting|No helper started: ).*"),
+     (*_NOT_WAITING, "waiting"), "waiting"),
+    (re.compile(r"The agent is up|.{1,80} started"), ("open", "ready", "review", "waiting"), "active"),
+    (re.compile(r"The helper stopped before the work was finished\..*|No helper started on it, so .*"),
+     ("active",), "ready"),
+    (re.compile(r"Wait cleared.*"), ("waiting",), "ready"),
+    (re.compile(r"No longer waiting: .*"), ("waiting",), None),
+    (re.compile(r"(?:Sent back by the (?:Auto )?Reviewer|Asked for changes): .*"),
+     ("review", "done"), "ready"),
+)  # fmt: skip
+_ANSWERED_LINE = re.compile(r"Answered q\d+: .*", re.S)  # frees a ticket that waited, else moves nothing
+# they change what the ticket waits for, not its status
+_WAIT_LINE = re.compile(r"Patched .*|Wait .* removed; it still waits .*|q\d+ is settled; it still waits .*")
+
+
+def _line_text(h) -> str:
+    """The words core wrote. "" for a chat message: anyone's words, never a move."""
+    return str(h.get("text") or "") if isinstance(h, dict) and h.get("chat_message") is not True else ""
+
+
+def _moves(text: str) -> bool:
+    return bool(
+        _SET_LINE.fullmatch(text)
+        or any(rx.fullmatch(text) for rx, _, _ in _MOVE_LINES)
+        or _ANSWERED_LINE.fullmatch(text)
+        or _WAIT_LINE.fullmatch(text)
+    )
+
+
+def _made_before(root: Path, tid: str) -> dict[str, list]:
+    """What the store of an older orch proves about the ticket as it is on disk now (ORCH-5391): {"status":
+    [ticket]} when this computer put it in the status it has, {"waits": [...]} when it set the waits it has.
+    That orch recorded the history lines it made, in their order, so the newest of them that moved the ticket
+    must name exactly this status or wait. A move that came through sync since, an own line that is gone, or
+    words that do not name it prove nothing: the ticket stays held. Raises on what it cannot read."""
+    from orch import dispatcher, tickets, triage
+
+    doc = json.loads(tickets.ticket_path(root, tid).read_text(encoding="utf-8-sig"))
+    have = _read_own(root, tid)
+    if have is None or not isinstance(doc, dict) or doc.get("id") != tid:
+        return {}
+    lines = [h for h in doc.get("history") or [] if isinstance(h, dict)]
+    by_digest = {line_digest(h): h for h in lines}
+    # what core moves by itself counts only from a status that was this computer's (as status_here has it)
+    core = (tickets.SYSTEM, tickets.REVIEWER, dispatcher.BY, triage.BY)
+    status = before = put = last = None  # put: the line this computer's own chain of moves starts at
+    for d in have["lines"]:
+        h = by_digest.get(d)
+        if h is None:
+            status = before = put = last = None  # an own line is gone: only a later one can prove anything
+            continue
+        text = _line_text(h)
+        if text == "Created" or text.startswith("Created under "):
+            status, put = "open", h
+            continue
+        if not _moves(text):
+            continue
+        last = h
+        if m := _SET_LINE.fullmatch(text):
+            old, new = m.group(1) or m.group(3), m.group(2) or m.group(4)
+            if h.get("by") not in core and not text.startswith(f"Status {old} -> {new}:"):
+                put = h
+            elif status != old:
+                put = None
+            status = new
+            continue
+        if _ANSWERED_LINE.fullmatch(text):
+            status = "ready" if status == "waiting" else status
+            continue
+        for rx, froms, to in _MOVE_LINES:
+            if rx.fullmatch(text):
+                if status not in froms:
+                    put = None
+                if to == "waiting" and status != "waiting":
+                    before = status
+                status = to or before
+                break
+
+    def alone(since) -> bool:
+        """No move by a line this computer did not make, at that time or later."""
+        own, at = set(have["lines"]), str(since.get("at") or "")
+        return not any(
+            str(h.get("at") or "") >= at and _moves(_line_text(h)) and line_digest(h) not in own
+            for h in lines
+        )
+
+    found: dict[str, list] = {}
+    if put is not None and status == doc.get("status") and alone(put):
+        found["status"] = [doc]
+    if last is not None and alone(last):
+        found["waits"] = _waits_named(root, doc, last)
+    return found
+
+
+def _waits_named(root: Path, doc: dict, line: dict) -> list[dict]:
+    """The waits of the ticket when `line` is what core writes for setting exactly these; else []."""
+    from orch import net, startwhen, tickets
+
+    text, cur = _line_text(line), doc.get("waiting_on")
+    if doc.get("status") != "waiting" or not isinstance(cur, dict):
+        return []
+    if cur == {"kind": "external", "ref": cur.get("ref"), "signin": True}:
+        head = "No helper started: "
+        return [cur] if text.startswith(head) and text[len(head) :][:200] == cur["ref"] else []
+    ws = tickets.active_waits(doc)
+    if cur not in ws:
+        return []
+    made = datetime.fromisoformat(str(line.get("at")).replace("Z", "+00:00")).astimezone()
+
+    def words(w: dict) -> str:
+        return f"until {net.when(w['until'], made)}" if w["kind"] == "time" else tickets.wait_words(w)
+
+    for w in ws:
+        if set(w) - ({"kind", "until"} if w["kind"] == "time" else {"kind", "ref", "on", "at", "workspace"}):
+            return []  # it holds more than its line names
+    new = ws[-1]  # `orch wait --also` adds at the end and names the ones it keeps
+    said = startwhen.note(new, root) if new["kind"] == "ticket" else f"Waiting {words(new)}"
+    if ws[:-1]:
+        said += f", and {'; '.join(words(w) for w in ws[:-1])}"
+    return ws if text == said or text.startswith(f"{said} (it replaced the wait ") else []
+
+
+def take_over(root: Path, tid) -> None:
+    """tickets._write, under the ticket lock, before the file is replaced: a store of an older orch gets the
+    status and the waits it proves (_made_before), once; from then on they are recorded as they are made.
+    Never raises; what cannot be read is not taken over (fail closed)."""
+    try:
+        if sync_enabled(root) and (own := _own(root, tid)) is not None and not own[_TAKEN]:
+            remember(root, tid, _made_before(root, tid))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _recorded(root: Path, tid, kind: str, obj) -> bool:
+    """Is this wait, question or status in the store of ticket `tid` as made here?"""
+    own, d = _own(root, tid), _digest(kind, obj)
+    if own is None or d is None:
+        return False
+    if not own[_TAKEN]:  # read only: the next write of the ticket keeps it (take_over)
+        return d in {_digest(kind, o) for o in _made_before(root, tid).get(kind, ())}
+    return d in own[kind]
 
 
 def _adopt_relay_allow(root: Path, doc: dict) -> None:
@@ -761,9 +919,7 @@ def wait_here(root: Path, ticket, wait) -> bool:
             return True
         if not isinstance(ticket, dict) or not isinstance(wait, dict):
             return False
-        own = _own(root, ticket.get("id")) or {}
-        d = _digest("waits", wait)
-        return d is not None and d in own.get("waits", ())
+        return _recorded(root, ticket.get("id"), "waits", wait)
     except Exception:  # noqa: BLE001 - fail closed
         return False
 
@@ -793,9 +949,7 @@ def _made_here(root: Path, ticket, kind: str, obj) -> bool:
             return True
         if not isinstance(ticket, dict) or not isinstance(obj, dict):
             return False
-        own = _own(root, ticket.get("id")) or {}
-        d = _digest(kind, obj)
-        return d is not None and d in own.get(kind, ())
+        return _recorded(root, ticket.get("id"), kind, obj)
     except Exception:  # noqa: BLE001 - fail closed
         return False
 
