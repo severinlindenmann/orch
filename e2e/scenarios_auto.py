@@ -77,7 +77,7 @@ def auto1(e):
 
     e.person(ws, "config", "set", "workflow.dispatcher", "off")
     for tid in (first, held):  # starts are paced: these two must not take the next ones (their helper stopped early)
-        e.person(ws, "ticket", "status", tid, "backlog")
+        e.person(ws, "ticket", "status", tid, "done")
     off = todo("Write the menu")
     time.sleep(QUIET)
     check(not started(off), "a ticket started after the switch was turned off")
