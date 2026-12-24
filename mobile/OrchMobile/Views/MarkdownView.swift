@@ -171,7 +171,8 @@ enum MarkdownBlocks {
     static func carriesKeyAstray(_ url: URL) -> Bool {
         let raw = url.absoluteString, low = raw.lowercased()
         let frag = url.fragment ?? ""
-        let token = low.contains("apv_"), key = frag.contains("k=") || low.contains("%23k=") || low.contains("#k=")
+        // the key is `k=` right after a `#` (also escaped); `#/list?task=12` or `#week=3` of any other site is no key
+        let token = low.contains("apv_"), key = low.contains("#k=") || low.contains("%23k=")
         guard token || key else { return false }
         guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.user == nil, c.password == nil else { return true }
         let afterScheme = low.components(separatedBy: "://").dropFirst().joined(separator: "://")
