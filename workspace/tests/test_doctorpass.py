@@ -390,7 +390,7 @@ def test_full_disk_holds_helpers_and_lets_go_only_when_it_held_them(ws):
 
 
 def test_the_pause_it_lifts_itself_names_the_health_check(ws, run):
-    """ORCH-5636: `orch status` said 'turned back on by unknown' after the health check lifted its own pause."""
+    """ORCH-5636: `orch status` said 'turned back on by unknown' after the health check lifted its pause."""
     _pass(ws, disk_free_gb=8)
     assert _pass(ws, disk_free_gb=13)["hold"] == "resumed"
     rec = brake.resumed(ws)
