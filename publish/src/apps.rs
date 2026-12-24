@@ -278,6 +278,23 @@ fn one_workspace(c: &rusqlite::Connection, workspace: &str) -> ApiResult<()> {
     }
     Ok(())
 }
+
+/// The same rule for an app that the admin hands to `dest` (ORCH-5603), judged by who has apps once the move
+/// is done: the last app of the workspace that runs them can go over, one of several can not. The move is
+/// tried in a transaction that is always rolled back.
+fn one_workspace_after_move(c: &rusqlite::Connection, app: &str, dest: &str) -> ApiResult<()> {
+    if !crate::runner::sandboxed() {
+        return Ok(());
+    }
+    let tx = c.unchecked_transaction()?;
+    tx.execute("UPDATE apps SET workspace=?2 WHERE name=?1", [app, dest])?;
+    let first = db::app_workspaces(&tx)?.into_iter().next();
+    tx.rollback()?;
+    if first.is_some_and(|id| id != dest) {
+        return Err(ApiError::forbidden(ONE_WORKSPACE));
+    }
+    Ok(())
+}
 const ONE_WORKSPACE: &str = "This server runs apps for one workspace only, and another workspace has them. Ask the person who runs the server.";
 
 /// The workspace's app count (ORCH-4008): a new app name past `workspace_max_apps` is refused. Checked
@@ -1144,9 +1161,11 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
             "That workspace may not have apps. Give it the apps right first.",
         ));
     }
-    // a moved app is not restarted: refuse here what a start would refuse
+    // one more app for the new workspace: the same limit as a deploy (ORCH-5603)
+    app_quota(st, &dest, &a.name)?;
+    // a moved app is not restarted: refuse here what a start would refuse once it is there
     if a.stack != "static" {
-        one_workspace(&st.db.lock().unwrap(), &dest.id)?;
+        one_workspace_after_move(&st.db.lock().unwrap(), &a.name, &dest.id)?;
     }
     // the same rule as a deploy: an app open to everyone on the internet needs the public right
     if a.reach != "private" && a.public && !dest.rights.public {
