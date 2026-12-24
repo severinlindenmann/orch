@@ -92,6 +92,8 @@ function reviewStuckLinks(row) {
 function reviewStuckAnswers(row) {
   if (row.kind === 'helper:permission' || row.kind === 'reviewer:unsure') return [];  // the answer is on the ticket page: Open
   if (row.kind === 'helper:unmerged') return [{label:'Merge', picked:'merge'}, {label:state.runs?.[row.ticket]?.running === true ? 'Remind' : 'Start helper', picked:'nudge'}];
+  // ORCH-5709: the helper is gone, so there is nobody to remind: Continue starts one where the last left off
+  if (row.kind === 'helper:gone') return [{label:'Continue', picked:'start'}, {label:'Start fresh', picked:'fresh'}];
   return [{label:'Remind', picked:'nudge'}, {label:'Start fresh', picked:'fresh'}];
 }
 // A button pressed on a stuck card does not end the stopped work (Home keeps its row too): the card comes back in
@@ -141,6 +143,7 @@ function reviewStuckHint(row) {
   // W-040: a button that starts paid helper work says what it costs (the estimate, or that it is not known)
   const cost = reviewCostWords(typeof ticketOf === 'function' ? ticketOf(row.ticket) : null), running = state.runs?.[row.ticket]?.running === true;
   if (row.kind === 'helper:unmerged') return 'Merge puts the pull request in. ' + (running ? 'Remind asks the helper' : 'Start helper starts paid helper work (' + cost + ') that asks it') + ' to merge or say why it stays open.';
+  if (row.kind === 'helper:gone') return 'Continue starts a helper that goes on where the last one left off (' + cost + '). Start fresh starts a new helper from the ticket alone.';
   return 'Remind asks the helper to go on with the next step. Start fresh stops it and starts a new helper on this ticket (' + cost + ').';
 }
 async function reviewStuckAnswer(id, digest, picked) {
@@ -157,8 +160,10 @@ async function reviewStuckRun(id, row, picked) {
   const done = () => reviewStuckDone.set(id, {word:STUCK_WORDS[picked === 'nudge' && !running ? 'start' : picked], at:Date.now(), stop:reviewStuckStop(row)});
   // the start Take over sent (another session held the ticket, ORCH-5518): the card says it like any other start
   const took = res => { if (res.ok) { done(); render(); } else window.orch.toast(changeError(res), 'error'); };
-  const r = picked === 'merge' && row.kind === 'helper:unmerged' ? await act('pull.merge', {ticket:row.ticket, url:pull.url, head:pull.head})
+  const r = !reviewStuckAnswers(row).some(a => a.picked === picked) ? null  // only a button this card shows
+    : picked === 'merge' && row.kind === 'helper:unmerged' ? await act('pull.merge', {ticket:row.ticket, url:pull.url, head:pull.head})
     : picked === 'nudge' && reviewStuckAnswers(row).length ? await nudgeHelper(row.ticket, row.kind === 'helper:unmerged' ? MERGE_ASK : NUDGE, took)
+    : picked === 'start' && row.kind === 'helper:gone' ? await startDirect({ticket:row.ticket}, took)
     : picked === 'fresh' && row.kind !== 'helper:unmerged' && reviewStuckAnswers(row).length ? await restartFresh(row.ticket, took)
     : null;
   if (!r) return {ok:false, error:{code:'refused', message:'That button is not on this card.'}};
@@ -672,7 +677,7 @@ let reviewListAll = false;           // "All": every row
 let reviewListCur = '';              // the card that was on screen at the last draw (the list follows a new one)
 const reviewListOpen = new Set();    // the causes whose cards are listed
 let reviewDeck = null;               // the deck on screen (the list is drawn from it)
-const STUCK_CAUSE = {'helper:unmerged':'Pull request not merged', 'helper:idle':'Helper stopped working', 'helper:failing':'Checks keep failing',
+const STUCK_CAUSE = {'helper:unmerged':'Pull request not merged', 'helper:idle':'Helper stopped working', 'helper:gone':'Work stopped', 'helper:failing':'Checks keep failing',
   'helper:permission':'Helper waits for your OK', 'reviewer:unsure':'Waits for your check'};
 // ORCH-3597: a result card the Reviewer left or marked ready leads with its words, the same on every such card; its
 // row names the ticket instead (the key stays beside it), so two ready tickets are two rows, never one folded group.

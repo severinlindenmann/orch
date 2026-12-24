@@ -573,6 +573,22 @@ test('ORCH-1108: "Helper started" stays with the stop it was pressed on; a later
   assert.equal(later.card.why, undefined, 'the earlier press is not shown on the new stop');
   assert.notEqual(later.digest, card.digest);
 });
+test('ORCH-5709: a helper that is gone with tasks open is a Work stopped card whose Continue starts the helper', async () => {
+  const row = STUCK('helper:gone', 't_aaaa02');
+  const c = home({settings:{}, runs:{}, services:[], review:{cards:[], answered:[]}}, [{id:'t_aaaa02', key:'DT-2', title:'Docs', status:'ready', questions:[],
+    checklist:[{id:'c1', text:'Collect the steps', done:true}, {id:'c2', text:'Write the guide'}]}], [row]);
+  const calls = []; c.act = async (op, args) => { calls.push([op, args]); return {ok:true, status:200}; };
+  const api = c.reviewApi(), [card] = await api.stack();
+  assert.equal(card.cause, 'helper:gone');
+  assert.deepEqual(Array.from(card.answers, a => a.label), ['Continue', 'Start fresh']);
+  assert.match(card.card.hint, /^Continue starts a helper that goes on where the last one left off \(cost not known\)\./);
+  assert.match(card.card.why, /Stopped at: Write the guide · 1 of 2 tasks done\./);
+  assert.deepEqual({...await api.answer({id:card.id, digest:card.digest, verdict:'ok', picked:'start'})}, {ok:true});
+  assert.deepEqual(calls.map(x => x[0]), ['run.start'], 'one start, no message to a helper that is not there');
+  assert.equal(calls[0][1].ticket, 't_aaaa02'); assert.equal(calls[0][1].fresh, undefined);
+  assert.match((await api.stack())[0].card.why, /^Helper started /);
+  assert.equal((await api.answer({id:card.id, digest:(await api.stack())[0].digest, verdict:'ok', picked:'nudge'})).error.code, 'refused');
+});
 test('ORCH-1108: two presses at once on a stuck card run its action once', async () => {
   let release; const hold = new Promise(r => { release = r; });
   const c = home({settings:{}, runs:{t_aaaa03:{running:true}}, services:[], review:{cards:[], answered:[]}}, [{id:'t_aaaa03', key:'DT-3', title:'Booking', status:'active', questions:[]}], [STUCK('helper:failing', 't_aaaa03')]);
