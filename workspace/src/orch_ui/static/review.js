@@ -415,8 +415,9 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const flushAll=leaving=>[...held.keys()].forEach(k=>flushOne(k,leaving)),onLeave=()=>flushAll(true);/* leaving: nothing runs after the page is gone */
  const unhold=it=>{const h=held.get(it.id);if(!h)return false;held.delete(it.id);if(round)round.decided=round.decided.filter(x=>x.id!==it.id);clearTimeout(h.t);members(h.it).forEach(x=>gone.delete(sig(x)));syncGroups();if(api.release)members(h.it).forEach(x=>api.release(x));return true};
  /* ORCH-5463: an answer that was not saved keeps what the person typed (words, recordings, files): the card comes back
-    with them in its comment box. Returns the words the message ends with. */
- const unsent={},keepWords=(it,d)=>{if(!d||!(String(d.text||'').trim()||(d.clips||[]).length||(d.files||[]).length))return '';unsent[it.id]=d;return ' Your words are kept.'};
+    with them in its comment box. ids: the questions that were not saved (a joint card comes back as a plain card when
+    only one is left). Returns the words the message ends with. */
+ const unsent={},keepWords=(it,d,ids)=>{if(!d||!(String(d.text||'').trim()||(d.clips||[]).length||(d.files||[]).length))return '';unsent[it.id]={d,ids:ids||[it.id]};return ' Your words are kept.'};
  const named=(text,names)=>{const n=names.length,line='I added '+(n===1?'a file':n+' files')+' to this ticket: '+names.join(', ')+'.';return text?text+'\n\n'+line+' Read '+(n===1?'it':'them')+' first.':line+' Read '+(n===1?'it':'them')+' and carry on.'};
  const upload=(it,body)=>{const files=body.files;if(!files||!files.length||!api.attach)return Promise.resolve({ok:true});
   return Promise.resolve().then(()=>api.attach({ticket:it.ticketId,files})).then(r=>{if(!r||!r.ok)return r||{ok:false};
@@ -431,7 +432,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
    if(!bad.length){if(view==='answered')drawAnswered();return}
    const why=new Map();bad.forEach(x=>{const code=x.res.error&&x.res.error.code;if(api.release)api.release(x.m);if(code!=='decided')gone.delete(sig(x.m));
     const w=code==='changed'?'the question changed, look at it again.':code==='needs_person'?signInWords(x.res):(x.res.error&&x.res.error.message)||(code==='decided'?'decided already.':'could not be saved, it waits again.');why.set(w,(why.get(w)||[]).concat(x))});
-   const kept=bad.some(x=>!(x.res.error&&x.res.error.code==='decided'))?keepWords(it,draft):'',ok=ms.length-bad.length,said=[...why].map(([w,xs])=>(xs.every(x=>x.name)?andList(xs.map(x=>x.name)):xs.length+' of '+ms.length)+': '+w).join(' ');
+   const open=bad.filter(x=>!(x.res.error&&x.res.error.code==='decided')),kept=open.length?keepWords(it,draft,open.map(x=>x.m.id)):'',ok=ms.length-bad.length,said=[...why].map(([w,xs])=>(xs.every(x=>x.name)?andList(xs.map(x=>x.name)):xs.length+' of '+ms.length)+': '+w).join(' ');
    UI.toast(said+(ok?' '+(ok===1?'The other answer is saved.':'The other '+ok+' answers are saved.'):'')+kept,null,bad.every(x=>x.res.error&&x.res.error.code==='decided')?undefined:'error');
    dirty=true;load(true)})};
  /* ORCH-4902: Close all sends one answer per ticket, three at a time (all at once when the page is left), each with the
@@ -488,7 +489,9 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   const later=deck?[...deck.later].filter(id=>items.some(i=>i.id===id)):[];
   let first=-1;if(o.startId){first=items.findIndex(i=>holds(i,o.startId));if(first>=0)o.startId=null}/* opened for one card (the ticket page's Look and answer) */
   /* ORCH-5463: typed words outlive a redraw: the ones still in a comment box, and the ones of an answer that was not saved */
-  const drafts={};[deck&&deck.drafts,unsent].forEach(from=>Object.keys(from||{}).forEach(id=>{if(items.some(i=>i.id===id))drafts[id]=from[id]}));Object.keys(drafts).forEach(id=>{delete unsent[id]});
+  const drafts={},give=(id,ids,d)=>{const to=items.find(i=>i.id===id)||items.find(i=>ids.some(x=>holds(i,x)));if(!to)return false;if(!drafts[to.id])drafts[to.id]=d;return true};
+  Object.keys(unsent).forEach(id=>{if(give(id,unsent[id].ids,unsent[id].d))delete unsent[id]});
+  Object.keys((deck&&deck.drafts)||{}).forEach(id=>{const was=deck.items.find(i=>i.id===id);give(id,was?members(was).map(m=>m.id):[],deck.drafts[id])});
   build(items,first>=0?first:at>=0?at:0,later,pins,drafts)};
  /* ---- ORCH-2184 (Focused review C) / W-038 (owner 28 Nov): the attention groups filter the deck ---- */
  let round=null,lastCards=[],lastItems=[];/* round: {group, decided} while a group is shown */

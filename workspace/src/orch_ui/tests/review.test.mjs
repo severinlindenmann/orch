@@ -962,6 +962,32 @@ test('ORCH-5197: what was refused or answered meanwhile is named, the rest stays
   page.destroy();
 });
 
+test('ORCH-5463: a joint card with one answer not saved gives the typed words to the one question that comes back', async () => {
+  const no = {ok: false, error: {code: 'error', message: 'A note is at most 8 KB.'}}, typed = {text: 'Wait for Lea', clips: []};
+  const decide = d => d.o.onDecide(d.items.find(i => i.joint), 'talk', {changes: {text: 'Wait for Lea', clips: [], pins: []}, draft: typed});
+  const {decks, page, toasts} = await mount(fakeApi([[same(1, 5903), same(2, 5899)]], async b => b.id.endsWith('q2') ? no : {ok: true}));
+  decide(decks[0]); await flush(); await flush();
+  assert.equal(toasts[0].m, 'Pull request #5899: A note is at most 8 KB. The other answer is saved. Your words are kept.');
+  assert.deepEqual([...decks.at(-1).items].map(i => i.id), ['core:q:t_1:q2']);
+  assert.deepEqual(plain(decks.at(-1).o.drafts), {'core:q:t_1:q2': typed}); page.destroy();
+  // two of three not saved: still a joint card, the words stay on it
+  const two = await mount(fakeApi([[same(1, 5903), same(2, 5899), same(3, 5730)]], async b => b.id.endsWith('q1') ? {ok: true} : no));
+  decide(two.decks[0]); await flush(); await flush();
+  assert.deepEqual(plain(two.decks.at(-1).o.drafts), {'joint:t_1:abc': typed}); two.page.destroy();
+  // a question of the same set opened alone was not part of the answer: the words go to the one that failed
+  const apart = await mount(fakeApi([[same(1, 5903), same(2, 5899), same(3, 5730)]], async b => b.id.endsWith('q3') ? no : {ok: true}));
+  apart.decks[0].o.onAlone(apart.decks[0].items[0].joint[0]);
+  decide(apart.decks.at(-1)); await flush(); await flush();
+  assert.deepEqual(plain(apart.decks.at(-1).o.drafts), {'core:q:t_1:q3': typed}); apart.page.destroy();
+});
+
+test('ORCH-5463: words typed on a joint card stay when its other question is answered elsewhere', async () => {
+  const {decks, page} = await mount(fakeApi([[same(1, 5903), same(2, 5899)], [same(2, 5899)]]));
+  decks[0].drafts = {'joint:t_1:abc': {text: 'Half a thought', clips: []}};
+  page.reload(); await flush();
+  assert.deepEqual(plain(decks.at(-1).o.drafts), {'core:q:t_1:q2': {text: 'Half a thought', clips: []}}); page.destroy();
+});
+
 test('ORCH-5197: files and words of one comment are uploaded once and go with every answer', async () => {
   const sent = [], ups = [], api = Object.assign(fakeApi([four()], async b => { sent.push(b); return {ok: true}; }), {attach: async x => { ups.push(x); return {ok: true, names: ['a.png']}; }});
   const {decks, page} = await mount(api);
