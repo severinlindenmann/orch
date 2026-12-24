@@ -188,7 +188,7 @@ def story(e):
 
     def run(tag: str) -> None:
         number = list(WIDTHS).index(tag) + 1
-        pull, title = f"{REPO}{number}", f"Put a plant on the cover ({tag})"
+        title = f"Put a plant on the cover ({tag})"
         question = f"Story question ({tag}): which plant goes on the cover?"
 
         # 1. A's person writes the ticket and starts the helper; the helper builds and asks B
