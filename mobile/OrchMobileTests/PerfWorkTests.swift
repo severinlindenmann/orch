@@ -27,6 +27,19 @@ final class PerfWorkTests: XCTestCase {
     private var window: UIWindow?
     private var stateDirs: [URL] = []
     private var lines: [String] = []
+    private var workspaces: [Workspace] = []
+    private var workspaceList: ListBox?
+
+    /// One list answer of the stub relay the test can change (set on the main thread, read on the URL loading thread).
+    private final class ListBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: Data
+        init(_ d: Data) { kept = d }
+        var data: Data {
+            get { lock.lock(); defer { lock.unlock() }; return kept }
+            set { lock.lock(); kept = newValue; lock.unlock() }
+        }
+    }
 
     override func tearDown() async throws {
         window?.isHidden = true; window = nil
@@ -79,7 +92,7 @@ final class PerfWorkTests: XCTestCase {
 
     /// Six workspaces, each with its own key, all accepted on this phone; 600 messages with envelopes (300 in one ticket
     /// chat) and 20 such questions behind a stub relay that pages like the real one.
-    private func loadedModel() async throws -> AppModel {
+    private func loadedModel(total: Int = PerfWorkTests.bigChat + PerfWorkTests.spread) async throws -> AppModel {
         let c = Credentials(relay: URL(string: "https://relay.test")!, phoneId: phone, token: "orn_perfwork", phoneName: "Test")
         Keychain.save(c)
         var workspaces: [Workspace] = []
@@ -92,7 +105,6 @@ final class PerfWorkTests: XCTestCase {
                                                                  keyId: MessageSignature.keyId(raw))))
         }
         var msgs: [PhoneMessage] = []
-        let total = Self.bigChat + Self.spread
         for n in 0..<total {
             if n % 2 == 0, n / 2 < Self.bigChat {
                 msgs.append(try sealedMessage(n, workspace: 0, ticket: bigTicket, minutesAgo: total - n))
@@ -103,17 +115,20 @@ final class PerfWorkTests: XCTestCase {
         }
         let qs = try (0..<Self.questionCount).map(sealedQuestion)
         let enc = JSONCoding.encoder
-        let wsJSON = try enc.encode(Page(items: workspaces, next: nil))
+        let lists = ListBox(try enc.encode(Page(items: workspaces, next: nil)))
+        workspaceList = lists
+        self.workspaces = workspaces
         let qJSON = try enc.encode(Page(items: qs, next: nil))
         let emptyJSON = Data(#"{"items":[]}"#.utf8)
         let b = MessageBox(msgs.sorted { $0.message.createdAt > $1.message.createdAt })
         box = b
         StubProtocol.handler = { req in
             switch req.url?.path {
-            case "/v1/phone/workspaces": return (200, wsJSON)
+            case "/v1/phone/workspaces": return (200, lists.data)
             case "/v1/phone/questions": return (200, qJSON)
             case "/v1/phone/messages": return (200, b.page(for: req))
             case "/v1/phone/settings": return (200, try! enc.encode(PhoneSettings()))
+            case "/v1/phone/send": return (200, Data(#"{"id":"msg_perfworksent1"}"#.utf8))
             default: return (200, emptyJSON)
             }
         }
@@ -158,16 +173,24 @@ final class PerfWorkTests: XCTestCase {
     @discardableResult
     private func work(_ name: String, _ body: () async throws -> Void) async rethrows -> [String: Int] {
         PerfCount.reset()
-        let t0 = ContinuousClock.now
+        let t0 = ContinuousClock.now, cpu0 = mainThreadCPU()
         try await body()
-        let d = ContinuousClock.now - t0
+        let d = ContinuousClock.now - t0, cpu = mainThreadCPU() - cpu0
         let ms = Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
         let c = PerfCount.snapshot()
         let parts = PerfCount.Kind.allCases.map { "\($0.rawValue)=\(c[$0.rawValue] ?? 0)" }.joined(separator: " ")
-        let line = "PERFWORK \(name) \(parts) ms=\(Int(ms.rounded()))"
+        let line = "PERFWORK \(name) \(parts) main_cpu_ms=\(Int(cpu.rounded())) ms=\(Int(ms.rounded()))"
         print(line)
         lines.append(line)
         return c
+    }
+
+    /// CPU time the main thread has used so far, in ms: waiting is not in it, so it says how long a moment keeps the thread
+    /// that draws the frames busy. Called on the main thread (this class is on the main actor).
+    private func mainThreadCPU() -> Double {
+        var t = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+        return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1e6
     }
 
     /// Lets SwiftUI draw what changed (the main run loop turns while the test waits).
@@ -255,6 +278,48 @@ final class PerfWorkTests: XCTestCase {
                        + "\(Self.questionCount) questions, \(Self.workspaceCount) accepted workspaces"] + lines).joined(separator: "\n")
         let a = XCTAttachment(string: report)
         a.name = "perf-work-report"; a.lifetime = .keepAlways
+        add(a)
+    }
+
+    /// ORCH-4238: a ticket chat of 120 messages, which is drawn whole (ConversationRules.wholeListRows). What one new
+    /// message, a poll where only a workspace's last contact moved, and sending a text cost while it is open.
+    func testCountedWorkWhileALongChatIsOpen() async throws {
+        let m = try await loadedModel(total: 240)
+        m.pageSize = 240
+        await m.refresh(retry: false)
+        XCTAssertEqual(m.messages.count, 240)
+        let chat = ConversationID.topic(workspace: wsId(0), ticket: bigTicket)
+        XCTAssertEqual(m.conversationItems(chat).filter { $0.kind == .message }.count, 120)
+        let opened = try await work("k_open_120_message_chat") {
+            let w = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+            w.rootViewController = UIHostingController(rootView: NavigationStack { ConversationView(id: chat) }
+                .environment(m).environment(HiddenQuestions()))
+            w.makeKeyAndVisible()
+            window = w
+            try await drawn()
+        }
+        XCTAssertGreaterThanOrEqual(opened["bubble_bodies"] ?? 0, 120, "the whole chat is drawn")
+
+        workspaces = workspaces.map {
+            Workspace(id: $0.id, name: $0.name, description: nil, tags: [], online: true,
+                      lastSeen: SignedCheck.iso(MessageSigner.nowMs() + 60_000), openQuestions: 3, signingKey: $0.signingKey)
+        }
+        workspaceList!.data = try JSONCoding.encoder.encode(Page(items: workspaces, next: nil))
+        try await work("l_poll_last_contact_moved_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        XCTAssertEqual(m.workspaces.first?.lastSeen, workspaces.first?.lastSeen, "the poll brought the new last contact")
+
+        box!.insert(try newMessage(3))
+        try await work("m_new_message_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        XCTAssertEqual(m.conversationItems(chat).filter { $0.kind == .message }.count, 121)
+
+        try await work("n_send_a_text_120_open") {
+            _ = try await m.send(MessageDraft(text: "Thanks, please go on"), to: .topic(workspace: wsId(0), ticket: bigTicket))
+            try await settle()
+        }
+        XCTAssertEqual(m.conversationItems(chat).last?.text, "Thanks, please go on")
+
+        let a = XCTAttachment(string: lines.joined(separator: "\n"))
+        a.name = "perf-work-long-chat"; a.lifetime = .keepAlways
         add(a)
     }
 
