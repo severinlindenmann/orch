@@ -37,6 +37,13 @@ pub struct Config {
     /// The key that seals the apps' own variables at rest (ORCH-2590): `ORCH_PUBLISH_ENV_KEY_FILE`, default
     /// `<data dir>/app-env.key`, made on first use.
     pub env_key_file: PathBuf,
+    /// The key that seals app backups (ORCH-5269): `ORCH_PUBLISH_BACKUP_KEY_FILE`, default `app-backup.key` next to
+    /// `env_key_file`. The operator keeps a copy off this server: without it no backup opens.
+    pub backup_key_file: PathBuf,
+    /// Memory all apps with an operator limit may have together, in MB (`ORCH_PUBLISH_APPS_MEMORY_MB`).
+    pub apps_memory_mb: u32,
+    /// A backup or restore never leaves less free disk than this (`ORCH_PUBLISH_BACKUP_MIN_FREE_MB`).
+    pub backup_min_free_mb: u64,
     pub port_lo: u16,
     pub port_hi: u16,
     pub health_secs: u64,
@@ -193,6 +200,46 @@ pub(crate) fn var(k: &str) -> Option<String> {
         .ok()
 }
 
+/// What app processes run in (`ORCH_PUBLISH_SANDBOX`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sandbox {
+    /// Empty or unset: child processes with the server's own rights (development and tests).
+    Plain,
+    Systemd,
+    Container,
+}
+
+impl std::fmt::Display for Sandbox {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Sandbox::Plain => "none",
+            Sandbox::Systemd => "systemd",
+            Sandbox::Container => "container",
+        })
+    }
+}
+
+/// Only the exact values count: a misspelt one is an error, never "no sandbox" (ORCH-4840).
+pub fn parse_sandbox(v: &str) -> Result<Sandbox, String> {
+    match v {
+        "" => Ok(Sandbox::Plain),
+        "systemd" => Ok(Sandbox::Systemd),
+        "container" => Ok(Sandbox::Container),
+        _ => Err(format!(
+            "ORCH_PUBLISH_SANDBOX is '{v}': set it to container or systemd, or leave it empty to run apps without a sandbox (development only)."
+        )),
+    }
+}
+
+/// The one place that reads the sandbox setting, with the same two names as `var`. A value that is not valid
+/// text is refused too, where `var` would take it as unset.
+pub fn sandbox() -> Result<Sandbox, String> {
+    let v = std::env::var_os("ORCH_PUBLISH_SANDBOX")
+        .or_else(|| std::env::var_os("PUBLISH_SANDBOX"))
+        .unwrap_or_default();
+    parse_sandbox(&v.to_string_lossy())
+}
+
 fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
     var(k).and_then(|v| v.parse().ok()).unwrap_or(d)
 }
@@ -202,6 +249,9 @@ impl Config {
         Config {
             apps_dir: data_dir.join("apps"),
             env_key_file: data_dir.join("app-env.key"),
+            backup_key_file: data_dir.join("app-backup.key"),
+            apps_memory_mb: 4096,
+            backup_min_free_mb: 5120,
             data_dir,
             public_url: "https://publish.severin.io".into(),
             private_listen: None,
@@ -259,7 +309,13 @@ impl Config {
         }
         if let Some(k) = var("ENV_KEY_FILE").filter(|k| !k.trim().is_empty()) {
             c.env_key_file = PathBuf::from(k.trim());
+            c.backup_key_file = c.env_key_file.with_file_name("app-backup.key");
         }
+        if let Some(k) = var("BACKUP_KEY_FILE").filter(|k| !k.trim().is_empty()) {
+            c.backup_key_file = PathBuf::from(k.trim());
+        }
+        c.apps_memory_mb = env_or("APPS_MEMORY_MB", c.apps_memory_mb);
+        c.backup_min_free_mb = env_or("BACKUP_MIN_FREE_MB", c.backup_min_free_mb).min(1 << 40);
         c.public_url = var("PUBLIC_ORIGIN")
             .or_else(|| var("PUBLIC_URL"))
             .unwrap_or(c.public_url)
