@@ -17,6 +17,9 @@ from orch import config, prepare, runs, runs_live, tickets
 from orch.errors import Refused
 from orch.runs import Busy
 from orch.runs_live import resume_after_answer as _real_resume  # the real one (conftest stubs it per test)
+from test_usage import SID, SID2
+from test_usage import line as usage_line
+from test_usage import write as usage_write
 
 
 @pytest.fixture
@@ -405,6 +408,37 @@ def test_a_prepare_run_that_ends_prepared_records_what_it_cost(proj, new_ticket,
     assert prepare._costs(proj) == [0.42]
     runs._prepare_end(proj, tid, "r_1", 1, "agent:fake")  # an error records nothing
     assert prepare._costs(proj) == [0.42]
+
+
+def _prepares(proj, tid, run, transcript, sid, *lines):
+    """One prepare run as the wrapper does it: what the ticket cost before, the helper's turn, the end."""
+    spent = runs._prepare_spent(proj, tid)
+    usage_write(transcript, *lines)
+    raw = tickets.load(proj, tid)
+    if sid not in [s["id"] for s in raw.get("sessions") or []]:
+        raw["sessions"] = [*(raw.get("sessions") or []), {"agent": "claude", "id": sid}]
+        tickets._write(proj, raw)
+    tickets.set_prepare(proj, tid, "preparing", "orch", run=run)
+    runs._prepare_end(proj, tid, run, 0, "agent:fake", spent)
+
+
+@pytest.mark.parametrize("same", [False, True], ids=["a new conversation", "the same conversation goes on"])
+def test_a_second_preparation_of_a_ticket_records_its_own_cost_only(proj, new_ticket, monkeypatch, same):
+    """ORCH-5520: prepared again (after a failed run, after an answer to its question) the run was kept with
+    the earlier ones added, 0.42 then 0.84, read by the real usage reader from saved conversations."""
+    cfg = proj.parent / f"{proj.name}_cfg"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    tid = new_ticket()
+    _complete(proj, tid)
+    first = usage_line("claude-opus-5-5", "m1", 100000, 1000)
+    second = usage_line("claude-opus-5-5", "m2", 100000, 1000)
+    _prepares(proj, tid, "r_1", cfg / "projects" / "-p" / f"{SID}.jsonl", SID, first)
+    if same:
+        _prepares(proj, tid, "r_2", cfg / "projects" / "-p" / f"{SID}.jsonl", SID, first, second)
+    else:
+        _prepares(proj, tid, "r_2", cfg / "projects" / "-p" / f"{SID2}.jsonl", SID2, second)
+    a, b = prepare._costs(proj)
+    assert a > 0 and a == pytest.approx(b, abs=0.001)
 
 
 # ---------------------------------------------------------------- ORCH-4155: an answer to Prepare's question
