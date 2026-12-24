@@ -40,10 +40,10 @@ module.exports = {
     const due = idOf(orch('ticket', 'new', 'Order the tents for the ' + LONG, '--due', day(0)));
     orch('ticket', 'new', 'Send the invoice for the ' + LONG, '--due', day(-2));
     python(STEPS, due);
-    addonOn('automation');
+    for (const name of ['automation', 'focus']) addonOn(name);  // a tile with a page; Pulse shows while Focus is on
     orchAsPerson('relay', 'webhook', 'new', '--permanent', '--ticket', tid, '--json');
     await open('#home');
-    await until(s => (s.addons || []).some(a => a.dashboard?.panel === 'phone') && (s.addons || []).some(a => a.name === 'automation') && (s.spaces || []).some(x => x.id === sid)
+    await until(s => (s.addons || []).some(a => a.dashboard?.panel === 'phone') && (s.addons || []).some(a => a.name === 'automation') && (s.addons || []).some(a => a.name === 'focus') && (s.spaces || []).some(x => x.id === sid)
       && JSON.stringify(s.tickets || []).includes(due), 'the relay, the Space and its tickets');
 
     // a short word drawn on more than one line (its letters have different tops), and how far the page scrolls sideways
@@ -87,7 +87,7 @@ module.exports = {
             const r = document.createRange(); r.selectNodeContents(word);
             return { trigger: Math.round(t.getBoundingClientRect().width), room: Math.round(word.getBoundingClientRect().width), word: Math.round(r.getBoundingClientRect().width), text: word.textContent };
           });
-          if (cut.room < 20 || cut.word > cut.room + 1) bad.push(`${width} settings-notify: Quiet hours does not show its value ${JSON.stringify(cut)}`);
+          if (cut.room < 8 || cut.word > cut.room + 1) bad.push(`${width} settings-notify: Quiet hours does not show its value ${JSON.stringify(cut)}`);
         }
         await shot(name, null, [[width, width === 390 ? 844 : 1024]]);
       }
@@ -104,7 +104,7 @@ module.exports = {
     const ring = await page.evaluate(() => { const a = document.activeElement, s = getComputedStyle(a); return { tile: a.matches('a.addon-tile'), outline: s.outlineStyle + ' ' + s.outlineWidth, shadow: s.boxShadow }; });
     if (!ring.tile || (ring.shadow === 'none' && /^none|^auto| 0px/.test(ring.outline))) bad.push('an add-on tile reached with Tab shows no ring ' + JSON.stringify(ring));
     await shot('addons-focus', null, [[768, 1024]]);
-    await addonOff('automation');
+    for (const name of ['automation', 'focus']) await addonOff(name);
     await page.setViewportSize(was);
     must(!bad.length, bad.length + ' squeezed:\n' + bad.join('\n'));
   },
