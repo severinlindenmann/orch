@@ -128,8 +128,9 @@ def running_prepare(root: Path, tid: str) -> bool:
 
 # ---- What one preparation costs (ORCH-3411, owner 8 Dec: keep Prepare on, show its cost next to the
 # switch and on New ticket). Each prepare run that ends Prepared records what that run alone cost at list
-# price (ORCH-5520: not the earlier runs of the same ticket again); the shown cost is the middle of this workspace's last COST_KEEP of them. Until MIN_MEASURED exist
-# (a new workspace) it is COST_GUESS, a fair guess from measured prepare conversations ($0.30-$0.80).
+# price (ORCH-5520: not the earlier runs of the same ticket again); the shown cost is the middle of this
+# workspace's last COST_KEEP of them. Until MIN_MEASURED exist (a new workspace) it is COST_GUESS, a fair
+# guess from measured prepare conversations ($0.30-$0.80).
 COST_GUESS = 0.50
 COST_KEEP = 20
 MIN_MEASURED = 3
