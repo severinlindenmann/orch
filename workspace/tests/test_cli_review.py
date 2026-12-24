@@ -144,7 +144,7 @@ def test_add_before_after_file_link_and_plan(tk, run):
 
 def _md_card(root, run, tid, name, text):
     (root / name).write_text(text)
-    code, out, err = _add(run, tid, "--plan", "Plan", "--file", name, "--then", "x")
+    code, out, err = _add(run, tid, "--plan", f"Plan {name}", "--file", name, "--then", "x")
     assert code == 0, out + err
     return json.loads(out)["card"]["preview"]["paras"]
 
@@ -169,7 +169,8 @@ def test_md_file_card_keeps_code_indentation_after_an_empty_line(tk, run):
     text = "# Notes\n\n  \n```python\ndef a():\n    x = 1\n\n    return x\n```\n\n\nDone.  \n"
     paras = _md_card(root, run, tid, "notes.md", text)
     assert paras == ["# Notes", "```python\ndef a():\n    x = 1", "    return x\n```", "Done."]
-    assert _md_blocks(paras) == ([(True, ["def a():", "    x = 1", "", "    return x"]), (False, ["", "Done."])], False)
+    code_lines = ["def a():", "    x = 1", "", "    return x"]
+    assert _md_blocks(paras) == ([(True, code_lines), (False, ["", "Done."])], False)
     # a .txt file is shown as plain paragraphs: its parts stay stripped
     (root / "notes.txt").write_text("One.\n\n    two\n")
     code, out, err = _add(run, tid, "--plan", "Text", "--file", "notes.txt", "--then", "x")
@@ -189,12 +190,14 @@ def test_md_file_card_closes_a_code_block_cut_at_the_limit(tk, run):
     assert not open_at_end and blocks[0][0] and blocks[0][1][0] == "    line 0000"
     assert blocks[1:] == [(False, ["", "After the code."])]
     # the block goes on after the cut part: its next part is code again, and what follows it is not
-    paras = _md_card(root, run, tid, "on.md", f"```\n{long}\n\n    tail = 1\n```\n\nAfter.\n\n```\n{long}\n\n```\n\nEnd.\n")
+    text = f"```\n{long}\n\n    tail = 1\n```\n\nAfter.\n\n```\n{long}\n\n```\n\nEnd.\n"
+    paras = _md_card(root, run, tid, "on.md", text)
     assert all(len(p) <= 2000 for p in paras)
     assert paras[1:3] == ["```\n    tail = 1\n```", "After."] and paras[4:] == ["End."]
     blocks, open_at_end = _md_blocks(paras)
     assert [c for c, _ in blocks] == [True, False, True, False, True, False] and not open_at_end
-    assert blocks[2][1] == ["    tail = 1"] and blocks[3][1] == ["", "After.", ""] and blocks[5][1] == ["", "End."]
+    assert blocks[2][1] == ["    tail = 1"] and blocks[3][1] == ["", "After.", ""]
+    assert blocks[5][1] == ["", "End."]
 
 
 def test_text_card_reads_the_tickets_own_artifact(tk, run):

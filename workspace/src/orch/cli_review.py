@@ -371,7 +371,7 @@ def _md_paras(parts: list[str], limit: int = 2000) -> list[str]:
     for part in parts:
         part = re.sub(r"\A(?:[ \t]*\n)+", "", part).rstrip()
         if inside and not shown and part.startswith(_FENCE):
-            part, inside = part.partition("\n")[2], False  # the closing line of a block the card closed at a cut
+            part, inside = part.partition("\n")[2], False  # the closing line of a block closed at a cut
         kept = (_FENCE + "\n" if inside and not shown else "") + part
         inside = _in_code(part, inside)
         if len(kept) > limit:
