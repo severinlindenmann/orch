@@ -4458,7 +4458,10 @@ def _chat_record(root: Path, mid: str, body: dict, frm: str | None = None, final
     try:
         frm = frm or frm_of(root, mid, "")
         if re.fullmatch(r"ph_[a-z0-9]{10}", frm):
-            chat.record(root, mid, "you", "phone", text, phone=frm)
+            entry = chat.record(root, mid, "you", "phone", text, phone=frm)
+            # the answer runs on the model of the chat it lands in, as for a message from the dashboard
+            if gid := tickets.general_id(root):
+                chat._ask_model(root, gid, entry.get("chat"), text, 0)
         elif re.fullmatch(r"ws_[a-z0-9]{10}", frm):  # never "you": only a paired phone speaks as the person
             chat.record(root, mid, frm, "workspace", text)
     except (Refused, OSError, ValueError) as exc:
