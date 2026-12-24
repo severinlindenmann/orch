@@ -2822,15 +2822,16 @@ def stop_held(root: Path, tid: str, pending: list[str]) -> list[str]:
     return [i for i in held if i in pending]
 
 
-def _write_held(root: Path, tid: str, ids: list[str]) -> None:
-    """Hold these ids (none: remove the hold). Best effort: a hold that can not be written never breaks a
-    stop. Called under the ticket's run lock."""
+def _write_held(root: Path, tid: str, ids: list[str], stopped: bool = False) -> None:
+    """Hold these ids (none: remove the hold; stopped: keep the file with no ids, the mark that a person
+    stopped this helper, ORCH-5709). Best effort: a hold that can not be written never breaks a stop.
+    Called under the ticket's run lock."""
     path = _held_path(root, tid)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         if not _held_dir_ok(path):
             return
-        if ids:
+        if ids or stopped:
             runs._atomic(path, json.dumps({"ids": ids}) + "\n")
         else:
             path.unlink(missing_ok=True)
@@ -2848,13 +2849,16 @@ def clear_held(root: Path, tid: str) -> None:
 
 def stop(root: Path, tid: str, hold: bool = False) -> bool:
     """Stop the run on `tid`. `hold`: a person stopped it (`orch run stop`, also `--by focus`): the person's
-    input waiting now does not restart the ticket by itself (stop_held). Every other stop holds nothing."""
+    input waiting now does not restart the ticket by itself (stop_held). ORCH-5709: the hold file is kept
+    also when no input waits (no ids): it is the mark that a person stopped this helper, so nothing continues
+    the ticket by itself and no list names it as work that stopped, until a person starts it (clear_held).
+    Every other stop holds nothing."""
     with runs.locked(root, tid):  # the run we stop is the one that holds the claim now
         rec = runs.read(root, tid)
         if rec:
             if hold:
                 try:
-                    _write_held(root, tid, [i["id"] for i in runs.human_waiting(root, tid)])
+                    _write_held(root, tid, [i["id"] for i in runs.human_waiting(root, tid)], stopped=True)
                 except Exception:  # a corrupt queue never stops the stop
                     pass
             rec["stop_requested"] = tickets.now()
@@ -2889,7 +2893,10 @@ def interrupt(root: Path, tid: str) -> bool:
 def stop_hidden(root: Path) -> list[str]:
     """`orch stop`: also end the live sessions a person can not see in the ticket list: the hidden Chat
     (General) ticket's and those of tickets with waiting input (run/pending). Only an exact session name of
-    such a ticket, on this workspace's own socket. Best effort: returns the ids stopped."""
+    such a ticket, on this workspace's own socket. Best effort: returns the ids stopped.
+    ORCH-5709: waiting input is input no helper took yet. An input file stays for good once a ticket was
+    ever sent something, so going by the file alone ended every such ticket's working helper on each
+    `orch stop` and `orch restart`."""
     if tmux_bin() is None:
         return []
     ids: list[str] = []
@@ -2902,7 +2909,9 @@ def stop_hidden(root: Path) -> list[str]:
         ids += [t["id"] for t in tickets.sessions_of(root, "empty")]
     d = runs.run_dir(root) / "pending"
     with contextlib.suppress(OSError):
-        ids += [f.stem for f in sorted(d.glob("t_*.jsonl")) if f.is_file() and not f.is_symlink()]
+        for f in sorted(d.glob("t_*.jsonl")):
+            if f.is_file() and not f.is_symlink() and _input_waits(root, f.stem):
+                ids.append(f.stem)
     done = []
     for tid in dict.fromkeys(ids):
         try:
@@ -2911,6 +2920,14 @@ def stop_hidden(root: Path) -> list[str]:
         except Exception:  # noqa: BLE001 - one stuck session never keeps the others running
             continue
     return done
+
+
+def _input_waits(root: Path, tid: str) -> bool:
+    """Input for this ticket that no helper took yet. What cannot be read counts as waiting (as before)."""
+    try:
+        return bool(runs.undelivered(root, tid))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def stop_all(root: Path) -> list[str]:
