@@ -32,9 +32,31 @@ const reportBase64 = file => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 const reportSize = n => n >= 1024 * 1024 ? (n / 1024 / 1024).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+// An added file orch cannot read as plain text, decided as the server decides it (orch's relay_problems.cannot_read:
+// a NUL byte, a PDF, or not UTF-8), never by the browser's type: a .txt or .log is text/plain whatever its bytes are,
+// and a Windows log in UTF-16 or Windows-1252 is held back by the server like a picture (ORCH-5600).
+function reportCannotRead(bytes) {
+  if (bytes.includes(0)) return true;
+  let i = 0;
+  while (i < bytes.length && (bytes[i] === 32 || (bytes[i] >= 9 && bytes[i] <= 13))) i++;
+  if (String.fromCharCode(...bytes.subarray(i, i + 5)) === '%PDF-') return true;
+  try { new TextDecoder('utf-8', {fatal:true}).decode(bytes); } catch (_) { return true; }
+  return false;
+}
+// The word for the added files that stay or need the tick: a log is never called a picture (ORCH-5600).
+const reportIsPicture = name => /\.(png|jpe?g|gif|webp|bmp|heic|heif|tiff?|avif|svg)$/i.test(String(name || ''));
+const reportAddedWord = names => {
+  const pictures = names.filter(reportIsPicture).length;
+  return pictures === names.length ? 'pictures' : pictures ? 'pictures and files' : 'files';
+};
 // The added pictures and files: a button, the list with Remove, paste and drop anywhere in the dialog.
 function reportFiles(d, changed = () => {}) {
   const files = [];
+  const unread = new Map();  // file -> orch cannot read it, once its bytes are looked at
+  const look = async file => {
+    try { unread.set(file, reportCannotRead(new Uint8Array(await file.arrayBuffer()))); } catch (_) { return; }  // not readable here: its type decides
+    changed();
+  };
   const list = h('ul', {className:'report-checks stack-sm', 'aria-label':'Added files', 'data-key':'report-files'});
   const error = h('p', {className:'bad', role:'alert', 'data-key':'report-files-error'}); error.hidden = true;
   const picker = h('input', {type:'file', multiple:true, 'data-key':'report-picker'}); picker.hidden = true;
@@ -48,7 +70,7 @@ function reportFiles(d, changed = () => {}) {
       if (files.length >= REPORT_FILES) refused.push(file.name + ': a report takes at most ' + REPORT_FILES + ' files');
       else if (file.size > REPORT_FILE_BYTES) refused.push(file.name + ': bigger than 8 MB');
       else if (total + file.size > REPORT_FILES_BYTES) refused.push(file.name + ': the files are bigger than 25 MB together');
-      else files.push(file);
+      else { files.push(file); look(file); }
     }
     error.textContent = refused.join('\n'); error.hidden = !refused.length;
     draw(); changed();
@@ -64,9 +86,9 @@ function reportFiles(d, changed = () => {}) {
   pick.addEventListener('click', () => picker.click());
   const warning = h('p', {className:'meta', 'data-key':'report-files-warning'}, h('span', {className:'dot-warn'}), ' orch cannot read what a picture shows. Make sure no password or key is visible in a picture you add.');
   const nodes = [h('div', {className:'row'}, pick, h('span', {className:'meta'}, 'Pick, drop or paste them. Up to 10.')), warning, picker, list, error];
-  // pictures: the added files that are not plain text (the server decides for good: every file it cannot read as text)
+  // pictures: the names of the added files orch cannot read as text (until a file's bytes are read, its type decides)
   return {nodes, read:async () => Promise.all(files.map(async f => ({name:f.name, data:await reportBase64(f)}))), count:() => files.length,
-    pictures:() => files.filter(f => !/^text\//.test(f.type || '')).length};
+    pictures:() => files.filter(f => unread.has(f) ? unread.get(f) : !/^text\//.test(f.type || '')).map(f => f.name)};
 }
 function reportScope() {
   const r = route();
@@ -177,12 +199,16 @@ function reportOpen() {
   const share = h('input', {type:'checkbox', 'data-key':'report-share'}); share.checked = !!relay;
   // Starts unticked every time: only the person can say what their pictures show.
   const looked = h('input', {type:'checkbox', 'data-key':'report-looked'});
-  const lookedRow = h('label', {className:'check-label', 'data-key':'report-looked-row'}, looked, h('span', {}, ' Send the added pictures too: I checked that no password or key is visible in them'));
+  const lookedWords = h('span', {});
+  const lookedRow = h('label', {className:'check-label', 'data-key':'report-looked-row'}, looked, lookedWords);
   lookedRow.hidden = true;
-  const picturesLeft = h('p', {className:'meta', 'data-key':'report-pictures-stay'}, 'Without that tick the report is sent without the added pictures. They stay on this computer.');
+  const picturesLeft = h('p', {className:'meta', 'data-key':'report-pictures-stay'});
   picturesLeft.hidden = true;
-  const pictures = () => {  // the tick only matters when a picture would leave this computer
-    lookedRow.hidden = !(relay && share.checked && added.pictures());
+  const pictures = () => {  // the tick only matters when a picture (or a file orch cannot read) would leave this computer
+    const names = added.pictures(), word = reportAddedWord(names);
+    lookedWords.textContent = ' Send the added ' + word + ' too: I checked that no password or key is visible in them';
+    picturesLeft.textContent = 'Without that tick the report is sent without the added ' + word + '. They stay on this computer.';
+    lookedRow.hidden = !(relay && share.checked && names.length);
     if (lookedRow.hidden) looked.checked = false;
     picturesLeft.hidden = lookedRow.hidden || looked.checked;
   };
@@ -301,9 +327,10 @@ function reportReady(d, actions, body, result) {
 // What happened to "Send this report": sent, or why not with one button to try again (the report itself is kept).
 function reportShared(result) {
   if (result.shared) {
-    const stayed = array(result.stayed).length;  // added pictures nobody ticked as looked at: kept here, not sent
+    const names = array(result.stayed), stayed = names.length;  // added pictures and files orch cannot read that nobody ticked as looked at: kept here, not sent
+    const one = stayed === 1 && reportIsPicture(names[0]) ? 'picture' : 'file';
     return h('p', {role:'status', 'data-key':'report-shared'}, h('span', {className:'dot-ok'}), ' Sent to the admin of ', h('strong', {}, clean(result.shared.to)), '.',
-      stayed ? ' Without ' + (stayed === 1 ? 'the added picture: it' : 'the ' + stayed + ' added pictures: they') + ' stayed on this computer.' : '');
+      stayed ? ' Without ' + (stayed === 1 ? 'the added ' + one + ': it' : 'the ' + stayed + ' added ' + reportAddedWord(names) + ': they') + ' stayed on this computer.' : '');
   }
   if (!result.share_error) return null;
   const box = h('div', {className:'stack-sm', 'data-key':'report-share-failed'});
