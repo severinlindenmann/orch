@@ -489,11 +489,13 @@ test('a start that may be refused is forgiven once, and only for that reason (OR
 // 24 Dec: s-home-start-here left a route on the lane's context, and the sign-in of s-server-signin never came back
 test('a click-through leaves no route on the context for the next one, also when it failed', async () => {
   const { runOne } = require('../clickthrough/run.cjs');
-  for (const run of [async () => {}, async () => { throw new Error('broken'); }]) {
+  const srv = { base: 'http://127.0.0.1:1', dir: '/tmp/x' };
+  for (const [run, problems] of [[async () => {}, []], [async () => { throw new Error('broken'); }, ['broken']]]) {
     const did = [];
     const page = { on() {}, close: async () => { did.push('page closed'); } };
     const ctx = { newPage: async () => page, unrouteAll: async () => { did.push('routes off'); } };
-    await runOne(ctx, { base: 'http://127.0.0.1:1' }, { file: 'x.cjs', name: 'x', run }, {});
+    const r = await runOne(ctx, srv, { file: 'x.cjs', name: 'x', run }, {});
+    assert.deepEqual(r.problems.map(p => p.split(' (at')[0]), problems);
     assert.deepEqual(did, ['page closed', 'routes off']);
   }
 });
