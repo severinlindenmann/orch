@@ -90,11 +90,14 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
 
   // ORCH-4939 at phone width: the box's hint is readable in full, a text on its way has one mark (the clock)
   await page.setViewportSize({ width: 390, height: 844 });
-  const hintFits = () => page.locator('[data-composer] [name=text]').evaluate((el) => {
+  // asked again until it fits: the page draws itself again when the width changes, and a box just replaced has no width
+  const hintFits = () => page.waitForFunction(() => {
+    const el = document.querySelector('[data-composer] [name=text]');
+    if (!el) return false;
     const cs = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
     g.font = cs.font;
     return g.measureText(el.placeholder).width <= el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  });
+  }, null, { timeout: 5000 }).then(() => true, () => false);
   must(await hintFits(), 'the hint of the ticket box is readable in full at 390');
   await page.screenshot({ path: `${OUT}/webapp-ticket-box-390.png` });
   await page.setViewportSize({ width: 1280, height: 800 });
