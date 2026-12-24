@@ -755,6 +755,68 @@ async fn real_store_round_trip() {
     assert_eq!(s.head(k1).await.unwrap(), None);
 }
 
+/// ORCH-5269: an app's backup is in S3 too, sealed; it comes back from there, and the store being down only waits.
+#[tokio::test]
+async fn app_backups_go_to_s3_and_come_back_from_there() {
+    use orch_publish::{backup, db};
+    use serde_json::{json, Value};
+    let (f, addr) = fake_s3().await;
+    let t = setup_with(|c| {
+        c.s3 = Some(s3cfg(&addr));
+        c.backup_min_free_mb = 0;
+    });
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = "name = \"shop\"\nstack = \"static\"\npublic = true\n";
+    let r = t
+        .api(
+            &ws,
+            "PUT",
+            "/v1/apps/shop?days=7",
+            bundle(&[("app.toml", toml), ("index.html", "hi")]),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let data = t.dir.path().join("apps/shop/data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("order"), "a very private order").unwrap();
+    let on = json!({"backup": true});
+    let r = t.adm("PATCH", "/admin/api/apps/shop/ops", on).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+
+    f.lock().unwrap().puts_fail = true;
+    backup::tick(&t.st).await;
+    let list = || db::backups(&t.st.db.lock().unwrap(), Some("shop")).unwrap();
+    let ops = || backup::ops_json(&t.st, "shop", &ws.0)["backup"].clone();
+    assert!(list()[0].local && !list()[0].s3);
+    assert!(ops()["error"].as_str().unwrap().contains("S3"), "{}", ops());
+    f.lock().unwrap().puts_fail = false;
+    t.st.s3.as_ref().unwrap().reset_down();
+    backup::tick(&t.st).await;
+    assert_eq!(list().len(), 1, "sent again, not made again");
+    assert!(list()[0].s3);
+    assert_eq!(ops()["error"], Value::Null);
+    assert_eq!(ops()["off_server"], true);
+    let key = backup::s3_key("shop", &list()[0].id);
+    {
+        let g = f.lock().unwrap();
+        let sealed = &g.objects[&key].0;
+        assert!(!sealed.windows(12).any(|w| w == b"very private"));
+    }
+    // known to the leftover check
+    f.lock().unwrap().objects.get_mut(&key).unwrap().1 = "2020-01-01T00:00:00.000Z".into();
+    assert_eq!(bigfiles::leftover_check(&t.st).await.unwrap()["count"], 0);
+
+    std::fs::remove_dir_all(t.dir.path().join("backups/shop")).unwrap();
+    std::fs::write(data.join("order"), "broken").unwrap();
+    let id = json!({"id": list()[0].id});
+    let r = t.adm("POST", "/admin/api/apps/shop/restore", id).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(
+        std::fs::read_to_string(data.join("order")).unwrap(),
+        "a very private order"
+    );
+}
+
 /// ORCH-5069: a plain download link of `body` behind a path of this server, and its id.
 async fn plain(t: &T, ws: &(String, String), body: &[u8]) -> (String, String) {
     let (auth, len) = (format!("Bearer {}", ws.1), body.len().to_string());

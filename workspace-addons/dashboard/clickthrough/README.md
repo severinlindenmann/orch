@@ -58,6 +58,11 @@ Playwright version CI pins by itself. It uses the skill extra-power of the orch 
 without it the run simply happens here. Python tests: `node scripts/spare_mac.cjs pytest workspace tests/test_x.py` runs
 them in a throw-away home, here, or on a spare Mac when this computer is busy (`--spare-mac` after `pytest`: always).
 
+Where a spare Mac is set up, big runs go there without `--spare-mac`: the click-throughs without `--only`, a whole test
+folder or `--part` (`node scripts/spare_mac.cjs pytest workspace tests`) and the light check
+(`node scripts/spare_mac.cjs light --base origin/develop`). With no spare Mac on they do not run (exit 75) and are left
+to GitHub's checks of the pull request; `EXTRA_POWER=off` in front runs them here.
+
 Needs Node, uv and Playwright with Chromium (`PW_DIR=<folder with node_modules/playwright>` if it is not global).
 Everything runs in a throw-away home under `~/.orch-test` with `env -i`; the orch of this computer is never touched.
 No real agent can run: the workspace helper is a stand-in script, and programs named like the built-in agent

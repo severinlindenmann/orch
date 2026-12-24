@@ -174,7 +174,7 @@ test('private settings card: move button, allow button, hidden when clear, no sn
   assert.equal(nodes(c.privateCard({git_private:{count:0, lines:[], pending:[unsafe(1), unsafe(2), unsafe(3)]}}), n => n.attrs?.className === 'card').length, 1);
 });
 
-test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a select saved on change', () => {
+test('Helpers at once (Settings > Limits): No limit by default, then 2 to 20, a select saved on change', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
   const start = src.indexOf('const LIVE_MAX_CHOICES'), end = src.indexOf('function shareCard');
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
@@ -185,7 +185,7 @@ test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a 
   const card = vm.runInContext('helpersAtOnceCard', c)({});
   const pick = all(card, n => n.attrs?.['data-key'] === 'settings-live-max')[0];
   assert.equal(pick.tag, 'select'); assert.equal(pick.value, 'none');
-  assert.deepEqual(all(pick, n => n.tag === 'option').map(o => o.children[0]), ['No limit', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+  assert.deepEqual(all(pick, n => n.tag === 'option').map(o => o.children[0]), ['No limit', ...Array.from({length:19}, (_, i) => String(i + 2))]);
   assert.match(text(card), /Helpers at once/); assert.match(text(card), /Any number of helpers/);
   const four = vm.runInContext('helpersAtOnceCard', c)({live_max:4});
   assert.equal(all(four, n => n.attrs?.['data-key'] === 'settings-live-max')[0].value, '4');
@@ -194,6 +194,25 @@ test('Helpers at once (Settings > Limits): No limit by default, then 2 to 10, a 
   const limits = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
   assert.ok(limits.includes('? helpersAtOnceCard(settings) : null'), 'on Limits only while a hard limit is set (ORCH-4530)');
   assert.ok(src.includes("h('a', {href:'#settings/limits'}, 'Limits')"), 'Your helper points to Limits');
+});
+
+test('ORCH-4891: Model for each kind of work is a list only for a helper that takes a model', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
+  const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
+  const c = vm.createContext({h, snapshot:false, array:v => Array.isArray(v) ? v : [], settingsBusy:new Set(), settingsPending:new Map(), settingsSaving:() => null,
+    settingsText:(tag, a, t) => h(tag, a, t), namedSection:(key, title, ...cards) => h('div', {}, h('h2', {}, title), ...cards)});
+  vm.runInContext(src, c);
+  const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
+  const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join(' ');
+  const setting_rules = ['small_bug', 'other'].map(k => ({key:'models.' + k, rule:'person', value:'auto'}));
+  const card = agents => vm.runInContext('modelKindsCard', c)({setting_rules, agents});
+  const claude = on => ({name:'claude', models:true, chosen:on}), codex = on => ({name:'codex', models:false, chosen:on});
+  assert.equal(all(card([claude(true), codex(false)]), n => n.tag === 'select').length, 2);
+  assert.equal(all(card([claude(false), codex(false)]), n => n.tag === 'select').length, 2, 'no helper chosen yet: the list stays');
+  assert.equal(all(card([{name:'old', chosen:true}]), n => n.tag === 'select').length, 2, 'an older core says nothing about models');
+  const own = card([claude(false), codex(true)]);
+  assert.equal(all(own, n => n.tag === 'select').length, 0);
+  assert.match(text(own), /Model for each kind of work\s+This tool uses its own model\.$/);
 });
 
 test('ORCH-227: a Settings choice shows at once with Saving…, a second click while it saves is sent after it', async () => {
