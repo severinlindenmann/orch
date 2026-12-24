@@ -1,6 +1,7 @@
 """Chats (ORCH-4585): the one Chat record split into chats, the list and what the person does to a chat."""
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -293,3 +294,81 @@ def test_a_second_delete_starts_a_new_chat_and_undo_gets_its_messages_again(proj
     chatlist.delete(proj, cid, undo=True, by=ME)
     assert _answer(proj, "back", reply_to=cid)["chat"] == cid
     assert set(_shown(proj)) == {cid, three}
+
+
+# ---------------------------------------------------------------- ORCH-5425: chats from before the update
+
+
+def _past(proj, days, start=False):
+    """Day files as they were before ORCH-4585 (no `chat` on a message): a question and an answer a day, the
+    newest day yesterday, all one conversation (start: a new one each day).
+    Returns the message ids, oldest first."""
+    today = datetime.now(UTC)
+    ids = []
+    for back in range(days, 0, -1):
+        at = (today - timedelta(days=back)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        day = chat.day_key(proj, at)
+        q, a = (
+            {
+                "id": f"m_{kind}{back:015d}",
+                "at": at,
+                "by": by,
+                "via": via,
+                "text": f"{text} {back}",
+                "day": day,
+            }
+            for kind, by, via, text in (("q", "you", "app", "Question"), ("a", "helper", "helper", "Answer"))
+        )
+        if start or back == days:
+            q["convo_start"] = True
+        chat.chat_dir(proj).mkdir(parents=True, exist_ok=True)
+        path = chat._day_path(proj, day)
+        path.write_text(json.dumps({"schema": "orch.chat-day/1", "day": day, "messages": [q, a]}), "utf-8")
+        ids += [q["id"], a["id"]]
+    return ids
+
+
+@pytest.mark.parametrize("back", [9, 60, 119])
+def test_try_again_good_and_context_work_for_every_listed_chat(proj, run, back):
+    _past(proj, back, start=True)  # a chat a day
+    tickets.ensure_general(proj, ME)
+    cid, answer = f"m_q{back:015d}", f"m_a{back:015d}"
+    assert cid in _shown(proj)
+    assert chatlist.again(proj, answer, ME) == {"id": answer, "chat": cid, "question": cid}
+    assert chatlist.feedback(proj, answer, "good", ME)["feedback"] == "good"
+    assert f"Person: Question {back}" in chatlist.context_line(proj, cid)
+    second = _answer(proj, "Another answer", reply_to=cid)
+    assert (second["chat"], second["again_of"]) == (cid, answer)
+
+
+def test_a_text_after_the_update_joins_the_old_chat(proj, run):
+    old = _past(proj, 12)[0]
+    assert _shown(proj) == [old]
+    text = chat.record(proj, relay.new_id(), "you", "phone", "hello from the phone")
+    answer = _answer(proj, "Hello back")
+    assert text["chat"] == answer["chat"] == old
+    assert _shown(proj) == [old] and chatlist.chats(proj)[0]["count"] == 26
+
+
+def test_today_shows_an_old_chat_under_the_id_the_list_has(proj, run):
+    old = _past(proj, 12)[0]
+    today = chat.day_key(proj)
+    late = {
+        "id": "m_" + "t" * 16,
+        "at": tickets.now(),
+        "by": "you",
+        "via": "app",
+        "text": "today",
+        "day": today,
+    }
+    chat._day_path(proj, today).write_text(
+        json.dumps({"schema": "orch.chat-day/1", "day": today, "messages": [late]}), "utf-8"
+    )
+    assert [m["chat"] for m in chat.status(proj)["messages"]] == [old]
+
+
+def test_chats_from_before_the_update_show_no_new_answer_dot(proj, run):
+    old = _past(proj, 12, start=True)
+    assert [c["unread"] for c in chatlist.chats(proj)] == [False] * 12
+    _answer(proj, "A new answer", reply_to=old[0])  # one that comes after the update does
+    assert [c["id"] for c in chatlist.chats(proj) if c["unread"]] == [old[0]]

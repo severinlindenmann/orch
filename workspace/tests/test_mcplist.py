@@ -260,6 +260,7 @@ def _on_door(name):
         "url": f"http://r_1.orch-mcp-door.invalid/{name}",
         "enabled": True,
         "bearer_token_env_var": "ORCH_MCP_KEY",
+        "tool_timeout_sec": 600,  # a call may wait for the person to sign in again (ORCH-4619)
     }
 
 
@@ -586,3 +587,90 @@ def test_a_waiting_server_shows_its_blocked_tools(proj, run):
     assert "Blocked tools: create_file, files.delete" in run("mcp", "list")[1]
     (e,) = json.loads(run("mcp", "list", "--json")[1])["servers"]
     assert e["state"] == "needs-ok" and e["blocked_tools"] == ["create_file", "files.delete"]
+
+
+# ------------------------------------------------------------- off here, for every tool (ORCH-5364)
+
+
+def test_a_server_turned_off_here_is_left_out_for_claude(proj):
+    _two(proj)
+    assert mcplist.set_off(proj, "crm", True) and not mcplist.set_off(proj, "crm", True)
+    e = _by(proj)[("crm", "admin")]
+    assert (
+        e["state"] == "off" and "turned off here" in e["why"] and e["server"]
+    )  # its shape stays, for the sign-in
+    assert set(mcplist.handed(proj)) == {"docs"}
+    mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert set(json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text())["mcpServers"]) == {"docs"}
+    assert mcplist.set_off(proj, "crm", False)
+    mcplist.hand_over(proj, "claude", list(CLAUDE), "r_1")
+    assert set(json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text())["mcpServers"]) == {"crm", "docs"}
+
+
+def test_a_server_turned_off_here_is_left_out_for_codex_also_with_its_own_of_that_name(proj, monkeypatch):
+    _two(proj)
+    _codex_own(proj, monkeypatch, '[mcp_servers.crm]\ncommand = "own"\n')
+    mcplist.set_off(proj, "crm", True)
+    argv, _ = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    # not handed over under another name (crm_orch), and Codex's own crm is off like its other own servers
+    assert _table(argv) == {"crm": {"enabled": False, "command": "off"}, "docs": _on_door("docs")}
+    mcplist.set_off(proj, "crm", False)
+    argv, _ = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    assert _table(argv)["crm_orch"] == _on_door("crm")
+
+
+def test_a_server_turned_off_here_is_left_out_for_copilot_also_with_its_own_of_that_name(proj, monkeypatch):
+    _two(proj)
+    home = proj / "cophome"
+    home.mkdir()
+    (home / "mcp-config.json").write_text(json.dumps({"mcpServers": {"crm": {"command": "x"}}}))
+    monkeypatch.setenv("COPILOT_HOME", str(home))
+    monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config --disable-mcp-server")
+    argv0 = ["copilot", "--autopilot", "--no-ask-user"]
+    mcplist.set_off(proj, "crm", True)
+    argv, _ = mcplist.hand_over(proj, "copilot", list(argv0), "r_1")
+    f = runs.run_dir(proj) / "mcp-r_1.json"
+    assert argv == [*argv0, "--additional-mcp-config", f"@{f}", "--disable-mcp-server", "crm"]
+    assert set(json.loads(f.read_text())["mcpServers"]) == {"docs"}
+    mcplist.set_off(proj, "crm", False)
+    argv, _ = mcplist.hand_over(proj, "copilot", list(argv0), "r_1")
+    assert "--disable-mcp-server" not in argv and set(json.loads(f.read_text())["mcpServers"]) == {
+        "crm",
+        "docs",
+    }
+
+
+def test_the_list_says_off_here_and_a_removed_server_forgets_it(proj, run, person):
+    _ws(proj, {"stock": {"url": "https://stock.example/mcp"}})
+    mcplist.approve(proj, "stock")
+    mcplist.set_off(proj, "stock", True)
+    assert "stock  (workspace): off here" in run("mcp", "list")[1]
+    assert mcplist.remove(proj, "stock") and mcplist.off_here(proj) == set()
+
+
+def test_removing_a_shadowed_entry_does_not_turn_the_admins_server_on(proj):
+    _two(proj)
+    _ws(proj, {"crm": {"url": "https://other.example/mcp"}})
+    mcplist.set_off(proj, "crm", True)
+    assert mcplist.remove(proj, "crm") and mcplist.off_here(proj) == {"crm"}
+    assert "crm" not in mcplist.handed(proj)
+
+
+@pytest.mark.parametrize("name", ["crm", "docs"])  # the admin's and the workspace's
+def test_a_server_claude_already_denies_in_this_folder_counts_as_off_for_every_tool(proj, name):
+    _two(proj)
+    f = proj / ".claude" / "settings.local.json"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(json.dumps({"permissions": {"deny": [f"mcp__{name}__*", "Bash(rm *)"]}}))
+    assert set(mcplist.handed(proj)) == {"crm", "docs"} - {name}
+    f.write_text(json.dumps({"permissions": {"deny": [f"mcp__{name}__send"]}}))  # one tool, not the server
+    assert set(mcplist.handed(proj)) == {"crm", "docs"}
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", '{"permissions": []}', '{"permissions": {"deny": 1}}'])
+def test_an_odd_claude_settings_file_turns_nothing_off(proj, text):
+    _two(proj)
+    f = proj / ".claude" / "settings.local.json"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(text)
+    assert set(mcplist.handed(proj)) == {"crm", "docs"}

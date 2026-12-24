@@ -710,7 +710,7 @@ def test_restart_hint_only_on_a_linux_server():
 def test_start_prints_the_restart_hint(svc, proj, run, monkeypatch):
     from orch import cli_status
 
-    monkeypatch.setattr(cli_status, "restart_hint", lambda: "After a restart of this server ...")
+    monkeypatch.setattr(cli_status, "restart_hint", lambda root=None: "After a restart of this server ...")
     code, out, err = run("start")
     assert code == 0, err
     assert out.index("Stop: orch stop") < out.index("After a restart of this server")
@@ -763,6 +763,33 @@ def test_a_stop_while_the_running_list_is_unreadable_stops_and_never_saves_over(
     code, _, err = run("stop")
     assert code == 0, err
     assert not (proj / "svc.txt").exists() and p.read_bytes() == before
+
+
+def test_status_and_stop_work_on_a_full_disk(svc, proj, run, monkeypatch):
+    """A full disk refused `orch stop` (and status, once a listed process had ended): the list of running
+    services could not be tidied. The stop is done, and the dead entries drop on a later look."""
+    import errno
+
+    assert run("start")[0] == 0
+    p = services.running_path()
+    dead = {"workspace": str(proj), "addon": "gone", "pid": 2**22 + 1}
+    p.write_text(json.dumps([*json.loads(p.read_text()), dead]))
+    before = p.read_bytes()
+    real = services.procs.write_text_atomic
+
+    def full(path, *a, **kw):
+        if path == p:
+            raise OSError(errno.ENOSPC, "No space left on device", str(path))
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(services.procs, "write_text_atomic", full)
+    assert "gone" not in {e["addon"] for e in services.running()}
+    code, _, err = run("stop")
+    assert code == 0, err
+    assert not (proj / "svc.txt").exists() and p.read_bytes() == before
+    monkeypatch.setattr(services.procs, "write_text_atomic", real)
+    services.running()  # the next look tidies the list
+    assert "gone" not in {e["addon"] for e in json.loads(p.read_text())}
 
 
 def test_answer_reads_an_answer_over_several_lines():

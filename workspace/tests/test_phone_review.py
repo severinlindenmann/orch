@@ -9,7 +9,7 @@ import pytest
 from fakes import WS
 from test_relay_client import msg
 
-from orch import phone_view, relay, review, runs, tickets
+from orch import config, notify, phone_view, relay, review, runs, tickets
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 PHONE = "ph_iphone0001"
@@ -555,3 +555,39 @@ def test_the_file_line_reaches_the_helper_with_twenty_changes():
     assert all(len(c) <= relay.NOTE_CHANGE_MAX for c in out["changes"])
     few = relay._note_with_files({"changes": ["a"]}, ["Photo: p.jpg"])["changes"]
     assert few == ["a", "I added a file to this ticket from the phone: Photo: p.jpg. Read it first."]
+
+
+def test_review_question_waits_in_quiet_hours_and_goes_out_after(proj, run, new_ticket, conn, monkeypatch):
+    """ORCH-5451: "Nothing is sent then" counts for the review question too; it goes out once, after."""
+    quiet = [True]
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: quiet[0])
+    tid, gone = new_ticket("Make the html"), new_ticket("Back to work before the morning")
+    to_review(proj, tid)
+    to_review(proj, gone)
+    assert phone_view.sync_reviews(proj) == [] and review_questions(conn) == []
+    tickets.set_status(proj, gone, "working", "human:t")
+    quiet[0] = False
+    assert phone_view.sync_reviews(proj) == [tid]
+    (q,) = review_questions(conn)
+    assert q["ticket"] == tid and q["body"]["question_id"] == "review-1"  # no round was used up while quiet
+    assert phone_view.sync_reviews(proj) == []
+
+
+def test_review_round_still_closes_in_quiet_hours(proj, run, new_ticket, conn, monkeypatch):
+    tid = new_ticket()
+    to_review(proj, tid)
+    assert phone_view.sync_reviews(proj) == [tid]
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
+    monkeypatch.setattr(phone_view, "close_rounds", lambda root, tid: None)  # only the sync closes it here
+    tickets.set_status(proj, tid, "working", "human:t")
+    phone_view.sync_reviews(proj)
+    assert phone_view.load_state(proj)["reviews"][tid]["open"] is False
+
+
+def test_review_question_follows_the_questions_switch(proj, run, new_ticket, conn):
+    config.set_notify(proj, "questions", False)
+    tid = new_ticket()
+    to_review(proj, tid)
+    assert phone_view.sync_reviews(proj) == [] and review_questions(conn) == []
+    config.set_notify(proj, "questions", True)
+    assert phone_view.sync_reviews(proj) == [tid]

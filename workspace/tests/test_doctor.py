@@ -216,6 +216,21 @@ def test_a_stopped_background_part_is_one_problem_with_orch_start(proj, run, mon
     assert not _problems(proj)
 
 
+def test_doctor_names_what_a_running_part_could_not_open(proj, run, monkeypatch):
+    """ORCH-4446: the dashboard runs, but its port for other computers is held by another program."""
+    assert run("init")[0] == 0
+    rows = [{"addon": "dashboard", "name": "dashboard", "running": True, "pid": 4242}]
+    monkeypatch.setattr(services, "workspace_rows", lambda root: rows)
+    f = proj / ".orch" / "run" / "dashboard" / "problems.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    fact = "The dashboard could not listen on 100.64.0.9:8791 for other computers: ssh (pid 7) uses it."
+    f.write_text(json.dumps({"pid": 4242, "problems": [{"fact": fact, "next": "Stop that program."}]}))
+    r = _only(proj, "start of dashboard")
+    assert r["fact"] == fact and r["next"] == "Stop that program."
+    rows[0]["pid"] = 4243  # it was started again: what an earlier process said is over
+    assert not _problems(proj)
+
+
 def test_a_background_part_with_a_load_problem_has_one_row(proj, run, monkeypatch):
     assert run("init")[0] == 0
     monkeypatch.setattr(addons, "active", lambda root: {"fake": {}})
@@ -244,11 +259,16 @@ def test_a_failing_helper_login_is_one_problem_with_its_fix_command(proj, run, m
     assert r["next"].endswith("run: claude auth login"), r
     code, out, _ = run("doctor")
     assert "1 thing to fix." in out and "claude auth login" in out, out
-    _saved_logins(monkeypatch, [{"name": "codex", "state": "renew", "helper": "codex", "stops": []}])
+    _saved_logins(monkeypatch, [{**item, "name": "codex", "helper": "codex"}])
     (r,) = _problems(proj)
     # ORCH-3732: Codex signs in from the dashboard too (login.json renew), so doctor names that first
     assert r["next"] == "Press Renew on dashboard Home, or open a terminal and run: codex login", r
-    assert "No new work" not in r["fact"], r
+    # ORCH-4891: another helper is chosen here: nobody uses this tool, so there is nothing to fix (as on Home)
+    _saved_logins(monkeypatch, [{**item, "name": "codex", "helper": "codex", "chosen": False}])
+    assert not _problems(proj)
+    # a check of the workspace's own (no helper tool) always counts
+    _saved_logins(monkeypatch, [{"name": "claude", "state": "renew", "helper": None, "chosen": False}])
+    assert len(_problems(proj)) == 1
     for state in ("works", "soon", "unchecked"):
         _saved_logins(monkeypatch, [{**item, "state": state}])
         assert not _problems(proj), state
@@ -273,9 +293,11 @@ def test_a_never_signed_in_helper_login_says_not_signed_in_yet(proj, run, monkey
     (r,) = _problems(proj)
     assert r["fact"].startswith("Codex is not signed in yet"), r
     assert "no longer works" not in r["fact"] and "until you sign in" in r["fact"], r
+    # ORCH-4891: the button on Home reads "Sign in" the first time, "Renew" later (renew.js)
+    assert r["next"].startswith("Press Sign in on dashboard Home, or open a terminal"), r
     _saved_logins(monkeypatch, [{**item, "worked": True}])
     (r,) = _problems(proj)
-    assert "no longer works" in r["fact"], r
+    assert "no longer works" in r["fact"] and r["next"].startswith("Press Renew on dashboard Home"), r
 
 
 def test_a_background_add_on_with_no_process_reads_from_the_real_list(proj, run, monkeypatch):
