@@ -347,9 +347,10 @@ function stoppedServicesRow() {
   const names = stoppedServices().map(s => { const a = addons().find(x => x.name === s.addon); const n = a?.dashboard?.label || s.addon; return n.charAt(0).toUpperCase() + n.slice(1); });
   if (!names.length) return null;
   const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0];
+  const fresh = stoppedServices().every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran: nothing stopped
   const start = snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'start'}, names.length > 1 ? 'Start them' : 'Start ' + names[0]);
-  return blockedRow('background', 'service', h('strong', {}, list + (names.length > 1 ? ' have stopped.' : ' has stopped.')),
-    (names.length > 1 ? 'Their' : 'Its') + ' work waits. Your tickets and everything else still work.', start);
+  return blockedRow('background', 'service', h('strong', {}, list + (fresh ? (names.length > 1 ? ' are' : ' is') + ' not started yet.' : names.length > 1 ? ' have stopped.' : ' has stopped.')),
+    fresh ? 'Your tickets and everything else work without ' + (names.length > 1 ? 'them.' : 'it.') : (names.length > 1 ? 'Their' : 'Its') + ' work waits. Your tickets and everything else still work.', start);
 }
 // After an automatic update (Settings > About & updates): the new version and what changed, or a plain note that it
 // failed and orch stays on the old version. "Got it" clears it. While an update waits and orch is many changes behind
@@ -681,7 +682,7 @@ function home() {
   const signIns = blockedLogins(logins.stopped).filter(i => i.name !== helper?.item?.name);
   const holdsFilled = el => !!el && (/\bprimary\b/.test(String(el.className || el.attrs?.className || '')) || [...(el.children || [])].some(holdsFilled));
   const mark = (el, kind) => { el.setAttribute?.('data-blocked', kind); el.setAttribute?.('data-counts', '0'); return el; };
-  const blocked = [...signIns.map(loginStoppedRow), stoppedServicesRow(), ...broken.map(g => mark(needActionsRow(g.row, 'need-' + g.row.id), 'addon')),
+  const blocked = [...signIns.map(loginStoppedRow), ...(typeof serverSignins === 'function' ? serverSignins().map(serverSigninRow) : []), stoppedServicesRow(), ...broken.map(g => mark(needActionsRow(g.row, 'need-' + g.row.id), 'addon')),
     ...failed.map(([t, sf]) => startFailedRow(t, sf)), ...stopped.map(g => stoppedRow(g.row))].filter(Boolean);
   // THE number (the Review badge) minus the blocked rows that are part of it: what Needs you holds
   const waiting = Math.max(0, mainCount - stopped.length - failed.length);

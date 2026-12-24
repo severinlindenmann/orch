@@ -288,7 +288,7 @@ def _login_words(item: dict) -> str:
             return "Your helper is not signed in yet."
         return "Your helper's sign-in stopped working."
     if item.get("approve") in ("new", "changed"):
-        tail = " waits for you to approve it"
+        tail = " waits for you to allow it"
     elif item.get("approve") == "broken":
         tail = " cannot be read"
     elif item.get("state") == "unreachable":
@@ -349,7 +349,13 @@ def _broken_addon_rows(rows) -> list[dict]:
 
 
 def blocked(
-    need: dict, stuck_ids: list[str], logins=None, services=None, rows=None, why: dict | None = None
+    need: dict,
+    stuck_ids: list[str],
+    logins=None,
+    services=None,
+    rows=None,
+    why: dict | None = None,
+    signins=None,
 ) -> dict:
     """ORCH-3401, the ONE Blocked count: Home's Blocked now card and its "N blocked", Insights' "Blocked
     now" and `orch counts` "Blocked:" all read it. One item per thing that stops work, in Home's order: a
@@ -361,6 +367,9 @@ def blocked(
     items: list[dict] = []
     for i in stopped_logins(logins):
         items.append({"kind": "login", "name": str(i.get("name") or ""), "text": _login_words(i)})
+    for r in signins or []:  # a service helpers use whose sign-in ran out (mcpwaits.rows, ORCH-4619)
+        text = f"{r['label']} needs you to sign in again."
+        items.append({"kind": "signin", "name": r["name"], "text": text})
     names = stopped_services(services)
     if names:
         items.append({"kind": "service", "names": names})
@@ -412,11 +421,16 @@ def now(root) -> dict:
 
 
 def blocked_inputs(root) -> dict:
-    """{logins, services}: the last login check and the background add-ons of this workspace, the parts of the
+    """{logins, services, signins}: the last login check, the background add-ons and the services helpers use
+    whose sign-in ran out, the parts of the
     Blocked count no ticket holds (ORCH-3401). What cannot be read counts nothing."""
-    from orch import health, services
+    from orch import health, mcpwaits, services
 
-    logins = running = None
+    logins = running = signins = None
+    try:
+        signins = mcpwaits.rows(root)
+    except Exception:  # noqa: BLE001 - as below
+        pass
     try:
         logins = health.last(root)
     except Exception:  # noqa: BLE001 - never checked or a broken file: no login counts
@@ -425,7 +439,7 @@ def blocked_inputs(root) -> dict:
         running = services.workspace_rows(root)
     except Exception:  # noqa: BLE001 - as above
         pass
-    return dict(logins=logins, services=running)  # keywords of summary()
+    return dict(logins=logins, services=running, signins=signins)  # keywords of summary()
 
 
 def summary(
@@ -436,6 +450,7 @@ def summary(
     stopped: list | None = None,
     logins=None,
     services: list | None = None,
+    signins: list | None = None,
 ) -> dict:
     """Everything a page counts, from one pass: {needs_you, helpers: {state: n}, working, running, stuck,
     blocked, in_progress: [ids], not_started: [ids], tickets: {id: {step, progress, helper, stuck}}}.
@@ -480,7 +495,13 @@ def summary(
         "stuck": len(stuck_ids),
         "stuck_tickets": stuck_ids,
         "blocked": blocked(
-            need, stuck_ids, logins, services, stopped, {tid: per[tid]["stuck"] for tid in stuck_ids}
+            need,
+            stuck_ids,
+            logins,
+            services,
+            stopped,
+            {tid: per[tid]["stuck"] for tid in stuck_ids},
+            signins=signins,
         ),
         "tickets": per,
     }

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from orch import is_record_hook
-from orch.errors import Refused
+from orch.errors import Refused, disk_full
 from orch.lazy import lazy
 
 # ORCH-2929: each module loads on first use, so a command pays only for what it runs (python -X importtime)
@@ -63,6 +63,22 @@ def _hint() -> str:
     return f"Clear ORCH_ROOT in this window only ({ways}), or point it at a folder with .orch in it."
 
 
+def _other_root(here: Path) -> str:
+    """When the folder this ran in is a workspace of its own: that it was left alone, and the line that works
+    there (a helper's ORCH_ROOT sent its commands in another workspace to its own one, ORCH-4460)."""
+    if not (here / ".orch").is_dir():
+        return ""
+    if _windows():
+        ways = ", ".join(f"{label}: {line}" for label, line in _clear_root_lines())
+        how = f"clear ORCH_ROOT in this window first ({ways})"
+    else:
+        how = "start the command with env -u ORCH_ROOT, for example: env -u ORCH_ROOT orch ticket list"
+    return (
+        f"\n  The workspace in {here} was not read or changed: ORCH_ROOT is set by whoever started this "
+        f"terminal or helper, and it wins over the folder you are in.\n  To work in {here}: {how}"
+    )
+
+
 def _env_root() -> Path | None:
     """ORCH_ROOT, when set and not empty (an empty value counts as unset): the workspace of whoever started
     this process (an agent in a copy of the folder must write to the real tickets). Strict: absolute, an
@@ -110,7 +126,7 @@ def _find_root() -> Path:
         _noted = True
         here = _walk_up()
         if here != env and not any(c in (here, *here.parents) for c in _copies_folders()):
-            print(f"Note: ORCH_ROOT sends this to {env}, not to {here}.", file=sys.stderr)
+            print(f"Note: ORCH_ROOT sends this to {env}, not to {here}.{_other_root(here)}", file=sys.stderr)
     return env
 
 
@@ -180,7 +196,7 @@ def _progress(t: dict) -> str:
 
 def _line(t: dict) -> str:
     kind = ["Release"] if t.get("release") else ["Epic"] if t.get("epic") else []  # ORCH-906
-    bits = kind + [tickets.STATUS_WORDS[t["status"]]] + ([_progress(t)] if _progress(t) else [])
+    bits = kind + [tickets.status_word(t)] + ([_progress(t)] if _progress(t) else [])
     if tickets.priority(t) != "normal":
         bits.append(f"{tickets.priority(t)} priority")  # ORCH-813
     if due := tickets.due_label(t.get("due"), t["status"]):
@@ -238,7 +254,7 @@ def _who_added(t: dict, c: dict, ev: dict) -> str:
 
 
 def _check_lines(root: Path | None, t: dict, c: dict, open_q: list[dict]) -> list[str]:
-    q = next((q for q in open_q if q.get("check") == c["id"]), None)
+    q = next((q for q in open_q if c["id"] in tickets.checks_of(q)), None)
     wont = bool(c.get("wont_do"))
     mark = "✓" if c["done"] else ("–" if wont else ("◐" if c.get("state") == "doing" else "○"))
     line = f"  {mark} {c['id']} {c['text']}"
@@ -331,8 +347,9 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         out.append("New answer:" if len(new) == 1 else "New answers:")
         for q in new:
             who = people.line_who(names_, q.get("answered_by") or "")
+            who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
             out.append(f"  {q['id']}: {q.get('text') or ''} - {q['answer']} ({who})")
-        out.append(f"Next step: {nextstep.work_on(t, t['id'])}\n")
+        out.append(f"Next step: {nextstep.work_on(t, t['id'], root)}\n")
     out.append(head)
     if t.get("summary"):
         out.append(t["summary"])
@@ -409,7 +426,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         elif w["kind"] == "ticket":
             b = _lookup(root, w["ref"])
             out.append(
-                f"Blocked by: {b['title']} ({b['id']}, {tickets.STATUS_WORDS[b['status']]})"
+                f"Blocked by: {b['title']} ({b.get('key') or b['id']}, {tickets.status_word(b)})"
                 if b
                 else f"Blocked by: {w['ref']}"
             )
@@ -426,7 +443,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     more = [w for w in tickets.waits_of(t) if w != t.get("waiting_on")]
     if more:  # ORCH-4656: every other wait it keeps (any one wakes it)
         lead = "Also waiting " if t.get("status") == "waiting" else "Waits again after this run "
-        out.append(lead + "; ".join(tickets.wait_words(w) for w in more))
+        out.append(lead + "; ".join(tickets.wait_words(w, root) for w in more))
     if open_q:
         out.append("\nNeeds an answer:")
         for q in open_q:
@@ -445,6 +462,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             out.append(f"  Taken back {q['id']}: {q['text']} - {gone[len(tickets.TAKEN_BACK) :]}")
         else:
             who = people.line_who(names_, q.get("answered_by") or "")
+            who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
             out.append(f"  Answered {q['id']}: {q['text']} - {q['answer']} ({who})")
     rows = refs.all_refs(root, t)
     if rows:
@@ -454,6 +472,12 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             d = refs.describe(ln, kinds, root)
             st = f" ({d['status']})" if d["status"] else ""
             out.append(f"  {n}  {d['type']}: {d['title']}{st}  {refs.one_line(refs.target(ln), 300)}")
+    if root is not None:
+        from orch import relay_view
+
+        if sent := relay_view.sent_lines(root, t["id"]):  # ORCH-4711: nothing without a message sent
+            out.append("\nSent to other workspaces:")
+            out += [f"  {ln}" for ln in sent]
     if shown_lines := history.lines(root, t):
         out.append("\nRecent:")
         out += [
@@ -475,9 +499,7 @@ def _tree(all_: list[dict], t: dict, prefix: str = "", seen: frozenset = frozens
         if not closed:
             asks = any(q["answer"] is None for q in k["questions"])
             state = "   " + (
-                "waiting for your answer"
-                if k["status"] == "waiting" and asks
-                else tickets.STATUS_WORDS[k["status"]]
+                "waiting for your answer" if k["status"] == "waiting" and asks else tickets.status_word(k)
             )
         out.append(f"{prefix}{'└─' if last else '├─'} {mark} {k['title']}{state}")
         if k["id"] not in seen:
@@ -527,6 +549,7 @@ def visible(root: Path, t: dict) -> dict:
 
 _PLACEHOLDERS = {"share", "chat", "private"}  # hidden until built
 ADVANCED_TOP = {
+    "rules",
     "wait",
     "log",
     "answer",
@@ -562,6 +585,17 @@ _EXAMPLES = {
 }
 
 
+# `orch` alone: the four commands to start with (ORCH-4900); the full list is in --help
+START_WORDS = """\
+orch keeps your work in tickets. Start with one of these:
+  orch init                 set up this folder
+  orch ticket new "<title>" write a ticket
+  orch needs                what waits for you
+  orch login                open the dashboard
+All commands: orch --help
+"""
+
+
 class _Parser(argparse.ArgumentParser):
     """Plain-words usage errors instead of argparse's own text. No abbreviated options (`--tok` for
     `--token`): a hand-off must see every secret option by its full name (H1)."""
@@ -569,6 +603,13 @@ class _Parser(argparse.ArgumentParser):
     def __init__(self, *a, **kw):
         kw.setdefault("allow_abbrev", False)
         super().__init__(*a, **kw)
+
+    def add_subparsers(self, **kw):
+        # ORCH-5296: a command's parser names its subcommand as it likes (sub, space_cmd, checks_action);
+        # the name goes on the parsed line, so the checks every command passes read it (service_guard)
+        if len(self.prog.split()) == 2 and kw.get("dest"):  # `orch <command>`: its first level only
+            self.set_defaults(sub_dest=kw["dest"])
+        return super().add_subparsers(**kw)
 
     def error(self, message):
         import re
@@ -600,6 +641,8 @@ class _Parser(argparse.ArgumentParser):
         m = re.search(r"required: (.*)", message)
         sp = next((a for a in self._actions if isinstance(a, argparse._SubParsersAction)), None)
         if m and sp is not None and m.group(1) in (sp.dest, sp.metavar):  # a command is missing, not a value
+            if self.prog == "orch":
+                self.exit(2, START_WORDS)
             seen: set[int] = set()  # an alias names the same command once
             hidden = getattr(sp, "_hidden", set())
             names = ", ".join(
@@ -1280,7 +1323,12 @@ def _remaining_parsers(sub, common):
     x.add_argument("--scope", help='with --phone (relay), options Once/Always/No: what "Always" covers')
     x.add_argument("--kind", metavar="KIND", help="plain (default) or <add-on>:<name>")
     x.add_argument("--action", metavar="JSON", help="data for the add-on that acts on the answer")
-    x.add_argument("--check", metavar="CID", help="the task this question belongs to")
+    x.add_argument(
+        "--check",
+        metavar="CID",
+        action="append",
+        help="the task this question belongs to (several only for one won't-do question)",
+    )
     g = x.add_argument_group("show it as a card (something to look at and decide)")
     k = g.add_mutually_exclusive_group()
     k.add_argument("--draft", metavar="TITLE", help="a draft to approve")
@@ -1441,6 +1489,7 @@ _PARSERS = (
     "cli_space",
     "cli_activity",
     "cli_mcp",
+    "cli_rules",
     "cli_lock",
 )
 _OWNER = {
@@ -1480,6 +1529,7 @@ _OWNER = {
     "space": "cli_space",
     "activity": "cli_activity",
     "mcp": "cli_mcp",
+    "rules": "cli_rules",
     "lock": "cli_lock",
 }
 _RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name
@@ -1499,6 +1549,35 @@ def _branch(command: str):
     """The parsers of one command only (None: unknown here, e.g. an add-on; the full tree decides)."""
     name = _OWNER.get(command)
     return _builder(name) if name else None
+
+
+def _held_command(root: Path, text: str) -> tuple[str, bool] | None:
+    """The orch command a plain question holds, and whether Run it now takes it; None when it holds none."""
+    from orch import addons, runcard
+
+    held = [m.group() for m in re.finditer(r"\borch [a-z][a-z-]+ [a-z][^`\n]*", text)]
+    for rest in held:
+        if found := runcard.command_in(root, rest):
+            return found, True
+    known = {*_OWNER, *addons.active(root)} if held else set()
+    return next(((rest, False) for rest in held if rest.split()[1] in known), None)
+
+
+def _command_hint(t: dict, q: dict, held: tuple[str, bool]) -> str:
+    """ORCH-4855: the hint fills in a command that Run it now takes. Any other orch command is for the
+    helper, or for a run card the person starts in the terminal (ORCH-4903); where it ends is unknown."""
+    tid = t.get("key") or t["id"]
+    back = f'orch ask {tid} "<reason>" --take-back {q["id"]}'
+    if held[1]:
+        return (
+            "Hint: the question holds an orch command. A person copies or runs it in one click on "
+            f"a run card: orch ask {tid} \"<question>\" --run '{held[0]}' (then take this one back: {back})."
+        )
+    return (
+        "Hint: the question holds an orch command. If you may run it, run it and take this question back: "
+        f"{back}. If only the person may, make it a run card, which has Copy and Run in terminal: "
+        f'orch ask {tid} "<question>" --run "<command>" (then take this one back).'
+    )
 
 
 def _core_only(cmd: str) -> bool:
@@ -1626,7 +1705,7 @@ def run(args: argparse.Namespace) -> None:
     cmd, sub = args.cmd, getattr(args, "sub", None)
     from orch import service_guard
 
-    service_guard.command(root, cmd, sub, getattr(args, "by", None))
+    service_guard.command(root, cmd, service_guard.subcommand(args), getattr(args, "by", None))
     if os.environ.get("ORCH_TICKET"):  # only a run can be the Chat helper (chat.is_helper): skip the import
         from orch import chat
 
@@ -1638,8 +1717,9 @@ def run(args: argparse.Namespace) -> None:
         _init_guard(root)
         asking = term.is_terminal(sys.stdin) and not args.json
         new = init_mod.is_new(root)  # before anything is written
-        lines = [*init_mod.init(root, args.code, new), init_mod.CONSENT]  # local tickets work from here on
-        text = [init_mod.READY, *lines]
+        warns: list[str] = []
+        lines = init_mod.init(root, args.code, new, warns)  # local tickets work from here on
+        text = [init_mod.READY, *warns]  # the other facts: --json and orch doctor
 
         def shown() -> None:  # a person in a terminal reads what is in place before the next question
             if asking and text:
@@ -1649,9 +1729,9 @@ def run(args: argparse.Namespace) -> None:
         try:
             shown()
             agent = init_mod.choose_agent(root, args.yes, asking)
-            from orch import config
-
-            more = [init_mod.CAN_USE] if config.agent_name(root) else []
+            # ORCH-4887: then Next: is the sign-in, not a start that is refused
+            args._signin_first = init_mod.picked_signed_out(root)
+            more: list[str] = []
             start = None
             if new and (asking if args.starter is None else args.starter):
                 t = init_mod.starter(root, by())
@@ -1659,7 +1739,7 @@ def run(args: argparse.Namespace) -> None:
                 more.append(
                     f'Starter task {start} "{t["title"]}": your helper fills in the workspace profile'
                 )
-            text += [agent, *more]
+            text += [agent, init_mod.tickets_line(root), *more]
             on = []
             if args.recommended:
                 shown()
@@ -1667,18 +1747,24 @@ def run(args: argparse.Namespace) -> None:
                 if you := init_mod.ask_name(root, asking and not args.yes):  # the name is for the dashboard
                     more.append(you)
                     text.append(you)
-                text.append(
-                    f"Turned on: {', '.join(on)}"
-                    if on
-                    else "Add-ons     nothing to turn on "
-                    "(the recommended ones are on, or this install has none)"
-                )
+                text.append(init_mod.turned_on_line(on))
             elif names := init_mod.recommended_names(root):
                 more.append(init_mod.optional_line(names))
                 text.append(more[-1])
-            if note := init_mod.signin_note(root):  # ORCH-4159: the picked helper is not signed in yet
-                more.append(note)
-                text.append(note)
+            for note in (
+                init_mod.reach_note(root),  # ORCH-4460: what the helper can not reach here
+                init_mod.passed_over_note(root),  # ORCH-4460: a helper it found is not signed in yet
+            ):
+                if note:
+                    more.append(note)
+                    text.append(note)
+            if new:  # ORCH-4729: what is not ready yet, in one line each
+                from orch import setupcheck
+
+                for ln in setupcheck.init_lines(root, helper_said=bool(args._signin_first)):
+                    more.append(ln)
+                    text.append(ln)
+            text.append(init_mod.DETAILS)
         except (EOFError, KeyboardInterrupt):  # Ctrl-D / Ctrl-C at a question: no traceback
             raise init_mod.stopped(
                 "Stopped. orch is set up in this folder; the rest was skipped. Run orch init again to finish."
@@ -1828,7 +1914,7 @@ def run(args: argparse.Namespace) -> None:
         if args.keep_key is not None:  # ORCH-3022: keep the text's password or token as a key for this ticket
             from orch import keepkey, renew
 
-            renew.not_helper(by())  # a person's action, like orch secret add
+            renew.not_helper(by(), renew.KEY_PERSON_ONLY)  # a person's action, like orch secret add
             texts = {"title": title, **{k: fields[k] for k in ("note", "done_when") if k in fields}}
             if long_text:
                 texts[tickets.LONG_TEXT_FIELD] = long_text
@@ -1925,7 +2011,16 @@ def run(args: argparse.Namespace) -> None:
             _line(t)
             + (" - parent missing" if not args.ext and t.get("parent") and t["parent"] not in ids else "")
             for t in ts
-        ) or ("No orch workspace here yet." if _needs_setup(root) else "No open tickets.")
+        ) or (
+            "No orch workspace here yet."
+            if _needs_setup(root)
+            # an empty pick is not "no open tickets": the open ones are just not in it
+            else f"No tickets in {tickets.STATUS_WORDS[args.status]}."
+            if args.status
+            else "No tickets yet."
+            if args.all and not args.ext
+            else "No open tickets."
+        )
         if hidden and not args.json:
             txt += f"\n({hidden} finished - show them with: orch ticket list --all)"
         for name in getattr(args, "_broken_tickets", ()):  # ORCH-2019: never left out silently
@@ -1955,8 +2050,8 @@ def run(args: argparse.Namespace) -> None:
         _out(args, {"id": tid, "markdown": md}, md.rstrip("\n"))
     elif cmd == "ticket" and sub == "status":
         if (
-            args.summary is not None
-        ):  # ORCH-3553: summary and finish in one command; a long one changes nothing
+            args.summary is not None and args.summary.strip()
+        ):  # ORCH-3553 (a long one changes nothing); ORCH-4802: an empty one is left out
             tickets.set_summary(root, args.id, args.summary, by())
         who, person = _status_who(root, args, args.id, json.dumps({"status": args.status}), by())
         looked = _looked_at_this(root, args, args.id, args.status, person)
@@ -2012,7 +2107,7 @@ def run(args: argparse.Namespace) -> None:
         if args.keep_key is not None:  # ORCH-4312: keep the new text's password or token as a key for it
             from orch import keepkey, renew
 
-            renew.not_helper(by())  # a person's action, like orch secret add
+            renew.not_helper(by(), renew.KEY_PERSON_ONLY)  # a person's action, like orch secret add
             texts = {
                 **({"title": args.title} if args.title is not None else {}),
                 **{k: fields[k] for k in ("note", "done_when") if isinstance(fields.get(k), str)},
@@ -2084,14 +2179,20 @@ def run(args: argparse.Namespace) -> None:
         )
         _out(args, t, "Outcome saved.")
     elif cmd == "ticket" and sub == "artifacts":
+        from orch import copyfiles
+
+        copyfiles.gather(root, args.id)  # ORCH-4726: also what a helper made in a working copy
         rows = tickets.artifacts_list(root, args.id)
+        lines = [f"{r['name']}  {tickets._size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows]
+        words = {"proof": "evidence of a task", "phone": "from the phone"}
+        lines += [
+            f"{r['name']}  {tickets._size_text(r['size'])}  {words[r['from']]}  {r['path']}"
+            for r in tickets.other_files(root, args.id)
+        ]
         _out(
             args,
             rows,
-            "\n".join(
-                f"{r['name']}  {tickets._size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows
-            )
-            or "No files yet. Put them in: orch ticket artifacts-dir " + args.id,
+            "\n".join(lines) or "No files yet. Put them in: orch ticket artifacts-dir " + args.id,
         )
     elif cmd == "ticket" and sub == "title":
         t = tickets.set_auto_title(root, args.id, args.title, by(), args.description)
@@ -2247,23 +2348,38 @@ def run(args: argparse.Namespace) -> None:
             getattr(args, "workspace", None),
             getattr(args, "also", False),
         )
+        later = ""  # ORCH-4802: orch alone starts nothing; say what to do when no helper comes
+        from orch import tend
+
+        if (
+            not args.clear
+            and str(args.on or "").startswith(("ticket:", "pr:"))
+            and not tend.wakes_running(root)
+        ):
+            later = (
+                ". If no helper starts it when that is over, `orch needs` lists it; start it with: "
+                f"orch run start {t.get('key') or t['id']}"
+            )
         _out(
             args,
             t,
-            _wait_said(t, args)
-            if args.clear or len(tickets.waits_of(t)) > 1
-            else f"{t['id']} is waiting"
-            + (
-                f" until {net.when(t['waiting_on']['until'])} (local time)"
-                if args.until
-                else f" on {args.on}"
+            (
+                _wait_said(root, t, args)
+                if args.clear or len(tickets.waits_of(t)) > 1
+                else f"{t.get('key') or t['id']} is waiting"
+                + (
+                    f" until {net.when(t['waiting_on']['until'])} (local time)"
+                    if args.until
+                    else f" {tickets.wait_words(t['waiting_on'], root)}"
+                )
+                + (f". {t['watch_note']}" if t.get("watch_note") else "")
+                + (
+                    f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
+                    if t.get("replaced_wait")
+                    else ""
+                )
             )
-            + (f". {t['watch_note']}" if t.get("watch_note") else "")
-            + (
-                f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
-                if t.get("replaced_wait")
-                else ""
-            ),
+            + later,
         )
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
@@ -2321,7 +2437,8 @@ def run(args: argparse.Namespace) -> None:
         if len(args.file) > MAX_CHECK_FILES:
             raise Refused(f"At most {MAX_CHECK_FILES} files per step.")
         if args.file:
-            tickets.check_exists(root, args.id, args.check)  # no orphan copy for a wrong id
+            # no orphan copy for a wrong id, a step set aside or evidence that is refused afterwards
+            tickets.check_takes_evidence(root, args.id, args.check, args.evidence + shorthand, args.proves)
             for i, f in enumerate(args.file):  # the summary goes on the first file only
                 attached = tickets.attach_file(
                     root, args.id, f, args.title, args.role, args.summary if i == 0 else None, by=by()
@@ -2458,7 +2575,18 @@ def run(args: argparse.Namespace) -> None:
                 if not args.kind and not args.action and tickets._agent_actor(by())
                 else None,
                 from_ticket=_asking_ticket(root),
+                reuse_answer=not args.kind and not args.action and tickets._agent_actor(by()),
+                previewed=bool(args.preview or args.scope),
             )
+            if q.get("answer") is not None:  # ORCH-4722: the person said it already: no second card
+                _out(
+                    args,
+                    history.shown_item(root, t, "questions", q),
+                    f"Not asked again: {q['id']} on this ticket is the same question, answered at "
+                    f"{q.get('answered_at')}: {q['answer']}\nNext: go on with that answer. If this is a new "
+                    "case, say in the question what is different.",
+                )
+                return 0
         lone = False
         pic_warn: list[str] = []
         if card:
@@ -2485,21 +2613,21 @@ def run(args: argparse.Namespace) -> None:
         _out(
             args,
             q,
-            f"Asked {q['id']}" + (f" on {q['check']}" if q.get("check") else "") + f", waiting. {t['title']} "
-            "is now waiting for an answer."
+            f"Asked {q['id']}"
+            + (f" on {', '.join(tickets.checks_of(q))}" if q.get("check") else "")
+            + f", waiting. {t['title']} is now waiting for an answer."
+            + _changed_hint(root, t, q, by())
             + ("\n" + relay.NO_PHONE.format("question") if lone else "")
             + "".join("\nWarning: " + w for w in pic_warn[:20])
             + (
-                "\nHint: the question holds an orch command. A person copies or runs it in one click on "
-                'a run card: orch ask <id> "<question>" --run "<command>" (then take this one back).'
-                if not card and re.search(r"\borch [a-z][a-z-]+ [a-z]", args.text or "")
+                "\n" + _command_hint(t, q, held)
+                if (held := None if card else _held_command(root, args.text or ""))
                 else "\n" + cardkinds.FILE_OPTIONS_HINT
                 if not card
                 and not args.kind
                 and not q.get("ideas")
                 and cardkinds.options_in_file(args.text, list(args.option or []))
-                else "\nNext: the person sorts each idea (Keep, Later or No); the answer lists them, and "
-                "what is left for later comes back as its own card. Work on the kept ones."
+                else ""  # the Next line says what happens with the ideas (nextstep)
                 if q.get("ideas")
                 else "\n" + cardkinds.ASK_HINT
                 if not card and not args.kind and not (args.option and args.recommend)
@@ -2569,6 +2697,26 @@ def run(args: argparse.Namespace) -> None:
         ):  # the answer is saved; a busy run only delays it reaching the agent
             runs_live.pass_answer(root, t["id"], q, who, wait=False)
         note = _addon_note(root, q)
+        key = re.search(r"\[key ([a-z][a-z0-9-]*)\]", str(q.get("answer") or ""))
+        if key and "[key " not in args.answer:  # ORCH-5203: the pasted key was kept, the answer names it
+            kept = (
+                f"Your answer held a key. orch kept it as {key[1]} for this ticket, and the ticket says "
+                f"[key {key[1]}] in its place. Its helper uses it with: orch secret env {key[1]} -- <command>"
+            )
+            note = f"{kept}\n{note}" if note else kept
+        if q.get("kind") == "wait:start-when" and q.get("answer") not in (q.get("options") or []):
+            from orch import startwhen  # ORCH-5397: own words start nothing; say so and what does
+
+            said = [str(h.get("text") or "") for h in history.lines(root, t) if isinstance(h, dict)]
+            # only the line written right after this answer, never an earlier answer's
+            at = max((i for i, x in enumerate(said) if x.startswith(f"Answered {q['id']}: ")), default=None)
+            line = (
+                next((x for x in said[at + 1 : at + 2] if x.startswith(startwhen.NOTHING_STARTED)), None)
+                if at is not None
+                else None
+            )
+            if line:
+                note = f"{line}\n{note}" if note else line
         if q.get("kind") == "relay:allow" and args.via in (None, "cli") and _person_at_terminal():
             # ORCH-2530: a person answered the card at a terminal: applied now, in their own process, so the
             # allow that goes back is theirs (the later automation pass has no terminal, and an allow it sends
@@ -2846,13 +2994,15 @@ def _ref(args, root: Path, by) -> None:
         )
 
 
-def _wait_said(t: dict, args) -> str:
+def _wait_said(root: Path, t: dict, args) -> str:
     """ORCH-4656: what `orch wait` left: cleared, or every wait the ticket keeps now."""
     ws = tickets.waits_of(t)
+    name = t.get("key") or t["id"]
     if args.clear and not ws:
-        return f"{t['id']} wait cleared"
-    line = f"{t['id']} " + ("is waiting " if t.get("status") == "waiting" else "keeps the waits ")
-    line += "; ".join(tickets.wait_words(w) for w in ws) + (" (any one wakes it)" if len(ws) > 1 else "")
+        return f"{name} wait cleared"
+    line = f"{name} " + ("is waiting " if t.get("status") == "waiting" else "keeps the waits ")
+    line += "; ".join(tickets.wait_words(w, root) for w in ws)
+    line += " (any one wakes it)" if len(ws) > 1 else ""
     if t.get("replaced_wait"):
         line += f". Note: this replaced the wait {t['replaced_wait']}"
     return line + (f". {t['watch_note']}" if t.get("watch_note") else "")
@@ -2979,6 +3129,23 @@ def _questions_to_phone(root, tid: str, q: dict) -> bool:
     if onesend.relay_ready(root):
         notify.hold_question(root, tid, q["id"])  # a failure here is said; the question is still saved
     return False
+
+
+def _changed_hint(root, t: dict, q: dict, by: str) -> str:
+    """ORCH-4722: the person wrote on the ticket and the helper asks without having read it: said now, so an
+    outdated question is taken back before it is looked at. Only the helper sees this line."""
+    from orch import runs
+
+    if not tickets._agent_actor(by):
+        return ""
+    with contextlib.suppress(Refused, OSError, ValueError):
+        if any(str(i.get("by") or "").startswith("human:") for i in runs.unread_for_finish(root, t["id"])):
+            key = t.get("key") or t["id"]
+            return (
+                f"\nHint: the ticket changed before you asked. Read it now: orch run input {key}. If it "
+                f'settles this question: orch ask {key} --take-back {q["id"]} "<why>"'
+            )
+    return ""
 
 
 def _asking_ticket(root) -> str | None:
@@ -3129,6 +3296,8 @@ def _main(argv: list[str] | None, watchdog) -> int:
     except BrokenPipeError:  # the reader left (`| head`): not a crash, main ends quietly
         raise
     except Exception as e:  # an unexpected crash: freeze what is there before the traceback ends the program
+        if full := disk_full(e):  # any write of any command: a sentence, not a crash (ORCH-5107)
+            return refuse(full)
         diag_incident.on_crash(diag._state.get("root"), e, argv)
         raise
     return getattr(args, "_exit", 0)  # 1: a waited-for check is not green (orch ref wait)
