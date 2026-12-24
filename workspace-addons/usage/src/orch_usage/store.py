@@ -518,6 +518,25 @@ def _append_history(root: Path, rows: list[dict]) -> None:
     rulelines.record_rows(root, rows)  # the one rules log of this workspace (ORCH-4334); never raises
 
 
+# History lines that name their account themselves ("switched to anna")
+_NAMES_ITS_ACCOUNT = (
+    "switched to ",
+    "would switch to ",
+    "could not switch to ",
+    "another program switched to ",
+    "stopped switching: ",
+)
+
+
+def history_words(row: dict) -> str:
+    """One history line as a person reads it (page, `orch usage history`, the rules log): "anna: turned off", and
+    without the name in front when the line is about no single account or names it itself."""
+    what, label = str(row.get("what") or "").strip(), str(row.get("label") or "Usage")
+    if label == "Usage" or what.startswith(_NAMES_ITS_ACCOUNT):
+        return what[:1].upper() + what[1:]
+    return f"{label}: {what}"
+
+
 def _line(who: str, what: str, account: dict, before, after, at: datetime | None = None) -> dict:
     return {
         "at": at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if at else now(),
