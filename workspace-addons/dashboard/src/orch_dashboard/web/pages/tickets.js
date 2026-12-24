@@ -293,9 +293,10 @@ function ticketParents(items) {  // boardParent for every ticket, with maps (ORC
 // ORCH-1687: a ticket whose helper could not start needs the person (Try again): it is in Needs you, as Home counts it
 // Report r-1130-1253-ws: a parked ticket (ORCH-2431: it waits on a time, a ticket or the outside) asks nothing now, even
 // with a question open: it waits, as Home, Review and the one Needs you number (state.counts) say.
+// ORCH-5633: a ticket in Backlog is parked too (parked.py): its question gives no Needs you filter row, lane or word.
 const countedNeeds = () => { const ids = state?.counts?.needs_you?.tickets; return Array.isArray(ids) ? new Set(ids) : null; };
 const PARK_KINDS = ['time', 'ticket', 'external'], FINISHED = ['done', 'dropped', 'superseded'];  // finished asks nothing (counts.OPEN_DONE)
-const parkedAsk = t => { const ids = countedNeeds(), w = t.waiting_on; return !!ids && !ids.has(t.id) && window.DashHelpers.columnOf(shown(t).status) === 'waiting' && PARK_KINDS.includes(w?.kind) && w?.start !== true; };
+const parkedAsk = t => { const ids = countedNeeds(), w = t.waiting_on, col = window.DashHelpers.columnOf(shown(t).status); return !!ids && !ids.has(t.id) && (col === 'open' || (col === 'waiting' && PARK_KINDS.includes(w?.kind) && w?.start !== true)); };
 const ticketWaitsOnly = t => window.DashHelpers.columnOf(shown(t).status) === 'waiting' && (!questions(t).length || parkedAsk(t)) && t.waiting_on?.start !== true;
 function ticketGroupOf(t) { return ticketWaitsOnly(t) ? 'blocked' : ticketColumn(t); }
 function ticketGroups(items) {
@@ -561,7 +562,7 @@ function ticketMenuStart(t, scope) {
 }
 // Status badge of a table row: icon + the shared word (Backlog, To do, Working, Needs you, Waiting, Check, Done, ...).
 const STATUS_BADGE = {open:['○', 'todo'], ready:['○', 'todo'], active:['◉', 'working'], waiting:['!', 'needs'], blocked:['◷', 'todo'], review:['◇', 'review'], done:['✓', 'done'], dropped:['–', 'todo'], superseded:['→', 'todo'], repeating:['↻', 'todo'], kept:['◎', 'todo']};
-function ticketColumn(t) { const status = shown(t).status; return questions(t).length && status !== 'done' ? 'waiting' : window.DashHelpers.columnOf(status); }
+function ticketColumn(t) { const status = shown(t).status; return questions(t).length && !FINISHED.includes(status) && !parkedAsk(t) ? 'waiting' : window.DashHelpers.columnOf(status); }
 // ORCH-62: the group says the status; a row carries a chip only when its helper is Idle or Stuck.
 function helperChip(t) {
   const run = state?.runs?.[t.id], st = window.DashHelpers.helperState(run, t);
@@ -721,7 +722,7 @@ function boardFactsIcon(t) {
 function boardSignal(t, lane, parts) {
   const status = shown(t).status;
   // O-15 C / O-16 C: a card has no button; its state is the word here and the icon in its top right corner
-  if (questions(t).length && status !== 'done' && !parkedAsk(t)) return h('span', {className:'tile-sig warn'}, 'Question');
+  if (questions(t).length && !FINISHED.includes(status) && !parkedAsk(t)) return h('span', {className:'tile-sig warn'}, 'Question');
   if (status === 'review') return h('span', {className:'tile-sig'}, 'Result');
   if (isOngoingLane(lane)) { const line = window.DashHelpers.ongoingLine(t); if (line) return h('span', {className:'tile-sig'}, line); }  // ORCH-2581
   if (t.due && overdue(t)) return h('span', {className:'tile-sig warn'}, dueText(t));

@@ -388,3 +388,25 @@ test('report r-1130-1253-ws: a parked ticket with a question waits, as Home and 
   const old = listCtx();
   assert.ok(old.inView(parked, 'needs-you'));
 });
+test('ORCH-5633: a Backlog ticket with a question is parked: no Needs you filter, lane or Question word', () => {
+  const backlog = {id:'t_back01', status:'open', questions:[{id:'q1', text:'Which menu?'}]};
+  const todo = {id:'t_todo01', status:'ready', questions:[{id:'q1', text:'Which colour?'}]};
+  const dropped = {id:'t_drop01', status:'dropped', questions:[{id:'q1', text:'Which format?'}]};
+  const c = listCtx({state:{runs:{}, counts:{needs_you:{tickets:['t_todo01'], items:[{ticket:'t_todo01', question:'q1'}]}}}});
+  Object.assign(c, {backlog, todo, dropped});
+  assert.ok(!c.inView(backlog, 'needs-you'), 'not in the Needs you filter');
+  assert.ok(c.inView(backlog, 'backlog'), 'in the Backlog filter');
+  assert.equal(c.ticketGroupOf(backlog), 'open', 'List: the Backlog group');
+  assert.equal(vm.runInContext('boardLane(backlog)', c), 'open', 'Board: the Backlog lane');
+  assert.notEqual(c.ticketMarkState(backlog).word, 'Question');
+  assert.equal(c.ticketAttentionChip(backlog, 'active'), null, 'no Needs you chip');
+  assert.doesNotMatch(text(vm.runInContext("boardSignal(backlog, 'open', [])", c)), /Question/, 'Board card: no Question word');
+  // out of Backlog the same question needs the person again
+  assert.ok(c.inView(todo, 'needs-you') && c.ticketGroupOf(todo) === 'waiting');
+  assert.equal(vm.runInContext('boardLane(todo)', c), 'waiting');
+  assert.equal(c.ticketMarkState(todo).word, 'Question');
+  assert.equal(text(vm.runInContext("boardSignal(todo, 'waiting', [])", c)), 'Question');
+  // a dropped ticket asks nothing: no Question word on its Board card, not in the Needs you group
+  assert.doesNotMatch(text(vm.runInContext("boardSignal(dropped, 'dropped', [])", c)), /Question/);
+  assert.equal(c.ticketGroupOf(dropped), 'dropped');
+});
