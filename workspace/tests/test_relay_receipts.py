@@ -562,3 +562,86 @@ def test_only_the_workspace_we_wrote_to_can_say_it_was_read(proj, run, rel):
     run("relay", "inbox")
     assert relay.receipts(proj)["read"] == {}
     assert _conversation(proj)["Only for Reports"]["status"]["label"] != "Read"
+
+
+# ------------------------------------------------- ORCH-5722: a declined task goes back to the asking ticket
+
+
+def _declined(run, rel, tid, mid="m_text000000000170"):
+    out = run("relay", "delegate", PEER, "Check the report", "--text", "x", "--check", "one", "--ticket", tid)
+    assert out[0] == 0, out[2]
+    sent = [m for m in rel.sent if m["type"] == "delegate"][-1]
+    ack = {"text": "Declined", "update": {"kind": "ack"}, "general": True}
+    rel.inbox.append(msg(mid, "text", ack, reply_to=sent["id"]))
+    run("relay", "inbox")
+    return sent
+
+
+def test_a_declined_task_goes_back_to_the_helper_of_the_ticket_that_asked(proj, run, rel, new_ticket):
+    """Before, the ticket got one history line and kept waiting: its helper was never started and no person
+    was told. Now its helper gets 'Declined: <task>' and the next pass starts it, as for Not started."""
+    from orch import runs
+
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Hand it over")
+    assert run("wait", tid, "--on", "external:the result from Reports")[0] == 0
+    sent = _declined(run, rel, tid)
+    (told,) = runs.undelivered(proj, tid)
+    assert told["text"].startswith("Declined: Check the report\n") and told["by"] == relay.RECEIPT_BY
+    assert sent["id"] in told["text"] and "do not wait for its result" in told["text"]
+    assert "Reports" not in told["text"], "their name is their own words: only the id stands"
+    (row,) = relay.pickups(proj, waiting=True)
+    assert row["ticket"] == tid and row["from"] == PEER and row["id"] == "m_text000000000170"
+    code, out, _ = run("relay", "pickups", "--waiting")
+    assert code == 0 and "waits for a helper" in out
+
+    # the same receipt again (at-least-once), and a later Delivered: told once
+    ack = {"update": {"kind": "ack"}, "general": True}
+    for n, text in enumerate(("Declined", "Delivered")):
+        rel.inbox.append(msg(f"m_text00000000018{n}", "text", {"text": text, **ack}, reply_to=sent["id"]))
+        run("relay", "inbox")
+    assert len(runs.undelivered(proj, tid)) == 1 and len(relay.pickups(proj)) == 1
+    assert _states(proj)[""] == "Declined"
+
+
+def test_a_declined_task_of_a_closed_ticket_starts_nothing(proj, run, rel, new_ticket):
+    from orch import runs
+
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Hand it over")
+    out = run("relay", "delegate", PEER, "Check the report", "--text", "x", "--check", "one", "--ticket", tid)
+    assert out[0] == 0, out[2]
+    sent = next(m for m in rel.sent if m["type"] == "delegate")
+    assert run("ticket", "status", tid, "dropped")[0] == 0
+    ack = {"text": "Declined", "update": {"kind": "ack"}, "general": True}
+    rel.inbox.append(msg("m_text000000000171", "text", ack, reply_to=sent["id"]))
+    run("relay", "inbox")
+    assert relay.receipts(proj)["got"][sent["id"]]["state"] == "declined"
+    assert runs.undelivered(proj, tid) == [] and relay.pickups(proj) == []
+
+
+def test_declined_about_a_text_hands_nothing_back(proj, run, rel, new_ticket):
+    from orch import runs
+
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Ask them")
+    mid = _send(run, tid)
+    rel.inbox.append(
+        msg("m_text000000000172", "text", {"text": "Declined", "update": {"kind": "ack"}}, reply_to=mid)
+    )
+    run("relay", "inbox")
+    assert runs.undelivered(proj, tid) == [] and relay.pickups(proj) == []
+
+
+def test_a_declined_pickup_is_no_answer_to_another_message(proj, run, rel, new_ticket):
+    """The pickup that hands Declined back is a receipt: a text about the same ticket still has no answer."""
+    _listed(rel)
+    connect(run, rel)
+    tid = new_ticket("Hand it over")
+    mid = _send(run, tid)
+    _declined(run, rel, tid)
+    e = next(x for x in relay_view._sent(proj) if x["id"] == mid)
+    assert relay._answered(proj, e, relay.pickups(proj)) is False

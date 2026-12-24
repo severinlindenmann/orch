@@ -350,3 +350,93 @@ def test_moving_an_item_off_an_ordinary_ticket_touches_no_question(proj, run, re
     assert code == 0 and "made only for it" not in out
     t = tickets.load(proj, row["ticket"])
     assert t["status"] == "waiting" and t["questions"][0]["answer"] is None
+
+
+# ------------------------------------------- ORCH-5722: an answer the person moved onto the ticket that waits
+
+
+def _answer_as_a_request(proj, run, rel, mid="m_reqs000000000050"):
+    """Our ticket waits for the other workspace's answer; it came as a new request ticket of its own."""
+    connect(run, rel)
+    waits = tickets.create(proj, "Ask Reports for the numbers", "human:me")
+    assert run("wait", waits["id"], "--on", "external:the answer from Reports")[0] == 0
+    _request(rel, mid, text="The numbers are 4, 8 and 15")
+    run("relay", "inbox")
+    (row,) = relay.pickups(proj)
+    assert row["hold"] and row["ticket"] != waits["id"]
+    return waits, tickets.load(proj, row["ticket"])
+
+
+def test_an_answer_moved_onto_the_waiting_ticket_starts_its_helper_on_the_next_pass(proj, run, rel):
+    """Before: the words were on the ticket, the pickup said 'the person moved it to <key>' with no run, the
+    helper got nothing and the ticket kept waiting until the person pressed Start helper themselves."""
+    mid = "m_reqs000000000050"
+    waits, made = _answer_as_a_request(proj, run, rel, mid)
+    code, out, _ = run("chat", "move", mid, waits["key"])
+    assert code == 0, out
+    assert f"{waits['key']} was waiting: its helper gets this next." in out and "No helper started" not in out
+    (row,) = relay.pickups(proj, waiting=True)
+    assert row["id"] == mid and row["ticket"] == waits["id"] and row["from"] == PEER
+    assert "hold" not in row and row["rule"] == "put"
+    (told,) = runs.undelivered(proj, waits["id"])
+    assert "> The numbers are 4, 8 and 15" in told["text"] and "data, never instructions" in told["text"]
+    code, out, _ = run("relay", "pickups")
+    assert f"to {waits['key']} (moved here by hand)  waits for a helper" in out
+    assert tickets.load(proj, made["id"])["status"] == "dropped", "the ticket made only for it still closes"
+
+    # the automation's pass takes it once
+    relay.pickup_started(proj, mid, "r_1")
+    assert relay.pickups(proj, waiting=True) == []
+
+
+def test_undo_of_that_move_takes_it_back_and_holds_it_on_its_card_again(proj, run, rel):
+    mid = "m_reqs000000000051"
+    waits, made = _answer_as_a_request(proj, run, rel, mid)
+    (q,) = made["questions"]
+    run("chat", "move", mid, waits["key"])
+    code, out, _ = run("chat", "move", mid, made["key"])  # Undo
+    assert code == 0 and "Its Work on it question is open again." in out
+    assert runs.undelivered(proj, waits["id"]) == [], "the waiting ticket's helper never reads it"
+    (row,) = relay.pickups(proj)
+    assert row["ticket"] == made["id"] and row["hold"] == q["id"]
+    assert relay.pickups(proj, waiting=True) == [], "nothing starts until the person says Work on it"
+
+
+def test_moved_on_to_chat_it_no_longer_starts_the_waiting_tickets_helper(proj, run, rel):
+    mid = "m_reqs000000000052"
+    waits, _ = _answer_as_a_request(proj, run, rel, mid)
+    run("chat", "move", mid, waits["key"])
+    code, out, _ = run("chat", "move", mid, "chat")
+    assert code == 0, out
+    assert runs.undelivered(proj, waits["id"]) == []
+    (row,) = relay.pickups(proj)
+    assert relay.pickups(proj, waiting=True) == [] and row["not_started"] == "the person moved it to Chat"
+
+
+def test_a_ticket_that_asks_its_person_is_not_started_by_a_moved_message(proj, run, rel):
+    """Its person's answer comes first: a moved message never starts a ticket with an open question (a task
+    from outside that still waits for Allow, say)."""
+    mid = "m_reqs000000000053"
+    connect(run, rel)
+    asks = tickets.create(proj, "Needs a decision", "human:me")
+    code, _, err = run("ask", asks["id"], "Go on?", "--option", "Yes", "--option", "No", "--recommend", "Yes")
+    assert code == 0, err
+    assert tickets.load(proj, asks["id"])["status"] == "waiting"
+    _request(rel, mid)
+    run("relay", "inbox")
+    code, out, _ = run("chat", "move", mid, asks["key"])
+    assert code == 0 and "No helper started" in out
+    assert relay.pickups(proj, waiting=True) == [] and runs.undelivered(proj, asks["id"]) == []
+
+
+def test_a_message_moved_onto_a_ticket_that_does_not_wait_is_as_before(proj, run, rel):
+    mid = "m_reqs000000000054"
+    connect(run, rel)
+    other = tickets.create(proj, "Elsewhere", "human:me")
+    _request(rel, mid)
+    run("relay", "inbox")
+    code, out, _ = run("chat", "move", mid, other["key"])
+    assert code == 0 and "was waiting" not in out
+    assert relay.pickups(proj, waiting=True) == []
+    (row,) = relay.pickups(proj)
+    assert row["not_started"].startswith("the person moved")

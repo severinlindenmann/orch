@@ -347,6 +347,7 @@ def flow_c(e):
     # declined
     t0 = e.orchj(M, "ticket", "new", "C: a task Fernscout declines")["id"]
     always = e.orchj(M, "relay", "delegate", i[F], "C0 probe", "--ticket", t0, by="agent:e2e")
+    e.orch(M, "wait", t0, "--on", "external:Fernscout does C0 probe", by="agent:e2e")  # its helper waits for it
     n.tick(F)
     card = [x for x in n.tickets(F) if ((x.get("ext") or {}).get("relay") or {}).get("allow_message") == always["id"]
             and x["status"] == "waiting"]
@@ -361,6 +362,17 @@ def flow_c(e):
         row = [m for m in n.thread(M, F) if m["id"] == always["id"]]
         check(row and _state(row[0]) == "Declined", f"Management does not see that the task was declined: {row}")
         check(n.ticket(F, card[0]["id"])["status"] == "dropped", "the declined task's ticket is not dropped")
+        # ORCH-5722: the ticket that asked gets the task back, it does not just keep waiting with one history line
+
+        def handed_back():
+            return any("Declined: C0 probe" in ln for ln in n.log(M, "prompt"))
+
+        if not handed_back():
+            n.tick(M)  # the pass after the one that pulled the receipt
+        check("Message to Fernscout: Declined" in _hist(n.ticket(M, t0)), f"the asking ticket does not say Declined: {_hist(n.ticket(M, t0))[-4:]}")
+        check(handed_back(), "after Decline the asking ticket's helper was not started with 'Declined: <task>'")
+        took = [r for r in e.orchj(M, "relay", "pickups") if r["ticket"] == t0]
+        check(len(took) == 1 and took[0].get("run"), f"the declined task was not taken by one run of the asking ticket: {took}")
 
     # always
     t1 = e.orchj(M, "ticket", "new", "C: first new task")["id"]
@@ -389,7 +401,29 @@ def flow_c(e):
               f"the result of '{title}' did not come back: {_hist(n.ticket(M, t))}")
     row = [m for m in n.thread(M, F) if m["id"] == mid2]
     check(row and _state(row[0]) == "Finished", f"Management's conversation does not say the new task is finished: {row}")
-    return "not allowed: one line; one card (once / always / decline); Declined shown; after Always a new task runs and reports back alone"
+
+    # ORCH-5722: Fernscout's ticket waits for Personal's answer; the answer comes as a new request of its own and
+    # Fernscout's person moves it onto the waiting ticket (Move in Chat): the next pass starts that ticket's helper
+    wf = e.orchj(F, "ticket", "new", "C: which pot for the fern")
+    e.orch(F, "relay", "send", i[P], "C5 which pot does the fern get?", "--ticket", wf["id"], by="agent:e2e")
+    e.orch(F, "wait", wf["id"], "--on", "external:Personal's answer", by="agent:e2e")
+    before = {x["id"] for x in n.tickets(F)}
+    ans = e.orchj(P, "relay", "send", i[F], "C5 the blue pot", "--no-ticket", by="agent:e2e")["id"]
+    n.tick(F)
+    made = [x for x in n.tickets(F) if x["id"] not in before]
+    check(len(made) == 1 and made[0]["status"] == "waiting" and ans in ((made[0].get("ext") or {}).get("relay") or {}).get("messages", []),
+          f"Personal's answer did not become one new request that waits for Fernscout's person: {[(x['title'], x['status']) for x in made]}")
+    check(not any(ans in ln for ln in n.log(F, "answer")), "the request was worked before Fernscout's person said so")
+    rc, out, err = e.person(F, "chat", "move", ans, wf["key"])
+    check(f"{wf['key']} was waiting: its helper gets this next." in out, f"what the person is told after the move: {out[-300:]!r}")
+    n.tick(F)
+    got = [ln for ln in n.log(F, "prompt") if "C5 the blue pot" in ln]
+    check(got, "the pass after the move did not start the waiting ticket's helper with the moved answer")
+    took = [r for r in e.orchj(F, "relay", "pickups") if r["id"] == ans]
+    check(len(took) == 1 and took[0]["ticket"] == wf["id"] and took[0].get("run"),
+          f"the moved answer was not taken by a run of the waiting ticket: {took}")
+    check(n.ticket(F, made[0]["id"])["status"] == "dropped", "the ticket made only for the moved answer is still open")
+    return "not allowed: one line; one card (once / always / decline); Declined shown and handed back to the asking ticket's helper; after Always a new task runs and reports back alone; an answer moved onto the waiting ticket starts its helper"
 
 
 @scenario("MSG-D", local_only=True)
