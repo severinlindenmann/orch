@@ -13,8 +13,11 @@ Each keeper pass (no AI call while nothing is new):
            (recommended; they start at once) or release without them. Only a person's answer counts.
   verdict  the review helper (or a person) records `orch review security <N> ok|problems "<one line>"`. It is
            kept in its own file (security-verdicts.json), so the keeper never writes over it.
-  card     a "problems" verdict puts one card on the role ticket: keep waiting for the fix (recommended) or
-           release anyway. Only a person's answer counts.
+  line     a "problems" verdict asks nothing (ORCH-4904). On a change that is in the next release the release
+           waits for the fix, and one line under Answered on Review says so with Release anyway; only a
+           person's click on it counts. On a pull request that is not merged yet no release waits (the merge
+           queue keeps it out, queue_hold), so there is no line: the finding goes once to the pull request's
+           own ticket (ORCH-5045).
   fix      `orch review security <N> fixed-by <M>` links the pull request that fixes the finding (ORCH-789).
            #N then counts as fixed once #M is merged in the same release with a security OK for its merged
            commit. Only a person or #N's review helper links it; #M still needs its own OK.
@@ -47,6 +50,8 @@ KEEP = 1000  # pull requests remembered (only ones no longer in a release or ope
 TRUNCATED = 100  # GitHub lists at most this many files of a pull request: treat as matched
 RELEASE_ANYWAY = "Release anyway"
 KEEP_WAITING = "Keep waiting for the fix"
+OVER_FIXED = "it no longer holds the release"
+OVER_MOVED = "the pull request changed or left the release since"
 TITLE = "Security review: pull request #{n}"
 DONE_WHEN = "The pull request has a recorded security verdict (orch review security)"
 
@@ -197,11 +202,66 @@ def _write_verdicts(root: Path, data: dict) -> None:
 
 
 def _keeper_entry(root: Path, n: int) -> dict | None:
+    return entries(root).get(str(n))
+
+
+# ORCH-4786: the merge queue starts a review when a pull request joins the line, while the keeper may be in
+# the middle of a pass (it writes its state only at the end). Every start is noted here at once, under one
+# lock, so the two never start the same review twice and the keeper's write never loses one.
+STARTED_LOCK = "security-started"
+
+
+def _started_path(root: Path) -> Path:
+    return runs.run_dir(root) / "security-started.json"
+
+
+def started(root: Path | None) -> dict:
+    """{"<n>": entry}: the newest review started for each pull request (window: the release it counts for)."""
+    if root is None:
+        return {}
+    try:
+        data = json.loads(_started_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+
+
+def _note_started(root: Path, n: int, entry: dict) -> None:
+    """Called with STARTED_LOCK held."""
+    data = {**started(root), str(n): dict(entry)}
+    keep_ = dict(sorted(data.items(), key=lambda kv: str(kv[1].get("at") or ""))[-KEEP:])
+    runs.run_dir(root).mkdir(parents=True, exist_ok=True)
+    runs._atomic(_started_path(root), json.dumps(keep_, indent=1) + "\n")
+
+
+def _newer(e: dict, cur) -> bool:
+    return not isinstance(cur, dict) or str(e.get("at") or "") > str(cur.get("at") or "")
+
+
+def entries(root: Path) -> dict:
+    """The keeper's reviews by pull request number, with the ones started since its last write."""
     from orch import releasekeeper
 
-    st = releasekeeper.read_state(releasekeeper.Cfg(root))
-    e = ((st.get("security") or {}).get("prs") or {}).get(str(n))
-    return e if isinstance(e, dict) else None
+    sec = releasekeeper.read_state(releasekeeper.Cfg(root)).get("security")
+    prs = sec.get("prs") if isinstance(sec, dict) else None
+    out = {k: v for k, v in (prs if isinstance(prs, dict) else {}).items() if isinstance(v, dict)}
+    out.update({k: e for k, e in started(root).items() if _newer(e, out.get(k))})
+    return out
+
+
+def _take_started(w, sec: dict, window: str) -> None:
+    """The keeper takes over what the merge queue started since its last write, and counts it."""
+    if w.sim is not None:
+        return
+    taken = [x for x in sec.get("taken") or [] if isinstance(x, str)]
+    for k, e in started(w.root).items():
+        mark = f"{k} {e.get('at')}"  # taken over once: one let go later (KEEP) is not counted again
+        if mark in taken or not _newer(e, sec["prs"].get(k)):
+            continue
+        sec["taken"] = taken = [*taken, mark][-KEEP:]
+        sec["prs"][k] = {x: y for x, y in e.items() if x != "window"}
+        if e.get("window") == window:
+            sec["starts"] = {window: _used(sec, window) + 1}
 
 
 def _may_record(root: Path, n: int, e: dict) -> None:
@@ -229,13 +289,11 @@ def ticket_result(root: Path | None, ticket: dict) -> dict | None:
     owner; only a problem stays on the owner's list, and its card leads with it."""
     if root is None or not str(ticket.get("title") or "").startswith(TITLE.split("#")[0]):
         return None
-    from orch import releasekeeper
-
     try:
-        prs = (releasekeeper.read_state(releasekeeper.Cfg(root)).get("security") or {}).get("prs") or {}
+        prs = entries(root)
     except (OSError, ValueError, Refused):
         return None
-    for n, e in prs.items() if isinstance(prs, dict) else ():
+    for n, e in prs.items():
         if not isinstance(e, dict) or e.get("tid") != ticket.get("id"):
             continue
         v = read_verdicts(root).get(str(n))
@@ -515,7 +573,31 @@ def start_helper(root: Path, tid: str) -> dict:
     return runs.start(root, tid, BY, priority="high", agent=agent, model=adapters.SECURITY_REVIEW_MODEL)
 
 
-def _start(w, sec: dict, role: str, pr: dict, hits: list[str], window: str, since: str | None = None) -> str:
+def _start(
+    w, sec: dict, role: str, pr: dict, hits: list[str], window: str, since: str | None = None, tries: int = 1
+) -> str:
+    """Start one review; one the merge queue or the keeper started for this very commit meanwhile is taken
+    over."""
+    if w.sim is not None or w.dry or w.root is None:
+        return _start_one(w, sec, role, pr, hits, window, since)
+    n, head = int(pr["number"]), str(pr.get("headRefOid") or "")
+    with runs.locked(w.root, STARTED_LOCK, wait=60.0):
+        e = started(w.root).get(str(n))
+        cur = sec["prs"].get(str(n)) or {}
+        if e and e.get("sha") == head and e.get("tid") != cur.get("tid"):
+            if _open(w, e.get("tid")) or _effective(e, read_verdicts(w.root).get(str(n))):
+                sec["prs"][str(n)] = {k: v for k, v in e.items() if k != "window"}
+                sec["starts"] = {window: _used(sec, window) + 1}
+                return f"#{n}: security review {e.get('key') or e.get('tid')} was started already"
+        line = _start_one(w, sec, role, pr, hits, window, since)
+        new = sec["prs"].get(str(n))
+        if new and new.get("sha") == head and new.get("tid") and new.get("tid") != cur.get("tid"):
+            new["tries"] = tries
+            _note_started(w.root, n, {**new, "window": window})
+        return line
+
+
+def _start_one(w, sec: dict, role: str, pr: dict, hits: list[str], window: str, since: str | None) -> str:
     n = int(pr["number"])
     sha = str(pr.get("headRefOid") or "")
     title = TITLE.format(n=n) + f" {str(pr.get('title') or '')[:80]}"
@@ -576,45 +658,29 @@ def _start(w, sec: dict, role: str, pr: dict, hits: list[str], window: str, sinc
 FACT_MAX = 200  # one --fact line of `orch ask` (tickets.BECAUSE_MAX)
 
 
-def card_args(role: str, n: int, url: str, line: str) -> list[str]:
-    """The `orch ask` arguments of the card for a "problems" verdict. The question is one short sentence; the
-    finding (a verdict line has up to 300 characters) and the address go on the card as facts. With the
-    finding inside the question, a finding of more than about 20 words made the question longer than a
-    question may be (40 words), the card was refused and the person never saw it (ORCH-2571)."""
-    from orch import cardkinds
-
-    found = " ".join(line.split())
+def line_words(n: int, url: str, finding: str, sha: str = "") -> tuple[str, list[str]]:
+    """(the line, its details) for a "problems" verdict (ORCH-4904): the line names the pull request; the
+    finding (a verdict line has up to 300 characters, two details cut between words) and the address say what
+    Release anyway would let out."""
+    found = " ".join(finding.split())
     facts = []
-    while found and len(facts) < 2:  # two lines hold a whole verdict line, cut between words
+    while found and len(facts) < 2:
         cut = found if len(found) <= FACT_MAX else found[: FACT_MAX + 1].rsplit(" ", 1)[0][:FACT_MAX]
         facts.append(cut)
         found = found[len(cut) :].strip()
-    if url and len(url) + 14 <= FACT_MAX:
-        facts.append(f"Pull request: {url}")
-    q = (
-        f"The security review of pull request #{n} found a problem. "
-        "Releases wait until it is fixed. Release anyway?"
-    )
-    cardkinds.refuse_bad_question(
-        q, [KEEP_WAITING, RELEASE_ANYWAY], False
-    )  # never a card orch itself refuses
-    args = [role, q]
-    for f in facts:
-        args += ["--fact", f]
-    return [
-        *args,
-        "--option",
-        KEEP_WAITING,
-        "--option",
-        RELEASE_ANYWAY,
-        "--recommend",
-        KEEP_WAITING,
-        "--json",
-    ]
+    at = f" (commit {sha[:8]})" if sha else ""  # Release anyway counts for this very commit only
+    if url and len(url) + len(at) + 14 <= FACT_MAX:
+        facts.append(f"Pull request: {url}{at}")
+    return (
+        f"Releases wait: the security review of pull request #{n} found a problem. "
+        "They go out when it is fixed."
+    ), facts
 
 
-def _card(w, sec: dict, role: str, n: int, e: dict, v: dict) -> list[str]:
-    """One card on the role ticket for a "problems" verdict; a person's "Release anyway" counts as an OK."""
+def _line(w, sec: dict, role: str, n: int, e: dict, v: dict) -> list[str]:
+    """ORCH-4904 (owner, 22 Dec): a "problems" verdict asks nothing. The release waits (the answer the owner
+    gave nearly every time) and one line under Answered says so, with Release anyway: a person's click on it
+    (or their answer to a card from before) counts as an OK, nothing else does."""
     from orch import releasekeeper
 
     if e.get("card_sha") == e.get("sha"):
@@ -629,14 +695,68 @@ def _card(w, sec: dict, role: str, n: int, e: dict, v: dict) -> list[str]:
     closed = _role_closed(w, role)
     if closed:
         return [f"#{n}: security review found problems; {_closed_line(closed)}"]
-    args = card_args(role, n, str(e.get("url") or ""), str(v.get("line") or ""))
-    r = w.ask(args) if not (w.dry or w.sim is not None) else None
-    w.did.append(f"card:security #{n}")
-    if r is not None and r.returncode != 0:
-        return [f"#{n}: the security card was refused: {(r.stderr or r.stdout).strip()[:200]}"]
-    e["card_sha"] = e["sha"]
-    e["qid"] = releasekeeper._asked_id(r) if r is not None else None
-    return [f"#{n}: security review found problems; card on the role ticket"]
+    line, facts = line_words(n, str(e.get("url") or ""), str(v.get("line") or ""), str(e["sha"]))
+    w.did.append(f"line:security #{n}")
+    try:
+        qid = w.itself(role, line, KEEP_WAITING, RELEASE_ANYWAY, facts)
+    except (Refused, OSError, ValueError) as ex:
+        return [f"#{n}: the security line was refused: {' '.join(str(ex).split())[:200]}"]
+    e["card_sha"], e["qid"] = e["sha"], qid
+    if qid:
+        sec.setdefault("lines", {})[qid] = {"n": n, "sha": e["sha"]}
+    return [f"#{n}: security review found problems; the release waits, one line on Review says so"]
+
+
+def _end_lines(w, sec: dict, role: str, verdicts: dict, listed: set[int], fixed: set[int]) -> list[str]:
+    """The lines whose Release anyway means nothing any more lose it: the finding is fixed or let out, a newer
+    commit has its own review, or the pull request is no longer in this release or open. When the same commit
+    holds a release again, it gets a new line. A click that came for an older commit is said, never lost."""
+    from orch import releasekeeper
+
+    lines = sec.get("lines") if isinstance(sec.get("lines"), dict) else {}
+    out = []
+    for qid, x in list(lines.items()):
+        n = int(x.get("n") or 0)
+        e = sec["prs"].get(str(n)) or {}
+        same = e.get("qid") == qid and e.get("sha") == x.get("sha")
+        if same and n in listed and n not in fixed and _effective(e, verdicts.get(str(n))) not in OK:
+            continue
+        if same:
+            e.pop("card_sha", None)
+        lines.pop(qid)
+        moved = not (same and n in listed)
+        ans = releasekeeper.deploy_answer(w.ticket(role), 0, qid, w.root if w.sim is None else None)
+        if moved and ans == RELEASE_ANYWAY and e.get("owner_ok") != x.get("sha"):
+            w.note(
+                role,
+                f"Pull request #{n}: Release anyway was for commit {str(x.get('sha'))[:8]}, which changed "
+                "since. The new commit gets its own review.",
+            )
+            out.append(f"#{n}: release anyway came for an older commit; it does not count for the new one")
+        w.itself_over(role, qid, OVER_MOVED if moved else OVER_FIXED)
+    return out
+
+
+def _tell_ticket(w, n: int, e: dict, v: dict, by_pr) -> list[str]:
+    """ORCH-5045: a "problems" verdict on a pull request that is not merged yet. No release waits for it (the
+    merge queue keeps it out until a fix has an OK), so the person gets no line: the finding goes once per
+    commit to the pull request's own ticket, where the fix is made. No helper is started for it."""
+    if e.get("told_sha") == e.get("sha"):
+        return []
+    t = by_pr().get(n)
+    if not t:  # tried again at the next pass: the ticket may get its link later
+        return [f"#{n}: security review found problems; no ticket is linked to it, so the finding stays on "
+                f"{e.get('key') or 'its review ticket'}"]  # fmt: skip
+    key = str(t.get("key") or t.get("id"))
+    found = " ".join(str(v.get("line") or "").split())[:400]
+    w.note(
+        key,
+        f"Security review of pull request #{n} found a problem: {found or 'see the report'}. The merge queue "
+        f"keeps it out until a new commit has a security OK. Report: {e.get('key') or 'its review ticket'}, "
+        "security-review.md.",
+    )
+    e["told_sha"] = e["sha"]
+    return [f"#{n}: security review found problems; written on its ticket {key}, no release waits"]
 
 
 def _limit_answered(w, sec: dict, role: str, window: str) -> list[str]:
@@ -942,6 +1062,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
     verdicts = w.security_verdicts()
     window = _window(w)
     cap = limit(getattr(w.cfg, "security_limit", None))
+    _take_started(w, sec, window)
     lines: list[str] = _limit_answered(w, sec, role, window)
     waiting: dict[str, str] = {}  # merged pull requests the limit holds back: {number: merged head}
     fixers = _fixers(verdicts)
@@ -950,6 +1071,16 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
     rows = [(p, True) for p in merged]
     rows += [(p, False) for p in w.open_prs() if not p.get("isDraft")]
     open_numbers = {int(p["number"]) for p, m in rows if not m}
+    linked: dict = {}
+
+    def by_pr() -> dict[int, dict]:  # read once a pass, and only when a finding needs its ticket
+        if "t" not in linked:
+            from orch.releasekeeper import ticket_for_prs
+
+            linked["t"] = ticket_for_prs(w.tickets(), w.cfg.repo or "")
+        return linked["t"]
+
+    fixed_now: set[int] = set()
     for pr, is_merged in rows:
         n = int(pr["number"])
         hits = pr["hits"] if is_merged else open_hits(pr, pats)
@@ -1011,7 +1142,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
                     holds.append(f"#{n} (security review not started yet)")
                     waiting[str(n)] = str(head or "")
                 continue
-            lines.append(_start(w, sec, role, pr, hits, window, since))
+            lines.append(_start(w, sec, role, pr, hits, window, since, tries))
             e = sec["prs"].get(str(n))
             if old and e and e.get("tid") != old:
                 lines += _drop_stale(w, n, old, e)
@@ -1031,9 +1162,13 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
         )
         if fix:
             got = "fixed"  # counts like an OK, quietly
-        if got == "problems":
-            lines += _card(w, sec, role, n, e, verdicts.get(str(n)) or {})
+            fixed_now.add(n)
+        if got == "problems" and (is_merged or e.get("card_sha") == e.get("sha")):
+            # a line or card put there before for an open pull request still takes its answer
+            lines += _line(w, sec, role, n, e, verdicts.get(str(n)) or {})
             got = _effective(e, verdicts.get(str(n)))
+        elif got == "problems":
+            lines += _tell_ticket(w, n, e, verdicts.get(str(n)) or {}, by_pr)
         if not is_merged:
             continue
         if e.get("sha") != head:
@@ -1050,6 +1185,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
             holds.append(f"#{n} (security review {e.get('key') or ''} {what})".replace("  ", " "))
     if waiting:
         lines += _limit_card(w, sec, role, window, cap, waiting)
+    lines += _end_lines(w, sec, role, verdicts, set(heads) | open_numbers, fixed_now)
     if len(sec["prs"]) > KEEP:  # only pull requests no longer in a release or open are let go
         live = {str(p["number"]) for p, _ in rows}
         old = sorted(
@@ -1065,6 +1201,8 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
 QUEUE_BASE = "develop"  # the keeper reviews open pull requests into develop only (World.open_prs)
 QUEUE_WAIT = "waits for its security review"
 QUEUE_NEXT = "the release keeper starts it at its next pass"
+QUEUE_AGAIN = QUEUE_NEXT.replace("it at", "it again at")
+QUEUE_PROBLEMS = f"{QUEUE_WAIT}: it found problems in this commit"  # the merge queue sends the fix on its way
 
 
 def _review_open(root: Path, tid: str | None) -> tuple[bool, str]:
@@ -1079,6 +1217,59 @@ def _review_open(root: Path, tid: str | None) -> tuple[bool, str]:
     return not ended, str(t.get("key") or tid)
 
 
+def _review_busy(root: Path, tid: str, n: int) -> bool:
+    """Someone works on the review right now: its helper, or the first-look call."""
+    from orch import seccall
+
+    try:
+        return runs.held(root, tid) or bool(seccall.state(root, n).get("alive"))
+    except (Refused, OSError, ValueError):
+        return False
+
+
+def queue_start(root: Path, repo: str, base: str, pr: dict, world=None) -> str | None:
+    """ORCH-4786: start the review a pull request in the merge queue waits for now, not at the keeper's next
+    pass (every 30 minutes). pr: {number, title, url, headRefOid, files}. The keeper's own rules count: its
+    paths, the limit per release, an OK kept when only develop came in, two tries. Returns what it did, None:
+    nothing to start here (the keeper is off or paused, a review runs already, the limit is used up)."""
+    from orch import brake, releasekeeper
+
+    cfg = releasekeeper.Cfg(root)
+    n, head = int(pr.get("number") or 0), str(pr.get("headRefOid") or "")
+    why = queue_hold(root, repo, base, n, head, pr.get("files"))
+    if not head or not why or not why.endswith((QUEUE_NEXT, QUEUE_AGAIN)) or brake.paused(root) is not None:
+        return None
+    w = world or releasekeeper.World(root, cfg)
+    if _role_closed(w, cfg.role):  # the keeper opens it again at its next pass
+        return None
+    sec = dict(releasekeeper.read_state(cfg).get("security") or {})
+    sec["prs"] = {k: v for k, v in (sec.get("prs") or {}).items() if isinstance(v, dict)}
+    window, pats, verdicts = _window(w), patterns(cfg.security_paths), read_verdicts(root)
+    _take_started(w, sec, window)
+    hits = open_hits({"files": pr.get("files") or []}, pats)
+    if not hits:
+        of = _fixers(verdicts).get(n)
+        hits = _fix_hits(file_paths(pr), of) if of else ["(file list unknown)"]
+    e, since, tries = sec["prs"].get(str(n)), None, 1
+    if e and e.get("sha") == head:
+        tries = int(e.get("tries") or 1) + 1
+    else:
+        what, more, since = _reuse(w, sec, pr, e, pats, verdicts, set())
+        if what == "kept":
+            with runs.locked(root, STARTED_LOCK, wait=60.0):
+                _note_started(root, n, sec["prs"][str(n)])
+        if what:
+            return "; ".join(more)
+    if _used(sec, window) >= _allowed(sec, window, limit(cfg.security_limit)):
+        return None
+    old = e.get("tid") if e and e.get("sha") != head and _open(w, e.get("tid")) else None
+    line = _start(w, sec, str(cfg.role), pr, hits, window, since, tries)
+    new = sec["prs"].get(str(n)) or {}
+    if old and new.get("sha") == head and new.get("tid") != old:
+        _drop_stale(w, n, old, new)
+    return line
+
+
 def queue_hold(root: Path, repo: str, base: str, number: int, head: str, files) -> str | None:
     """ORCH-4287: why the merge queue must not take pull request #number into a group now, or None.
 
@@ -1086,8 +1277,9 @@ def queue_hold(root: Path, repo: str, base: str, number: int, head: str, files) 
     changed file on the security paths, a file list GitHub cut short or did not give, or the linked fix of a
     finding) until an OK (or the owner's "Release anyway") is recorded for exactly `head`. A "problems"
     verdict with a linked fix lets it in: the fix needs it merged first, and the release still waits for the
-    fix. Nothing here starts a review: the keeper starts one for every such open pull request at each pass,
-    so the reason says what it waits for. With the keeper off here, nothing is held (no review would come)."""
+    fix. Nothing here starts a review: the queue does (queue_start), and the keeper for every such open pull
+    request at each pass; the reason says what it waits for. With the keeper off here, nothing is held (no
+    review would come)."""
     from orch import releasekeeper
 
     cfg = releasekeeper.Cfg(root)
@@ -1110,8 +1302,7 @@ def queue_hold(root: Path, repo: str, base: str, number: int, head: str, files) 
     head = str(head or "").strip().lower()
     if not head:
         return f"{QUEUE_WAIT}: GitHub did not say which commit it would merge"
-    e = ((releasekeeper.read_state(cfg).get("security") or {}).get("prs") or {}).get(str(n))
-    e = e if isinstance(e, dict) else {}
+    e = entries(root).get(str(n)) or {}
     v = verdicts.get(str(n)) or {}
     if str(e.get("owner_ok") or "").lower() == head:
         return None
@@ -1122,12 +1313,15 @@ def queue_hold(root: Path, repo: str, base: str, number: int, head: str, files) 
             if int(v.get("fixed_by") or 0) > 0:
                 return None
             line = " ".join(str(v.get("line") or "").split())[:160]
-            return f"{QUEUE_WAIT}: it found problems in this commit" + (f" ({line})" if line else "")
+            return QUEUE_PROBLEMS + (f" ({line})" if line else "")
     if str(e.get("sha") or "").lower() != head:
         return f"{QUEUE_WAIT}: none has started for this commit yet; {QUEUE_NEXT}"
     running, key = _review_open(root, e.get("tid"))
     if running:
-        return f"{QUEUE_WAIT} ({key or e.get('key') or 'its review ticket'} is on it)"
+        name = key or e.get("key") or "its review ticket"
+        if _review_busy(root, str(e["tid"]), n):
+            return f"{QUEUE_WAIT} ({name} is on it)"
+        return f"{QUEUE_WAIT} ({name} is in line, no helper works on it right now)"
     if int(e.get("tries") or 1) >= 2:
         return f"{QUEUE_WAIT}: it ended twice without a verdict; a person needs to look at {key or 'it'}"
-    return f"{QUEUE_WAIT}: the last one ended without a verdict; {QUEUE_NEXT.replace('it at', 'it again at')}"
+    return f"{QUEUE_WAIT}: the last one ended without a verdict; {QUEUE_AGAIN}"

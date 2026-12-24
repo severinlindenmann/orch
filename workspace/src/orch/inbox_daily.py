@@ -228,7 +228,9 @@ def post(root: Path, now: str | None = None) -> dict:
         c = card(root, day)
         out: dict = {"posted": False, "day": day, "card": c}
         if c["came"]:
-            chat.record(root, relay.new_id(), addons.workspace_id(root) or "workspace", "orch", text(c), now)
+            ws = addons.workspace_id(root) or "workspace"
+            # its lines show the words of what came in: a ticket made from the card is marked as from outside
+            chat.record(root, relay.new_id(), ws, "orch", text(c), now, outside=True)
             out["posted"] = True
         else:
             out["why"] = "nothing came in"

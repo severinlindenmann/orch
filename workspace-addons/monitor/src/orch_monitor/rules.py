@@ -186,6 +186,26 @@ def validate(raw: object) -> dict:
         raise RuleError("A value in this rule has the wrong kind (a list, number or word in the wrong place).") from e
 
 
+def _threshold(when: dict, kind: str) -> None:
+    """One number of the target with one threshold and an optional clear level (`when`, and `when.and`)."""
+    metric = when.get("metric")
+    if not isinstance(metric, str) or metric not in METRICS[kind]:
+        names = ", ".join(METRICS[kind])
+        raise RuleError(f"A {kind} rule measures one of: {names}.")
+    has_over, has_under = "over" in when, "under" in when
+    if has_over == has_under:
+        raise RuleError('Give exactly one threshold: "over" or "under".')
+    limit = when["over"] if has_over else when["under"]
+    if not isinstance(limit, (int, float)) or isinstance(limit, bool) or not math.isfinite(limit) or limit < 0:
+        raise RuleError("The threshold is a number of zero or more.")
+    if "clear" in when:
+        c = when["clear"]
+        if not isinstance(c, (int, float)) or isinstance(c, bool) or not math.isfinite(c):
+            raise RuleError("The clear level is a number.")
+        if (has_over and c > limit) or (has_under and c < limit):
+            raise RuleError("The clear level lies on the safe side of the threshold (under 'over', above 'under').")
+
+
 def _validate(raw: object) -> dict:
     if not isinstance(raw, dict):
         raise RuleError("A rule is a JSON object.")
@@ -239,25 +259,23 @@ def _validate(raw: object) -> dict:
     when = r.get("when")
     if not isinstance(when, dict):
         raise RuleError('Say when the rule counts in "when", e.g. {"metric": "count", "over": 2, "for": "10m"}.')
-    metric = when.get("metric")
-    if not isinstance(metric, str) or metric not in METRICS[kind]:
-        names = ", ".join(METRICS[kind])
-        raise RuleError(f"A {kind} rule measures one of: {names}.")
-    has_over, has_under = "over" in when, "under" in when
-    if has_over == has_under:
-        raise RuleError('Give exactly one threshold: "over" or "under".')
-    limit = when["over"] if has_over else when["under"]
-    if not isinstance(limit, (int, float)) or isinstance(limit, bool) or not math.isfinite(limit) or limit < 0:
-        raise RuleError("The threshold is a number of zero or more.")
+    _threshold(when, kind)
     when["for"] = seconds(when.get("for"), 0)
     if when["for"] > 7 * 86400:
         raise RuleError("A rule waits at most 7 days (for).")
-    if "clear" in when:
-        c = when["clear"]
-        if not isinstance(c, (int, float)) or isinstance(c, bool) or not math.isfinite(c):
-            raise RuleError("The clear level is a number.")
-        if (has_over and c > limit) or (has_under and c < limit):
-            raise RuleError("The clear level lies on the safe side of the threshold (under 'over', above 'under').")
+    also = when.get("and")
+    if also is not None:
+        if not isinstance(also, dict):
+            raise RuleError(
+                '"and" is a second number that must be past its threshold too, e.g. {"metric": "cpu_pct", "over": 70}.'
+            )
+        if set(also) & {"for", "trend", "and"}:
+            raise RuleError(
+                '"and" takes a metric, one threshold and a clear level; "for" and "trend" belong to the rule.'
+            )
+        _threshold(also, kind)
+        if also["metric"] == when["metric"]:
+            raise RuleError('"and" names another number than the rule itself.')
     if when.get("trend") not in (None, "rising", "falling"):
         raise RuleError('trend is "rising" or "falling".')
     then = r.get("then")
@@ -362,9 +380,16 @@ BUILTIN = [
         {"computer": "this"},
         # ORCH-4787: clear at 0.8, not 0.5: ten helpers at normal work keep the load near 0.6, so the hold stayed
         # on long after the overload; the 5 minutes over 1.0 before it fires again keep it from flapping
-        {"metric": "load_per_core", "over": 1.0, "for": "5m", "clear": 0.8},
+        {
+            "metric": "load_per_core",
+            "over": 1.0,
+            "for": "5m",
+            "clear": 0.8,
+            "and": {"metric": "cpu_pct", "over": 70, "clear": 50},
+        },
         {"do": "hold_starts"},
-        note="Load per core, as devmon.sh held at 12 on 12 cores; Windows has no load, so it never fires there.",
+        note="Load per core and a processor that is really busy: many short programs push the load up while half the "
+        "processor is idle (ORCH-4861). Windows has no load, so it never fires there.",
     ),
     _b(
         "b-disk-reserve",
@@ -589,7 +614,11 @@ def describe(rule: dict) -> str:
     comp = rule.get("computer", "this")
     where = {"this": "this computer", "others": "every other computer"}.get(comp, comp)
     what = where if kind == "computer" else f"{kind} {w[kind]}" + ("" if comp == "this" else f" on {where}")
-    op = f"over {n['over']}" if "over" in n else f"under {n['under']}"
+    count = " and ".join(
+        f"{x['metric']} over {x['over']}" if "over" in x else f"{x['metric']} under {x['under']}"
+        for x in (n, n.get("and"))
+        if x
+    )
     dur = f" for {_dur(n['for'])}" if n.get("for") else ""
     extra = []
     if t["do"] == "stop":
@@ -599,7 +628,7 @@ def describe(rule: dict) -> str:
     if t["do"] == "clean":
         extra.append(t["entry"])
     tail = f" ({', '.join(extra)})" if extra else ""
-    return f"{what}: {n['metric']} {op}{dur} -> {t['do']}{tail}"
+    return f"{what}: {count}{dur} -> {t['do']}{tail}"
 
 
 def _dur(s: int) -> str:

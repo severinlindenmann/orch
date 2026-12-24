@@ -7,7 +7,20 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, batch, computer, gateway, routing, share, spread, store, switching, when
+from . import (
+    apikey,
+    batch,
+    computer,
+    gateway,
+    onebox,
+    routing,
+    share,
+    signedin,
+    spread,
+    store,
+    switching,
+    when,
+)
 from .store import PERIOD_WORDS
 
 HISTORY_DAYS = 30
@@ -54,7 +67,7 @@ def history_rows(root: Path, at: datetime | None = None) -> list[dict]:
             # ORCH-3740: a lease line from before the fix (no 'switching' field) must not say switching happens while
             # Switch by itself is off; newer lines carry the state they were written in and are shown as they are
             what = computer.lease_words(lease.group(1), False) + (lease.group(2) or "")
-        text = what[:1].upper() + what[1:] if label == "Usage" else f"{label}: {what}"
+        text = store.history_words({**r, "what": what})
         ws = r.get("workspace")
         if isinstance(ws, str) and ws and ws != here and what.startswith("switched to"):
             text = f"{computer.words(ws)['switched']}: {r.get('before') or '?'} → {r.get('after') or label}"
@@ -133,37 +146,68 @@ NO_ACCOUNT = "No helper account yet. When your helper is signed in, its use show
 NO_SUBSCRIPTION = "No helper subscription yet. Helpers use the accounts below."
 
 
-def status_line(accounts: list[dict], all_at_limit: bool = False) -> dict | None:
-    """The one plain line at the top of the page (ORCH-640): the account in use, what is left and when it resets.
+PER_HELPER = "One account per helper"  # ORCH-4911: the page's name for `[usage] route = start`
 
-    `text` is the sentence without the time; `resets_at` is the time the page writes after it (UI.stamp, R7.5).
-    `tone`: ok, attn (little left, full, over its limit, every account at its limit) or none (no account in use).
-    Always a line, so the page opens with it (ORCH-3740): with no subscription it says what is missing."""
-    subs = [a for a in accounts if a["type"] == "subscription"]
-    if not subs:
-        text = NO_SUBSCRIPTION if accounts else NO_ACCOUNT
-        return {"tone": "none", "account": None, "text": text, "resets_at": None}
-    cur = next((a for a in subs if a.get("active")), None)
-    if cur is None:
-        if all_at_limit:
-            resets = sorted(
-                str(b["resets_at"]) for a in subs if a["on"] for b in a["bars"] if b.get("resets_at")
-            )
-            return {
-                "tone": "attn",
-                "account": None,
-                "text": "Every account is at its limit",
-                "resets_at": resets[0] if resets else None,
-            }
-        return {"tone": "none", "account": None, "text": "No account in use right now", "resets_at": None}
+
+def _tightest(acc: dict) -> tuple[tuple[float, str, float], dict] | None:
+    """The bar of an account that has the least left: (what is left, the bar), or None when nothing is read."""
     tight = None
-    for b in cur["bars"]:
+    for b in acc["bars"]:
         left = _left(b)
         if left is None:
             continue
         rank = (left[2], str(b.get("resets_at") or "9"))
         if tight is None or rank < tight[0]:
             tight = (rank, left, b)
+    return (tight[1], tight[2]) if tight else None
+
+
+def _window(b: dict) -> str:
+    return LEFT_WORDS.get(b["period"], str(b.get("label") or "").lower())
+
+
+def starts_line(accounts: list[dict], starts: dict) -> dict:
+    """The top line with one account per helper (ORCH-4911): the way, and where the next helper starts. It asks for
+    attention only when no account has room, or the last one with room has little left."""
+    line = {"tone": "ok", "head": PER_HELPER, "account": None, "resets_at": None}
+    nxt = next((a for a in accounts if a["id"] == starts["account"]), None)
+    if nxt is None:
+        if starts["until"]:
+            text = f"{PER_HELPER} · no account has room now"
+            return {**line, "tone": "attn", "text": text, "resets_at": starts["until"]}
+        return {**line, "text": f"{PER_HELPER} · each helper starts on the first account with room"}
+    text = f"{PER_HELPER} · the next helper starts on {nxt['label']}"
+    line["account"] = nxt["label"]
+    tight = _tightest(nxt)
+    if tight:
+        (value, unit, share), b = tight
+        text += f" · {_amount(value, unit)} left {_window(b)}"
+        if starts["rooms"] == 1 and share <= LOW_LEFT:
+            line.update(tone="attn", resets_at=b.get("resets_at") or b.get("until"))
+    return {**line, "text": text}
+
+
+def status_line(
+    accounts: list[dict], starts: dict | None = None, signed_in: dict | None = None
+) -> dict | None:
+    """The one plain line at the top of the page (ORCH-640): the account in use, what is left and when it resets.
+
+    `text` is the sentence without the time; `resets_at` is the time the page writes after it (UI.stamp, R7.5).
+    `tone`: ok, attn (little left, full, over its limit) or none (no account in use).
+    Always a line, so the page opens with it (ORCH-3740): with no subscription it says what is missing."""
+    subs = [a for a in accounts if a["type"] == "subscription"]
+    if not subs and signed_in:  # ORCH-4729: the helper tool's own sign-in, shown only
+        text = f"Helpers run on the account {signed_in['label']} is signed in to"
+        return {"tone": "none", "account": None, "text": text, "resets_at": None}
+    if not subs:
+        text = NO_SUBSCRIPTION if accounts else NO_ACCOUNT
+        return {"tone": "none", "account": None, "text": text, "resets_at": None}
+    if starts is not None:
+        return starts_line(accounts, starts)
+    cur = next((a for a in subs if a.get("active")), None)
+    if cur is None:
+        return {"tone": "none", "account": None, "text": "No account in use right now", "resets_at": None}
+    tight = _tightest(cur)
     head = f"{cur['label']} in use"
     if tight is None:
         return {
@@ -172,18 +216,17 @@ def status_line(accounts: list[dict], all_at_limit: bool = False) -> dict | None
             "text": head,  # its use shows from the next look; no 'not read yet' words (ORCH-3740)
             "resets_at": None,
         }
-    (_, (value, unit, share), b) = tight
-    window = LEFT_WORDS.get(b["period"], str(b.get("label") or "").lower())
-    low = share <= LOW_LEFT or cur["state"] in ("full", "limit") or all_at_limit
+    (value, unit, share), b = tight
+    low = share <= LOW_LEFT or cur["state"] in ("full", "limit")
     return {
         "tone": "attn" if low else "ok",
         "account": cur["label"],
-        "text": f"{head} · {_amount(value, unit)} left {window}",
+        "text": f"{head} · {_amount(value, unit)} left {_window(b)}",
         "resets_at": b.get("resets_at") or b.get("until"),
     }
 
 
-def _bars(row: dict) -> list[dict]:
+def _bars(row: dict, tz=None) -> list[dict]:
     """One bar per use window or limit: how far it is, against which limit, and when it starts again."""
     limits = {lim["period"]: lim for lim in row["rule"]["limits"]}
     bars = []
@@ -196,6 +239,7 @@ def _bars(row: dict) -> list[dict]:
             bar.update(unit="$", used=u.get("spent"), estimated=bool(u.get("estimated")), note=u.get("note"))
             if lim and lim["period"] == "until":
                 bar["until"] = lim.get("until")
+                bar["until_local"] = store.last_day(lim.get("until"), tz)  # the day typed, never the UTC day
             elif lim and lim["period"] == "month":  # when the month's credit starts again (its reset day)
                 bar["resets_at"] = store.utc_text(store.month_window(lim, datetime.now(UTC))[1])
         if lim:
@@ -263,15 +307,32 @@ def others_view(rows: list[dict], root: Path) -> dict:
 
 
 def _full_until(row: dict) -> str | None:
-    """When the 5-hour window of an account that has used all of it opens again (None when it is not full)."""
-    u = row.get("use", {}).get("5h") or {}
-    if isinstance(u.get("pct"), (int, float)) and u["pct"] >= 100:
-        return u.get("resets_at") or ""
-    return None
+    """When an account that has used all of its 5 hours or its week starts again (None when it is not full): the
+    last reset of the full ones, since both must be open."""
+    full = [
+        u.get("resets_at") or ""
+        for u in (row.get("use", {}).get(w) or {} for w in ("5h", "week"))
+        if isinstance(u.get("pct"), (int, float)) and u["pct"] >= 100
+    ]
+    return max(full) if full else None
+
+
+def _stop_until(acc: dict) -> str | None:
+    """When a subscription at a stop of its own takes helpers again: the last reset of the windows at their stop, since
+    all must be open. None when none is at its stop, or a reset is not known."""
+    at_stop = [
+        str(b.get("resets_at") or "")
+        for b in acc["bars"]
+        if b.get("limit_unit") == "%"
+        and isinstance(b.get("used"), (int, float))
+        and isinstance(b.get("limit"), (int, float))
+        and b["used"] >= b["limit"]
+    ]
+    return max(at_stop) if at_stop and all(at_stop) else None
 
 
 def _state(row: dict) -> str:
-    """The pill: in use now, full (the 5-hour window is used up), ready, off, or not found by the switcher.
+    """The pill: in use now, full (its 5 hours or week are used up), ready, off, or not found by the switcher.
 
     build() turns a ready account that is over its own limit into "limit" (Today skips it for that)."""
     if not row["on"]:
@@ -418,8 +479,7 @@ def _runs_out(root: Path, fc: dict | None) -> dict | None:
 
 
 def build(data: dict, root: Path) -> dict:
-    """The page model from `cli.gather()` (accounts with use) plus switching, the warning and the history."""
-    memory = switching._read(switching.memory_path(root))
+    """The page model from `cli.gather()` (accounts with use) plus switching, the one box and the history."""
     tz, now = when.zone(root), datetime.now(UTC)
     accounts, removed = [], []
     checks = gateway.last_checks(root)
@@ -441,9 +501,23 @@ def build(data: dict, root: Path) -> dict:
                 "order": row["order"],
                 "state": _state(row),
                 "missing": bool(row.get("missing")),  # gone from the switcher, also while it is off
-                "bars": _bars(row),
+                "bars": _bars(row, tz),
                 "model_bars": _model_bars(row),
-                "limits": [dict(lim) for lim in rule["limits"]],
+                "model_stops": dict(
+                    rule.get("model_stops") or {}
+                ),  # also of a model the switcher does not report
+                # where a window without a stop of its own stops anyway (ORCH-4848); Change rules shows it in the field
+                "default_stops": {p: v for p, v in switching.DEFAULT_EARLY.items() if v < 100.0}
+                if row["type"] == "subscription"
+                else {},
+                # a limit until a date also says its last day in the workspace's zone: the date field shows that
+                # day and sends it back, so a Save of a new amount keeps the end (ORCH-5396)
+                "limits": [
+                    {**lim, "until_local": store.last_day(lim.get("until"), tz)}
+                    if lim.get("period") == "until"
+                    else dict(lim)
+                    for lim in rule["limits"]
+                ],
                 "periods": list(store.allowed_periods(row)),
                 "unit": store.default_unit(row),
                 "ends": ends,
@@ -480,36 +554,43 @@ def build(data: dict, root: Path) -> dict:
         # ORCH-1468: one state per account across the page: a ready account Today skips for its limit says so here too
         # ORCH-1837: also the account in use (Today skipped ALTYCA for its limit while Subscriptions said In use now)
         if acc["state"] in ("ready", "in-use") and spread.skipped(acc):
-            acc["state"] = "limit"
+            acc["state"] = "limit" if acc["full_until"] is None else "full"
+        acc["stop_until"] = _stop_until(acc) if acc["state"] == "limit" else None  # the pill says until when
     fc = _forecast(root, data)  # ORCH-3065: how long each kind of work lasts at today's pace
     subs = [a for a in accounts if a["type"] == "subscription"]
-    on_subs = [a for a in subs if a["on"]]
-    all_at_limit = bool(memory.get("all_at_limit")) and len(on_subs) > 0
-    return {
+    tool = signedin.row(root, data["accounts"])
+    owner = computer.view(root, computer.shared_dir(root))
+    starts = data.get(
+        "starts"
+    )  # ORCH-4911: one account per helper: where the next one starts (routing.next_start)
+    per_start = starts is not None
+    shown = starts if len(subs) > 1 else None  # with one account there is no choice to name
+    model = {
         "schema": "orch.usage-page/1",
         "at": store.now(),
         "signed_out": _signed_out(root),
         "switcher": bool(data["switcher"]),
         "switching": switching.switching_on(root),
+        # helpers start on their own account here, so the login is never switched and Switch by itself does nothing
+        "per_start": per_start,
+        "starts": {"account": shown["account"], "until": shown["until"]} if shown else None,
+        "way": PER_HELPER if shown else None,
         # ORCH-943: the one workspace on this computer that switches (None: the workspace keeps Usage alone)
-        "switcher_owner": computer.view(root, computer.shared_dir(root)),
-        # the loop's last look said no account is good: helpers wait soon
-        "all_at_limit": all_at_limit,
+        "switcher_owner": owner,
         "one_account": len(subs) <= 1,
-        "flapping": switch_flapping(root),
-        # the page draws its own banner for "every account is at its limit": no second box with the same sentence
-        "near": data.get("near"),  # the same line `orch usage list` prints (near.warning)
+        "flapping": None if per_start else switch_flapping(root),
+        "near": data.get("near"),  # the same line `orch usage list` prints (near.look)
         "near_fix": data.get(
             "near_fix"
-        ),  # the click that raises that limit (near.button): the page shows a button
-        "warnings": [w for w in data["warnings"] if not (all_at_limit and w == switching.ALL_AT_LIMIT_ALERT)],
+        ),  # the click that raises that limit (near.look): the page shows a button
+        "warnings": list(data["warnings"]),
         # kinds of work whose starts wait now (routing): one line each, in the kinds' order
         "waiting": [
             {"kind": store.KIND_WORDS[k], "why": h.get("why") or "", "tickets": len(h.get("tickets") or [])}
             for k, h in sorted(routing.held(root).items(), key=lambda kv: store.KINDS.index(kv[0]))
         ],
         "accounts": accounts,
-        "status": status_line(accounts, all_at_limit),
+        "status": status_line(accounts, shown, tool),
         "removed": removed,
         "spread": spread.build(root, accounts),
         # one money limit over every account of a provider (one row per provider with a money account)
@@ -532,15 +613,30 @@ def build(data: dict, root: Path) -> dict:
         # the loop's "runs out soon" warning, as on Home and the phone (also hidden by Got it there)
         "runs_out": _runs_out(root, fc),
         "history": history_rows(root),
-        "share": share.view(root, data["accounts"]),
+        # hidden until helper starts use it (owner, ORCH-4914): the saved choice stays, `orch usage share` shows it
+        "share": share.view(root, data["accounts"]) if share.APPLIED else None,
         # ORCH-4398: a ChatGPT plan and GitHub Copilot shown only (never a start's account), and the ones that can be turned on
         "others": others_view(data.get("others") or [], root),
+        "signed_in": tool,  # ORCH-4729: no switcher, but the tool is signed in
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
+    # ORCH-4912: at most one box above the accounts; a full account whose work moved on is said in the top line only
+    moves = per_start or computer.work_moves(root, owner)
+    model["box"] = box = onebox.pick(model, now, moves, starts)
+    if box and (
+        box["kind"] == "all-full"
+        or box["kind"] == "unread"
+        and not shown
+        and not any(a["active"] for a in subs)
+    ):
+        model["status"] = None  # the box says it; a line about the account in use would say it twice or guess
+    elif not shown:
+        model["status"]["full"] = onebox.moved_on(model, now, moves)
+    return model
 
 
 def stops(data: dict, root: Path) -> dict:
-    """ORCH-4397: what Settings > Your helper shows under Subscriptions: every account in its order; a subscription
+    """`orch usage stops` (ORCH-4397): every account in its order; a subscription
     with one row per window (5 hours, week) and per model week the switcher reports, each with how far it is, when
     it starts again and its stop (None: no stop of its own; `default_stop` is where new helpers then go elsewhere,
     None: nowhere, ORCH-4848); an API credit or helper tool as one line. Labels, numbers and
