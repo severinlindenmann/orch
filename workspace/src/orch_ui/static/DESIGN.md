@@ -323,6 +323,11 @@ squeezes ("Save ticket" wrapped letter by letter in a 210 px box).
   *window*. A framed add-on page beside the panel is narrower than a phone while the window is a wide one with a mouse:
   the dashboard tells the frame (`kit/frame.js` sets `html[data-window=wide]`) and the touch rules stand down there
   (`:where(html:not([data-window=wide]))`); the frame also keeps the wide window's 24 px gutter (W-006).
+- **A field a person types in is 16 px on a phone** (ORCH-5730): every `input`, `textarea` and `select`, whatever its
+  class (`.input`, a search field, the message box, the search window, `.text-input`). Under 16 px iPhone Safari zooms
+  the whole page in on a tap and stays zoomed. One kit rule sets it (`components.css`, in the phone block, weight
+  0,1,1); a page rule that wants smaller field text keeps to wide windows (`@media(min-width:721px)`).
+  `e2e/dash_page_health.cjs` fails on a visible field under 16 px at 390 and 320.
 - **A button's word never breaks inside itself** (`.btn`, `.chip`, `.badge`, `.pill`): a row of buttons wraps as
   whole buttons.
 - **The top bar is one row beside the panel** (W-004): "Updated just now" goes first; its breadcrumb keeps at least
