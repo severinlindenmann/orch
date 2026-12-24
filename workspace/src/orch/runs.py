@@ -2696,7 +2696,7 @@ def _helper_at_work(root: Path, tid: str, take_over: bool) -> bool:
 
 def _wait_for_tool(
     root: Path, tid: str, by: str, name: str, text: str | None, priority: str, mode: str,
-    agent: str | None, fresh: bool, allow: list[str] | None,
+    agent: str | None, fresh: bool, allow: list[str] | None, model: str | None = None,
 ) -> None:  # fmt: skip
     """ORCH-4729: a start no person made waits in line while its helper tool is missing or signed out
     (toolhold.py): raises Busy with the reason, and the ticket says it once. Else nothing happens."""
@@ -2708,7 +2708,7 @@ def _wait_for_tool(
     said = any(i.get("via") == "slots" for i in undelivered(root, tid))
     runs_live._queue_for_slot(
         root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-        start={**runs_live.again(mode, agent, fresh, allow), toolhold.HELD: True},
+        start={**runs_live.again(mode, agent, fresh, allow, model=model), toolhold.HELD: True},
     )  # fmt: skip
     toolhold.note(root)
     if not said:
@@ -2829,7 +2829,7 @@ def start(
         how = mode or ("live" if runs_live.available(adapters.load(name, root)) else "oneshot")
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again(how, agent, fresh, allow),
+            start=runs_live.again(how, agent, fresh, allow, model=model),
         )  # fmt: skip
 
     if credit is None and asks:
@@ -2934,7 +2934,7 @@ def start(
         if why:
             runs_live._queue_for_slot(
                 root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-                start=runs_live.again(mode, agent, fresh, allow, asked_credit),
+                start=runs_live.again(mode, agent, fresh, allow, asked_credit, model),
             )  # fmt: skip
             raise Busy(
                 f"{runs_live.ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
@@ -2951,7 +2951,7 @@ def start(
         return o
 
     if asks and credit is None and subscription is None:
-        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow)
+        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow, model)
     if mode == "live":
         notice = adapters.command_notice(name, mode, root)
         r = runs_live.start_live(
@@ -4027,13 +4027,15 @@ def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
     `orch run input` must not hand the same words over a second time after the run acted on them (ORCH-1775).
     Input that no shown line carries stays queued, also a short one whose words only occur inside a longer
     line ("no" in "Added the notes"): the helper never saw it as input. A note sent back from Review is shown
-    with its lead ("Asked for changes: <note>", or the Reviewer's): that line is the note."""
+    with its lead ("Asked for changes: <note>", the Reviewer's or the Auto Reviewer's): that line is the
+    note."""
     # exactly what the footer printed (clipped), and who wrote it
     lines = [(str(h.get("by", "")), _words(_clip(h.get("text", ""), SEEN_TEXT_MAX))) for h in shown]
     lines = [(by, line) for by, line in lines if line]
     if not lines:
         return
-    leads = ("", *(_words(x) + " " for x in (tickets.CHANGES_LINE, tickets.SENT_BACK_LINE)))
+    sent_back = (tickets.CHANGES_LINE, tickets.SENT_BACK_LINE, tickets.AUTO_SENT_BACK_LINE)
+    leads = ("", *(_words(x) + " " for x in sent_back))
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or rec["run"] != run or rec.get("mode") != "live":
