@@ -216,7 +216,7 @@ _VIEWS: dict[str, str] = {
     return _view([
         *numbers(d),
         {"type": "table", "title": "Jobs", "meta": "failed first", "rows": rows, "columns": [
-            {"key": "name", "label": "Job", "type": "text"}, {"key": "on", "label": "Ran on", "type": "text"},
+            {"key": "name", "label": "Name", "type": "text"}, {"key": "on", "label": "Ran on", "type": "text"},
             {"key": "at", "label": "Started", "type": "text"}, {"key": "took", "label": "Took", "type": "duration"},
             {"key": "result", "label": "Result", "type": "text"}]},
     ], accent="violet")

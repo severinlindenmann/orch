@@ -50,7 +50,7 @@ In `main.py`: `COMMANDS = {"status": status, ...}` is the one table of commands:
     {"type": "meter", "title": "Ink", "look": "bars|dials", "items": [{"label": "Black", "value": 6, "max": 32, "text": "6 of 32 GB"}]}
     {"type": "list", "title": "Last printed", "items": [{"title": "flyer.pdf", "subtitle": "Anna · 2 pages", "chips": [{"label": "Done", "tone": "good"}]}],
       "empty": {"title": "Nothing yet", "text": "Printed documents show here."}}
-    {"type": "table", "title": "Jobs", "columns": [{"key": "name", "label": "Job", "type": "text|number|duration|date"}],
+    {"type": "table", "title": "Jobs", "columns": [{"key": "name", "label": "Name", "type": "text|number|duration|date"}],
       "rows": [{"cells": {"name": "Price list"}, "tones": {"name": "good"}}]}
     {"type": "chart", "title": "Pages", "labels": ["Mon", "Tue"], "series": [{"name": "Pages", "values": [62, 18]}]}
     {"type": "chips", "title": "Printers", "items": [{"label": "Office: ready", "tone": "good"}]}
