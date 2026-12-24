@@ -141,8 +141,8 @@ def test_every_setting_is_read_past_a_byte_order_mark(tmp_path):
     (tmp_path / ".orch").mkdir()
     (tmp_path / ".orch" / "config.toml").write_text(
         '[workspace]\ntz = "Pacific/Auckland"\n[workflow]\nprepare_daily_limit = 7\n'
-        '[usage]\nwarn_hours = 5\nroute = "{}"\nevery_seconds = 77\nonly_keys = false\n'
-        'gateway_policy = "fallback"\n'.format(route.ROUTES[-1]),
+        f'[usage]\nwarn_hours = 5\nroute = "{route.ROUTES[-1]}"\nevery_seconds = 77\nonly_keys = false\n'
+        'gateway_policy = "fallback"\n',
         encoding="utf-8-sig",
     )
     assert forecast.warn_hours(tmp_path) == 5
