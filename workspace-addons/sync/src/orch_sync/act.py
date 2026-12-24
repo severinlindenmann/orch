@@ -332,12 +332,15 @@ def look_again(root, settings):
     loop.note(root, last_try=loop.iso(time.time()))
     result = run_once(root, "look-again")
     paused = bool(pause.verified_pause(root, result))
-    stays = paused or problems.shown(result.get("last_error")) == "problem"
-    return {
-        "paused": paused,
-        "last_error": result.get("last_error"),
-        "text": "Still needs you." if stays else "Looked again: all clear.",
-    }
+    error = result.get("last_error")
+    if paused or problems.shown(error) == "problem":
+        text = "Still needs you."
+    elif error:  # offline, slow, another pass running, a git failure: nothing for the person, but not clear either
+        problem = problems.of(error)
+        text = f"Looked again, not synced: {problem.status if problem else error}"
+    else:
+        text = "Looked again: all clear."
+    return {"paused": paused, "last_error": error, "text": text}
 
 
 def _pair(target):
