@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import state_delta
-from .data import load_paused, load_state, patch_ticket, start_line
+from .data import load_paused, load_state, patch_ticket, patch_tickets, start_line
 
 MAX_AGE = 2.0  # without a revision watcher the copy is this old at most
 # with a watcher: a poll that changed nothing costs no process; time-based values refresh this often
@@ -149,6 +149,16 @@ def _listed_ticket(root: Path, tid: str) -> bool:
         return False
 
 
+class _Click:
+    """One click that waits for its quick copy (StateCache.patch_click)."""
+
+    def __init__(self, tid: str):
+        self.tid = tid
+        self.done = False
+        self.state: dict | None = None
+        self.error: Exception | None = None
+
+
 class StateCache:
     def __init__(self, root: Path, orch_bin: str | None, revisions=None):
         self.root, self.orch_bin, self.revisions = root, orch_bin, revisions
@@ -160,7 +170,8 @@ class StateCache:
         self.busy = False
         self.closed = False
         self.rebuild = threading.Lock()  # single flight for a synchronous rebuild after a change
-        self.patching = threading.Lock()  # one click's quick copy at a time (see patch())
+        self.patching = threading.Lock()  # one quick copy at a time (see patch() and patch_click())
+        self.waiting: list[_Click] = []  # the clicks on a ticket that wait for the next quick copy
         self.took = 0.0  # seconds the last full build took (see SAFETY_COST)
         self.gen = 0  # bumped by every put(): a rebuild started earlier never overwrites a newer copy
         self.dirty = False  # a change arrived: the background builder builds (once more)
@@ -708,6 +719,47 @@ class StateCache:
                     self.changes.append(change)
                 self.quick(state)
             return state
+
+    def patch_click(self, tid: str) -> dict | None:
+        """A click on one ticket: the last copy with that ticket read again (None when it cannot be read). Clicks
+        that arrive while a quick copy is made share the next one, so a click waits for two copies at most, however
+        many came before it (ORCH-5740: one copy per click, one after the other, and on a slow computer each click
+        of a row waited longer than the one before)."""
+        click = _Click(tid)
+        with self.lock:
+            self.waiting.append(click)
+        with self.patching:
+            if not click.done:  # else an earlier click's copy took it in
+                with self.lock:
+                    group, self.waiting = self.waiting, []
+                self._patch_group(group)
+        if click.error is not None:
+            raise click.error
+        return click.state
+
+    def _patch_group(self, group: list[_Click]):
+        """(with `patching` held) One quick copy for all these clicks."""
+        tids = [c.tid for c in group]
+
+        def change(held: dict) -> dict | None:  # what a full build that runs now takes in (_store_build)
+            got, unread = patch_tickets(self.root, self.orch_bin, held, tids)
+            return None if unread else got
+
+        try:
+            held = self.get()[0]
+            state, unread = patch_tickets(self.root, self.orch_bin, held, tids)
+            if state is not held:
+                with self.lock:
+                    self.changes.append(change)
+                self.quick(state)
+            for c in group:
+                c.state = None if c.tid in unread else dict(state)
+        except Exception as e:  # noqa: BLE001 - each of these clicks says so itself, none waits for ever
+            for c in group:
+                c.error = e
+        finally:
+            for c in group:
+                c.done = True
 
     def quick(self, state: dict):
         """A click's answer (the last copy with the clicked ticket read again) is served at once, and a full build

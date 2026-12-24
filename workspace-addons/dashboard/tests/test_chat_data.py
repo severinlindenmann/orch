@@ -378,8 +378,8 @@ def test_a_message_to_a_helper_answers_from_the_cached_state(act_server, act_orc
     def boom(*a, **k):
         raise AssertionError("a message must not wait for the ticket to be read again")
 
-    monkeypatch.setattr(data, "patch_ticket", boom)
-    monkeypatch.setattr(server_mod, "patch_ticket", boom)
+    monkeypatch.setattr(data, "patch_tickets", boom)
+    monkeypatch.setattr(server_mod.StateCache, "patch_click", boom)
     monkeypatch.setattr(server_mod, "load_state", boom)
     kicks = []
     srv_cache = server_mod.StateCache.kick
