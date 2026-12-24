@@ -1,7 +1,8 @@
 """Monitor's JSON API (and, once it ships, its page): a loopback HTTP server inside the background process
 (`orch monitor run`), fenced by the shared UI origin checks. It only reads. Every change is a click the dashboard
 runs as the person (`orch monitor act <verb> --by <person> -- <target>`), so this server holds no session and no
-secret besides the start nonce it proves itself with (GET /ready).
+secret besides the start nonce it proves itself with (GET /ready). /api/ answers only when the dashboard vouches for
+a signed-in person (ORCH-4975); the page shell and its program files open without it.
 
     GET /api/page              orch.monitor.page/1 (what web/monitor.js draws, docs/monitor-page.md)
     GET /api/status            orch.monitor.status/1
@@ -19,6 +20,7 @@ import json
 import math
 import os
 import re
+import sys
 import threading
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,8 +47,10 @@ WEB_FILES = ("index.html", "monitor.js")
 TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript"}
 PLAIN = "text/plain; charset=utf-8"
 JSON = "application/json"
+NOT_READ = "Monitor could not read its data. Try again in a moment."  # the cause goes to the log (ORCH-4856)
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
+FROM_DASHBOARD = "Sign in to see the Monitor page: open it from the orch dashboard."
 TID = re.compile(r"^t_[a-z0-9]{6,16}$")
 RID = re.compile(r"^(?:r_[a-z0-9]{6,16}|b-[a-z0-9-]{2,40})$")
 
@@ -146,6 +150,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def _signed_in(self) -> bool:
+        """The dashboard vouched for a signed-in person (orch.pagesession); without the core nobody is."""
+        try:
+            from orch.pagesession import vouched_for
+        except ImportError:
+            return False
+        return vouched_for(self.root, self.headers)
+
     def _fence(self, api: bool) -> str | None:
         try:
             from orch_ui.origin import check_request
@@ -158,6 +170,8 @@ class Handler(BaseHTTPRequestHandler):
         why = self._fence(path.startswith("/api/") or path == "/ready")
         if why:
             return self._send(403, why.encode())
+        if path.startswith("/api/") and not self._signed_in():
+            return self._send(403, FROM_DASHBOARD.encode())
         if path == "/ready" and self.nonce:
             challenge = query.partition("c=")[2]
             if not re.fullmatch(r"[0-9a-f]{32,64}", challenge):
@@ -168,7 +182,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 code, body = answer(self.root, path, query)
             except (RuntimeError, OSError) as e:
-                code, body = 503, {"error": str(e)[:300]}
+                print(f"monitor page: {path} could not be read ({type(e).__name__}: {e})", file=sys.stderr)
+                code, body = 503, {"error": NOT_READ}
             return self._send(code, _json(body), JSON)
         if path == "/":
             page = _web("index.html")

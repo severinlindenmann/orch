@@ -160,3 +160,9 @@ relay/web/app/offline.js             # reads the workspace's existing key field 
 mobile/OrchMobileTests/PerfWorkTests.swift  # names CryptoKit's Curve25519.Signing key type once, for its fixture keys (ORCH-4234)
 workspace/tests/test_phone_keep_key.py  # builds phone messages with test_msgtrust's message helper (ORCH-3550)
 relay/tests/mac_companion.rs  # the Mac part end to end: signs each call with the Mac sign key of the design note (ORCH-4451)
+# One-time connect codes (ORCH-4461): no new concept, they drop and make the workspace key of ORCH-1200, whose column,
+# route and test vectors carry the word:
+relay/src/connect.rs
+relay/tests/connect_code.rs
+workspace/tests/test_relay_connect_code.py
+relay/schema.txt  # the relay database's existing table and column names (sign_key), listed so a layout change is noticed (ORCH-5032)

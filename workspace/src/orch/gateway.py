@@ -53,6 +53,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from orch import launchenv
 from orch.errors import Refused
 
 MODELS = ("opus", "sonnet", "haiku")
@@ -433,7 +434,7 @@ def spec(adapter: dict, style: str = "anthropic") -> dict | None:
 
 def helper_env(s: dict, cfg: dict, env: dict) -> dict:
     """The helper's environment for one turn: every other sign-in and gateway setting taken out, then this
-    gateway's address, token, model names and headers."""
+    gateway's address, token, model names and headers, and their names in launchenv.HANDED."""
     gone = set(s["drop"]) | {s["url_env"], s["token_env"], *s["models_env"].values()}
     if s["headers_env"]:
         gone.add(s["headers_env"])
@@ -447,7 +448,9 @@ def helper_env(s: dict, cfg: dict, env: dict) -> dict:
             out[var] = m
     if s["headers_env"] and cfg["headers"]:
         out[s["headers_env"]] = "\n".join(f"{k}: {v}" for k, v in cfg["headers"].items())
-    return out
+    # the names are written down: a helper this one starts does not run on its address and token (ORCH-5165)
+    names = [s["url_env"], s["token_env"], *s["models_env"].values(), s["headers_env"], *s["set"]]
+    return launchenv.mark_handed(out, names)
 
 
 # ---- spend -----------------------------------------------------------------------------------------------

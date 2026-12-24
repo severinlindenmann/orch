@@ -129,6 +129,9 @@ def test_start_with_a_name_starts_that_addon_only(svc, proj, run, monkeypatch):
     calls.clear()
     code, _, err = run("start", "quiet")  # on here, but nothing of it runs in the background
     assert code == 2 and "orch status" in err and calls == []
+    # the Linux service starts every add-on, so it never goes with a name
+    code, _, err = run("start", "hello", "--install-service", "--no-open")
+    assert code == 2 and "without a name" in err and calls == []
 
 
 def test_start_json_and_failure(svc, proj, run):
@@ -715,7 +718,7 @@ def test_restart_hint_only_on_a_linux_server():
 def test_start_prints_the_restart_hint(svc, proj, run, monkeypatch):
     from orch import cli_status
 
-    monkeypatch.setattr(cli_status, "restart_hint", lambda: "After a restart of this server ...")
+    monkeypatch.setattr(cli_status, "restart_hint", lambda root=None: "After a restart of this server ...")
     code, out, err = run("start")
     assert code == 0, err
     assert out.index("Stop: orch stop") < out.index("After a restart of this server")
