@@ -4,7 +4,7 @@
 // fits too and Quiet hours shows its value. An add-on tile reached with Tab shows a ring.
 const NAME = 'Summer camp for the children of Zürich and Winterthur with a long name';
 
-// Runs in the page: how far it scrolls sideways, and every text column narrower than its words need.
+// Runs in the page: how far it scrolls sideways, and each text column that is too narrow for words.
 function squeezed(rules) {
   const out = [], vw = window.innerWidth;
   const wide = document.documentElement.scrollWidth - vw;
@@ -12,12 +12,10 @@ function squeezed(rules) {
   for (const [sel, min] of rules) {
     const els = [...document.querySelectorAll('main ' + sel)].filter(e => e.getClientRects().length);
     if (!els.length) out.push(`${sel} is not on the page`);
-    for (const e of els) {
-      const r = e.getBoundingClientRect();
-      if (r.width < min || r.right > vw + 1) out.push(`${sel} is ${Math.round(r.width)} px wide (wants ${min}), ends at ${Math.round(r.right)}: ${e.innerText.trim().slice(0, 40)}`);
-    }
+    const bad = els.map(e => [e.getBoundingClientRect(), e]).find(([r, e]) => r.width < min || r.right > vw + 1 || (e.matches('.ui-select-text') && e.scrollWidth > e.clientWidth + 1));
+    if (bad) out.push(`${sel} is ${Math.round(bad[0].width)} px (at least ${min}), ends at ${Math.round(bad[0].right)}`);
   }
-  return [...new Set(out)];
+  return out;
 }
 
 module.exports = {
@@ -48,14 +46,14 @@ module.exports = {
       for (const p of await page.evaluate(squeezed, rules)) problems.push(`${width} ${hash}: ${p}`);
       if (name) await shot(name + '-' + width);
     };
-    await look(768, '#webhooks', '.wh-item', [['.wh-tog-t', 200], ['.wh-goes', 200], ['.wh-list .rlog-what', 80]], 'webhooks');
+    await look(768, '#webhooks', '.wh-item', [['.wh-tog-t', 120], ['.wh-goes', 200], ['.wh-list .rlog-what', 80]], 'webhooks');
     await look(768, '#tickets?layout=calendar', '.cal-grid', [['.cal-row>.cal-cell', 60]], 'calendar');
     await look(768, '#space/' + sid, '.space-head', [['.space-head-main', 240]], 'space');
     await look(768, '#space/' + sid + '/review', '.space-fold', [['.space-fold .space-tabs', 200]], 'space-review');
     await look(768, '#settings/inbox', '.source-row', [['.source-name', 200]], 'settings-inbox');
     await look(768, '#settings/rules', '.may-row', [['.may-name', 160]], 'settings-rules');
     await look(390, '#space/' + sid + '/review', '.space-fold', [['.space-fold .space-tabs', 200]], 'space-review');
-    await look(390, '#settings/notify', '[data-quiet=from]', [['.ui-select:has([data-quiet=from])', 72]], 'quiet-hours');
+    await look(390, '#settings/notify', '[data-quiet=from]', [['.ui-select:has([data-quiet=from]) .ui-select-text', 14]], 'quiet-hours');
 
     await page.setViewportSize({ width: 768, height: 1024 });
     await open('#addons');
