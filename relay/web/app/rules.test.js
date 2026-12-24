@@ -14,7 +14,7 @@ for (const c of V.cases) {
   });
 }
 
-// ORCH-6719: a message sent over the relay is also a chat line of the ticket, with the same id
+// Follow-up to ORCH-4141: a message sent over the relay is also a chat line of the ticket, with the same id
 test('newChatLines: a message the page shows already is not added a second time', () => {
   const shown = [{ id: 'm_aaaaaaaaaaaaaaaa', k: 'me', text: 'Use the blue one' }, { id: 'm_bbbbbbbbbbbbbbbb', k: 'helper', text: 'Done, it is blue' }];
   const tail = [
