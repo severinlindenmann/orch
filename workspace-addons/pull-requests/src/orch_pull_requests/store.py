@@ -15,7 +15,6 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 import time
 import uuid
 from contextlib import contextmanager
@@ -119,14 +118,15 @@ def _write(root: Path, rows: list[dict]) -> None:
     done = [r for r in rows if r.get("state") in FINISHED]
     drop = {id(r) for r in done[:-KEEP_FINISHED]} if len(done) > KEEP_FINISHED else set()
     rows = [r for r in rows if id(r) not in drop]
-    d = folder(root)
-    d.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".queue-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"entries": rows}, f, indent=1)
+    _write_file(_file(root), {"entries": rows}, ".queue-")
+
+
+def _write_file(path: Path, data: dict, prefix: str) -> None:
+    """A whole file or none, through the core's one writer: a replace that fails (Windows: another program
+    holds the file) leaves no temp file in the folder (ORCH-5596)."""
     from orch import procs
 
-    procs.replace(tmp, _file(root))
+    procs.write_text_atomic(path, json.dumps(data, indent=1), prefix=prefix)
 
 
 STALE_SECS = 30.0  # the queue lock is held for milliseconds: one this old without a living owner is stale
@@ -407,14 +407,7 @@ def change_group(root: Path, repo: str, branch: str, **fields) -> None:
             rows.append({"repo": repo, "branch": branch, "url": None, "closed": False, **fields})
         else:
             row.update(fields)
-        d = folder(root)
-        d.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".groups-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"groups": rows}, f, indent=1)
-        from orch import procs
-
-        procs.replace(tmp, _groups_file(root))
+        _write_file(_groups_file(root), {"groups": rows}, ".groups-")
 
 
 # -- a check that blocks the queue (ORCH-3947) ---------------------------------------------------------------
@@ -443,11 +436,4 @@ def set_block(root: Path, repo: str, base: str, block: dict | None) -> None:
             rows.append({**block, "repo": repo, "base": base})
         elif not _blocks_file(root).exists():
             return
-        d = folder(root)
-        d.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=d, prefix=".blocked-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"blocks": rows}, f, indent=1)
-        from orch import procs
-
-        procs.replace(tmp, _blocks_file(root))
+        _write_file(_blocks_file(root), {"blocks": rows}, ".blocked-")

@@ -27,7 +27,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import tempfile
 import time
 from pathlib import Path
 
@@ -105,14 +104,7 @@ def _read_seen(root: Path) -> dict:
 
 
 def _write_seen(root: Path, seen: dict) -> None:
-    d = store.folder(root)
-    d.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".switch-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(seen, f, indent=1)
-    from orch import procs
-
-    procs.replace(tmp, _seen_file(root))
+    store._write_file(_seen_file(root), seen, ".switch-")
 
 
 def _newest_rows(rows: list[dict]) -> dict[str, dict]:

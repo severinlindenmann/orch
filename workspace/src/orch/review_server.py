@@ -22,7 +22,6 @@ import re
 import secrets
 import socket
 import sys
-import tempfile
 import threading
 import time
 from functools import partial
@@ -31,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from orch import config, history, review, runs, safefile, tickets
+from orch import config, history, procs, review, runs, safefile, tickets
 from orch.errors import Refused
 from orch.httpbody import ReadsWholeBody
 
@@ -457,10 +456,7 @@ def write_run_file(root: Path, port: int, until: str, until_ts: float) -> Path:
         "until": until,
         "until_ts": until_ts,
     }
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".review-page-")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f)
-    os.replace(tmp, p)
+    procs.write_text_atomic(p, json.dumps(data), prefix=".review-page-", suffix="")
     return p
 
 
