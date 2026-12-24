@@ -375,3 +375,18 @@ def test_space_links_reads_tickets_through_shown(monkeypatch, tmp_path):
     (row,) = data.space_links(members, root=tmp_path)
     assert seen == ["t_a"]
     assert row["by"] == ""
+
+
+def test_a_planted_hard_link_or_a_huge_file_is_not_found(file_server, tmp_path, monkeypatch):
+    """ORCH-4981: the to-do file route reads as the ticket files do."""
+    import os
+
+    from orch import tickets
+
+    base, sid = file_server
+    files = tmp_path / "Pilatus" / ".orch" / "spaces" / sid / "files"
+    (tmp_path / "secret.txt").write_text("SECRET")
+    os.link(tmp_path / "secret.txt", files / "note.txt")
+    assert _get(base, f"/api/space/{sid}/file/note.txt")[0] == 404
+    monkeypatch.setattr(tickets, "ATTACH_MAX", 10)
+    assert _get(base, f"/api/space/{sid}/file/wall.png")[0] == 404  # over the cap

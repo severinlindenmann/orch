@@ -42,6 +42,13 @@ module.exports = {
     must((await text()).includes('Call the bakery about the cake'), 'the ticket due today is gone from the week after a reload');
     must((await page.locator(`[data-key="cal-drow-${key(now)}"]`).innerText()).includes('Until 23:59'), 'the waiting ticket does not say until when it waits');
 
+    // a week button by keyboard: the week shows and the keyboard is on a control of it (ORCH-5117)
+    await page.getByRole('button', { name: 'Month', exact: true }).click();
+    await page.locator('.cal-wk').nth(1).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('[data-key="cal-drows"]').waitFor();
+    must(await page.getByRole('button', { name: 'Week', exact: true }).evaluate(n => n === document.activeElement), 'after a week button the keyboard is not on Week');
+
     // back to the list, so later click-throughs start from the list
     await page.getByRole('button', { name: 'Month', exact: true }).click();
     await page.getByRole('button', { name: 'Show them in the list' }).click();

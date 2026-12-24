@@ -75,7 +75,7 @@ struct ReceiptView: View {
         if case .failed = receipt {
             HStack(spacing: 8) {
                 Button { onRetry?() } label: {
-                    Text("Retry").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    Text("Try again").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.disabled(onRetry == nil).accessibilityIdentifier("receipt-retry")
                 Button { onDiscard?() } label: {
                     Text("Discard").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())

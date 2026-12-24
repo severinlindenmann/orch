@@ -77,7 +77,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     // which link and which message an outbox or inbox row belongs to
     for t in ["fed_outbox", "fed_inbox"] {
         for col in ["link", "msg_id", "digest"] {
-            let _ = c.execute(&format!("ALTER TABLE {t} ADD COLUMN {col} TEXT"), []);
+            crate::store::add_column(c, t, &format!("{col} TEXT"))?;
         }
     }
     c.execute_batch(
@@ -326,13 +326,14 @@ fn not_plain(m: &Map<String, Value>) -> Option<&'static str> {
 
 /// `POST /v1/messages` to a partner's workspace. None = `to` is no partner workspace linked to `me` (the usual rules
 /// go on). Some(partner id) = the message and its outbox row are stored; the caller wakes the pusher.
-pub fn send(
+pub(crate) fn send(
     app: &AppState,
     c: &Connection,
     me: &str,
     msg: &Value,
     gate: &signgate::Gate,
     digest: &str,
+    taken: &crate::api::IdUse,
 ) -> Res<Option<String>> {
     let to = msg["to"].as_str().unwrap_or("");
     if !valid_id(to, "ws_", 10) || store::ws_exists(c, to) {
@@ -362,6 +363,8 @@ pub fn send(
     if let Some(why) = msg.as_object().and_then(not_plain) {
         return Err(not_allowed(why));
     }
+    // ORCH-4843: said only once the text passed the partner path's own checks
+    taken.refuse_other()?;
     let mut stored = msg.clone();
     stored["envelope"] = envelope.clone();
     let tx = c.unchecked_transaction()?;
