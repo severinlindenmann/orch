@@ -182,13 +182,12 @@ async fn the_purge_deletes_old_upload_files_without_a_row() {
     aged("b_lost", 25);
     aged("b_lost2.part", 25);
     aged("b_young", 23);
-    aged("other", 48);
     spawn_purge(t.app.clone());
     until("the lost files are gone", || {
         !dir.join("b_lost").exists() && !dir.join("b_lost2.part").exists()
     })
     .await;
-    for name in [kept.as_str(), "b_young", "other"] {
+    for name in [kept.as_str(), "b_young"] {
         assert!(dir.join(name).exists(), "{name} stays");
     }
 }

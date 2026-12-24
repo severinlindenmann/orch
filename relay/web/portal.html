@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en">
-<head><meta name="publish-admin-url" content=""><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>orch relay · Admin</title><meta name="color-scheme" content="dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/admin/widgets.css" class="list-css" media="not all"><link rel="stylesheet" href="/admin/style.css"><link rel="stylesheet" href="/admin/look.css"><script src="/admin/look.js"></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>orch relay · Admin</title><meta name="color-scheme" content="dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/admin/widgets.css" class="list-css" media="not all"><link rel="stylesheet" href="/admin/style.css"><link rel="stylesheet" href="/admin/look.css"><script src="/admin/look.js"></script></head>
 <body class="has-shell">
 <a class="skip-link btn primary sm" href="#app" id="skip-link">Skip to content</a>
 <div class="shell"><aside class="sidebar">
 <a href="#overview" class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-label="orch"><circle cx="32" cy="32" r="20" fill="none" stroke="var(--text)" stroke-width="6"/><circle cx="32" cy="32" r="6" fill="var(--brand)"/><circle cx="47" cy="17" r="7" fill="var(--brand)" stroke="var(--sidebar)" stroke-width="3"/></svg>orch <em>relay</em></a>
-<button type="button" class="btn mobile-menu" id="menu" aria-expanded="false" aria-controls="nav">Menu</button><nav class="side-nav" id="nav" aria-label="Admin"></nav><footer class="side-foot meta"><span data-icon="lock"></span> Private network only<br>Admin · <button type="button" class="btn ghost sm" id="sign-out">Sign out</button><br><a class="quiet-link" id="other-portal" hidden>Open publish admin</a><div class="muted" id="ver"></div></footer></aside>
+<button type="button" class="btn mobile-menu" id="menu" aria-expanded="false" aria-controls="nav">Menu</button><nav class="side-nav" id="nav" aria-label="Admin"></nav><footer class="side-foot meta"><span data-icon="lock"></span> Private network only<br>Admin · <button type="button" class="btn ghost sm" id="sign-out">Sign out</button><br><div class="muted" id="ver"></div></footer></aside>
 <div><header class="topbar"><span id="crumb">Overview</span><span id="upd" class="updated muted"></span><a id="top-add" class="btn primary sm" href="#add">Add workspace</a></header><main id="app" class="page" aria-live="polite"></main></div></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/admin/kit.js"></script>
@@ -118,7 +118,6 @@ function signOut(){
 }
 $('#sign-out').addEventListener('click',signOut);
 // Optional deployment metadata; do not guess another portal's host.
-try{const u=new URL(document.querySelector('meta[name="publish-admin-url"]')?.content);if(['https:','http:'].includes(u.protocol)&&!u.username&&!u.password){const a=$('#other-portal');a.href=u.href;a.hidden=false}}catch{}
 function auth(msg){
  verInfo=null;verAt=0;$('#ver').textContent='';refreshDraft=null;epoch++;document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));workspaces=[];phoneList=[];subList=[];$('#crumb').textContent='Sign in';
  const f=form(async f=>{const t=f.elements.token.value.trim();if(!t)throw new FieldError('Enter your access key.','token');token=t;api.quiet=1;try{await api('/workspaces')}catch(e){token='';if(e.status===401)throw new FieldError('That access key didn’t work. Check it and try again.','token');throw e}finally{api.quiet=0}persist();await route()},
@@ -186,7 +185,7 @@ function renderReviews(){const box=reviewSheet&&reviewSheet.isConnected?reviewSh
  box.replaceChildren(...workspaces.filter(w=>hasChange(w)||reviewNotes[w.id]).map(w=>hasChange(w)?reviewCard(w):note(w.id)),
  items.length?null:el('p',{class:'meta muted'},'Nothing left to review.'))}
 // ORCH-3440 (overview A): one "Needs you" list, one line each with what it is about and one button.
-let newProblems=0,newestProblem='',peopleCount=null,oldLinks={count:0};
+let newProblems=0,newestProblem='',problemsError=null,peopleCount=null,oldLinks={count:0};
 async function stopOldLinks(){if(!await confirmDialog('Stop all old browser links now?','Every browser that signed in with a link is signed out now. People sign in with their relay account where the workspace has the Web app on.','Stop old links'))return;const r=await api('/old-browser-links/stop','POST');oldLinks={count:0,ended:true};toast((r.stopped||0)+' old browser links stopped');await route()}
 function needsRows(){
  const rows=[],few=(list,n=3)=>list.slice(0,n).map(w=>w.name).join(', ')+(list.length>n?' and '+(list.length-n)+' more':'');
@@ -207,7 +206,9 @@ function needsRows(){
 }
 function oldLinksRow(rows){if(oldLinks.count&&!oldLinks.ended)rows.push([oldLinks.count+(oldLinks.count===1?' old browser link stops':' old browser links stop')+' on '+dayLabel(oldLinks.ends),'People sign in with their relay account instead',button('Stop all old browser links now',stopOldLinks,'outline sm')])}
 function updateBanner(){const b=refreshDraft?refreshDraft.root.querySelector('#needs'):$('#needs');if(!b)return;const rows=needsRows();
- b.replaceChildren(el('div',{class:'card-h'},el('h2',{},'Needs you'),el('span',{class:'count'},String(rows.length))),...(rows.length?rows.map(([t,line,act])=>el('div',{class:'card-row needs-row'},el('div',{class:'grow'},el('h3',{},t),line?el('p',{class:'meta muted'},line):null),act)):[el('div',{class:'card-row'},el('p',{class:'meta muted'},'Nothing needs you.'))]))}
+ b.replaceChildren(el('div',{class:'card-h'},el('h2',{},'Needs you'),el('span',{class:'count'},String(rows.length))),...rows.map(([t,line,act])=>el('div',{class:'card-row needs-row'},el('div',{class:'grow'},el('h3',{},t),line?el('p',{class:'meta muted'},line):null),act)),
+  // ORCH-5655: reports that could not be read are not "nothing": say so, with Try again.
+  problemsError?el('div',{class:'card-row needs-row','data-load-error':'problems'},el('div',{class:'grow'},el('h3',{},'Problem reports could not be loaded'),el('p',{class:'meta muted'},plainError(problemsError))),button('Try again',()=>route(),'outline sm')):rows.length?null:el('div',{class:'card-row'},el('p',{class:'meta muted'},'Nothing needs you.')))}
 function hasChange(w){const p=w.pending;if(!p)return false;const dd=p.description!==null&&p.description!==undefined&&p.description!==w.description,tt=p.tags&&JSON.stringify(p.tags)!==JSON.stringify(w.tags||[]);return !!(dd||tt)}
 function feedRow(m,n){return el('div',{class:'card-row feed'},el('span',{class:'feed-icon'},uiIcon('send')),el('div',{},el('h3',{},readable(m).split('\n')[0]+(n>1?' ×'+n:'')),el('p',{},name(m.from)+' → '+name(m.to)),el('p',{},ago(m.created_at)+' · '+(typeLabel[m.type]||'Update'))))}
 let networkRules=[];
@@ -218,9 +219,12 @@ async function loadVersion(){if(Date.now()-verAt>6e5){try{verInfo=await api('/ve
 function updateNote(){if(!verInfo?.newer)return null;return el('section',{class:'card',id:'update-note'},el('div',{class:'card-h'},el('h2',{},'Version '+verInfo.latest+' is available')),el('div',{class:'form-body'},el('p',{},'This server runs '+verInfo.version+'. To update, run this line on the server. It keeps the old version and puts it back if the new one does not start.'),el('div',{class:'copy-wrap'},el('pre',{class:'copy-box',tabindex:0},verInfo.command),button('Copy',()=>copy(verInfo.command)))))}
 // ORCH-3440 (overview A, owner 8 Dec): four counts, one Needs you list, busiest connections and recent activity.
 // The full table of connections lives under Who can do what.
+// ORCH-5655: a part of a page that could not be read comes back as {failed}, and the part shows an error line with
+// Try again, never its empty text. A refresh in the background throws instead, so the page keeps what it shows.
+const orFailed=p=>p.catch(e=>{if(refreshDraft||e.status===401||e.name==='AbortError')throw e;return {failed:e}});
 async function overview(v){
- const [recent,r,pr,ppl,top]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules'),api('/problems').catch(()=>({items:[]})),api('/people?limit=1').catch(()=>null),api('/messages/busiest').catch(()=>({items:[]})),api('/old-browser-links').then(r=>{oldLinks=r}).catch(()=>{})]);if(v!==epoch)return;
- networkRules=r.rules||[];const fresh=(pr.items||[]).filter(p=>p.status==='new');newProblems=fresh.length;newestProblem=fresh.sort((a,b)=>String(b.shared_at).localeCompare(String(a.shared_at)))[0]?.note||'';peopleCount=ppl?.counts?.all||0;
+ const [recent,r,pr,ppl,top]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules'),orFailed(api('/problems')),api('/people?limit=1').catch(()=>null),orFailed(api('/messages/busiest')),api('/old-browser-links').then(r=>{oldLinks=r}).catch(()=>{})]);if(v!==epoch)return;
+ networkRules=r.rules||[];problemsError=pr.failed||null;const fresh=(pr.items||[]).filter(p=>p.status==='new');newProblems=fresh.length;newestProblem=fresh.sort((a,b)=>String(b.shared_at).localeCompare(String(a.shared_at)))[0]?.note||'';peopleCount=ppl?.counts?.all||0;
  const feed=[];for(const m of (recent.items||[]).filter(m=>!noise(m)&&isKnown(m.from)&&isKnown(m.to))){const k=readable(m).split('\n')[0]+'|'+m.from+'|'+m.to+'|'+m.type,p=feed[feed.length-1];if(p&&p.k===k){p.n++;continue}if(feed.length<5)feed.push({m,k,n:1});else break}
  if(!reviewSheet)reviewNotes={};
  // ORCH-3747: every number here opens the tab filter that shows the same count (same rule: WS_STATE, phoneKey).
@@ -234,7 +238,7 @@ async function overview(v){
   tile('Phones and browsers',num(phoneList.length),'#phones',[num(pOn)+' online','#phones?f=online'],pNew?[num(pNew)+' not set up yet','#phones?f=waiting']:null),
   ppl?tile('People',num(ppl.counts.all),'#people',[num(ppl.counts.set_up)+' set up','#people?f=set_up']):null,
   tile('Messages waiting',num(waiting),waitWs.length?'#workspaces?f=waiting':'#workspaces',waitWs.length?'for '+num(waitWs.length)+(waitWs.length===1?' workspace':' workspaces'):'Nothing waits'));
- const busiest=panel('Busiest links',...((top.items||[]).filter(x=>isKnown(x.from)&&isKnown(x.to)).map(x=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(x.from)+' → '+name(x.to)),el('p',{class:'meta muted'},num(x.messages)+(x.messages===1?' message':' messages')))))));busiest.firstChild.append(el('span',{class:'meta muted'},'this week'));
+ const busiest=panel('Busiest links',...(top.failed?[empty('Busiest links could not be loaded',plainError(top.failed),button('Try again',()=>route()))]:(top.items||[]).filter(x=>isKnown(x.from)&&isKnown(x.to)).map(x=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(x.from)+' → '+name(x.to)),el('p',{class:'meta muted'},num(x.messages)+(x.messages===1?' message':' messages')))))));busiest.firstChild.append(el('span',{class:'meta muted'},'this week'));
  if(busiest.childElementCount<2)busiest.append(el('div',{class:'card-row'},el('p',{class:'meta muted'},'No messages this week.')));
  busiest.append(el('div',{class:'form-body'},link('Who can do what →','#rules')));
  const activity=panel('Recent activity',...(feed.length?feed.map(f=>feedRow(f.m,f.n)):[empty('Nothing yet','Messages between your workspaces show up here.')]),el('div',{class:'form-body'},link('All messages →','#messages')));
@@ -272,12 +276,12 @@ function membersGet(g){if(!g)return '–';const on=['skills','credentials','mcp'
 // where an own connection allows it. Groups names those connections and links to them; Who can do what filters by group.
 const inGroup=(gid,id)=>workspaces.some(w=>w.id===id&&w.group===gid);
 // Counts the same lines as Who can do what filtered to the group (its All tab). null = the connections did not load.
-let rulesLoaded=false;
+let rulesLoaded=false,rulesError=null;
 const groupMsgLines=gid=>rulesLoaded?networkRules.filter(x=>ruleOn(x)&&x.from!==x.to&&inGroup(gid,x.from)&&inGroup(gid,x.to)).length:null;
-function groupTalk(g,stop){if(!g)return '–';if(g.talk)return 'All members';const n=groupMsgLines(g.id);if(n===null)return 'No';if(!n)return 'None';
+function groupTalk(g,stop){if(!g)return '–';if(g.talk)return 'All members';const n=groupMsgLines(g.id);if(n===null)return 'Not loaded';if(!n)return 'None';
  return el('a',{href:'#rules?group='+enc(g.id),onclick:stop?e=>e.stopPropagation():null},'Only '+plural(n,'link','links'))}
 async function groupsPage(v){
- rulesLoaded=false;try{const r=await api('/rules');if(v!==epoch)return;networkRules=r.rules||[];rulesLoaded=true}catch{}
+ rulesLoaded=false;const r=await orFailed(api('/rules'));if(v!==epoch)return;rulesError=r.failed||null;if(!r.failed){networkRules=r.rules||[];rulesLoaded=true}
  const loose=workspaces.filter(w=>!groupById(w.group)),host=el('div');
  const lines=()=>[...groupList.map(g=>({id:g.id,g,n:workspaces.filter(w=>w.group===g.id).length})),...(workspaces.some(w=>!groupById(w.group))?[{id:'none',g:null,n:workspaces.filter(w=>!groupById(w.group)).length}]:[])];
  const open=id=>setParams({open:id},true);
@@ -291,6 +295,7 @@ async function groupsPage(v){
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Groups'),el('p',{class:'meta muted'},plural(groupList.length,'group','groups')+' · '+plural(workspaces.length,'workspace','workspaces'))),
   el('div',{class:'page-intro'},sub('Put workspaces together, like Private, Work or Marketing team. Members get the group’s shared tools. Tasks and Start work stay under Who can do what.'),
    el('p',{class:'meta muted'},'A tool you add later goes to every member when its kind is ticked. Leaving a group takes nothing away.'+(groupList.some(g=>Object.values(g.gives||{}).some(n=>Number(n)>0))?'':' No shared tools yet.'))),
+  rulesError?el('div',{class:'form-error',role:'alert','data-load-error':'links'},el('span',{},'The links between workspaces could not be loaded. '+plainError(rulesError)),el('button',{type:'button',class:'small',onclick:()=>route()},'Try again')):null,
   el('section',{class:'card'},host));
  const sync=openSync(v,id=>id==='none'?(loose.length||workspaces.some(w=>!groupById(w.group))?{none:true}:null):groupById(id),x=>groupSheet(x.none?null:x),drawTable);pageParams(sync);await sync(hashState().params);
 }

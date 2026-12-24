@@ -50,17 +50,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     )?;
     // ORCH-2831 (§12.7): the event format of a subscriber, 1 (the old event types) or 2 (reduced `orch.msg/2`
     // items). Forward-only and idempotent; the cut-over (ORCH-2836) makes 2 the only one.
-    let has: bool = c.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info('subscribers') WHERE name='format'",
-        [],
-        |r| r.get::<_, i64>(0).map(|n| n > 0),
-    )?;
-    if !has {
-        c.execute(
-            "ALTER TABLE subscribers ADD COLUMN format INTEGER NOT NULL DEFAULT 1",
-            [],
-        )?;
-    }
+    crate::store::add_column(c, "subscribers", "format INTEGER NOT NULL DEFAULT 1")?;
     Ok(())
 }
 
@@ -722,15 +712,17 @@ async fn stream(
     }
     // Pull-driven: an event is read (token, scope and kinds checked fresh) only when the reader is ready for it,
     // so nothing is built ahead of a stalled reader and nothing outlives a rotate or a scope edit.
-    let body = live_events(app.clone(), s.id.clone(), s.token_hash.clone(), start).map(move |e| {
-        let _open = &slot;
-        Ok::<_, Infallible>(
-            Event::default()
-                .id(e["id"].as_str().unwrap_or(""))
-                .event(sse_name(&e))
-                .data(e.to_string()),
-        )
-    });
+    let body = live_events(app.clone(), s.id.clone(), s.token_hash.clone(), start)
+        .take_until(app.stopping())
+        .map(move |e| {
+            let _open = &slot;
+            Ok::<_, Infallible>(
+                Event::default()
+                    .id(e["id"].as_str().unwrap_or(""))
+                    .event(sse_name(&e))
+                    .data(e.to_string()),
+            )
+        });
     Ok(Sse::new(body)
         .keep_alive(
             KeepAlive::new()

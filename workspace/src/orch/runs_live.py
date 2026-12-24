@@ -302,14 +302,18 @@ def _status(root: Path, tid: str) -> str | None:
 LATER_WAITS = ("ticket", "time", "pr")
 
 
-def _waits_for_later(root: Path, tid: str) -> bool:
+def _waits_for_later(root: Path, tid: str, items: list[dict]) -> bool:
     """ORCH-4530: the ticket is Waiting on another ticket, a time or a pull request: its own wake starts it
     then (a wake that finds no free place clears the wait and queues it again). A place in line it got before
-    (a start that waited) must not start it early."""
+    (a start that waited) must not start it early. Unlike a start a person asked for while it already
+    waited: that one starts at once when a place is free, so it keeps the place in line it was promised."""
     with contextlib.suppress(Exception):
         t = tickets.load(root, tid)
         w = t.get("waiting_on") or {}
-        return t.get("status") == "waiting" and w.get("kind") in LATER_WAITS and not w.get("start")
+        if t.get("status") != "waiting" or w.get("kind") not in LATER_WAITS or w.get("start"):
+            return False
+        since = w.get("at")
+        return not (since and any(str(i.get("person_at") or "") >= since for i in items))
     return False
 
 
@@ -727,6 +731,8 @@ def line_hold(root: Path, tid: str) -> str | None:
 
         if tool := toolhold.item_why(root, items[0]):  # ORCH-4729
             return tool
+        if h := _outside_session(root, tid, items):  # ORCH-5661: said, also for a person's start
+            return f"{holders.line(h)}; it starts when that session ends"
         by = str(items[0].get("by") or "")
         if brake.is_person(by):
             return None
@@ -779,11 +785,14 @@ def again(
     allow=None,
     credit: dict | None = None,
     model: str | None = None,
+    take_over: bool = False,
 ) -> dict:
     """How a start that waits in line starts once a place is free (ORCH-1677): its mode, and the tool, fresh,
     --allow, API key choice and model only when the start named them. Names and words only, never a key's
-    value."""
+    value. take_over (ORCH-5661): the start may go next to a live session outside orch, as it was asked."""
     out: dict = {"mode": mode}
+    if take_over:
+        out["take_over"] = True
     if model:
         out["model"] = model
     if agent:
@@ -834,6 +843,8 @@ def _queue_for_slot(
             made = True
         changed = False
         for i in mine:
+            if history.is_person_line(by):  # also on a place it already had (_waits_for_later)
+                i["person_at"], changed = runs._iso(time.time()), True
             if made:
                 i["seq"], changed = time.time_ns(), True  # the second in "at" and a coarse file time tie
             if made and prepare and not i.get("prepare"):
@@ -2429,6 +2440,13 @@ def event(
     return result
 
 
+def _quotes_a_held_call(q: dict) -> bool:
+    """The card of a held webhook call: it quotes text no helper may read before a person releases it."""
+    from orch import webhookcheck
+
+    return q.get("kind") == webhookcheck.KIND
+
+
 def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) -> dict | None:
     """A person answered. An agent works on the ticket: the answer goes to it like a message (live: pasted
     when it is idle). None works on it: the workspace agent is started again on the ticket (its own session
@@ -2440,9 +2458,11 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     ORCH-2510: a live session outside orch's runs that works the ticket (holders.py) gets the answer from the
     ticket itself; no helper is started next to it.
     An agent's own answer, or an add-on's question, starts nothing. Returns the start result, if any.
+    Release or Drop on a held webhook call goes to no helper: the question quotes the held text, and
+    webhookcheck.settle hands over a released call.
     wait=False (a person's answer command): the start runs in a detached `orch run _resume`, so the answer
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
-    if by.startswith("agent:"):
+    if by.startswith("agent:") or _quotes_a_held_call(q):
         return None
     target = answer_target(root, tid, q)
     if target != tid:
@@ -2458,10 +2478,13 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     return None
 
 
-def tell_discarded(root: Path, tid: str, q: dict, by: str) -> dict:
+def tell_discarded(root: Path, tid: str, q: dict, by: str) -> dict | None:
     """ORCH-3443 (owner, 8 Dec): a question the person discarded (it no longer matters) never starts a helper.
     The helper that asked (ORCH-2509: on its own ticket) gets one line: at once when it is working,
-    else it waits in the ticket's input for its next run. Returns the send result."""
+    else it waits in the ticket's input for its next run. Returns the send result; None for a held webhook
+    call, which no helper asked."""
+    if _quotes_a_held_call(q):
+        return None
     target = answer_target(root, tid, q)
     on = "" if target == tid else f" on {ref(root, tid)}"
     return send(
@@ -3281,7 +3304,7 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
             if closed is not None:
                 closed.append(tid)
             continue
-        if _waits_for_later(root, tid):
+        if _waits_for_later(root, tid, items):
             continue  # ORCH-4530: it starts when its wait is over, not when a place is free
         rank = _line_rank(root, tid, items)
         with contextlib.suppress(OSError):
@@ -3322,6 +3345,17 @@ def _start_held_by(root: Path, tid: str) -> str | None:
     return None
 
 
+def _takes_over(items: list[dict]) -> bool:
+    """ORCH-5661: the start waiting in line was asked for with a take-over (again())."""
+    return any(isinstance(i.get("start"), dict) and i["start"].get("take_over") is True for i in items)
+
+
+def _outside_session(root: Path, tid: str, items: list[dict]) -> dict | None:
+    """The live session outside orch that keeps the ticket's queued start waiting (ORCH-2510), else None:
+    also None when the start was asked for with a take-over (ORCH-5661)."""
+    return None if _takes_over(items) else holders.holder(root, tid)
+
+
 def start_waiting(root: Path, quick: bool = False) -> list[str]:
     """Slots opened: start the tickets waiting in line, in priority order, while slots are free.
     quick (the pass of every minute, ORCH-4787): once an add-on holds one start, the other tickets it holds
@@ -3348,7 +3382,7 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
         if quick and tid not in chats and _start_held_by(root, tid) in said_no:
             continue
-        if holders.holder(root, tid) is not None:
+        if _outside_session(root, tid, items) is not None:
             continue  # ORCH-2510: a live session outside orch works it; it starts once that session ends
         if _line_limit(root, tid):
             continue  # ORCH-4784: its account is used up; one behind it on another account may go
@@ -3378,6 +3412,8 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["credit"] = s["credit"]
                 if isinstance(s.get("model"), str):
                     kw["model"] = s["model"]
+                if _takes_over(items):
+                    kw["take_over"] = True  # ORCH-5661: the take-over it was asked with
                 runs.start(root, tid, items[0]["by"], **kw)
             started.append(tid)
         if quick and tid not in started and (name := _start_held_by(root, tid)):

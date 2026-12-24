@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, tickets
+from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -2250,7 +2250,8 @@ def change(
     d["replaces"] = qid
     entry = {
         k: old[k]
-        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown")
+        # from_ticket (ORCH-5659): the changed answer goes to the helper that asked, as the first one did
+        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown", "from_ticket")
         if old.get(k) is not None or k in ("options", "recommended")
     }
     entry["answer"] = _plain_answer(old, d)
@@ -2274,8 +2275,6 @@ def _stack_tickets(root: Path) -> list[dict]:
     from orch import needs, parked
 
     try:
-        from orch import ticketindex
-
         rows = ticketindex.rows(root)  # hidden tickets left out, as list_all
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         return parked.without(tickets.list_all(root))
@@ -2294,8 +2293,6 @@ def _waiting_rows(root: Path, stored: list[dict]) -> list[dict]:
     """Every ticket's id, key, status and wait, to tell which tickets wait on a card's ticket (ORCH-5059):
     the index rows; without the index the tickets that hold a card."""
     try:
-        from orch import ticketindex
-
         return ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): the tickets already read
         return [t for t in stored if isinstance(t, dict)]
@@ -2305,8 +2302,6 @@ def _plan_rows(root: Path) -> list[dict]:
     """Every ticket's parent, title, key and creation time for the steps on a "Plan ready" card: the index
     rows (ORCH-1621, ORCH-1622: every ticket file was read); without the index every ticket."""
     try:
-        from orch import ticketindex
-
         return ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         return history.shown_json(root, tickets.list_all(root))
@@ -2353,6 +2348,7 @@ def _path_title_card(root: Path, tid: str, q: dict, card: dict) -> dict:
     return {**card, "title": cli_review.plain_title(q.get("text"), card["title"]), "preview": pv}
 
 
+@ticketindex.reuse()  # each result card asks for its sub-tickets: one look at the ticket files for all
 def stack(root: Path) -> list[dict]:
     """Everything waiting for a person's swipe: card questions, plain open questions (as options cards) and
     tickets in Review (as Check cards), grouped by ticket (the round whose oldest card waited longest first),
