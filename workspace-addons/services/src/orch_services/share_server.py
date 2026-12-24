@@ -3,7 +3,8 @@
 Never sits next to another server on the same port: the socket is bound without SO_REUSEADDR (on Windows with
 SO_EXCLUSIVEADDRUSE), so a server that listens on every address (`*:<port>`, a dashboard) makes this bind fail
 instead of quietly taking the 127.0.0.1 part of that port (report r-1118-2103-ws). Every answer carries the
-X-Orch-Share header with this share's mark, so the link check can tell this server from any other one.
+X-Orch-Share header with this share's mark, so the link check can tell this server from any other one. A request
+for one part of a file (`Range`) gets 206 and only that part: Safari and iPhone play a video only that way.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import html
 import io
 import ipaddress
 import os
+import re
 import socket
 import sys
 import urllib.parse
@@ -26,6 +28,7 @@ HEADER = "X-Orch-Share"
 HOST = "127.0.0.1"
 KEY_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".kdbx")
 KEY_PREFIXES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+ONE_RANGE = re.compile(r"bytes=([0-9]{0,18})-([0-9]{0,18})", re.IGNORECASE)
 
 
 def private(name: str) -> bool:
@@ -113,12 +116,45 @@ def host_allowed(header: str | None, workspace: Path | None) -> bool:
     return "." not in h or h.endswith(LOCAL_ENDINGS) or h in set_names(workspace) or h in own_names()
 
 
+def byte_range(header: str, size: int) -> tuple[int, int] | None:
+    """(first, last) byte of the one part a Range header asks for; first > last when the file has no such part.
+    None for anything else (several parts, another unit, nonsense): the whole file is the answer then."""
+    m = ONE_RANGE.fullmatch(header.strip())
+    if not m or not (m[1] or m[2]):
+        return None
+    if not m[1]:  # "-n": the last n bytes
+        return max(0, size - int(m[2])), size - 1
+    first = int(m[1])
+    if m[2] and int(m[2]) < first:
+        return None
+    return first, min(int(m[2]), size - 1) if m[2] else size - 1
+
+
+class Part:
+    """The next `left` bytes of an open file, read in pieces: a video is never loaded whole."""
+
+    def __init__(self, f, left: int):
+        self.f = f
+        self.left = left
+
+    def read(self, n: int = -1) -> bytes:
+        data = self.f.read(self.left if n < 0 else min(n, self.left))
+        self.left -= len(data)
+        return data
+
+    def close(self):
+        self.f.close()
+
+
 class Handler(SimpleHTTPRequestHandler):
     mark = ""
     root = ""
     workspace: Path | None = None
+    a_file = False  # this answer is about one file, which can be asked for in parts
 
     def end_headers(self):
+        if self.a_file:
+            self.send_header("Accept-Ranges", "bytes")
         self.send_header(HEADER, self.mark)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -165,7 +201,52 @@ class Handler(SimpleHTTPRequestHandler):
         if bad:
             self.send_error(404)
             return None
+        url = self.path.split("?", 1)[0].split("#", 1)[0]
+        self.a_file = os.path.isfile(path) and not url.endswith("/")
+        if self.a_file and self.command == "GET" and self.headers.get("Range"):
+            return self.send_part(path)
         return super().send_head()
+
+    def send_part(self, path: str):
+        """206 with the asked part of a file that send_head allowed, 416 when the file ends before it."""
+        try:
+            f = open(path, "rb")  # noqa: SIM115 - the caller closes what is returned
+        except OSError:
+            self.a_file = False
+            self.send_error(404)
+            return None
+        try:
+            st = os.fstat(f.fileno())
+            changed = self.date_time_string(st.st_mtime)
+            part = byte_range(self.headers["Range"], st.st_size)
+            # If-Range: the player has a part of another version of the file, so it gets the whole new one
+            if part is None or self.headers.get("If-Range", changed) != changed:
+                f.close()
+                return super().send_head()
+            first, last = part
+            if first > last:
+                f.close()
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{st.st_size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
+            f.seek(first)
+            self.send_response(206)
+            self.send_header("Content-Type", self.guess_type(path))
+            self.send_header("Content-Range", f"bytes {first}-{last}/{st.st_size}")
+            self.send_header("Content-Length", str(last - first + 1))
+            self.send_header("Last-Modified", changed)
+            self.end_headers()
+            return Part(f, last - first + 1)
+        except BaseException:
+            f.close()
+            raise
+
+    def handle(self):
+        # a video player hangs up when it has enough, at any moment
+        with contextlib.suppress(ConnectionError):
+            super().handle()
 
     def list_directory(self, path):
         """The folder's own list, without private folders and without links that lead out of the folder."""
