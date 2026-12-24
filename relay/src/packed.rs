@@ -63,7 +63,11 @@ fn takes_gzip(h: &HeaderMap) -> bool {
             let mut p = x.split(';').map(str::trim);
             let name = p.next().unwrap_or("");
             let off = p
-                .filter_map(|q| q.to_ascii_lowercase().strip_prefix("q=").map(str::to_string))
+                .filter_map(|q| {
+                    q.to_ascii_lowercase()
+                        .strip_prefix("q=")
+                        .map(str::to_string)
+                })
                 .any(|q| q.trim().parse::<f32>().map_or(true, |n| n <= 0.0));
             (name.eq_ignore_ascii_case("gzip") || name == "*") && !off
         })
@@ -126,7 +130,7 @@ fn holds_secret(v: &Value) -> bool {
 fn signed_holds_secret(signed: &str) -> bool {
     crate::msgsig::b64url_decode_strict(signed)
         .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
-        .map_or(true, |m| holds_secret(&m))
+        .is_none_or(|m| holds_secret(&m))
 }
 
 /// One gzip stream (RFC 1952) of the parts, each closed on a byte boundary with nothing carried into the next.
@@ -224,7 +228,11 @@ mod tests {
         // a plain compressor over the same answer does tell them apart: the test can see the leak
         let naive = |t: &str| {
             let mut e = flate2::write::GzEncoder::new(vec![], Compression::default());
-            std::io::Write::write_all(&mut e, json!([item(secret), item(t)]).to_string().as_bytes()).unwrap();
+            std::io::Write::write_all(
+                &mut e,
+                json!([item(secret), item(t)]).to_string().as_bytes(),
+            )
+            .unwrap();
             e.finish().unwrap().len()
         };
         assert!(naive(&right) < naive(&wrong));
@@ -243,9 +251,7 @@ mod tests {
             let half = &secret[secret.len() - 8..];
             assert_eq!(size(&[with(half)]), size(&[with("qwertzui")]), "{secret}");
         }
-        let kept = |g: &str| {
-            json!({"message": {"body": {"text": g.repeat(30)}, "ext": {"keep_key": {"value": "hunter2hunter2"}}}})
-        };
+        let kept = |g: &str| json!({"message": {"body": {"text": g.repeat(30)}, "ext": {"keep_key": {"value": "hunter2hunter2"}}}});
         assert_eq!(size(&[kept("hunter2h")]), size(&[kept("qwertzui")]));
     }
 
@@ -254,13 +260,17 @@ mod tests {
         use base64::Engine;
         let b64 = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
         let e = |signed: String| json!({"message": {"envelope": {"signed": signed}}});
-        assert!(holds_secret(&e(b64(r#"{"text":"https://x.example/f#k=abc"}"#))));
+        assert!(holds_secret(&e(b64(
+            r#"{"text":"https://x.example/f#k=abc"}"#
+        ))));
         assert!(holds_secret(&e(b64(
             r#"{"ext":{"keep_key":{"value":"hunter2"}}}"#
         ))));
         assert!(holds_secret(&e(b64("not JSON"))));
         assert!(holds_secret(&e("not base64!".into())));
-        assert!(!holds_secret(&e(b64(r#"{"text":"https://github.com/a/b/pull/7"}"#))));
+        assert!(!holds_secret(&e(b64(
+            r#"{"text":"https://github.com/a/b/pull/7"}"#
+        ))));
     }
 
     #[test]

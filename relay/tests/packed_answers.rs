@@ -14,6 +14,7 @@ async fn get(t: &T, p: &(String, String), path: &str, accept: Option<&str>) -> G
     let mut r = t
         .http
         .get(format!("{}{path}", t.base))
+        .header("X-Orch-Phone", &p.0)
         .bearer_auth(&p.1);
     if let Some(a) = accept {
         r = r.header("accept-encoding", a);
@@ -40,7 +41,7 @@ fn unpacked(b: &[u8]) -> Value {
 /// A ticket's page as a workspace sends it to its person.
 fn page(w: &Ws, n: usize) -> Value {
     let lines: Vec<Value> = (0..20)
-        .map(|i| json!({"at": "2026-12-20T10:00:00Z", "who": "Claude", "role": "agent", "chat": true, "id": format!("m_h{n}x{i}"),
+        .map(|i| json!({"at": "2026-12-20T10:00:00Z", "who": "Claude", "role": "agent", "chat": true, "id": mid(),
             "text": format!("Step {i} of ticket {n} is done: the numbers were checked against the list and saved.")}))
         .collect();
     let ticket = format!("t_pack{n:02}");
@@ -56,11 +57,18 @@ async fn the_phones_lists_come_compressed_and_say_the_same() {
     let t = start().await;
     let w = t.add_ws("Pilatus").await;
     let p = t.pair_phone(&[&w]).await;
-    for n in 0..20 {
+    for n in 1..=20 {
         let (s, v) = t.call(&w, "POST", "/v1/messages", Some(page(&w, n))).await;
         assert_eq!(s, 201, "{v}");
-        let (s, v) = t.send(&w, "phones", "text", json!({"text": format!("Update {n}: the numbers were checked and saved."),
-            "update": {"kind": "note", "title": "Numbers"}})).await;
+        let (s, v) = t
+            .send(
+                &w,
+                "phones",
+                "text",
+                json!({"text": format!("Update {n}: the numbers were checked and saved."),
+            "update": {"kind": "note", "title": "Numbers"}}),
+            )
+            .await;
         assert_eq!(s, 201, "{v}");
     }
     for path in [
@@ -72,10 +80,18 @@ async fn the_phones_lists_come_compressed_and_say_the_same() {
         "/v1/phone/workspaces",
     ] {
         let raw = get(&t, &p, path, None).await;
-        assert_eq!((raw.encoding, raw.vary.as_deref()), (None, Some("accept-encoding")), "{path}");
+        assert_eq!(
+            (raw.encoding, raw.vary.as_deref()),
+            (None, Some("accept-encoding")),
+            "{path}"
+        );
         let zip = get(&t, &p, path, Some("gzip, deflate, br")).await;
         let plain: Value = serde_json::from_slice(&raw.wire).unwrap();
-        println!("PACKED {path} plain={} sent={}", raw.wire.len(), zip.wire.len());
+        println!(
+            "PACKED {path} plain={} sent={}",
+            raw.wire.len(),
+            zip.wire.len()
+        );
         if raw.wire.len() < 1024 {
             assert_eq!(zip.encoding, None, "{path}: small, nothing to win");
             assert_eq!(zip.wire, raw.wire);
@@ -86,7 +102,10 @@ async fn the_phones_lists_come_compressed_and_say_the_same() {
         assert_eq!(unpacked(&zip.wire), plain, "{path}");
     }
     let feed = get(&t, &p, "/v1/feed?limit=200", None).await.wire.len();
-    let sent = get(&t, &p, "/v1/feed?limit=200", Some("gzip")).await.wire.len();
+    let sent = get(&t, &p, "/v1/feed?limit=200", Some("gzip"))
+        .await
+        .wire
+        .len();
     assert!(sent * 3 < feed, "ticket pages: {feed} -> {sent}");
 }
 
@@ -119,9 +138,17 @@ async fn a_neighbours_guess_does_not_shorten_the_answer() {
         let (a, b) = (t.add_ws("Pilatus").await, t.add_ws("Reports").await);
         let p = t.pair_phone(&[&a, &b]).await;
         let text = |x: String| json!({"text": x});
-        t.send(&a, "phones", "text", text("The code of the front door is 7351-GROTTO-88. ".repeat(30))).await;
-        t.send(&b, "phones", "text", text(format!("{guess}. ").repeat(30))).await;
-        let raw: Value = serde_json::from_slice(&get(&t, &p, "/v1/phone/messages", None).await.wire).unwrap();
+        t.send(
+            &a,
+            "phones",
+            "text",
+            text("The code of the front door is 7351-GROTTO-88. ".repeat(30)),
+        )
+        .await;
+        t.send(&b, "phones", "text", text(format!("{guess}. ").repeat(30)))
+            .await;
+        let raw: Value =
+            serde_json::from_slice(&get(&t, &p, "/v1/phone/messages", None).await.wire).unwrap();
         let g = get(&t, &p, "/v1/phone/messages", Some("gzip")).await;
         assert_eq!(g.encoding.as_deref(), Some("gzip"));
         assert_eq!(unpacked(&g.wire), raw);

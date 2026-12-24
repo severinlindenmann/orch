@@ -1,8 +1,8 @@
 //! Phone API (`/v1/phone/*`) and push for new questions.
-use crate::packed::{packed, Packed};
 use crate::api::parse_body;
 use crate::auth;
 use crate::error::*;
+use crate::packed::{packed, Packed};
 use crate::state::AppState;
 use crate::store::{self, msg_from_row, MSG_COLS};
 use crate::util::*;
@@ -462,7 +462,10 @@ async fn items(
         })
         .collect();
     let next = rows.last().map(|m| encode_cursor(m.seq));
-    Ok(packed(&h, json!({"items": items, "next": next, "more": more})))
+    Ok(packed(
+        &h,
+        json!({"items": items, "next": next, "more": more}),
+    ))
 }
 
 /// Work-update texts for a phone, newest first (?1 JSON list of device ids, ?2 JSON workspace list, ?3 paired-at, ?4 ticket or NULL,
