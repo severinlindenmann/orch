@@ -545,7 +545,8 @@ async function chatView(page, dash) {
   await page.waitForFunction(c => /Step 1 done/.test(document.querySelector(c)?.textContent || ''), chat, { timeout: 10000 });
   const readRows = () => page.$$eval(`${chat} > *`, els => els.map(el => (el.dataset.w || 'e') + ' ' + el.textContent.replace(/\s+/g, ' ').trim())).catch(() => []);
   // ORCH-2204: the stand-in has no conversation orch can read, so the chat is the ticket's summary and says so on top
-  const want = [/^e Summary from the ticket\s*Open terminal$/, /^e ✓ The helper started/, /^e ✓ Step 1 done: Files can be dropped on a ticket/, /^h Helper · .*Uploading works/,
+  const want = [/^e Summary from the ticket\s*Open terminal$/, /^e 19 Nov 2026$/,  // a day line when the chat began before today (ORCH-4701)
+    /^e ✓ The helper started/, /^e ✓ Step 1 done: Files can be dropped on a ticket/, /^h Helper · .*Uploading works/,
     // ORCH-3274: an answered question shrinks to one line in the chat (who answered, the answer, the time, the question)
     /^e ✓ (Demo|You) answered: Below · .*above or below the files\?$/];
   // ORCH-2396: the chat draws itself again when the state arrives; read once right then it was empty (CI 46079433360,
@@ -553,7 +554,7 @@ async function chatView(page, dash) {
   const asWanted = rows => rows.length === want.length && want.every((re, i) => re.test(rows[i]));
   let rows = await readRows();
   for (const end = Date.now() + 10000; !asWanted(rows) && Date.now() < end;) { await page.waitForTimeout(100); rows = await readRows(); }
-  if (!asWanted(rows)) throw new Error('the chat reads:\n' + rows.join('\n'));
+  if (!asWanted(rows)) throw new Error('the chat reads: ' + rows.join(' || '));
   if (await page.isVisible(`${pane} [data-live-lines]`)) throw new Error('Chat also shows the last lines');
   await openTerminalStaysOnTop(page, chat);
   // ORCH-697: the step's pull request is a result widget inside its message; a click opens it big
@@ -1370,8 +1371,8 @@ async function terminalView(page, dash, width) {
 }
 
 // Step 10: the layer in every place, kept across a page change and a reload.
-// ORCH-1643: a layer never placed opens on the right on a desktop under 1600 px, at the bottom at 1920 and on a phone
-const firstPlace = width => (width > 720 && width < 1600 ? 'right' : 'bottom');
+// ORCH-4701 (the chat comes along beside the page): a layer never placed opens on the right on a desktop, at the bottom on a phone
+const firstPlace = width => (width > 720 ? 'right' : 'bottom');
 // Moves an open layer from the right to the bottom with a pane's place menu (steps that check the bottom split).
 async function toBottom(page) {
   if (!(await page.$('#live-dock[data-mode="right"]'))) return;
@@ -1401,14 +1402,23 @@ async function layer(page, dash, width) {
   await page.keyboard.press('Escape');
   if (await page.$eval('[data-key="live-pane"] .live-ph', el => /\bt_[A-Za-z0-9]+/.test(el.textContent))) throw new Error('the pane shows the raw ticket id');
   if (!await page.$eval('[data-key="live-pane"] .key', el => el.textContent.trim() === 'ORCH-238')) throw new Error('the pane does not show the ticket key');
-  // the page changes, the layer stays (the same element, never painted again)
-  await page.$eval('[data-key="live-panel"]', el => { el.dataset.kept = '1'; });
-  for (const hash of ['#tickets', '#review', '#home']) {
-    await page.evaluate(h => { location.hash = h; }, hash);
-    await mainHasText(page);
-  }
-  if (!await page.$('[data-key="live-panel"][data-kept="1"]')) throw new Error('the layer did not stay open when the page changed');
+  // the page changes, the layer stays. A lone chat on the right follows the page (ORCH-4701: Review shows its card's chat
+  // and the line above it), so there it must stay open in its place; at the bottom it is the same element, never painted again
+  const pages = async after => {
+    for (const hash of ['#tickets', '#review', '#home']) {
+      await page.evaluate(h => { location.hash = h; }, hash);
+      await mainHasText(page);
+      await after(hash);
+    }
+  };
+  if (!phone) await pages(async hash => { if (!await page.$(panel('right'))) throw new Error(`the layer on the right did not stay open on ${hash}`); });
   await toBottom(page);  // the places below start from the bottom
+  await page.waitForTimeout(600);  // the move has ended; the next paint draws the pane header for its new width
+  await page.evaluate(() => window.LiveSessions.refresh());
+  await page.evaluate(() => { location.hash = '#tickets'; });
+  await mainHasText(page);
+  await page.$eval('[data-key="live-panel"]', el => { el.dataset.kept = '1'; });
+  await pages(async hash => { if (!await page.$('[data-key="live-panel"][data-kept="1"]')) throw new Error(`the layer did not stay open when the page changed (${hash})`); });
   // place: right (a phone has no right; it stays at the bottom)
   await page.click('[data-key="live-place"]');
   await page.waitForSelector('[data-key="live-place-menu"]');
@@ -2161,6 +2171,13 @@ async function focusButton(page, dash, width) {
   // hand here) and Esc steps the layer back to the bar
   await openFromTicket('ORCH-190');
   const waitPane = `#live-dock .live-pane[data-session="${id('ORCH-190')}"]`;
+  if (!phone) {
+    // ORCH-4701: a question shows once per page: beside its own ticket page the pane points to the card there; on
+    // another page the pane asks it
+    await page.waitForSelector(`${waitPane} [data-live-ask] [data-key="one-answer-on-card"]`, { timeout: 5000 });
+    await page.evaluate(() => { location.hash = '#home'; });
+    await mainHasText(page);
+  }
   await page.waitForSelector(`${waitPane} [data-live-ask] [data-key="live-ask-option-0"]`, { timeout: 5000 });
   await page.focus(`${waitPane} [data-key="live-ask-option-0"]`);
   await page.keyboard.press('Enter');

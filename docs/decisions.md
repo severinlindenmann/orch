@@ -6,6 +6,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5290, owner pick A on q1): **a test instance has its own personal skills folder.** A dev or
   test install with `ORCH_HOME_STRICT` and `ORCH_HOME` under `<account home>/.orch-test` shows and changes the agent
   tools' personal files of its own `HOME` there, never the account's. Every other start keeps the account's home.
+- 2026-12-22 (ORCH-4728, owner approved the plan card): **lessons lead to fixes.** A run gets the lessons that fit its
+  ticket instead of the newest 3 KB; repeats merge; a lesson names where it belongs. This changes "local only" of 15 Nov
+  for one kind: lessons about orch, and refusals repeated 5 times on 3 tickets (orch's own words only), go out as
+  problem reports, only from a workspace that already shares them. Suggested changes wait on the Lessons page alone: no
+  question, no card on Review, Home or the phone.
 - 2026-12-22 (ORCH-4980, owner pick on q1): **a person who signs in to the dashboard under their own name works on
   tickets; the owner runs the computer.** Everything that runs a command or changes helpers, add-ons, relay, publish,
   updates and settings is owner only. One rule with one list of what everyone may do, not rights per action (R4.1).
@@ -68,7 +73,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
-  only the program's own words; nothing leaves the computer.
+  only the program's own words; nothing leaves the computer (since ORCH-4728 a repeated one is reported, see above).
 - 2026-12-12 (ORCH-4021, owner): **orch publish no longer scans what is inside shared files for secrets** (R5.2
   changed): every compressed video and some pictures were refused. The shared name, every path inside and the
   `--note` are still scanned, and secret-looking files (dot files, keys, `credentials*.json`) stay left out of a
@@ -565,3 +570,13 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
   and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
   or was moved through sync waits for a person (`orch run start`, or its status set here again).
+- 2026-12-24 (ORCH-5761, focus F4): **a switch that is on works without a repeat made by hand.** While "Start tickets
+  by themselves" is on, the automation add-on's minute pass has core start the helper watcher's pass (every 5 minutes,
+  within a minute for a new ticket); while the Reviewer is on, its pass every 15 minutes. Same limits, same pause, one
+  of each at a time. A workspace whose script repeats run `orch run tend` or `orch review tend` keeps them: orch
+  stands back until the repeat is paused or gone. Without automation the switches say that nothing starts, with the
+  button that ends it. The defaults stay off. ORCH-4699 moves both to the Manager later.
+- 2026-12-24 (ORCH-5124, owner): **a chat between two workspaces stays a chat, for everyone.** A line a person
+  types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
+  a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
+  file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
