@@ -10,8 +10,11 @@ You can also ask your helper: "Make an add-on that shows our opening hours". It 
 In a folder where you ran `orch init`:
 
 ```sh
-orch addon new opening-hours --title "Opening hours"
+orch addon new opening-hours --title "Opening hours" --template plain
 ```
+
+`plain` is the shortest start. The others show more: `status-board` (the default without `--template`), `device-list`,
+`meter-page`, `table`, `pick-and-look` and `own-page`. They show sample data until you put in your own.
 
 You get `.orch/own-addons/opening-hours/`:
 
@@ -58,7 +61,15 @@ The template also has a card for Home. Delete `card()` and show the same list th
 COMMANDS = {"status": status, "card": view, "view": view}
 ```
 
-A page is made of ready blocks (a list, a number, a chart, a table). You write no HTML, so it always looks like the rest of orch.
+A page is made of ready blocks: a sentence on top, numbers, a board of things (rows, coloured tiles, bars or dials), levels, a
+list, a table, a chart, or a list with the chosen one large beside it. Put them in one or two columns and pick a colour
+(mint, blue or violet). You write no HTML, so it looks like the rest of orch. Every block with an example is in the
+skill `orch-addon-maker`.
+
+**Your own design.** Want it to look like nothing else, a floor plan or a poster? Start with `--template own-page`: you
+get a `page.html` you design yourself, for the whole page or as one piece between the ready blocks. It is shown in a
+closed frame: it cannot reach the internet or the rest of orch, and orch asks you before one of its buttons does
+something, except buttons marked as harmless (check again). When it does not open, the ready blocks are shown instead.
 
 ## 4. Check it and try it
 

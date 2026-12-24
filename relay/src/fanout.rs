@@ -664,6 +664,38 @@ const SUB_KEEP: [&str; 14] = [
     "relay",
 ];
 
+/// §12.7 (ORCH-5632): a text of a subscriber event never holds a file key (`#k=`) or an app view token (`apv_`),
+/// in any spelling (`phone::holds_secret_mark`). A text to the person's own devices carries whole links (crypto.md,
+/// ORCH-3539) and its first line is the summary. Every word (split at a space) with such a mark is cut at its first
+/// `?`, `#` or `%`: a link keeps its address. A word that is no link up to there, or still holds a mark, reads
+/// "link". A text without a mark stays as it is.
+pub fn ms_sub_text(text: &str) -> String {
+    use crate::phone::holds_secret_mark as marked;
+    if !marked(text) {
+        return text.to_string();
+    }
+    let word = |w: &str| -> String {
+        if !marked(w) {
+            return w.to_string();
+        }
+        let cut = &w[..w.find(['?', '#', '%']).unwrap_or(w.len())];
+        if cut.contains("://") && !marked(cut) {
+            cut.to_string()
+        } else {
+            "link".to_string()
+        }
+    };
+    text.split(' ').map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// A kept text field of a subscriber event (`ms_sub_text`); any other value as it is.
+fn sub_text_value(v: &Value) -> Value {
+    match v.as_str() {
+        Some(t) => ms_sub_text(t).into(),
+        None => v.clone(),
+    }
+}
+
 /// The subscriber switch a message subtype needs (`None` = always shown).
 fn sub_switch(subtype: &str) -> Option<&'static str> {
     match subtype {
@@ -675,7 +707,8 @@ fn sub_switch(subtype: &str) -> Option<&'static str> {
 
 /// §12.7 (D5): a subscriber event is the stored `orch.msg/2` item, reduced: ids, links, kind, subtype, summary,
 /// `via` and `relay`; of state only the value line, the read mark, or the ticket's title and status. Never details,
-/// attachments, options, a task, an answer's words, `by`, a grant or `body`. `c` holds `message`, `receives` (the
+/// attachments, options, a task, an answer's words, `by`, a grant or `body`, and never a file key or an app view
+/// token in the summary or the title (`ms_sub_text`). `c` holds `message`, `receives` (the
 /// subscriber's switches that are on), `workspace_name` and, for a `state` `item`, `of_kind` (the item's kind).
 /// `Value::Null` = no event for this subscriber.
 pub fn ms_sub_event(c: &Value) -> Value {
@@ -692,7 +725,12 @@ pub fn ms_sub_event(c: &Value) -> Value {
     let mut out = Map::new();
     for k in SUB_KEEP {
         if let Some(v) = m.get(k) {
-            out.insert(k.into(), v.clone());
+            let v = if k == "summary" {
+                sub_text_value(v)
+            } else {
+                v.clone()
+            };
+            out.insert(k.into(), v);
         }
     }
     let (kind, sub) = (s(m, "kind"), s(m, "subtype"));
@@ -712,7 +750,13 @@ pub fn ms_sub_event(c: &Value) -> Value {
                 return Value::Null;
             }
             let mut o = pick(&["rev", "at"], st);
-            o["ticket_view"] = pick(&["title", "status"], &st["ticket_view"]);
+            let mut light = pick(&["title", "status"], &st["ticket_view"]);
+            if let Some(kept) = light.as_object_mut() {
+                for v in kept.values_mut() {
+                    *v = sub_text_value(v);
+                }
+            }
+            o["ticket_view"] = light;
             out.insert("state".into(), o);
         }
         ("state", "item") => {

@@ -235,7 +235,7 @@ function tcQuestion(t, item, previous, g = null) {
 // Where a question was answered (message-standard.md §6.2): the same words on the phone and here.
 function tcAnsweredWhere(q) {
   const via = String(q?.via || '');
-  return via === 'phone' ? 'Answered on the phone' : via === 'relay' ? 'Answered in another workspace' : 'Answered in the workspace';
+  return via === 'phone' ? 'Answered on ' + (q.device ? clean(q.device) : 'the phone') : via === 'relay' ? 'Answered in another workspace' : 'Answered in the workspace';
 }
 function tcAnswer(item, previous, g = null) {
   const q = item.q;
@@ -263,6 +263,7 @@ function tcComposer(t) {
   // the one message box (option A); into a group no files (they go through the ticket page)
   const names = shared ? tcOthers(tcGroupOf(t)).map(m => '@' + clean(m.name)).filter(n => n.length > 1) : [];
   return h('div', {className:'chat-composer-area', 'data-key':'composer-' + t.id},
+    typeof serverSigninNotices === 'function' ? serverSigninNotices(t, {chat:true}) : null,
     // draft A: one row (Attach, the words, Send), not a tall box
     chatBox(t.id, {label:shared ? 'Message everyone in this chat' : 'Message your helper about this ticket', attach:!shared, max:2000, layout:'row'}),
     names.length ? chatText('p', 'meta', 'Type ' + names.join(' or ') + ' to ask that workspace\'s helper.') : null);

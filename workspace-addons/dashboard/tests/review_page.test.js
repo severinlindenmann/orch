@@ -232,7 +232,7 @@ test('ORCH-2182: the page passes the decision-first switch to the deck, read fro
 // ---- Home and ticket ----
 function home(state, tickets = [], rows = []) {
   const c = ctx(state, {tickets:() => tickets, ticketOf:id => tickets.find(t => t.id === id), href:id => '#ticket/' + id, needsList:() => rows});
-  vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/home.js'), c);
+  vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/start.js'), c); vm.runInContext(read('pages/home.js'), c);
   vm.runInContext(read('pages/tickets.js').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); // Home's "stuck" number (O-16) asks the list's own rule
   return c;
 }
@@ -946,6 +946,97 @@ test('ORCH-3780: an empty Review on a workspace with no tickets offers New ticke
   assert.match(read('pages/review.js'), /reviewNoTickets\(\) \? \{step:\{label:'New ticket', href:'#new'\}\}/);
   const kitSrc = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8');
   assert.match(kitSrc, /see=e\.step\|\|\{label:'See answers'/, 'the kit takes the page\'s own empty step');
+});
+// ---- ORCH-5059: Review in one look: ordered by what really waits, the cards of one ticket in one row ----
+const WAIT = (group, holds = '') => ({group, name:{work:'Work waits', result:'Look at the result', can_wait:'Can wait'}[group], holds});
+test('ORCH-5059: the subtitle counts what really waits, and its two numbers add up to the badge', () => {
+  const ask = (n, waits) => ({...CARD, id:'core:q:t_abcdef:q' + n, key:'q' + n, card_kind:{family:'answer', kind:'question', name:'Question', lane:'holds_up'}, waits});
+  const look = {...CARD, id:'core:review:t_abcdef', key:'review', card:{kind:'check', title:'Done'}, card_kind:{family:'look', kind:'document', name:'Document', lane:'look'}, waits:WAIT('result')};
+  assert.equal(ctx({review:{cards:[ask(1, WAIT('work', 'holds a task')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait')), look]}}).reviewSubtitle(), '1 answer gets work moving again. The other 3 can wait.');
+  assert.equal(ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('work')), look]}}).reviewSubtitle(), '2 answers get work moving again. One other can wait.');
+  assert.equal(ctx({review:{cards:[ask(1, WAIT('work'))]}}).reviewSubtitle(), '1 answer gets work moving again.');
+  assert.equal(ctx({review:{cards:[ask(1, WAIT('can_wait')), look]}}).reviewSubtitle(), '2 things need you. Nothing holds up work.');
+  // a question nothing waits on no longer counts as holding up work, and the deck goes by what waits
+  const c = ctx({review:{cards:[ask(1, WAIT('can_wait')), look, ask(2, WAIT('work'))]}});
+  assert.equal(c.reviewCards().map(x => x.key).join(' '), 'q2 review q1');
+});
+test('ORCH-5059: three numbers over the cards on a wide page; none for one card, or when the core does not say what waits', () => {
+  const ask = (n, waits) => ({...CARD, id:'core:q:t_abcdef:q' + n, key:'q' + n, waits});
+  const reviewKit = {}; vm.runInContext(fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8'), vm.createContext({window:reviewKit}));
+  const tiles = c => { c.window.UI = {...c.window.UI, review:reviewKit.UI.review}; const t = c.reviewWaitsTiles(); return t ? nodes(t).filter(n => n.attrs?.['data-review-tile']).map(n => n.attrs['data-review-tile'] + ':' + text(n)) : null; };
+  assert.deepEqual(tiles(ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait'))]}})),
+    ['work:Work waits1Answer these first.', 'result:Results to look at0No result waits.', 'can_wait:Can wait2Nothing else waits on these.']);
+  assert.equal(tiles(ctx({review:{cards:[ask(1, WAIT('work'))]}})), null);
+  assert.equal(tiles(ctx({review:{cards:[ask(1), ask(2)]}})), null);
+});
+test('ORCH-5059: the list stands under Work waits, Look at the result and Can wait, and a row under Work waits says what it holds', () => {
+  const c = ctx({}), queue = h('div');
+  const it = (id, ticketId, waits, more = {}) => ({id, title:'Card ' + id, ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits}, ...more});
+  const items = [it('a', 't1', WAIT('work', 'holds a release')), it('b', 't2', WAIT('work', 'holds a task')), it('c', 't3', WAIT('result')), it('d', 't4', WAIT('can_wait')), it('e', 't5', WAIT('can_wait'))];
+  c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
+  const heads = nodes(queue).filter(n => n.attrs?.['data-review-waits']).map(n => n.attrs['data-review-waits'] + ':' + text(n.children[0]));
+  assert.deepEqual(heads, ['work:Work waits2 cards', 'result:Look at the result1 card', 'can_wait:Can wait2 cards']);
+  const row = id => nodes(queue).find(n => n.attrs?.['data-review-row'] === id);
+  assert.equal(text(row('a')), 'Card aholds a release'); assert.equal(text(row('d')), 'Card dT4', 'other rows keep their ticket');
+  // without the fact from the core: one plain list, as before
+  c.reviewDrawSide(queue, listDeck(0, {items:items.map(x => ({...x, raw:{}})), index:0}));
+  assert.equal(nodes(queue).filter(n => n.attrs?.['data-review-waits']).length, 0);
+});
+test('ORCH-5059 (pick B): the cards of one ticket are one row with Open; each card keeps its own answer', () => {
+  const c = ctx({}), queue = h('div');
+  const it = (id, ticketId, title, waits) => ({id, title, ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits}});
+  const hold = n => 'The security review of pull request #' + n + ' found a problem.';
+  const items = [it('h1', 't1', hold(1), WAIT('work', 'holds a release')), it('h2', 't1', hold(2), WAIT('work', 'holds a release')), it('x', 't2', 'Which colour?', WAIT('work', 'holds a task')),
+    it('p1', 't3', 'Four groups?', WAIT('can_wait')), it('p2', 't3', 'Which words?', WAIT('can_wait')), it('y', 't4', 'Four groups?', WAIT('can_wait'))];
+  const deck = listDeck(0, {items, index:0});
+  c.document.querySelector = () => queue;
+  c.reviewDrawSide(queue, deck);
+  const group = key => buttons(queue).find(b => b.attrs['data-review-group'] === key);
+  assert.equal(text(group('work|ticket:t1')), '2 · Ticket t1Open', 'questions orch did not join are one row, each answered alone');
+  assert.equal(text(group('can_wait|ticket:t3')), '2 · Ticket t3Open');
+  assert.deepEqual(nodes(queue).filter(n => n.attrs?.['data-review-row']).map(n => n.attrs['data-review-row']), ['x', 'y'], 'a card of another ticket with the same words is not folded in');
+  assert.equal(c.reviewListModel(deck).all, 4);
+  const heads = nodes(queue).filter(n => n.attrs?.['data-review-waits']).map(n => text(n.children[0]));
+  assert.deepEqual(heads, ['Work waits3 cards', 'Can wait3 cards'], 'a heading counts the cards, also those in a folded row');
+  group('work|ticket:t1').onclick();
+  assert.deepEqual(nodes(queue).filter(n => n.attrs?.['data-review-row']).map(n => n.attrs['data-review-row']).slice(0, 2), ['h1', 'h2'], 'Open lists its cards, each opens alone');
+  assert.deepEqual(buttons(queue).map(text).filter(t => /answer all|for all/i.test(t)), [], 'cards orch did not join never get one button that answers several');
+});
+test('ORCH-5059: the page\'s own stopped-work cards carry what waits once the core says it (one set of headings in every list)', () => {
+  const tickets = [{id:'t_abcdef', key:'DT-41', title:'Newsletter', status:'waiting', questions:[{id:'q3', text:'Home block'}]}, {id:'t_aaaa02', key:'DT-2', title:'Docs', status:'active', questions:[]}];
+  const rows = [{id:'core:q:t_abcdef:q3', source:'core', ticket:'t_abcdef', since:'2026-11-15T09:00:00Z', title:'Newsletter', answer:{question:'q3', digest:ID, options:['A', 'B']}}, STUCK('helper:idle', 't_aaaa02')];
+  const of = card => home({settings:{}, runs:{}, services:[], review:{cards:[card], answered:[]}}, tickets, rows).reviewCards();
+  const known = of({...CARD, waits:WAIT('can_wait')}), stuck = known.find(x => x.card.kind === 'stuck');
+  assert.deepEqual({...stuck.waits}, {group:'work', holds:'work stopped', name:'Work waits'});
+  assert.equal(known.indexOf(stuck), 0, 'work that stopped stays first');
+  assert.equal(window_UI_lane(known), 'Work waits|Can wait');
+  assert.ok(of(CARD).every(x => !x.waits), 'an older core says nothing: the cards stay as they were');
+});
+// the list group the kit gives each card (UI.review.mapCard: `waits` wins over the lane)
+function window_UI_lane(cards) {
+  const WAITS = {work:'Work waits', result:'Look at the result', can_wait:'Can wait'};
+  return cards.map(c => c.waits && WAITS[c.waits.group] ? WAITS[c.waits.group] : 'Holds up work now').join('|');
+}
+
+test('ORCH-5059: the same words under two headings are two rows, so each heading counts what its number says', () => {
+  const c = ctx({}), queue = h('div');
+  const it = (id, ticketId, waits) => ({id, title:'Which restaurant?', ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits}});
+  const items = [it('a', 't1', WAIT('work', 'holds a task')), it('b', 't2', WAIT('can_wait'))];
+  c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
+  const heads = nodes(queue).filter(n => n.attrs?.['data-review-waits']).map(n => n.attrs['data-review-waits'] + ':' + text(n.children[0]));
+  assert.deepEqual(heads, ['work:Work waits1 card', 'can_wait:Can wait1 card']);
+});
+
+test('ORCH-5197 (pick A): the joint card of a ticket is one row, its other cards stand together as one row, and every number counts questions', () => {
+  const c = ctx({}), queue = h('div');
+  c.window.UI = {...c.window.UI, review:{weigh:it => (it.joint || it.rows || [it]).length}};
+  const it = (id, ticketId, title, extra = {}) => ({id, title, ticket:ticketId.toUpperCase(), ticketId, ticketTitle:'Ticket ' + ticketId, raw:{waits:WAIT('work', 'holds a release')}, ...extra});
+  const items = [it('joint:a', 't1', 'Release 4 pull requests?', {joint:[1, 2, 3, 4].map(n => ({id:'q' + n}))}), it('x', 't1', 'Which colour?'), it('y', 't1', 'Which size?'), it('z', 't2', 'Which day?')];
+  c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
+  const rows = nodes(queue).filter(n => n.attrs?.['data-review-row'] || n.attrs?.['data-review-group']).map(text);
+  assert.deepEqual(rows, ['Release 4 pull requests?holds a release', '2 · Ticket t1Open', 'Which day?holds a release']);
+  assert.equal(c.reviewListModel(listDeck(0, {items, index:0})).total, 7);
+  assert.ok(nodes(queue).some(n => text(n) === 'Work waits7 cards'));
 });
 
 test('ORCH-4902: every finished result\'s row names its ticket, and the list of results counts its tickets', () => {

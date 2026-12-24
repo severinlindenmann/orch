@@ -362,10 +362,15 @@ def _ask_when(args, root: Path) -> None:
         )
     lines = "\n".join(f"- {ln}" for ln in now["lines"])
     head = "Your list:" if now["own"] else "orch's default list:"
+    if now.get("unreadable"):  # ORCH-5451: never shown as the default list, helpers read the file themselves
+        head = f"Your own list is there, but orch cannot read .orch/{askwhen.FILE}: {now['unreadable']}."
+        lines = "orch's default list does not count while that file is there."
     _out(args, {**now, "changed": changed}, (text + "\n" if text else "") + head + "\n" + lines)
 
 
 def _points(d: dict) -> str:
+    if d.get("unreadable"):
+        return "a list orch could not read"
     n = len(d.get("lines") or [])
     return f"{n} point{'' if n == 1 else 's'}" + ("" if d.get("own") else " (orch's own list)")
 
@@ -877,7 +882,7 @@ def _config_rest(args, root: Path) -> None:
     elif args.sub == "set" and args.key == "workflow.dispatcher_helpers":
         v = args.value.strip()
         if not (v.isascii() and v.isdigit()):
-            raise Refused("Give a number of helpers from 1 to 10.")
+            raise Refused(f"Give a number of helpers from 1 to {config.HELPERS_MOST}.")
         # more helpers spend more: raising is the owner's choice
         if int(v) > config.dispatcher_helpers(root) and not _actor(args).startswith("human:"):
             raise Refused(
@@ -1120,10 +1125,14 @@ def _config_rest(args, root: Path) -> None:
     elif args.sub == "set" and args.key == "workspace.permissions":
         who = _actor(args)
         mode = config.set_permissions(root, args.value, who)
+        from orch import init as init_mod
+
+        reach = init_mod.reach_note(root)  # ORCH-4460: "auto" can mean no network for the helper chosen here
         _out(
             args,
-            {"workspace.permissions": mode},
-            f"Saved: workspace.permissions = {mode}. It applies to the next agent start.",
+            {"workspace.permissions": mode, **({"note": reach} if reach else {})},
+            f"Saved: workspace.permissions = {mode}. It applies to the next agent start."
+            + (f"\n{reach}" if reach else ""),
         )
     elif args.sub == "set" and args.key == "workspace.live_max":
         n = config.set_live_max(root, args.value)

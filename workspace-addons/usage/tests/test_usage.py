@@ -419,7 +419,9 @@ def test_a_limit_past_80_percent_is_one_warning_with_the_fix_on_the_command_line
     from orch_usage import cli as c
     from orch_usage import page
 
-    code, d = jrun(cli, "list")  # first: 97% of the 5 hours, no own limit; nothing is off
+    back = "2099-01-01T12:00:00+00:00"  # the windows are still running
+    fake_switcher.answer(switcher_data(second=(100.0, 78.0), third=(100.0, 44.0), back=back))
+    code, d = jrun(cli, "list")  # first: 97% of the 5 hours, no own limit; no other has room, nothing is off
     want = "first used 97% of its 5 hours. Fix: wait until it resets ("
     assert (
         code == 0
@@ -431,10 +433,16 @@ def test_a_limit_past_80_percent_is_one_warning_with_the_fix_on_the_command_line
     assert f"Warning: {d['near']}" in out.splitlines()
     assert page.build(c.gather(ws), ws)["near"] == d["near"]  # the page's banner: the same words
 
+    fake_switcher.answer(switcher_data(second=(0.0, 78.0), third=(100.0, 44.0), back=back))
+    assert jrun(cli, "list")[1]["near"].endswith(
+        "Fix: turn switching on with orch usage switching on (second has room)"
+    )
     jrun(cli, "off", "second", "--by", "human:owner")
     assert jrun(cli, "list")[1]["near"].endswith("Fix: turn another account on with orch usage on second")
 
-    fake_switcher.answer(switcher_data(first=(10.0, 10.0), second=(0.0, 10.0), third=(23.0, 44.0)))
+    fake_switcher.answer(
+        switcher_data(active=3, first=(100.0, 10.0), second=(0.0, 10.0), third=(23.0, 44.0), back=back)
+    )  # work runs on TEAMCO: the full account next to it is no warning
     assert jrun(cli, "list")[1]["near"] is None
     assert "Warning:" not in cli("list")[1]
 

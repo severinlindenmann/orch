@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import remote, service
+from . import remote, service, sockets
 from .actions import SELF
 from .data import find_workspace
 from .server import DEFAULT_PORT, make_server, warm
@@ -66,6 +66,27 @@ def _orch_bin() -> str | None:
     return SELF if importlib.util.find_spec("orch") else os.environ.get("ORCH_BIN") or None
 
 
+def _setup_row(root: Path) -> dict:
+    """This add-on's row in `orch doctor workspace` (ORCH-4729): only while other computers may open the
+    dashboard. It says whether there is an address, never that a device really opened it. {} = no row."""
+    from . import remote
+
+    try:
+        s = remote.settings(root)
+    except remote.Invalid as e:
+        return {"ok": False, "fact": "Other devices cannot open the dashboard.", "next": str(e)[:200]}
+    if s is None:
+        return {}
+    where = remote.url(s)
+    if where:
+        return {"ok": True, "fact": f"Other devices open the dashboard at {where}."[:200], "next": None}
+    return {
+        "ok": False,
+        "fact": "The dashboard has no address other devices can open.",
+        "next": "Give this computer a name: orch dashboard remote on --name <name>",
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="orch dashboard", description="The dashboard of this workspace: tickets, questions and answers."
@@ -104,6 +125,9 @@ def main(argv: list[str] | None = None) -> int:
     rm.add_argument("--port", help="the fixed port other computers use")
     rm.add_argument("--name", help="the name other computers use for this computer")
     rm.add_argument("--json", action="store_true")
+    sub.add_parser(
+        "setup-check", help="can your other devices open the dashboard? (for orch doctor workspace)"
+    )
     sn = sub.add_parser("snapshot", help="write a static read-only HTML snapshot")
     sn.add_argument("--out", default="dashboard-snapshot.html")
     sn.add_argument(
@@ -122,6 +146,9 @@ def main(argv: list[str] | None = None) -> int:
         return _service(args, root)
     if args.cmd == "open":
         return _open(args, root)
+    if args.cmd == "setup-check":
+        print(json.dumps(_setup_row(root)))
+        return 0
     if args.cmd == "remote":
         return _remote(args, root)
     if args.cmd == "snapshot":
@@ -163,23 +190,25 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if srv.state_cache.orch_bin == SELF:
         warm(srv)  # the first state is ready by the time a page asks (ORCH-522)
+    failed = sockets.failed_all(srv.remote_failed)
+    # before the ready file: the start that waits for it reads this
+    if getattr(args, "ready_file", None) or not _running_elsewhere(root):  # never over the background one's
+        sockets.save(root, [sockets.bad_setting(why)] if why else failed)
     if getattr(args, "ready_file", None):
         service.write_ready(Path(args.ready_file), srv.server_address[1])
     service.watch_superseded(root, srv)  # a later start replaced this one: it ends (ORCH-3967)
     print(f"orch dashboard for {root.name}: http://127.0.0.1:{srv.server_address[1]}  (Ctrl+C to stop)")
-    if why or not srv.remote_servers:
-        why = why or srv.remote_error
-        if why:
-            print(f"Other computers cannot open it: {why}", flush=True)
-    else:
+    if why:
+        print(f"Other computers cannot open it: {why}", flush=True)
+    for line in sockets.lines(failed):
+        print(line, flush=True)
+    if srv.remote_servers:
         for other in srv.remote_servers:
             threading.Thread(target=other.serve_forever, daemon=True, name="remote").start()
             host, rport = other.server_address[:2]
             print(f"Other computers: port {rport} on {host} (sign in with a link from orch)", flush=True)
             if host == remote.ALL:
                 print("Other computers: listening on all addresses, also the local network", flush=True)
-        if srv.remote_error:
-            print(f"Other computers: {srv.remote_error}", flush=True)
         if note := _older_note(root):
             print(f"Other computers: {note}", flush=True)
     try:
@@ -226,6 +255,15 @@ def _older_note(root: Path) -> str:
     return remote.older_note(s) if s else ""
 
 
+def _not_open(root: Path) -> list[dict]:
+    """The sockets for other computers the running dashboard could not open (ORCH-4446)."""
+    try:
+        cur = service.running(root, slow_ok=True)
+    except (RuntimeError, OSError):
+        return []
+    return sockets.read(root, cur["pid"]) if cur else []
+
+
 def _remote(args, root: Path) -> int:
     def out(data: dict, text: str) -> None:
         print(json.dumps(data) if args.json else text)
@@ -246,14 +284,19 @@ def _remote(args, root: Path) -> int:
             file=None if args.json else sys.stderr,
         )
         return 2
+    problems = _not_open(root) if args.action == "status" and s else []
     if s is None:
         text = "Other computers cannot open the dashboard (off)."
     else:
         where = remote.url(s) or f"port {s['port']} of this computer"
-        text = (
-            f"Other computers can open the dashboard at {where} after the sign-in."
-            " How people sign in there: orch login --status."
-        )
+        if any(p.get("address") in (None, s["listen"]) for p in problems):
+            text = f"Other computers should open the dashboard at {where}, but cannot now."
+        else:
+            text = (
+                f"Other computers can open the dashboard at {where} after the sign-in."
+                " How people sign in there: orch login --status."
+            )
+        text = " ".join([text, *sockets.lines(problems)])
         if s["listen"] == remote.ALL:
             text += (
                 " It listens on all addresses, also the local network."
@@ -265,7 +308,8 @@ def _remote(args, root: Path) -> int:
             text += " " + note
     if args.action != "status":
         text += " Restart the dashboard to apply it: orch stop, then orch start."
-    out({"on": s is not None, **({**s, "url": remote.url(s)} if s else {})}, text)
+    data = {"on": s is not None, **({**s, "url": remote.url(s)} if s else {})}
+    out({**data, **({"problems": problems} if problems else {})}, text)
     return 0
 
 
@@ -335,6 +379,10 @@ def _open(args, root: Path) -> int:
     return 0
 
 
+def _warnings(problems: list[dict]) -> list[str]:
+    return [f"Warning: {x}" for x in sockets.lines(problems)]
+
+
 def _service(args, root: Path) -> int:
     if args.cmd in ("stop", "restart"):
         # Check the resolved --dir target too, including direct add-on invocations.
@@ -370,9 +418,16 @@ def _service(args, root: Path) -> int:
             )
             return 1
         u = service.url(cur["port"])
+        problems = sockets.read(root, cur["pid"])
         out(
-            {"running": True, "pid": cur["pid"], "url": u, **({"warning": warn} if warn else {})},
-            f"Dashboard restarted for {root.name}: {u}",
+            {
+                "running": True,
+                "pid": cur["pid"],
+                "url": u,
+                **({"problems": problems} if problems else {}),
+                **({"warning": warn} if warn else {}),
+            },
+            "\n".join([f"Dashboard restarted for {root.name}: {u}", *_warnings(problems)]),
         )
         return 0
     if args.cmd == "start":
@@ -388,15 +443,22 @@ def _service(args, root: Path) -> int:
             return 2
         u = service.url(cur["port"])
         kept = _kept(root)
+        problems = sockets.read(root, cur["pid"])
         out(
             {
                 "running": True,
                 "pid": cur["pid"],
                 "url": u,
                 **({"kept_port": kept} if kept else {}),
+                **({"problems": problems} if problems else {}),
                 **({"warning": warn} if warn else {}),
             },
-            f"Dashboard for {root.name}: {u}{_kept_note(kept)}  (stop: orch dashboard stop)",
+            "\n".join(
+                [
+                    f"Dashboard for {root.name}: {u}{_kept_note(kept)}  (stop: orch dashboard stop)",
+                    *_warnings(problems),
+                ]
+            ),
         )
     elif args.cmd == "stop":
         try:

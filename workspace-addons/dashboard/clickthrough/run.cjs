@@ -777,9 +777,14 @@ async function main() {
   const picked = pick(all, o);
   if (o.only && picked.length !== o.only.size) throw new Error(`no such click-through: ${[...o.only].filter(n => !all.some(c => c.file === n + '.cjs')).join(', ')}`);
   if (o.quarantined && !picked.length) { console.log('No click-through is quarantined.'); return 0; }
-  if (o.spareMac) return spare.send(o.words, o.out);
+  const big = !o.only;   // the whole suite, or a part of it, goes to a spare Mac by itself (ORCH-4863)
+  const where = spareMac.place({ big, asked: o.spareMac });
+  if (where === 'left') return spareMac.left();
+  if (where === 'there') return spare.send(o.words, o.out, { big });
   if (!spareMac.onSpareMac()) return browse(all, picked, o, started);
-  o.out = spare.prepare();
+  const pictures = spare.prepare();
+  if (!o.out) return browse(all, picked, o, started);   // inside the light check: nobody asked for pictures
+  o.out = pictures;
   // also after a crash: its pictures are the ones to look at
   try { return await browse(all, picked, o, started); } finally {
     spareMac.sendFiles(o.out);

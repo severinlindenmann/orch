@@ -52,6 +52,9 @@ actor MockRelay: RelayAPI {
     func setReviewResult(_ r: String?) { reviewResultOverride = r }
     func setAutoDeliver(_ v: Bool) { autoDeliver = v }
     func setOffline(_ v: Bool) { offline = v }
+    /// Test hook (ORCH-5517): a settings change equal to this one is slow and then refused; every other one is saved.
+    private var slowRefusedSettings: SettingsPatch?
+    func refuseSettingsSlowly(_ p: SettingsPatch?) { slowRefusedSettings = p }
     func setSpeechMode(_ m: SpeechMode) { speechMode = m }
     private(set) var speechRequests: [(id: String, lang: String?)] = []
     private var answered: [String: String] = [:]
@@ -243,6 +246,11 @@ actor MockRelay: RelayAPI {
     /// The relay's settled value per item (§12.3: first wins).
     private var settledAt: [String: FeedReceipt.Settled] = [:]
     func setFeedOn(_ on: Bool) { feedOn = on }
+    /// client_id -> the answer or decision first sent under it (§3.1: identical again = the first result, else 409).
+    private var feedChoices: [String: JSONValue] = [:]
+    /// Test hook: the next answer or decision is taken and settled, but its reply never reaches the phone (ORCH-5612).
+    private var loseNextReply = false
+    func loseNextFeedReply() { loseNextReply = true }
     /// Test hook: the item's owner says its word with the next rev (confirms or overrides the relay, §12.4).
     func ownerState(of: String, from: String, value: String, where_: String) {
         v2Log.append(MockV2.item(of: of, from: from, value: value, rev: nextRev(of), where_: where_, by: nil))
@@ -311,6 +319,12 @@ actor MockRelay: RelayAPI {
               let to = msg["to"]?.string, reachable(to) else {
             throw RelayError.api(status: 404, code: "not_found", message: "No such item.")
         }
+        // the same client_id again, before the item's state (relay feed.rs settle)
+        let cid = msg[sub]?["client_id"]?.string
+        if let cid, let first = feedChoices[cid] {
+            guard first == msg else { throw RelayError.api(status: 409, code: "conflict", message: "This client_id was already used for another answer.") }
+            return FeedReceipt(id: msg["id"]?.string, settled: settledAt[of], duplicate: true)
+        }
         if let done = settledAt[of] {
             throw RelayError.api(status: 409, code: sub == "answer" ? "already_answered" : "already_decided",
                                  message: "Already settled \(done.where_ ?? "")")
@@ -323,6 +337,8 @@ actor MockRelay: RelayAPI {
                                  value: value, rev: rev, where_: "phone", by: "human:ph_iphone0001", relay: true))
         let st = FeedReceipt.Settled(value: value, rev: rev, where_: "phone", at: V2.now())
         settledAt[of] = st
+        if let cid { feedChoices[cid] = msg }
+        if loseNextReply { loseNextReply = false; throw URLError(.networkConnectionLost) }
         return FeedReceipt(id: msg["id"]?.string, settled: st)
     }
 
@@ -1089,6 +1105,10 @@ actor MockRelay: RelayAPI {
     func updateSettings(_ p: SettingsPatch) async throws -> PhoneSettings {
         try await check()
         guard p.isValid else { throw Self.invalid("settings") }
+        if p == slowRefusedSettings {
+            try? await Task.sleep(for: latency * 3)
+            throw Self.invalid("settings")
+        }
         if let v = p.speak { phoneSettings.speak = v }
         if let v = p.swissGerman { phoneSettings.swissGerman = v }
         if let v = p.ttsCapUsd { phoneSettings.ttsCapUsd = v }

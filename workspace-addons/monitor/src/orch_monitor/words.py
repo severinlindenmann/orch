@@ -519,6 +519,13 @@ def rule_sentence(rule: dict[str, Any]) -> str:
             }.get(metric, "")
     elif metric == "down":
         cond = f"the service {target} does not answer"
+    also = when.get("and")
+    if also and cond:  # never half a rule: a second number without words here gives no sentence
+        over2 = "over" in also
+        n2 = also.get("over" if over2 else "under")
+        if kind != "computer" or also.get("metric") != "cpu_pct" or not isinstance(n2, (int, float)):
+            return ""
+        cond += f" and the processor{place} is {'over' if over2 else 'under'} {n2:g} % busy"
     if do == "stop":
         keep = then.get("keep")
         first = {"oldest": "oldest", "newest": "newest", "biggest": "biggest"}.get(then.get("pick"))

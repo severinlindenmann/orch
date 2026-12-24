@@ -31,14 +31,17 @@ def slots(tmp_path, monkeypatch):
     return hostslots.folder()
 
 
-def _holder(d: Path, kind: str = "tests", tag: str = "other", extra: str = "") -> subprocess.Popen:
-    """Another process that takes a slot, prints 'held', then sleeps until killed."""
+def _holder(
+    d: Path, kind: str = "tests", tag: str = "other", extra: str = "", workers: int | None = None
+) -> subprocess.Popen:
+    """Another process that takes a slot, prints 'held', then sleeps until killed. `workers`: its places of
+    the test budget (None: a whole slot)."""
     code = textwrap.dedent(f"""
         import sys, time
         sys.path.insert(0, {SRC!r})
         from orch import hostslots
         hostslots.SHARED = __import__('pathlib').Path({str(d.parent / "shared")!r})
-        s = hostslots.acquire({kind!r}, {tag!r}, poll=0.05)
+        s = hostslots.acquire({kind!r}, {tag!r}, poll=0.05, workers={workers!r})
         print("held", flush=True)
         {extra}
         time.sleep(60)
@@ -207,13 +210,151 @@ def test_command_line_status_and_run(slots):
     cmd = [sys.executable, "-m", "orch.hostslots", "status"]
     st = subprocess.run(cmd, capture_output=True, text=True, env=env)
     assert "tests: free" in st.stdout
+    hostslots.set_limit("workers", 4, slots)
+    p = _holder(slots, tag="one file", workers=1)
+    try:
+        st = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        assert "test workers: 1 used, 3 free of 4" in st.stdout
+        assert f"tests: one file pid {p.pid} (1 worker)" in st.stdout
+        assert hostslots.status(slots)["workers"] == {"total": 4, "used": 1, "free": 3}
+    finally:
+        p.kill()
+        p.wait()
+
+
+# ---------------------------------------------------------------- one worker budget (ORCH-4864)
+
+
+def test_runs_share_the_worker_budget(slots):
+    hostslots.set_limit("workers", 4, slots)
+    a, b = _holder(slots, tag="a", workers=2), _holder(slots, tag="b", workers=2)  # both hold at once
+    try:
+        assert hostslots.status(slots)["workers"] == {"total": 4, "used": 4, "free": 0}
+        said = []
+        got = hostslots.acquire("tests", "me", d=slots, poll=0.05, timeout=0.2, say=said.append, workers=1)
+        assert got is None
+        assert "waiting for 1 worker of the test budget (4 on this computer)" in said[0]
+        assert f"a (pid {a.pid}, 2 workers, 0 min)" in said[0] and f"b (pid {b.pid}, 2 workers" in said[0]
+        a.kill()
+        a.wait()
+        assert hostslots.acquire("tests", "me", wait=False, d=slots, workers=3) is None  # only 2 are free
+        with hostslots.acquire("tests", "me", wait=False, d=slots, workers=2) as s:
+            assert s is not None and s.index is not None
+    finally:
+        for p in (a, b):
+            p.kill()
+            p.wait()
+    with hostslots.acquire("tests", "me", wait=False, d=slots, workers=99) as s:
+        assert s is not None  # more than the budget: the whole budget, never an endless wait
+        assert hostslots.status(slots)["workers"]["used"] == 4
+
+
+@pytest.mark.parametrize("rec", [{}, {"workers": "2"}, {"workers": 0}, {"workers": True}])
+def test_a_holder_without_a_number_counts_as_a_whole_slot(slots, rec):
+    """An older orch in another working copy writes no number: it may run a full set."""
+    hostslots.set_limit("workers", 4, slots)
+    fd = hostslots._open(slots / "tests.0.lock")
+    try:
+        assert hostslots._try_lock(fd)
+        hostslots._write(fd, {"pid": 1, "tag": "old", **rec})
+        assert hostslots.status(slots)["workers"]["free"] == 0
+    finally:
+        os.close(fd)
+
+
+def _pytest_run(folder: Path, slots: Path, *args: str) -> subprocess.Popen:
+    """A real pytest run of one small test that prints the budget it sees."""
+    folder.mkdir()
+    (folder / "test_one.py").write_text(
+        "from orch import hostslots\n"
+        "def test_one():\n    print('USED', hostslots.status()['workers']['used'])\n"
+    )
+    skip = ("PYTEST_", "ORCH_", "RUNNER_ENVIRONMENT")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(skip)}
+    env |= {
+        hostslots.ENV_DIR: str(slots),
+        hostslots.ENV_SHARED: str(slots.parent / "shared"),
+        "PYTHONPATH": SRC,
+    }
+    cmd = [sys.executable, "-m", "pytest", "-q", "-s", "-p", "no:cacheprovider", "test_one.py", *args]
+    pipe = subprocess.PIPE
+    return subprocess.Popen(cmd, cwd=folder, env=env, stdout=pipe, stderr=pipe, text=True)
+
+
+def test_a_pytest_run_with_one_process_waits_for_a_place_and_says_who_holds_the_budget(slots, tmp_path):
+    hostslots.set_limit("workers", 2, slots)
+    p = _holder(slots, tag="ORCH-1 pytest", workers=2)
+    run = _pytest_run(tmp_path / "one", slots)
+    try:
+        line = run.stderr.readline()  # it says so before any test runs
+        assert "waiting for 1 worker of the test budget (2 on this computer)" in line
+        assert "held by ORCH-1 pytest" in line
+        assert run.poll() is None
+        p.kill()
+        p.wait()
+        out, err = run.communicate(timeout=60)
+        assert run.returncode == 0, out + err
+        assert "USED 1" in out
+    finally:
+        for x in (p, run):
+            x.kill()
+            x.wait()
+
+
+def test_a_pytest_run_below_a_holder_never_waits(slots, tmp_path):
+    hostslots.set_limit("workers", 2, slots)
+    with hostslots.acquire("tests", "ci_light", d=slots, workers=2):
+        run = _pytest_run(tmp_path / "below", slots)
+        try:
+            out, err = run.communicate(timeout=60)
+        finally:
+            run.kill()
+            run.wait()
+        assert run.returncode == 0, out + err
+        assert "USED 2" in out and "waiting" not in err
+
+
+def test_a_brand_test_run_without_the_orch_package_takes_its_place_too(slots):
+    """brand/tests runs without orch-workspace: its conftest loads the plugin from the repository."""
+    brand = Path(SRC).parents[1] / "brand" / "tests"
+    hostslots.set_limit("workers", 2, slots)
+    p = _holder(slots, tag="ORCH-1 pytest", workers=2)
+    skip = ("PYTEST_", "ORCH_", "RUNNER_ENVIRONMENT", "PYTHONPATH")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(skip)}
+    env |= {hostslots.ENV_DIR: str(slots), hostslots.ENV_SHARED: str(slots.parent / "shared")}
+    # the installed plugin is switched off, as where orch is not installed; conftest.py holds no tests
+    cmd = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:orch_hostslots",
+        "-p",
+        "no:cacheprovider",
+        "conftest.py",
+    ]
+    pipe = subprocess.PIPE
+    run = subprocess.Popen(cmd, cwd=brand, env=env, stdout=pipe, stderr=pipe, text=True)
+    try:
+        line = run.stderr.readline()
+        assert "waiting for 1 worker of the test budget (2 on this computer)" in line
+        assert run.poll() is None
+        p.kill()
+        p.wait()
+        out, err = run.communicate(timeout=60)
+        assert run.returncode == 5, out + err  # no tests in that file; it went on once a place was free
+    finally:
+        for x in (p, run):
+            x.kill()
+            x.wait()
 
 
 # ---------------------------------------------------------------- the pytest plugin
 
 
-def _config(n: int, dist: str = "load", worker: bool = False):
-    opt = types.SimpleNamespace(numprocesses=n, tx=["popen"] * n, dist=dist, collectonly=False)
+def _config(n: int, dist: str = "load", worker: bool = False, **options):
+    opt = types.SimpleNamespace(**{"numprocesses": n, "tx": ["popen"] * n, "dist": dist, **options})
     c = types.SimpleNamespace(option=opt)
     if worker:
         c.workerinput = {}
@@ -236,12 +377,28 @@ def test_plugin_caps_workers_takes_the_slot_and_gives_it_back(slots, monkeypatch
     assert hostslots.holders("tests", slots) == []
 
 
+@pytest.mark.parametrize("cfg,places", [(_config(1), 1), (_config(0, dist="no"), 1), (_config(2), 2)])
+def test_plugin_takes_one_place_per_worker(slots, monkeypatch, cfg, places):
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    monkeypatch.delenv("RUNNER_ENVIRONMENT", raising=False)
+    lowered = []
+    monkeypatch.setattr(hostslots, "lower_priority", lambda step=10: lowered.append(step))
+    hostslots.set_limit("workers", 4, slots)
+    pytest_hostslots.pytest_configure(cfg)
+    try:
+        assert [h["workers"] for h in hostslots.holders("tests", slots)] == [places]
+        assert bool(lowered) == (places > 1)
+    finally:
+        pytest_hostslots.pytest_unconfigure(cfg)
+    assert hostslots.holders("tests", slots) == []
+
+
 @pytest.mark.parametrize(
     "cfg,env,why",
     [
         (_config(4, worker=True), {}, "an xdist worker"),
-        (_config(1), {}, "one process"),
-        (_config(4, dist="no"), {}, "one process"),
+        (_config(4, collectonly=True), {}, "runs no tests"),
+        (_config(1, dist="no", help=True), {}, "runs no tests"),
         (_config(4), {"RUNNER_ENVIRONMENT": "github-hosted"}, "GitHub's own machine"),
         (_config(4), {"ORCH_HOST_SLOTS": "off"}, "slots are off"),
     ],

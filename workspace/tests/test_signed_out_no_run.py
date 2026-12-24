@@ -5,10 +5,12 @@ Waiting for an answered one), and goes on by itself once the sign-in works.
 """
 
 import json
+import os
+import stat
 
 import pytest
 
-from orch import adapters, health, renew, runs, runs_live, tickets
+from orch import adapters, config, health, renew, runs, runs_live, setupcheck, tickets
 
 
 def _logins(proj, state, helper="claude"):
@@ -232,6 +234,38 @@ def test_run_start_right_after_the_sign_in_is_not_held_by_the_old_check(
     monkeypatch.setattr(health, "check", check)
     run("run", "start", tid)
     assert asked == [{"only": "claude", "go_on": False}] and claims == [tid]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
+@pytest.mark.parametrize("signed_in", [False, True])
+def test_the_first_run_start_right_after_init_asks_the_login(
+    proj, claims, new_ticket, run, monkeypatch, tmp_path, signed_in
+):
+    """ORCH-5285: nothing is saved about the login after orch init, and the first start ran into a 401."""
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    stub = bindir / "claude"
+    answer = json.dumps({"loggedIn": signed_in})
+    stub.write_text(
+        f"#!/bin/sh\nif [ \"$1\" = auth ]; then echo '{answer}'; exit 0; fi\necho 'claude 2.0.0'\n"
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bindir), "/usr/bin", "/bin"]))
+    monkeypatch.delenv("ORCH_NO_HEALTH_CHECK")
+    monkeypatch.setattr(health, "soon", lambda root, **kw: False)
+    # the setup check at the end of init asks the login too (ORCH-4729); here it could not
+    monkeypatch.setattr(setupcheck, "init_lines", lambda root, **kw: [])
+    code, out, err = run("init", "--yes")
+    assert code == 0 and config.agent_name(proj) == "claude", (out, err)
+    assert ("not signed in yet" in out) is not signed_in and health.last(proj) is None
+    tid = new_ticket("Write the offer")
+    code, _, err = run("run", "start", tid)
+    if signed_in:
+        assert claims == [tid] and "Waits for the sign-in" not in err
+        return
+    assert code == 2 and claims == [] and runs.read(proj, tid) is None
+    assert "Waits for the sign-in: " in err
+    assert "No helper started. Next: run claude auth login, then orch run start" in err
 
 
 # ------------------------------------------------------------------- orch run start --wait-signin (ORCH-4755)

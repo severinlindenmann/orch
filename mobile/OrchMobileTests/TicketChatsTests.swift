@@ -116,6 +116,18 @@ final class TicketChatsTests: XCTestCase {
                          topics: topics, openQuestions: 0)
     }
 
+    /// ORCH-5517: a row that waits starts with "Needs your OK: " also when its newest line is in a topic.
+    func testARowThatWaitsStartsWithNeedsYourOKAlsoInATopic() {
+        typealias R = WorkspacesListRules
+        let inTopic = R.preview(summary("ws_a", [topic("Mini GPS", .review, at: "2026-11-21T10:00:00Z")]))
+        XCTAssertEqual(R.parts(inTopic, needsYou: true), [.needsYou("Needs your OK: "), .title("Mini GPS: "), .line("Claude: on it")])
+        XCTAssertEqual(R.parts(inTopic, needsYou: false), [.title("Mini GPS: "), .line("Claude: on it")])
+        let general = R.preview(summary("ws_g", [], general: "Hello", generalAt: "2026-11-21T10:00:00Z"))
+        XCTAssertEqual(R.parts(general, needsYou: true), [.needsYou("Needs your OK: "), .line("Hello")])
+        let busy = R.preview(summary("ws_a", [topic("Mini GPS", .working, at: "2026-11-21T10:00:00Z")]))
+        XCTAssertEqual(R.parts(busy, needsYou: true), [.needsYou("Needs your OK: "), .title("Mini GPS: "), .working("working…")])
+    }
+
     func testWorkspacesNewestActivityFirst() {
         let a = summary("ws_a", [topic("t_old", .working, at: "2026-11-20T09:00:00Z")])
         let b = summary("ws_b", [topic("t_new", .review, at: "2026-11-21T08:00:00Z")])
