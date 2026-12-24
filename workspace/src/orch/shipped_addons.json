@@ -2330,6 +2330,7 @@
   "agents_block": "skills/orch-usage/AGENTS-block.md",
   "background": true,
   "before_start": true,
+  "before_start_required": "only_keys",
   "chat_notes": [
    {
     "args": [
