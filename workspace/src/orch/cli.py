@@ -182,7 +182,7 @@ def _out(args, data, text: str) -> None:
 
 
 def _reader_left(e: OSError) -> bool:
-    """A closed pipe behind stdout. Windows shows it as an invalid argument or handle, not as a broken pipe."""
+    """A closed pipe behind stdout. Windows shows it as an invalid argument or handle, not a broken pipe."""
     return isinstance(e, BrokenPipeError) or (os.name == "nt" and e.errno in (errno.EINVAL, errno.EBADF))
 
 
@@ -3291,7 +3291,11 @@ def _main(argv: list[str] | None, watchdog) -> int:
             print(f"Next: {hint}", file=sys.stderr)
         if want_json:
             more = {"hint": hint} if hint else {}
-            print(json.dumps({"error": said, **more, **getattr(e, "extra", {})}, ensure_ascii=False))
+            try:
+                print(json.dumps({"error": said, **more, **getattr(e, "extra", {})}, ensure_ascii=False))
+            except OSError as lost:  # stdout sits on the full disk itself: stderr has said it (ORCH-5641)
+                if not disk_full(lost):
+                    raise
         return 2
 
     try:

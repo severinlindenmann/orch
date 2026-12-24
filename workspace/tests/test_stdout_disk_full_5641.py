@@ -1,5 +1,6 @@
-"""ORCH-5641: output that cannot be written because the disk is full (`orch ticket list --json > file`) ends
-with the full-disk sentence and exit 2, not with exit 0 and an empty file. A closed pipe still ends quietly."""
+"""ORCH-5641: output that cannot be written because the disk is full (`orch ticket list --json > file`)
+ends with the full-disk sentence and exit 2, not with exit 0 and an empty file. A closed pipe still ends
+quietly."""
 
 from __future__ import annotations
 
@@ -82,7 +83,9 @@ def test_a_closed_pipe_on_windows_is_a_reader_that_left(monkeypatch):
 def test_output_into_a_full_device(tmp_path):
     (tmp_path / "home").mkdir()
     env = {**os.environ, "ORCH_HOME": str(tmp_path / "home"), "ORCH_HOME_STRICT": "1"}
-    subprocess.run([sys.executable, "-m", "orch", "init"], cwd=tmp_path, env=env, capture_output=True, timeout=60)
+    subprocess.run(
+        [sys.executable, "-m", "orch", "init"], cwd=tmp_path, env=env, capture_output=True, timeout=60
+    )
     with open("/dev/full", "w") as full:
         p = subprocess.run(
             [sys.executable, "-m", "orch", "ticket", "list", "--json"],
