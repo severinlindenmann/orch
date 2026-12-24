@@ -548,7 +548,7 @@ def take_remote(root, args, *, now=None):
         if not checked or checked.commit != remote or blocking(checked):
             raise repo.Refused("Incoming files could not be checked")
         scratch = repo.safe(root, "run/tmp-sync")
-        scratch.mkdir(parents=True, exist_ok=True)
+        repo.make_folder(root, scratch)
         with tempfile.TemporaryDirectory(dir=scratch) as folder:
             index = Path(folder) / "index"
             with syncgate.hold(root):

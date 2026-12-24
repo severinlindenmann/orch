@@ -17,6 +17,11 @@ from orch import procs, syncgate, tickets
 from orch.errors import Refused
 
 
+@pytest.fixture(autouse=True)
+def _workspace_folder(proj):
+    (proj / ".orch").mkdir(exist_ok=True)  # the gate never makes it: a moved workspace must not come back
+
+
 def _start_other():
     """Start a live process that looks like orch and return it once it runs its own program.
 
