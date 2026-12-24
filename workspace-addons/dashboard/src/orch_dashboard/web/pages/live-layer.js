@@ -15,6 +15,7 @@ const LIVE_LAYER_KEY = 'orch.live.layer';
 const LIVE_PLACES = ['bottom', 'right'];
 const LIVE_SIZE = {height:[200, 0.85], width:[320, 0.7]};  // smallest px, largest share of the window
 const LIVE_MAX = 4;  // sessions shown at once (ORCH-2200: free splits, e.g. 2 x 2)
+const LIVE_ALONG = 440;  // the chat that comes along opens this wide (ORCH-4701); the person drags it wider
 const LIVE_NARROW = 600;  // a pane narrower than this folds pin, place and Chat | Terminal into More (draft D; the full header needs about 600 px)
 const LIVE_TIGHT = 400;  // a pane narrower than this folds pin and place into More too (draft D shows them down to about 430 px, ORCH-1568)
 const LIVE_CROWDED = 1500;  // a single wide pane under this puts Pin, Add beside and Minimise in More, so its title shows whole (ORCH-1600)
@@ -121,13 +122,11 @@ function liveTreeKeep(t, show) {
   for (const k of liveTreeLeaves(t)) if (!show.includes(k)) tree = liveTreeDrop(tree, k);
   return tree;
 }
-// ORCH-1643 (bottom split at 1280 sliced the page behind it): a layer that was never placed opens on the right on a
-// desktop window under LIVE_RIGHT_FIRST px wide, so the page keeps its full height beside it (the page beside keeps
-// LIVE_PAGE_MIN px); at 1920 the bottom keeps room for three panes. A place the person picked is always kept.
-const LIVE_RIGHT_FIRST = 1600;
+// A layer that was never placed opens on the right on every desktop window (ORCH-4701, draft C: the chat comes along
+// beside the page; ORCH-1643 had it up to 1600 px only). A place the person picked is always kept.
 function liveLayerFirstPlace(win, phone) {
   const w = Number(win) || 0;
-  return !phone && w > 720 && w < LIVE_RIGHT_FIRST ? 'right' : 'bottom';
+  return !phone && w > 720 ? 'right' : 'bottom';
 }
 function liveLayerFresh(first = 'bottom') {
   const at = LIVE_PLACES.includes(first) ? first : 'bottom';
@@ -192,7 +191,7 @@ function liveLayerRead(store, ws = '', first = 'bottom') {
   const s = liveLayerFresh(first);
   let saved = null;
   try { saved = JSON.parse(store?.getItem(liveLayerKey(ws)) || 'null'); } catch { saved = null; }
-  if (!saved || typeof saved !== 'object') return s;
+  if (!saved || typeof saved !== 'object') return {...s, fresh:true};  // never placed by the person: the chat that comes along may open it once (chatfollow.js)
   // ORCH-1661: full screen is kept after a reload too, as every other place; Esc still goes back to where it was
   if (['bar', 'side', 'bottom', 'right', 'full'].includes(saved.mode)) s.mode = saved.mode;
   if (LIVE_PLACES.includes(saved.last)) s.last = saved.last;
@@ -230,7 +229,7 @@ function liveLayerStep(s, act, phone = false) {
   return {...out, tree, panes:liveTreeLeaves(tree)};
 }
 function liveLayerStep1(s, act, phone = false) {
-  const n = {...s, panes:[...s.panes], tree:s.tree || liveTreeFrom(s.panes, s.last), menu:''};
+  const n = {...s, panes:[...s.panes], tree:s.tree || liveTreeFrom(s.panes, s.last), menu:'', fresh:false};
   const opened = () => { if (n.mode === 'bar' || n.mode === 'side') n.mode = liveLayerOpenAt(n, phone); return n; };
   switch (act.type) {
     case 'open':  // a session from the bar, a tile or a ticket: shown already, it is selected; else it takes the selected pane
@@ -243,6 +242,12 @@ function liveLayerStep1(s, act, phone = false) {
       if (!n.panes.length) return s;
       if (!n.panes.includes(n.cur)) n.cur = n.panes[0];
       return opened();
+    case 'follow':  // the chat that comes along (ORCH-4701): the only pane shows the page's chat; a closed panel stays closed
+      if (!act.key || n.panes.length > 1) return s;
+      n.panes = [act.key]; n.tree = act.key; n.cur = act.key;
+      if (act.open) { n.last = 'right'; n.back = 'right'; n.mode = 'right'; n.width = n.width || LIVE_ALONG; }
+      else n.fresh = s.fresh;
+      return n;
     case 'beside': {  // Add beside: one more pane next to the others (the third is the most: it then takes the last pane)
       if (!act.key) return s;
       if (!n.panes.includes(act.key)) {
@@ -450,6 +455,11 @@ function liveLayerModel() {
   if (!liveLayer || (ws && liveLayerWs !== ws)) { liveLayer = liveLayerRead(liveLayerStore(), ws, liveLayerFirstPlace(window.innerWidth, window.matchMedia('(max-width: 720px)').matches)); liveLayerWs = ws; }  // a state without its name (an answer in between) keeps the layer
   return liveLayer;
 }
+// Where the panel stands on this page: put away while the page itself shows its chat (chatfollow.js, ORCH-4701).
+function liveLayerAt(s) {
+  const where = liveLayerWhere(s, liveLayerPhone());
+  return typeof chatFollowAside === 'function' && chatFollowAside(s, where) ? 'bar' : where;
+}
 function liveLayerPage() {
   return addons().find(a => a.page?.live_session === true) || null;
 }
@@ -508,6 +518,7 @@ function liveLayerPin(key) {
 window.addEventListener('orch:live-pins', () => {
   if (!document.getElementById('live-dock')) return;
   window.paintLiveBar?.();
+  if (typeof chatFollow === 'function') chatFollow();
   liveLayerPaint();  // ORCH-2200: a pin no longer moves the panes; they stay where the person put them
 });
 // Renaming a session in its pane header (draft D: click the name, type, Enter): which session and what is typed so
@@ -555,6 +566,7 @@ function liveDockHost() {
   return host;
 }
 function liveLayerDo(act, after) {
+  if (['open', 'place', 'select', 'split'].includes(act.type) && typeof chatFollowOpened === 'function') chatFollowOpened();
   const before = liveLayerModel(), stepped = liveLayerStep(before, act, liveLayerPhone());
   if (stepped === before) return;
   liveLayerActed = Date.now();
@@ -573,7 +585,7 @@ function liveLayerDo(act, after) {
 // gets its own chip there (ORCH-1684). Told after every change of the layer, and when a paint changes what fits.
 let liveLayerTold = '';
 function liveLayerTell(s, always) {
-  const mode = liveLayerWhere(s, liveLayerPhone());
+  const mode = liveLayerAt(s);
   const shown = s.panes.length && mode !== 'bar' && mode !== 'side' ? [...liveLayerView(s, mode).shown] : null;
   const detail = {mode, panes:[...s.panes], shown}, key = JSON.stringify(detail);
   if (!always && key === liveLayerTold) return;
@@ -583,7 +595,7 @@ function liveLayerTell(s, always) {
 // After Add beside: the panes that found no room are named (ORCH-1659: at 1280 the third quietly hid one). Said to a
 // screen reader only: the bar shows each of them as a chip, so no toast lies over the page's cards (ORCH-1684).
 function liveBesideSay(s) {
-  const where = liveLayerWhere(s, liveLayerPhone());
+  const where = liveLayerAt(s);
   if (liveLayerPhone() || where === 'bar' || where === 'side' || !s.panes.length) return;
   const v = liveLayerView(s, where);
   // a quiet pane folded because the page behind has cards to answer (ORCH-261) did not lose its place for lack of room
@@ -764,13 +776,14 @@ function livePane(key, where, s, o) {
         ...(o.phone ? [] : ['right', 'down'].map(dir => { const m = 'split:' + dir + ':' + key, on = s.menu === m || s.menu.startsWith(m + ':');
           return livePaneBtn('menu', (dir === 'right' ? 'Split right' : 'Split down') + (besideNone ? ': ' + besideNone : ''), 'split-' + dir, dir === 'right' ? 'Split right' : 'Split down',
             {'data-menu':m, 'aria-expanded':String(on), 'aria-haspopup':'true', 'data-key':'live-split-' + dir, 'data-fold':''}); })),
-        o.phone ? null : livePaneBtn('pin', (pinned ? 'Unpin ' : 'Pin ') + label, 'pinned', pinned ? 'Unpin' : 'Pin', {'data-session':key, 'aria-pressed':String(pinned), 'data-key':'live-pin', 'data-fold':''}),
+        o.phone || (n === 1 && where === 'right' && typeof chatFollowWas === 'string' && chatFollowWas) ? null : livePaneBtn('pin', (pinned ? 'Unpin ' : 'Pin ') + label, 'pinned', pinned ? 'Unpin' : 'Pin', {'data-session':key, 'aria-pressed':String(pinned), 'data-key':'live-pin', 'data-fold':''}),
         livePaneBtn('close', o.total > 1 ? 'Close this pane' : 'Close (the bar stays)', 'x', 'Close', {'data-session':key, 'data-key':'live-close'}),
         livePaneBtn('menu', 'More for ' + label, 'more', 'More', {'data-menu':moreMenu, 'aria-expanded':String(s.menu === moreMenu), 'data-key':'live-pane-more'}),
         s.menu === placeMenu ? livePlaceMenu(where, true) : null,
         s.menu === besideMenu ? liveBesideMenu(key, label, o.others, besideNone) : null,
         liveSplitMenu(s.menu, key, label, o.others, besideNone),
         s.menu === moreMenu ? liveMoreMenu(key, label, where, pinned, o.phone, besideMenu) : null)), true),
+    n === 1 && where === 'right' && typeof chatFollowBar === 'function' ? chatFollowBar(key, s.menu === 'chats:' + key) : null,
     group ? h('div', {className:'live-gwrap', 'data-key':'live-gwrap'}, liveFoldable(liveGroupSwitcher(group, key, o.narrow), o.narrow), liveShelfWrap(livePaneBody(key, sess, label), sess, label, n))
       : liveShelfWrap(livePaneBody(key, sess, label), sess, label, n));
 }
@@ -831,9 +844,12 @@ function livePaneBody(key, sess, label) {
   if (sess?.running) liveWasRunning.add(sess.id);
   // ORCH-3272: a helper that ran and stopped keeps its chat and its message box; Fresh start opens the Start choice
   const stopped = !!sess && !sess.kind && !sess.running && typeof window.liveStoppedPane === 'function' && window.liveStoppedPane(sess, liveWasRunning.has(sess.id));
-  const fresh = stopped && !!window.liveFreshOpen?.(sess.id);
+  // ORCH-4701: a ticket no helper worked on yet, with words in its chat: the same conversation as on the Chat page
+  const spoken = !!sess && !sess.kind && !sess.running && !stopped && !snapshot && typeof oneChatSpoken === 'function' && oneChatSpoken(ticketOf(sess.id));
+  const fresh = (stopped || spoken) && !!window.liveFreshOpen?.(sess.id);
+  if (spoken && !fresh && !(typeof liveHistShown === 'function' && liveHistShown(sess))) return oneChat(ticketOf(sess.id), 'panel');
   return typeof liveHistShown === 'function' && liveHistShown(sess) ? h('div', {className:'live-pb live-pb-hist'}, liveHistBody(sess))
-      : sess && !sess.kind && !sess.running && (!stopped || fresh) && typeof window.liveStartBody === 'function' ? h('div', {className:'live-pb live-pb-start'}, fresh ? liveFreshBack(sess) : liveEndedNote(sess), window.liveStartBody(sess))
+      : sess && !sess.kind && !sess.running && (!(stopped || spoken) || fresh) && typeof window.liveStartBody === 'function' ? h('div', {className:'live-pb live-pb-start'}, fresh ? liveFreshBack(sess) : liveEndedNote(sess), window.liveStartBody(sess))
       : sess?.ended ? h('div', {className:'live-pb live-pb-start'}, liveEndedBody(sess, label))
       : sess ? h('div', {className:'live-pb', 'data-live-body':key, 'data-live-kind':sess.kind || null, 'data-stopped-chat':stopped ? '' : null},
       // ORCH-2199 (owner picks A a, H a): no lines about the session above the screen; tool, model, open time and Open
@@ -958,6 +974,15 @@ function liveOkFill(box, id, live) {
   if (!term) btns.push(h('button', {type:'button', className:'btn ghost sm', 'data-live-view':'term', 'data-session':id, 'data-key':'live-ok-term'}, 'Open terminal'));
   if (btns.length) box.append(h('div', {className:'live-ask-opts'}, ...btns));
 }
+// the page beside the panel shows this ticket's question card: the ticket's own page, or Review with its question on
+// top (not on a phone: the panel covers the page)
+function liveAskOnPage(id) {
+  if (typeof liveLayerPhone === 'function' && liveLayerPhone()) return false;
+  if (typeof chatFollowPage !== 'function' || chatFollowPage() !== id) return false;
+  const onTicket = route().kind === 'ticket', onReview = typeof reviewListCur === 'string' && reviewListCur.startsWith('core:q:' + id + ':');
+  const card = onTicket ? document.querySelector('main .next-question') : onReview ? document.querySelector('main .swipe-card:not(.under):not(.under2)') : null;
+  return !!card && card.getClientRects().length > 0;
+}
 // ORCH-4704: a session without a ticket (Manager, Chat helper, Empty helper) has a hidden ticket the page does not list:
 // its open questions come with its row in state.sessions.
 function liveAskTicket(id) {
@@ -977,7 +1002,7 @@ function liveAskFill(box, id) {
   // ORCH-3274: every open ask of the ticket, newest on top (pages/livepinned.js); an answer still in its Undo window is
   // not shown again (ORCH-1359)
   // (a Review row, ORCH-1643, keeps its one question: the stack is the pane's)
-  const inPane = !!box.closest?.('#live-dock');
+  const inPane = !!box.closest?.('#live-dock, [data-one-chat]');
   const all = snapshot ? [] : (inPane && typeof window.livePinItems === 'function' ? window.livePinItems(t) : [liveAskModel(t)].filter(Boolean));
   const items = all.filter(x => !liveAskPending.has(id + '/' + x.id));
   if (!snapshot && lone && liveAskSaid.get(id) !== lone.text && !liveAskPending.has(id + '/')) items.unshift(lone);
@@ -985,6 +1010,14 @@ function liveAskFill(box, id) {
   if (!items.length && okWaits) { liveOkFill(box, id, live); return; }  // ORCH-2197: the helper waits for an OK on its screen
   const max = !inPane || (typeof liveLayerPhone === 'function' && liveLayerPhone()) ? 1 : (window.LIVE_PIN_MAX || 3);  // the phone: one card high
   const open = !!window.livePinOpen?.(id), view = window.livePinShown ? window.livePinShown(items, open, max) : {shown:items.slice(0, 1), more:0};
+  // ORCH-4701: a question shows once per page: the open ticket page has its card, so the panel beside it only points there
+  if (items.length && !okWaits && !lone && box.closest?.('#live-dock') && liveAskOnPage(id)) {
+    if (box.dataset.sig === 'on-page') return;
+    box.dataset.sig = 'on-page'; box.textContent = ''; box.hidden = false;
+    box.setAttribute('aria-label', 'Question for you');
+    box.append(h('p', {className:'live-ask-why', 'data-key':'one-answer-on-card'}, 'A question waits. Answer it on the card.'));
+    return;
+  }
   const started = q => q.run && typeof window.liveJobsFor === 'function' && window.liveJobsFor(id).some(r => r.job.card === q.id && r.job.state === 'running');
   // ORCH-3454: the OK card also shows beside open asks (the helper is stopped until it is answered), so its own state
   // (the prompt read, busy, the view) is part of the stack's sig
@@ -1086,7 +1119,8 @@ function liveAskItem(box, id, q, i, started = false) {
 // The live part of a pane, written in place on every answer of the sessions API: no repaint, so the keyboard place,
 // an open menu and the scroll of the lines stay.
 function liveLayerFill() {
-  for (const body of document.querySelectorAll('#live-dock [data-live-body]')) {
+  window.oneChatRefill?.();  // the same chat on the page (pages/onechat.js, ORCH-4701)
+  for (const body of document.querySelectorAll('#live-dock [data-live-body]:not([data-one-chat])')) {  // onechat.js fills its own
     const live = window.LiveSessions?.get(body.dataset.liveBody) || null;
     const now = body.querySelector('[data-live-now]'), pre = body.querySelector('[data-live-lines]');
     const kind = body.dataset.liveKind || '';  // a session without a ticket (ORCH-364)
@@ -1227,10 +1261,10 @@ function liveLayerView(s, where) {
 // Paints the dock when something it shows changed; a state poll that changes nothing leaves it alone (no flicker, the
 // keyboard place and any open menu stay).
 function liveLayerPaint() {
-  const host = liveDockHost(), s = liveLayerModel(), where = liveLayerWhere(s, liveLayerPhone());
+  const host = liveDockHost(), s = liveLayerModel(), where = liveLayerAt(s);
   const shown = s.panes.map(liveLayerSession).map(x => x && [x.key, x.title, x.running, x.pill?.textContent || '', !!x.ended, x.live?.status || '', typeof liveEndModel === 'function' ? (m => [m.busy, m.hung])(liveEndModel(x.live)) : null, x.ended && typeof liveHistData === 'object' ? JSON.stringify(liveHistData.get(x.id)?.data || null) : '']);
   const v = s.panes.length && where !== 'bar' && where !== 'side' ? liveLayerView(s, where) : null;
-  const key = JSON.stringify([where, s.menu, s.panes, s.tree, s.cur, shown, liveRen, v && [v.shown, v.narrow, v.compact, v.tight, v.crowded, v.pins.filter(k => s.panes.includes(k)), v.others], liveLayerName(), liveLayerPage()?.name, typeof liveHistKey === 'function' ? liveHistKey() : null, typeof window.liveStartKey === 'function' ? window.liveStartKey() : null, typeof window.liveModelKey === 'function' ? window.liveModelKey(s.panes) : null, typeof window.livePermKey === 'function' ? window.livePermKey() : null, typeof liveGroupKey === 'function' ? liveGroupKey(s.panes) : null, typeof window.liveVoiceKey === 'function' ? window.liveVoiceKey() : null, typeof window.liveEndKey === 'function' ? window.liveEndKey() : null, typeof window.liveStoppedKey === 'function' ? window.liveStoppedKey(s.panes) : null, liveBootPaintKey()]);
+  const key = JSON.stringify([where, typeof chatFollowSig === 'function' ? chatFollowSig(s, where) : '', typeof oneChatSpoken === 'function' ? s.panes.map(k => oneChatSpoken(ticketOf(k))) : '', s.menu, s.panes, s.tree, s.cur, shown, liveRen, v && [v.shown, v.narrow, v.compact, v.tight, v.crowded, v.pins.filter(k => s.panes.includes(k)), v.others], liveLayerName(), liveLayerPage()?.name, typeof liveHistKey === 'function' ? liveHistKey() : null, typeof window.liveStartKey === 'function' ? window.liveStartKey() : null, typeof window.liveModelKey === 'function' ? window.liveModelKey(s.panes) : null, typeof window.livePermKey === 'function' ? window.livePermKey() : null, typeof liveGroupKey === 'function' ? liveGroupKey(s.panes) : null, typeof window.liveVoiceKey === 'function' ? window.liveVoiceKey() : null, typeof window.liveEndKey === 'function' ? window.liveEndKey() : null, typeof window.liveStoppedKey === 'function' ? window.liveStoppedKey(s.panes) : null, liveBootPaintKey()]);
   host.dataset.mode = where;
   const cap = where === 'bottom' && !s.height && !liveLayerPhone() ? liveLayerBottomCap(window.innerHeight, liveLayerAnswering()) : null;
   host.style.setProperty('--live-h', s.height ? s.height + 'px' : cap ? cap + 'px' : '');
@@ -1260,6 +1294,7 @@ function liveLayerPaint() {
     const was = liveLayerMotionBefore(host, where);
     host.replaceChildren(...[liveLayerTree(s, where)].filter(Boolean), ...(keepBar ? [keepBar] : []));
     liveShelfKeep(shelves, host);
+    if (typeof mountOneChat === 'function') mountOneChat(host);
     // W-047: a session that took a starting pane's place settles in: its body fades in where the starting pane was
     for (const k of liveSettle) host.querySelector('.live-pane[data-session="' + String(k).replace(/["\\]/g, '') + '"] .live-pb')?.classList.add('pane-settle');
     liveSettle.clear();
@@ -1268,7 +1303,7 @@ function liveLayerPaint() {
     if (shared) {
       // the shared bar goes after the panel in the dock (on top in full screen) and carries Open and Place at its end
       if (!keepBar || keepBar.parentNode !== host) shared.mount(host, {docked:true});
-      shared.end(() => [liveBarEnd(liveLayerWhere(liveLayerModel(), liveLayerPhone()), liveLayerModel())]);
+      shared.end(() => [liveBarEnd(liveLayerAt(liveLayerModel()), liveLayerModel())]);
     }
     if (typing) {
       const box = host.querySelector(`[data-live-msg-text="${typing.replace(/["\\]/g, '')}"]`);
@@ -1286,6 +1321,7 @@ function liveLayerPaint() {
   document.body.dataset.liveLayer = where;
   liveLayerInert(where === 'full');
   liveLayerPad();
+  if (typeof mountOneChat === 'function') mountOneChat(host);
   liveLayerFill();
   if (typeof resultsFillAll === 'function') resultsFillAll(host);  // the Results shelf of each pane
   window.liveStartMount?.();  // the Start choice of a pane with no helper (pages/live-start.js)
@@ -1432,6 +1468,7 @@ function liveLayerOff() {
 function liveDockSync() {
   window.LiveSessions?.sync();
   if (!liveFocusOn() || !liveLayerPage()) { liveLayerOff(); return; }
+  if (typeof chatFollow === 'function') chatFollow();
   liveLayerPaint();
 }
 // A new answer of the sessions API: the panes' live part in place; the dock itself only when what it shows changed.
@@ -1478,7 +1515,7 @@ window.LiveLayer = {
   place(mode) { liveLayerDo({type:'place', mode}); },
   beside(key) { const id = liveLayerSession(key)?.id || key; liveLayerFromTile(id); liveLayerDo({type:liveLayerPhone() ? 'open' : 'beside', key:id}); },  // a wall tile's Add beside
   pin(key) { return liveLayerPin(liveLayerSession(key)?.id || key); },
-  get mode() { return liveLayerWhere(liveLayerModel(), liveLayerPhone()); },
+  get mode() { return liveLayerAt(liveLayerModel()); },
   get panes() { return [...liveLayerModel().panes]; },
   get pins() { return liveLayerPins(); },
 };

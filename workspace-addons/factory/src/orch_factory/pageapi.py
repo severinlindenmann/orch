@@ -238,11 +238,31 @@ def _held_words(why):
     return TICKET_REF.sub("it", text)
 
 
-def _waiting(ticket, d, held=None, watcher=True, stuck=False):
+PAUSED_WORDS = (
+    "automation is paused"  # core's refusal of a start while paused (brake.PAUSED_REFUSAL), in any case
+)
+
+
+def _paused(root):
+    """{"reason": str} while automation is paused in this workspace (`orch pause`, core's brake), else None. The page
+    says it at once, not only after core refused the first start (ORCH-5113). A plain file read, never an error."""
+    try:
+        from orch import brake
+
+        rec = brake.paused(Path(root))
+    except Exception:  # noqa: BLE001 - no core in this Python, or an unreadable file: nothing to say
+        return None
+    if rec is None:
+        return None
+    return {"reason": _text(rec.get("reason"), 200).rstrip(". ")}
+
+
+def _waiting(ticket, d, held=None, watcher=True, stuck=False, paused=False):
     """Why no helper works on a started run right now (ORCH-277), or None while one works (the order or a crew
     ticket is Working) or when the order is no started run. {"kind", "task"?, "until"?, "why"?}; the page words it:
     you (a question or a result waits for the person), time (a ticket waits until a time), ticket (a crew ticket waits
-    on something else), held (core did not start the manager: the computer is busy, the helper limit ...), watcher
+    on something else), paused (automation is paused in this workspace, so nothing starts; "you" then carries
+    "paused": true, as an answer alone moves nothing on), held (core did not start the manager: the computer is busy, the helper limit ...), watcher
     (the workspace's Factory process is not running, so nothing wakes the manager; the summary adds the workspace's
     name so the page can say where it is started again), starting (the next stage is about to start), idle."""
     if d["phase"] != "started" or d["kind"] != "run" or d["shipped"] or ticket.get("status") == "dropped":
@@ -254,11 +274,14 @@ def _waiting(ticket, d, held=None, watcher=True, stuck=False):
     def title(slug):
         return _text(d["tasks"].get(slug, {}).get("title")) or None
 
+    you = {"kind": "you", "paused": True} if paused else {"kind": "you"}
     if d["open"] or _results(d) or _plain_questions(ticket):  # Factory's own superseded asks do not count
-        return {"kind": "you"}
+        return you
     for slug, t in crew:
         if _open_asks(t):
-            return {"kind": "you", "task": title(slug)}
+            return {**you, "task": title(slug)}
+    if paused and watcher:  # with the watcher off, turning automation on again would not move it on
+        return {"kind": "paused"}
     for task, t in [(None, ticket), *crew]:
         w = _waits_on(t)
         if w is None:
@@ -267,7 +290,9 @@ def _waiting(ticket, d, held=None, watcher=True, stuck=False):
         if w.get("kind") == "time" and isinstance(w.get("until"), str):
             return {"kind": "time", "task": name, "until": w["until"]}
         return {"kind": "ticket", "task": name}
-    if held:
+    if (
+        held and PAUSED_WORDS not in str(held.get("why")).lower()
+    ):  # a pause that is over is no reason any more
         return {"kind": "held", "why": _held_words(held.get("why")), "since": held.get("at")}
     if not watcher:
         return {"kind": "watcher"}
@@ -328,7 +353,7 @@ def _eta(d, proposal):
     return eta
 
 
-def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspace=None):
+def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspace=None, paused=False):
     """One order summary from a derived state `d`. `held`: the watcher's kept reason why core did not start the
     manager; `watcher`: whether the Factory watcher runs; `workspace`: this workspace's shown name."""
     leads = _lead(d)
@@ -387,7 +412,7 @@ def _summary(ticket, d, root=None, held=None, watcher=True, stuck=False, workspa
         "results": _results(d) if started_run else [],
         "reviews": _reviews(d) if started_run else [],
         "starting": _starting(d) if started_run else None,
-        "waiting": _waiting(ticket, d, held, watcher, stuck) if started_run else None,
+        "waiting": _waiting(ticket, d, held, watcher, stuck, paused) if started_run else None,
         "needs_helper": _needs_helper(root, ticket, phase, d.get("store")),
     }
     if out["waiting"] and out["waiting"]["kind"] == "watcher":
@@ -613,13 +638,14 @@ def _all(root):
     summaries, ok = [], set()
     held, on, stuck = watch.held(store), _watcher_on(root), watch.stuck(store)
     name = None if on else _workspace_name(root)  # read once, not once per order
+    paused = _paused(root) is not None
     for t in _order_tickets(tickets):
         try:
             d = _derive(root, store, t, tickets)
         except Refused as error:
             summaries.append(_broken(t, error))
             continue
-        summaries.append(_summary(t, d, root, held.get(t["id"]), on, t["id"] in stuck, name))
+        summaries.append(_summary(t, d, root, held.get(t["id"]), on, t["id"] in stuck, name, paused))
         ok |= d["decided_ok"]
     return summaries, ok, store, tickets, journal
 
@@ -673,6 +699,7 @@ def home(root):
         "autopilot": auto,
         "day_limit": _day_limit(root, store, tickets, journal),
         "watcher": on,
+        "paused": _paused(root),
         "workspace": _workspace_name(root),
     }
 
@@ -920,6 +947,7 @@ def order(root, order_id):
             watch.held(store).get(order_id),
             _watcher_on(root),
             order_id in watch.stuck(store),
+            paused=_paused(root) is not None,
         ),
         "proposal": proposal,
         "drafts": _drafts(store, order_id),

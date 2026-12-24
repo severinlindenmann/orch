@@ -613,7 +613,7 @@ def test_index_of_the_older_version_is_rebuilt_with_done_times(proj, run):
     ticketindex._KEPT.clear()  # as a new process
     rows = {r["id"]: r for r in ticketindex.rows(proj)}
     assert "done_at" in rows[a] and "closed_at" in rows[a]
-    assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION == 12
+    assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION == 13
 
 
 def test_index_of_version_7_is_rebuilt_with_the_space(proj, run):

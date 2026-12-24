@@ -920,16 +920,7 @@ def start_live(
     run = rec["run"]
     runs.keep_subscription(root, tid, run, subscription, by)  # ORCH-4396: before plan() builds the command
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
-    # never blocks a start: a screen the tool still shows is explained by check_starting
-    with contextlib.suppress(Exception):
-        from orch import worktrees
-
-        adapters.trust_folder(name, root)
-        if work != root:
-            adapters.trust_folder(name, work)
-        elif group := worktrees.group_for(root, tid):
-            # ORCH-5188: given to the tool with --add-dir (runs.store_access): untrusted, it asks about it
-            adapters.trust_folder(name, group, copy_of=root)
+    trust_start_folders(root, tid, name, work, (runs.read(root, tid) or {}).get("subscription"))
     hooks_path = runs.run_dir(root) / f"hooks-{run}.json"
     try:
         hooks = adapters.hooks_doc(name, run, root)
@@ -1348,8 +1339,12 @@ def switch_model(root: Path, tid: str, model: str, by: str, up: bool = True) -> 
     """The ticket moved up (or a person chose another model, up=False) while a live session runs: at its
     next turn end orch types the adapter's fixed model line, then the notice for one fixed message saying so
     (the reason stays in the history only: no caller's words go into the session). True when a live session
-    will switch; False when none runs or its tool cannot switch (then the next start uses the new model)."""
+    will switch; False when none runs or its tool cannot switch (then the next start uses the new model).
+    A one-step run cannot switch in the middle of its turn: after a move-up its wrapper takes the next turn
+    on the new model (runs.switch_next_turn, ORCH-5710); the answer here stays False."""
     if model not in modelpick.MODELS:
+        return False
+    if up and runs.switch_next_turn(root, tid, model):
         return False
     with runs.locked(root, tid):
         rec = runs.read(root, tid)
@@ -2649,7 +2644,16 @@ def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
     return _start_for_answer(root, tid, by, prepare=_goes_on_preparing(root, tid, q))
 
 
-def send(root: Path, tid: str, by: str, text: str, kind: str = "message", *, starts: bool = True) -> dict:
+def send(
+    root: Path,
+    tid: str,
+    by: str,
+    text: str,
+    kind: str = "message",
+    *,
+    pid: str | None = None,
+    starts: bool = True,
+) -> dict:
     """Queue a message for the agent. The words are always put into the ticket's pending input first and never
     typed into the session: only the fixed notice line is, and only when the tool is up and idle at its prompt
     (deliver). Starting up, first-run screens, a busy or waiting session: it stays queued and goes in at
@@ -2658,7 +2662,7 @@ def send(root: Path, tid: str, by: str, text: str, kind: str = "message", *, sta
     tickets.load(root, tid)
     if kind == "answer":
         text = _fit_answer(text, tid)
-    item = runs.pending_add(root, tid, by, kind, text, starts=starts)
+    item = runs.pending_add(root, tid, by, kind, text, pid=pid, starts=starts)
     rec = runs.read(root, tid)
     if not rec or runs.state(rec) != "alive":
         return {"id": item["id"], "delivered": 0, "queued": True, "state": "none"}
@@ -2827,15 +2831,16 @@ def stop_held(root: Path, tid: str, pending: list[str]) -> list[str]:
     return [i for i in held if i in pending]
 
 
-def _write_held(root: Path, tid: str, ids: list[str]) -> None:
-    """Hold these ids (none: remove the hold). Best effort: a hold that can not be written never breaks a
-    stop. Called under the ticket's run lock."""
+def _write_held(root: Path, tid: str, ids: list[str], stopped: bool = False) -> None:
+    """Hold these ids (none: remove the hold; stopped: keep the file with no ids, the mark that a person
+    stopped this helper, ORCH-5709). Best effort: a hold that can not be written never breaks a stop.
+    Called under the ticket's run lock."""
     path = _held_path(root, tid)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         if not _held_dir_ok(path):
             return
-        if ids:
+        if ids or stopped:
             runs._atomic(path, json.dumps({"ids": ids}) + "\n")
         else:
             path.unlink(missing_ok=True)
@@ -2851,15 +2856,49 @@ def clear_held(root: Path, tid: str) -> None:
             path.unlink(missing_ok=True)
 
 
+def _held_mark(root: Path, tid: str) -> dict | None:
+    """The stop-held file of a ticket: None when there is none, {} when it cannot be read."""
+    path = _held_path(root, tid)
+    if not (_held_dir_ok(path) and os.path.lexists(path)):
+        return None
+    try:
+        if not path.is_symlink() and path.is_file() and path.stat().st_size <= 100_000:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def person_stopped(root: Path, tid: str) -> bool:
+    """ORCH-5709: a person stopped this ticket's helper and no run began since."""
+    mark = _held_mark(root, tid)
+    return mark is not None and mark.get("ran") is not True
+
+
+def note_ran(root: Path, tid: str) -> None:
+    """ORCH-5709: a run that begins, however it was started, ends a person's earlier Stop: else a helper
+    that is gone after it would be hidden for good. The held input stays held (stop_held). Called under
+    the ticket's run lock."""
+    mark = _held_mark(root, tid)
+    if mark:
+        with contextlib.suppress(OSError):
+            runs._atomic(_held_path(root, tid), json.dumps({**mark, "ran": True}) + "\n")
+
+
 def stop(root: Path, tid: str, hold: bool = False) -> bool:
     """Stop the run on `tid`. `hold`: a person stopped it (`orch run stop`, also `--by focus`): the person's
-    input waiting now does not restart the ticket by itself (stop_held). Every other stop holds nothing."""
+    input waiting now does not restart the ticket by itself (stop_held). ORCH-5709: the hold file is kept
+    also when no input waits (no ids): it is the mark that a person stopped this helper, so nothing continues
+    the ticket by itself and no list names it as work that stopped, until a person starts it (clear_held).
+    Every other stop holds nothing."""
     with runs.locked(root, tid):  # the run we stop is the one that holds the claim now
         rec = runs.read(root, tid)
         if rec:
             if hold:
                 try:
-                    _write_held(root, tid, [i["id"] for i in runs.human_waiting(root, tid)])
+                    _write_held(root, tid, [i["id"] for i in runs.human_waiting(root, tid)], stopped=True)
                 except Exception:  # a corrupt queue never stops the stop
                     pass
             rec["stop_requested"] = tickets.now()
@@ -2894,7 +2933,10 @@ def interrupt(root: Path, tid: str) -> bool:
 def stop_hidden(root: Path) -> list[str]:
     """`orch stop`: also end the live sessions a person can not see in the ticket list: the hidden Chat
     (General) ticket's and those of tickets with waiting input (run/pending). Only an exact session name of
-    such a ticket, on this workspace's own socket. Best effort: returns the ids stopped."""
+    such a ticket, on this workspace's own socket. Best effort: returns the ids stopped.
+    ORCH-5709: waiting input is input no helper took yet. An input file stays for good once a ticket was
+    ever sent something, so going by the file alone ended every such ticket's working helper on each
+    `orch stop` and `orch restart`."""
     if tmux_bin() is None:
         return []
     ids: list[str] = []
@@ -2907,7 +2949,9 @@ def stop_hidden(root: Path) -> list[str]:
         ids += [t["id"] for t in tickets.sessions_of(root, "empty")]
     d = runs.run_dir(root) / "pending"
     with contextlib.suppress(OSError):
-        ids += [f.stem for f in sorted(d.glob("t_*.jsonl")) if f.is_file() and not f.is_symlink()]
+        for f in sorted(d.glob("t_*.jsonl")):
+            if f.is_file() and not f.is_symlink() and _input_waits(root, f.stem):
+                ids.append(f.stem)
     done = []
     for tid in dict.fromkeys(ids):
         try:
@@ -2916,6 +2960,14 @@ def stop_hidden(root: Path) -> list[str]:
         except Exception:  # noqa: BLE001 - one stuck session never keeps the others running
             continue
     return done
+
+
+def _input_waits(root: Path, tid: str) -> bool:
+    """Input for this ticket that no helper took yet. What cannot be read counts as waiting (as before)."""
+    try:
+        return bool(runs.undelivered(root, tid))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def stop_all(root: Path) -> list[str]:
@@ -3122,8 +3174,9 @@ def check_starting(
 
     Only the run's own wrapper passes `answered` (see watch_start): it then answers a harmless first-run
     screen (adapter live.screens with answer) by sending those keys to this run's own pane, at most once per
-    screen per run. A folder-trust screen is answered only for the folder set up with `orch init` (its
-    consent), and only when the screen names that folder. A login or any other screen is never answered.
+    screen per run. A folder screen (trust this folder, add this folder) is answered only in a workspace set
+    up with `orch init` (its consent), and only when the screen names a folder orch set up for this run
+    (_names_own_folder). A login or any other screen is never answered.
     The tool's own hooks set the state again once it is up."""
     tid, run = rec["ticket"], rec["run"]
     try:
@@ -3140,7 +3193,10 @@ def check_starting(
         if answered is None or scr["what"] in answered:
             scr = None  # the wrapper answers it (or already did: the tool is still redrawing)
         elif not scr.get("folder") or _names_own_folder(
-            root, pane.stdout, runs.workdir_for(root, rec, rec.get("ticket"))
+            root,
+            pane.stdout,
+            runs.workdir_for(root, rec, rec.get("ticket")),
+            rec.get("ticket") if scr["folder"] == "added" else None,
         ):
             for i, k in enumerate(scr["answer"]):
                 if i:
@@ -3185,13 +3241,53 @@ def _note_screen(root: Path, tid: str, run: str) -> None:
             runs._write(root, cur)
 
 
-def _names_own_folder(root: Path, text: str, work: Path | None = None) -> bool:
+def _names_own_folder(root: Path, text: str, work: Path | None = None, added_for: str | None = None) -> bool:
+    """The screen names a folder orch itself set up for this run: the folder it works in, or with `added_for`
+    (a ticket; the screen asks about an added folder, ORCH-5695) only that ticket's own copy folder, which
+    orch made and hands to the tool as an added folder. Any other folder on the screen is the person's to
+    answer."""
     if not adapters.orch_folder(root):
         return False
-    work = work or root
+    own = work or root
+    if added_for is not None:
+        from orch import worktrees
+
+        own = worktrees.group_for(root, added_for)
+        if own is None:
+            return False
     lines = [ln.strip() for ln in text.splitlines()]
     joined = lines + [a + b for a, b in zip(lines, lines[1:], strict=False)]  # a long path may wrap
-    return bool({str(work), str(work.resolve())} & set(joined))  # the whole line, not a part of a path
+    return bool({str(own), str(own.resolve())} & set(joined))  # the whole line, not a part of a path
+
+
+def trust_start_folders(root: Path, tid: str, name: str, work: Path, sub: dict | None = None) -> list[str]:
+    """Before a live start: every folder orch hands to the tool is marked trusted where the tool looks for it
+    (adapters.trust_folder), so the helper never stops on the tool's trust question for a folder orch set up:
+    the workspace, the copy the run works in, and the ticket's own copy folder that goes in as an added
+    folder (ORCH-5188). ORCH-5695: a run on a stored subscription reads the account's own tool folder, not
+    the usual one, so the same goes in there too. Never blocks a start: a screen the tool still shows is
+    answered or explained by check_starting. Returns what trust_folder said, for tests."""
+    from orch import acctrun, worktrees
+
+    homes: list[dict | None] = [None]
+    with contextlib.suppress(Exception):
+        var = ((adapters.load(name, root).get("live") or {}).get("trust") or {}).get("dir_env")
+        if var and sub:
+            homes += [{var: str(d)} for d in acctrun.own_folders(name, sub, root)]
+    folders: list[tuple[Path, Path | None]] = [(root, None)]
+    with contextlib.suppress(Exception):
+        if work != root:
+            folders.append((work, None))
+        elif group := worktrees.group_for(root, tid):
+            folders.append((group, root))  # given to the tool with --add-dir (runs.store_access)
+    said = []
+    for env in homes:
+        for folder, copy_of in folders:
+            try:
+                said.append(adapters.trust_folder(name, folder, env, copy_of=copy_of))
+            except Exception:
+                said.append("skipped")
+    return said
 
 
 def watch_start(root: Path, tid: str, run: str, name: str, proc: subprocess.Popen) -> list[str]:
