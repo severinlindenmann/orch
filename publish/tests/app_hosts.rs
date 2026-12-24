@@ -397,13 +397,7 @@ async fn private_app_on_its_own_host_keeps_its_own_token_parameter() {
     assert_eq!(d.status, 200, "{}", d.text());
     let tok = d.json()["view_token"].as_str().unwrap().to_string();
     // the right view link is redeemed: cookie set, only that parameter leaves the address
-    let r = on_host(
-        &t,
-        "GET",
-        &format!("/page?token=abc&token={tok}&x=1"),
-        &[],
-    )
-    .await;
+    let r = on_host(&t, "GET", &format!("/page?token=abc&token={tok}&x=1"), &[]).await;
     assert_eq!(r.status, 302);
     assert_eq!(
         r.headers["location"],
