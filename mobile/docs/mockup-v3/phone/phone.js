@@ -379,7 +379,7 @@ function msgHTML(c, m, tail = 'tail', first = true) {
     cls = 'w-hasatt';
   }
   let after = '';
-  if (m.tick === 'fail') after = `<div class="w-after w-bad">Not sent${m.why ? ' · ' + esc(m.why) : ''}<button data-act="retry" data-id="${m.id}">Retry</button></div>`;
+  if (m.tick === 'fail') after = `<div class="w-after w-bad">Not sent${m.why ? ' · ' + esc(m.why) : ''}<button data-act="retry" data-id="${m.id}">Try again</button></div>`;
   if (m.tick === 'wait' && tail) after = `<div class="w-after">${ic('clock', 'w-pi')}Waiting to send</div>`;
   return `<div class="w-m ${out ? 'out' : 'in'} ${tail}" data-i="${c.msgs.indexOf(m)}" ${m.at ? `data-at="${m.at}"` : ''}>${grpAv(c, m, tail)}<div class="w-bb ${cls}">${inner}</div>${after}</div>`;
 }
@@ -1004,7 +1004,7 @@ const INDEX = [
   ['9 · Chat info', [['Chat info', '#/info/fern-20'], ['Media', '#/media/fern-20/media'], ['Files', '#/media/fern-20/files'], ['Links', '#/media/fern-20/links'], ['Chat info, four members', '#/info/mgmt-22']]],
   ['10 · New chat', [['Pick workspace', '#/new'], ['Talk, before', '#/new/fern/talk'], ['Talk, screen stays on', '#/new/fern/talk?rec=1'], ['Talk, after Stop: nothing sent yet', '#/new/fern/talk?rec=done'], ['Type, field on keyboard', '#/new/fern/type']]],
   ['11 · Voice message', [['Voice message with its words', '#/chat/fern-20?at=voice']]],
-  ['12 · Offline', [['Message and photo waiting to send', '#/chat/bh-4'], ['Not sent: a refused message, Retry', '#/chat/fern-21']]],
+  ['12 · Offline', [['Message and photo waiting to send', '#/chat/bh-4'], ['Not sent: a refused message, Try again', '#/chat/fern-21']]],
   ['13 · Empty', [['Workspace without chats', '#/ws/pers'], ['Search without hits', '#/search?q=zebra']]],
   ['14 · Settings', [['Settings', '#/settings'], ['Add workspace (invite link)', '#/settings/add'], ['Voice language', '#/settings/language']]],
   ['15 · Long messages', [["Today's style (no summary, folded by the app)", '#/chat/orch-2301?at=top'], ['With a summary', '#/chat/orch-rule?at=top'],

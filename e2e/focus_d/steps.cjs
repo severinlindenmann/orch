@@ -1158,8 +1158,13 @@ async function staysOpen(page, dash, width) {
   // ORCH-1616 (owner): the Review badge, the Review heading and what the page lists are one number
   const nums = await page.evaluate(() => {
     const badge = document.querySelector('.sidebar a[href="#review"] .count, #tabbar [data-tab="review"] .count, .tabbar a[href="#review"] .count');
-    const line = /(\d+) things? (?:needs?|waits?)/.exec(  // ORCH-2316 (R2 A): "N things need you."
-      document.querySelector('main [data-key="heading"]')?.innerText || '');
+    const head = document.querySelector('main [data-key="heading"]');
+    // ORCH-5059: "3 answers get work moving again. The other 2 can wait." (or "One other can wait."): the two add up
+    const moving = head ? /(\d+) answers? gets? work moving again\.(?: (One) other can wait\.| The other (\d+) can wait\.)?/.exec(head.innerText || '') : null;
+    const line = moving ? [null, Number(moving[1]) + (moving[2] ? 1 : Number(moving[3] || 0))]
+      : head ? /(\d+) things? (?:needs?|waits?)/.exec(head.innerText || '')  // ORCH-2316 (R2 A): "N things need you."
+      // ORCH-4905: on a phone the number stands in the row above the card ("2 of 4 need you", "1 needs you", "2 of 4" beside Undo)
+      : /(\d+)(?: needs? you)?$/.exec((document.querySelector('.review-bar-list .meta')?.textContent || '').trim());
     const extra = document.querySelectorAll('[data-key="review-extra"] .card-row').length;
     const cards = Number(document.querySelector('[data-review-queue]')?.dataset.reviewTotal || 0);  // O-05: every waiting card, not only the five rows shown
     return { badge: Number(badge?.textContent || 0), line: line ? Number(line[1]) : 0, listed: extra + cards };

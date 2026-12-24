@@ -107,9 +107,15 @@ def items(root: Path) -> list[dict]:
         if p["kind"] == "file":
             row = led["files"].get(p["id"], {})
             key = keys.get(p["id"])
-            if not isinstance(key, str) or not key or publish._is_past(row.get("expires_at")):
+            name = names.get(p["id"]) or row.get("name")
+            plain = row.get("raw") is True and bool(name)  # a plain link has no key (ORCH-5069)
+            if not (plain or isinstance(key, str) and key) or publish._is_past(row.get("expires_at")):
                 continue
-            title = _title(names.get(p["id"]) or row.get("name"), "Shared file", root)
+            title = _title(name, "Shared file", root)
+            if plain:
+                url = publish.plain_url(base, p["id"], name)
+                out.append({"kind": "file", "title": title, "url": url})
+                continue
             out.append({"kind": "file", "title": title, "url": f"{base}/f/{p['id']}#k={key}"})
         else:
             a = apps.get(p["id"])

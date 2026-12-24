@@ -53,11 +53,11 @@ def test_owner_rules_and_order_with_history(cli, fake_switcher, ws):
         {"value": 70, "unit": "%", "period": "week"},
     ]
     _code, out, _ = cli("list")
-    assert "2. TEAMCO (on): 92% per 5 hours, 70% per week" in out
+    assert "2. TEAMCO (on): stops at 92% (5 hours), 70% (week)" in out
     assert "1. first (on, in use)" in out and "5 hours 97% used" in out
     h = store.history(ws)[0]
     assert h["who"] == "human:owner" and h["what"] == "order 3 to 2" and (h["before"], h["after"]) == (3, 2)
-    h = next(x for x in store.history(ws) if x["what"] == "limit 70% (week)")
+    h = next(x for x in store.history(ws) if x["what"] == "stops at 70% (week)")
     assert h["before"]["limits"] == [{"value": 92, "unit": "%", "period": "5h"}]
     assert h["after"]["limits"][1]["value"] == 70
 
@@ -80,8 +80,8 @@ def test_any_number_is_a_limit(cli, fake_switcher, ws, value):
         (("limit", "nobody", "50"), "No account called 'nobody'"),
         (("limit", "second", "50", "--period", "fortnight"), "not a period"),
         (("limit", "second", "50", "--end", "2020-01-01"), "already passed"),
-        (("limit", "second", "none"), "no week limit"),
-        (("period", "second", "week"), "no limit yet"),
+        (("limit", "second", "none"), "no week stop"),
+        (("period", "second", "week"), "no stop yet"),
         (("order", "second", "x"), "not a place"),
         (("order", "second", "9"), "from 1 to 3"),
         (("order", "second", "0"), "from 1 to 3"),
@@ -115,7 +115,7 @@ def test_period_on_and_off_and_nothing_changed(cli, fake_switcher, ws):
     code, d = jrun(cli, "period", "first", "5h")
     assert code == 2 and "--of" in d["error"]
     code, d = jrun(cli, "period", "first", "5h", "--of", "week")
-    assert code == 2 and "already has a 5 hours limit" in d["error"]
+    assert code == 2 and "already has a 5 hours stop" in d["error"]
     code, d = jrun(cli, "off", "second")
     assert code == 0 and d["changed"] and d["account"]["on"] is False
     code, d = jrun(cli, "off", "second")
@@ -419,8 +419,10 @@ def test_a_limit_past_80_percent_is_one_warning_with_the_fix_on_the_command_line
     from orch_usage import cli as c
     from orch_usage import page
 
-    code, d = jrun(cli, "list")  # first: 97% of the 5 hours, no own limit; nothing is off
-    want = "first is at 97% of its 5-hour limit. Fix: wait until it resets ("
+    back = "2099-01-01T12:00:00+00:00"  # the windows are still running
+    fake_switcher.answer(switcher_data(second=(100.0, 78.0), third=(100.0, 44.0), back=back))
+    code, d = jrun(cli, "list")  # first: 97% of the 5 hours, no own limit; no other has room, nothing is off
+    want = "first used 97% of its 5 hours. Fix: wait until it resets ("
     assert (
         code == 0
         and d["near"].startswith(want)
@@ -431,10 +433,16 @@ def test_a_limit_past_80_percent_is_one_warning_with_the_fix_on_the_command_line
     assert f"Warning: {d['near']}" in out.splitlines()
     assert page.build(c.gather(ws), ws)["near"] == d["near"]  # the page's banner: the same words
 
+    fake_switcher.answer(switcher_data(second=(0.0, 78.0), third=(100.0, 44.0), back=back))
+    assert jrun(cli, "list")[1]["near"].endswith(
+        "Fix: turn switching on with orch usage switching on (second has room)"
+    )
     jrun(cli, "off", "second", "--by", "human:owner")
     assert jrun(cli, "list")[1]["near"].endswith("Fix: turn another account on with orch usage on second")
 
-    fake_switcher.answer(switcher_data(first=(10.0, 10.0), second=(0.0, 10.0), third=(23.0, 44.0)))
+    fake_switcher.answer(
+        switcher_data(active=3, first=(100.0, 10.0), second=(0.0, 10.0), third=(23.0, 44.0), back=back)
+    )  # work runs on TEAMCO: the full account next to it is no warning
     assert jrun(cli, "list")[1]["near"] is None
     assert "Warning:" not in cli("list")[1]
 
@@ -443,7 +451,7 @@ def test_a_limit_past_80_percent_is_one_warning_with_the_fix_on_the_command_line
     )  # 44 of 50 = 88% of its own limit
     got = jrun(cli, "list")[1]
     assert got["near"] == (
-        "TEAMCO used 44% of its own weekly limit of 50%. Fix: raise it with orch usage limit TEAMCO 100% --period week"
+        "TEAMCO used 44% of its week and stops at 50%. Fix: raise it with orch usage limit TEAMCO 100% --period week"
     )
     assert (
         got["near_fix"]["period"] == "week" and got["near_fix"]["value"] == "100%"

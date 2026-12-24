@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { recorder, where } = require('../clickthrough/run.cjs');
+const { recorder, where, runEnv } = require('../clickthrough/run.cjs');
 
 const BASE = 'http://127.0.0.1:1';
 function fakePage() {
@@ -37,6 +37,19 @@ test('a 404 of another add-on or another address is still an error', () => {
   page.consoleError(NOT_FOUND);
   assert.equal(rec.errors.length, 2);
   assert.match(rec.errors[0], /404 GET \/api\/addon\/automation/);
+});
+
+test('a preparation put off on a busy computer (422) is no error; a refused Start still is (ORCH-4837)', () => {
+  const page = fakePage(), rec = recorder(page, BASE);
+  const refused = args => {
+    page.emit('response', { status: () => 422, url: () => BASE + '/api/act', text: async () => 'busy',
+      request: () => ({ method: () => 'POST', headers: () => ({}), postData: () => JSON.stringify({ op: 'run.start', args }) }) });
+    page.consoleError('Failed to load resource: the server responded with a status of 422 (Unprocessable Content)');
+  };
+  refused({ ticket: 't_1', prepare: true });
+  assert.deepEqual(rec.errors, []);
+  refused({ ticket: 't_1' });
+  assert.equal(rec.errors.length, 1);
 });
 
 test('a failed step names the line of the click-through it waited on', () => {
@@ -88,6 +101,26 @@ test('more failures than the limit are a real break: none is tried again', async
   assert.equal(fresh, 0);
   assert.equal(results.filter(r => r.problems.length).length, 3);
   assert.match(log.join('\n'), /3 click-throughs failed: more than 2/);
+});
+
+test('five failures get a second try, one that fails twice stays red; nine are a real break (ORCH-4837)', async () => {
+  const { verdict } = require('../clickthrough/run.cjs');
+  const todo = n => Array.from({ length: n }, (_, i) => ct(`w${i}.cjs`));
+  const run = async (n, broken) => {
+    const tried = [];
+    const { results, secondTry } = await runAll(todo(n), { first: async c => fail(c), log: () => {},
+      fresh: async c => { tried.push(c.file); return broken.includes(c.file) ? fail(c) : pass(c); } });
+    return { tried, secondTry, v: verdict(results, null) };
+  };
+  const chance = await run(5, []);
+  assert.equal(chance.tried.length, 5, 'all five are tried again');
+  assert.equal(chance.v.code, 0);
+  const real = await run(5, ['w2.cjs']);
+  assert.equal(real.secondTry.length, 4);
+  assert.equal(real.v.code, 1, 'the run is red');
+  assert.deepEqual(real.v.failed.map(r => r.c.file), ['w2.cjs']);
+  const broken = await run(9, []);
+  assert.deepEqual([broken.tried.length, broken.v.code], [0, 1]);
 });
 
 test('a known unsteady failure does not count toward the limit and is not tried again (ORCH-1629, ORCH-1652)', async () => {
@@ -427,4 +460,28 @@ test('browserSlot waits for the holder child to say "held", and never runs on Gi
   assert.equal(await browserSlot({ spawnIt: () => { throw new Error('must not start'); }, env: { RUNNER_ENVIRONMENT: 'github-hosted' } }), null);
   const failing = await browserSlot({ spawnIt: () => { throw new Error('no python3'); }, log: () => {}, env: {} });
   assert.equal(failing, null, 'no python3: the run goes on without a slot');
+});
+
+test('the demo workspace never holds a start back because the computer is busy (ORCH-4802)', () => {
+  assert.equal(runEnv(path.join('x', 'y')).ORCH_NO_LOAD_HOLD, '1');
+});
+
+test('a start that may be refused is forgiven once, and only for that reason (ORCH-4802)', async () => {
+  const REFUSED = 'Failed to load resource: the server responded with a status of 422 (Unprocessable Content)';
+  const page = fakePage(), rec = recorder(page, BASE);
+  const refuse = text => {
+    page.emit('response', { status: () => 422, url: () => BASE + '/api/act', text: async () => text,
+      request: () => ({ method: () => 'POST', headers: () => ({ 'x-orch-op': 'run.start' }), postData: () => '' }) });
+    page.consoleError(REFUSED);
+  };
+  rec.mayRefuse.set('run.start', /is prepared when a helper is free/);
+  refuse('PIL-5 is prepared when a helper is free: the disk is almost full');
+  await new Promise(setImmediate);
+  assert.deepEqual(rec.errors, []);
+  refuse('PIL-5 is prepared when a helper is free: the disk is almost full');  // a second one counts
+  assert.equal(rec.errors.length, 1);
+  rec.mayRefuse.set('run.start', /is prepared when a helper is free/);
+  refuse('No helper is set yet');
+  await new Promise(setImmediate);
+  assert.match(rec.errors.at(-1), /refused for another reason: No helper/);
 });

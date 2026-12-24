@@ -207,7 +207,7 @@
       "type": "array",
       "maxItems": 32,
       "items": { "$ref": "#/$defs/session" },
-      "description": "Optional. Agent sessions that worked on this ticket, one entry per agent and machine (host). A new run resumes the entry whose agent and host match; otherwise it starts fresh. No age limit. The gitignored run record (run.schema.json) holds only the claim."
+      "description": "Optional. Agent sessions that worked on this ticket, one entry per agent and machine (host). A new run resumes the entry whose agent and host match, unless it has `ended` or was idle for over a day (ORCH-4721); otherwise it starts fresh. The gitignored run record (run.schema.json) holds only the claim."
     },
     "runs": {
       "type": "array",
@@ -506,6 +506,9 @@
         },
         "action": { "type": "object", "description": "Optional, opaque to the core: data the asking add-on needs to act on the answer." },
         "check": { "type": "string", "pattern": "^c[0-9]{1,4}$", "description": "Optional. The checklist item this question belongs to." },
+        "checks": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "type": "string", "pattern": "^c[0-9]{1,4}$" }, "description": "Optional (ORCH-4722). All checklist items of one won't-do question about several ('Mark steps c2 and c3 as won't do?'); `check` is the first of them. A yes marks each. Part of the question digest when present. Older orch versions ignore it: their yes marks none." },
+        "previewed": { "const": true, "description": "Optional (ORCH-4792). The phone card showed more than the question holds (orch ask --phone --preview or --scope), so its answer never counts for the same question asked again. Not part of the question digest." },
+        "device": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Optional (ORCH-4722), with via phone: the name of the paired phone the answer came from, as this workspace's phone list has it. Display text only, never an identity (`answered_by` is)." },
         "group": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Optional, card questions only (orch ask --group). A short name for cards that belong together; the Review page shows them as one set with its own count. Not part of the card or its digest." },
         "links": { "type": "array", "maxItems": 5, "description": "Optional, card questions only (orch ask --ref 'Label=URL'). Links shown beside the card (a mockup, a reference); part of the question digest when present.", "items": { "type": "object", "required": ["label", "url"], "additionalProperties": false, "properties": { "label": { "type": "string", "minLength": 1, "maxLength": 60 }, "url": { "type": "string", "pattern": "^https?://" } } } },
         "card": { "type": "object", "description": "Optional (Review stack). What the person is shown: kind (draft|check|link|choice|plan), title, why, need, then, ok_label, signs, open, preview (page|img|doc|table|compare|options; options may carry before = how it is today, shown beside them and not sent to the phone). File references point into reviewed/<sha12>/.", "required": ["kind", "title"], "properties": { "kind": { "enum": ["draft", "check", "link", "choice", "plan"] }, "title": { "type": "string" } } },
@@ -513,6 +516,11 @@
         "decision": { "type": "object", "description": "Optional (Review stack), set when answered. action (approve|use|use_with_changes|send_back|dont|none_of_these), picked, allows, changes[], words{text,voice[]}, pins[], summary (the one plain line that is also `answer`), replaces (an earlier entry this one answers again), replaced_by (set later on the old entry; never part of the signed binding).", "required": ["action", "summary"], "properties": { "action": { "enum": ["approve", "use", "use_with_changes", "send_back", "dont", "none_of_these"] }, "picked": { "type": ["string", "null"] }, "allows": { "type": ["string", "null"] }, "changes": { "type": "array", "items": { "type": "string" } }, "words": { "type": "object" }, "pins": { "type": "array", "items": { "type": "object" } }, "summary": { "type": "string" }, "replaces": { "type": ["string", "null"] }, "replaced_by": { "type": ["string", "null"] } } },
         "at": { "$ref": "#/$defs/time", "description": "Optional (Review stack). When the decision was made." },
         "owner_only": { "type": "boolean", "const": true, "description": "Optional (ORCH-425). The owner undid an answer the Reviewer or Away mode gave (orch review undo): the question waits for the owner and is never answered for them again." },
+        "itself": {
+          "type": "object", "additionalProperties": false,
+          "properties": { "stays": { "type": "boolean" }, "over": { "$ref": "#/$defs/time" }, "why": { "type": "string", "maxLength": 120 } },
+          "description": "Optional (ORCH-4904). orch or an add-on did the suggested thing without asking: the question was written already answered (options: the answer taken, the way back) and is one line under Answered on Review. A person's click on the way back (orch review undo <ticket> <question>) replaces the answer; `over`/`why`: it can no longer be taken. stays: listed until it is over, not only on its day. Never set from an incoming message."
+        },
         "taken_back": {
           "type": "object", "additionalProperties": false, "required": ["at", "by", "reason"],
           "properties": { "at": { "$ref": "#/$defs/time" }, "by": { "$ref": "#/$defs/who" }, "reason": { "type": "string", "minLength": 1, "maxLength": 300 } },
@@ -552,7 +560,9 @@
         "agent": { "$ref": "#/$defs/agent_name" },
         "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$", "description": "The agent tool's own session id. Never starts with '-' (it is passed as a command argument)." },
         "host": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$", "description": "Host name of the machine where the session lives; resume only on the same host." },
-        "last_used": { "$ref": "#/$defs/time" }
+        "last_used": { "$ref": "#/$defs/time" },
+        "ended": { "$ref": "#/$defs/time", "description": "Optional. The ticket was finished after this session worked on it: the next run starts fresh (ORCH-4721)." },
+        "picked": { "type": "boolean", "description": "Optional. A person picked this conversation to go on with: the next run continues it even when it is old or the ticket was finished." }
       }
     }
   }
