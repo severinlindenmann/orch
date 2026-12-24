@@ -2,8 +2,8 @@
 // usage: PW_DIR=<node_modules dir> node mkt_dash.cjs dash <dashboard url> <sign-in link> <shots dir> <plan json>
 //        PW_DIR=<node_modules dir> node mkt_dash.cjs text <shots dir> <name> <text file>
 // dash: the plan is [{name, label, tier}] in order. For each: Add on its row (the add list opens with it ticked, Add,
-// Yes; a built-in one that is here but off: its switch), its switch is on, its page opens (#addon/<name>, when it has one), then it goes again: Remove (From orch) or
-// its switch off (Built in: no Remove). Pictures of the list and of each step at 1280 and 390. Prints one JSON line.
+// Yes; a built-in one that is here but off: its switch), its switch is on, its page opens (#addon/<name>, when it has
+// one), then it goes again: Remove (From orch) or its switch off (Built in: no Remove). Pictures of the list and of each step at 1280 and 390. Prints one JSON line.
 // text: a CLI transcript drawn as a page, pictures at 1280 and 390 (the CLI half of the journeys).
 const path = require('path');
 const fs = require('fs');
@@ -82,6 +82,8 @@ async function dash(base, launch, dir, plan) {
     await add.or(off).first().waitFor({ timeout: WAIT });
     if (a.tier === 'built-in' && await off.count()) {
       await off.click();
+      await page.locator('dialog[open]').getByRole('button', { name: 'Turn on', exact: true }).click();
+      for (const end = Date.now() + RUN; (await off.getAttribute('aria-checked').catch(() => '')) !== 'true' && Date.now() < end;) await page.waitForTimeout(1000);
     } else {
       await add.click();
       const dlg = page.locator('dialog[open]');
