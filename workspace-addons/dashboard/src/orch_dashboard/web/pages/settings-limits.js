@@ -197,13 +197,13 @@ function askWhenCard(settings) {
       h('div', {className:'acts'}, settingsText('button', {type:'button', className:'btn sm primary', 'data-action':'ask-when-save', 'data-key':'set-ask-save', disabled:busy}, 'Save'),
         settingsText('button', {type:'button', className:'btn sm ghost', 'data-action':'ask-when-cancel', 'data-key':'set-ask-cancel'}, 'Cancel')))
     : h('ul', {className:'stack', 'data-key':'set-ask-list'}, a.lines.map(l => settingsText('li', {}, l)));
+  const reset = a.own ? settingsText('button', {type:'button', className:'btn ghost sm', 'data-action':'ask-when-reset', 'data-key':'set-ask-reset', disabled:busy}, 'Back to orch’s default list') : null;
   return namedSection('ask-when', 'When helpers ask you', h('div', {className:'card', 'data-key':'settings-card-ask-when'},
-    h('div', {className:'card-row'}, h('div', {className:'grow'},
+    h('div', {className:'card-row' + (bad ? ' ad-row' : '')}, h('div', {className:'grow'},
       settingsText('p', {className:'meta', 'data-key':'set-ask-whose'}, bad ? 'Your own list, but it cannot be shown here.' : a.own ? 'Your list. Helpers ask you before a step that is:' : 'orch’s default list. Helpers ask you before a step that is:'),
       body, settingsText('p', {className:'meta'}, 'Only you. A helper may only propose a line.'), settingsSaving('askwhen')),
-      (slAskEditing && !bad) || snapshot ? null : h('div', {className:'acts'},
-        bad ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-action':'ask-when-edit', 'data-key':'set-ask-open', disabled:busy}, 'Edit'),
-        a.own ? settingsText('button', {type:'button', className:'btn ghost sm', 'data-action':'ask-when-reset', 'data-key':'set-ask-reset', disabled:busy}, 'Back to orch’s default list') : null))));
+      snapshot ? null : bad ? reset : slAskEditing ? null : h('div', {className:'acts'},
+        settingsText('button', {type:'button', className:'btn outline sm', 'data-action':'ask-when-edit', 'data-key':'set-ask-open', disabled:busy}, 'Edit'), reset))));
 }
 function askWhenEdit(on) { slAskEditing = on; render(); document.querySelector(on ? '[data-key="set-ask-text"]' : '[data-key="set-ask-open"]')?.focus(); }
 async function askWhenSave() {
