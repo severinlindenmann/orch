@@ -74,7 +74,7 @@
   "agent": 1
  },
  "workspace/src/orch/adapters.py": {
-  "agent": 6,
+  "agent": 5,
   "agents": 2
  },
  "workspace/src/orch/addons.py": {
