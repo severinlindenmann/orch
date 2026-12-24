@@ -2070,6 +2070,7 @@ def _record_general(root: Path, msg: dict, text: str, body: dict, reply_to, refs
 
 
 PROPOSAL_OPTIONS = ["make", "not_now"]
+PROPOSAL_NOT_NOW = "ticket proposal: not now"  # the note of a used "not_now" answer (onesend.device_answer)
 
 
 def _send_proposal(
@@ -2588,7 +2589,7 @@ def _apply_proposal_answer(root: Path, msg: dict, asked: dict) -> tuple[str, str
         if state == "open":
             _set_asked(root, mid, done="not_now")
             line(f'Not now, from the phone: the ticket proposal "{title}"')
-            return "ticket proposal: not now", None
+            return PROPOSAL_NOT_NOW, None
         line(f'A phone answer to the ticket proposal "{title}" came too late and was ignored')
         return "ignored: the ticket proposal was already decided", None
     reserve = {"answer": answer_id, "id": new_id(), "created_at": tickets.now()}
