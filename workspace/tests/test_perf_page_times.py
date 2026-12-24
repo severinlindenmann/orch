@@ -99,6 +99,15 @@ def _develop_files(tmp_path):
     return paths
 
 
+def test_a_page_that_is_not_there_is_no_fast_page():
+    """The Live row opened '#live', no page of the dashboard: it timed "Page not found" every night."""
+    root = Path(__file__).resolve().parents[2]
+    script = (root / "e2e" / "perf" / "measure_dash.cjs").read_text(encoding="utf-8")
+    app = (root / "workspace-addons/dashboard/src/orch_dashboard/web/app.js").read_text(encoding="utf-8")
+    assert "'#live'" not in script
+    assert "'data-key':'not-found'" in app and '[data-key="not-found"]' in script  # the page's own mark
+
+
 def test_the_blocked_queue_groups_pass_against_develops_three_newest_runs(tmp_path):
     pt = _page_times()
     first, *also = _develop_files(tmp_path)
