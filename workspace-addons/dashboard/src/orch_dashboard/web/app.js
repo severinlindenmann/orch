@@ -841,7 +841,11 @@ function render(arrived = new Set()) {
         {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question'), compact, fill:host.dataset.fill === '1', row:compact ? host.closest('[data-need-row]') : undefined});
     }
   });
-  if (typeof mountHomeResult === 'function') main.querySelectorAll('[data-result]').forEach(host => { if (!mounts.has(host)) mountHomeResult(host); });
+  if (typeof mountHomeResult === 'function') main.querySelectorAll('[data-result]').forEach(host => {
+    const old = mounts.get(host);
+    if (old?.stale?.(reviewCardOf(host.dataset.result))) { old.destroy(); mounts.delete(host); }
+    if (!mounts.has(host)) mountHomeResult(host);
+  });
   const shown = shownAddon();
   if (shown) {
     if (activeAddon !== shown) startAddon(shown);

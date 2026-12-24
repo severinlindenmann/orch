@@ -33,6 +33,12 @@ function searchGroups(q, src) {
   }
   return out.filter(g => g.rows.length);
 }
+// What a Needs you row without a question says and opens. A result the Reviewer left for the person (stopped:
+// reviewer:unsure) is a result to check, as on Home and Review: no work stopped there.
+function searchNeed(item, title) {
+  const check = !item.start && (!item.stopped || item.stopped === 'reviewer:unsure');
+  return {check, label:check ? title + ' is ready to check' : item.stopped ? title + ': the work stopped' : title + ': the helper could not start'};
+}
 // The number of helpers at work, for the Live row of the menu ("2 working"); 0 when Live has no list yet.
 // ORCH-4161: the core's one count (state.counts.working) when the page has it, the very number of Live and Monitor.
 function searchWorking(sessions, counts) {
@@ -41,7 +47,7 @@ function searchWorking(sessions, counts) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {searchGroups, searchHit, searchWorking, SEARCH_MAX};
+  module.exports = {searchGroups, searchHit, searchNeed, searchWorking, SEARCH_MAX};
 } else {
   (() => {
     const key = t => window.DashHelpers?.ticketKey?.(t) || '';
@@ -53,8 +59,7 @@ if (typeof module === 'object' && module.exports) {
         const t = ticketOf(i.ticket);
         if (!t) return null;
         const q = i.question ? array(t.questions).find(x => x && x.id === i.question) : null, title = clean(t.title) || 'Ticket';
-        const label = q ? clean(q.text) || title : i.stopped ? title + ': the work stopped' : i.start ? title + ': the helper could not start' : title + ' is ready to check';
-        const check = !q && !i.stopped && !i.start;
+        const need = q ? null : searchNeed(i, title), label = q ? clean(q.text) || title : need.label, check = !!need?.check;
         return {id:'need-' + n, label, key:key(t), words:title, kind:check ? 'check' : 'question', href:check ? '#review' : '#ticket/' + encodeURIComponent(t.id)};
       }).filter(Boolean);
     }
