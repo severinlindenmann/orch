@@ -37,6 +37,9 @@ ON_THE_NEXT_LINE = [
     f"password = {D3}\\\n\n  {PASSWORD}\n{D3}",  # a backslash, then a blank line
     f"password = {D3}\n<your password>\n{PASSWORD}\n{D3}",  # a placeholder line first
     f"token = {D3}\n$API_TOKEN\n\n{RANDOM}{D3}",
+    f"password = {D3}\n" + "\n" * 60 + f"{PASSWORD}\n{D3}",  # far down: a block has no cap
+    f"password = {D3}\n<your password>\\{D3}\n{PASSWORD}\n{D3}",  # an escaped quote closes nothing
+    f"password = {D3}<your password>\\{D3}{PASSWORD}{D3}",
 ]
 FILE_NAMES = ["config.toml", "notes.md", "notes.txt", ".env", ".env.example"]
 

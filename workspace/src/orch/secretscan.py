@@ -903,7 +903,8 @@ def _value_shape(value: str) -> bool:
     if (m := _TRIPLE.match(v)) is not None:
         # password = """hunter2""": a text in three quotes (TOML, Python) is the value it holds, closed on
         # its line or not (ORCH-5604). An empty one, or one that opens a block, holds none on this line.
-        return not _names_a_value(v[m.end() :].split(m.group(1), 1)[0].strip().rstrip("\\"))
+        end = _triple_end(v, m.group(1), m.end())
+        return not _names_a_value(v[m.end() : end if end >= 0 else len(v)].strip().rstrip("\\"))
     if (q := _quoted(v)) is not None:
         if not q[0] and _DOUBLED.match(v) is not None:
             return _value_shape(v[2:])  # ""hunter2"": the shell joins it to hunter2 (ORCH-2571)
@@ -998,7 +999,21 @@ _TRIPLE_OPEN = re.compile(
     r"""(?<![\w.-])([\w.-]++)["'`\]]*+\s*+(?:=>|:=|[?+]?=|:)\s*+"""
     r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})[ \t\r\\]*+\Z"""
 )
-_BLOCK_LINES = 40  # lines of a block in three quotes after a secret name that are read as its value
+
+
+def _triple_end(s: str, q: str, pos: int = 0) -> int:
+    """Where the three quotes q close a text in s (from pos), or -1. Three quotes with a backslash right
+    before them (an odd number) start with an escaped quote and close nothing: the text goes on."""
+    while (i := s.find(q, pos)) >= 0:
+        back = i
+        while back > pos and s[back - 1] == "\\":
+            back -= 1
+        if (i - back) % 2 == 0:
+            return i
+        pos = i + 1
+    return -1
+
+
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
 
 
@@ -1576,22 +1591,26 @@ def find(
             if line_hit(raw.rstrip() + " " + nxt):
                 found[(n + 1, "secret-value")] = None
     # ORCH-5604: three quotes that open a block after a secret name (`password = """`), the value below:
-    # each line of the block, up to its closing quotes (at most _BLOCK_LINES lines), is read as one closed
-    # text on the name's line and reported on its own line. Blank lines and a placeholder line before the
-    # value do not end the block.
-    for n, raw in enumerate(lines[:-1], 1) if code or shape else ():
+    # each line of the block, up to its closing quotes, is read as one closed text on the name's line and
+    # reported on its own line. Blank lines and a placeholder line before the value do not end the block,
+    # and there is no cap on its length: a block is read once, the scan goes on after it.
+    n = 0
+    while (code or shape) and n < len(lines) - 1:
+        n += 1
+        raw = lines[n - 1]
         if '"""' not in raw and "'''" not in raw:
             continue
         o = _TRIPLE_OPEN.search(raw)
         if o is None or n in flagged or not phone_view.secret_name(o.group(1)):
             continue
-        for k in range(n + 1, min(n + _BLOCK_LINES, len(lines)) + 1):
-            held, closed, _ = lines[k - 1].partition(o.group(2))
-            held = held.strip().rstrip("\\").strip()
-            if held and k not in flagged and (k, "secret-value") not in found:
+        while n < len(lines):
+            n += 1
+            end = _triple_end(lines[n - 1], o.group(2))
+            held = (lines[n - 1] if end < 0 else lines[n - 1][:end]).strip().rstrip("\\").strip()
+            if held and n not in flagged and (n, "secret-value") not in found:
                 if line_hit(raw[: o.end(2)] + held + o.group(2), FENCED if n in fenced else code):
-                    found[(k, "secret-value")] = None
-            if closed:
+                    found[(n, "secret-value")] = None
+            if end >= 0:
                 break
     # the value on the next line (ORCH-2499), read as one line, reported on the value's line; in a web page
     # the script code at the end of one line and at the start of the next (a tag may stand before or after it)
