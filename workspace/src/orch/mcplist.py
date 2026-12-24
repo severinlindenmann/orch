@@ -34,6 +34,7 @@ import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from orch import agentsdata
 from orch.errors import Refused
 
 NAME_RE = re.compile(r"^[a-z0-9_-]{1,64}\Z")
@@ -222,6 +223,22 @@ def set_off(root: Path, name: str, off: bool) -> bool:
     return True
 
 
+def denied_here(root: Path, name: str) -> bool:
+    """True when a tool's own switch file in this folder turns the whole server off (Claude's deny rule,
+    also one written before orch kept its own mark, or by hand). Which file and entry: adapter data only."""
+    for adapter in agentsdata.load()["adapters"].values():
+        switches = adapter.get("folder_switches") or {}
+        spec = switches.get("service") or {}
+        if switches.get("format") != "json" or "entry" not in spec:
+            continue
+        got = _read_json(Path(root) / switches["file"])
+        for key in spec["path"]:
+            got = got.get(key) if isinstance(got, dict) else None
+        if isinstance(got, list) and spec["entry"].replace("{server_id}", name) in got:
+            return True
+    return False
+
+
 def entries(root: Path) -> list[dict]:
     """Every server of both sources with its state, admin first, then by name:
     {name, source: admin|workspace, state, why, server (the shape, None when it cannot be handed), version}.
@@ -258,7 +275,7 @@ def entries(root: Path) -> list[dict]:
                 e.update(
                     state="needs-ok", why="new or changed: a person's OK is needed before helpers get it"
                 )
-            elif name in off:
+            elif name in off or denied_here(root, name):
                 e.update(state="off", why=OFF_WHY, server=got)  # its shape stays: the sign-in is kept
             else:
                 e["server"] = got

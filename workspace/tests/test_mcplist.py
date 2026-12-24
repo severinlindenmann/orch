@@ -654,3 +654,23 @@ def test_removing_a_shadowed_entry_does_not_turn_the_admins_server_on(proj):
     mcplist.set_off(proj, "crm", True)
     assert mcplist.remove(proj, "crm") and mcplist.off_here(proj) == {"crm"}
     assert "crm" not in mcplist.handed(proj)
+
+
+@pytest.mark.parametrize("name", ["crm", "docs"])  # the admin's and the workspace's
+def test_a_server_claude_already_denies_in_this_folder_counts_as_off_for_every_tool(proj, name):
+    _two(proj)
+    f = proj / ".claude" / "settings.local.json"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(json.dumps({"permissions": {"deny": [f"mcp__{name}__*", "Bash(rm *)"]}}))
+    assert set(mcplist.handed(proj)) == {"crm", "docs"} - {name}
+    f.write_text(json.dumps({"permissions": {"deny": [f"mcp__{name}__send"]}}))  # one tool, not the server
+    assert set(mcplist.handed(proj)) == {"crm", "docs"}
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", '{"permissions": []}', '{"permissions": {"deny": 1}}'])
+def test_an_odd_claude_settings_file_turns_nothing_off(proj, text):
+    _two(proj)
+    f = proj / ".claude" / "settings.local.json"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(text)
+    assert set(mcplist.handed(proj)) == {"crm", "docs"}

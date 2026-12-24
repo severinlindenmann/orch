@@ -168,6 +168,10 @@ def test_turn_off_takes_a_workspace_server_from_every_helper_tool(ws, tmp_path, 
     assert res["changed"] and not row["on"] and row["can_off"]
     assert "reach" not in row and "reach_not" not in row and "note" not in row  # it names no tool that gets it
     assert not any(got(t, list(a)) for t, a in starts.items())
+    kept["mcp"].pop("off")  # turned off before orch kept a mark: only Claude's deny rule is there
+    row = _item(model.build(ws), "stock")
+    assert not row["on"] and row["can_off"] and "reach" not in row
+    assert not any(got(t, list(a)) for t, a in starts.items())
     res = model.turn(ws, "service:workspace:stock", on=True)
     assert res["changed"] and res["item"]["on"] and res["item"]["reach"].startswith("Claude")
     assert all(got(t, list(a)) for t, a in starts.items())
