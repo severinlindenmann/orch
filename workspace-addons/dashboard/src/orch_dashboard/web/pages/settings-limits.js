@@ -187,7 +187,10 @@ function askWhenCard(settings) {
   const a = settings?.ask_when;
   if (!a || !Array.isArray(a.lines)) return null;
   const busy = snapshot || settingsBusy.has('askwhen');
-  const body = slAskEditing && !snapshot
+  // ORCH-5451: a file that is there but cannot be read is named, never shown as orch's default list; Save would be refused, so no Edit
+  const bad = typeof a.unreadable === 'string' && a.unreadable;
+  const body = bad ? settingsText('p', {'data-key':'set-ask-unreadable'}, 'orch cannot read .orch/ask-when.md: ' + bad + '. Helpers read that file themselves, so orch’s default list does not count.')
+    : slAskEditing && !snapshot
     ? h('div', {className:'stack', 'data-key':'set-ask-edit'},
       h('textarea', {className:'input', rows:String(Math.max(5, a.lines.length + 1)), 'aria-label':'When helpers ask you, one rule per line', 'data-key':'set-ask-text'}, a.lines.join('\n')),
       settingsText('p', {className:'meta'}, 'One rule per line. Other text in the file stays as it is.'),
@@ -196,10 +199,10 @@ function askWhenCard(settings) {
     : h('ul', {className:'stack', 'data-key':'set-ask-list'}, a.lines.map(l => settingsText('li', {}, l)));
   return namedSection('ask-when', 'When helpers ask you', h('div', {className:'card', 'data-key':'settings-card-ask-when'},
     h('div', {className:'card-row'}, h('div', {className:'grow'},
-      settingsText('p', {className:'meta', 'data-key':'set-ask-whose'}, a.own ? 'Your list. Helpers ask you before a step that is:' : 'orch’s default list. Helpers ask you before a step that is:'),
+      settingsText('p', {className:'meta', 'data-key':'set-ask-whose'}, bad ? 'Your own list, but it cannot be shown here.' : a.own ? 'Your list. Helpers ask you before a step that is:' : 'orch’s default list. Helpers ask you before a step that is:'),
       body, settingsText('p', {className:'meta'}, 'Only you. A helper may only propose a line.'), settingsSaving('askwhen')),
-      slAskEditing || snapshot ? null : h('div', {className:'acts'},
-        settingsText('button', {type:'button', className:'btn outline sm', 'data-action':'ask-when-edit', 'data-key':'set-ask-open', disabled:busy}, 'Edit'),
+      (slAskEditing && !bad) || snapshot ? null : h('div', {className:'acts'},
+        bad ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-action':'ask-when-edit', 'data-key':'set-ask-open', disabled:busy}, 'Edit'),
         a.own ? settingsText('button', {type:'button', className:'btn ghost sm', 'data-action':'ask-when-reset', 'data-key':'set-ask-reset', disabled:busy}, 'Back to orch’s default list') : null))));
 }
 function askWhenEdit(on) { slAskEditing = on; render(); document.querySelector(on ? '[data-key="set-ask-text"]' : '[data-key="set-ask-open"]')?.focus(); }

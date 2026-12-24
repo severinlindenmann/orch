@@ -1971,6 +1971,9 @@ def test_settings_carry_ask_when_and_budget(tmp_path):
     assert s["budget"] is None
     askwhen.save(ws, ["Money"])
     assert load_settings(ws, None)["ask_when"] == {"lines": ["Money"], "own": True, "other": True}
+    askwhen.path(ws).write_bytes("- Prüfe zuerst\n".encode("cp1252"))  # ORCH-5451: named, never the default list
+    bad = load_settings(ws, None)["ask_when"]
+    assert bad["own"] is True and bad["lines"] == [] and "UTF-8" in bad["unreadable"]
 
 
 def test_check_wont_do_argv():
