@@ -112,9 +112,8 @@ def test_a_changed_answer_still_goes_to_the_sub_tickets_helper_that_asked(tk):
     root, tid = tk
     sub = tickets.create(root, "Upload the build", ME, parent=tid)["id"]
     card, shown = review.prepare_card(root, tid, CHOICE)
-    _, q = tickets.ask(
-        root, tid, "Which one?", ["A", "B", "C"], None, "agent:claude", card=card, shown=shown, from_ticket=sub
-    )
+    ask = {"card": card, "shown": shown, "from_ticket": sub}
+    _, q = tickets.ask(root, tid, "Which one?", ["A", "B", "C"], None, "agent:claude", **ask)
     assert q["from_ticket"] == sub
     review.decide(root, tid, q["id"], "ok", "B", by=ME, via="phone")
     new = review.change(root, tid, q["id"], "ok", "C", by=ME, via="dashboard")
