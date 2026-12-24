@@ -37,6 +37,8 @@
    api (what the page needs; the dashboard passes its own):
      stack()    -> Promise<[card]>      card = one row of `orch review list --json` (null: not read yet, the page keeps what it shows):
                   {id, ticket, key, card:{kind,title,why,need,then,blocked,ok_label,open,preview}, digest, since,
+                   joint ({key, name, noun, words}: a ticket's same-worded questions share a key and are one card with a row
+                   each and one answer for all, or one opened to answer it alone, ORCH-5197),
                    text (the question, shown on the card), group (cards that belong together), recommended,
                    one_tap (a plain reversible question: tapping its named answer answers it, ORCH-1847)}
                   card.files: [{name, type:'img'|'page'|'file', ref}] the result's own files (a Check card); api.fileUrl gives their URL
@@ -76,7 +78,39 @@ const KIND={draft:['Draft','page'],check:['Review','check'],link:['Publish','lin
 const CARD_ICON={question:'comment',choice:'cards',before_after:'compare',pictures:'image',document:'file',result:'file',ideas:'file',changed_words:'diff',numbers:'chart',test_results:'check',check_result:'check',put_live:'link',run_it:'code',try_yourself:'user',stuck:'pause'};
 const LANES={holds_up:'Holds up work now',click:'Put it live',help:'Try it yourself',look:'Look at the result',proposed:'Checked by the Reviewer'};
 const LANE_ORDER=Object.keys(LANES);
+const WAITS={work:'Work waits',result:'Look at the result',can_wait:'Can wait'};
+const waitsRank=it=>Math.max(0,Object.keys(WAITS).indexOf(it.waits));
+/* ORCH-5059: the line under each of the three numbers names what waits, from the same facts: cards = [{holds, key}] of one group */
+const andList=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+const waitsLine=(group,cards)=>{const keys=[...new Set((cards||[]).map(c=>c.key).filter(Boolean))];
+ if(group==='result')return !cards.length?'No result waits.':!keys.length?'Finished work, ready for your check.':(keys.length>3?keys.slice(0,3).join(', ')+' and '+(keys.length-3)+' more':andList(keys))+'.';
+ if(group==='can_wait')return cards.length?'Nothing else waits on these.':'Nothing is put off.';
+ if(!cards.length)return 'Nothing holds up work.';
+ const prs=new Set(),tickets=new Set(),tasks=new Set(),parts=[];const many=new Map();let release=false,stopped=0;
+ cards.forEach((c,i)=>{const h=String(c.holds||''),w=h.replace(/^holds /,'');if(h==='holds a release')release=true;else if(h==='work stopped')stopped++;else if(h==='holds a task')tasks.add(c.key||i);else if(/^#[0-9]+$/.test(w))prs.add(w);else if(/^[0-9]+ tickets$/.test(w))many.set(c.key||i,parseInt(w,10));else if(h.startsWith('holds '))tickets.add(w)});
+ const nt=tickets.size+[...many.values()].reduce((a,b)=>a+b,0);
+ if(release)parts.push('releases');
+ if(prs.size)parts.push(prs.size===1?'pull request '+[...prs][0]:prs.size+' pull requests');
+ if(nt)parts.push(nt===1&&tickets.size?[...tickets][0]:nt+' waiting tickets');
+ if(tasks.size)parts.push('open tasks on '+(tasks.size===1?'1 ticket':tasks.size+' tickets'));
+ if(stopped)parts.push('stopped work');
+ const s=andList(parts);return s?s[0].toUpperCase()+s.slice(1)+'.':'Answer these first.'};
 const PLAIN_LANE={choice:'holds_up',stuck:'holds_up',link:'click',run:'help'};
+/* ORCH-4902 (owner picked A, 22 Dec): finished results orch suggests closing, with nothing to look at (`closes_in_list` of
+   `orch review list`), stand as one card with a row per ticket when two or more wait. The items keep their own id and digest:
+   closing the list answers each one, the same way its own card does. apart: ids the person took out to look at. */
+const LIST_ID='core:results';
+const foldResults=(items,apart)=>{const inList=it=>it.kind==='check'&&!!it.inList&&!(apart&&apart.has(it.id)),rows=items.filter(inList),n=rows.length;if(n<2)return items;
+ const tested=rows.every(r=>r.inList.tested),list={id:LIST_ID,kind:'results',cardKind:'',kindLabel:'Results',icon:'check',lane:'look',laneName:LANES.look,ticket:n+' tickets',title:n+' results are ready to close',listTitle:n+' results ready to close',
+  why:(tested?'For each one, everything you asked for is done and tested.':'For each one, every step is done, with evidence.')+' None has a picture to look at.',
+  rows:rows.map(r=>Object.assign({},r,{got:r.inList.got})),digest:rows.map(r=>r.id+'@'+r.digest).join('|'),okLabel:'Close all '+n,noLabel:'One by one',suggest:'ok',
+  left:{tone:'ok',title:'All steps are done on all '+n,text:'Every step has its evidence.'},then:'The '+n+' tickets are done. Nothing else starts. You can undo it.',noThen:'Opens that one as its own card, to comment or keep it working.',
+  attention:{group:'quick',name:GROUPS.quick,why:'finished, nothing to look at'},files:[],links:[],answers:[],parts:[],openParts:[],facts:[],ideas:[],text:'',waits:rows[0].waits||'',holds:'',raw:{waits:(rows[0].raw||{}).waits}};/* waits: it stands where its results stand (ORCH-5059) */
+ const at=items.indexOf(rows[0]);return items.filter(it=>!rows.includes(it)||it===rows[0]).map((it,i)=>i===at?list:it)};
+/* the cards an item answers: a joint card its questions (ORCH-5197), the list of results its tickets, else itself. weigh: how
+   many waiting things it stands for, so every number on the page stays the menu badge's; total: of several items */
+const members=it=>it&&Array.isArray(it.joint)?it.joint:it&&Array.isArray(it.rows)&&it.rows.length?it.rows:[it];
+const weigh=it=>members(it).length,total=items=>items.reduce((n,it)=>n+weigh(it),0);
 const cardKindOf=c=>{const ck=c&&c.card_kind&&typeof c.card_kind==='object'?c.card_kind:null,k=(c&&c.card||{}).kind,kd=KIND[k]||[k||'Review','file'];
  if(ck&&typeof ck.name==='string'&&ck.name&&LANES[ck.lane])return {name:ck.name.slice(0,40),icon:CARD_ICON[ck.kind]||kd[1],lane:ck.lane,kind:CARD_ICON[ck.kind]?ck.kind:''};
  return {name:kd[0],icon:kd[1],lane:PLAIN_LANE[k]||'look',kind:''}};
@@ -102,6 +136,8 @@ const fmtDay=(v,now)=>{const d=toDate(v);if(!d)return '';now=now||new Date();con
  if(diff===0)return 'today';if(diff===1)return 'yesterday';return 'on '+d.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()]};
 const SAID_WHO=new Set(['you','person','rule']),SAID_STALE=new Set(['gone','changed','goal','newer']);
 /* orch's copy of a person's words (`said` in review list): who, the day, the words; out of date by gone/changed has no words */
+/* ORCH-4983: each line's own answers (c.idea_words), only when they fit the lines one to one */
+const mapIdeaWords=c=>{const w=c.idea_words,n=Array.isArray(c.ideas)?c.ideas.length:0;return Array.isArray(w)&&n>0&&n<=12&&w.length===n&&c.ideas.every(x=>typeof x==='string'&&x.trim())&&w.every(a=>Array.isArray(a)&&a.length>1&&a.length<4&&a.every(x=>typeof x==='string'&&x))?w:undefined};
 const mapSaid=(s,now)=>{if(!s||typeof s!=='object'||!SAID_WHO.has(s.who))return undefined;const stale=SAID_STALE.has(s.stale)?s.stale:'';
  const words=typeof s.words==='string'&&!(stale==='gone'||stale==='changed')?s.words.slice(0,163):'';
  return {who:s.who,name:typeof s.name==='string'?s.name.slice(0,60):'',src:s.src==='history'?'history':s.src==='rules'?'rules':'chat',day:fmtDay(s.at,now),words,stale}};
@@ -134,10 +170,31 @@ const resultTitle=k=>k.kind==='check'&&k.preview&&typeof k.preview.headline==='s
 /* ORCH-4241: a check card's Done-when parts (review.check_parts): asked, got, proof chips, state ok | fail | missing */
 const mapParts=ps=>(Array.isArray(ps)?ps:[]).filter(x=>x&&typeof x.asked==='string'&&x.asked).slice(0,12).map(x=>({asked:x.asked.slice(0,200),got:typeof x.got==='string'?x.got.slice(0,300):'',state:x.state==='ok'||x.state==='fail'?x.state:'missing',
  proof:(Array.isArray(x.proof)?x.proof:[]).filter(c=>c&&typeof c.text==='string'&&c.text).slice(0,3).map(c=>({text:c.text.slice(0,60),tone:['ok','bad','info','warn'].includes(c.tone)?c.tone:'info'}))}));
-const mapCard=(c,api,now)=>{const k0=c.card||{},head=resultTitle(k0),k=head?Object.assign({},k0,{title:head,preview:Object.assign({},k0.preview,{headline:undefined})}):k0,ck=cardKindOf(c),pr=c.proposal&&typeof c.proposal==='object'&&(c.proposal.verdict==='accept'||c.proposal.verdict==='back')?c.proposal:null;
- return {id:c.id,kind:k.kind,cardKind:ck.kind,kindLabel:ck.name,icon:ck.icon,lane:ck.lane,openParts:(Array.isArray(k.open_parts)?k.open_parts:[]).filter(x=>x&&typeof x.asked==='string'&&x.asked).slice(0,5).map(x=>({asked:x.asked.slice(0,200),got:typeof x.got==='string'?x.got.slice(0,300):''})),parts:mapParts(k.parts),laneName:LANES[ck.lane],proposal:pr?{verdict:pr.verdict,why:typeof pr.why==='string'?pr.why.slice(0,300):''}:undefined,ticket:c.ticket_key||(/^(q[0-9]+|review)$/.test(c.key||'')?c.ticket:c.key)||c.ticket,ticketId:c.ticket,ticketTitle:c.ticket_title,reviewerAsk:k.kind==='check'&&typeof k0.ask==='string'&&!!k0.ask.trim(),about:c.about,task:c.task,when:fmtTime(c.since,now),need:k.need,title:k.title||'Review',
+const mapCard=(c,api,now)=>{const wt=c.waits&&WAITS[c.waits.group]?c.waits:null;/* ORCH-5059: the list groups by what really waits when the core says it */const k0=c.card||{},head=resultTitle(k0),k=head?Object.assign({},k0,{title:head,preview:Object.assign({},k0.preview,{headline:undefined})}):k0,ck=cardKindOf(c),pr=c.proposal&&typeof c.proposal==='object'&&(c.proposal.verdict==='accept'||c.proposal.verdict==='back')?c.proposal:null;
+ return {id:c.id,kind:k.kind,cardKind:ck.kind,kindLabel:ck.name,icon:ck.icon,lane:ck.lane,openParts:(Array.isArray(k.open_parts)?k.open_parts:[]).filter(x=>x&&typeof x.asked==='string'&&x.asked).slice(0,5).map(x=>({asked:x.asked.slice(0,200),got:typeof x.got==='string'?x.got.slice(0,300):''})),parts:mapParts(k.parts),laneName:wt?WAITS[wt.group]:LANES[ck.lane],waits:wt?wt.group:'',holds:wt&&typeof wt.holds==='string'?wt.holds.slice(0,60):'',proposal:pr?{verdict:pr.verdict,why:typeof pr.why==='string'?pr.why.slice(0,300):''}:undefined,ticket:c.ticket_key||(/^(q[0-9]+|review)$/.test(c.key||'')?c.ticket:c.key)||c.ticket,ticketId:c.ticket,ticketTitle:c.ticket_title,reviewerAsk:k.kind==='check'&&typeof k0.ask==='string'&&!!k0.ask.trim(),about:c.about,task:c.task,when:fmtTime(c.since,now),need:k.need,title:k.title||'Review',
   why:k.why,hint:typeof k.hint==='string'?k.hint.slice(0,300):'',okLabel:k.ok_label,then:k.then,noThen:typeof k.no_then==='string'?k.no_then.slice(0,200):'',checkSuggest:k.kind==='check'&&(k.suggest==='ok'||k.suggest==='no')?k.suggest:undefined,left:k.kind==='check'&&k.left&&typeof k.left.title==='string'?{tone:k.left.tone==='bad'?'bad':k.left.tone==='warn'?'warn':'ok',title:k.left.title.slice(0,80),text:typeof k.left.text==='string'?k.left.text.slice(0,300):'',fill:typeof k.left.fill==='string'?k.left.fill.slice(0,600):'',icon:k.left.icon==='list'?'list':undefined}:undefined,blocked:typeof k.blocked==='string'?k.blocked:'',open:safeOpen(k.open),href:safeHere(c.href),preview:mapPreview(k.preview,c,api),digest:c.digest,raw:c,run:k.kind==='run'&&k.run&&typeof k.run==='object'?k.run:undefined,noLabel:typeof k.no_label==='string'&&k.no_label?k.no_label.slice(0,40):undefined,noWords:k.no_words===true,phoneRun:c.phone_run===true,runLast:c.run_last&&typeof c.run_last==='object'?c.run_last:undefined,runTerminal:c.run_terminal===true,runLogin:c.run_login&&typeof c.run_login==='object'?c.run_login:undefined,
-  attention:attentionOf(c),due:typeof c.due==='string'&&toDate(c.due)?c.due:'',text:typeof c.text==='string'?c.text:'',ifWait:typeof c.if_wait==='string'?c.if_wait.slice(0,200):'',said:mapSaid(c.said,now),facts:(Array.isArray(c.facts)?c.facts:[]).filter(f=>typeof f==='string'&&f.trim()).slice(0,4).map(f=>f.slice(0,200)),ideas:(Array.isArray(c.ideas)?c.ideas:[]).filter(f=>typeof f==='string'&&f.trim()).slice(0,12).map(f=>f.slice(0,200)),links:(Array.isArray(c.links)?c.links:[]).map(l=>l&&{label:String(l.label||'').slice(0,60),url:safeOpen(l.url)}).filter(l=>l&&l.label&&l.url).slice(0,5),group:typeof c.group==='string'?c.group:'',files:mapFiles(k.files,c,api),answers:(Array.isArray(c.answers)?c.answers:[]).filter(x=>x&&typeof x.label==='string'&&typeof x.picked==='string'&&x.label&&x.picked).slice(0,4).map(x=>({label:x.label.slice(0,40),picked:x.picked})),suggest:k.kind!=='choice'&&(c.recommended==='ok'||c.recommended==='no')?c.recommended:undefined,oneTap:c.one_tap===true&&k.kind==='choice',phoneMissing:Number.isInteger(c.phone_missing)&&c.phone_missing>0?Math.min(c.phone_missing,99):0}};
+  inList:c.closes_in_list&&typeof c.closes_in_list==='object'?{got:typeof c.closes_in_list.got==='string'?c.closes_in_list.got.slice(0,200):'',tested:c.closes_in_list.tested===true}:undefined,attention:attentionOf(c),due:typeof c.due==='string'&&toDate(c.due)?c.due:'',text:typeof c.text==='string'?c.text:'',ifWait:typeof c.if_wait==='string'?c.if_wait.slice(0,200):'',said:mapSaid(c.said,now),facts:(Array.isArray(c.facts)?c.facts:[]).filter(f=>typeof f==='string'&&f.trim()).slice(0,4).map(f=>f.slice(0,200)),ideas:(Array.isArray(c.ideas)?c.ideas:[]).filter(f=>typeof f==='string'&&f.trim()).slice(0,12).map(f=>f.slice(0,200)),ideaWords:mapIdeaWords(c),links:(Array.isArray(c.links)?c.links:[]).map(l=>l&&{label:String(l.label||'').slice(0,60),url:safeOpen(l.url)}).filter(l=>l&&l.label&&l.url).slice(0,5),group:typeof c.group==='string'?c.group:'',files:mapFiles(k.files,c,api),answers:(Array.isArray(c.answers)?c.answers:[]).filter(x=>x&&typeof x.label==='string'&&typeof x.picked==='string'&&x.label&&x.picked).slice(0,4).map(x=>({label:x.label.slice(0,40),picked:x.picked})),suggest:k.kind!=='choice'&&(c.recommended==='ok'||c.recommended==='no')?c.recommended:undefined,oneTap:c.one_tap===true&&k.kind==='choice',phoneMissing:Number.isInteger(c.phone_missing)&&c.phone_missing>0?Math.min(c.phone_missing,99):0}};
+
+/* ---------- one card for a ticket's same-worded questions (ORCH-5197, owner picked A on ORCH-5059) ----------
+   orch marks them (`joint` {key, name, noun, words} of a stack row, orch/jointcards.py: a program's rule); here they become
+   one item with item.joint = its questions, each a whole item with its own id and digest. One answer goes to each of
+   them on its own, through api.answer; an item in `alone` was opened to be answered by itself. */
+const jointOf=it=>{const j=it&&it.raw&&it.raw.joint;return j&&typeof j.key==='string'&&j.key&&j.words&&Array.isArray(j.words.text)&&j.words.text.every(x=>typeof x==='string')?j:null};
+const jointWords=(ms,name)=>{const j=jointOf(ms[0]),p=Array.isArray(j.words[name])?j.words[name]:[''],names=[...new Set(ms.map(m=>jointOf(m).name))];
+ /* at the start of a sentence or after "is" the verb is about one thing: "Each of 4 pull requests has a problem" */
+ const one=String(names[0]).replace(/^Pull request /,x=>x.toLowerCase()),many=names.length+' '+j.noun+'s';
+ const s=p.reduce((a,b)=>a+(names.length===1?one:(/(?:^|[.?!:]\s+|\b(?:is|was|has|does)\s+)$/i.test(a)?'each of ':'')+many)+b).trim();return s?s[0].toUpperCase()+s.slice(1):''};
+/* a row: what the question is about and its facts, all of them: what differs must be seen before one answer goes to all.
+   Only the address of the very pull request or issue the row names is left out, when every row's is in one repository. */
+const ownAddress=(m,f)=>{const n=/^(Pull request|GitHub issue) #(\d+)(?: of (\S+))?$/.exec(jointOf(m).name||''),u=/^(?:(?:Pull request|(?:GitHub )?[Ii]ssue): ?)?https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)$/.exec(f.trim());
+ return n&&u&&u[3]===n[2]&&(u[2]==='pull')===(n[1]==='Pull request')&&(!n[3]||n[3]===u[1])?u[1]:''};
+const jointRows=ms=>{const repos=new Set(ms.flatMap(m=>(m.facts||[]).map(f=>ownAddress(m,f)).filter(Boolean)));
+ return ms.map(m=>{const facts=(m.facts||[]).filter(f=>repos.size!==1||!ownAddress(m,f)),name=jointOf(m).name||'';return {name,text:facts.join(' \u00b7 ')||(name?'':'Asked '+m.when)}})};
+const jointItem=ms=>{const f=ms[0],text=jointWords(ms,'text'),why=jointWords(ms,'because'),pv=Object.assign({},f.preview,{options:((f.preview||{}).options||[]).map(op=>op.suggested&&why?Object.assign({},op,{why}):op)});
+ return Object.assign({},f,{id:'joint:'+jointOf(f).key,digest:ms.map(m=>m.id+'@'+m.digest).join('|'),joint:ms,jointRows:jointRows(ms),title:text,text,ifWait:jointWords(ms,'if_wait'),facts:[],preview:pv,oneTap:false})};
+const joinItems=(items,alone)=>{const by=new Map(),all=new Map();items.forEach(it=>{const j=jointOf(it);if(!j)return;all.set(j.key,(all.get(j.key)||0)+1);if(!(alone&&alone.has(it.id)))by.set(j.key,(by.get(j.key)||[]).concat(it))});
+ return items.flatMap(it=>{const j=jointOf(it);if(!j)return [it];if(alone&&alone.has(it.id))return [all.get(j.key)>1?Object.assign({},it,{jointAll:all.get(j.key)}):it];
+  const ms=by.get(j.key);return ms.length<2?[it]:ms[0]===it?[jointItem(ms)]:[]})};
 
 /* ---------- Answers: words, pill, record ---------- */
 /* own words on a question (options, or a plain one without a card) are the answer, not a send-back; the same rule as review.own_words (ORCH-5102) */
@@ -153,7 +210,8 @@ const verdictWord=e=>{const d=e.decision||{},k=e.card||{},n=(d.changes||[]).leng
   case 'none_of_these':return 'None of these';
   case 'dont':return k.kind==='check'?(k.no_label||'Keep working'):"Don't do";
   /* ORCH-4884: an ideas answer says how it was sorted, in the words of the Undo strip */
-  case 'approve':if(d.ideas&&UI.ideasWord){const s=d.ideas,c=w=>(Array.isArray(s[w])?s[w].length:0);return UI.ideasWord(s,c('keep')+c('no')+c('later'))}return liveWord(d.allows||k.ok_label||'Looks good',k.kind==='link');
+  case 'approve':if(d.picks&&UI.picksWord)return UI.picksWord(d.picks);/* ORCH-4983: lines with their own answers */
+   if(d.ideas&&UI.ideasWord){const s=d.ideas,c=w=>(Array.isArray(s[w])?s[w].length:0);return UI.ideasWord(s,c('keep')+c('no')+c('later'))}return liveWord(d.allows||k.ok_label||'Looks good',k.kind==='link');
   default:return d.summary||'Answered'}};
 const verdictClass=e=>{const a=(e.decision||{}).action;return a==='dont'||a==='none_of_these'?'no':a==='send_back'?'talk':'ok'};
 
@@ -231,7 +289,7 @@ UI.cardShown=(c,o)=>{o=o||{};const th=thumbs({card:c.card||{},decision:{},ticket
 UI.answerRecord=(e,o)=>{o=o||{};const d=e.decision||{},k=e.card||{},c=el('article','decision');c.dataset.id=e.id||'';
  const h=el('div','decision-h'),v=el('span','decision-verdict '+verdictClass(e),verdictWord(e));
  h.append(el('h3','',recordTitle(e)),v);
- const Q=window.QuestionCardState||{whoWord:x=>String(x||'').replace(/^human:/,''),viaWord:x=>x},by=[Q.whoWord(e.by),Q.viaWord(e.via),fmtTime(e.at,o.now)].filter(Boolean).join(' · ');
+ const Q=window.QuestionCardState||{whoWord:x=>String(x||'').replace(/^human:/,''),viaWord:x=>x},by=[Q.whoWord(e.by),e.via==='phone'&&e.device||Q.viaWord(e.via),fmtTime(e.at,o.now)].filter(Boolean).join(' · ');
  c.append(h);const tk=o.showTicket===false?'':ticketLine(e);if(tk){const t=el('div','decision-by');if(o.ticketHref&&e.ticket){const a=el('a','',tk);a.href=o.ticketHref(e.ticket);t.append(a)}else t.textContent=tk;c.append(t)}
  c.append(el('div','decision-by',by));
  const th=thumbs(e,o);if(th.length){const g=el('div','decision-shown');th.forEach(x=>g.append(x));c.append(g)}
@@ -286,10 +344,10 @@ UI.reviewBar=(slot,o)=>{
  list.append(ic('cards'),el('span','','Review'),pos);list.setAttribute('aria-haspopup','dialog');undo.append('Undo');prev.append('←');next.append('→');
  wide.append(o.nav);row.append(list,undo,prev,next);slot.append(wide,row);
  let sheet=null,box=null,menu=null,line=null,menuWas='';
- const words=()=>{const d=o.deck(),p=d?d.place:{at:-1,n:0},g=o.group?o.group():'',x=o.extra?o.extra():0;
+ const words=()=>{const d=o.deck(),p=d?d.place:{at:-1,n:0},g=o.group?o.group():'',x=o.extra?o.extra():0,all=p.all==null?p.n:p.all,from=p.from||Math.max(p.at,0)+1;/* ORCH-4902: the words count tickets like the menu badge (a list of results is several); the arrows step cards */
   if(o.view()==='answered')return 'Answered';
-  if(g)return p.n?(Math.max(p.at,0)+1)+' of '+p.n+' in '+g:g;
-  const n=p.n+x;return !n?(o.loading&&o.loading()?'':'Nothing waits'):n===1?'1 needs you':p.n?(Math.max(p.at,0)+1)+' of '+n+' need you':n+' need you'};
+  if(g)return !p.n?g:p.n===1&&all>1?all+' in '+g:from+' of '+all+' in '+g;
+  const n=all+x;return !n?(o.loading&&o.loading()?'':'Nothing waits'):n===1?'1 needs you':p.n&&!(p.n===1&&!x)?from+' of '+n+' need you':n+' need you'};
  const drawSheet=()=>{if(!sheet)return;const d=o.deck(),m=o.menu?o.menu():null,t=o.text?o.text():'';
   if(line.textContent!==t)line.textContent=t;line.hidden=!t;
   const now=m?String(m.outerHTML).replace(/^(<[^>]*?) open(="")?/,'$1'):'';/* drawn again only when it says something else, so an open menu and the keyboard's place stay */
@@ -324,12 +382,14 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  let loaded=false,deck=null,view='deck',timer=null,alive=true,dirty=false,loading=false;const gone=new Set();/* id@digest answered here */
  const holdMs=o.hold==null?6000:o.hold,held=new Map();/* id -> {body, it, t}: answers not saved yet */
  const sig=it=>it.id+'@'+it.digest;
+ const apart=new Set();/* ORCH-4902: the results taken out of the list with Look */
+ const left=d=>total(d.items.filter(i=>!d.answers[i.id]));
  const extraNow=()=>typeof o.extra==='function'?Math.max(0,o.extra()|0):0;/* ORCH-2339: rows the page lists beside the cards count in the tab, so the tab, the heading and the menu badge are one number */
  /* in a group the deck holds only that group: Waiting still counts every waiting card */
- const waitCount=(n,withExtra)=>{if(round)n=waitingNow().length;n=n+(withExtra?extraNow():0);bWait.lastChild.textContent=n?String(n):'';syncGroups()};
+ const waitCount=(n,withExtra)=>{if(round)n=total(waitingNow());n=n+(withExtra?extraNow():0);bWait.lastChild.textContent=n?String(n):'';syncGroups()};
  const pressed=()=>{bWait.setAttribute('aria-pressed',String(view==='deck'&&!round));bAns.setAttribute('aria-pressed',String(view==='answered'));
   bGroups.forEach(b=>b.setAttribute('aria-pressed',String(view==='deck'&&!!round&&round.group===b.dataset.group)));syncBar()};
- const syncGroups=()=>{const rest=waitingNow();if(round){const n=rest.length+extraNow();bWait.lastChild.textContent=n?String(n):''}bGroups.forEach(b=>{const n=rest.filter(i=>groupOf(i)===b.dataset.group).length;
+ const syncGroups=()=>{const rest=waitingNow();if(round){const n=total(rest)+extraNow();bWait.lastChild.textContent=n?String(n):''}bGroups.forEach(b=>{const n=total(rest.filter(i=>groupOf(i)===b.dataset.group));
    /* the group on screen keeps its button while its end view shows (its count is then empty) */
    b.hidden=!n&&!(round&&round.group===b.dataset.group);b.lastChild.textContent=n?String(n):''});pressed()};
  const setView=v=>{if(v==='answered'&&round){flushAll();round=null;deck=null;apply(lastCards,true)}/* Answered leaves the group */
@@ -346,20 +406,44 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   if(note&&note.picked)body.picked=note.picked;else if(note&&note.about&&note.about!=='all')body.picked=note.about;
   const w=note&&note.changes,files=w&&Array.isArray(w.files)?w.files:[];if(w&&(w.text||(w.pins||[]).length||files.length))body.note={text:w.text||'',pins:(w.pins||[]).map((p,i)=>({n:p.n||i+1,on:p.on||'',x:p.x,y:p.y,text:p.text}))};
   if(files.length)Object.defineProperty(body,'files',{value:files,enumerable:false});/* uploaded at save time (after Undo), never sent with the answer */
+  if(note&&note.picks)body.note={...(body.note||{}),picks:note.picks};/* ORCH-4983: a line's own answer, in its words */
   if(note&&note.ideas)body.note={...(body.note||{}),ideas:note.ideas};/* ORCH-2186: how the ideas were sorted (Keep / Later / No) */
-  if(round&&groupOf(it)===round.group){round.decided=round.decided.filter(x=>x.id!==it.id);round.decided.push({id:it.id,title:it.title,word:verdict==='ok'?(note&&note.ideas?UI.ideasWord(note.ideas,(it.ideas||[]).length):liveWord(it.okLabel||'Looks good',it.cardKind==='put_live')):verdict==='discard'?'Discarded':verdict==='no'?(it.noLabel||(it.kind==='check'?'Send back':"Don't do")):'Comment'})}
-  gone.add(sig(it));syncGroups();if(api.hold)api.hold(it,verdict);/* ORCH-548: the page shows the outcome at once, not after the save */
+  if(round&&groupOf(it)===round.group){round.decided=round.decided.filter(x=>x.id!==it.id);round.decided.push({id:it.id,title:it.title,word:verdict==='ok'?(note&&note.picks?UI.picksWord(note.picks,(it.ideas||[]).length):note&&note.ideas?UI.ideasWord(note.ideas,(it.ideas||[]).length):liveWord(it.okLabel||'Looks good',it.cardKind==='put_live')):verdict==='discard'?'Discarded':verdict==='no'?(it.noLabel||(it.kind==='check'?'Send back':"Don't do")):'Comment'})}
+  members(it).forEach(m=>gone.add(sig(m)));syncGroups();if(api.hold)members(it).forEach(m=>api.hold(m,verdict));/* ORCH-548: the page shows the outcome at once, not after the save */
   /* held for o.hold ms first: Undo in that time takes the answer back for real (nothing was saved); leaving the page
      or a newer answer saves it at once */
   const k=it.id;if(held.has(k))flushOne(k);held.set(k,{body,it,t:setTimeout(()=>flushOne(k),holdMs)})};
- const flushOne=k=>{const h=held.get(k);if(!h)return;held.delete(k);clearTimeout(h.t);post(h.it,h.body);if(deck&&deck.syncUndo)deck.syncUndo();syncBar()};
- const flushAll=()=>[...held.keys()].forEach(flushOne);
- const unhold=it=>{const h=held.get(it.id);if(!h)return false;held.delete(it.id);if(round)round.decided=round.decided.filter(x=>x.id!==it.id);clearTimeout(h.t);gone.delete(sig(h.it));syncGroups();if(api.release)api.release(h.it);return true};
+ const flushOne=(k,leaving)=>{const h=held.get(k);if(!h)return;held.delete(k);clearTimeout(h.t);post(h.it,h.body,leaving===true);if(deck&&deck.syncUndo)deck.syncUndo();syncBar()};
+ const flushAll=leaving=>[...held.keys()].forEach(k=>flushOne(k,leaving)),onLeave=()=>flushAll(true);/* leaving: nothing runs after the page is gone */
+ const unhold=it=>{const h=held.get(it.id);if(!h)return false;held.delete(it.id);if(round)round.decided=round.decided.filter(x=>x.id!==it.id);clearTimeout(h.t);members(h.it).forEach(x=>gone.delete(sig(x)));syncGroups();if(api.release)members(h.it).forEach(x=>api.release(x));return true};
  const named=(text,names)=>{const n=names.length,line='I added '+(n===1?'a file':n+' files')+' to this ticket: '+names.join(', ')+'.';return text?text+'\n\n'+line+' Read '+(n===1?'it':'them')+' first.':line+' Read '+(n===1?'it':'them')+' and carry on.'};
  const upload=(it,body)=>{const files=body.files;if(!files||!files.length||!api.attach)return Promise.resolve({ok:true});
   return Promise.resolve().then(()=>api.attach({ticket:it.ticketId,files})).then(r=>{if(!r||!r.ok)return r||{ok:false};
    const names=Array.isArray(r.names)&&r.names.length?r.names:files.map(f=>f.name);body.note={...(body.note||{text:'',pins:[]}),text:named((body.note&&body.note.text)||'',names)};return {ok:true}})};
- const post=(it,body)=>{
+ const save=body=>Promise.resolve().then(()=>body.verdict==='discard'&&api.discard?api.discard(body):api.answer(body)).catch(()=>({ok:false,error:{code:'error',message:'Could not reach orch.'}}));
+ const signInWords=res=>{const m=String((res&&res.error&&res.error.message)||'');return /^Sign in to /.test(m)?m:'Sign in to answer: run orch review in your terminal.'};
+ /* a joint card: one answer per question, all sent at once (the page may be closing), only for the ones the card showed.
+    What was not saved is named; the rest stays saved. */
+ const postJoint=(it,body)=>{const ms=it.joint;
+  upload(it,body).catch(()=>null).then(up=>up&&up.ok?Promise.all(ms.map(m=>save(Object.assign({},body,{id:m.id,digest:m.digest})))):ms.map(()=>({ok:false,error:(up&&up.error)||{code:'error',message:'The files could not be added.'}}))).then(rs=>{
+   const bad=ms.map((m,i)=>({m,res:rs[i]||{},name:it.jointRows[i].name})).filter(x=>!x.res.ok);
+   if(!bad.length){if(view==='answered')drawAnswered();return}
+   const why=new Map();bad.forEach(x=>{const code=x.res.error&&x.res.error.code;if(api.release)api.release(x.m);if(code!=='decided')gone.delete(sig(x.m));
+    const w=code==='changed'?'the question changed, look at it again.':code==='needs_person'?signInWords(x.res):(x.res.error&&x.res.error.message)||(code==='decided'?'decided already.':'could not be saved, it waits again.');why.set(w,(why.get(w)||[]).concat(x))});
+   const ok=ms.length-bad.length,said=[...why].map(([w,xs])=>(xs.every(x=>x.name)?andList(xs.map(x=>x.name)):xs.length+' of '+ms.length)+': '+w).join(' ');
+   UI.toast(said+(ok?' '+(ok===1?'The other answer is saved.':'The other '+ok+' answers are saved.'):''),null,bad.every(x=>x.res.error&&x.res.error.code==='decided')?undefined:'error');
+   dirty=true;load(true)})};
+ /* ORCH-4902: Close all sends one answer per ticket, three at a time (all at once when the page is left), each with the
+    digest that was shown. One that is refused (it changed, no connection) or no longer belongs in the list (a picture
+    came while Undo was open) comes back; the others stay closed. */
+ const postAll=async(it,leaving)=>{const out=r=>lastCards.some(c=>c.id===r.id&&c.digest===r.digest&&!c.closes_in_list),todo=it.rows.slice(),bad=[];
+  const lane=async()=>{for(let r=todo.shift();r;r=todo.shift()){let res;if(out(r))res={ok:false,error:{code:'changed'}};else try{res=await api.answer({id:r.id,digest:r.digest,verdict:'ok',picked:null,note:null})}catch{res=null}
+   if(res&&res.ok)continue;const e=(res&&res.error)||{code:'error',message:'Could not reach orch.'};if(api.release)api.release(r);if(e.code==='decided')continue;gone.delete(sig(r));bad.push({r,e})}};
+  await Promise.all(Array.from({length:leaving?it.rows.length:3},lane));if(!alive)return;if(view==='answered')drawAnswered();if(!bad.length)return;
+  const m=String(bad[0].e.message||'Could not save your answer.'),why=bad[0].e.code==='changed'?'It changed after you saw it.':m;
+  UI.toast(bad.length===1?(bad[0].r.ticket||'One ticket')+' is not closed and waits again. '+why:bad.length+' of '+it.rows.length+' tickets are not closed and wait again. '+m,null,'error');dirty=true;load(true)};
+ const post=(it,body,leaving)=>{
+  if(it.joint)return postJoint(it,body);if(it.rows){postAll(it,leaving);return}
   upload(it,body).then(up=>up&&up.ok?(body.verdict==='discard'&&api.discard?api.discard(body):api.answer(body)):{ok:false,error:(up&&up.error)||{code:'error',message:'The files could not be added. Your answer is waiting again.'}}).catch(()=>({ok:false,error:{code:'error',message:'Could not reach orch.'}})).then(res=>{
    if(res&&res.ok){if(view==='answered')drawAnswered();return}
    const code=res&&res.error&&res.error.code;if(api.release)api.release(it);
@@ -373,12 +457,21 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
    else UI.toast((res&&res.error&&res.error.message)||'Could not save your answer. It is waiting again.',null,'error');
    dirty=true;load(true)})};
  let dfDrawn=false;const dfNow=()=>!!(typeof o.decisionFirst==='function'?o.decisionFirst():o.decisionFirst);
+ /* Look: this result as its own card (row null: every one, "One by one"); the rest stay in the list */
+ const look=(it,row)=>{members(it).filter(x=>!row||x.id===row.id).forEach(x=>apart.add(x.id));const to=row?row.id:it.rows[0].id;if(round){flushAll();round=null}o.startId=to;apply(lastCards,true);pressed();if(deck){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
  const build=(items,start,later,pins)=>{const was=deck?{picking:deck.picking,ticked:deck.ticked}:{};deckEl.replaceChildren();/* a new card arriving keeps Compare mode and its ticks */
   flushAll();/* a new deck has no Undo for the old one's answers: save them now */
-  dfDrawn=dfNow();deck=UI.swipeDeck(deckEl,items,{mode:'desk',voice:false,listTitle:'Needs you',compare:o.compare,decisionFirst:o.decisionFirst,...(round?{endView:roundEnd,onEscape:toStart}:{}),start,later,pins,picking:was.picking,ticked:was.ticked,onDecide:send,canDiscard:typeof api.discard==='function'?(it=>!api.canDiscard||!!api.canDiscard(it)):undefined,onRun:(it,x)=>api.run?api.run({id:it.id,digest:it.digest,confirmed:!!x.confirmed}):Promise.resolve({ok:false,error:'This page cannot run it.'}),onShowTerminal:api.showTerminal?id=>api.showTerminal(id):undefined,onTermRun:api.termRun?it=>api.termRun({id:it.id,digest:it.digest}):undefined,onMountTerminal:api.mountTerminal?(h,id)=>api.mountTerminal(h,id):undefined,onTypeIn:api.typeIn?c=>api.typeIn(c):undefined,moreItems:typeof o.moreItems==='function'?o.moreItems:undefined,ticketLink:typeof o.ticketPanel==='function'?it=>it.ticketId?o.ticketPanel(it.ticketId):'':undefined,laterDays:typeof o.laterDays==='function'?o.laterDays:undefined,runTyping:api.typing?it=>api.typing(it.raw):undefined,onNote:api.note?(it,text,files)=>api.note({id:it.id,ticket:it.ticketId,text,files:files||[]}):undefined,...(api.attach&&api.box?{attach:api.box}:{}),canUndo:it=>held.has(it.id),onUndo:it=>{unhold(it)},onChange:()=>{if(deck){waitCount(deck.items.length-Object.keys(deck.answers).length,true);if(o.onChange)o.onChange(deck)}}});
-  waitCount(items.length-Object.keys(deck.answers).length,true);if(o.onChange)o.onChange(deck);
+  dfDrawn=dfNow();deck=UI.swipeDeck(deckEl,items,{mode:'desk',voice:false,listTitle:'Needs you',compare:o.compare,decisionFirst:o.decisionFirst,...(round?{endView:roundEnd,onEscape:toStart}:{}),start,later,pins,onLook:look,picking:was.picking,ticked:was.ticked,onDecide:send,onAlone:m=>openAlone(m),onTogether:it=>together(it),canDiscard:typeof api.discard==='function'?(it=>!api.canDiscard||members(it).every(m=>!!api.canDiscard(m))):undefined,onRun:(it,x)=>api.run?api.run({id:it.id,digest:it.digest,confirmed:!!x.confirmed}):Promise.resolve({ok:false,error:'This page cannot run it.'}),onShowTerminal:api.showTerminal?id=>api.showTerminal(id):undefined,onTermRun:api.termRun?it=>api.termRun({id:it.id,digest:it.digest}):undefined,onMountTerminal:api.mountTerminal?(h,id)=>api.mountTerminal(h,id):undefined,onTypeIn:api.typeIn?c=>api.typeIn(c):undefined,moreItems:typeof o.moreItems==='function'?o.moreItems:undefined,ticketLink:typeof o.ticketPanel==='function'?it=>it.ticketId?o.ticketPanel(it.ticketId):'':undefined,laterDays:typeof o.laterDays==='function'?o.laterDays:undefined,runTyping:api.typing?it=>api.typing(it.raw):undefined,onNote:api.note?(it,text,files)=>api.note({id:it.id,ticket:it.ticketId,text,files:files||[]}):undefined,...(api.attach&&api.box?{attach:api.box}:{}),canUndo:it=>held.has(it.id),onUndo:it=>{unhold(it)},onChange:()=>{if(deck){waitCount(left(deck),true);if(o.onChange)o.onChange(deck)}}});
+  waitCount(left(deck),true);if(o.onChange)o.onChange(deck);
   const ae=document.activeElement;if(view==='deck'&&(!ae||ae===document.body)){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
- const apply=(cards,force)=>{loaded=true;lastCards=cards;const all=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it))).map((it,i)=>[it,i]).sort((a,b)=>laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]);/* R2 A: the list's groups in order, the stack's own order inside */
+ /* ORCH-5197: a question of a joint card opened to be answered alone, and back */
+ const alone=new Set(),redraw=id=>{o.startId=id;apply(lastCards,true);enterNow(deckEl)};
+ const openAlone=m=>{alone.add(m.id);redraw(m.id)};
+ const together=it=>{const j=jointOf(it);if(!j)return;lastItems.forEach(i=>{const x=jointOf(i);if(x&&x.key===j.key)alone.delete(i.id)});redraw(it.id)};
+ const holds=(i,id)=>i.id===id||members(i).some(m=>m.id===id);
+ const apply=(cards,force)=>{loaded=true;lastCards=cards;const own=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it)));if(o.startId&&own.some(i=>i.id===o.startId))apart.add(o.startId);/* opened for one result: its own card */
+  /* ORCH-5059: what waits first; R2 A: the list's groups in order, the stack's own order inside */
+  const all=joinItems(foldResults(own,apart).map((it,i)=>[it,i]).sort((a,b)=>waitsRank(a[0])-waitsRank(b[0])||laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]),alone);
   lastItems=all;const items=round?all.filter(i=>groupOf(i)===round.group):all;syncGroups();
   if(!items.length&&!(deck&&Object.keys(deck.answers).length)){deck=null;/* D4: the one empty page; its step is See answers (ORCH-2094). The heading already says "Nothing waits for you." */
    /* o.empty() may bring its own step (ORCH-3780: a workspace with no tickets has no answers yet: New ticket) */
@@ -386,17 +479,18 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
    deckEl.replaceChildren(UI.pageEmpty?UI.pageEmpty({...e,step:see}):UI.state({kind:'empty',...e,action:see}));waitCount(0);if(o.onChange)o.onChange(null);return}
   if(!items.length)return;/* everything answered here: keep the summary */
   const df=dfNow(),dfFlip=df!==dfDrawn;/* ORCH-2182: the switch changed (or the settings came after the first draw): draw again */
-  if(deck){const have=deck.items.filter(i=>!deck.answers[i.id]).map(sig).sort().join('|');if(!force&&!dfFlip&&have===items.map(sig).sort().join('|'))return;
+  const shape=i=>sig(i)+'@'+(i.waits||'')+'@'+(i.holds||'')+'@'+(held.size?'':i.jointAll||'');/* while an answer can still be undone, a partner that left draws nothing new: a new deck would save it at once */
+  if(deck){const have=deck.items.filter(i=>!deck.answers[i.id]).map(shape).sort().join('|');if(!force&&!dfFlip&&have===items.map(shape).sort().join('|'))return;
    if(deck.busy){dirty=true;return}/* a sheet or a move is open: try again on the next poll */}
-  dirty=false;const cur=deck&&deck.items[deck.index],at=cur?items.findIndex(i=>i.id===cur.id):-1;
+  dirty=false;const cur=deck&&deck.items[deck.index],same=cur?items.findIndex(i=>i.id===cur.id):-1,at=cur&&same<0?items.findIndex(i=>members(cur).some(m=>holds(i,m.id))):same;
   const keep=new Set(deck?deck.items.map(sig):[]),pins={};if(deck)Object.keys(deck.pins).forEach(id=>{const n=items.find(i=>i.id===id);if(n&&keep.has(sig(n)))pins[id]=deck.pins[id]});
   const later=deck?[...deck.later].filter(id=>items.some(i=>i.id===id)):[];
-  let first=-1;if(o.startId){first=items.findIndex(i=>i.id===o.startId);if(first>=0)o.startId=null}/* opened for one card (the ticket page's Look and answer) */
+  let first=-1;if(o.startId){first=items.findIndex(i=>holds(i,o.startId));if(first>=0)o.startId=null}/* opened for one card (the ticket page's Look and answer) */
   build(items,first>=0?first:at>=0?at:0,later,pins)};
  /* ---- ORCH-2184 (Focused review C) / W-038 (owner 28 Nov): the attention groups filter the deck ---- */
  let round=null,lastCards=[],lastItems=[];/* round: {group, decided} while a group is shown */
  const groupOf=it=>(it.attention&&it.attention.group)||'short';
- const waitingNow=()=>lastItems.filter(i=>!gone.has(sig(i)));
+ const waitingNow=()=>lastItems.filter(i=>!members(i).every(m=>gone.has(sig(m))));
  const startRound=g=>{if(!waitingNow().some(i=>groupOf(i)===g))return;
   flushAll();round={group:g,decided:[]};deck=null;view='deck';deckEl.hidden=false;ansEl.hidden=true;apply(lastCards,true);pressed();enterNow(deckEl);
   if(deck){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
@@ -406,7 +500,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   const b=was&&bGroups.find(x=>x.dataset.group===was.group&&!x.hidden);(b||bWait).focus({preventScroll:true})};
  const roundEnd=()=>{const d=el('div','swipe-done attn-end'),h=el('h3','','What you decided');h.tabIndex=-1;d.append(h);
   if(round&&round.decided.length){const ul=el('ul','attn-decided');round.decided.forEach(x=>{const li=el('li','attn-decided-row');li.dataset.row='';li.append(el('span','grow',x.title),el('span','meta',x.word));ul.append(li)});d.append(ul)}
-  const rest=waitingNow(),left=GROUP_ORDER.map(g=>[g,rest.filter(i=>groupOf(i)===g).length]).filter(x=>x[1]);
+  const rest=waitingNow(),left=GROUP_ORDER.map(g=>[g,total(rest.filter(i=>groupOf(i)===g))]).filter(x=>x[1]);
   if(left.length)d.append(el('p','attn-still','Still waiting: '+left.map(([g,n])=>n+' in '+GROUPS[g]).join(', ')));
   const row=el('div','row attn-end-acts'),nx=left.find(x=>round&&x[0]===round.group)||left[0];
   if(nx){const b=el('button','btn primary','Next: '+GROUPS[nx[0]]);b.type='button';b.onclick=()=>startRound(nx[0]);row.append(b)}
@@ -427,9 +521,9 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  deckEl.replaceChildren(UI.state({kind:'loading'}));waitCount(0);setView('deck');
  const tick=()=>{if(typeof document!=='undefined'&&document.visibilityState==='hidden')return;load(dirty);if(view==='answered')drawAnswered()};
  load(false);if(pollMs>0)timer=setInterval(tick,pollMs);
- const onHide=()=>{if(document.visibilityState==='hidden')flushAll()};
- if(typeof window.addEventListener==='function'){window.addEventListener('pagehide',flushAll);window.addEventListener('visibilitychange',onHide)}
- return {reload:()=>load(true),show:setView,syncBar,get group(){return round?round.group:''},pick:pickGroup,destroy:()=>{flushAll();alive=false;if(bar)bar.destroy();clearInterval(timer);if(typeof window.removeEventListener==='function'){window.removeEventListener('pagehide',flushAll);window.removeEventListener('visibilitychange',onHide)}},get deck(){return deck},tick,get held(){return held.size}};
+ const onHide=()=>{if(document.visibilityState==='hidden')onLeave()};
+ if(typeof window.addEventListener==='function'){window.addEventListener('pagehide',onLeave);window.addEventListener('visibilitychange',onHide)}
+ return {reload:()=>load(true),show:setView,syncBar,get group(){return round?round.group:''},pick:pickGroup,destroy:()=>{onLeave();alive=false;if(bar)bar.destroy();clearInterval(timer);if(typeof window.removeEventListener==='function'){window.removeEventListener('pagehide',onLeave);window.removeEventListener('visibilitychange',onHide)}},get deck(){return deck},tick,get held(){return held.size}};
 };
-UI.review={laneOf:c=>cardKindOf(c).lane,mapCard,verdictWord,liveWord,fmtTime,fmtDue,mapPreview,recordTitle,ticketLine,LANES,laneRank,GROUPS,ROUND};
+UI.review={foldResults,joinItems,weigh,laneOf:c=>cardKindOf(c).lane,mapCard,verdictWord,liveWord,fmtTime,fmtDue,mapPreview,recordTitle,ticketLine,LANES,WAITS,waitsLine,laneRank,GROUPS,ROUND};
 })();

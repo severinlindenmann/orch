@@ -36,7 +36,7 @@ that. `checking: true` means the check still goes on: search again in a moment w
 
 **The page** (only when the person asks)
 
-    orch files open              # starts the page and opens it
+    orch files open              # starts the page and opens it in the dashboard (its sign-in)
     orch files status --json
 
 ## Naming files you make

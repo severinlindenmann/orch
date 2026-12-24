@@ -537,11 +537,18 @@ def _wakes(root: Path) -> list[dict]:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
             continue
         ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
-        if not ws or runs.read(root, t["id"]):
+        if not ws or runs.held(root, t["id"]):  # the record of a killed helper is no run (ORCH-5501)
             continue
+        # ORCH-5175: only a wait set on this computer starts a helper here; one that came through sync says
+        # so once on the ticket and waits for a person
+        here = [w for w in ws if history.wait_here(root, t, w)]
         # ORCH-4656: any one of several waits wakes it; one that fired wins over one that only asks
-        rows = [r for r in (_wake_row(root, t, w) for w in ws) if r is not None]
+        rows = [r for r in (_wake_row(root, t, w) for w in here) if r is not None]
         row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
+        if row is None:
+            away = [w for w in ws if w not in here and _wake_row(root, t, w) is not None]
+            if away:
+                row = {"ticket": t["id"], "key": _key(t), "action": "synced", "t": t, "w": away[0]}
         if row is not None:
             out.append(row)
     return out
@@ -563,10 +570,23 @@ def _wake_row(root: Path, t: dict, w: dict) -> dict | None:
     return None if seen is None else {"ticket": t["id"], "key": _key(t), "t": t, "w": w, **seen}
 
 
+def synced_wait_text(key: str) -> str:
+    """Why a wait that came through sync starts nothing here, and the one thing to do. None of the wait's
+    own words: they are another computer's."""
+    return (
+        "What this ticket waited for is there, but the wait was not set on this computer, so no helper "
+        f"starts by itself here. To go on here: orch run start {key}"
+    )
+
+
 def _wake(root: Path, row: dict) -> str | None:
     """Act on one row of _wakes: "" when it asked (or the question failed), None when it was no longer
     this pass's to start (cleared first elsewhere), else the history line of the start."""
     tid = row["ticket"]
+    if row["action"] == "synced":  # ORCH-5175: said once on the ticket, nothing starts
+        line = synced_wait_text(row["key"])
+        said = any(isinstance(h, dict) and h.get("text") == line for h in history.lines(root, row["t"]))
+        return None if said else line
     if row["action"] == "ask":
         with contextlib.suppress(Exception):
             if startwhen.ask(root, row["t"], row["w"], row["why"], row["other"], BY):
@@ -631,6 +651,11 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     ORCH-4787: it also moves the line for a free helper place, so a free place is filled within a minute;
     "queue" says who still waits in it."""
     now = time.time() if now is None else now
+    if not dry_run:  # ORCH-4802: `orch wait` sees that something here starts waiting tickets
+        with contextlib.suppress(OSError):
+            stamp = root.joinpath(".orch", *WAKES_PASS)
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": []}
     held = limitstop.active(root, now) is not None  # nothing is woken while the limit holds
@@ -644,6 +669,10 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                 continue
             if row["action"] == "unlimit":
                 limitstop.forget(root, [row["ticket"]])
+                continue
+            if row["action"] == "kids":  # as in the full pass: it has no wait to clear and starts nothing
+                if tickets.kids_finished(root, row["ticket"]):
+                    done.append({**public, "done": True, "text": tickets.KIDS_DONE})
                 continue
             line = _resume(root, row) or None if row["action"] == "resume" else _wake(root, row)
             if line is None:
@@ -659,15 +688,27 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
 
             with contextlib.suppress(Exception):
                 for r in spaces_work.start_line(root):
-                    done.append(
-                        {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
-                    )
+                    row = {"ticket": r["ticket"], "key": r["key"], "action": "space-line", "done": r["done"]}
+                    why = " ".join(str(r.get("why") or "see the ticket").split())[:200]
+                    done.append(row if r["done"] else {**row, "text": f"{NOT_FROM_SPACE_LINE}: {why}"})
             if runs_live.waiting_line(root):
                 done += make_room(root, now)
                 for tid in runs_live.start_waiting(root, quick=True):
                     key = runs_live.ref(root, tid)
                     done.append({"ticket": tid, "key": key, "action": "start", "done": True})
     return {"paused": False, "actions": done, "queue": queue(root)}
+
+
+WAKES_PASS = ("run", "wakes-pass")  # under .orch/: when the last wake pass ran
+WAKES_RECENT = 300  # seconds; the pass runs once a minute
+
+
+def wakes_running(root: Path) -> bool:
+    """Something here starts waiting tickets (a wake pass ran just now)."""
+    try:
+        return time.time() - root.joinpath(".orch", *WAKES_PASS).stat().st_mtime < WAKES_RECENT
+    except OSError:
+        return False
 
 
 def wake_text(row: dict, root: Path | None = None) -> str:
@@ -806,6 +847,8 @@ def _resume(root: Path, row: dict) -> str:
     tid = row["ticket"]
     if row.get("rec") and not _end(root, row):
         return ""
+    # ORCH-5175: asked before the wait is cleared (clearing forgets it): was it set on this computer?
+    here = bool(row.get("w")) and history.wait_here(root, row.get("t"), row["w"])
     if row.get("w") and not tickets.clear_wait_if(root, tid, row["w"], BY):
         return ""  # someone else ended that wait first and starts it
     data = limitstop.read(root)
@@ -821,7 +864,7 @@ def _resume(root: Path, row: dict) -> str:
         how = "it waits in line for a free slot"
     except Exception as e:  # noqa: BLE001 - the reason goes into the history
         if row.get("w"):
-            _wait_again(root, tid, row["w"])
+            _wait_again(root, tid, row["w"], here)
         if row["why"] == "elsewhere":  # no other account has room: it goes on when its own one does
             wait = tickets.load(root, tid).get("waiting_on")
             limitstop.kept(root, tid, entry, wait if isinstance(wait, dict) else {})
@@ -830,14 +873,18 @@ def _resume(root: Path, row: dict) -> str:
     return f"Started the helper again: {words} ({how})."
 
 
-def _wait_again(root: Path, tid: str, w: dict) -> None:
+def _wait_again(root: Path, tid: str, w: dict, here: bool) -> None:
     """The start failed after its wait was cleared: the wait is back (unless the start set its own), so its
-    time still wakes the ticket and it is never left with nothing that starts it."""
+    time still wakes the ticket and it is never left with nothing that starts it. here: it was a wait set on
+    this computer before it was cleared, so it is one again (ORCH-5175; one that came through sync stays
+    one that starts nothing by itself)."""
 
     def op(t):
         if t.get("waiting_on") or t.get("status") in FINISHED:
             return tickets.NO_WRITE
         t["status"], t["waiting_on"] = "waiting", w
+        if here:
+            history.created("waits", w)
         tickets.add_history(t, BY, "Waiting again: the helper could not start")
 
     with contextlib.suppress(Exception):
@@ -932,7 +979,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             if tickets.kids_finished(root, tid):  # its last sub-ticket was finished while it was set Waiting
                 done.append({**public, "done": True, "text": tickets.KIDS_DONE})
             continue
-        elif action in ("ask", "wake"):
+        elif action in ("ask", "wake", "synced"):
             line = _wake(root, row)
             if line is None:
                 continue  # ORCH-4060: another pass or a click cleared it first and starts it: never twice
@@ -964,6 +1011,11 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
         s = state[tid]
         if tid.startswith(("carry:", "own:", "git:")):
             if live_runs.get(tid.partition(":")[2]) != s.get("run"):
+                state.pop(tid)
+            continue
+        if tid.startswith("stops:"):  # the count is the ticket's, over its runs: it goes with the work
+            of = tid.partition(":")[2]
+            if of not in live_runs and runs_live._status(root, of) in (None, *FINISHED):
                 state.pop(tid)
             continue
         if "nudged_at" in s and live_runs.get(tid) != s.get("run"):
@@ -1097,13 +1149,17 @@ def queue(root: Path) -> list[dict]:
     ]
 
 
+NOT_FROM_SPACE_LINE = "not started from its space's line for a free helper"
 WORDS = {
     "end": "ended",
+    "ask": "asked what to do (what it waited on was dropped or is gone)",
+    "space-line": "started from its space's line for a free helper",
     "nudge": "reminded",
     "restart": "started fresh",
     "leave": "left for a person",
     "wake": "started again (what it waited on is finished)",
     "kids": "moved to Review (all its sub-tickets are finished)",
+    "synced": "not started: its wait was not set on this computer",
     "limit": "held until the usage limit resets",
     "resume": "started again (the usage limit reset)",
     "carry": "sent on (the account was switched at the usage limit)",
@@ -1128,7 +1184,8 @@ def text(result: dict, dry_run: bool = False) -> str:
         elif dry_run:
             lines.append(f"{a['key']}: would be {WORDS.get(a['action'], a['action'])}")
         else:
-            lines.append(f"{a['key']}: {a.get('text') or WORDS.get(a['action'], a['action'])}")
+            said = NOT_FROM_SPACE_LINE if a["action"] == "space-line" and a.get("done") is False else None
+            lines.append(f"{a['key']}: {a.get('text') or said or WORDS.get(a['action'], a['action'])}")
     if result["queue"]:
         lines.append(
             "Waiting in line: " + ", ".join(f"{q['key']} ({q['priority']})" for q in result["queue"])
