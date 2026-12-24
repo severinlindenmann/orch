@@ -549,6 +549,13 @@ def from_api(
                 "stop": top,
             }
         )
+    by_itself = {  # the folders a rule cleans now: only a rule that is on, never one on a try run
+        (r.get("then") or {}).get("entry")
+        for r in (rules_doc or {}).get("rules") or []
+        if (r.get("then") or {}).get("do") == "clean"
+        and (r.get("state") or "on") == "on"
+        and (r.get("computer") or "this") == "this"
+    }
     can = [
         {
             "computer": "this",
@@ -556,7 +563,7 @@ def from_api(
             "target": f.get("entry"),
             "count": f.get("count") or 0,
             "gb": f.get("can_go_gb") or 0,
-            "auto": f.get("entry") in ("test-homes", "pytest-temp"),
+            "auto": f.get("entry") in by_itself,
         }
         for f in status.get("folders") or []
         if f.get("cleanable") and (f.get("can_go_gb") or 0) > 0

@@ -368,3 +368,15 @@ def test_a_stop_rule_says_which_ones_go():
 )
 def test_a_sentence_never_says_something_else_than_the_rule_does(watch, when, then, says):
     assert says in words.rule_sentence({"id": "r_abc123", "watch": watch, "when": when, "then": then})
+
+
+@pytest.mark.parametrize(("state", "by_itself"), [("on", True), ("off", False), ("trying", False)])
+@pytest.mark.parametrize("entry", ["pytest-temp", "vm-run-logs"])
+def test_what_can_go_follows_the_state_of_its_rule(entry, state, by_itself):
+    """ORCH-5503: the words came from a fixed list, so a rule turned off still "removes these by itself"."""
+    status = {"folders": [{"entry": entry, "count": 2, "can_go_gb": 1.0, "cleanable": True}]}
+    rule = {"id": "b-x", "state": state, "then": {"do": "clean", "entry": entry}}
+    row = page.from_api(status, {"rules": [rule]})["can_go"][0]
+    assert row["auto"] is by_itself
+    shown = page.can_go({"can_go": [row]}, "this")[0]
+    assert ("action" in shown) is not by_itself
