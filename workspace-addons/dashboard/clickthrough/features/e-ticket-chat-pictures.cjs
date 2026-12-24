@@ -60,7 +60,11 @@ module.exports = {
       const rows = await log.locator('.msg-file').allInnerTexts();
       must(rows.some(r => /price-list\.pdf/.test(r) && /96 KB/.test(r)), when + ': the PDF from the phone is not a row with name and size: ' + rows.join(' | '));
       must(rows.some(r => /stand-plan\.pdf/.test(r) && /KB/.test(r)), when + ': the file the helper names is not a row under its words');
-      const pic = await log.locator('.msg-pic img').first().evaluate(i => ({ w: i.naturalWidth, shown: i.getBoundingClientRect().width }));
+      // the picture's file loads a moment after its box is drawn: wait for it, a broken one still fails below
+      const pic = await log.locator('.msg-pic img').first().evaluate(async i => {
+        for (let n = 0; n < 100 && !i.naturalWidth; n++) await new Promise(r => setTimeout(r, 100));
+        return { w: i.naturalWidth, shown: i.getBoundingClientRect().width };
+      });
       must(pic.w > 0 && pic.shown > 100, when + ': the first picture did not load');
     };
 
