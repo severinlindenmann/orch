@@ -982,6 +982,7 @@ a.helper-title:hover{text-decoration:underline}
 .tabbar>a[aria-current=page]::before,.tabbar>button[aria-expanded=true]::before,.tabbar>button[data-current]::before{content:"";position:absolute;top:0;left:30%;right:30%;height:2px;border-radius:0 0 2px 2px;background:var(--brand)}
 .tabbar .tab-ic{display:inline-flex}.tabbar .tab-ic svg{width:20px;height:20px}
 .tabbar .count{position:absolute;top:4px;left:calc(50% + 6px);min-width:16px;min-height:16px;padding:0 4px;font-size:11px;line-height:16px}
+.tabbar .dot{position:absolute;top:6px;left:calc(50% + 8px);background:var(--info)}
 .tabbar.tabbar-sample{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);max-width:390px;border:1px solid var(--border);border-radius:var(--r2);background:var(--surface)}
 @media(max-width:720px){
   .tabbar{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--surface);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
@@ -1495,7 +1496,7 @@ body[data-live-narrow] .ticket-layout{grid-template-columns:minmax(0,1fr)}
 body[data-live-narrow] .ticket-layout>.rail-sheet{position:static;max-height:none;overflow:visible;padding:var(--s4) 0 0;border-left:0;border-top:1px solid var(--border)}
 body[data-live-rail] .live-dock{--live-w:clamp(320px,calc(100vw - var(--sidebar-width) - 600px),760px)}
 /* W-001 (owner, 28 Nov): beside the Focus panel the page area is under 900 px in a wide window (body[data-live-narrow],
-   set by the shell). Chat then takes its narrow layout, as on a small window: the list or the conversation, "‹ Chats"
+   set by the shell). Chat then takes its narrow layout, as on a small window: the list or the conversation, "‹ Chat"
    goes back, the starters one under the other, so the message box and Send keep their whole width. The same rules as
    the 899 px block of the dashboard's pages/chat.css (whose own rules all start with .chat-page), without its phone
    height (the window is tall, the bar below is --live-pad). */

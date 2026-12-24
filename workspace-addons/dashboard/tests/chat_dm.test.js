@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const WS = 'ws_abcdefghij';
-function context() {
+function context(more = {}) {
   const h = (tag, attrs = {}, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null),
     style:{}, classList:{add(){}}, append(...nodes){this.children.push(...nodes);}, prepend(...nodes){this.children.unshift(...nodes);},
     addEventListener(){}, querySelector(){return null;}, get textContent(){return JSON.stringify(this.children);}});
@@ -16,7 +16,7 @@ function context() {
     MutationObserver:class {observe(){}}, document:{documentElement:{}, querySelector:() => null},
     window:{addEventListener:(name, fn) => events[name] = fn, orch:{open(){}, close:async () => {}, toast(){}}},
     fetch:async url => ({ok:true, json:async () => url.endsWith('contacts') ? [{ws:WS,name:'Home',can:{chat:true,files:true}}] : {ws:WS,messages:[]}}),
-    dialog:() => ({d:h('dialog'), actions:h('div')})});
+    dialog:() => ({d:h('dialog'), actions:h('div')}), ...more});
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/chat.js'), 'utf8'), c);
   vm.runInContext(`chatDm.contacts = [{ws:'${WS}',name:'Home',can:{chat:true,files:true}}]; chatUi.open = '${WS}';`, c);
   return c;
@@ -417,4 +417,37 @@ test('ORCH-3017: our message shows Read, then Answered with a link to the reply;
   assert.match(view, /Answers your message: Can you check the numbers\?/);
   assert.match(view, /message-m_them000000000001-answers/);
   assert.doesNotMatch(view, /message-m_them000000000002-answers/);  // a reply to something unknown says nothing
+});
+
+// ORCH-5724: on a phone Back inside a conversation changed the address to #chat and the screen kept the conversation.
+test('ORCH-5724: Back from an open conversation to #chat shows the list of chats; going there on purpose does not', () => {
+  const c = context();
+  vm.runInContext('chatUi.listOpen = false', c);
+  c.location.hash = '#chat';
+  c.chatBackToList({oldURL:'http://x/#chat/' + WS});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), true, 'Back shows the list');
+  // a conversation opened again from its address is on screen again
+  c.location.hash = '#chat/m_abcdefghij0000';
+  c.chatBackToList({oldURL:'http://x/#chat'});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), false);
+  // New chat and "your helper's chat" go to #chat on purpose: the conversation stays on screen
+  c.chatGoTop();
+  assert.equal(c.location.hash, '#chat');
+  c.chatBackToList({oldURL:'http://x/#chat/m_abcdefghij0000'});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), false);
+  // from another page nothing changes
+  c.location.hash = '#chat';
+  c.chatBackToList({oldURL:'http://x/#home'});
+  assert.equal(vm.runInContext('chatUi.listOpen', c), false);
+});
+test('ORCH-5724: a half-written text to another workspace is still there after a reload, and gone once sent', () => {
+  const kept = {};
+  const storage = {getItem:k => kept[k] ?? null, setItem:(k, v) => { kept[k] = String(v); }};
+  const first = context({localStorage:storage});
+  vm.runInContext(`chatUi.drafts['${WS}'] = 'Can you send the list by'; chatUi.drafts.chat = 'for my helper';`, first);
+  const again = context({localStorage:storage});  // the page loads again
+  assert.equal(vm.runInContext(`chatUi.drafts['${WS}']`, again), 'Can you send the list by');
+  assert.equal(vm.runInContext('chatUi.drafts.chat', again) || '', '', 'a helper chat keeps its own text per chat (helperchats.js)');
+  vm.runInContext(`chatUi.drafts['${WS}'] = '';`, again);
+  assert.equal(vm.runInContext(`chatUi.drafts['${WS}']`, context({localStorage:storage})) || '', '');
 });

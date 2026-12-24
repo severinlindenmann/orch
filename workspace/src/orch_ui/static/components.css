@@ -85,7 +85,8 @@ td.title-cell,th.title-cell{width:100%;max-width:0}
 .nav-item{display:flex;align-items:center;gap:12px;min-height:36px;padding:8px;border:0;border-radius:8px;background:transparent;color:var(--text-muted);font-size:14px;line-height:20px;text-decoration:none;text-align:left;position:relative}
 .nav-item:hover{background:var(--surface);color:var(--text)}
 .nav-item[aria-current=page]{background:var(--nav-selected);color:var(--text)}
-.nav-item .count,.nav-item .addon-tag,.nav-item .badge{margin-left:auto}
+.nav-item .count,.nav-item .addon-tag,.nav-item .badge,.nav-item>.chat-hist-dot,.nav-item>.nav-marks{margin-left:auto}
+.nav-marks{display:inline-flex;align-items:center;gap:var(--s2)}.nav-item .nav-marks .count{margin-left:0}
 /* ORCH-3699 A: a quiet word at the end of a menu row (Live: "2 working"), and the Search row on top of the menu: a field
    look (border, card colour), the keys at its end; it opens the search palette (UI.palette) */
 .nav-item .nav-tail{margin-left:auto;font-size:var(--fs-meta);color:var(--text-muted)}
@@ -566,6 +567,7 @@ dialog.sheet{position:fixed;inset:0 0 0 auto;margin:0;width:min(480px,calc(100% 
 .shell:is([data-side=rail],[data-live-rail]) .ws-switch{padding:8px;justify-content:center}
 .shell:is([data-side=rail],[data-live-rail]) .sidebar .nav-item{justify-content:center;padding:8px}
 .shell:is([data-side=rail],[data-live-rail]) .nav-item .count{position:absolute;top:0;right:0;min-width:16px;min-height:16px;height:16px;padding:0 4px}
+.shell:is([data-side=rail],[data-live-rail]) .nav-item>.chat-hist-dot{position:absolute;top:4px;right:4px}.shell:is([data-side=rail],[data-live-rail]) .nav-marks .chat-hist-dot{display:none}
 .shell:is([data-side=rail],[data-live-rail]) .nav-item :is(.nav-tail,.nav-kbd){display:none}
 .shell:is([data-side=rail],[data-live-rail]) .nav-group{position:relative}
 .shell:is([data-side=rail],[data-live-rail]) .nav-group>summary:after{display:none}

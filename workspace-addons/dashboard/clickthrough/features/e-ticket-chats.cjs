@@ -57,7 +57,7 @@ module.exports = {
 
     // phone width: the list first, then the chat with a back button
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('button', { name: '‹ Chats' }).first().click();
+    await page.getByRole('button', { name: '‹ Chat' }).first().click();
     must(await row.isVisible(), 'at 390 the back button does not show the list');
     must(!(await panel.isVisible()), 'at 390 the ticket panel stays over the list');
     await row.click();  // nothing new now: no read mark is written

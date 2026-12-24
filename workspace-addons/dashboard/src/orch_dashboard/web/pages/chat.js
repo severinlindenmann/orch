@@ -1,8 +1,24 @@
 'use strict';
 // Classic-script page: rendering is side-effect free; events own requests and UI state.
-// The thread is open by default (on a narrow screen "‹ Chats" goes back to the list).
+// The thread is open by default (on a narrow screen "‹ Chat" goes back to the list).
+// A half-written text stays in this browser across a reload, for every conversation written here (ORCH-5724: a
+// workspace conversation lost it). Every write to chatUi.drafts[id] is kept, an emptied one (sent) is dropped; the
+// helper's chats keep theirs per chat (pages/helperchats.js), so 'chat' is left out.
+const CHAT_DRAFTS = 'orch.chat.thread-drafts';
+function chatDraftsKept() {
+  let store = null, kept = null;
+  try { store = typeof localStorage === 'object' ? localStorage : null; kept = JSON.parse(store?.getItem(CHAT_DRAFTS) || 'null'); } catch { kept = null; }
+  const drafts = Object.create(null);
+  for (const [id, text] of Object.entries(kept && typeof kept === 'object' ? kept : {})) if (typeof text === 'string' && text) drafts[id] = text;
+  return new Proxy(drafts, {set(all, id, text) {
+    all[id] = text;
+    const keep = Object.entries(all).filter(([k, v]) => k !== 'chat' && typeof v === 'string' && v.trim()).slice(-50);
+    try { store?.setItem(CHAT_DRAFTS, JSON.stringify(Object.fromEntries(keep))); } catch { /* a private window: kept for this page only */ }
+    return true;
+  }});
+}
 let chatUi = {open:'chat', agentConversation:false, newConversation:false, day:null, listOpen:false, sheet:null, filter:'all', search:'', historySearch:'', menu:false,
-  drafts:Object.create(null), folds:new Set(), reader:null, sending:new Set(), outgoing:new Map(), pending:new Map(), files:new Set(), historyFocus:null, past:[], failed:[], outFiles:[]};
+  drafts:chatDraftsKept(), folds:new Set(), reader:null, sending:new Set(), outgoing:new Map(), pending:new Map(), files:new Set(), historyFocus:null, past:[], failed:[], outFiles:[]};
 let chatDays = {status:'idle', rows:[]}, chatArchive = new Map();
 const chatScroll = new WeakMap();
 const chatObjects = value => array(value).filter(v => v && typeof v === 'object');
@@ -123,6 +139,10 @@ const chatLink = id => '#ticket/' + encodeURIComponent(String(id || ''));
 function chatHttp(value) { try { const url = new URL(value); return /^https?:$/.test(url.protocol) ? url.href : null; } catch { return null; } }
 // O-18 (owner, 28 Nov): the number is what OTHER workspaces wrote and you have not opened yet. Nothing that started
 // in this workspace counts (your own lines, your helper's, a question: that one waits in Review).
+// A helper's answer nobody opened yet shows as a dot, not a number, on every page (ORCH-5724): at Chat in the menu,
+// on the phone's More and in the tab title. pages/helperchats.js knows the helper's chats and fills this in.
+function chatNewAnswer() { return false; }
+function chatTitleMark() { return chatNewAnswer() ? '● ' : ''; }
 function chatBadge() {
   const count = chatGroups().reduce((sum, g) => sum + chatCount(g.unread), 0) + (typeof chatDmUnreadAll === 'function' ? chatDmUnreadAll() : 0);
   return count ? h('span', {className:'count', 'aria-label':count + ' unread'}, count) : null;
@@ -233,7 +253,7 @@ function chatOpenAgent() {
   if (snapshot) return;
   chatUi.agentConversation = false; chatUi.newConversation = false; // the existing helper conversation, with its history
   chatUi.open = 'chat'; chatUi.day = null; chatUi.listOpen = false; chatUi.sheet = null; chatUi.filter = 'all';
-  location.hash = '#chat'; render();
+  chatGoTop(); render();
 }
 function chatConversation() {
   const messages = chatObjects(state?.chat?.messages);
@@ -845,7 +865,7 @@ function chatSheet(g, readOnly) {
     chatText('footer', 'chat-muted', 'Only workspaces connected to ' + host + ' can be added. A removed workspace keeps what it already received.'));
 }
 // The frame (option A): the list beside the open conversation, full height, no page title; the message box stays at
-// the bottom. On a phone the list and the conversation are two screens ("‹ Chats" goes back).
+// the bottom. On a phone the list and the conversation are two screens ("‹ Chat" goes back).
 function chatPage() {
   const g = chatGroup();
   const page = h('section', {className:'chat-page chat-frame' + (chatUi.listOpen ? ' chat-list-open' : ' chat-thread-open'), 'data-key':'chat-page'}, chatList(),
@@ -1191,7 +1211,7 @@ function chatSayOpen(e) {
   const req = chatSayRequest(e); if (!req) return;
   if (!(chatUi.drafts.chat || '').trim()) chatUi.drafts.chat = req.text;
   chatUi.open = 'chat'; chatUi.listOpen = false; chatUi.filter = 'all';
-  location.hash = '#chat';
+  chatGoTop();
 }
 window.addEventListener('message', chatSayOpen);
 // #chat/<workspace>/<message> (a row of the Relay page's log, W-055) opens that conversation and the message in full.
@@ -1240,6 +1260,18 @@ if (typeof document === 'object') document.addEventListener?.('click', async eve
   if (!(await chatDmPeekMessage(link[1], link[2]))) location.hash = a.getAttribute('href');
 });
 document.addEventListener?.('visibilitychange', () => { if (!document.hidden && chatDmId(chatUi.open)) chatDmLoad(); });
+// On a phone the list and the conversation are two screens. Back from a conversation's address (#chat/<id>) to #chat
+// shows the list, as "‹ Chat" does (ORCH-5724: the address changed and the screen kept the conversation). A step to
+// #chat made on purpose (New chat, your helper's chat: chatGoTop) keeps the conversation on screen. On a wide screen
+// both are always there, so nothing changes.
+function chatGoTop() { if (location.hash !== '#chat') { chatUi.onPurpose = true; location.hash = '#chat'; } }
+function chatBackToList(event) {
+  const onPurpose = chatUi.onPurpose, from = String(event?.oldURL || ''), at = from.indexOf('#');
+  chatUi.onPurpose = false;
+  if (/^#chat\/./.test(location.hash)) chatUi.listOpen = false;
+  else if (location.hash === '#chat' && !onPurpose && at >= 0 && /^#chat\/./.test(from.slice(at))) chatUi.listOpen = true;
+}
+window.addEventListener('hashchange', chatBackToList);
 window.addEventListener('hashchange', chatDmRoute);
 window.addEventListener('orch:state', chatDmRoute);
 window.addEventListener('DOMContentLoaded', chatDmRoute);

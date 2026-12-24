@@ -752,7 +752,8 @@ function render(arrived = new Set()) {
     crumb.replaceChildren(h('a', {href:'#spaces'}, pageName), ' › ', title);
   } else if (r.kind === 'new') crumb.replaceChildren(h('a', {href:'#tickets'}, 'Tickets'), ' › ', pageName);
   else crumb.textContent = pageName;
-  document.title = title + ' · orch';
+  // a helper's answer nobody opened yet: a dot in front, on every page (ORCH-5724)
+  document.title = (typeof chatTitleMark === 'function' ? chatTitleMark() : '') + title + ' · orch';
   paintUpdated();
   paintSlowNote();  // a page's own slow word stays with that page
   // On a narrow screen the header is one row: workspace icon, page name, New ticket, "Menu · N".
@@ -1337,11 +1338,14 @@ function paintTabbar(here, needCount, needsWords) {
   const open = document.querySelector('.sidebar')?.dataset.open === 'true';
   const live = snapshot ? null : window.LiveBar?.tab?.(here) || null;
   const mark = window.DashHelpers.phoneTabMarks(here, open, live);  // E2E r12 #24: one marked tab
+  // ORCH-5724: Chat sits behind More; while its menu entry has a number or the New answer dot, More carries a dot
+  const chatMark = (state?.chat || state?.general) && typeof chatBadge === 'function' ? chatBadge() : null;
+  const moreMark = chatMark ? 'Chat: ' + (chatMark.getAttribute?.('aria-label') || 'something new') : '';
   const items = [{key:'home', label:'Home', href:'#home', current:mark.home}, {key:'tickets', label:'Tickets', href:'#tickets', current:mark.tickets},
     // ORCH-4002 (look M): Inbox is a tab of its own on the phone, between Tickets and Review
     !snapshot && state?.inbox ? {key:'inbox', label:'Inbox', href:'#inbox', current:mark.inbox, count:state.inbox.waiting || 0, countLabel:inboxWaitingWords()} : null,
     snapshot ? null : {key:'review', label:'Review', href:'#review', current:mark.review, count:needCount, countLabel:needsWords}, live ? {...live, current:mark.live, expanded:mark.live && live.expanded} : null,
-    {key:'more', label:'More', expanded:open, current:mark.more && !open, controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
+    {key:'more', label:'More', expanded:open, current:mark.more && !open, dot:moreMark, controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
   let bar = document.getElementById('tabbar');
   if (!bar || [...bar.children].map(c => c.dataset.tab).join() !== items.map(it => it.key).join()) {
     bar?.remove();
