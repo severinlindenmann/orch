@@ -288,12 +288,13 @@ function acceptTicketOf(it) {
 // its answer is saved a few seconds later (the Undo time), so the menu badge and the heading still counted it. The
 // answered card's item is taken out of the state's one count (counts.needs_you.items, what needsToday() adds up) while
 // its answer waits or is being saved; Undo or a refusal puts it back. Work that stopped and a Factory draft are not
-// answers: they stay counted.
+// answers: they stay counted. ORCH-5656: a result the Reviewer left for the person is its Check card (the core sends
+// only that item for the ticket, stopped: reviewer:unsure, counts.py), so its answer takes it out like any result.
 const reviewHeld = new Set();  // review card ids answered here whose answer is not in the server's state yet
 function reviewHeldItem(i) {
   if (!i || typeof i.ticket !== 'string') return false;
   if (i.question) return reviewHeld.has('core:q:' + i.ticket + ':' + i.question);
-  return !i.stopped && !i.start && reviewHeld.has('core:review:' + i.ticket);
+  return (!i.stopped || i.stopped === 'reviewer:unsure') && !i.start && reviewHeld.has('core:review:' + i.ticket);
 }
 function reviewHeldOverlay(next) {
   const items = next?.counts?.needs_you?.items;

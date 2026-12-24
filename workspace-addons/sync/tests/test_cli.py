@@ -476,6 +476,16 @@ def test_view_matches_the_addon_view_contract(root, capsys):
     assert "t_abc123" in rows["items"][0]["title"]
 
 
+def test_view_first_row_before_the_first_backup_worked(root, capsys):
+    """ORCH-5656: nothing is backed up there yet, so the row does not say 'Backed up to ..., last time never'."""
+    assert run(root, "set", "--mode", "local") == 0
+    capsys.readouterr()
+    assert run(root, "view") == 0
+    view = json.loads(capsys.readouterr().out)
+    first = next(b for b in view["blocks"] if b["type"] == "settings")["rows"][0]
+    assert first == {"label": "Backs up to", "value": "this computer only, not yet"}
+
+
 def test_view_keeps_the_saved_setting_when_the_status_cannot_be_read(root, capsys, monkeypatch):
     from orch_sync import act as sync_act
 

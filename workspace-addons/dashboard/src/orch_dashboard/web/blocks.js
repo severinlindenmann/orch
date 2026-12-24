@@ -1176,14 +1176,17 @@ const OrchBlocks = (() => {
     const later = [];
     rowsList.forEach((r, n) => {
       const links = r.links && typeof r.links === 'object' ? r.links : {}, tones = r.tones && typeof r.tones === 'object' ? r.tones : {};
-      const main = cols.find(c => !(Object.prototype.hasOwnProperty.call(links, c.key) && shownLink2(links[c.key]))) || cols[0] || {};
+      const ownLink = c => Object.prototype.hasOwnProperty.call(links, c.key) && shownLink2(links[c.key]);
+      const main = cols.find(c => !ownLink(c)) || cols[0] || {};
       const facts = [];
       for (const c of cols) {
         if (c.key === main.key) continue;
         const td = cell(c, (r.cells || {})[c.key]), text = td.textContent;
         if (!text || /cell-none/.test(td.className)) continue;
         const said = facts.length ? c.label + ': ' + text : text;
-        facts.push(c.type === 'text' && TONES.includes(tones[c.key]) ? toneChip(tones[c.key], said) : said);
+        const fact = c.type === 'text' && TONES.includes(tones[c.key]) ? toneChip(tones[c.key], said) : said;
+        // ORCH-5656: a cell keeps its own link here too (contracts/addon-manifest.md: a link of its own per cell)
+        facts.push(ownLink(c) ? linked('cell-ref', links[c.key], [fact]) : fact);
       }
       if (r.subtitle) facts.push(String(r.subtitle));
       const side = [];
@@ -1191,7 +1194,9 @@ const OrchBlocks = (() => {
       const sw = r.toggle ? toggleEl(r.toggle) : null;
       if (sw) side.push(sw);
       const title = String((r.cells || {})[main.key] ?? '');
-      const row = shortRow({title, link: typeof r.link === 'string' && (TICKET.test(r.link) || HTTPS.test(r.link)) ? r.link : null, hover: title + (r.subtitle ? ' · ' + r.subtitle : ''), facts, side});
+      // every cell has a link of its own: the name keeps its own, as in the wide table
+      const rowLink = ownLink(main) ? links[main.key] : typeof r.link === 'string' && (TICKET.test(r.link) || HTTPS.test(r.link)) ? r.link : null;
+      const row = shortRow({title, link: rowLink, hover: title + (r.subtitle ? ' · ' + r.subtitle : ''), facts, side});
       if (n >= show) { row.hidden = true; later.push(row); }
       list.append(row);
     });

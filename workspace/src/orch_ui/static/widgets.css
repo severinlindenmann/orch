@@ -3067,7 +3067,7 @@ a.flow-chip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .blk-table-foot{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) var(--s4)}
 .blk-table-foot[hidden]{display:none}
 .blk-table tr[hidden]{display:none}
-.blk-table .cell-ref{color:var(--brand);text-decoration:none;font-variant-numeric:tabular-nums}.blk-table .cell-ref:hover{text-decoration:underline}
+.blk-table .cell-ref,.short-fact .cell-ref{color:var(--brand);text-decoration:none;font-variant-numeric:tabular-nums}.blk-table .cell-ref:hover,.short-fact .cell-ref:hover{text-decoration:underline}
 .blk-table.compact th{white-space:nowrap}
 .blk-table.data-table.compact td{padding-top:var(--s1);padding-bottom:var(--s1);height:var(--row-height)}
 .blk-table.compact td{white-space:nowrap}
