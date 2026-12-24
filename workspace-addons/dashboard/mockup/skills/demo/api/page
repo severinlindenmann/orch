@@ -616,6 +616,7 @@
     }
    ],
    "reach": "Claude, Codex, Copilot (if its version can)",
+   "blocked": "contacts.delete, deals.delete",
    "sign_in": "again"
   },
   {

@@ -487,7 +487,7 @@ def _run(args, root: Path) -> int:
             pid = service.start(root)
         except RuntimeError as e:
             raise Refused(str(e)) from None
-        out({"running": True, "pid": pid}, f"Scheduler running (pid {pid}).")
+        out({"running": True, "pid": pid}, f"Automation is running (pid {pid}).")
     elif args.cmd == "stop":
         try:
             res = service.stop(root)
@@ -497,11 +497,11 @@ def _run(args, root: Path) -> int:
         if res in ("stopped", "not running"):
             out(
                 {"stopped": res == "stopped"},
-                "Scheduler stopped." if res == "stopped" else "Scheduler was not running.",
+                "Automation stopped." if res == "stopped" else "Automation was not running.",
             )
         else:
             note = (
-                "A file in .orch/run/automation/ names a process that is not this scheduler; nothing was stopped."
+                "A file in .orch/run/automation/ names a process that is not this automation; nothing was stopped."
                 if res == "not verified"
                 else res
             )
@@ -661,6 +661,9 @@ def _script(args, root: Path, out) -> int:
             scripts.allow(root, args.name, args.key, args.by, runs=args.runs)
         except scripts.ScriptError as e:
             raise Refused(str(e)) from None
+        from . import fixcheck
+
+        fixcheck.settle_allowed(root, args.name)
         out({"script": args.name, "allowed": True}, f"Script {args.name} allowed on this computer.")
     elif args.script_cmd == "remove":
         try:

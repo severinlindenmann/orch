@@ -4,6 +4,7 @@ device's signed answer or decision is checked again here before it is used (§12
 above every rev seen. Mobile mode is gone (D3)."""
 
 import base64
+import contextlib
 import json
 from pathlib import Path
 
@@ -937,7 +938,13 @@ PASTED_KEY = "sk-ant-" + "oat01-hXcAF5KQxgYUNzxtdje0KeKAF" + "BMYuQ7gJ79yy99aPv3
 
 
 def _orch_files(proj) -> str:
-    return "".join(p.read_text(encoding="utf-8") for p in (proj / ".orch").rglob("*") if p.is_file())
+    out = []
+    for p in (proj / ".orch").rglob("*"):
+        if p.is_file():
+            # a background start gives its .slot file back meanwhile
+            with contextlib.suppress(FileNotFoundError):
+                out.append(p.read_text(encoding="utf-8"))
+    return "".join(out)
 
 
 @pytest.mark.parametrize("helper", [False, True])  # `orch relay inbox` at a helper's session start too

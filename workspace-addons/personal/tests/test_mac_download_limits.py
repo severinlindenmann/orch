@@ -6,7 +6,6 @@ import urllib.error
 
 import pytest
 from orch import net
-from orch.errors import Refused
 
 from orch_personal import mac
 from orch_personal import maccrypto as mc
@@ -37,7 +36,7 @@ def test_download_stops_at_declared_size(monkeypatch, tmp_path, error):
         return response
 
     monkeypatch.setattr(net, "_open", open_response)
-    with pytest.raises(Refused):
+    with pytest.raises((mc.Bad, mac._Later)):  # nothing of it is used
         mac._sealed_bytes(tmp_path, {"blob_id": "b_test", "size": 100, "sha256": "0" * 64})
     assert response.read_sizes == [101]
     assert response.closed

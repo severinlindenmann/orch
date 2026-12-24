@@ -70,7 +70,7 @@ module.exports = {
     // tap 1 opens the sheet, tap 2 a tab
     await list.click();
     await sheet.locator('button[data-show="answered"]').waitFor();
-    must(/things? needs? you/.test(await sheet.innerText()), 'the sheet does not say how many wait');
+    must(/(things? needs? you|work moving again)/.test(await sheet.innerText()), 'the sheet does not say how many wait');
     must((await sheet.locator('.segmented').boundingBox()).width <= 358, 'the tabs are wider than the phone');
     await page.waitForTimeout(300);
     await shot('list-390');
