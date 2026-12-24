@@ -4891,7 +4891,7 @@ def _mark_wont_do(t: dict, cid: str, by: str, why: str = "") -> dict:
 
 
 def _open_wont_do(t: dict, item: dict, by: str) -> dict:
-    """Inside an apply_op: a won't-do step is open again (check_reopen, or a yes changed to another answer)."""
+    """Inside an apply_op: a won't-do step is open again (check_reopen, or a yes changed to a no)."""
     for k in ("wont_do", "reason", "wont_by", "wont_at"):
         item.pop(k, None)
     _clear_doing(item)
@@ -4903,7 +4903,9 @@ def _answered_wont_do_yes(q: dict) -> bool:
     """This answered entry is a yes to its won't-do question: the option picked on a card or on Review
     (decision.picked), else the plain answer."""
     d = q.get("decision") or {}
-    said = d.get("picked") if d.get("action") == "use" and isinstance(d.get("picked"), str) else q.get("answer")
+    said = (
+        d.get("picked") if d.get("action") == "use" and isinstance(d.get("picked"), str) else q.get("answer")
+    )
     return isinstance(said, str) and _wont_do_yes(q, said)
 
 
@@ -6496,7 +6498,7 @@ def record_answered(
             _follow_changed_answer(ticket, old, q, by)
         return q
 
-    return apply_op(root, tid, op, by=by)[1]
+    return apply_op(root, tid, op, by=by, person_click=person_click)[1]
 
 
 PAST_WAIT_GRACE = 300  # seconds: "until now" from a script, and clocks a little apart

@@ -2232,7 +2232,9 @@ def _open_after_changed_yes(root: Path, tid: str, new: dict, by: str) -> None:
     if tickets._answered_wont_do_yes(new):
         return
     ticket = tickets.load(root, tid)
-    old = next((x for x in ticket["questions"] if x["id"] == (new.get("decision") or {}).get("replaces")), None)
+    old = next(
+        (x for x in ticket["questions"] if x["id"] == (new.get("decision") or {}).get("replaces")), None
+    )
     if old is None or not tickets._answered_wont_do_yes(old) or tickets.wont_do_from_yes(ticket, old) is None:
         return
     try:
