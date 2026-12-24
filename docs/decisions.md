@@ -565,3 +565,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
   and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
   or was moved through sync waits for a person (`orch run start`, or its status set here again).
+- 2026-12-24 (ORCH-5761, focus F4): **a switch that is on works without a repeat made by hand.** While "Start tickets
+  by themselves" is on, the automation add-on's minute pass has core start the helper watcher's pass (every 5 minutes,
+  within a minute for a new ticket); while the Reviewer is on, its pass every 15 minutes. Same limits, same pause, one
+  of each at a time. A workspace whose script repeats run `orch run tend` or `orch review tend` keeps them: orch
+  stands back until the repeat is paused or gone. Without automation the switches say that nothing starts, with the
+  button that ends it. The defaults stay off. ORCH-4699 moves both to the Manager later.

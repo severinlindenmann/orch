@@ -107,9 +107,12 @@ def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | Non
                 row["tried"] = _startable(root, now)
                 tried = (state.get(name) or {}).get("tried")
                 due = due or bool(set(row["tried"]) - set(tried if isinstance(tried, list) else []))
-            if due and _start(root, name):
-                state[name] = row
-                started.append(name)
+            if not due:
+                continue
+            with contextlib.suppress(OSError):  # a full disk, a link in place of the log: again in a minute
+                if _start(root, name):
+                    state[name] = row
+                    started.append(name)
         runs._atomic(_path(root), json.dumps(state, indent=1) + "\n")
     return {"paused": paused, "started": started}
 
@@ -118,7 +121,10 @@ def _start(root: Path, name: str) -> bool:
     with one(root, name) as free:
         if not free:
             return False  # the last one is still at work
-    with open(runs.run_dir(root) / "own-passes.log", "wb") as out:  # the last pass's words only: never grows
+    from orch import resident
+
+    # the last pass's words only, so it never grows; a link in the folder or the file is refused (resident.py)
+    with resident._open_log(resident._made_dir(root) / "own-passes.log") as out:
         return procs.background_start(
             root,
             procs.orch_python_argv("run", "own-passes", "--run", name),

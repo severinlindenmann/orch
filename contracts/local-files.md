@@ -187,6 +187,12 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   line goes in (it is marked delivered then); any other tool reads it with `orch run input`. A live helper idle with
   open steps is sent on by its own session's wrapper (the same rules as `orch run tend`, at most 3 times a run, lock
   `.orch/run/tend.lock`), with no repeat set up.
+- **orch's own passes** (ORCH-5761): while `workflow.dispatcher` is on, `orch run tend` runs by itself (every 5 minutes,
+  within a minute for a new ticket that can start), and while a Reviewer switch is on, `orch review tend` does (every
+  15 minutes). The background service asks once a minute with `orch run own-passes --from <its name>`; `--repeat
+  watcher|reviewer` names a pass a script repeat of this workspace already runs, which is then left to that repeat.
+  `.orch/run/own-passes.json` (runtime state): `{"asked": {at, from}, "watcher": {at, tried}, "reviewer": {at}}`, times
+  in seconds. One of each at a time (`.orch/run/own-<pass>.lock`), at most 15 minutes, none while automation is paused.
 - **Permissions**: the mode (ask | auto | full, default auto) is NOT in config.toml (a committed or agent-edited file could raise it; a `permissions` key there is ignored). It is kept per machine in the orch home, `permissions.json`, keyed by the workspace's real path, and set by `orch config set workspace.permissions <mode>`; an agent (`--by agent:*` or an agent tool in the environment) may lower it, never raise it. It is mapped to tool flags only by the adapter's `permissions` data (agents.json). Claude:
   ask = the tool's default mode (it asks), auto = `--permission-mode auto` when the installed tool's `--help` lists it, else
   `--permission-mode acceptEdits`, full = `--dangerously-skip-permissions`. The orch `--allowedTools` list stays in every mode.

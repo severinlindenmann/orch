@@ -84,6 +84,15 @@ def test_a_busy_computer_is_asked_again_a_minute_later(proj, began):
     assert _ask(proj, 60) == ["watcher"]
 
 
+def test_a_link_in_place_of_the_log_is_never_followed(proj, tmp_path):
+    config.set_reviewer(proj, True)
+    other = tmp_path / "other.txt"
+    other.write_text("keep")
+    log = resident._made_dir(proj) / "own-passes.log"
+    log.symlink_to(other)
+    assert _ask(proj) == [] and other.read_text() == "keep"
+
+
 def test_never_two_at_once(proj, began, monkeypatch):
     config.set_dispatcher(proj, True)
     monkeypatch.setattr(tend, "run", lambda *a, **k: pytest.fail("a second pass ran"))
