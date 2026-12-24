@@ -17,7 +17,7 @@ from orch.errors import Refused
 
 END = "MX 10 mail.fernscout.example\nTXT v=spf1 include:mail.fernscout.example -all"
 LONG = "Please set these DNS records for the new shop.\n" + "They belong to the shop. " * 20 + "\n" + END
-NAMED = re.compile(r"message-[0-9a-f]{8}\.md")
+NAMED = re.compile(r"message-[0-9a-f]{8}\.txt")
 
 
 def _pull(run, rel, m):
@@ -60,7 +60,7 @@ def test_a_long_answer_on_its_ticket_is_kept_once(proj, run, rel, new_ticket):
     assert row["ticket"] == tid
     assert _whole(proj, tid, _line(proj, tid)).endswith(END)
     relay._route_peer_text(proj, relay.load_message(proj, m["id"]))  # a re-run after a crash
-    assert len(list(tickets.artifacts_dir(proj, tid).glob("message-*.md"))) == 1
+    assert len(list(tickets.artifacts_dir(proj, tid).glob("message-*.txt"))) == 1
 
 
 def test_the_helper_is_told_where_the_whole_message_is(proj, run, rel):
@@ -72,7 +72,7 @@ def test_the_helper_is_told_where_the_whole_message_is(proj, run, rel):
     (row,) = relay.pickups(proj)
     (told,) = runs.undelivered(proj, row["ticket"])
     prompt = runs._items_text([told])
-    (path,) = set(re.findall(r"\.orch/tickets/\S+/artifacts/message-[0-9a-f]{8}\.md", prompt))
+    (path,) = set(re.findall(r"\.orch/tickets/\S+/artifacts/message-[0-9a-f]{8}\.txt", prompt))
     assert (proj / path).read_text(encoding="utf-8") == text.strip()
     assert "(orch cut " in prompt and "Answer it: orch relay send" in prompt
 

@@ -7467,7 +7467,7 @@ def _cut_hidden(root: Path, words: str, n: int) -> str:
 
 
 def _whole_message(root: Path, tid: str, mid: str, raw: str) -> str | None:
-    """ORCH-5278: keep a long message in full, line by line, as message-<hash of its id>.md on the ticket and
+    """ORCH-5278: keep a long message in full, line by line, as message-<hash of its id>.txt on the ticket and
     give the file's path. Passwords and saved keys are [hidden] in it, as in the line it stands for. The name
     comes from the message, so a retry finds its file. None: it could not be kept there."""
     from orch import phone_results
@@ -7475,7 +7475,7 @@ def _whole_message(root: Path, tid: str, mid: str, raw: str) -> str | None:
     whole = phone_results.hidden(root, raw)
     if whole is None:
         return None
-    name = f"message-{hashlib.sha256(mid.encode()).hexdigest()[:8]}.md"
+    name = f"message-{hashlib.sha256(mid.encode()).hexdigest()[:8]}.txt"
     try:
         data = whole.encode("utf-8")
         return tickets.attach(root, tid, "", data, tickets.SYSTEM, exact=name, outside=True)["path"]
