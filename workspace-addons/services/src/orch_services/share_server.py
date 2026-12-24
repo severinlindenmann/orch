@@ -2,7 +2,9 @@
 
 Never sits next to another server on the same port: the socket is bound without SO_REUSEADDR (on Windows with
 SO_EXCLUSIVEADDRUSE), so a server that listens on every address (`*:<port>`, a dashboard) makes this bind fail
-instead of quietly taking the 127.0.0.1 part of that port (report r-1118-2103-ws). Every answer carries the
+instead of quietly taking the 127.0.0.1 part of that port (report r-1118-2103-ws). Only when that bind fails
+and nothing listens there, the old connections of a server that ended are still closing: then the port is
+taken again with SO_REUSEADDR, so a restart does not fail until they are gone (report r-1224-1306-ws). Every answer carries the
 X-Orch-Share header with this share's mark, so the link check can tell this server from any other one. A request
 for one part of a file (`Range`) gets 206 and only that part: Safari and iPhone play a video only that way.
 """
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import functools
 import html
 import io
@@ -51,6 +54,17 @@ def exclusive(sock: socket.socket) -> None:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
 
 
+def nothing_listens(port: int) -> bool:
+    """A connect to 127.0.0.1:<port> is refused. Any other outcome (a listener, a slow one) counts as taken."""
+    try:
+        socket.create_connection((HOST, port), timeout=1).close()
+    except ConnectionRefusedError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False
     allow_reuse_port = False
@@ -58,7 +72,14 @@ class Server(ThreadingHTTPServer):
 
     def server_bind(self):
         exclusive(self.socket)
-        super().server_bind()
+        try:
+            super().server_bind()
+        except OSError as e:
+            port = self.server_address[1]
+            if sys.platform == "win32" or e.errno != errno.EADDRINUSE or not nothing_listens(port):
+                raise
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            super().server_bind()
 
 
 # names that public DNS cannot point anywhere, so no website can rebind them

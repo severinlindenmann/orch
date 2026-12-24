@@ -877,3 +877,36 @@ def test_a_player_that_hangs_up_is_no_error(monkeypatch):
 
     monkeypatch.setattr(SimpleHTTPRequestHandler, "handle", gone)
     share_server.Handler.__new__(share_server.Handler).handle()  # nothing is raised
+
+
+# ---- a restart while the old server's connections are still closing (ORCH-5743)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps the port for itself (SO_EXCLUSIVEADDRUSE)")
+@pytest.mark.parametrize("player", ["gone", "stalled"])
+def test_a_share_starts_again_while_old_connections_close(folder, base, player):
+    """Seen in report r-1224-1306-ws: nothing listened, yet each start said the port is taken."""
+    from orch_services import share_server
+
+    old = share_server.make(folder, base, "old")
+    client = socket.create_connection(("127.0.0.1", base))
+    conn, _ = old.socket.accept()
+    if player == "stalled":  # a paused video: the answer is not read to its end
+        conn.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            while True:
+                conn.send(b"x" * 65536)
+    conn.close()  # the server's side closes first
+    old.server_close()
+    try:
+        share_server.make(folder, base, "new").server_close()
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
+def test_a_share_never_starts_next_to_a_listening_server(folder, base, host):
+    from orch_services import share_server
+
+    with listener(host, base, reuse=True), pytest.raises(OSError):
+        share_server.make(folder, base, "m")
