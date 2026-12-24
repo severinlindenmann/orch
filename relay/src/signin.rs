@@ -89,6 +89,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     // ORCH-4461: its other addresses (a JSON list); `dashboard_url` stays the main one, the one every list shows
     let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_more TEXT", []);
     let _ = c.execute("ALTER TABLE phones ADD COLUMN person_id TEXT", []);
+    // ORCH-4844: the network that started the flow (`addr_site`), for `make_room`
+    let _ = c.execute("ALTER TABLE signin_flows ADD COLUMN site TEXT", []);
     // ORCH-4504: a workspace a phone or browser dropped itself, or that dropped it (a lost phone): it stays off that
     // device's derived list until the device is removed
     c.execute(
@@ -360,8 +362,30 @@ pub fn clear_failures(c: &Connection, k: &str) {
     let _ = c.execute("DELETE FROM signin_failures WHERE k=?1", [k]);
 }
 
+/// The counter of a client address; an IPv6 address counts as its /64 (ORCH-4844).
 pub fn addr_key(addr: &str) -> String {
-    format!("a:{addr}")
+    format!("a:{}", addr_group(addr))
+}
+
+/// Room for one more flow of `workspace` (`relay:app`, `relay:mac`: anyone can start these) under `max` open ones.
+/// A full list never refuses the next person (ORCH-4844): it drops the oldest flow of the network that holds
+/// the most, so a flood pushes out its own starts. A flow whose password was typed goes only when nothing else is left.
+pub fn make_room(c: &Connection, workspace: &str, max: i64, t: i64) -> rusqlite::Result<()> {
+    let open: i64 = c.query_row(
+        "SELECT COUNT(*) FROM signin_flows WHERE workspace=?1 AND step!='done' AND expires_at>?2",
+        params![workspace, t],
+        |r| r.get(0),
+    )?;
+    if open < max {
+        return Ok(());
+    }
+    c.execute(
+        "DELETE FROM signin_flows WHERE id IN (
+            SELECT id FROM signin_flows WHERE workspace=?1 AND step!='done' AND expires_at>?2
+            ORDER BY step='code', COUNT(*) OVER (PARTITION BY site) DESC, created_at, rowid LIMIT ?3)",
+        params![workspace, t, open - max + 1],
+    )?;
+    Ok(())
 }
 
 /// The counter of a typed name: the person's id when it is someone, else the name itself, so a name nobody has
