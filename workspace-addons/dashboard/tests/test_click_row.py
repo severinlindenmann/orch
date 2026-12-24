@@ -28,7 +28,7 @@ FLOOR = 0.25  # a first click quicker than this counts as this long: the rest is
 def big(tmp_path, monkeypatch):
     """A seeded workspace with CARDS review cards, served by the real server. No child processes: the answer goes
     straight into the ticket's file (the click's own `orch` command is a process of its own, never what grew)."""
-    from orch import addons, cli, pagesession
+    from orch import addons, cli, net, pagesession
 
     acct = tmp_path / "acct"
     root = acct / ".orch-test" / "ws"
@@ -69,9 +69,7 @@ def big(tmp_path, monkeypatch):
         q = next(q for q in t["questions"] if q["id"] == args["key"])
         q.update(answer=args["picked"], answered_by="human:Test", via="dashboard", at="2026-12-24T12:00:00Z")
         t["revision"] = t.get("revision", 0) + 1
-        new = p.with_suffix(".new")
-        new.write_text(json.dumps(t), encoding="utf-8")
-        os.replace(new, p)
+        net.write_atomic(p, json.dumps(t).encode())
         return 200, "", None
 
     monkeypatch.setattr(actions, "_run", no_child)
