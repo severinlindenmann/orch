@@ -33,6 +33,9 @@ class RunningDriver(FakeDriver):
             except OSError:  # like the real service: the port was taken, the server ends at once
                 self.entries[spec.sid]["running"] = False
                 return
+            # else a finished link check holds the port for a minute after the stop
+            if sys.platform == "linux":
+                srv.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             self.servers[spec.sid] = srv
 
@@ -689,3 +692,75 @@ def test_a_file_from_the_mac_is_not_shared(base, tmp_path, given):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_another_website_cannot_read_a_share_by_pointing_its_name_here(tmp_path):
+    """ORCH-4802 (DNS rebinding): only this computer's names are answered."""
+    import http.client
+
+    from orch_services import share_server
+
+    ws, folder = tmp_path / "ws", tmp_path / "ws" / "out"
+    folder.mkdir(parents=True)
+    (ws / ".orch").mkdir()
+    (ws / ".orch" / "config.toml").write_text(
+        '[services]\nshare_name = "develop.nb.severin.io"\n', encoding="utf-8"
+    )
+    (folder / "customers.txt").write_text("secret list", encoding="utf-8")
+    srv = share_server.make(folder, _free_block(1), "mark", ws)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+
+        def ask(host):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+            c.request("GET", "/customers.txt", headers={"Host": host} if host else {})
+            r = c.getresponse()
+            return r.status, r.read()
+
+        for host in ("attacker.example", "attacker.example:8780", "localhost.attacker.example"):
+            status, body = ask(host)
+            assert status == 421 and b"secret list" not in body, host
+        for host in (
+            "127.0.0.1:8780",
+            "localhost",
+            "[::1]:8780",
+            "192.168.64.4:8780",
+            "DEVELOP.nb.severin.io:8780",  # the name in the link orch prints
+            "my-mac.local:8780",
+            "develop:8780",
+            socket.gethostname(),
+        ):
+            assert ask(host) == (200, b"secret list"), host
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# ---- another program took a share's port (ORCH-5305)
+
+
+def test_a_share_whose_port_another_program_took_moves_to_a_free_port(cli, ws, fake, base, folder):
+    """Seen on ORCH-4569: the stopped share kept its port, another program took it, and share only refused."""
+    code, first = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    assert code == 0 and first["port"] == base
+    sid = first["service"]["id"]
+    assert cli("stop", sid)[0] == 0
+    with listener("127.0.0.1", base, reuse=True):  # reuse: the port is still closing after the share's stop
+        code, out, _ = cli("share", str(folder), "--ticket", "DM1-12")
+        assert code == 0, out
+        assert f"Another program holds the old port {base}" in out and f"moved to port {base + 1}" in out
+        assert f"http://my-server.example:{base + 1}/" in out
+        code, again = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+        assert code == 0 and again["again"] is True and again["port"] == base + 1
+        status, _, body = _get(f"http://127.0.0.1:{base + 1}/")
+        assert status == 200 and "hello share" in body
+    code, rows = jrun(cli, "list")
+    assert [(r["id"], r["port"], r["state"]) for r in rows["services"]] == [(sid, base + 1, "running")]
+
+
+def test_a_stopped_share_whose_port_is_free_is_not_moved(cli, fake, base, folder):
+    code, first = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    sid = first["service"]["id"]
+    assert cli("stop", sid)[0] == 0
+    code, out = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    assert code == 2 and f"orch services start {sid}" in out["error"]

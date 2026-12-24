@@ -44,8 +44,29 @@
   Claude account) carries the workspace switch, off by default: while it is off the account's own services found by
   Check sign-in show as off ("Off for helpers here, like all account connectors"). The tab's intro line says add once (orch mcp add)
   and sign in once (orch mcp signin). Demo: playwright (no sign-in needed), CRM (sign in again), the switch off, Gmail off.
+  ORCH-5410: a server that blocks tools names them in a third quiet line "Blocked tools: …" (panel: Blocked tools),
+  also while it waits for a person's OK. Demo: CRM.
+
+- ORCH-4622 (orch mcp import): a program that opens its own browser to sign in shows "Signs in on this computer" as its
+  line and under Sign-in in the panel; nothing to press. Demo: Groceries.
 
 - ORCH-4715 (personal skills in shared workspaces): from the second person on, this computer's skills are off for helpers
   here; each keeps its normal switch. A new row "Claude account skills" (In your Claude account, last in the list) is
   the one switch for the skills of the signed-in account, off by default. It shows only while personal skills are off
   in the workspace. Demo: the row off, some of this computer's skills turned on.
+
+- ORCH-4619 (owner picked draft A, 22 Dec): an https server of the workspace or the admin has a Sign in button in its row
+  (Sign in again when the last one ran out), and no command to type. It opens the dashboard's one Sign in window over
+  the page (sign-in.html: waiting, wrong address, the account, account not shown, done). A signed-in row says "Signed in
+  as <account>" when the service names it. Demo: Playwright browser (Sign in), CRM (Sign in again).
+  When a sign-in runs out while a helper uses it, its call waits 5 minutes: one Sign in again button on the ticket, in
+  Chat (above the message box), on Home (Blocked now) and as a phone message; after that the notice says the helper
+  went on without it.
+- ORCH-4621: when orch is open at its https address, or has a relay, the browser comes back by itself from any device:
+  the window has no box to paste an address into. The page the browser ends on says "Go back to orch" (words picked by
+  the owner on 22 Dec), or "This sign-in is not waiting any more" when it was used or is too old.
+
+- ORCH-5057: Edit a skill starts with What it does and Steps, Cancel and Save right under them; the header's other
+  fields follow under "More about this skill" (`.sheet-section`, no toggle). Connected services and Logins offer Ask
+  the helper beside the command (the mockup's `data-chat` sends it to the Chat mockup). An empty Connected services tab
+  says it once, in its empty state.

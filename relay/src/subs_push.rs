@@ -413,6 +413,7 @@ pub async fn round(app: &AppState, id: &str) {
                 "UPDATE subscribers SET push_state='failing', push_fails=?2, push_next_at=NULL WHERE id=?1",
                 params![id, fails],
             );
+            crate::subs_seen::stop(&c, id, seq);
             subs::log(
                 &c,
                 id,

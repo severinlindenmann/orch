@@ -273,3 +273,107 @@ async fn container_build_cannot_aim_the_cleanup_at_another_folder() {
     );
     std::env::remove_var("ORCH_PUBLISH_SANDBOX");
 }
+
+/// ORCH-5269: one app's limits reach the engine, and a backup of the running app holds it still and lets it go on.
+#[tokio::test]
+#[ignore]
+async fn container_limits_awake_and_backup_of_one_app() {
+    use serde_json::{json, Value};
+    if std::env::var("ORCH_PUBLISH_TEST_ENGINE").is_err() {
+        eprintln!("ORCH_PUBLISH_TEST_ENGINE not set; skipping");
+        return;
+    }
+    std::env::set_var("ORCH_PUBLISH_SANDBOX", "container");
+    let t = setup_with(|c| {
+        c.health_secs = 60;
+        c.idle_secs = 1;
+        c.backup_min_free_mb = 0;
+    });
+    let ws = t.workspace("A", all_rights()).await;
+    // counts in a SQLite file, and says which memory limit it sees
+    let src = r#"import os, sqlite3, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+D = os.environ["DATA_DIR"] + "/shop.db"
+c = sqlite3.connect(D); c.execute("pragma journal_mode=wal")
+c.execute("create table if not exists n(x integer)"); c.commit(); c.close()
+def tick():
+    c = sqlite3.connect(D)
+    while True:
+        c.execute("insert into n values(1)"); c.commit(); time.sleep(0.005)
+threading.Thread(target=tick, daemon=True).start()
+def limit():
+    for p in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        if os.path.exists(p): return open(p).read().strip()
+    return "?"
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        c = sqlite3.connect(D)
+        ok = c.execute("pragma integrity_check").fetchone()[0]
+        b = f"{ok} {c.execute('select count(*) from n').fetchone()[0]} {limit()}".encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers()
+        self.wfile.write(b)
+    def log_message(self, *a): pass
+ThreadingHTTPServer((os.environ["HOST"], int(os.environ["PORT"])), H).serve_forever()
+"#;
+    let toml = "name = \"cops\"\nstack = \"python\"\nstart = \"python main.py\"\nhealth = \"/\"\nstore = \"sqlite\"\npublic = true\n";
+    let r = t
+        .api(
+            &ws,
+            "PUT",
+            "/v1/apps/cops",
+            bundle(&[("app.toml", toml), ("main.py", src)]),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let r = t
+        .adm(
+            "PATCH",
+            "/admin/api/apps/cops/ops",
+            json!({"memory_mb": 300, "cpus": 1, "awake": true, "backup": true}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["restarted"], true);
+    let see = || async {
+        let r = call(&t.public, "GET", "/a/cops/", &[], vec![]).await;
+        assert_eq!(r.status, 200, "{}", r.text());
+        let s = r.text();
+        let v: Vec<String> = s.split(' ').map(String::from).collect();
+        assert_eq!(v[0], "ok", "{s}");
+        (v[1].parse::<i64>().unwrap(), v[2].clone())
+    };
+    let (n, limit) = see().await;
+    eprintln!("limit seen in the app: {limit}");
+    if limit.parse::<u64>().is_ok() {
+        assert_eq!(limit, (300u64 << 20).to_string());
+    }
+    let t0 = std::time::Instant::now();
+    let r = t
+        .adm("POST", "/admin/api/apps/cops/backups", Value::Null)
+        .await;
+    eprintln!("backup took {:?}", t0.elapsed());
+    assert_eq!(r.status, 200, "{}", r.text());
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let (more, _) = see().await;
+    assert!(
+        more > n + 20,
+        "the app counts on after the backup: {n} {more}"
+    );
+    orch_publish::apps::sleep_sweep(&t.st).await;
+    assert!(t.st.runner.is_alive("cops"), "awake");
+    let r = t
+        .adm(
+            "POST",
+            "/admin/api/apps/cops/restore",
+            json!({"id": id, "start": true}),
+        )
+        .await;
+    assert_eq!(r.json()["status"], "running", "{}", r.text());
+    // its own database, whole, writable for the app's user again, and from before
+    let (back, _) = see().await;
+    assert!(back >= 1, "{back}");
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(see().await.0 > back);
+    t.adm("DELETE", "/admin/api/apps/cops", Value::Null).await;
+}

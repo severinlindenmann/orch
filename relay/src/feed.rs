@@ -129,7 +129,8 @@ pub fn chat(c: &Connection, id: &str) -> rusqlite::Result<Option<Value>> {
         let members: Vec<String> = serde_json::from_str::<Vec<String>>(&m)
             .unwrap_or_default()
             .into_iter()
-            .filter(|w| *w == h || (talks(c, &h, w) && talks(c, w, &h)))
+            // ORCH-2798: an unlinked member is out too (nothing is stored for it), until it is linked again
+            .filter(|w| *w == h || store::talk_both_ways(c, &h, w))
             .collect();
         json!({"host": h, "members": members})
     }))
@@ -151,8 +152,14 @@ fn speaker(m: &Value) -> &str {
     }
 }
 
-fn talks(c: &Connection, a: &str, b: &str) -> bool {
-    store::rule_flags(c, a, b).is_some_and(|f| f[0])
+/// Does a device of workspace `ws` show stored message `id` (its index line there has the device flag)?
+pub fn on_devices_of(c: &Connection, id: &str, ws: &str) -> bool {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM fan_rows f JOIN messages m ON m.seq=f.seq WHERE m.id=?1 AND f.ws=?2 AND f.dev=1)",
+        params![id, ws],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// `PUT /v1/chats/<chat>`: the host tells the relay who is in its group chat (§12.1, D6). The same call again
@@ -190,12 +197,9 @@ async fn put_chat(
     // the rule itself is the one the shared vectors replay (tests/message_standard_fanout.rs)
     let mut talk = vec![];
     for w in members.iter().take(8).filter(|w| **w != me) {
-        if store::ws_name(&c, w).is_some() {
-            for (x, y) in [(&me, w), (w, &me)] {
-                if talks(&c, x, y) {
-                    talk.push(format!("{x}>{y}"));
-                }
-            }
+        // talk both ways, and not unlinked (ORCH-2798): the same rule that keeps a member in the chat (`chat`)
+        if store::ws_name(&c, w).is_some() && store::talk_both_ways(&c, &me, w) {
+            talk.extend([format!("{me}>{w}"), format!("{w}>{me}")]);
         }
     }
     match fanout::ms_chat_register(&json!({"signed_in": me, "chat": id, "ticket": ticket,
@@ -459,6 +463,9 @@ fn owner_state(c: &Connection, key: &crate::crypto::Key, sender: &str, st: &Valu
         return Ok(()); // a v1 question: no relay state for it
     };
     if fanout::owner_of(&item) != sender {
+        if !msgv2::knows_item(c, of, &item, sender)? {
+            return Err(not_found("No such message to update."));
+        }
         return Err(not_allowed(
             "You may not send this state: only the item's owner settles it.",
         ));
@@ -495,13 +502,14 @@ fn owner_state(c: &Connection, key: &crate::crypto::Key, sender: &str, st: &Valu
 
 /// `POST /v1/messages` with `to` = `person` or a chat id (§12.1). Called by api.rs after auth, `from`, the
 /// envelope rule and the duplicate check. Returns the stored message.
-pub fn accept_ws(
+pub(crate) fn accept_ws(
     c: &Connection,
     key: &crate::crypto::Key,
     me: &str,
     mut m: Value,
     digest: &str,
     chk: &crate::signgate::V2Check,
+    taken: &crate::api::IdUse,
 ) -> Res<Value> {
     if fanout::ms_ingress(&m) == "refused_relay_field" {
         return Err(invalid(
@@ -531,6 +539,13 @@ pub fn accept_ws(
                     "No such chat. Its host registers it first (PUT /v1/chats/<chat>).",
                 ))
             }
+            // ORCH-2798: a member's line goes to the host's inbox; nothing is stored for an unlinked host
+            Some(ch) if s(&ch, "host") != me && crate::idle::unlinked(c, s(&ch, "host")) => {
+                return Err(not_allowed(crate::idle::unlinked_refusal(
+                    c,
+                    s(&ch, "host"),
+                )))
+            }
             Some(ch) if !member(&ch, me) => {
                 return Err(not_allowed("You are not a member of this chat."))
             }
@@ -539,7 +554,7 @@ pub fn accept_ws(
     }
     let world = world_for(c, key, &m)?;
     if kind == "state" && sub == "read" {
-        return ws_read(c, key, me, m, digest, chk);
+        return ws_read(c, key, me, m, digest, chk, taken);
     }
     match fanout::reach(&world, &m) {
         Err("unknown_chat") => {
@@ -579,6 +594,7 @@ pub fn accept_ws(
         }
     }
     msgv2::check_attachments(c, me, &m)?;
+    taken.refuse_other()?;
     m["via"] = json!({"by": "workspace"});
     store_checked(c, key, &mut m, digest, chk)?;
     tx.commit()?;
@@ -671,6 +687,7 @@ fn ws_read(
     mut m: Value,
     digest: &str,
     chk: &crate::signgate::V2Check,
+    taken: &crate::api::IdUse,
 ) -> Res<Value> {
     let Some(reader) = fanout::ms_reader(&m) else {
         return Err(not_allowed(
@@ -690,6 +707,7 @@ fn ws_read(
         match move_mark(c, &reader, &chat_id, &inside, upto)? {
             Mark::Kept(n) => Ok(json!({"id": m["id"], "kept": true, "read_up_to": n})),
             Mark::Moved(_) => {
+                taken.refuse_other()?;
                 m["via"] = json!({"by": "workspace"});
                 store_checked(c, key, &mut m, digest, chk)?;
                 Ok(m)
@@ -1097,7 +1115,7 @@ pub(crate) const DEVICE_VISIBLE: &str = "stored_at>=:since AND seq IN (
     WHERE f.dev=1 AND f.seq>:after)";
 
 /// One page of a device's feed (§12.2): rows it is a target of through a workspace on its list (read now), stored
-/// since it paired, after `after`, oldest first.
+/// since it paired (a web app browser: since the person's first device, `webapp::reads`), after `after`, oldest first.
 fn page(
     c: &Connection,
     key: &crate::crypto::Key,
@@ -1105,11 +1123,10 @@ fn page(
     after: i64,
     limit: usize,
 ) -> Res<(Vec<Value>, Option<i64>, bool)> {
-    let (list, since): (String, i64) = c.query_row(
-        "SELECT workspaces, COALESCE(paired_at, created_at) FROM phones WHERE id=?1",
-        [pid],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    let list: String = c.query_row("SELECT workspaces FROM phones WHERE id=?1", [pid], |r| {
+        r.get(0)
+    })?;
+    let since = crate::webapp::reads(c, pid)?.since;
     let list = serde_json::to_string(&store::parse_ws_list(&list)).unwrap_or("[]".into());
     let mut st = c.prepare(&format!(
         "SELECT {MSG_COLS} FROM messages WHERE {DEVICE_VISIBLE} ORDER BY seq LIMIT :limit"
@@ -1188,8 +1205,31 @@ impl Drop for Slot {
     }
 }
 
+/// The workspaces on the device's list as it is now, as a JSON array.
+fn device_list(c: &Connection, pid: &str) -> rusqlite::Result<String> {
+    let list: String = c.query_row("SELECT workspaces FROM phones WHERE id=?1", [pid], |r| {
+        r.get(0)
+    })?;
+    Ok(serde_json::to_string(&store::parse_ws_list(&list)).unwrap_or("[]".into()))
+}
+
+/// ORCH-4939: did a workspace on the device's list send it something in the old format after `seen`? Those rows are
+/// not feed items (the device reads them over `/v1/phone/*`), so the live stream only says that there is something
+/// new. `seen` moves to the newest row stored, so each look reads only the rows that came since the last one.
+fn old_format_news(c: &Connection, pid: &str, seen: &mut i64) -> rusqlite::Result<bool> {
+    let (newest, news): (Option<i64>, bool) = c.query_row(
+        "SELECT MAX(m.seq), COALESCE(MAX(m.type NOT LIKE 'm2:%' AND m.to_addr IN ('phones', ?1)
+                AND m.from_addr IN (SELECT value FROM json_each(?2))), 0)
+         FROM messages m WHERE m.seq>?3",
+        rusqlite::params![pid, device_list(c, pid)?, *seen],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    *seen = newest.unwrap_or(*seen);
+    Ok(news)
+}
+
 /// `GET /v1/feed/live` (device auth): SSE, `id:` = the cursor, first everything after `Last-Event-ID` (or
-/// `?after=`), then live. Ends when the device is cut (signed out, removed, paired again).
+/// `?after=`), then live. `event: changed` (no id, empty data) = something came in the old format. Ends when the device is cut (signed out, removed, paired again).
 async fn live(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -1201,14 +1241,17 @@ async fn live(
         .map(String::from)
         .or_else(|| q.get("after").cloned());
     let start = cursor_arg(resume.as_ref())?;
-    let (pid, tok) = {
+    let (pid, tok, seen) = {
         let c = app.db.lock().unwrap();
         let (pid, _, _) = auth::phone(&c, &h)?;
         let tok: String =
             c.query_row("SELECT token_hash FROM phones WHERE id=?1", [&pid], |r| {
                 r.get(0)
             })?;
-        (pid, tok)
+        let seen: i64 = c.query_row("SELECT COALESCE(MAX(seq), 0) FROM messages", [], |r| {
+            r.get(0)
+        })?;
+        (pid, tok, seen)
     };
     {
         let mut m = app.feed_streams.lock().unwrap();
@@ -1229,13 +1272,13 @@ async fn live(
         id: pid.clone(),
     };
     let body = futures_util::stream::unfold(
-        (start, std::collections::VecDeque::<Value>::new()),
-        move |(mut cursor, mut queue)| {
+        (start, seen, std::collections::VecDeque::<Value>::new()),
+        move |(mut cursor, mut seen, mut queue)| {
             let (app, pid, tok) = (app.clone(), pid.clone(), tok.clone());
             async move {
                 loop {
                     if let Some(e) = queue.pop_front() {
-                        return Some((e, (cursor, queue)));
+                        return Some((e, (cursor, seen, queue)));
                     }
                     let notified = app.notify.notified();
                     tokio::pin!(notified);
@@ -1251,6 +1294,13 @@ async fn live(
                             .flatten();
                         if cur.as_deref() != Some(tok.as_str()) {
                             return None; // cut: signed out, removed or paired again
+                        }
+                        let news = old_format_news(&c, &pid, &mut seen).unwrap_or_else(|e| {
+                            tracing::warn!("feed stream: {e}");
+                            false
+                        });
+                        if news {
+                            queue.push_back(Value::Null); // no feed item: the `changed` event
                         }
                         match page(&c, &app.key, &pid, cursor, 50) {
                             Ok((items, next, more)) => {
@@ -1278,6 +1328,9 @@ async fn live(
     )
     .map(move |item| {
         let _open = &slot;
+        if item.is_null() {
+            return Ok(Event::default().event("changed").data("{}"));
+        }
         Ok::<_, Infallible>(
             Event::default()
                 .id(item["cursor"].as_str().unwrap_or(""))

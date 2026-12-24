@@ -1,5 +1,6 @@
 //! The only place that starts and stops app processes. On the VPS this can later be swapped for
 //! systemd units (`orch-app@<name>.service`); the rest of the server only uses these functions.
+use crate::config::Sandbox;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -7,7 +8,15 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tokio::process::{Child, Command};
 
+/// What the operator gave one app (ORCH-5269); None = the usual limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Limits {
+    pub memory_mb: Option<u32>,
+    pub cpu_milli: Option<u32>,
+}
+
 pub struct Spec {
+    pub limits: Limits,
     pub dir: PathBuf,
     pub start: String,
     pub port: u16,
@@ -86,12 +95,12 @@ fn env_list(
 
 /// ORCH_PUBLISH_SANDBOX=systemd: apps and their build/test steps run as transient systemd units.
 pub(crate) fn sandboxed() -> bool {
-    std::env::var("ORCH_PUBLISH_SANDBOX").is_ok_and(|v| v == "systemd")
+    crate::config::sandbox() == Ok(Sandbox::Systemd)
 }
 
 /// ORCH_PUBLISH_SANDBOX=container: apps run as containers on the Kiri engine (Docker Engine API).
 pub fn container_mode() -> bool {
-    std::env::var("ORCH_PUBLISH_SANDBOX").is_ok_and(|v| v == "container")
+    crate::config::sandbox() == Ok(Sandbox::Container)
 }
 
 /// Apps with their own Dockerfile: container mode AND ORCH_PUBLISH_DOCKER_APPS=1.
@@ -379,6 +388,7 @@ pub(crate) fn app_of(key: &str) -> &str {
 }
 
 struct RunOpts<'a> {
+    limits: Limits,
     name: &'a str,
     /// label value and network owner
     app: &'a str,
@@ -418,10 +428,19 @@ fn container_run_args(o: &RunOpts) -> Vec<String> {
     }
     kv!("--network", network_name(o.app));
     kv!("-p", format!("127.0.0.1:{p}:{p}", p = o.port));
-    let mem = if o.step { "512m" } else { "128m" };
-    kv!("--memory", mem.into());
-    kv!("--memory-swap", mem.into());
-    kv!("--cpus", if o.step { "1" } else { "0.5" }.into());
+    let mem = match o.limits.memory_mb {
+        _ if o.step => "512m".to_string(),
+        Some(m) => format!("{m}m"),
+        None => "128m".into(),
+    };
+    kv!("--memory", mem.clone());
+    kv!("--memory-swap", mem);
+    let cpus = match o.limits.cpu_milli {
+        _ if o.step => "1".to_string(),
+        Some(c) => (f64::from(c) / 1000.0).to_string(),
+        None => "0.5".into(),
+    };
+    kv!("--cpus", cpus);
     kv!("--pids-limit", if o.step { "256" } else { "64" }.into());
     a.push("--read-only".into());
     // build steps compile things (sdists, node-gyp): bigger and executable
@@ -886,6 +905,7 @@ fn make_cmd(
     max_secs: Option<u64>,
 ) -> Command {
     make_cmd_env(
+        Limits::default(),
         systemd,
         script,
         unit,
@@ -904,6 +924,7 @@ fn make_cmd(
 /// `make_cmd` with the app's own variables: plain = in the child's environment (after orch's own, whose
 /// names cannot be set); sandbox = `EnvironmentFile=` (only the path is on the command line).
 fn make_cmd_env(
+    limits: Limits,
     systemd: bool,
     script: &str,
     unit: &str,
@@ -939,7 +960,7 @@ fn make_cmd_env(
             "ProtectHome=yes".into(),
             "PrivateTmp=yes".into(),
             "NoNewPrivileges=yes".into(),
-            "MemoryMax=256M".into(),
+            format!("MemoryMax={}M", limits.memory_mb.unwrap_or(256)),
             // ORCH-3189: an app that ignores SIGTERM is killed after 5 s (like `docker stop -t 5`), not
             // after systemd's default of 90 s, which held `orch publish stop` past its time limit
             format!("TimeoutStopSec={STOP_GRACE_SECS}"),
@@ -953,6 +974,9 @@ fn make_cmd_env(
         // (skipped when the apps live inside the data dir: then the tmpfs over `apps` is the only hiding)
         if !dir.starts_with(server_data) {
             props.push(format!("InaccessiblePaths={}", server_data.display()));
+        }
+        if let Some(c) = limits.cpu_milli {
+            props.push(format!("CPUQuota={}%", c / 10));
         }
         if let Some(n) = max_secs {
             props.push(format!("RuntimeMaxSec={n}"));
@@ -993,6 +1017,8 @@ impl Runner {
         if self.is_closing() {
             return Err(std::io::Error::other("the server is stopping"));
         }
+        // the server does not start with a wrong value; never fall back to a plain process here either
+        crate::config::sandbox().map_err(std::io::Error::other)?;
         if let Some(p) = s.log.parent() {
             std::fs::create_dir_all(p)?;
         }
@@ -1070,6 +1096,7 @@ impl Runner {
             .map_err(std::io::Error::other)??;
             let script = (!s.start.is_empty()).then(|| format!("umask 002; exec {}", s.start));
             let args = container_run_args(&RunOpts {
+                limits: s.limits,
                 name: &unit,
                 app: app_of(name),
                 stack: &s.stack,
@@ -1091,6 +1118,7 @@ impl Runner {
             c
         } else {
             make_cmd_env(
+                s.limits,
                 sandboxed(),
                 &format!("exec {}", s.start),
                 &unit,
@@ -1209,6 +1237,49 @@ impl Runner {
         }
     }
 
+    /// Holds the app still (`on`) or lets it go on, for the seconds a backup needs (ORCH-5269). Ok(false): the
+    /// app has no running process, so there is nothing to hold.
+    pub async fn hold(&self, name: &str, on: bool) -> Result<bool, String> {
+        let (unit, pid) = {
+            let mut g = self.procs.lock().unwrap();
+            let Some(p) = g.get_mut(name) else {
+                return Ok(false);
+            };
+            if !matches!(p.child.try_wait(), Ok(None)) {
+                return Ok(false);
+            }
+            (p.unit.clone(), p.child.id())
+        };
+        if sandboxed() {
+            return Err("Backups of a running app need container mode.".into());
+        }
+        if container_mode() {
+            let mut c = Command::from(docker_std());
+            c.args([if on { "pause" } else { "unpause" }, &unit])
+                .stdin(Stdio::null())
+                .kill_on_drop(true);
+            return match tokio::time::timeout(STOP_LIMIT, c.output()).await {
+                Ok(Ok(o)) if o.status.success() => Ok(true),
+                Ok(Ok(o)) => Err(format!(
+                    "The engine refused: {}",
+                    crate::util::tail(&String::from_utf8_lossy(&o.stderr), 200)
+                )),
+                Ok(Err(e)) => Err(format!("The engine cannot be reached: {e}")),
+                Err(_) => Err("The engine did not answer in time.".into()),
+            };
+        }
+        let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) else {
+            return Ok(false);
+        };
+        // SAFETY: a plain signal to our own child, which is not reaped yet (checked above)
+        let r = unsafe { libc::kill(pid, if on { libc::SIGSTOP } else { libc::SIGCONT }) };
+        if r == 0 {
+            Ok(true)
+        } else {
+            Err(std::io::Error::last_os_error().to_string())
+        }
+    }
+
     /// How a process that has ended ended ("exit code 3", "killed by signal 9"); None while it runs or
     /// when there is no such process.
     pub fn exit_code(&self, name: &str) -> Option<String> {
@@ -1289,6 +1360,9 @@ async fn stop_unit(unit: &str) {
 pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String) {
     let (port, base_path, data_dir, store, secs) =
         (ctx.port, ctx.base_path, ctx.data_dir, ctx.store, ctx.secs);
+    if let Err(e) = crate::config::sandbox() {
+        return (false, e);
+    }
     let _ = std::fs::create_dir_all(data_dir);
     let unit = if container_mode() {
         format!("orch-step-{}-{}", instance(), crate::util::rand_id(8))
@@ -1305,6 +1379,7 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
         group_writable_dir(data_dir);
         let script = format!("umask 002; {cmd}");
         let args = container_run_args(&RunOpts {
+            limits: Limits::default(),
             name: &unit,
             app: ctx.app,
             stack: ctx.stack,
@@ -1382,6 +1457,7 @@ mod tests {
         let r = Runner::default();
         for (i, name) in ["one", "two"].iter().enumerate() {
             let spec = Spec {
+                limits: Limits::default(),
                 dir: d.clone(),
                 start: r#"sh -c "trap '' TERM; while :; do sleep 1; done""#.into(),
                 port: 39000 + i as u16,
@@ -1422,6 +1498,7 @@ mod tests {
         assert_eq!(r.stop_all().await, 0, "nothing left");
         // once the shutdown began no app starts
         let late = Spec {
+            limits: Limits::default(),
             dir: d.clone(),
             start: "sleep 30".into(),
             port: 39010,
@@ -1514,6 +1591,10 @@ mod tests {
         let own = vec![("TOKEN".to_string(), "s3cr3t".to_string())];
         let envf = d.join("app-env/demo.env");
         let withenv = make_cmd_env(
+            Limits {
+                memory_mb: Some(512),
+                cpu_milli: Some(1500),
+            },
             true,
             "true",
             "u",
@@ -1532,6 +1613,9 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(wargs.contains(&format!("EnvironmentFile={}", envf.display())));
+        // the operator's limits for one app (ORCH-5269)
+        assert!(wargs.contains(&"MemoryMax=512M".to_string()));
+        assert!(wargs.contains(&"CPUQuota=150%".to_string()));
         assert!(!wargs
             .iter()
             .any(|a| a.contains("s3cr3t") || a.contains("TOKEN")));
@@ -1571,6 +1655,7 @@ mod tests {
 
     fn opts<'a>(stack: &'a str, image: Option<&'a str>, d: &'a Path) -> RunOpts<'a> {
         RunOpts {
+            limits: Limits::default(),
             name: "orch-app-6465-9100",
             app: "de",
             stack,
@@ -1611,7 +1696,18 @@ mod tests {
             ("PORT".to_string(), "1".to_string()),
         ];
         let c = make_cmd_env(
-            false, "true", "u", &d, 9100, "/a/x", &d, "files", None, &own, None,
+            Limits::default(),
+            false,
+            "true",
+            "u",
+            &d,
+            9100,
+            "/a/x",
+            &d,
+            "files",
+            None,
+            &own,
+            None,
         );
         assert_eq!(c.as_std().get_program(), "sh");
         let envs: Vec<(String, String)> = c
@@ -1625,6 +1721,28 @@ mod tests {
             .as_std()
             .get_args()
             .any(|a| a.to_string_lossy().contains("s3cr3t")));
+    }
+
+    #[test]
+    fn container_limits_of_one_app() {
+        let d = PathBuf::from("/srv/code");
+        let mut o = opts("python", None, &d);
+        o.limits = Limits {
+            memory_mb: Some(512),
+            cpu_milli: Some(1500),
+        };
+        let a = container_run_args(&o);
+        for (k, v) in [
+            ("--memory", "512m"),
+            ("--memory-swap", "512m"),
+            ("--cpus", "1.5"),
+        ] {
+            assert!(pair(&a, k, v), "missing {k} {v}: {a:?}");
+        }
+        // build and test steps keep their own limits
+        o.step = true;
+        let a = container_run_args(&o);
+        assert!(pair(&a, "--memory", "512m") && pair(&a, "--cpus", "1"));
     }
 
     #[test]
