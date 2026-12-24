@@ -329,6 +329,8 @@ def _moved(g: dict) -> str:
             f"{why}. Blocked tools: {no}. Is it what you want to run? "
             f"orch mcp ok {name} --seen {g['needs_ok']}"
         )
+    elif mcplist.blocked(g["server"]):  # as orch mcp add and ok name them
+        out.append(_blocked_text(mcplist.blocked(g["server"])))
     if g["key"] == "waits":
         out.append(f"Its key moves after that: orch mcp import {name}")
     elif g["key"] == "moved":

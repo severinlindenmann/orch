@@ -2378,14 +2378,20 @@ def plan(
     items = undelivered(root, tid) if items is None else items
     fresh = fresh or prepare
     sid = None if fresh else tickets.sessions_for(root, tid, ticket, name, host())
-    if (
-        sid
-        and adapters.transcript_exists(name, sid, root, folder=workdir_for(root, read(root, tid), tid))
-        is False
-    ):
-        sid = None  # the tool never saved that conversation: resuming it can only fail, start fresh
     cold_note = None
     folder = workdir_for(root, read(root, tid), tid)
+    subscription = (read(root, tid) or {}).get("subscription") if not prepare else None
+    if sid:
+        from orch import acctrun
+
+        # ORCH-5417: looked for where this run's account keeps its conversations, not only the usual place
+        if acctrun.transcript_exists(name, subscription, sid, root, folder) is False:
+            if subscription and adapters.transcript_exists(name, sid, root, folder=folder) is not False:
+                cold_note = (
+                    "Started fresh from the ticket: the earlier conversation is not kept on "
+                    f"{subscription.get('account')}."
+                )
+            sid = None  # the tool never saved that conversation: resuming it can only fail, start fresh
     # the Chat and the Manager keep their conversation: a fresh start there is the person's choice (ORCH-147)
     if sid and tickets.hidden_kind(ticket) is None:
         cold_note = _session_over(root, name, sid, folder, tickets.session_row(ticket, name, host()))
@@ -2492,7 +2498,6 @@ def plan(
         argv and binary and argv[0] == binary and not shutil.which(binary)
     ):  # not on the PATH of a clean start: use where it really is
         argv = [adapters.find_binary(binary) or binary, *argv[1:]]
-    subscription = (read(root, tid) or {}).get("subscription") if not prepare else None
     if subscription:  # ORCH-4396: every process of this run on the subscription it started on
         from orch import acctrun
 
@@ -2718,7 +2723,8 @@ def _helper_at_work(root: Path, tid: str, take_over: bool) -> bool:
 
 def _wait_for_tool(
     root: Path, tid: str, by: str, name: str, text: str | None, priority: str, mode: str,
-    agent: str | None, fresh: bool, allow: list[str] | None, retry_of: str | None = None,
+    agent: str | None, fresh: bool, allow: list[str] | None, model: str | None = None,
+    retry_of: str | None = None,
 ) -> None:  # fmt: skip
     """ORCH-4729: a start no person made waits in line while its helper tool is missing or signed out
     (toolhold.py): raises Busy with the reason, and the ticket says it once. Else nothing happens."""
@@ -2730,7 +2736,10 @@ def _wait_for_tool(
     said = any(i.get("via") == "slots" for i in undelivered(root, tid))
     runs_live._queue_for_slot(
         root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-        start={**runs_live.again(mode, agent, fresh, allow, retry_of=retry_of), toolhold.HELD: True},
+        start={
+            **runs_live.again(mode, agent, fresh, allow, model=model, retry_of=retry_of),
+            toolhold.HELD: True,
+        },
     )  # fmt: skip
     toolhold.note(root)
     if not said:
@@ -2851,7 +2860,7 @@ def start(
         how = mode or ("live" if runs_live.available(adapters.load(name, root)) else "oneshot")
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again(how, agent, fresh, allow, retry_of=_retry_of),
+            start=runs_live.again(how, agent, fresh, allow, model=model, retry_of=_retry_of),
         )  # fmt: skip
 
     if credit is None and asks:
@@ -2956,7 +2965,7 @@ def start(
         if why:
             runs_live._queue_for_slot(
                 root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-                start=runs_live.again(mode, agent, fresh, allow, asked_credit, retry_of=_retry_of),
+                start=runs_live.again(mode, agent, fresh, allow, asked_credit, model, retry_of=_retry_of),
             )  # fmt: skip
             raise Busy(
                 f"{runs_live.ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
@@ -2973,7 +2982,7 @@ def start(
         return o
 
     if asks and credit is None and subscription is None:
-        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow, _retry_of)
+        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow, model, _retry_of)
     if mode == "live":
         notice = adapters.command_notice(name, mode, root)
         r = runs_live.start_live(
@@ -3736,7 +3745,10 @@ def _wrap(
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, HANG_AGAIN, "orch")
         sid = new_session or adapters.parse_session(name, out, root)
-        unsaved = flags.get("hung") or adapters.transcript_exists(name, sid or "", root, folder=work) is False
+        from orch import acctrun
+
+        on = (read(root, tid) or {}).get("subscription")  # saved where this run's account keeps them
+        unsaved = flags.get("hung") or acctrun.transcript_exists(name, on, sid or "", root, work) is False
         if sid and new_session and unsaved:
             sid = None  # orch chose the id, but the tool never saved that conversation: never resume it
         if not sid and resumed and rc == 0:  # a continued conversation: it was used now ("last worked")
@@ -4049,13 +4061,15 @@ def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
     `orch run input` must not hand the same words over a second time after the run acted on them (ORCH-1775).
     Input that no shown line carries stays queued, also a short one whose words only occur inside a longer
     line ("no" in "Added the notes"): the helper never saw it as input. A note sent back from Review is shown
-    with its lead ("Asked for changes: <note>", or the Reviewer's): that line is the note."""
+    with its lead ("Asked for changes: <note>", the Reviewer's or the Auto Reviewer's): that line is the
+    note."""
     # exactly what the footer printed (clipped), and who wrote it
     lines = [(str(h.get("by", "")), _words(_clip(h.get("text", ""), SEEN_TEXT_MAX))) for h in shown]
     lines = [(by, line) for by, line in lines if line]
     if not lines:
         return
-    leads = ("", *(_words(x) + " " for x in (tickets.CHANGES_LINE, tickets.SENT_BACK_LINE)))
+    sent_back = (tickets.CHANGES_LINE, tickets.SENT_BACK_LINE, tickets.AUTO_SENT_BACK_LINE)
+    leads = ("", *(_words(x) + " " for x in sent_back))
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or rec["run"] != run or rec.get("mode") != "live":

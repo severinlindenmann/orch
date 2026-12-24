@@ -579,12 +579,7 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
         card["ok_label"] = "Merge"  # the button says what the click does (review.merge_url checks it)
         card.setdefault(
             "why",
-            (
-                "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
-                "this exact version and merges it with your own GitHub login."
-                if wf
-                else "Your click merges it on GitHub with your own GitHub login."
-            )
+            MERGE_WHY[bool(wf)]
             + (
                 " When you allowed it in Settings, it merges by itself once every check is green."
                 if getattr(args, "release", False)
@@ -638,6 +633,22 @@ def _with_workflow(pv: dict, wf: dict | None) -> dict:
         rows.append({"title": f"and {len(wf['files']) - 5} more workflow files"})
     pv["rows"] = rows + (pv.get("rows") or [])
     return pv
+
+
+# why a Merge card is asked, by "it changes a CI workflow" (ORCH-305)
+MERGE_WHY = {
+    False: "Your click merges it on GitHub with your own GitHub login.",
+    True: "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
+    "this exact version and merges it with your own GitHub login.",
+}
+WORKFLOW_LINK = "Workflow changes"
+
+
+def merge_links(links: list[dict] | None, url: str, wf: dict | None) -> list[dict] | None:
+    """The card's links, with the diff itself when the pull request changes a CI workflow (ORCH-305)."""
+    if not wf or len(links or []) >= LINKS_MAX:
+        return links
+    return [*(links or []), {"label": WORKFLOW_LINK, "url": url + "/files"}]
 
 
 def merge_preview(root: Path, url: str, head: str, info: dict | None, wf: dict | None = None) -> dict:
@@ -710,8 +721,7 @@ def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
             args.open = args.ci_shots
     card, options, suggest, _title = _guard(build_card, root, args, tid)
     links = _guard(links_of, getattr(args, "ref", None) or [])
-    if getattr(args, "merge_workflow", None) and len(links or []) < LINKS_MAX:  # ORCH-305: the diff itself
-        links = [*(links or []), {"label": "Workflow changes", "url": args.open + "/files"}]
+    links = merge_links(links, args.open, getattr(args, "merge_workflow", None))
     card, shown = _guard(review.prepare_card, root, tid, card)
     action = None
     if getattr(args, "merge", False):
@@ -795,6 +805,7 @@ def _answered(root: Path, limit: int | None = None) -> list[dict]:
                     "key": q["id"],
                     "by": q.get("answered_by"),
                     "via": q.get("via"),
+                    **({"device": q["device"]} if q.get("device") else {}),
                     "at": q.get("at"),
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),
