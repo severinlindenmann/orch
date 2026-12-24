@@ -165,8 +165,9 @@ def program_members(rule: dict, ctx: Ctx) -> list[dict]:
 
 def gone_members(rule: dict, ctx: Ctx, have: set) -> list[dict]:
     """Leftovers without a launch record: programs that run from a deleted helper copy or test folder
-    (owned.deleted_copy_programs, ORCH-4025), as members of the "deleted copy" group (ticket None)."""
-    if not ctx.copy_roots:
+    (owned.deleted_copy_programs, ORCH-4025), as members of the "deleted copy" group (ticket None). A rule that
+    watches one ticket gets none: such a program has no ticket, so it is never that ticket's (ORCH-5480)."""
+    if not ctx.copy_roots or rule["watch"].get("ticket"):
         return []
     pat = re.compile(rule["watch"]["programs"])
     out = []
