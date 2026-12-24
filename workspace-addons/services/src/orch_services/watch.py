@@ -236,16 +236,18 @@ def missing_folder(root: Path, rec: dict) -> str | None:
     return None
 
 
-def down_reason(root: Path, rec: dict, st: drivers.Status | None) -> dict | None:
+def down_reason(root: Path, rec: dict, st: drivers.Status | None, held: bool = False) -> dict | None:
     """Why a service that should run is down for good and will not come back by itself: {"why", "text"}, else
     None. A job that is not loaded, or whose folder is gone, is shown once as stopped with the reason, never
-    counted as failing once per pass (ORCH-3659)."""
+    counted as failing once per pass (ORCH-3659). `held`: orch stopped it because its folder was gone and nothing
+    started it since. systemd and Windows never say `loaded`, so without this the job counted as failing once its
+    folder was back."""
     if st is None or st.running:
         return None
     gone = missing_folder(root, rec)
     if gone:
         return {"why": "folder", "text": f"Its folder {gone} is missing"}
-    if st.loaded is False and not st.starting:
+    if (st.loaded is False or held) and not st.starting:
         return {"why": "not_loaded", "text": NOT_LOADED_TEXT}
     return None
 
@@ -395,7 +397,7 @@ def row_extra(root: Path, rec: dict, st: drivers.Status | None) -> dict:
     state = read_state(root, rec["id"])
     w = _watch(state)
     wanted = state.get("running") if isinstance(state.get("running"), bool) else bool(st and st.running)
-    down = down_reason(root, rec, st) if wanted else None
+    down = down_reason(root, rec, st, w.get("held") is True) if wanted else None
     age = _stamp_age(w.get("checked_at")) if w.get("checked_at") else None
     stale = age is not None and age > STALE
     owner = _owner_seen(rec, st, w, stale or age is None)
@@ -686,6 +688,7 @@ def note_own_start(root: Path, drv, spec) -> None:
     def change(d: dict) -> None:
         w = _watch(d)
         w["runs"] = runs
+        w.pop("held", None)  # started again: from here a stop of its own counts
         d["watch"] = w
         store.bump(d)
 
@@ -707,7 +710,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
     runs = _runs(drv, spec)
     ended = wanted and _ended_cleanly(drv, spec, st, runs, w.get("runs"))
     w["ended"] = ended  # the list says the same as this check (row_extra)
-    down = down_reason(root, rec, st) if wanted else None
+    down = down_reason(root, rec, st, w.get("held") is True) if wanted else None
     seen: dict = {}
     h = health(rec, st, wanted, just_started(root, sid), ended, down, ASK, seen)
     w.pop("owner", None)
@@ -720,6 +723,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
             failing=False, events=[], healthy_since=None, question=None, recovered=None, ask_refused=None
         )
         w.pop("down", None)
+        w.pop("held", None)
         w["runs"] = _runs(drv, spec)
         _save_watch(root, sid, w, base)
         return {"id": sid, "name": rec["name"], "health": h, "failing": False, "did": did}
@@ -731,6 +735,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
         if first and down["why"] == "folder" and st is not None and st.loaded is not False:
             try:  # launchd would start it again and again: take it off the computer's list, the record stays
                 drv.stop(spec)
+                w["held"] = True  # until it runs again or is started through orch
                 did = did or f"Stopped {rec['name']}: {h['text'][:1].lower()}{h['text'][1:]}."
             except Refused as e:  # not kept as said: the next pass tries to stop it again
                 stopped = False
@@ -745,6 +750,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
         _save_watch(root, sid, w, base)
         return {"id": sid, "name": rec["name"], "health": h, "failing": False, "did": did, "unhealthy": False}
     w.pop("down", None)
+    w.pop("held", None)
 
     events = [t for t in w["events"] if t > now - WINDOW]
     new = 0
