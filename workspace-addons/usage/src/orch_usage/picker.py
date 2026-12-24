@@ -126,6 +126,8 @@ def _load(root: Path) -> dict:
     except ValueError:
         data = None
     starts = data.get("starts") if isinstance(data, dict) else None
+    if isinstance(starts, list) and set(data) == {"starts"}:
+        return {}  # route.py's short list, written over this file before ORCH-5433: no start and no money in it
     if not isinstance(starts, dict):
         raise store.Refused(
             f"Usage's list of helper starts is damaged; fix or remove {_path(root).name} in the Usage folder."

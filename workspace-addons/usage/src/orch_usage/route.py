@@ -29,7 +29,9 @@ from . import computer, store, switching
 from .readers import cswap
 
 ROUTES = ("start", "switch")
-STARTS = "starts.json"  # the starts sent to each subscription lately (computer's Usage folder)
+# the starts sent to each subscription lately (computer's Usage folder). Its own file: starts.json is the list of
+# helper starts (picker.py), which this overwrote before ORCH-5433.
+STARTS = "route-starts.json"
 INFLIGHT_MINUTES = 30  # a start older than this has shown in the switcher's numbers (or never will)
 START_PCT = 1.0  # what one start in flight counts for in the account's windows, until the switcher reads it
 PROBE_HOURS = 24  # how long a probe's yes is kept for the same switcher program

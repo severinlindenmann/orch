@@ -219,6 +219,16 @@ def test_a_start_that_waited_in_line_counts_once_and_one_that_never_began_not_at
     assert _told(ws, ans) is False and _today(ws) == {"first": 1}  # told twice: still one
 
 
+def test_the_starts_in_flight_leave_the_list_of_helper_starts_alone(cli, per_start, ws):
+    """Both were kept in starts.json: the first start on an account of its own ended Started today for good."""
+    _fable_past_main_stop(cli, per_start)
+    old = store.ensure(ws) / picker.STARTS
+    old.write_text(json.dumps({"starts": [{"key": "c_2222", "at": "2026-12-23T10:00:00Z"}]}))  # left behind
+    for _ in range(2):
+        _told(ws, routing.decide(ws, req(model="opus", tells=True), switch=_no_switch))
+    assert _today(ws) == {"first": 2} and len(route.recent(ws, datetime.now(UTC))) == 2
+
+
 def test_started_today_names_the_account_the_run_used(cli, per_start, ws):
     _fable_past_main_stop(cli, per_start, third=True)
     jrun(cli, "limit", "TEAMCO", "50%", "--model", "fable")
