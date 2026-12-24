@@ -58,6 +58,7 @@ ORCH_PUBLISH_DATA_DIR=/var/lib/orch-publish
 ORCH_PUBLISH_APPS_DIR=/srv/orch-publish/apps
 ORCH_PUBLISH_ADMIN_TOKEN_FILE=/etc/orch-publish/admin-token
 ORCH_PUBLISH_ENV_KEY_FILE=/etc/orch-publish/app-env.key
+ORCH_PUBLISH_BACKUP_KEY_FILE=/etc/orch-publish/app-backup.key
 ORCH_PUBLISH_PUBLIC_ORIGIN=$ORIGIN
 ORCH_PUBLISH_SANDBOX=container
 EOF
@@ -67,6 +68,10 @@ chmod 0600 /etc/orch-publish/admin-token
 [ -f /etc/orch-publish/app-env.key ] || (umask 077 && head -c 32 /dev/urandom > /etc/orch-publish/app-env.key)
 chown orch-publish:orch-publish /etc/orch-publish/app-env.key
 chmod 0600 /etc/orch-publish/app-env.key
+# the key that seals app backups (ORCH-5269): keep a copy off this server, without it no backup opens
+[ -f /etc/orch-publish/app-backup.key ] || (umask 077 && head -c 32 /dev/urandom > /etc/orch-publish/app-backup.key)
+chown orch-publish:orch-publish /etc/orch-publish/app-backup.key
+chmod 0600 /etc/orch-publish/app-backup.key
 install -m 0644 "$(dirname "$0")/orch-publish.service" /etc/systemd/system/orch-publish.service
 systemctl daemon-reload && systemctl enable --now orch-publish
 # the update command (run by the admin as root) and its once-a-day look for a newer version

@@ -45,7 +45,10 @@ branch, in line order:
   made on its ticket also when the ticket is Done (it opens again as Waiting). When a person already answered
   Merge on its card for that very commit (their own pull request, whose review GitHub never takes from its
   author, ORCH-1118), the queue approves that commit with its own login and merges the pull request itself. A lone one takes a scheduled turn,
-  at most one round in three (LONE_EVERY), so the groups behind it go on meanwhile (ORCH-1377).
+  at most one round in three (LONE_EVERY), so the groups behind it go on meanwhile (ORCH-1377). When its turn
+  has come, the oldest lone one that is ready takes the round, also past ordinary ones ahead of it in line (never
+  past a fix); the turn is used only once its group is opened, so one that leaves before any check ran (a
+  conflict with the base branch) hands the turn to the next lone one (ORCH-5215).
 - a pull request from a fork is never put on a branch of the repository: it leaves the queue, a person merges it.
 - fixes go first (`--first`, or a red-run ticket of the release keeper, ORCH-1023), on a green base branch too:
   a red release waits for its fix, so the fix must not wait behind the whole line.
@@ -220,7 +223,9 @@ class Runner:
         self._shadow: _Shadow | None = (
             None  # the side-by-side local check that runs now (group_check = shadow)
         )
-        self._since_lone = LONE_EVERY - 1  # rounds since a lone pull request had its turn (due at the start)
+        # rounds since a lone pull request's group was opened (due at the start); a lone one that left before
+        # that used no turn (ORCH-5215)
+        self._since_lone = LONE_EVERY - 1
         # ORCH-3947: the last red group per (repo, base): its members, blocking checks, url and failed tests
         self._last_red: dict[tuple[str, str], tuple[frozenset[str], frozenset[str], str, frozenset[str]]] = {}
         self._fix_alone = False  # a split made way for a fix: the fix runs in a round of its own
@@ -317,7 +322,8 @@ class Runner:
                     failed = 0
                     continue
                 rounds += 1
-                self._since_lone = 0 if batch[0].get("lone") else self._since_lone + 1
+                if not batch[0].get("lone"):  # a lone one's turn is used when its group is opened
+                    self._since_lone += 1
                 try:
                     self.process(batch)
                 except Exception as e:  # noqa: BLE001 - never leave entries 'running' behind a crash
@@ -332,7 +338,7 @@ class Runner:
                 if failed >= ROUND_FAILS:  # no endless loop on a fault that stays (ORCH-2372): a person looks
                     self.log(
                         f"The merge queue hit an error {failed} rounds in a row ({why}); the runner stops. "
-                        "The next queue add or watcher pass starts a fresh one."
+                        "The next pull request put in line starts a fresh one."
                     )
                     self.gave_up = True
                     self._back_in_line()
@@ -495,11 +501,23 @@ class Runner:
         fix_lane = self.is_fix(rows[0]) and (self._fix_alone or self.block_of(repo, guess) is not None)
         if fix_lane:
             most = 1
+        # a lone one's turn has come (ORCH-5215): the oldest ready one takes this round, also past ordinary ones
+        # ahead of it in line (those that came back to the front took every round); never past a fix
+        turn = follow is None and self._since_lone >= LONE_EVERY - 1
         for r in rows:
-            if r["repo"] != repo or len(batch) >= most or (batch and batch[0].get("lone")):
+            if r["repo"] != repo or (batch and batch[0].get("lone")):
+                continue
+            ahead = bool(batch) and turn and not self.is_fix(batch[0])  # a lone one found now takes the round
+            # the batch is full: the entries after it are read only to find that lone one, and nothing else is
+            # done with them (settling, tries and their own checks wait for their round)
+            full = len(batch) >= most
+            seek = full and ahead
+            if full and not seek:
                 continue
             carded = bool(cards.get(pr_key(r["url"])))
             v, kind, line, status = self.look(dict(r, head=None, proof=carded), cards, bases)
+            if seek and kind != OK:
+                continue
             answered = answered or kind != UNKNOWN
             if kind == UNKNOWN:
                 unseen.append((r, line))
@@ -508,10 +526,14 @@ class Runner:
                 self.settle(r, kind, line, status)
                 continue
             b = v.get("baseRefName") or ""
-            if base and b != base:
-                continue
             proof = carded or owner_change(v)
             lone = self.lone_reason(v, proof)
+            if lone and ahead:
+                if self.own_checks_ready(r, v, repo, b):  # the others stay in line, as they were
+                    batch, base = [_taken(r, v, b, proof, lone)], b
+                continue
+            if full or (base and b != base):
+                continue
             if lone and batch:  # it runs in a group of its own, in a later round
                 continue
             # cheap filters first (ORCH-3828): the read of its own checks only for one that can be taken now; one
@@ -1290,6 +1312,8 @@ class Runner:
             return []
         store.change_group(self.root, repo, branch, url=url)
         self.log(f"Group {url}: " + ", ".join(f"#{e['number']}" for e in inside))
+        if any(e.get("lone") for e in inside):  # its checks start: now the lone ones' turn is used
+            self._since_lone = 0
         for e in inside:
             store.set_state(self.root, e["url"], RUNNING, f"in the group {url}", group=url)
         if len(inside) == 1 and inside[0].get("proof"):
