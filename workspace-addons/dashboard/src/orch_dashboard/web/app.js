@@ -714,6 +714,7 @@ function spacesNav(here, navLink) {
   };
   return fragment(navLink('#spaces', 'Spaces', 'space'), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
 }
+let busyKey = '';  // the button that lost the keyboard while it saves (render gives it back)
 function render(arrived = new Set()) {
   if (!state) return;
   // ORCH-2159: changing Tickets filters is an in-page update. Keep the search input, caret and scroll.
@@ -857,6 +858,14 @@ function render(arrived = new Set()) {
   renderedRoute = r.hash;
   if (!active?.isConnected && activeKey && !document.querySelector('dialog[open]')) {
     [...document.querySelectorAll('a,button,summary')].find(n => nodeKey(n) === activeKey)?.focus({preventScroll:true});
+  }
+  // ORCH-5516: a pressed switch or button is off while it saves, and the browser takes the keyboard from it: it gets it back when
+  // it is on again, unless the person went on to something else in between.
+  if (changed) busyKey = '';
+  else if (active?.isConnected && active.disabled && activeKey) busyKey = activeKey;
+  else if (busyKey) {
+    const back = document.activeElement === document.body ? [...document.querySelectorAll('button')].find(n => nodeKey(n) === busyKey) : null;
+    if (!back?.disabled) { back?.focus({preventScroll:true}); busyKey = ''; }
   }
   const soft = typeof SoftNav === 'object' ? SoftNav : null;
   // Another kind of page, or the focused control went with the old page: the keyboard place and a screen reader
