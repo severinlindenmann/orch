@@ -171,3 +171,44 @@ async fn an_upload_whose_row_cannot_be_stored_leaves_no_file() {
     let (s, v): (u16, Value) = t.call(&a, "POST", "/v1/blobs", None).await;
     assert_eq!(s, 201, "{v}");
 }
+
+/// ORCH-5032: a restart between the file and its row leaves a file only the sweep finds.
+#[tokio::test]
+async fn an_old_file_without_a_row_is_removed_and_the_others_stay() {
+    let t = start().await;
+    let data = t.app.cfg.data_dir.clone();
+    let (blobs, mac) = (data.join("blobs"), data.join("mac-blobs"));
+    std::fs::create_dir_all(&mac).unwrap();
+    for f in [
+        blobs.join("b_kept"),
+        blobs.join("b_gone"),
+        blobs.join("b_half.part"),
+        mac.join("mb_kept"),
+        mac.join("mb_gone"),
+    ] {
+        std::fs::write(f, b"sealed").unwrap();
+    }
+    std::fs::create_dir(blobs.join("a_folder")).unwrap();
+    sql(
+        &t,
+        "INSERT INTO blobs(id,uploader,size,sha256,created_at) VALUES('b_kept','w',6,'x',0)",
+    );
+    sql(
+        &t,
+        "INSERT INTO mac_blobs(id,uploader,size,sha256,created_at) VALUES('mb_kept','w',6,'x',0)",
+    );
+    let now = std::time::SystemTime::now();
+    // just written: an upload may be about to store the row
+    assert_eq!(orch_relay::sweep_leftover_files(&t.app, now), (0, 0));
+    let later = now + std::time::Duration::from_secs(2 * 3600);
+    assert_eq!(orch_relay::sweep_leftover_files(&t.app, later), (3, 18));
+    assert!(blobs.join("b_kept").exists() && mac.join("mb_kept").exists());
+    assert!(blobs.join("a_folder").exists());
+    for f in [
+        blobs.join("b_gone"),
+        blobs.join("b_half.part"),
+        mac.join("mb_gone"),
+    ] {
+        assert!(!f.exists(), "{f:?}");
+    }
+}

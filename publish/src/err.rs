@@ -53,6 +53,11 @@ impl ApiError {
         tracing::error!("internal error: {m}");
         Self::new(500, "internal", "Something went wrong on the server.")
     }
+    /// A change that could not be saved: the cause goes to the log, the caller reads what is still true and what to do.
+    pub fn not_saved(cause: impl std::fmt::Display, m: &str) -> Self {
+        tracing::error!("not saved: {cause}");
+        Self::new(500, "internal", m)
+    }
     pub fn with_output(mut self, o: String) -> Self {
         self.output = Some(o);
         self

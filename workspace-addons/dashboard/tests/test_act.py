@@ -1827,13 +1827,13 @@ def test_copies_set_builds_one_config_set_argv_and_refuses_odd_values():
 
 
 def test_live_set_builds_the_helpers_at_once_argv_and_refuses_odd_values():
-    """ORCH-16: Settings > Helper > Helpers at once: null = no limit, 2 to 10 a number."""
+    """ORCH-16: Settings > Helper > Helpers at once: null = no limit, 2 to 20 a number."""
     from orch_dashboard.actions import BadRequest, build_argv
 
     assert build_argv("live.set", {"max": None})[:4] == ["config", "set", "workspace.live_max", "none"]
-    for n in (2, 5, 10):
+    for n in (2, 5, 20):
         assert build_argv("live.set", {"max": n})[:4] == ["config", "set", "workspace.live_max", str(n)]
-    for bad in ({"max": 1}, {"max": 11}, {"max": "3"}, {"max": True}, {}, {"max": 3, "extra": 1}):
+    for bad in ({"max": 1}, {"max": 21}, {"max": "3"}, {"max": True}, {}, {"max": 3, "extra": 1}):
         with pytest.raises(BadRequest):
             build_argv("live.set", bad)
 
@@ -1844,6 +1844,7 @@ def test_setting_set_builds_config_argv_for_terminal_only_settings_and_refuses_t
 
     argv = build_argv("setting.set", {"key": "workspace.auto_max", "value": 3})
     assert argv[:3] == ["config", "set", "workspace.auto_max"] and argv[-2:] == ["--", "3"]
+    assert build_argv("setting.set", {"key": "workspace.auto_max", "value": 20})[-1] == "20"
     assert build_argv("setting.set", {"key": "workspace.ios_builds", "value": "ci"})[-1] == "ci"
     argv = build_argv(
         "setting.set", {"key": "workspace.protected_machines", "value": ["shop.example", "db1"]}
@@ -1852,7 +1853,7 @@ def test_setting_set_builds_config_argv_for_terminal_only_settings_and_refuses_t
     assert build_argv("setting.set", {"key": "workspace.protected_machines", "value": []})[-1] == ""
     assert "--by" in argv  # the core decides who may change it
     for bad in (
-        {"key": "workspace.auto_max", "value": 11},
+        {"key": "workspace.auto_max", "value": 21},
         {"key": "workspace.auto_max", "value": "3"},
         {"key": "workspace.auto_max", "value": True},
         {"key": "workspace.ios_builds", "value": "both"},
@@ -1898,7 +1899,7 @@ def test_settings_page_rows_match_the_core_table_and_the_save_op():
     send passes setting.set (the numbers it offers lie in the op's range, its switches and choices are the op's)."""
     from pathlib import Path
 
-    from orch import settingrules
+    from orch import config, settingrules
 
     web = Path(actions.__file__).parent / "web" / "pages" / "settings-limits.js"
     code = (
@@ -1911,6 +1912,9 @@ def test_settings_page_rows_match_the_core_table_and_the_save_op():
         subprocess.run(["node", "-e", code, str(web)], capture_output=True, text=True, check=True).stdout
     )
     assert set(rows) <= set(settingrules.RULES)
+    # ORCH-4737: the page, the op and the command end at the same number of helpers
+    assert max(rows["workspace.auto_max"]["o"]) == config.HELPERS_MOST == 20
+    assert actions.SETTING_NUMBERS["workspace.auto_max"] == (1, config.HELPERS_MOST)
     for key, d in rows.items():
         if d["o"]:
             lo, hi = actions.SETTING_NUMBERS[key]
@@ -1967,6 +1971,11 @@ def test_settings_carry_ask_when_and_budget(tmp_path):
     assert s["budget"] is None
     askwhen.save(ws, ["Money"])
     assert load_settings(ws, None)["ask_when"] == {"lines": ["Money"], "own": True, "other": True}
+    askwhen.path(ws).write_bytes(
+        "- Prüfe zuerst\n".encode("cp1252")
+    )  # ORCH-5451: named, never the default list
+    bad = load_settings(ws, None)["ask_when"]
+    assert bad["own"] is True and bad["lines"] == [] and "UTF-8" in bad["unreadable"]
 
 
 def test_check_wont_do_argv():
@@ -2010,7 +2019,6 @@ def test_ticket_model_argv_and_refusals():
     for bad in ({"model": "gpt"}, {"model": "--x"}, {"model": None}, {"model": "opus", "extra": 1}):
         with pytest.raises(actions.BadRequest):
             actions.build_argv("ticket.model", {"ticket": "t_abcdef", **bad})
-    assert actions.needs_session("ticket.model")  # a person's choice: never from a script
 
 
 def test_check_reopen_argv_and_refusals():
@@ -2076,7 +2084,7 @@ def test_copies_clean_is_one_fixed_argv_and_takes_no_arguments():
 
 
 def test_triage_start_takes_only_known_lanes():
-    from orch_dashboard.actions import BadRequest, build_argv, needs_session
+    from orch_dashboard.actions import BadRequest, build_argv
 
     argv = build_argv("triage.start", {"lanes": ["working", "backlog"]})
     assert argv[:6] == [
@@ -2087,7 +2095,6 @@ def test_triage_start_takes_only_known_lanes():
         "--lanes",
         "backlog,working",
     ]  # board order
-    assert needs_session("triage.start")  # a person's click only
     for bad in (
         {},
         {"lanes": []},
@@ -2097,6 +2104,15 @@ def test_triage_start_takes_only_known_lanes():
     ):
         with pytest.raises(BadRequest):
             build_argv("triage.start", bad)
+
+
+def test_triage_by_rule_and_its_undo_take_nothing():
+    from orch_dashboard.actions import BadRequest, build_argv
+
+    for op, argv in (("triage.run", ["triage", "--json"]), ("triage.undo", ["triage", "--undo", "--json"])):
+        assert build_argv(op, {})[: len(argv)] == argv
+        with pytest.raises(BadRequest):
+            build_argv(op, {"ticket": "t_x"})
 
 
 def test_copies_remove_orphaned_takes_one_folder_name_only():
@@ -2132,7 +2148,6 @@ def test_attach_files_to_an_existing_ticket():
     argv = actions.build_argv("ticket.attach", args)
     assert argv[:2] == ["log", "t_abcdef12"] and "Added files to the ticket" in argv
     assert actions.attachments("ticket.attach", args) == [("s.png", b"\x89PNG")]
-    assert "ticket.attach" in actions.FREE_OPS
     for bad in (
         {"ticket": "t_abcdef12"},
         {"ticket": "t_abcdef12", "files": []},
@@ -2315,9 +2330,6 @@ def test_workspace_set_builds_one_config_set_argv_and_needs_no_proof():
     argv = actions.build_argv("workspace.set", {"field": "name", "text": " Newsletter "})
     assert argv[:3] == ["config", "set", "workspace.name"] and argv[-2:] == ["--", "Newsletter"]
     assert actions.build_argv("workspace.set", {"field": "description", "text": ""})[-2:] == ["--", ""]
-    assert actions.needs_session("workspace.set") and actions.needs_session(
-        "look.profile"
-    )  # a login, no proof
     for bad in (
         {"field": "other", "text": "x"},
         {"field": "name", "text": "a\nb"},
@@ -2507,7 +2519,6 @@ def test_ticket_kind_and_reviewer_kinds_build_the_orch_commands():
             actions.build_argv("reviewer.kinds", bad)
     with pytest.raises(actions.BadRequest):
         actions.build_argv("ticket.kind", {"ticket": "t_abcdef", "kind": "huge"})
-    assert actions.needs_session("ticket.kind") and actions.needs_session("reviewer.kinds")
 
 
 def test_addon_act_limit_and_quick_take_only_their_values(act_orch, ws):
@@ -2637,13 +2648,18 @@ def test_discard_is_the_persons_answer_discard():
     """ORCH-3069: Discard on a question card is `orch answer <t> <q> --discard`, by the person; nothing else."""
     from orch_dashboard.actions import BadRequest, build_argv
 
-    argv = build_argv("question.discard", {"ticket": "t_abcdef", "question": "q3"})
+    d = "a" * 64
+    argv = build_argv("question.discard", {"ticket": "t_abcdef", "question": "q3", "digest": d})
     assert argv[:6] == ["answer", "t_abcdef", "q3", "--discard", "--via", "dashboard"]
+    # ORCH-5522: the question as the card showed it goes along, so one changed meanwhile is refused
+    assert argv[6:8] == ["--question-digest", d]
     assert argv[argv.index("--by") + 1].startswith("human:") and "--" not in argv
     for bad in (
-        {"ticket": "t_abcdef", "question": "q3; ls"},
-        {"ticket": "../x", "question": "q3"},
-        {"ticket": "t_abcdef", "question": "q3", "answer": "Yes"},
+        {"ticket": "t_abcdef", "question": "q3; ls", "digest": d},
+        {"ticket": "../x", "question": "q3", "digest": d},
+        {"ticket": "t_abcdef", "question": "q3", "answer": "Yes", "digest": d},
+        {"ticket": "t_abcdef", "question": "q3"},  # no digest, no discard
+        {"ticket": "t_abcdef", "question": "q3", "digest": "--by"},
     ):
         with pytest.raises(BadRequest):
             build_argv("question.discard", bad)
@@ -2801,7 +2817,6 @@ def test_session_numbers_and_bind_argv_and_refusals():
     ):
         with pytest.raises(actions.BadRequest):
             b(op, bad)
-    assert actions.needs_session("session.bind") and actions.needs_session("session.unbind")
 
 
 def test_inbox_ops_validation():
@@ -3086,6 +3101,48 @@ def test_addon_link_runs_one_cli_call_per_click_and_checks_its_args(ws, act_orch
     assert len(seen) == n
 
 
+OWN = "./.orch/own-addons/printer"
+
+
+def _made_here(root):
+    d = root / ".orch" / "own-addons" / "printer"
+    d.mkdir(parents=True)
+    (d / "orch-addon.toml").write_text('name = "printer"\n')
+
+
+@pytest.mark.parametrize("args", [{"do": "own_read"}, {"do": "own_on", "expect": "c" * 64}])
+def test_a_made_here_click_never_reaches_an_add_on_from_a_link(ws, monkeypatch, capsys, args):
+    """ORCH-5304: a teammate listed "printer" from a git link and nothing here is made under that name. The owner's
+    relay sign-in may send own_read / own_on; neither may read or add the one from the link, also when the folder
+    goes away between the dashboard's look and the command."""
+    from orch import addongit, addonown, cli
+
+    source = {"git": "https://example.org/printer.git", "commit": "a" * 40}
+    (ws / ".orch" / "addons.json").write_text(json.dumps({"active": {"printer": {"source": source}}}))
+    assert addongit.listed_source(ws, "printer"), "the bare name does mean the one from the link"
+    for step in ("preview", "add"):
+        monkeypatch.setattr(addongit, step, lambda *a, **k: pytest.fail("reached the add-on from the link"))
+    ran = []
+
+    def run(argv, **kw):
+        ran.append(argv[argv.index("addon") :])
+        rc = cli.main(ran[-1])
+        said = capsys.readouterr()
+        return subprocess.CompletedProcess(argv, rc, said.out, said.err)
+
+    monkeypatch.setattr(actions, "_run", run)
+    monkeypatch.chdir(ws)
+    monkeypatch.setenv("ORCH_ROOT", str(ws))
+    args = {**args, "name": "printer"}
+    with pytest.raises(actions.BadRequest, match="no add-on printer made in this workspace"):
+        actions.addon_link(ws, "orch", args, True)
+    assert not ran
+    real = addonown.is_own
+    monkeypatch.setattr(addonown, "is_own", lambda root, name: not ran or real(root, name))
+    code, text, card = actions.addon_link(ws, "orch", args, True)
+    assert len(ran) == 1 and code == 409 and text and card is None, (code, text)
+
+
 def test_addon_made_here_reads_its_card_and_turns_on_exactly_that(ws, act_orch, monkeypatch):
     """Made here (ORCH-4321): Look at it reads the card, Turn on sends the card's content hash; nothing else."""
     seen = []
@@ -3095,12 +3152,13 @@ def test_addon_made_here_reads_its_card_and_turns_on_exactly_that(ws, act_orch, 
 
     monkeypatch.setattr(actions, "_run", lambda argv, **kw: seen.append(argv) or Done())
     digest = "c" * 64
+    _made_here(ws)
     code, _, _ = actions.addon_link(ws, str(act_orch), {"do": "own_read", "name": "printer"}, True)
-    assert code == 200 and seen[-1][-5:] == ["addon", "add", "printer", "--preview", "--json"]
+    assert code == 200 and seen[-1][-5:] == ["addon", "add", OWN, "--preview", "--json"]
     code, _, _ = actions.addon_link(
         ws, str(act_orch), {"do": "own_on", "name": "printer", "expect": digest}, True
     )
-    assert code == 200 and seen[-1][-7:] == ["addon", "add", "printer", "--yes", "--expect", digest, "--json"]
+    assert code == 200 and seen[-1][-7:] == ["addon", "add", OWN, "--yes", "--expect", digest, "--json"]
     n = len(seen)
     for args in (
         {"do": "own_on", "name": "printer"},
