@@ -299,7 +299,8 @@ def import_local(root: Path, shared: Path) -> bool:
             _write(dst, merged)
         elif n == "starts.json":
             a, b = _read(src), _read(dst)
-            starts = {**(a.get("starts") or {}), **(b.get("starts") or {})}
+            a, b = ({**x, "starts": x["starts"] if isinstance(x.get("starts"), dict) else {}} for x in (a, b))
+            starts = {**a["starts"], **b["starts"]}
             if starts:
                 _write(dst, {**b, "starts": starts})
         elif n == "settings.json":
@@ -538,6 +539,15 @@ def view(root: Path, shared: Path | None) -> dict | None:
     if not mine:
         out["words"] = words(o.get("name") or "another workspace")
     return out
+
+
+def work_moves(root: Path, seen: dict | None = None) -> bool:
+    """Work goes to another account by itself: this workspace switches, or the one that switches for the computer
+    is running. `seen`: view()'s answer when the caller has it."""
+    from . import switching
+
+    o = seen or view(root, shared_dir(root))
+    return switching.switching_on(root) or bool(o and not o.get("mine") and o.get("running"))
 
 
 # ---------------------------------------------------------------- switch events (for the carry-on)

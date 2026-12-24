@@ -877,7 +877,7 @@ def _config_rest(args, root: Path) -> None:
     elif args.sub == "set" and args.key == "workflow.dispatcher_helpers":
         v = args.value.strip()
         if not (v.isascii() and v.isdigit()):
-            raise Refused("Give a number of helpers from 1 to 10.")
+            raise Refused(f"Give a number of helpers from 1 to {config.HELPERS_MOST}.")
         # more helpers spend more: raising is the owner's choice
         if int(v) > config.dispatcher_helpers(root) and not _actor(args).startswith("human:"):
             raise Refused(
@@ -1120,10 +1120,14 @@ def _config_rest(args, root: Path) -> None:
     elif args.sub == "set" and args.key == "workspace.permissions":
         who = _actor(args)
         mode = config.set_permissions(root, args.value, who)
+        from orch import init as init_mod
+
+        reach = init_mod.reach_note(root)  # ORCH-4460: "auto" can mean no network for the helper chosen here
         _out(
             args,
-            {"workspace.permissions": mode},
-            f"Saved: workspace.permissions = {mode}. It applies to the next agent start.",
+            {"workspace.permissions": mode, **({"note": reach} if reach else {})},
+            f"Saved: workspace.permissions = {mode}. It applies to the next agent start."
+            + (f"\n{reach}" if reach else ""),
         )
     elif args.sub == "set" and args.key == "workspace.live_max":
         n = config.set_live_max(root, args.value)

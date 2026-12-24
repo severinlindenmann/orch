@@ -10,7 +10,7 @@
     orch ask <id> "<question>" ... --said <m_... | history:<time> | rules:<line>>  # quote the person: their chat line id, the time of their line, or a line of .orch/ask-when.md; orch copies the words (never type a quote)
     orch ask <id> "<question>" ... --due 2026-12-01T09:00  # optional: when the answer is needed; Review shows it as the next deadline
     orch ask <id> "<which ones should I work out?>" --idea "<idea>" --idea "<idea>" ...  # 2 to 12 ideas, no --option: the person sorts each (Keep, Later or No); work on the kept ones, the rest comes back as its own card
-    orch ask <id> --take-back <q> "<why>"          # the question no longer matters: take it back (it leaves the person's list)
+    orch ask <id> --take-back <q> "<why>"          # the question no longer matters: take it back (it leaves the person's list); do it at once when new input, a merge or your own work settled it
     orch ask <id> --in-conversation <q> "<their words>"  # the person answered you in your window, not on the card: write their words on it, it closes
 
 Limits of `orch ask`:
@@ -20,6 +20,8 @@ Limits of `orch ask`:
 - --before and --after go together (with --choose: --before alone).
 
 Every question for the person goes on the ticket this way, never only in your reply: a question in the reply alone is not seen (the ticket keeps saying Working), and orch sends you back once when a turn ends that way.
+
+One card per decision, with every variant as an option. `orch ask` keeps the list short by itself: the very same question (words, options, facts) answered less than 12 hours ago is not asked again (it prints the answer: go on with it), the same question with other options replaces the open one, and a question tied to a step (`--check`) is taken back when that step is finished.
 
 Write the question for a person who has not seen your work, in plain words:
 - Say what you need to know and why it matters. Use names (the task, the document), never internal ids like `c1` or `q1`, and never folder or file paths such as `docs/` or `.orch/...` (a path is fine only inside a quoted error message).

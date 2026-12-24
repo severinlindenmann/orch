@@ -166,7 +166,7 @@ def test_pidless_claim_is_maybe_stale_after_30_min_and_needs_take_over(proj, new
     _edit(proj, tid, renewed_at=_ago(31))
     code, out, _ = run("run", "status", tid)
     key = tickets.load(proj, tid)["key"]
-    assert "may be stuck" in out and f"orch run start {key} --take-over" in out
+    assert "may be blocked" in out and f"orch run start {key} --take-over" in out
     with pytest.raises(runs.Busy):
         runs.claim(proj, tid, "b", "claude")  # never automatically
     assert runs.read(proj, tid)["by"] == "agent:hand"

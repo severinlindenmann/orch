@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -91,6 +92,17 @@ def test_brand_wording_and_contracts_run_what_ci_runs():
     assert steps["brand wording and tokens"]["cmd"].endswith("pytest -q -p no:cacheprovider brand/tests")
     assert steps["contracts"]["cmd"].endswith("python contracts/validate.py")
     assert "--with jsonschema" in steps["contracts"]["cmd"]
+
+
+def test_the_workers_are_the_hosts_worker_budget(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    slots = SimpleNamespace(folder=lambda: tmp_path, limits=lambda d: {"workers": 12}, acquire=lambda *a, **k: None)
+    monkeypatch.setitem(sys.modules, "orch", SimpleNamespace(hostslots=slots))
+    monkeypatch.delenv("RUNNER_ENVIRONMENT", raising=False)
+    monkeypatch.setattr(light, "WORKERS", 8)
+    light.host_slot()
+    assert light.WORKERS == 12
 
 
 def test_workspace_tests_are_the_not_slow_ones_on_at_most_8_workers():
@@ -341,15 +353,19 @@ def test_a_red_background_step_fails_the_check_by_its_name(tmp_path):
     assert "broke" in "\n".join(lines) and failed.read_text(encoding="utf-8") == "smoke\n"
 
 
-def _gone(pid: int) -> bool:
+def _gone(pid: int, secs: float = 5.0) -> bool:
     import os
+    import time
 
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        return False
+    end = time.monotonic() + secs  # a killed child is listed until init has collected it (seen on a spare Mac's Linux)
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        time.sleep(0.05)
     return False
 
 
