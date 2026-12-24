@@ -2722,7 +2722,7 @@ def agent_stopped(
         left = waits_of(ticket)
         if left:  # ORCH-4656: one of several waits woke it; the run ended, it waits on the others again
             ticket["status"], ticket["waiting_on"] = "waiting", wait_head(left)
-            add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w) for w in left))
+            add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w, root) for w in left))
             return True
         if ticket.get("checklist") and children_wait(root, ticket):
             # ORCH-4615: its own steps are done and only its sub-tickets are open: it waits for them. As Ready
@@ -6898,7 +6898,7 @@ def wait(
             ticket["waits"] = ws
             ticket["waiting_on"] = wait_head(ws)
             ticket["status"] = "waiting"
-            line = note + (f", and {'; '.join(wait_words(x) for x in keep)}" if keep else "")
+            line = note + (f", and {'; '.join(wait_words(x, root) for x in keep)}" if keep else "")
             if gone:
                 replaced["words"] = "; ".join(wait_words(x, root) for x in gone)
                 line += f" (it replaced the wait {replaced['words']}: a ticket keeps one time)"
@@ -6998,7 +6998,7 @@ def _clear_one(
     if not any(match(x) for x in ws):
         raise Refused(
             f"{t.get('key') or t['id']} does not wait on that. It waits "
-            + ("; ".join(wait_words(x) for x in ws) if ws else "on nothing")
+            + ("; ".join(wait_words(x, root) for x in ws) if ws else "on nothing")
             + "."
         )
 
@@ -7025,8 +7025,8 @@ def _clear_one(
         add_history(
             ticket,
             by,
-            f"Wait {'; '.join(wait_words(x) for x in gone)} removed; it still waits "
-            + "; ".join(wait_words(x) for x in (left or [cur])),
+            f"Wait {'; '.join(wait_words(x, root) for x in gone)} removed; it still waits "
+            + "; ".join(wait_words(x, root) for x in (left or [cur])),
         )
 
     return apply_op(root, tid, op, by=by)[0]
@@ -7137,9 +7137,8 @@ def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wa
             ticket.pop("waits", None)
         ticket["waiting_on"] = None
         ticket["status"] = back
-        add_history(
-            ticket, by, line + (f" (it still waits {'; '.join(wait_words(x) for x in left)})" if left else "")
-        )
+        still = "; ".join(wait_words(x, root) for x in left)
+        add_history(ticket, by, line + (f" (it still waits {still})" if left else ""))
         return True
 
     return apply_op(root, tid, op, by=by)[1] is True
