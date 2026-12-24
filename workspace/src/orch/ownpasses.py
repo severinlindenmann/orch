@@ -81,9 +81,9 @@ def _startable(root: Path, now: float) -> list[str]:
 
 
 def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | None = None) -> dict:
-    """The service's question, once a minute: {"paused": bool, "started": [pass names]}. Starts each pass
-    that is due in the background and never waits for it. A start that is not possible now (the computer is busy) is
-    asked for again a minute later."""
+    """The service asks, once a minute: {"paused": bool, "started": [pass names]}. Starts each pass
+    that is due in the background and never waits for it. A start that is not possible now (the computer is
+    busy) is asked for again a minute later."""
     root = Path(root)
     now = time.time() if now is None else now
     paused = brake.paused(root) is not None
