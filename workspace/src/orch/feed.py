@@ -532,7 +532,8 @@ def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
         return _event(eid, at, ref, who, "state", f"{say} moved it to {word}", {"from": a, "to": b})
     if _SENT_TO_REVIEW.fullmatch(text):
         moved = line.get("moved") if isinstance(line.get("moved"), dict) else {}
-        a = moved.get("from")  # None: a line from before ORCH-5448
+        # None: a line from before ORCH-5448, or no state this reader knows
+        a = next((x for x in _STATE_WORDS if x == moved.get("from")), None)
         if a == "review":  # Done said again on a ticket already in Review: nothing moved
             return None
         words = f"{say} moved it to {_STATE_WORDS['review']}"

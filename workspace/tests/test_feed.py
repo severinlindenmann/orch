@@ -586,9 +586,10 @@ def test_a_patch_to_done_shows_the_move_to_review_once(ws):
     assert len(moves) == 2 and moves[-1] == {"from": "active", "to": "review"}
 
 
-def test_an_older_review_line_shows_without_from():
+@pytest.mark.parametrize("more", [{}, {"moved": "x"}, {"moved": {"from": ["t_abc123"]}}])
+def test_a_review_line_without_a_known_from_still_shows(more):  # an older line, or a broken one from sync
     said = "agent:claude finished the work and sent it to Review"
-    t = _ticket([{"at": at(1), "by": "agent:claude", "text": said}])
+    t = _ticket([{"at": at(1), "by": "agent:claude", "text": said, **more}])
     e = feed._history_event(t, t["history"][0], 0, feed._Names(Path("/nonexistent")))
     assert e["text"] == "Claude moved it to Review" and e["data"] == {"from": None, "to": "review"}
 
