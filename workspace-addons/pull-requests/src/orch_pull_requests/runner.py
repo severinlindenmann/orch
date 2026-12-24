@@ -338,7 +338,7 @@ class Runner:
                 if failed >= ROUND_FAILS:  # no endless loop on a fault that stays (ORCH-2372): a person looks
                     self.log(
                         f"The merge queue hit an error {failed} rounds in a row ({why}); the runner stops. "
-                        "The next queue add or watcher pass starts a fresh one."
+                        "The next pull request put in line starts a fresh one."
                     )
                     self.gave_up = True
                     self._back_in_line()
