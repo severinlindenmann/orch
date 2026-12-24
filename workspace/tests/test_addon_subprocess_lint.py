@@ -88,12 +88,10 @@ def test_the_lint_catches_a_shell_and_a_string_command():
     assert not list(_findings("workspace-addons/x/src/x.py", good))
 
 
-def test_every_addon_program_starts_through_the_cores_edge():
-    """An add-on's command is a program of its own: only `errors.addon_main` turns a full disk into the core's
-    plain sentence there (else the person sees a traceback)."""
+def test_every_addon_program_answers_a_full_disk_plainly():
+    """An add-on's command is a program of its own: only `errors.addon_failed` turns a full disk into the
+    core's plain sentence there (else the person sees a traceback)."""
     mains = sorted(ADDONS.glob("*/src/*/__main__.py"))
     assert mains
-    without = [
-        p.relative_to(REPO).as_posix() for p in mains if "addon_main(main)" not in p.read_text("utf-8")
-    ]
-    assert not without, f"start these with orch.errors.addon_main(main): {without}"
+    without = [p.relative_to(REPO).as_posix() for p in mains if "addon_failed(e)" not in p.read_text("utf-8")]
+    assert not without, f"end a file error of these in orch.errors.addon_failed(e): {without}"

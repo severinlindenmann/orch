@@ -49,17 +49,14 @@ def disk_full(e: BaseException) -> Refused | None:
     )
 
 
-def addon_main(main) -> int:
-    """The start of an add-on's own program (its `__main__`): a write that found the disk full ends in the
-    core's plain sentence and exit 2, as `orch` itself does. An add-on's command is a program of its own, so
-    the core's own edge never sees its errors. Any other error goes on as before."""
-    try:
-        return main()
-    except OSError as e:
-        full = disk_full(e)
-        if full is None:
-            raise
-        print(f"Refused: {full}", file=sys.stderr)
-        if "--json" in sys.argv:
-            print(json.dumps({"error": str(full)}, ensure_ascii=False))
-        return 2
+def addon_failed(e: OSError) -> int:
+    """For an add-on's own program (its `__main__`), when a command ended in a file error: a full disk is the
+    core's plain sentence and exit 2, as `orch` itself answers. An add-on's command is a program of its own, so
+    the core's edge never sees its errors (ORCH-5423). Any other error goes on as before."""
+    full = disk_full(e)
+    if full is None:
+        raise e
+    print(f"Refused: {full}", file=sys.stderr)
+    if "--json" in sys.argv:
+        print(json.dumps({"error": str(full)}, ensure_ascii=False))
+    return 2
