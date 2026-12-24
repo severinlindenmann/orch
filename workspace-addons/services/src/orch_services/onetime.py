@@ -41,9 +41,10 @@ _CODE_WORD = (
 _CODE_WORD_RX = re.compile(_CODE_WORD, re.IGNORECASE)
 # a code: 4-10 digits (also 123 456 / 123-456 / 1234 5678 / 1234-5678), or 6-16 letters and digits (dashes inside)
 # with a digit and a letter; before it no word, dot, slash or dash. A colon only right after a letter or after a
-# name in quotes, as compact JSON writes it: `code:424242`, `{"code":424242}`, not 10.0.0.1:8080 (ORCH-5538)
+# name in quotes, as compact JSON writes it, also with escaped quotes (JSON logged inside a string):
+# `code:424242`, `{"code":424242}`, `{\\"code\\":424242}`, not 10.0.0.1:8080 (ORCH-5538)
 _CODE = (
-    r"(?:(?<![\w.:/-])|(?<=[^\W\d]:)|(?<=[^\W\d][\"']:))"
+    r"(?:(?<![\w.:/-])|(?<=[^\W\d]:)|(?<=\w[\"']:)|(?<=\w\\[\"']:))"
     r"(?:\d{3}[ -]\d{3}(?![\d])|\d{4}[ -]\d{4}(?![\d])|\d{4,10}"
     r"|(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]{4,14}[A-Za-z0-9])"
     r"(?![\w:/-]|\.\w)"

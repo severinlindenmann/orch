@@ -45,6 +45,9 @@ TOK = "fa4e0000" * 6
         ("Code: 4242 4242", "Code: ••••••"),
         ('{"code":"4242-4242"}', '{"code":"••••••"}'),
         ("4242-4242 is your sign-in code", "•••••• is your sign-in code"),
+        # JSON logged inside a string keeps its quotes escaped; a quoted name may end in a digit
+        (r'msg="{\"code\":' + FAKE + r'}"', r'msg="{\"code\":••••••}"'),
+        ('{"msg":"your code","step2":' + FAKE + "}", '{"msg":"your code","step2":••••••}'),
     ],
 )
 def test_hidden(line, shown):
