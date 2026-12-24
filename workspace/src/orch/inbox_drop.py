@@ -222,6 +222,19 @@ def _write_file(root: Path, mid: str, name: str, data: bytes) -> None:
     os.replace(tmp, dest)
 
 
+def _dropped_again(e: dict | None, source: str, batch: str, named: bool) -> bool:
+    """ORCH-5453: a person's own drop of something the Inbox knows already and that is on no ticket, handed in
+    once more: it waits again, in the new group. From the bin (the ticket page's Undo puts it there), or still
+    waiting in another group when the page names the group it will put on a ticket. A phone's retry has the
+    same group and changes nothing; what came from outside never leaves the bin by a retry."""
+    if e is None or source not in OWN or not _is_drop(e) or (e.get("ticket") or {}).get("id"):
+        return False
+    other = e.get("batch") != batch
+    if e.get("reason") in BIN:
+        return source == "computer" or other
+    return e.get("reason") in WAITING and source == "computer" and named and other
+
+
 def drop(
     root: Path,
     files: list[tuple[str, bytes]] | None = None,
@@ -278,6 +291,7 @@ def drop(
         mid = item_id(source, frm, "file", data)
         parts.append((mid, {}, nm, data))
     fresh = [p for p in parts if p[0] not in rows]
+    named = batch is not None
     if batch is None:  # a retry of a whole drop keeps its group; otherwise a new group
         old = {rows[p[0]].get("batch") for p in parts if p[0] in rows}
         batch = old.pop() if not fresh and len(old) == 1 and None not in old else new_batch()
@@ -290,7 +304,8 @@ def drop(
         if mid in seen:
             continue  # the same file twice in one drop
         seen.add(mid)
-        if mid in rows:
+        again = _dropped_again(rows.get(mid), source, batch, named)
+        if mid in rows and not again:
             out.append({"id": mid, "new": False, **({"name": name} if name else {})})
             continue
         body: dict = {"batch": batch}
@@ -335,7 +350,10 @@ def drop(
         if _msg_ticket:
             msg["ticket"] = _msg_ticket
         _write_message(root, msg)
-        inbox_sorted.add_drop(root, line)
+        if again:
+            inbox_sorted.place(root, {**rows[mid], **line}, None, "drop", by=by)
+        else:
+            inbox_sorted.add_drop(root, line)
         out.append({"id": mid, "new": True, **({"name": name} if name else {})})
     res: dict = {"batch": batch, "source": source, "items": out}
     if tid:

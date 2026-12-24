@@ -7947,8 +7947,8 @@ _WORK_FIELDS = ("checklist", "questions", "summary", "outcome", "plan", "found",
 
 
 def names_file(ticket: dict, name: str) -> bool:
-    """ORCH-5453: does the ticket's work name this file of its artifacts folder: a task or its evidence, a card
-    (question), the summary, the outcome, the plan, what was found, a link? Anywhere else (its note, its
+    """ORCH-5453: does the ticket's work name this file of its artifacts folder: a task or its evidence, a
+    card (question), the summary, the outcome, the plan, what was found, a link? Anywhere else (its note, its
     description) only the path artifacts/<name> counts: a request that says "read a.txt" does not use the
     copy. History lines say what happened, not what is in use."""
     plain = lambda s: unicodedata.normalize("NFC", s).casefold()  # noqa: E731

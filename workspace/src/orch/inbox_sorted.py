@@ -253,7 +253,7 @@ def place(
             entry[k] = item[k]
     if attached:
         entry["attached"] = list(attached)
-    return _append(root, entry, ("decision", "ticket", "reason"))
+    return _append(root, entry, ("decision", "ticket", "reason", "batch"))
 
 
 def add_drop(root: Path, entry: dict) -> dict | None:

@@ -487,7 +487,8 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 
 - **Items and groups:** each file is one item and the words are one more, all with one `batch` (`b_…`) per drop; a
   group's parts can still be picked one by one. The item id is a content hash (`m_` + 16 hex of source, sender and
-  content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there.
+  content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there. A person's
+  own drop of something in the bin takes it out again, in the new group (ORCH-5453).
 - **Files** are kept byte for byte, with their metadata (owner 11 Dec, ORCH-3998), in
   `.orch/inbox/files/<item>/<name>` (under the gitignored `.orch/inbox/`); the words in `.orch/inbox/drops/<item>.json`
   (`type: "drop"`, `body: {batch, text}` or `{batch, name, size, mime}`; a folder of its own, so the relay's
