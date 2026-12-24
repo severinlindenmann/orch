@@ -1801,7 +1801,9 @@ async fn sweep_at_start_removes_deploy_folders_no_row_names() {
     let other = [
         root.join("data"),
         root.join("notes"),
-        apps.join("never/data"),
+        // an app with data that no row names: made after the backup an older database came from
+        apps.join("newer/data"),
+        apps.join("newer/vabcdefgh"),
     ];
     for d in cut.iter().chain(&other) {
         std::fs::create_dir_all(d).unwrap();
