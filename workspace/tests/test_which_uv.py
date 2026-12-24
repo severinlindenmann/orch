@@ -45,6 +45,63 @@ def test_user_install_is_found_from_home(home, monkeypatch, install_dir):
     assert [Path(found) for found in checked] == [binary]
 
 
+# ORCH-5637: the home folder is no project. From there every tool the person installed is "below the current
+# folder", so a uv from winget, scoop, mise, nix, pip --user or ~/bin was skipped and orch said "uv is not installed".
+OTHER_INSTALLS = [
+    "AppData/Local/Microsoft/WinGet/Links",
+    "scoop/shims",
+    ".local/share/mise/shims",
+    "Library/Python/3.13/bin",
+    ".nix-profile/bin",
+    "bin",
+]
+
+
+@pytest.mark.parametrize("install_dir", OTHER_INSTALLS)
+def test_any_user_install_is_found_from_home(home, monkeypatch, install_dir):
+    binary = uv(home / install_dir)
+    monkeypatch.setenv("PATH", str(binary.parent))
+    assert Path(addons._which_uv()) == binary
+    # run_uv is what `orch update` and `orch addon add` call: it must start this uv, not refuse.
+    ran = []
+    monkeypatch.setattr(addons.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or _Ok())
+    addons.run_uv(["--version"])
+    assert [Path(cmd[0]) for cmd in ran] == [binary]
+
+
+class _Ok:
+    returncode = 0
+    stdout = stderr = ""
+
+
+def test_winget_link_to_its_package_is_found_from_home(home, monkeypatch):
+    target = uv(home / "AppData/Local/Microsoft/WinGet/Packages/astral-sh.uv")
+    links = home / "AppData/Local/Microsoft/WinGet/Links"
+    links.mkdir(parents=True)
+    try:
+        (links / target.name).symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable on this account")
+    monkeypatch.setenv("PATH", str(links))
+    assert Path(addons._which_uv()) == links / target.name
+
+
+def test_folder_above_home_is_no_project(home, tmp_path, monkeypatch):
+    binary = uv(home / "scoop/shims")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(binary.parent))
+    assert Path(addons._which_uv()) == binary
+
+
+@pytest.mark.parametrize("install_dir", OTHER_INSTALLS)
+def test_project_stays_closed_to_a_planted_uv(home, monkeypatch, install_dir):
+    project = home / "project"
+    planted = uv(project / install_dir)
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PATH", str(planted.parent))
+    assert addons._which_uv() is None
+
+
 def test_project_binary_does_not_hide_later_install(home, monkeypatch):
     project = home / "project"
     planted = uv(project / "bin")
@@ -79,6 +136,7 @@ def test_symlink_into_project_is_refused(home, monkeypatch):
         (folder / target.name).symlink_to(target)
     except OSError:
         pytest.skip("symlinks unavailable on this account")
+    monkeypatch.chdir(home / "project")
     monkeypatch.setenv("PATH", str(folder))
     assert addons._which_uv() is None
 
