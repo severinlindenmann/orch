@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import signal
@@ -219,9 +220,8 @@ def main(argv=None) -> int:
             return _index(args, root)
         return _serve(args, root) if args.cmd == "serve" else _manage(args, root)
     except (RuntimeError, OSError) as error:
-        from orch.errors import disk_full
-
-        error = disk_full(error) or error
+        if getattr(error, "errno", None) == errno.ENOSPC:
+            raise  # a full disk: the start file answers it (ORCH-5423)
         if getattr(args, "json", False):
             print(json.dumps({"error": str(error)}))
         else:

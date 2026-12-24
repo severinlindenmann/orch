@@ -1,6 +1,7 @@
 """Factory CLI: one JSON result, or a plain refusal with exit 2."""
 
 import argparse
+import errno
 import json
 import os
 import signal
@@ -308,9 +309,9 @@ def main(argv=None):
         print(json.dumps(result))
         return 0
     except (Refused, OSError) as error:
-        from orch.errors import disk_full
-
-        message = " ".join(str(disk_full(error) or error).split())
+        if getattr(error, "errno", None) == errno.ENOSPC:
+            raise  # a full disk: the start file answers it (ORCH-5423)
+        message = " ".join(str(error).split())
         print(f"Refused: {message}", file=sys.stderr)
         if "--json" in argv:
             print(json.dumps({"error": message, "code": getattr(error, "code", "not_available")}))

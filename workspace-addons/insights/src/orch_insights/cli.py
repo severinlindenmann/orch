@@ -1,6 +1,7 @@
 """Serve, open, and manage the workspace's background Insights page."""
 
 import argparse
+import errno
 import json
 import signal
 import sys
@@ -188,9 +189,8 @@ def main(argv=None):
     try:
         return _serve(args, root) if args.cmd == "serve" else _manage(args, root)
     except (RuntimeError, OSError) as error:
-        from orch.errors import disk_full
-
-        error = disk_full(error) or error
+        if getattr(error, "errno", None) == errno.ENOSPC:
+            raise  # a full disk: the start file answers it (ORCH-5423)
         if getattr(args, "json", False):
             print(json.dumps({"error": str(error)}))
         else:
