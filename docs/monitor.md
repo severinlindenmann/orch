@@ -84,6 +84,9 @@ A person switches a built-in rule on or off (`orch monitor rule on|off <id>`); t
 | simulators-unavailable | `xcrun simctl delete unavailable` | a fixed command |
 | orch-folders, helper-worktrees | sizes only | never cleaned |
 
+A size is exact when the 3-second walk sees the whole folder. A bigger folder is estimated from folders picked at
+random; each look (every 15 minutes) adds more of them, so the number is rough at first and gets better.
+
 A folder candidate is a direct child of its root, owned by this user, not a link or junction, not anyone's current
 folder, and its identity (device, inode, mtime) is checked again right before it is removed. Read-only test leftovers
 are made writable first. This takes over the hand-made bridge `~/orch-dev/scripts/disk-clean.sh` (ORCH-3562 c7).
@@ -182,7 +185,9 @@ installed there, nothing listens there, nothing new is opened to the internet (R
 
 The background process (`orch monitor start`, started by `orch start`) serves a loopback API at the `url` of
 `orch monitor status --json` (`http://127.0.0.1:<port>`, default port 8441), fenced by the shared UI origin checks
-(`orch_ui.origin.check_request`); the dashboard reaches it through its add-on proxy. It only reads: every change is a
+(`orch_ui.origin.check_request`); the dashboard reaches it through its add-on proxy. `/api/` answers only when the
+dashboard vouches for a signed-in person (`orch.pagesession.vouched_for`), else 403 "Sign in to …", this computer's
+own address too; without the dashboard, use the CLI. It only reads: every change is a
 click the dashboard runs as the person, `orch monitor act <verb> --by <person> --json -- <target>`. The same documents
 come from the CLI with `--json` (one implementation, R4.3). Additive only: keys may be added, never removed or
 renamed. A number the OS does not give is `null`, never 0.

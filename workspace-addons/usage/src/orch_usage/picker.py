@@ -122,6 +122,10 @@ def _load(root: Path) -> dict:
     except ValueError:
         data = None
     starts = data.get("starts") if isinstance(data, dict) else None
+    if isinstance(data, dict) and "schema" not in data and isinstance(starts, list):
+        # the per-start route kept its starts in flight in this file until it got its own (route.STARTS): a list
+        # of {key, at}, no money in it. Read as no starts, so the next save makes the file whole again.
+        return {}
     if not isinstance(starts, dict):
         raise store.Refused(
             f"Usage's list of helper starts is damaged; fix or remove {_path(root).name} in the Usage folder."
@@ -271,7 +275,7 @@ def _room(s: dict, need: float, starts: dict, day: str) -> tuple[bool, str]:
     if not s.get("on", True):
         return False, "off"
     if s.get("at_limit"):
-        return False, "at its limit"
+        return False, "at its limit" if s.get("type") in MONEY_TYPES else "at its stop"
     if s.get("type") in MONEY_TYPES:
         left = s.get("left")
         if left is not None:

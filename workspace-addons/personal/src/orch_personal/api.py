@@ -667,11 +667,12 @@ def meetings_tickets(root: Path, who: Who, mid: str, numbers: list[int] | None) 
                 note = f"From the meeting “{m['title']}” ({m.get('started', '')[:10]})."
                 if s.get("who"):
                     note += f" Said by {s['who']}."
-                tid = _new_ticket(root, s["text"], note, s.get("due") or "", who.by)
+                tid = _new_ticket(root, s["text"], note, s.get("due") or "", who.by, True)
                 save_step(
                     s["n"], ticket=tid, attached=False
                 )  # saved at once: a failure later never makes it twice
                 ticketed.add(s["n"])
+            _mark_outside(root, tid)  # also a ticket made on an earlier try
             attached = _attach(root, tid, f"{m['title']}.md", body, who.by)
             store.mark_used(root, tid, SUMMARY_ONLY, mid, who.by, attached)
             save_step(s["n"], attached=True)
@@ -688,8 +689,23 @@ def meetings_tickets(root: Path, who: Who, mid: str, numbers: list[int] | None) 
 CLAIM_SECONDS = 300
 
 
-def _new_ticket(root: Path, title: str, note: str, due: str, by: str) -> str:
+def _mark_outside(root: Path, ticket: str) -> None:
+    """Before other people's words (a mail, a chat, a call) go on a ticket: no helper starts it by itself."""
+    from orch import errors, tickets
+
+    try:
+        tickets.mark_outside(root, ticket)
+    except (errors.Refused, OSError, ValueError) as e:  # not marked: the words do not go on it
+        raise Refused(str(e) or "The ticket could not be changed. Try again.") from None
+
+
+def _new_ticket(root: Path, title: str, note: str, due: str, by: str, outside: bool = False) -> str:
+    """outside: the title is someone else's words, marked in the ticket's first write."""
     opts = ["--texts-stdin", "--json"]
+    if outside:
+        from orch import tickets
+
+        opts += [x for k, v in tickets.outside_ext().items() for x in ("--ext", f"{k}={json.dumps(v)}")]
     if by:
         opts += ["--by", by]
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
@@ -1117,6 +1133,7 @@ def _use_inbox(root: Path, who: Who, ticket: str, part: str, iid: str) -> dict:
     m = inbox_mod.show(root, part, src, ref)
     body = inbox_mod.as_markdown(part, m, INBOX_NOTE[part])
     _no_secret(root, body)
+    _mark_outside(root, ticket)
     attached = _attach(root, ticket, f"{m['title'][:80]}.md", body, who.by)
     store.mark_used(root, ticket, part, m["id"], who.by, attached)
     return {
@@ -1457,6 +1474,7 @@ def wa_use(
     body = _wa_markdown(c, part, left_out)
     _no_secret(root, body)  # the whole file once more, as it goes out
     name = f"WhatsApp {_wa_label(c['name'])} {out['first']} to {out['last']}.md"
+    _mark_outside(root, ticket)
     attached = _attach(root, ticket, name, body, who.by)
     store.mark_used(root, ticket, "messages", c["id"], who.by, attached)
     # what was done, never the chat's name or words
@@ -1986,6 +2004,7 @@ def _use_meeting(root: Path, who: Who, ticket: str, mid: str) -> dict:
     m = meetings_mod.load(root, mid)
     body = meetings_mod.as_markdown(m, True, MEETING_NOTE)
     _no_secret(root, body)
+    _mark_outside(root, ticket)
     attached = _attach(root, ticket, f"{m['title']}.md", body, who.by)
     store.mark_used(root, ticket, "meetings", mid, who.by, attached)
     return {

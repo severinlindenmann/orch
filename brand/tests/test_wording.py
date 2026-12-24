@@ -2,7 +2,8 @@
 
 Python files (the CLI and the add-ons print what they hold) count every string literal except docstrings and
 lowercase keys, flags and patterns kept for data compatibility (`"proof"`, `"--proof-target"`, `"a|b|proof"`).
-"proof" is also caught in lowercase ("No proof yet"); the screen word is Evidence.
+"proof", "agent", "approval" and "stuck" are also caught in lowercase ("No proof yet"), and "phone link" (Relay) in any
+case, also as a whole string of its own (ORCH-4857).
 
 Today's hits are listed in wording_allowlist.json (file -> word -> count), so the test is green now and every new hit fails.
 `python brand/tests/test_wording.py` prints the todo list (all current hits) for the lanes that own those files.
@@ -39,9 +40,24 @@ WORD = re.compile(
 )
 # lowercase never-words that are only ever the screen word in a sentence; a key-like neighbour (proof-chip,
 # task_proof, proof.js) is code, not text
-LOWER = re.compile(r"(?<![A-Za-z_.-])(proofs?|agents?)(?![A-Za-z_:-]|\.\w)")
+LOWER = re.compile(r"(?<![A-Za-z_.=-])(proofs?|agents?|approvals?|stuck)(?![A-Za-z_:-]|\.\w)")
+# the relay add-on is Relay on screen (ORCH-2166); two words, so any case is text and never a key
+PHONE_LINK = re.compile(r"(?<![A-Za-z-])phone links?(?![A-Za-z])", re.IGNORECASE)
 # a string with no space made of lowercase key characters is a data key, flag, class or pattern, not text
 KEYLIKE = re.compile(r"[a-z0-9_.:/|\\-]*")
+
+# Where a subscription stops is a "stop" (owner, ORCH-4914; docs/wording.md). The old names of the same thing, in the
+# files that show it; a money limit of an API credit keeps its word, so "limit" alone is fine.
+STOP_NEVER = re.compile(
+    r"(?i)switche[sd] (?:early )?at \d|switches (?:early )?at '|at its stop'|its own (?:\S+ )?limit\b"
+    r"|every (?:account|subscription) is at (?:or near )?(?:its|a) limit|usage's limits win"
+)
+STOP_FILES = [
+    "workspace-addons/usage/src/orch_usage/web/usage.js",
+    "workspace-addons/usage/src/orch_usage/web/index.html",
+    "workspace-addons/dashboard/src/orch_dashboard/web/pages/settings.js",
+    "workspace-addons/dashboard/src/orch_dashboard/web/pages/settings-limits.js",
+]
 
 UI_GLOBS = [
     "workspace-addons/*/src/**/web/*.js",
@@ -108,7 +124,7 @@ def never_words(text: str) -> list[str]:
     """The never-words in one piece of shown text (a string's content, quotes allowed around it)."""
     if KEYLIKE.fullmatch(text.strip("\"'`")):
         return []
-    return WORD.findall(text) + LOWER.findall(text)
+    return WORD.findall(text) + LOWER.findall(text) + [w.lower() for w in PHONE_LINK.findall(text)]
 
 
 def py_strings(source: str) -> list[str]:
@@ -125,6 +141,26 @@ def py_strings(source: str) -> list[str]:
         for n in ast.walk(tree)
         if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs
     ]
+
+
+def stop_words() -> list[str]:
+    """Old names of a subscription's stop in the files that show it (comments and docstrings left out)."""
+    out = []
+    for rel in STOP_FILES:
+        for line in (ROOT / rel).read_text(encoding="utf-8").splitlines():
+            code = line.split("  // ")[0]
+            if not code.lstrip().startswith(("//", "/*", "*", "<!--")):
+                out += [f"{rel}: {m}" for m in STOP_NEVER.findall(code)]
+    for p in sorted((ROOT / "workspace-addons/usage/src/orch_usage").glob("*.py")):
+        for s in py_strings(p.read_text(encoding="utf-8")):
+            out += [f"{p.name}: {m}" for m in STOP_NEVER.findall(s)]
+    return out
+
+
+def test_where_a_subscription_stops_has_one_word():
+    assert stop_words() == []
+    table = (ROOT / "docs" / "wording.md").read_text(encoding="utf-8")
+    assert re.search(r"\| the percent of a subscription[^|]*\| Stop [^|]*\| `orch usage limit", table)
 
 
 def hits() -> dict[str, Counter]:
@@ -203,6 +239,16 @@ def test_confirm_words_replace_the_old_ones():
 def test_agent_is_a_never_word_the_screen_word_is_helper():
     assert never_words("Starts agent runs") == ["agent"] and never_words("Your Agent proposes") == ["Agent"]
     assert never_words("Starts helper runs") == [] and never_words("agent:claude") == []
+
+
+def test_phone_link_approval_and_stuck_are_caught_in_sentences():
+    """ORCH-4857: the screen words are Relay, your OK and Blocked."""
+    assert never_words("Live on phone link") == ["phone link"] == never_words("'phone link'") == never_words("Phone link")
+    assert never_words("Waiting for approval") == ["approval"] and never_words("' approval'") == ["approval"]
+    assert never_words("ORCH-12 is stuck. ") == ["stuck"]
+    assert never_words("Live on Relay, waiting for your OK, ORCH-12 is blocked. your own-phone links") == []
+    # keys, addresses and states kept for the files are code, not text
+    assert never_words("waiting_approval") == never_words("stuck") == never_words("#tickets?view=stuck") == []
 
 
 def test_addon_texts_are_word_checked():

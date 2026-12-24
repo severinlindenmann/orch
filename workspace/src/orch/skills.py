@@ -398,8 +398,9 @@ def apply_copy_files(root: Path, work: Path, linked: set[str] | frozenset = froz
     repository, already written for the workspace. One refused link does not stop the others. `linked`: top-level
     names in `work` that orch made links to the workspace's own entries (a copy of several projects): the skills
     there are the workspace's, nothing is written through them."""
-    from orch import adapters
+    from orch import adapters, workrules
 
+    workrules.refresh(root)  # a hand edit of the workspace's rules reaches this copy's helper too
     sk = harness.harness_dir(root) / "skills"
     off = off_names(root)  # the workspace's Turn off holds in its copies too
     refused = None

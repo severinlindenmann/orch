@@ -42,7 +42,20 @@ import time
 import unicodedata
 from pathlib import Path
 
-from orch import adapters, brake, diag, history, holders, modelpick, people, procs, runhooks, runs, tickets
+from orch import (
+    adapters,
+    addons,
+    brake,
+    diag,
+    history,
+    holders,
+    modelpick,
+    people,
+    procs,
+    runhooks,
+    runs,
+    tickets,
+)
 from orch.errors import Refused
 from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits (Homebrew, /usr/local)
 
@@ -203,8 +216,6 @@ def install_tmux() -> bool:
 
 def live_view_on(root: Path) -> bool:
     """An active add-on shows every helper's live session: [page] live_session of its manifest."""
-    from orch import addons
-
     try:
         found = addons.active_manifests(root)
     except (Refused, OSError, ValueError):
@@ -710,8 +721,14 @@ def line_hold(root: Path, tid: str) -> str | None:
     free now"."""
     with contextlib.suppress(Exception):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        by = str(items[0].get("by") or "") if items else ""
-        if not items or brake.is_person(by):
+        if not items:
+            return None
+        from orch import toolhold
+
+        if tool := toolhold.item_why(root, items[0]):  # ORCH-4729
+            return tool
+        by = str(items[0].get("by") or "")
+        if brake.is_person(by):
             return None
         why = auto_hold(root, tid, by)
         if why is None and _start_held_by(root, tid):
@@ -2592,6 +2609,8 @@ def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dic
     (deliver). Starting up, first-run screens, a busy or waiting session: it stays queued and goes in at
     the next turn end or start. The answer says which: delivered (n > 0, queued False) or queued."""
     tickets.load(root, tid)
+    if kind == "answer":
+        text = _fit_answer(text, tid)
     item = runs.pending_add(root, tid, by, kind, text)
     rec = runs.read(root, tid)
     if not rec or runs.state(rec) != "alive":
@@ -2612,6 +2631,20 @@ def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dic
     return {"id": item["id"], "delivered": n, "queued": not n, "state": state}
 
 
+INPUT_MAX = 8000  # runs._pending_add_locked: the most one input may hold
+
+
+def _fit_answer(text: str, tid: str) -> str:
+    """An answer has no length limit, a helper's input has one. A longer answer was refused here, and the
+    commands that save an answer swallow that (the answer is saved): a helper at work never heard of it. The
+    whole answer is on the ticket, so the input holds its beginning and where the rest is."""
+    text = (text or "").strip()
+    if len(text) <= INPUT_MAX:
+        return text
+    rest = f" ... (cut: the answer is longer; read all of it with: orch ticket show {tid})"
+    return text[: INPUT_MAX - len(rest)].rstrip() + rest
+
+
 def send_text(result: dict, tid: str) -> str:
     if result["delivered"]:
         return "Sent."
@@ -2627,9 +2660,15 @@ def attach(root: Path, tid: str, watch: bool) -> None:
     rec = runs.read(root, tid)
     if rec and rec.get("mode") != "live" and runs.state(rec) == "alive":
         log = f" Or follow its output: tail -f {rec['log']}" if rec.get("log") else ""
+        # Focus is named only where it is on: `orch focus open` is refused in every other workspace
+        watch_it = (
+            f"Watch it in Focus: orch focus open {tid}."
+            if "focus" in addons.active(root)
+            else f"See what it does: orch run status {tid}."
+        )
         raise Refused(
             f"The agent on {tid} works one step at a time, so there is no live session to open. "
-            f"Watch it in Focus: orch focus open {tid}.{log}"
+            f"{watch_it}{log}"
         )
     if not rec or rec.get("mode") != "live" or not session_exists(root, tid):
         why = "" if tmux_bin() else " Live sessions need tmux, which is not installed here."

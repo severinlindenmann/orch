@@ -32,7 +32,7 @@ from pathlib import Path
 # The words people see (owner's pick on ORCH-943, card q2). {name} = the workspace that switches.
 WORDS = {
     "title": "{name} switches the accounts on this computer",
-    "text": "This workspace follows: same accounts, limits and order, and its helpers go on after each switch.",
+    "text": "This workspace follows: same accounts, stops and order, and its helpers go on after each switch.",
     "follow": "Follow",
     "take": "Take over",
     "tag": "Switched by {name}",
@@ -299,7 +299,8 @@ def import_local(root: Path, shared: Path) -> bool:
             _write(dst, merged)
         elif n == "starts.json":
             a, b = _read(src), _read(dst)
-            starts = {**(a.get("starts") or {}), **(b.get("starts") or {})}
+            a, b = ({**x, "starts": x["starts"] if isinstance(x.get("starts"), dict) else {}} for x in (a, b))
+            starts = {**a["starts"], **b["starts"]}
             if starts:
                 _write(dst, {**b, "starts": starts})
         elif n == "settings.json":

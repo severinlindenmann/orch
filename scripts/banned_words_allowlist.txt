@@ -163,3 +163,8 @@ workspace/tests/test_phone_keep_key.py  # builds phone messages with test_msgtru
 workspace-addons/fleet/src/orch_fleet/aptline.py
 scripts/fleet-vm/walk.sh             # test harness: the system trust store paths ca-certificates / update-ca-certificates (ORCH-4486)
 relay/tests/mac_companion.rs  # the Mac part end to end: signs each call with the Mac sign key of the design note (ORCH-4451)
+# One-time connect codes (ORCH-4461): no new concept, they drop and make the workspace key of ORCH-1200, whose column,
+# route and test vectors carry the word:
+relay/src/connect.rs
+relay/tests/connect_code.rs
+workspace/tests/test_relay_connect_code.py

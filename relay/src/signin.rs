@@ -86,6 +86,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     )?;
     // The address the relay may send people back to (admin "Dashboard address"), and the person a phone belongs to.
     let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_url TEXT", []);
+    // ORCH-4461: its other addresses (a JSON list); `dashboard_url` stays the main one, the one every list shows
+    let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_more TEXT", []);
     let _ = c.execute("ALTER TABLE phones ADD COLUMN person_id TEXT", []);
     // ORCH-4504: a workspace a phone or browser dropped itself, or that dropped it (a lost phone): it stays off that
     // device's derived list until the device is removed
@@ -107,11 +109,12 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Drop what has ended. Flows stay an hour so the per-hour count sees them.
+/// Drop what has ended. Flows stay an hour so the per-hour count sees them; the web app's own stay a day, so a
+/// sign-in page left open still knows its way back to /app (ORCH-4938).
 pub fn purge(c: &Connection, now: i64) {
     let _ = c.execute(
-        "DELETE FROM signin_flows WHERE expires_at<?1 AND created_at<?2",
-        params![now, now - 3600],
+        "DELETE FROM signin_flows WHERE expires_at<?1 AND created_at<CASE workspace WHEN ?3 THEN ?4 ELSE ?2 END",
+        params![now, now - 3600, crate::webapp::APP_FLOW, now - 86400],
     );
     let _ = c.execute("DELETE FROM signin_codes WHERE expires_at<?1", [now]);
     let _ = c.execute("DELETE FROM signin_oidc WHERE expires_at<?1", [now]);
@@ -234,13 +237,16 @@ pub fn new_recovery_codes() -> Vec<String> {
         .collect()
 }
 
+/// A typed code without the spaces and dashes people and apps put in it ("123 456" is "123456").
+pub fn code_norm(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect()
+}
+
 /// A typed recovery code in its stored form (upper case, no dash or spaces), or None when it cannot be one.
 pub fn recovery_norm(s: &str) -> Option<String> {
-    let n: String = s
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .collect::<String>()
-        .to_ascii_uppercase();
+    let n = code_norm(s).to_ascii_uppercase();
     (n.len() == 10 && n.bytes().all(|b| RECOVERY_ALPHABET.contains(&b))).then_some(n)
 }
 
@@ -440,7 +446,7 @@ pub fn check_second(
     person: &str,
     typed: &str,
 ) -> rusqlite::Result<bool> {
-    let typed = typed.trim();
+    let typed = &code_norm(typed);
     if typed.len() == 6 && typed.bytes().all(|b| b.is_ascii_digit()) {
         let row: Option<(Option<Vec<u8>>, i64)> = c
             .query_row(
@@ -565,6 +571,16 @@ pub fn open_flow(c: &Connection, id: &str) -> rusqlite::Result<Option<Flow>> {
     .optional()
 }
 
+/// Whether this sign-in (open, ended or finished) is the web app's own.
+pub fn is_app_flow(c: &Connection, id: &str) -> bool {
+    c.query_row(
+        "SELECT workspace=?2 FROM signin_flows WHERE id=?1",
+        [id, crate::webapp::APP_FLOW],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
+}
+
 /// The end of a sign-in: the person has the right, a one-time code is made, the flow is done. Returns the
 /// address to send the browser to, or the line to show when the person has no right on this workspace.
 pub fn finish(
@@ -626,11 +642,11 @@ fn is_loopback_host(u: &url::Url) -> bool {
     }
 }
 
-const NO_ADDRESS: &str = "The relay may not send people back to this address. On the relay admin page, open Workspaces, choose this workspace and set it as its Dashboard address (https only).";
+const NO_ADDRESS: &str = "The relay may not send people back to this address. On the relay admin page, open Workspaces, choose this workspace and add it to its Dashboard addresses (https only).";
 
 /// `return_to` of a new flow: exactly `<origin>/signin/relay/back` (no query, fragment or user part, written the
-/// way a browser would), where the origin is this computer (127.0.0.1, localhost, [::1]) or the workspace's
-/// dashboard address.
+/// way a browser would), where the origin is this computer (127.0.0.1, localhost, [::1]) or one of the
+/// workspace's dashboard addresses.
 pub fn check_return_to(c: &Connection, ws: &str, v: &Value) -> Res<String> {
     let Some(s) = v.as_str() else {
         return Err(invalid("`return_to` must be an address."));
@@ -649,20 +665,38 @@ pub fn check_return_to(c: &Connection, ws: &str, v: &Value) -> Res<String> {
     if is_loopback_host(&u) {
         return Ok(s.to_string());
     }
-    let dash: Option<String> = c
-        .query_row(
-            "SELECT dashboard_url FROM workspaces WHERE id=?1",
-            [ws],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten();
-    match dash {
-        Some(d) if u.scheme() == "https" && u.origin().ascii_serialization() == d => {
-            Ok(s.to_string())
-        }
-        _ => Err(no_address(NO_ADDRESS)),
+    if is_dashboard(c, ws, &u)? {
+        return Ok(s.to_string());
     }
+    Err(no_address(NO_ADDRESS))
+}
+
+/// The most dashboard addresses one workspace can have.
+pub const MAX_DASHBOARDS: usize = 5;
+
+/// The workspace's dashboard addresses, the main one first (ORCH-4461). A stored list that does not read counts
+/// as none, so a damaged value never lets an address in.
+pub fn dashboards(c: &Connection, ws: &str) -> rusqlite::Result<Vec<String>> {
+    let row: Option<(Option<String>, Option<String>)> = c
+        .query_row(
+            "SELECT dashboard_url, dashboard_more FROM workspaces WHERE id=?1",
+            [ws],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((Some(main), more)) = row else {
+        return Ok(vec![]);
+    };
+    let more: Vec<String> = more
+        .and_then(|m| serde_json::from_str(&m).ok())
+        .unwrap_or_default();
+    Ok(std::iter::once(main).chain(more).collect())
+}
+
+/// Is this address (its origin, exactly, https only) one of the workspace's dashboard addresses?
+pub fn is_dashboard(c: &Connection, ws: &str, u: &url::Url) -> rusqlite::Result<bool> {
+    let origin = u.origin().ascii_serialization();
+    Ok(u.scheme() == "https" && dashboards(c, ws)?.contains(&origin))
 }
 
 /// A dashboard address as stored: `https://host[:port]` only (no path, query, fragment or user part).
@@ -1314,20 +1348,12 @@ pub fn add_phone_person(c: &Connection, item: &mut Value) {
     item["person"] = p.into();
 }
 
-/// Adds `dashboard_url` to an admin workspace item.
+/// Adds `dashboard_url` (the main one) and `dashboard_urls` (all, the main one first) to an admin workspace item.
 pub fn add_dashboard(c: &Connection, item: &mut Value) {
     let id = item["id"].as_str().unwrap_or_default().to_string();
-    let d: Option<String> = c
-        .query_row(
-            "SELECT dashboard_url FROM workspaces WHERE id=?1",
-            [id],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    item["dashboard_url"] = d.into();
+    let all = dashboards(c, &id).unwrap_or_default();
+    item["dashboard_url"] = all.first().cloned().into();
+    item["dashboard_urls"] = all.into();
 }
 
 async fn phone_person(
@@ -1387,16 +1413,36 @@ async fn put_dashboard(
 ) -> Res<Json<Value>> {
     auth::admin(&app, &h)?;
     let v = parse_body(&body)?;
-    let url = match &v["url"] {
-        Value::Null => None,
-        Value::String(s) if s.trim().is_empty() => None,
-        Value::String(s) => Some(norm_dashboard(s).map_err(invalid)?),
-        _ => return Err(invalid("`url` must be an https address or null.")),
+    let one = |v: &Value| match v {
+        Value::String(s) => norm_dashboard(s).map_err(invalid),
+        _ => Err(invalid("Each address must be an https address.")),
     };
+    let mut urls: Vec<String> = vec![];
+    match (v.get("url"), v.get("urls")) {
+        (Some(_), Some(_)) => return Err(invalid("Send either `url` or `urls`, not both.")),
+        (_, Some(Value::Array(a))) => {
+            for x in a {
+                let u = one(x)?;
+                if !urls.contains(&u) {
+                    urls.push(u);
+                }
+            }
+        }
+        (_, Some(_)) => return Err(invalid("`urls` must be a list of https addresses.")),
+        (Some(Value::String(s)), _) if s.trim().is_empty() => {}
+        (Some(Value::Null) | None, _) => {}
+        (Some(x), _) => urls.push(one(x)?),
+    }
+    if urls.len() > MAX_DASHBOARDS {
+        return Err(invalid(format!(
+            "A workspace can have at most {MAX_DASHBOARDS} dashboard addresses."
+        )));
+    }
+    let more = (urls.len() > 1).then(|| json!(urls[1..]).to_string());
     let c = app.db.lock().unwrap();
     let n = c.execute(
-        "UPDATE workspaces SET dashboard_url=?2 WHERE id=?1",
-        params![id, url],
+        "UPDATE workspaces SET dashboard_url=?2, dashboard_more=?3 WHERE id=?1",
+        params![id, urls.first(), more],
     )?;
     if n == 0 {
         return Err(not_found("No such workspace."));
