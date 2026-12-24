@@ -317,6 +317,10 @@ async function oneFilledPerPage(browser, stage) {
   must(true, 'request card and ticket title arrived over the live stream');
   await card1.getByText('Details').click();
   must(await card1.getByText('Roll back if a check fails.').isVisible(), 'Details fold opens');
+  await pv.evaluate(() => { document.querySelector('.qcard details[data-fold]').dataset.before = '1'; });
+  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, kind: 'state', subtype: 'ticket', state: { ticket_view: view('Second server test', 'active', 1, 3), rev: 2, at: nowZ() } });
+  await pv.waitForFunction(() => { const d = document.querySelector('.qcard details[data-fold]'); return d && !d.dataset.before; }); // drawn again
+  must(await card1.getByText('Roll back if a check fails.').isVisible(), 'and stays open when the page is drawn again');
   await pv.screenshot({ path: OUT + '/feed-request-1280.png' });
   await card1.getByRole('button', { name: /Start work/ }).click();
   await card1.locator('[data-settled=answered]').waitFor();

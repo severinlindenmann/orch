@@ -157,7 +157,7 @@ function liveWallWrite(store, ws, ui) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {liveWallNotStarted, liveWallBands, liveWallAsks, liveWallWords, liveWallEmpty, liveWallFolded, liveWallWithNeeds, liveWallCounts, liveWallSummary, liveWallSessions, liveWallView, liveWallMark, liveWallTotal, liveWallPlaces, liveWallPeek, liveWallBandTitle, liveWallRead, liveWallWrite, liveWallCut, LIVE_WALL_MANY, LIVE_WALL_FIRST};
+  module.exports = {liveWallBands, liveWallAsks, liveWallWords, liveWallEmpty, liveWallFolded, liveWallWithNeeds, liveWallCounts, liveWallSummary, liveWallSessions, liveWallView, liveWallMark, liveWallTotal, liveWallPlaces, liveWallPeek, liveWallBandTitle, liveWallRead, liveWallWrite, liveWallCut, LIVE_WALL_MANY, LIVE_WALL_FIRST};
 }
 
 // --- the page ---
@@ -185,13 +185,6 @@ function liveWallOpen(s, cls, ...children) {
 function liveWallTicketLink(s) {
   const t = typeof ticketOf === 'function' ? ticketOf(s.id) : null;
   return t ? h('a', {className:'wall-tk', href:'#ticket/' + encodeURIComponent(t.id), 'data-key':'wall-ticket-' + s.id, 'aria-label':'Open ticket ' + liveWallLabel(s)}, 'Open ticket') : null;
-}
-// ORCH-3406: a ticket no helper session was ever on offers Start (`run.start` = `orch run start`), never "continue it later"
-function liveWallNotStarted(s) {
-  return !!s && s.status === 'closed' && s.started === false && !s.kind && !liveWallAsks(s);
-}
-function liveWallStart(s) {
-  return liveWallNotStarted(s) ? h('button', {type:'button', className:'btn sm', 'data-wall-start':s.id, 'data-key':'wall-start-' + s.id, 'aria-label':'Start ' + liveWallLabel(s)}, 'Start') : null;
 }
 function liveWallSteps(s) {
   const t = typeof ticketOf === 'function' ? ticketOf(s.id) : null, tasks = Array.isArray(t?.checklist) ? t.checklist : [];
@@ -239,7 +232,7 @@ function liveWallTile(s, pinned) {
     meta.length ? h('span', {className:'wall-meta meta'}, meta.map(x => h('span', {}, x))) : null,
     liveWallResults(s),
     // the buttons stay together: a tile with a task bar never leaves ⋯ alone on a row of its own (ORCH-1663)
-    h('span', {className:'wall-foot'}, liveWallSteps(s), h('span', {className:'grow'}), h('span', {className:'wall-acts'}, liveWallStart(s), liveWallTicketLink(s), liveWallPin(s, pinned), liveWallBeside(s), ...liveWallEnd(s))));
+    h('span', {className:'wall-foot'}, liveWallSteps(s), h('span', {className:'grow'}), h('span', {className:'wall-acts'}, liveWallTicketLink(s), liveWallPin(s, pinned), liveWallBeside(s), ...liveWallEnd(s))));
 }
 // The ticket's newest result, small, and "+N more" (ORCH-697); a click opens it big. None without a ticket.
 function liveWallResults(s) {
@@ -253,7 +246,7 @@ function liveWallLine(s, pinned) {
     liveWallOpen(s, 'wall-lopen', liveWallStat(s), h('span', {className:'wall-key'}, s.key || ''), h('span', {className:'wall-tt'}, liveName(s)),
       h('span', {className:'wall-lnow', 'data-wall-now':s.id, 'aria-hidden':said ? null : 'true'}, said || '\u00a0')),
     meta.length ? h('span', {className:'wall-lmeta meta'}, meta.map(x => h('span', {}, x))) : null,
-    liveWallStart(s), liveWallTicketLink(s), liveWallPin(s, pinned), ...liveWallEnd(s));
+    liveWallTicketLink(s), liveWallPin(s, pinned), ...liveWallEnd(s));
 }
 const LIVE_WALL_BANDS = [
   ['pin', 'Pinned', 'Nothing is pinned. Pin a helper to keep it here.'],
@@ -265,9 +258,13 @@ const LIVE_WALL_BANDS = [
 // helper" while none worked, "No helper is working" under "2 need you"): it names what is pinned instead.
 function liveWallEmpty(id, empty, b) {
   const pinned = Array.isArray(b?.pin) ? b.pin : [];
-  const idle = pinned.filter(s => (s.status === 'idle' || s.status === 'closed') && !liveWallAsks(s)).length;
+  const resting = pinned.filter(s => (s.status === 'idle' || s.status === 'closed') && !liveWallAsks(s)), idle = resting.length;
+  const terms = resting.filter(s => s.kind === 'terminal').length;  // a plain terminal is no helper (ORCH-4885)
   const busy = pinned.length - idle - pinned.filter(s => s.status === 'in-line').length;
-  if (id === 'idle') return idle ? (idle === 1 ? 'The idle helper is pinned above.' : 'The idle helpers are pinned above.') : 'Nothing is idle right now.';
+  if (id === 'idle') {
+    const what = !terms ? 'helper' : terms === idle ? 'terminal' : 'session';
+    return idle ? (idle === 1 ? 'The idle ' + what + ' is pinned above.' : 'The idle ' + what + 's are pinned above.') : 'Nothing is idle right now.';
+  }
   if (id === 'need' && busy) return 'Nothing needs you outside Pinned.';
   return empty;
 }
@@ -300,16 +297,34 @@ function liveWallBand(id, title, empty, list, ui, many) {
 // looks its ticket up in the whole list (at 10,000 tickets a second read per paint made the page a third slower,
 // perf check of ORCH-2149).
 let liveWallNeedsMemo = null;
+// the Spaces that wait ([{space, n}], pages/home.js spacesWaiting); none on a page without it
+function liveWallSpaces() {
+  try { return typeof spacesWaiting === 'function' ? array(spacesWaiting()) : []; } catch (e) { return []; }
+}
+// The wall's needs-you number: the main Review's (needsYouTotal) plus what waits in the Spaces (ORCH-5456). The
+// Spaces' part is read with the list below, once per page state.
+function liveWallNeedTotal() {
+  liveWallNeeds();
+  const m = liveWallNeedsMemo, st = typeof state === 'object' ? state : null;
+  const inSpaces = m && st && m.state === st ? m.inSpaces : liveWallSpaces().reduce((k, x) => k + x.n, 0);
+  return (typeof needsYouTotal === 'function' ? needsYouTotal() || 0 : 0) + inSpaces;
+}
 function liveWallNeeds() {
   if (typeof needsToday !== 'function' || typeof ticketOf !== 'function') return [];
   const st = typeof state === 'object' ? state : null, m = liveWallNeedsMemo;
-  if (st && m && m.state === st && m.tickets === st.tickets && m.needs === st.needs && m.counts === st.counts && m.runs === st.runs) return m.list;
-  let n;
-  try { n = needsToday(); } catch (e) { return []; }
-  const ids = [...array(n.askedItems).map(i => i.ticket), ...array(n.review).map(t => t.id), ...array(n.failed).map(([t]) => t.id)];
+  if (st && m && m.state === st && m.tickets === st.tickets && m.needs === st.needs && m.counts === st.counts && m.runs === st.runs && m.spaces === st.spaces) return m.list;
+  // ORCH-5456: the wall is the whole workspace, so also what waits in each Space's own Review (needsToday of a Space)
+  let ids;
+  const spaces = liveWallSpaces();
+  try {
+    ids = ['', ...spaces.map(x => x.space.id)].flatMap(scope => {
+      const n = needsToday(scope);
+      return [...array(n.askedItems).map(i => i.ticket), ...array(n.review).map(t => t.id), ...array(n.failed).map(([t]) => t.id)];
+    });
+  } catch (e) { return []; }
   const list = [...new Set(ids)].map(ticketOf).filter(Boolean).map(t => ({id:t.id, key:t.key || '', title:t.title || '',
     word:t.status === 'review' ? 'Review' : t.waiting_on?.start === true && !array(t.questions).some(q => q && q.answer == null) ? 'Could not start' : 'Needs you'}));
-  if (st) liveWallNeedsMemo = {state:st, tickets:st.tickets, needs:st.needs, counts:st.counts, runs:st.runs, list};
+  if (st) liveWallNeedsMemo = {state:st, tickets:st.tickets, needs:st.needs, counts:st.counts, runs:st.runs, spaces:st.spaces, list, inSpaces:spaces.reduce((k, x) => k + x.n, 0)};
   return list;
 }
 // One of the master's states (kit UI.state via stateNote) under the filter; its button is caught by the click below.
@@ -325,7 +340,7 @@ function liveWallHead() {
   // the header and the session total count the sessions (the header never says less than the needs-you number)
   const ready = !!window.LiveSessions?.ready, sessions = window.LiveSessions?.list || [];
   return h('div', {className:'wall-sum', 'data-key':'wall-sum'},
-    h('p', {className:'wall-hero', 'data-key':'wall-hero', role:'status'}, liveWallSummary(sessions, typeof needsYouTotal === 'function' ? needsYouTotal() : 0,
+    h('p', {className:'wall-hero', 'data-key':'wall-hero', role:'status'}, liveWallSummary(sessions, liveWallNeedTotal(),
       ready ? liveWallWithNeeds(sessions, liveWallNeeds()).filter(liveWallAsks).length : null, state?.counts?.working).map(p => h('span', {className:'wall-st', 'data-s':p.s || null},
       p.s ? h('span', {className:'wall-sym', 'aria-hidden':'true'}, LIVE_WALL_SYM[p.s]) : null, p.text))),
     // no "0 sessions" while the list is still being read
@@ -423,14 +438,6 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       }
       liveWallRepaint();
       document.querySelector('main [data-wall-fold="' + id + '"]')?.focus({preventScroll:true});
-      return;
-    }
-    const start = e.target.closest?.('[data-wall-start]');
-    if (start) {
-      if (start.getAttribute('aria-busy') === 'true' || typeof act !== 'function') return;
-      start.setAttribute('aria-busy', 'true');
-      Promise.resolve(act('run.start', {ticket:start.dataset.wallStart})).then(r => r?.ok ? window.LiveSessions?.refresh?.() : null)
-        .finally(() => start.removeAttribute('aria-busy'));
       return;
     }
     const pin = e.target.closest?.('[data-wall-pin]');

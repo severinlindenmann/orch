@@ -44,6 +44,8 @@ _DRAFT = {"name": "draft", "by": "agent:x"}
         _t("Fix the label", checklist=_steps(modelpick.PARTS - 1)),
         _t("Fix the label", checklist=_steps(2, done=9, declined=3)),  # only open tasks count
         _t("Fix the label", epic=False),
+        # ORCH-5545: an epic's helper only sets tickets going (each has its own helper), so it starts small
+        _t("Fix the label", epic=True),
     ],
 )
 def test_a_ticket_starts_small(ticket):
@@ -54,7 +56,8 @@ def test_a_ticket_starts_small(ticket):
     "ticket,why",
     [
         (_t("Fix a typo", kind=_DRAFT), "its kind of work is a draft or design"),
-        (_t("Fix a typo", epic=True), "it holds several tickets and one helper works through them"),
+        (_t("Fix a typo", epic=True, kind=_DRAFT), "its kind of work is a draft or design"),
+        (_t("Fix a typo", epic=True, checklist=_steps(modelpick.PARTS)), "its plan has 8 open tasks"),
         (_t("Fix a typo", checklist=_steps(modelpick.PARTS, done=2)), "its plan has 8 open tasks"),
         (_t("Fix a typo", checklist=_steps(11)), "its plan has 11 open tasks"),
     ],
@@ -102,6 +105,7 @@ def test_no_such_line_when_it_would_not_be_true(proj):
     big = {"name": "opus", "by": "orch", "start": {"name": "sonnet", "by": "usage"}}
     assert not modelpick.start_line(_t("x", model=big))  # it is on Opus already: "up" would change nothing
     assert not modelpick.start_line(_t("x", model=small, model_hint="small"))  # orch's own routine ticket
+    assert not modelpick.start_line(_t("x", model=small, epic=True))  # an epic writes no plan to judge
     ruled = _t("x", model=small, kind={"name": "small_bug", "by": "agent:x"})
     assert modelpick.start_line(ruled, {"bug": "sonnet"})
     assert not modelpick.start_line(ruled, {"small_bug": "sonnet"})  # the person's rule for this kind stays
@@ -441,7 +445,9 @@ def test_a_model_given_for_the_start_wins_over_an_addons_answer_not_over_a_perso
     monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", "sonnet", "usage"))
     # a live start needs tmux; a runner without it (Windows CI) would fall back to a real one-step run
     monkeypatch.setattr(runs_live, "available", lambda adapter: True)
-    monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: seen.append(kw["model_hint"]) or {})
+    # a started run has a name: the add-ons that asked hear that it began (ORCH-5433)
+    live = lambda *a, **kw: seen.append(kw["model_hint"]) or {"run": "r1"}  # noqa: E731
+    monkeypatch.setattr(runs_live, "start_live", live)
     # one ticket per start, so no start can find its ticket busy
     a, b, c = (tickets.create(proj, f"Fix a typo on the Home page {n}", "human:t") for n in (1, 2, 3))
     runs.start(proj, a["id"], "human:t", mode="live", agent="claude", model="opus")
@@ -458,7 +464,7 @@ def test_a_model_an_addon_narrowed_shows_on_the_ticket_and_goes_when_it_does_not
     answer = {"model": "sonnet"}
     monkeypatch.setattr(runs, "_ask_addons", lambda *a, **k: ("claude", answer["model"], "usage"))
     monkeypatch.setattr(runs_live, "available", lambda adapter: True)
-    monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: {})
+    monkeypatch.setattr(runs_live, "start_live", lambda *a, **kw: {"run": "r1"})
     t = _draft(proj, "Design the new export flow with several parts and security")
     runs.start(proj, t["id"], "human:t", mode="live", agent="claude")
     got = tickets.load(proj, t["id"])

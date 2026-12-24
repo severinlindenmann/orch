@@ -215,14 +215,61 @@ def without_terminal(env: dict[str, str]) -> dict[str, str]:
     return out
 
 
+HANDED = "ORCH_HANDED_ENV"  # names only, never a value
+MCP_PREFIX = "ORCH_MCP_"  # mcpdoor.KEY_ENV (the key of a run's MCP door), and the tokens an older orch handed
+
+
+def mark_handed(env: dict[str, str], names) -> dict[str, str]:
+    """`env` with the names of the sign-in values orch put into it for this one helper (a key, a gateway's
+    address and token) written down in HANDED, so a start made from inside that helper can leave them
+    behind (without_handed, ORCH-5165)."""
+    old = [n for n in env.get(HANDED, "").split(",") if n]
+    new = list(dict.fromkeys([*old, *(n for n in names if n)]))
+    return {**env, HANDED: ",".join(new)} if new else dict(env)
+
+
+def without_handed(env: dict[str, str]) -> dict[str, str]:
+    """`env` without what orch handed to the helper this start comes from: every name in HANDED, the key
+    of its MCP door, and HANDED itself. A new helper gets its own from its own start, or none. A person's
+    own shell has no HANDED, so their own sign-in settings stay (R1.4)."""
+    fold = str.upper if os.name == "nt" else str  # Windows: names are one whatever their case
+    gone = {fold(n) for n in env.get(HANDED, "").split(",") if n} | {HANDED}
+    return {k: v for k, v in env.items() if fold(k) not in gone and not fold(k).startswith(MCP_PREFIX)}
+
+
 def own_dirs(orch_bin: str) -> tuple[str, ...]:
-    """Folders a helper needs on PATH whatever started the add-on: orch's own, the person's ~/.local/bin."""
+    """Folders a helper needs on PATH whatever started the add-on: orch's own, the person's ~/.local/bin and
+    their npm folders."""
     out = []
     if orch_bin and os.path.isabs(orch_bin):
         out.append(os.path.dirname(orch_bin))
     if home := user_home():
-        out.append(str(home / ".local" / "bin"))
+        out += [str(home / ".local" / "bin"), *map(str, npm_dirs(home))]
     return tuple(out)
+
+
+def npm_dirs(home: Path) -> tuple[Path, ...]:
+    """Where `npm install -g` puts programs when it was set to a folder in the person's home (no admin
+    rights): the folder npm itself is set to (NPM_CONFIG_PREFIX, else `prefix` in ~/.npmrc), then the usual
+    ones. A folder of the shell's setup only (~/.local/npm/bin) is not on a service's PATH (ORCH-4460)."""
+    out = []
+    prefix = os.environ.get("NPM_CONFIG_PREFIX") or os.environ.get("npm_config_prefix") or ""
+    if not prefix:
+        try:
+            text = (home / ".npmrc").read_text(encoding="utf-8", errors="replace")[:65536]
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            key, _, value = line.partition("=")
+            if key.strip() == "prefix":
+                prefix = value.strip().strip("\"'")
+    for name in ("${HOME}", "$HOME", "~"):
+        if prefix == name or prefix.startswith(name + "/"):
+            prefix = str(home) + prefix[len(name) :]
+    if prefix and os.path.isabs(prefix):
+        out.append(Path(prefix) / "bin")
+    out += [home / ".npm-global" / "bin", home / ".local" / "npm" / "bin", home / ".npm-packages" / "bin"]
+    return tuple(dict.fromkeys(out))
 
 
 def service_env(env: dict[str, str], extra: tuple[str, ...] = ()) -> dict[str, str]:

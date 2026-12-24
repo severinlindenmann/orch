@@ -970,7 +970,7 @@
   }
   async function read(path, signal) {
     const response = await fetch(prefix + path, {signal});
-    if (!response.ok) throw new Error('Read failed');
+    if (!response.ok) throw Object.assign(new Error('Read failed'), {status: response.status});
     const data = await response.json();
     if (!data || typeof data !== 'object' || data.error) throw new Error('Read failed');
     return data;
@@ -1135,6 +1135,10 @@
     } catch (error) {
       if (serial !== request) return;
       if (quiet) { keepWhileUpdating(); return; }
+      if (error.status === 403) {  // opened by its own address, not through the dashboard (ORCH-4975)
+        view.replaceChildren(card('Sign in to see Factory', p('Open Factory from the orch dashboard with your sign-in link.')));
+        return;
+      }
       const retry = node('button', 'Try again', 'btn primary'); retry.type = 'button'; retry.addEventListener('click', render);
       const box = card('Factory could not load this page', p('Factory did not answer in time, or this page no longer exists. Try again.'), group('actions', retry)); box.setAttribute('role','alert');
       view.replaceChildren(box);

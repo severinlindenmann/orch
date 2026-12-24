@@ -11,8 +11,12 @@ Read the parent first, work only in yours, keep it at most 3 levels deep. Close 
 
 **Tidy the tickets** (triage)
 
-    orch triage [--lanes backlog,todo,working,needs-you,waiting,check,done,wont-do,superseded]   # read-only list of what needs a look
-    orch triage --start [--lanes ...]   # one dated Triage ticket with that list, and one helper on it (never two at once)
+    orch triage                     # tidies by fixed rules, no helper: only the merge left -> waits for the pull request; every step done and merged -> Review; the day it waited for passed -> To do. The rest is one card for the person
+    orch triage --undo [<id>]       # takes the last triage back, or its last change of one ticket
+    orch triage --list [--lanes backlog,todo,working,needs-you,waiting,check,done,wont-do,superseded]   # read-only list of what needs a look
+    orch triage --start [--lanes ...]   # only when a person asks for it: one dated Triage ticket with that list, and one helper on it (never two at once)
+
+Never answer the card for the person.
 
 On a Triage ticket, follow its note: change tickets yourself, one 'Triage:' line on each, every change in the summary.
 
