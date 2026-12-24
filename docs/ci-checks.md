@@ -58,6 +58,9 @@ a copy has a branch name of its own, so it escapes the one-run-per-branch group 
 request run of the same commit. Start the full run on the pull request's own branch
 (`gh workflow run ci.yml --ref <branch>`); it waits for the light run there and needs no copy.
 
+**The light set by hand (ORCH-4863).** `node scripts/spare_mac.cjs light --base origin/develop` runs the same steps on
+one of the owner's spare Macs; with none on it runs nothing (exit 75) and GitHub's light job is the check.
+
 **Quick set on a ready pull request (ORCH-1118 q6, owner 24 Nov).** Next to light and banned-words a pull request into
 develop runs only what R3.4 asks for: the e2e smoke (the fake-agent F1/F2 scenarios) when it touches `workspace/`,
 `workspace-addons/`, `e2e/` or `install.sh`, and the Windows + macOS CLI smoke when it touches `workspace/`,
@@ -429,6 +432,26 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   must not make the monitor itself cancel the run. Jobs still waiting after that keep their normal scheduling
   and results, but no longer have automatic offline fallback for that run. Install the updated job-started hook before enabling
   this mode. To check routing without a queue group, dispatch `rules.yml` on a `copilot/` branch.
+- **Why orch edge was slow on 22 Dec, and what it can take** (ORCH-4957). Its root disk was mounted with ext4 online
+  discard (`rw,discard` in `/etc/fstab`). Every runner round deletes a lot (the loop's fresh runner folder is a copy
+  of the 459 MB template), and every write that must be safe on disk waited behind the discards. It was not memory
+  (pressure 0-1, over 3.6 GB free). `setup.sh` now turns online discard off (the weekly `fstrim.timer` still gives
+  the free space back) and warns when the root journal is under 256 MB (this host: 64M). Measured on the host with
+  the `workspace.yml` test command, one of 3 shards:
+
+  | Run | Minutes per shard | Disk pressure (io some) |
+  |---|---|---|
+  | 3 at once plus the rounds' clean-up, discard on | 19.8-20.5 | 41 |
+  | the same, discard off, two clean runs | 7.3-8.8 | 9-10 |
+  | 2 at once, 3 workers each, clean-up, discard off | 6.4-6.7 | |
+  | 1 alone, 4 workers, clean-up, discard off | 4.0 | |
+  | GitHub's machines | 5.0-6.2 | |
+
+  With discard on, a small synced write waited up to 12.2 s, and the disk got 273 025 discards over 1.5 TB in 21
+  minutes. With it off, three runs right after the switch still had a stall of some minutes each (10-12 minutes per
+  shard); shorter ones can still happen, cause not proven. **Capacity at GitHub speed: ONE workspace shard at a
+  time** (4 workers, 4.0 minutes); two at once are about 10 % slower than GitHub, three at once 25-45 % slower.
+  Never turn a runner off to get there: the queue setting above picks orch edge only when EVERY runner is online and free.
 - **Several runners, a develop push only when all are idle**: orch edge runs 3 runners side by side (each one job at
   a time), so one run's 12 jobs share them. A develop push goes to orch edge only when EVERY runner there is idle;
   one busy runner means an earlier run is still there and the push goes to GitHub's machines, which run its jobs

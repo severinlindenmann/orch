@@ -93,3 +93,10 @@ test('opening and closing the panel swaps the map and the list, once per crossin
   env.room = 1208; heard['orch:page-room']();
   assert.deepEqual(drawn, ['', 'destroyed', '']);
 });
+
+test('the wide map says once how to turn a part on, not one sentence per part that is off (ORCH-5393)', () => {
+  const map = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/docs.js'), 'utf8');
+  assert.match(map, /const offNote = of\('addon'\)\.some\(/);
+  assert.match(map, /A part marked Off is not turned on here\. Turn it on in <a href=/);
+  assert.doesNotMatch(map, /is off\. Turn it on in Settings to use it\./);
+});

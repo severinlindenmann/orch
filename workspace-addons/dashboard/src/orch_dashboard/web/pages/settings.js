@@ -161,10 +161,24 @@ function helperNeedsCard() {
     h('header', {className:'card-h row between'}, h('h3', {}, 'What helpers need'), when ? settingsText('span', {className:'meta', 'data-key':'settings-needs-when'}, 'Checked ' + when) : null),
     rows);
 }
+// Setup check (ORCH-4729, `orch doctor workspace`): is this workspace ready for its helpers, one row per part that is
+// on. To look at only: nothing here holds work, asks or notifies. Not looked at yet: no card.
+function setupCheckCard(settings) {
+  const d = settings?.setup_check, list = array(d?.rows);
+  if (snapshot || !list.length) return null;
+  const when = typeof age === 'function' ? age(d.checked_at) : '';
+  const rows = list.map(r => h('div', {className:'setting-row', 'data-key':'settings-setup-' + r.id},
+    h('div', {className:'row-label'}, settingsText('span', {}, r.label)),
+    h('div', {className:'row-value'}, settingsText('p', {}, r.fact), r.next ? settingsText('p', {className:'meta'}, r.next) : null),
+    h('div', {className:'row-action'}, r.ok === null ? null : h('span', {className:'badge ' + (r.ok ? 'done' : 'needs')}, r.ok ? 'Ready' : 'To do'))));
+  return h('section', {className:'card', id:'setup-check', 'data-key':'settings-setup-check'},
+    h('header', {className:'card-h row between'}, h('h3', {}, 'Setup check'), when ? settingsText('span', {className:'meta'}, 'Checked ' + when) : null),
+    rows);
+}
 // Share with team: off by default; on writes one short entry into the team's AGENTS.md (the orch files stay local).
 // Helpers at once (ORCH-16): no limit by default; a number makes the next helper wait in line until one is
 // finished. Saved on change, like the copies cap (a select, no typed words).
-const LIVE_MAX_CHOICES = [2, 3, 4, 5, 6, 7, 8, 9, 10];
+const LIVE_MAX_CHOICES = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 function helpersAtOnceCard(settings) {
   const want = settingsPending.has('live') ? settingsPending.get('live') : settings.live_max;
   const n = LIVE_MAX_CHOICES.includes(want) ? want : null;
@@ -1113,7 +1127,7 @@ function phonePanel(phoneAddon, settings) {
   return h('div', {className:'stack', 'data-key':'settings-phone'}, relay, pair, allowed, own,
     h('div', {className:'row'}, h('a', {className:'btn outline sm', href:'#addon/' + encodeURIComponent(phoneAddon.name), 'data-key':'phone-open-messages'}, 'Open Relay →')));
 }
-// Not connected: the line from the phone link's admin page is pasted here and Connect runs it (ORCH-1693).
+// Not connected: the line from the relay's admin page is pasted here and Connect runs it (ORCH-1693).
 const relayUi = {line:'', busy:false, error:''};
 function relayPaste() {
   const input = h('textarea', {rows:4, className:'input', 'data-key':'phone-relay-line', 'aria-label':'Text from your admin', placeholder:'Paste the whole text here. It starts with “Connect this workspace…”', autocomplete:'off', spellcheck:'false', disabled:relayUi.busy});
@@ -1280,7 +1294,7 @@ function settingsPage() {
     panel('people', [...peoplePanel(settings), terminalTypingCard(settings), shareCard(settings)]),
     panel('agent', [h('p', {className:'meta'}, 'Pick the helper tool to use. It is saved right away.'), h('div', {className:'stack'}, h('div', {className:'agent-cards', role:'radiogroup', 'aria-label':'Helper tool'}, agents),
       snapshot ? null : h('div', {className:'agent-foot', 'data-key':'settings-add-slot'}, h('button', {type:'button', className:'btn ghost sm', 'data-key':'settings-add-agent', 'data-action':'agent-add'}, '+ Add your own helper'))),
-      helperNeedsCard(), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
+      helperNeedsCard(), setupCheckCard(settings), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
       subscriptionStops(settings),
       typeof modelKindsCard === 'function' ? modelKindsCard(settings) : null,
       namedSection('prepare', 'New tickets', prepareCard(settings)),
@@ -2862,7 +2876,7 @@ function shareDialog(start = null) {
     const up = await shareUpload(file, () => d.isConnected && d.open, done => { note.textContent = done < 100 ? 'Uploading… ' + done + ' %' : 'Creating the link…'; });
     if (!up.ok) { note.textContent = up.text; free(); return; }
     const before = new Set((sharedLinks || []).map(l => String(l.id)));
-    const out = await act('link.share', {name:file.name, upload:up.upload, days, note:words.value.trim()});
+    const out = await act('link.share', {name:file.name, upload:up.upload, days, note:words.value.trim()}, {long:true}); // a big file on a slow line takes longer than some browsers wait
     free();
     if (!out.ok) { note.textContent = out.text || 'That did not work. Try again.'; return; }
     await loadSharedLinks();

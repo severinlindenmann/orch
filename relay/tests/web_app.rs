@@ -503,6 +503,80 @@ async fn the_back_page_sets_no_cookie_and_finish_needs_the_same_browser_its_veri
     assert!(ck.starts_with("__Host-orch_app="));
 }
 
+/// The page a sign-in address shows, and its status.
+async fn end_page(t: &T, path: &str) -> (u16, String) {
+    let r = http()
+        .get(format!("{}{path}", t.base))
+        .send()
+        .await
+        .unwrap();
+    (r.status().as_u16(), r.text().await.unwrap())
+}
+
+#[tokio::test]
+async fn an_ended_web_app_sign_in_has_one_button_back_to_the_app() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let button = "<a class=\"btn primary lg\" href=\"/app\">Sign in again</a>";
+    // finished, then the browser's Back
+    let s = app_start(&t).await;
+    pages(&t, &s, &anna).await;
+    let (st, page) = end_page(&t, &s.flow_path).await;
+    assert_eq!(st, 410);
+    assert!(page.contains(button), "{page}");
+    // left open for hours: the clean-up keeps the web app's sign-ins for a day
+    let s = app_start(&t).await;
+    let age = |secs: i64| {
+        let c = t.app.db.lock().unwrap();
+        c.execute(
+            "UPDATE signin_flows SET created_at=?1, expires_at=?1+600",
+            [now() - secs],
+        )
+        .unwrap();
+        orch_relay::signin::purge(&c, now());
+    };
+    age(5 * 3600);
+    let (st, page) = end_page(&t, &s.flow_path).await;
+    assert_eq!(st, 410);
+    assert!(page.contains("This sign-in has ended"));
+    assert_eq!(page.matches("class=\"btn").count(), 1);
+    assert!(
+        page.contains(button) && !page.contains("workspace"),
+        "{page}"
+    );
+    // the same when the form is sent
+    let r = http()
+        .post(format!("{}{}/password", t.base, s.flow_path))
+        .header("Origin", ORIGIN)
+        .form(&[("name", "Anna"), ("password", PW)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 410);
+    assert!(r.text().await.unwrap().contains(button));
+    age(25 * 3600);
+    let left: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM signin_flows", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 0, "gone after a day");
+    // a workspace's sign-in goes back to the workspace, not to the web app
+    let (path, _) = ws_flow(&t, &w, "http://127.0.0.1:7777/signin/relay/back").await;
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_flows SET expires_at=1", [])
+        .unwrap();
+    let (st, page) = end_page(&t, &path).await;
+    assert_eq!(st, 410);
+    assert!(page.contains("Go back to your workspace") && !page.contains("href=\"/app\""));
+}
+
 #[tokio::test]
 async fn starts_from_one_address_are_limited() {
     let t = start().await;
@@ -660,8 +734,10 @@ async fn writes_need_the_browsers_key_and_a_proof_and_a_rekey_needs_a_fresh_code
         .await
         .unwrap();
     assert_eq!(r.status(), 403);
+    // typed the way authenticator apps show it: "123 456" (ORCH-4938)
+    let c = fresh_code(&t, &p);
     let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck))
-        .json(&json!({"code": fresh_code(&t, &p)}))
+        .json(&json!({"code": format!("{} {}", &c[..3], &c[3..])}))
         .send()
         .await
         .unwrap();

@@ -383,6 +383,9 @@ def test_member_leave(proj, run, rel, grp):
 
 def test_rate_limit_per_member(proj, run, rel, grp, monkeypatch):
     monkeypatch.setattr(cg, "_now_epoch", lambda: 5000.0)  # a slow machine must not age the minute
+    # a small limit: 21 looks at the inbox took 190 s on a slow Windows runner, over its time (ORCH-4837)
+    assert cg.RATE["msgs_per_min"] == 20
+    monkeypatch.setitem(cg.RATE, "msgs_per_min", 4)
     host, gid, d = grp
     for i in range(cg.RATE["msgs_per_min"]):
         inbox(run, rel, group_msg(HOME, gid, host, MEMBERS, {"text": f"m{i}"}, id=mid(f"rate{i}")))
@@ -1944,7 +1947,10 @@ def test_stateful_checks_run_in_seq_order_early_messages_wait(proj, run, rel, me
     assert j["next_seq"] == 4 and j["seq_max"] == 3
 
 
-def test_out_of_order_buffer_is_bounded_and_the_gap_is_given_up(proj, run, rel, member):
+def test_out_of_order_buffer_is_bounded_and_the_gap_is_given_up(proj, run, rel, member, monkeypatch):
+    # a small limit: 52 looks at the inbox took 238 s on a slow Windows runner, over its time (ORCH-4837)
+    assert cg.BUF_MAX == 50
+    monkeypatch.setattr(cg, "BUF_MAX", 6)
     inbox(run, rel, _added(1))
     for i in range(cg.BUF_MAX):
         inbox(run, rel, from_host("text", {"text": f"m{i}"}, seq=3 + i, id=mid(f"b{i}")))

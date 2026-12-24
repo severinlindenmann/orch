@@ -114,7 +114,8 @@ name (password or relay) works on tickets; the owner runs the computer.
   updates and every setting.
 - The page greys what they may not do, and the server refuses it with "Only the owner can …". The owner is the person
   with the sign-in link, or the owner on their own password or relay sign-in; the people list, the Web app switch and
-  an add-on from a link need the sign-in link.
+  an add-on from a link need the sign-in link. An add-on made in this workspace does not: the owner turns it on with
+  any sign-in of theirs (ORCH-5304).
 - One rule, not a table of rights: `EVERYONE_OPS` in `orch_dashboard/actions.py` lists what everyone may do; an action
   that is not on it is the owner's.
 
@@ -188,7 +189,7 @@ Settings > General > **Workspace look** holds the icon and colour of this worksp
 the picker: group chips (Recent, Suggested, then the ten groups of 100 icons), 12 colours plus Automatic (the colour comes from the
 name), and a preview (dashboard, phone, browser tab; dark and light). Save applies it at once: the dashboard, the browser tab
 (favicon and title "<name> · orch"), the phone, the relay and publish show it. An agent may pick a look too until a person has;
-a person's pick is never replaced by an agent. **Description**: Edit sends a proposal; it shows "Waiting for approval" until the owner approves it
+a person's pick is never replaced by an agent. **Description**: Edit sends a proposal; it shows "Waiting for the Relay owner’s OK" until the owner approves it
 in the relay (or publish) admin page. **Show workspace name and icon on shared pages** is on by default and only a person can change it.
 The workspace box in the sidebar is a switcher: it lists the workspaces `orch status` knows on this computer (the ones running), with
 their badges; another one opens its dashboard in this tab. The dashboard only calls `orch look show|set|shared-pages|link-previews`,
