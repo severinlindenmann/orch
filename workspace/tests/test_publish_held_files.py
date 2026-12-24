@@ -14,7 +14,7 @@ from orch.errors import Refused
 
 @pytest.fixture(autouse=True)
 def no_waits(monkeypatch):
-    monkeypatch.setattr(publish, "HELD_WAITS", (0, 0, 0))
+    monkeypatch.setattr(publish, "HELD_WAITS", (0, 0, 0), raising=False)
     monkeypatch.setattr(publish.net, "load_service", lambda *a: {"url": "https://p.example"})
     from orch import look
 
