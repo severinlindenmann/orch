@@ -223,7 +223,9 @@ async fn ws_create(St(st): St<State>, h: HeaderMap, body: Bytes) -> ApiResult<Re
     let b: NewWs =
         serde_json::from_value(raw.clone()).map_err(|e| ApiError::invalid(e.to_string()))?;
     let lk = crate::look::parse(&raw)?;
-    if b.name.trim().is_empty() || b.name.len() > 60 {
+    // 60 characters, not bytes: a name with umlauts or in another script is as long as it reads
+    let len = b.name.trim().chars().count();
+    if len == 0 || len > 60 {
         return Err(ApiError::invalid("The name must be 1-60 characters."));
     }
     let token = util::rand_token("orp_", 32);
@@ -303,7 +305,8 @@ async fn ws_patch(
         crate::look::admin_allowed(&w.look_by)?;
     }
     if let Some(n) = b.name {
-        if n.trim().is_empty() || n.len() > 60 {
+        let len = n.trim().chars().count();
+        if len == 0 || len > 60 {
             return Err(ApiError::invalid("The name must be 1-60 characters."));
         }
         w.name = n.trim().into();
