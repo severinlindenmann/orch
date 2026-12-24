@@ -1078,3 +1078,32 @@ def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkey
     s.tick(datetime(2099, 1, 2, tzinfo=UTC))
     assert pw not in (store / f"{ref}.json").read_text()
     assert pw in (store / f"{kept}.json").read_text()
+
+
+def test_a_full_disk_never_ends_the_loop(ws, monkeypatch):
+    """The pass fails and its line cannot be written to the log either (the same full disk): the loop ended there
+    and stayed ended after there was space again."""
+    import errno
+    import sys
+
+    class FullLog:
+        def write(self, text):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        flush = write
+
+    passes = []
+
+    def tick(self, now):
+        passes.append(now)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def sleep(secs):
+        if len(passes) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(Scheduler, "tick", tick)
+    monkeypatch.setattr(sys, "stdout", FullLog())
+    with contextlib.suppress(KeyboardInterrupt):
+        Scheduler(ws).run_forever(sleep=sleep)
+    assert len(passes) == 3

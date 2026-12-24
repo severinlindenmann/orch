@@ -360,7 +360,8 @@ def _forever(root: Path, mem: Memory, stop) -> None:
         try:
             tick(root, mem)
         except Exception as e:  # noqa: BLE001 - one bad look never ends the loop
-            errors.failed()
+            with contextlib.suppress(OSError):  # a full disk refuses the log line as well
+                errors.failed()
             with contextlib.suppress(Exception):  # `orch monitor doctor` shows it
                 st = store.state(root)
                 st["last_error"] = {"at": time.time(), "error": f"{type(e).__name__}: {e}"[:300]}

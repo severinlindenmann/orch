@@ -5,6 +5,7 @@ that names a script (scripts.py) runs that command from the local config of the 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -1374,10 +1375,11 @@ class Scheduler:
                         try:
                             self.tick(datetime.now(UTC))
                         except Exception as error:  # noqa: BLE001 - ORCH-3795: nothing a pass meets ends the loop
-                            print(
-                                f"pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
-                                flush=True,
-                            )
+                            with contextlib.suppress(OSError):  # a full disk refuses the log line as well
+                                print(
+                                    f"pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
+                                    flush=True,
+                                )
                     elif once:  # the loop just takes its next turn
                         print(service.BUSY, flush=True)
                 if once:
