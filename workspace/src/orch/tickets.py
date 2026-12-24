@@ -5968,6 +5968,39 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
                 ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
 
 
+def _start_when_again(ticket: dict, q: dict) -> str | None:
+    """ORCH-5397: the question about a dropped or unknown ticket (orch/startwhen.py) answered with words that
+    are none of its answers. Nothing may happen then: the ticket was freed for any answer, went to To do and
+    orch started it by itself, against words like "No, leave it for now". The same question is asked again
+    in the same write, so the ticket never stops waiting and keeps its other waits. Returns the line for the
+    ticket, or None when this is not that case (the answer then frees the ticket as before)."""
+    from orch import startwhen
+
+    act, w = q.get("action"), ticket.get("waiting_on")
+    if (
+        q.get("kind") != startwhen.QUESTION_KIND
+        or not isinstance(act, dict)
+        or "start_when" not in act
+        or q["answer"] in q["options"]
+        or ticket.get("status") != "waiting"
+        or not isinstance(w, dict)
+        or (w.get("kind"), w.get("ref")) != ("question", q["id"])
+    ):
+        return None
+    n = {
+        "id": _next_id(ticket["questions"], "q"),
+        **{k: q[k] for k in ("text", "options", "recommended", "kind", "action", "asked_by") if k in q},
+        "answer": None,
+        "answered_by": None,
+        "via": None,
+        "asked_at": now(),
+    }
+    ticket["questions"].append(n)
+    history.created("asked", n)  # asked on this computer, as the first one (ORCH-5298)
+    ticket["waiting_on"] = {"kind": "question", "ref": n["id"]}
+    return startwhen.nothing_started(ticket, n)
+
+
 PICKED_UP = "Picked up the answer to "
 
 
@@ -6276,8 +6309,12 @@ def answer(
             q.pop("person", None)
         if decision is not None:
             q["decision"], q["at"] = dict(decision), now()
-        _release_wait(root, tid, ticket, qid)
+        again = _start_when_again(ticket, q)
+        if again is None:
+            _release_wait(root, tid, ticket, qid)
         add_history(ticket, by, f"Answered {qid}: {ans}", via)
+        if again is not None:
+            add_history(ticket, "orch", again)
         if kept:
             add_history(
                 ticket,
