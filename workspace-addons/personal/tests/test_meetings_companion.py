@@ -6,6 +6,8 @@ the call which gets it; only the workspaces the person picked see it (owner, 22 
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import time
 import unicodedata
 import uuid
@@ -462,6 +464,10 @@ def test_the_name_handed_over_is_the_one_looked_for(cli, ws, monkeypatch, compan
     assert handed == swift_wanted_name(name)
     if name.startswith("Marketing"):
         assert name[39] == " " and len(handed) == 40 and handed.endswith(" ")
+        # the way in's self-check renews the file with no name: the one kept stays as it was
+        way = ws / ".orch" / "addons" / "personal" / "ways" / "companion"
+        subprocess.run([sys.executable, str(way / "check.py")], cwd=way, check=False, capture_output=True, timeout=30)
+        assert json.loads((companion_home / "wanted" / f"{wid(ws)}.json").read_text())["name"] == handed
 
 
 def test_a_helper_never_sets_up_companion_or_sees_the_setup(cli, ws, monkeypatch, companion_home):  # noqa: F811

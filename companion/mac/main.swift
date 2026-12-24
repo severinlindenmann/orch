@@ -258,13 +258,13 @@ func selftest() -> Int32 {
         || known.id(named: "Marketing und Verkauf der Region Zürich") != "w3" {
         failed += 1; print("FAIL a workspace is found by the name its wanted file carries (cut at 40, single spaces)")
     }
-    // a workspace that has the 39 characters as its whole name keeps them next to the longer one
+    // a workspace with those 39 characters as its whole name next to it: either could be meant, so neither is
     let short = "Marketing und Verkauf der Region Zürich"
     known.list = .ok([cutOnSpace, short].enumerated().map {
         WorkspaceRow(id: "n\($0.offset)", name: $0.element, state: "running", dashboard: nil, startWithMac: false, protectedFolder: false)
     }, at: Date())
-    if known.id(named: short) != "n1" || known.id(named: short + " ") != "n0" {
-        failed += 1; print("FAIL a workspace's own name wins over a longer one cut on a space")
+    if known.id(named: short) != nil || known.id(named: short + " ") != "n0" {
+        failed += 1; print("FAIL a name two workspaces could have handed over finds neither")
     }
     if barTitle(recording: true, elapsed: 761) != "12:41" || !barTitle(recording: false).isEmpty
         || barTitle(recording: true, paused: true) != "Paused" {
