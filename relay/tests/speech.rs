@@ -183,7 +183,15 @@ async fn a_view_token_or_file_key_without_its_link_never_reaches_the_speaker() {
         for call in &calls[2 * i..] {
             let sent = &call.1;
             assert_eq!(sent, spoken);
-            for s in ["FAKE", "apv_", "APV_", "k=", "k%3D", "K%253D", "pub.example"] {
+            for s in [
+                "FAKE",
+                "apv_",
+                "APV_",
+                "k=",
+                "k%3D",
+                "K%253D",
+                "pub.example",
+            ] {
                 assert!(!sent.contains(s), "{s} reached the speaker: {sent}");
             }
         }
