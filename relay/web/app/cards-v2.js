@@ -20,7 +20,7 @@
     if (d.choice === 'always') return sc.of === 'workspace' ? 'Always, anywhere in this workspace' : sc.of === 'ticket' ? 'Always, on this ticket' : 'Always, in this chat';
     return d.choice === 'no' ? 'No' : '';
   }
-  const detailsFold = (m) => (m.details ? `<details class="x-details"><summary class="meta">Details</summary><p class="x-pre">${rich(m.details)}</p></details>` : '');
+  const detailsFold = (m) => (m.details ? `<details class="x-details" data-fold="${esc(m.id)}"><summary class="meta">Details</summary><p class="x-pre">${rich(m.details)}</p></details>` : '');
   function cardFoot(m, open) {
     if (!open) return '';
     if (F.busy[m.id]) return `<p class="qstatus pending" role="status"><span class="spinner x-spin" aria-hidden="true"></span> Sending…</p>`;

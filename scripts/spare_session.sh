@@ -10,8 +10,8 @@
 #
 # What goes there: a copy of your last commit's files (no history, through the extra-power command) and the prompt,
 #   as a file in that copy which is removed before the session starts. The one secret a run may bring is an
-#   Anthropic API key with a spend limit (--anthropic-key), handed over by extra-power's own option; never a
-#   subscription login.
+#   Anthropic sign-in (--anthropic-key: an API key with a spend limit or a subscription token, ORCH-5245), handed
+#   over by extra-power's own option.
 # What comes back: the session's output as it runs, its exit code, and its commits (work it left uncommitted comes
 #   as one last commit), put on your branch with `git am`. Look at them before you push: they are the agent's work.
 #   Push and pull request stay here: the spare Mac gets no GitHub sign-in and no ticket store.

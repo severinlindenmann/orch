@@ -176,7 +176,11 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   if(st==='done'){const l=lines(res&&res.output);if(l.length)l.forEach(x=>b.append(el('div','ok',x)));else b.append(el('div','','(it printed nothing)'))}
   if(st==='failed')lines(res&&res.output).forEach(x=>b.append(el('div','run-err',x)));
   t.append(b);return t};
- function draw(){root.dataset.state=st;typingWas=typingOn();const body=[];body.push(UI.commandCopy(cmd,{scroll:true}),el('p','meta run-where','Runs in '+cwd));
+ /* ORCH-5316: a redraw puts the live terminal into a new box, and the browser takes the keyboard from a node that is
+    moved. The keyboard goes back to where it was in the terminal: the click that turns typing on redraws the card
+    (typing.watch), and the Enter after it went to the page. */
+ const keysIn=()=>{const a=typeof document==='object'&&document?document.activeElement:null;return a&&hostEl&&hostEl.contains&&hostEl.contains(a)?a:null};
+ function draw(){root.dataset.state=st;typingWas=typingOn();const keys=keysIn(),body=[];body.push(UI.commandCopy(cmd,{scroll:true}),el('p','meta run-where','Runs in '+cwd));
   if(r.changes||r.undo){const dl=el('dl','run-facts');if(r.changes)fact(dl,'Changes',r.changes);if(r.undo)fact(dl,'Undo',null,r.undo);body.push(dl)}
   if(st==='ready'||st==='opening'||st==='failed')body.push(el('p','run-help','orch did not check this command: read it first. Run in terminal types it into the terminal on this page. Press Enter there and type your password when it asks. The card answers itself when it ends well.'));
   if(st==='live'){const s=el('p','run-help','Typed into the terminal on this page. Press Enter there and type your password when it asks. The card answers itself when it ends well.');s.setAttribute('role','status');body.push(s)}
@@ -198,7 +202,8 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   if(row.children&&row.children.length||row.childNodes&&row.childNodes.length)body.push(row);
   if(st==='done'){const l=el('p','meta run-result');l.append(el('strong','',okLabel),' \u00b7 You ran it'+(at?' at '+at:'')+' \u00b7 what it printed is saved as evidence'+(o.ticket?' on '+o.ticket:'')+' (never the password)');body.push(l)}
   if(st==='left'){const d=el('div','run-row'),p=el('span','pill done');p.append(UI.statusIcon?UI.statusIcon('done'):'',el('span','',noLabel));d.append(p,el('span','meta','You answered'+(at?' at '+at:'')));body.push(d)}
-  root.replaceChildren(...body)}
+  root.replaceChildren(...body);
+  if(keys&&keys.focus&&document.activeElement!==keys&&hostEl&&hostEl.contains(keys))keys.focus()}
  draw();return root};
 /* Helpers list (ORCH-61): one row per live helper, the same on dashboard Home and in Focus. The state comes from the core
    (orch run status "helper": working | starting | you | waiting | idle | stuck | limit); the page never words it itself.
@@ -444,6 +449,9 @@ UI.table=(cols,rows,o)=>{o=o||{};const wrap=el('div','table-wrap'),table=el('tab
        listTitle (the list's heading and the phone's list button, default "All cards"; Review says "Needs you", ORCH-2316),
        laterDays (item -> [{label, onPick(item), keep}] or null; ORCH-3005: Later opens Later today and these days, the page puts
        the ticket off until the day picked; no other put-off button on the card)}
+   item.joint (ORCH-5197, ORCH-5059 pick A): the questions this card answers together ([item]); item.jointRows [{name, text}] draws a
+       row for each with "Answer alone" (o.onAlone(question)); every count takes such a card as that many. item.jointAll: a
+       question opened out of a joint card of that many: "Answer all N together" (o.onTogether(item)) goes back
    item.files: [{label, type:'img'|'page'|'file', src}] the result's own files (a Check card), as tiles that open them
    item.oneTap (ORCH-1847, a plain reversible question orch marks one_tap): tapping (or Enter on) a named answer answers
        it at once, as on Home; no Use button; Comment, None of these, Later and Undo stay. A deck of one card drops its
@@ -464,7 +472,8 @@ UI.table=(cols,rows,o)=>{o=o||{};const wrap=el('div','table-wrap'),table=el('tab
        when every card is answered, in place of the summary (a round's "What you decided")
        With it (ORCH-2186, Focused review E), item.ideas (2 to 12 lines) draws one row per idea with Keep / Later / No in
        place of the preview; the ok answer is "Save" ("Save, N left for later" when some stay) and answers ok with
-       note.ideas = {keep:[n], no:[n], later:[n]} (numbers from 1). Nothing sorted: Save asks to sort one first
+       note.ideas = {keep:[n], no:[n], later:[n]} (numbers from 1); with item.ideaWords, each line's own answers and
+       note.picks = {n: words} (ORCH-4983). Nothing sorted: Save asks to sort one first
        With it (ORCH-2185, Focused review D), o.moreItems(item) gives the page's own rows for the More menu
        ([{label, icon, href, onClick(item, event), key}]; the Review page: Ask about this, Watch the helper)
    Answers are buttons and keys only, no swipe (owner 16 Nov: "we already have the arrows or buttons to click"):
@@ -510,12 +519,18 @@ UI.docBox=(p,hTag)=>{p=p||{};const d=el('div','doc');const st=p.status;
 /* ORCH-2186: an ideas card's answer in a few words ("2 kept, 1 no, 5 for later"); the deck, the round end and the
    dashboard's answered list say the same */
 UI.ideasWord=(sorted,total)=>{const k=(sorted&&sorted.keep||[]).length,no=(sorted&&sorted.no||[]).length,l=Math.max(0,(total||0)-k-no);return k+' kept, '+no+' no'+(l?', '+l+' for later':'')};
+/* ORCH-4983: the same for a card whose lines have their own answers ("3 answered, 1 left as it is") */
+UI.picksWord=(picks,total)=>{const n=Object.keys(picks||{}).length,l=Math.max(0,(total||0)-n);return n+' answered'+(l?', '+l+' left as '+(l===1?'it is':'they are'):'')};
 UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const t=document.createElement('template');t.innerHTML=window.icon?window.icon(n,z||20):'';return t.content};
  let idx=o.start||0,overlay=null,overlayBack=null,cur=null,busy=false,pairSide=0,showing=false;const canCompare=o.compare!==false;/* O-06 (owner, 28 Nov): o.compare:false is a deck with no Compare: no button, no ticks, no pair */
  let ticked=canCompare?(o.ticked||[]).slice(0,2):[],picking=canCompare&&!!o.picking;const done=[],ans={},pins={},drafts={},later=new Set(o.later||[]),picked=Object.assign({},o.picked);
  Object.assign(pins,o.pins);Object.entries(o.answered||{}).forEach(([id,a])=>{const it=items.find(x=>x.id===id);if(it)ans[id]={verdict:a.verdict,note:a.note||null,item:it}});
+ const weigh=xs=>xs.reduce((n,it)=>n+(it&&Array.isArray(it.joint)?it.joint.length:isList(it)?it.rows.length:1),0);/* a joint card counts as its questions (ORCH-5197), the list of results as its tickets (ORCH-4902) */
  host.classList.add('swipe','swipe-'+mode);host.tabIndex=0;host.addEventListener('blur',()=>host.classList.remove('quiet-focus'));
- const focusHost=()=>{host.classList.add('quiet-focus');host.focus({preventScroll:true})};host.setAttribute('role','region');host.setAttribute('aria-label','Review, one item at a time');
+ const focusHost=()=>{host.classList.add('quiet-focus');host.focus({preventScroll:true})};
+ /* ORCH-5119: an answer by a button: the button goes with its card or stands for the next one, so the deck takes the focus and its keys (undo first) work */
+ const holdsFocus=()=>{const a=document.activeElement;return !!a&&a!==host&&typeof host.contains==='function'&&host.contains(a)};
+ host.setAttribute('role','region');host.setAttribute('aria-label','Review, one item at a time');
  const btn=(cls,children,label)=>{const b=el('button',cls);b.type='button';children.forEach(c=>b.append(c));if(label)b.setAttribute('aria-label',label);return b};
  /* top: progress words, All, Undo */
  const top=el('div','swipe-top'),count=el('span'),bar=el('div','progress'),fill=el('span');bar.append(fill);
@@ -555,7 +570,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  laterSum.append(el('kbd','','↑'));laterSum.setAttribute('aria-haspopup','menu');laterSum.dataset.key='later';laterMenu.setAttribute('role','menu');laterPick.append(laterSum,laterMenu);
  laterPick.addEventListener('pointerdown',e=>e.stopPropagation());laterPick.addEventListener('keydown',e=>{if(e.key==='Escape'&&laterPick.open){e.stopPropagation();laterPick.open=false;laterSum.focus()}else if(e.key===' '||e.key==='Enter')e.stopPropagation()});/* Space and Enter open it and pick in it, never the deck's keys */
  const laterDaysOf=it=>{const d=it&&typeof o.laterDays==='function'?o.laterDays(it):null;return Array.isArray(d)?d.filter(x=>x&&x.label&&typeof x.onPick==='function'):[]};
- const laterItem=(label,key,fn)=>{const b=el('button','menu-item',label);b.type='button';b.setAttribute('role','menuitem');b.dataset.key=key;b.onclick=e=>{e.stopPropagation();laterPick.open=false;fn()};return b};
+ const laterItem=(label,key,fn)=>{const b=el('button','menu-item',label);b.type='button';b.setAttribute('role','menuitem');b.dataset.key=key;b.onclick=e=>{e.stopPropagation();laterPick.open=false;laterSum.focus();fn()};return b};
  const syncLater=it=>{const days=laterDaysOf(it);laterPick.hidden=!days.length;laterBtn.hidden=!!days.length;if(!days.length){laterPick.open=false;return}
   laterMenu.replaceChildren(laterItem('Later today','later-today',()=>fly('later')),...days.map((d,i)=>laterItem(d.label,'later-day-'+i,()=>{const x=items[idx];if(x!==it)return;d.onPick(it);if(!d.keep)fly('later')})))};
  const ownRow=el('div','swipe-own');ownRow.hidden=true;
@@ -579,8 +594,8 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  /* ORCH-4892 (owner picked B): an option may be any length; a button or the Picked line names it only while it fits on
     one line of a phone, else it says "this answer" (the option itself stands whole on the card, marked as picked) */
  const pickName=s=>String(s).length>24?'this answer':String(s);
- const okWord=it=>{if(isIdeas(it)){const s=ideaSort(it);return s.keep.length+s.no.length+s.later.length===0||!s.left?'Save':'Save, '+s.left+' left for later'}if(isLive(it))return 'Put it live';if(!isOpt(it))return it.okLabel||'Looks good';const p=picked[it.id];return p?'Use '+pickName(p):'Pick one'};
- const ansWord=a=>!a?'':isList(a.item)&&a.verdict==='ok'?'Closed '+a.item.rows.length+' tickets':a.verdict==='ok'&&a.note&&a.note.ideas?UI.ideasWord(a.note.ideas,(a.item.ideas||[]).length):a.verdict==='ok'&&ownAnswers(a.item)&&a.note?((ownAnswers(a.item).find(x=>x.picked===a.note.picked)||{}).label||a.note.picked):a.verdict==='ok'?(a.note&&a.note.picked?(a.item.oneTap===true&&!a.note.changes?a.note.picked:'Use '+a.note.picked)+(a.note.changes?' with changes':''):(isLive(a.item)?'Put it live':a.item.okLabel||'Looks good')):a.verdict==='discard'?'Discarded':a.verdict==='no'?noWord(a.item):a.verdict==='talk'?(a.item.kind==='choice'?'Answered in your words':a.item.kind==='check'?'Keep working':'Sent back for changes'):'Later';
+ const okWord=it=>{if(isIdeas(it)){const s=ideaSort(it);return !s.any||!s.left?'Save':'Save, '+s.left+(it.ideaWords?' not answered':' left for later')}if(isLive(it))return 'Put it live';if(!isOpt(it))return it.okLabel||'Looks good';const p=picked[it.id];return p?'Use '+pickName(p):'Pick one'};
+ const ansWord=a=>!a?'':isList(a.item)&&a.verdict==='ok'?'Closed '+a.item.rows.length+' tickets':a.verdict==='ok'&&a.note&&a.note.picks?UI.picksWord(a.note.picks,(a.item.ideas||[]).length):a.verdict==='ok'&&a.note&&a.note.ideas?UI.ideasWord(a.note.ideas,(a.item.ideas||[]).length):a.verdict==='ok'&&ownAnswers(a.item)&&a.note?((ownAnswers(a.item).find(x=>x.picked===a.note.picked)||{}).label||a.note.picked):a.verdict==='ok'?(a.note&&a.note.picked?(a.item.oneTap===true&&!a.note.changes?a.note.picked:'Use '+a.note.picked)+(a.note.changes?' with changes':''):(isLive(a.item)?'Put it live':a.item.okLabel||'Looks good')):a.verdict==='discard'?'Discarded':a.verdict==='no'?noWord(a.item):a.verdict==='talk'?(a.item.kind==='choice'?'Answered in your words':a.item.kind==='check'?'Keep working':'Sent back for changes'):'Later';
  /* previews */
  const hasPreview=it=>{const p=it&&it.preview;if(!p||typeof p!=='object'||!p.type)return false;if(p.type==='doc')return !!(p.heading||p.headline||p.chart||p.flow||p.diff||(p.chips||[]).length||p.progress||(p.paras||[]).length||(p.steps||[]).length);return true};
  const frame=(src,title)=>{const fr=el('iframe');fr.src=src;fr.title=title;fr.setAttribute('sandbox','');fr.tabIndex=-1;fr.loading='lazy';fr.classList.add('loading');let timer;
@@ -695,7 +710,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  /* FX-05: work that stopped wears the one Blocked pill (UI.helperPill, as on Home and Tickets), never a pause mark with a grey word */
  const stuckPill=it=>UI.helperPill('stuck',it.kindLabel||'Blocked');
  const metaLine=it=>{const m=el('div','swipe-meta');let k;if(it.kind==='stuck')k=stuckPill(it);else{k=el('span','swipe-kind');k.append(ic(it.icon||'file',14),el('span','',it.kindLabel||it.kind||''))}m.append(k);
-  if(it.need)m.append(el('span','swipe-need'+(soon(it)?' soon':''),it.need));if(it.ticket)m.append(el('span','swipe-key',it.ticket));
+  if(it.need)m.append(el('span','swipe-need'+(soon(it)?' soon':''),it.need));if(it.ticket)m.append(el('span','swipe-key',it.ticket));if(it.joint)m.append(el('span','swipe-key',it.joint.length+' cards'));
   /* ORCH-3205: pictures the phone did not get (the phone's password check refused them) */
   if(it.phoneMissing>0)m.append(el('span','swipe-phone-missing',it.phoneMissing===1?'1 picture didn\'t reach your phone':it.phoneMissing+' pictures didn\'t reach your phone'));return m};
  const card=(it,layer)=>{const c=el('article','swipe-card'+(layer?' '+layer:'')+(!hasPreview(it)||rowOpts(it)?' short':''));/* no picture: as tall as its words (ORCH-421) */c.setAttribute('aria-label',it.title);c.dataset.item=it.id;if(layer){c.setAttribute('aria-hidden','true');c.inert=true}/* the cards behind are only a backdrop: no Tab stop, nothing read (ORCH-1360) */
@@ -725,7 +740,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(it.blocked&&it.kind==='check'&&!hasParts(it)){const b=el('div','banner slim attn swipe-open'),g=el('div','grow'),op=Array.isArray(it.openParts)?it.openParts:[];/* R6 A: You asked for / You got (ORCH-2316) */
    g.append(el('strong','',op.length>1?op.length+' parts are still open':op.length?'One part is still open':'Still open'));op.forEach(x=>g.append(el('p','','You asked for: '+x.asked+'. You got: '+(x.got||'nothing yet')+'.')));g.append(el('p','',it.blocked));b.append(g);h.append(b)}/* R6 A: an open part sits on top, never only in the footer */
   /* ORCH-2182: the facts that decide it, in one box right under the decision; no facts, no box (never a guess) */
-  const fx=df&&Array.isArray(it.facts)&&it.facts.length?factBox(it.facts):null;
+  const fx=it.joint?jointBox(it,layer):df&&Array.isArray(it.facts)&&it.facts.length?factBox(it.facts):null;
   const ix=!layer&&isIdeas(it)?ideasBox(it):null;/* ORCH-2186: the ideas to sort take the place of their plain list */
   const own=!ix&&!layer?ownBody(it):null;/* ORCH-4241: a check with its parts, a merge, a plan draw their own body */
   const pv=!ix&&!own&&hasPreview(it)?el('div','swipe-preview'+(rowOpts(it)?' plain':'')):null;/* nothing to preview: no empty box */
@@ -743,8 +758,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(it.open&&!isMerge(it)){const a=el('a','btn '+(isLive(it)?'outline':'ghost')+' sm');a.href=it.open;a.target='_blank';a.rel='noopener';a.append(ic('external',14),'Open');a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)}/* a merge has its change as a file row (ORCH-4241) */
   /* ORCH-3443 (owner, 8 Dec): o.canDiscard(item) true: a question that no longer matters (superseded, old) is closed
      here without an answer and no helper starts; it waits the page's Undo time like any answer (verdict 'discard') */
-  if(!layer&&typeof o.canDiscard==='function'&&o.canDiscard(it)){const d=btn('btn ghost sm swipe-discard',['Discard'],'Discard this question: it no longer matters');d.title='No longer needed: closes the question, no helper starts';
+  if(!layer&&typeof o.canDiscard==='function'&&o.canDiscard(it)){const d=btn('btn ghost sm swipe-discard',['Discard'],it.joint?'Discard all '+it.joint.length+' questions: they no longer matter':'Discard this question: it no longer matters');d.title=it.joint?'No longer needed: closes all '+it.joint.length+' questions, no helper starts':'No longer needed: closes the question, no helper starts';
    d.addEventListener('pointerdown',e=>e.stopPropagation());d.onclick=e=>{e.stopPropagation();discardIt(it)};row.append(d)}
+  if(!layer&&it.jointAll>1&&typeof o.onTogether==='function'){const b=btn('btn ghost sm swipe-together',['Answer all '+it.jointAll+' together']);b.addEventListener('pointerdown',e=>e.stopPropagation());b.onclick=e=>{e.stopPropagation();if(!overlay&&!busy)o.onTogether(it)};row.append(b)}
   /* ORCH-1804: o.ticketLink(item) gives the address that shows the card's ticket beside the deck (the Review page's side panel); it takes the place of the plain Open */
   const tl=!layer&&typeof o.ticketLink==='function'?o.ticketLink(it):'';
   if(tl){const a=el('a','btn outline sm swipe-here swipe-ticket');a.href=tl;a.append(ic('ticket',14),'Open ticket');if(it.ticket)a.setAttribute('aria-label','Open ticket '+it.ticket+' beside this card');a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)}
@@ -799,21 +815,29 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    if(tl){const a=el('a','swipe-said-open','open');a.href=tl;a.addEventListener('pointerdown',e=>e.stopPropagation());p.append(' \u00b7 ',a)}b.append(p)}
   if(s.stale)b.append(el('p','swipe-said-stale',s.who==='you'?'This may be out of date: things changed after you said this.':'This may be out of date.'));
   return b.children.length?b:null};
+ /* ORCH-5197: what each question of a joint card is about, and the way to answer one of them alone */
+ const jointBox=(it,layer)=>{const b=el('section','swipe-fact');b.setAttribute('aria-label','What matters');b.append(el('p','swipe-fact-h','What matters'));b.addEventListener('pointerdown',e=>e.stopPropagation());
+  const ul=el('ul','swipe-joint');(it.jointRows||[]).forEach((r,i)=>{const li=el('li','swipe-joint-row'),p=el('p','swipe-joint-text');if(r.name)p.append(el('b','',r.name),' ');p.append(r.text||'');li.append(p);
+   if(!layer&&typeof o.onAlone==='function'){const x=btn('btn ghost sm swipe-alone',['Answer alone']);x.setAttribute('aria-label','Answer alone: '+(r.name||r.text));x.onclick=e=>{e.stopPropagation();if(!overlay&&!busy)o.onAlone(it.joint[i])};li.append(x)}
+   ul.append(li)});b.append(ul);return b};
  const factBox=fs=>{const b=el('section','swipe-fact');b.setAttribute('aria-label','What matters');b.append(el('p','swipe-fact-h','What matters'));
   const ul=el('ul','swipe-facts');fs.slice(0,4).forEach(f=>{if(typeof f==='string'&&f.trim())ul.append(el('li','',f))});b.append(ul);return b};
  /* ORCH-2186 (Focused review E): ideas, one row each with Keep / Later / No (a segmented control; a second tap on the
     same word takes it back). Saving part of them is fine: what is not sorted stays for later. */
  const sorts={};/* item id -> {n (from 1): 'keep'|'later'|'no'} */
- const isIdeas=it=>!!(it&&decisionFirst()&&Array.isArray(it.ideas)&&it.ideas.length>1&&!it.blocked);
+ /* ORCH-4983: item.ideaWords (one list of 2 or 3 answers per line) puts each line's own answers in place of Keep / Later /
+    No; the ok answer is then note.picks = {'1': 'Move it up'}: the very words pressed, never a place in a row. */
+ const isIdeas=it=>!!(it&&(decisionFirst()||it.ideaWords)&&Array.isArray(it.ideas)&&it.ideas.length>(it.ideaWords?0:1)&&!it.blocked);
+ const ideaPicks=it=>{const m=sorts[it.id]||{},o={};it.ideas.forEach((_,i)=>{if(m[i+1])o[i+1]=m[i+1]});return o};
  const IDEA_WORDS=[['keep','Keep'],['later','Later'],['no','No']];
- const ideaSort=it=>{const m=sorts[it.id]||{},o={keep:[],no:[],later:[]};(it.ideas||[]).forEach((_,i)=>{const w=m[i+1];if(w)o[w].push(i+1)});o.any=o.keep.length+o.no.length+o.later.length>0;o.left=(it.ideas||[]).length-o.keep.length-o.no.length;return o};
- const ideaNote=it=>{const s=ideaSort(it);return {keep:s.keep,no:s.no,later:s.later}};
+ const ideaSort=it=>{if(it.ideaWords){const n=Object.keys(ideaPicks(it)).length;return {any:n>0,left:it.ideas.length-n}}const m=sorts[it.id]||{},o={keep:[],no:[],later:[]};(it.ideas||[]).forEach((_,i)=>{const w=m[i+1];if(w)o[w].push(i+1)});o.any=o.keep.length+o.no.length+o.later.length>0;o.left=(it.ideas||[]).length-o.keep.length-o.no.length;return o};
+ const ideaNote=it=>{if(it.ideaWords)return {picks:ideaPicks(it)};const s=ideaSort(it);return {ideas:{keep:s.keep,no:s.no,later:s.later}}};
  const ideasBox=it=>{const b=el('section','swipe-ideas');b.setAttribute('aria-label','Ideas');b.addEventListener('pointerdown',e=>e.stopPropagation());const m=sorts[it.id]=sorts[it.id]||{};
   it.ideas.forEach((idea,i)=>{const n=i+1,row=el('div','swipe-idea'),seg=el('div','segmented swipe-idea-sort');seg.setAttribute('role','group');seg.setAttribute('aria-label',idea);
    const sync=()=>seg.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(m[n]===x.dataset.v)));
-   IDEA_WORDS.forEach(([v,w])=>{const x=btn('btn sm',[w]);x.dataset.v=v;x.setAttribute('aria-label',w+': '+idea);x.onclick=e=>{e.stopPropagation();if(m[n]===v)delete m[n];else m[n]=v;sync();syncWords()};seg.append(x)});sync();
+   (it.ideaWords?it.ideaWords[i].map(w=>[w,w]):IDEA_WORDS).forEach(([v,w])=>{const x=btn('btn sm',[w]);x.dataset.v=v;x.setAttribute('aria-label',w+': '+idea);x.onclick=e=>{e.stopPropagation();if(m[n]===v)delete m[n];else m[n]=v;sync();syncWords()};seg.append(x)});sync();
    row.append(el('p','swipe-idea-t',idea),seg);b.append(row)});
-  b.append(el('p','meta swipe-idea-left','Ideas you do not sort stay here for later.'));return b};
+  b.append(el('p','meta swipe-idea-left',it.ideaWords?'Lines you do not answer stay as they are.':'Ideas you do not sort stay here for later.'));return b};
  const moreMenu=row=>{const items=[...row.children].filter(x=>x.matches('a'));if(!items.length)return;
   const d=el('details','dropdown swipe-more'),s=el('summary','btn ghost sm','More'),mn=el('div','menu');s.setAttribute('aria-haspopup','menu');mn.setAttribute('role','menu');
   items.forEach(a=>{a.className='menu-item';a.setAttribute('role','menuitem');a.addEventListener('click',()=>{d.open=false});mn.append(a)});
@@ -843,8 +867,8 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const waiting=()=>{const w=items.map((_,i)=>i).filter(i=>!ans[items[i].id]);return w.filter(i=>!later.has(items[i].id)).concat(w.filter(i=>later.has(items[i].id)))};
  const nextIdx=from=>{const w=waiting();const pos=w.indexOf(from);return w.length?(pos>=0?w[pos]:w.find(i=>i>from&&!later.has(items[i].id))??w[0]):items.length};
  let ready=false;const change=()=>{if(ready&&o.onChange)o.onChange()};/* the first onChange comes after the constructor returns, so a handler may use the deck */
- const render=()=>{stage.replaceChildren();cur=null;const n=items.length,k=Object.keys(ans).length;
-  {const w=it=>isList(it)?it.rows.length:1,a=items.reduce((s,i)=>s+(ans[i.id]?w(i):0),0),all=items.reduce((s,i)=>s+w(i),0);count.textContent=a+' answered · '+(all-a)+' waiting'}/* the list of results counts its tickets, as the page's numbers do */fill.style.width=(k/n*100)+'%';syncTop();
+ const render=()=>{stage.replaceChildren();cur=null;const n=items.length,all=weigh(items),k=weigh(items.filter(i=>ans[i.id]));
+  count.textContent=k+' answered · '+(all-k)+' waiting';fill.style.width=(k/all*100)+'%';syncTop();
   ticked=ticked.filter(r=>parseRef(r));if(!pairRefs())showing=false;const pr=pairNow();host.classList.toggle('pairing',!!pr);syncJump(pr);
   if(idx>=n&&!pr){acts.hidden=true;stage.append(typeof o.endView==='function'?o.endView():summary());change();return}
   /* two side by side: each side has its own answers, the shared bar steps aside (ORCH-477) */
@@ -863,7 +887,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  /* ORCH-2184: with decisionFirst the answers in the bar are 1 2 3 (left to right) and their digits show on them */
  let shownId=null;const keyed=()=>acts.hidden?[]:[talkBtn,noBtn,okBtn,...(ownRow.hidden?[]:ownRow.children)].filter(b=>!b.hidden&&!b.disabled);
  const numKeys=()=>{if(!decisionFirst())return;keyed().forEach((b,i)=>{let k=b.querySelector('.act-label kbd');if(!k){k=el('kbd');b.querySelector('.act-label').append(k)}k.textContent=String(i+1)})};
- const thenLine=(t,it)=>{t.replaceChildren();if(t===thenEl&&oneTap(it)){t.hidden=false;t.append(it.then?el('b','','Tap an answer: '):'',it.then||'One tap answers. You can undo it.');return}t.hidden=!(it&&it.then&&!it.blocked);if(t.hidden)return;
+ const thenLine=(t,it)=>{t.replaceChildren();if(t===thenEl&&oneTap(it)){t.hidden=false;t.append(it.then?el('b','','Tap an answer: '):'',it.then||'One tap answers. You can undo it.');return}if(it&&it.joint){t.hidden=false;t.append('One answer for all '+it.joint.length+', or answer one alone above.');return}t.hidden=!(it&&it.then&&!it.blocked);if(t.hidden)return;
   if(it.kind==='check'||isList(it)){/* ORCH-2593 (draft C): what is left first, then what each of the two buttons does */
    if(it.left&&it.left.title){const s=el('div','swipe-left'+(it.left.tone==='bad'?' open bad':it.left.tone==='warn'?' open':''));s.append(ic(it.left.icon||(it.left.tone==='bad'?'image':it.left.tone==='warn'?'target':'check'),16));const x=el('span','swipe-left-text');x.append(el('strong','',it.left.title));if(it.left.text)x.append(el('span','',it.left.text));s.append(x);t.append(s)}
    const l1=el('span','swipe-left-then'),l2=el('span','swipe-left-then');l1.append(el('b','',okWord(it)+': '),it.then);l2.append(el('b','',(isList(it)?'Look':it.noLabel||'Keep working')+': '),it.noThen||'A helper starts on it in this ticket.');t.append(l1,l2);return}
@@ -922,14 +946,14 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    panes.append(pane)});
   box.append(head,panes);return box};
  const step=d=>{const w=waiting(),at=w.indexOf(idx),to=w[at+d];if(to!=null)jump(to)};
- const syncJump=pr=>{const w=waiting(),at=w.indexOf(idx);jPos.textContent=pr?'2 side by side':w.length?(Math.max(at,0)+1)+' of '+w.length:'';jPrev.hidden=jNext.hidden=!!pr||w.length<2;jPrev.disabled=at<=0;jNext.disabled=at<0||at>=w.length-1};
- const TALLY=[['answered','comment','answered','answered'],['good','check','looks good','look good'],['back','undo','sent back for changes','sent back for changes'],['keep','play','keep working','keep working'],['not','x','not done','not done'],['gone','minus','discarded','discarded']];
+ const syncJump=pr=>{const w=waiting(),at=w.indexOf(idx);jPos.textContent=pr?'2 side by side':w.length?(weigh(w.slice(0,Math.max(at,0)).map(i=>items[i]))+1)+' of '+weigh(w.map(i=>items[i])):'';jPrev.hidden=jNext.hidden=!!pr||w.length<2;jPrev.disabled=at<=0;jNext.disabled=at<0||at>=w.length-1};
+ const TALLY=[['answered','comment','answered','answered'],['good','check','looks good','look good'],['closed','check','closed','closed'],['back','undo','sent back for changes','sent back for changes'],['keep','play','keep working','keep working'],['not','x','not done','not done'],['gone','minus','discarded','discarded']];
  const tallyOf=a=>{const v=a&&a.verdict,it=a&&a.item||{};if(!v||v==='later')return '';if(v==='discard')return 'gone';
   if(it.kind==='choice'||((isOpt(it)||ownAnswers(it))&&v!=='talk'))return 'answered';/* a question: any answer to it is an answer */
-  if(it.kind==='check'&&v!=='ok')return 'keep';return v==='ok'?'good':v==='talk'?'back':'not'};
+  if(it.kind==='check'&&v!=='ok')return 'keep';if(v==='ok'&&(it.kind==='check'||isList(it)))return 'closed';/* ORCH-5634: Close it closes the ticket: the card's own word, never "looks good" */return v==='ok'?'good':v==='talk'?'back':'not'};
  const summary=()=>{const d=el('div','swipe-done');d.append(UI.statusIcon('done'),el('h3','',"You've answered everything in this review."));
   /* ORCH-3775: counted by what each answer was, no yes-word of L2; a question you answered is answered; no zero lines */
-  const t=el('div','tally'),n={};Object.values(ans).forEach(a=>{const k=tallyOf(a);if(k)n[k]=(n[k]||0)+1});
+  const t=el('div','tally'),n={};Object.values(ans).forEach(a=>{const k=tallyOf(a);if(k)n[k]=(n[k]||0)+weigh([a.item])});
   TALLY.forEach(([k,i,one,many])=>{if(!n[k])return;const s=el('span');s.append(ic(i,16),n[k]+' '+(n[k]===1?one:many));t.append(s)});
   if(t.children.length)d.append(t);d.append(el('p','',"Each ticket shows what happens next. Answers are on the ticket, under its questions."));return d};
  /* drag */
@@ -960,22 +984,22 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(verdict==='no'&&sendsBack(it))return openComment();/* a Check sent back always says what should change */
   if(verdict==='ok'&&isOpt(it)&&!picked[it.id])return nudge(c,oneTap(it)?'Tap the answer you want.':'Tap the option you want first.');
   if(verdict==='ok'&&it.blocked)return nudge(c,it.blocked);/* ORCH-548: Looks good is off; the card says why and what to press */
-  if(verdict==='ok'&&isIdeas(it)&&!ideaSort(it).any)return nudge(c,'Sort at least one idea, then save.');/* ORCH-2186 */
+  if(verdict==='ok'&&isIdeas(it)&&!ideaSort(it).any)return nudge(c,it.ideaWords?'Answer at least one line, then save.':'Sort at least one idea, then save.');/* ORCH-2186 */
   busy=true;c.classList.add('leaving');/* a short fade, no swipe */
-  setTimeout(()=>{busy=false;verdict==='later'?defer(it):commit(verdict,isOpt(it)&&verdict==='ok'?{picked:picked[it.id]}:isIdeas(it)&&verdict==='ok'?{ideas:ideaNote(it)}:null)},120)};
+  setTimeout(()=>{busy=false;verdict==='later'?defer(it):commit(verdict,isOpt(it)&&verdict==='ok'?{picked:picked[it.id]}:isIdeas(it)&&verdict==='ok'?ideaNote(it):null)},120)};
  /* an answer on one side of Compare: the same words and the same rules as the shared bar (ORCH-477) */
  const answerIn=(it,verdict,pick)=>{if(!it||overlay||busy)return;
   if(verdict==='later')return defer(it);
   if(verdict==='talk'||(verdict==='no'&&sendsBack(it)))return openComment(it);
   if(verdict==='ok'&&!pick&&isOpt(it)){if(!picked[it.id]){live.textContent='Tap the option you want first.';if(!o.quiet)say('Tap the option you want first.');return}pick=picked[it.id]}
   commit(verdict,pick?{picked:pick}:null,it)};
- const defer=it=>{const at=items.indexOf(it);later.add(it.id);{const move={item:it,verdict:'later',idx:at,laterOnly:true};done.push(move);setTimeout(()=>{move.over=true;syncTop()},UNDO_MS)}if(!pairNow()){const w=waiting();idx=w.find(i=>!later.has(items[i].id))??w[0]??items.length}
-  live.textContent='Later: '+it.title;render();if(!o.quiet)say('Moved to the end: '+shortName(it))};
- const commit=(verdict,note,item)=>{const it=item||items[idx],at=items.indexOf(it);done.push({item:it,verdict,note,idx:at,prev:ans[it.id],prevPick:ans[it.id]&&ans[it.id].note?ans[it.id].note.picked:undefined});ans[it.id]={verdict,note,item:it};later.delete(it.id);
+ const defer=it=>{const at=items.indexOf(it);later.add(it.id);const held=holdsFocus();{const move={item:it,verdict:'later',idx:at,laterOnly:true};done.push(move);setTimeout(()=>{move.over=true;syncTop()},UNDO_MS)}if(!pairNow()){const w=waiting();idx=w.find(i=>!later.has(items[i].id))??w[0]??items.length}
+  live.textContent='Later: '+it.title;render();if(held)focusHost();if(!o.quiet)say('Moved to the end: '+shortName(it))};
+ const commit=(verdict,note,item)=>{const it=item||items[idx],at=items.indexOf(it),held=holdsFocus();done.push({item:it,verdict,note,idx:at,prev:ans[it.id],prevPick:ans[it.id]&&ans[it.id].note?ans[it.id].note.picked:undefined});ans[it.id]={verdict,note,item:it};later.delete(it.id);
   /* answered on one side of Compare: the other side stays ticked and shows as the card */
   ticked=ticked.filter(r=>parseRef(r));const rest=ticked.length?parseRef(ticked[0]):null;
   if(rest)idx=items.indexOf(rest.it);else{const from=at;idx=nextIdx(from)===from?items.length:nextIdx(from);if(idx===from)idx=items.length}
-  const word=(it.oneTap===true&&verdict==='ok'&&note&&note.picked&&!note.changes?'Answered ':'')+ansWord(ans[it.id]);const did=isList(it)?word:word+': '+it.title;live.textContent=did;o.onDecide&&o.onDecide(it,verdict,note);render();shownAt=performance.now();
+  const word=(it.oneTap===true&&verdict==='ok'&&note&&note.picked&&!note.changes?'Answered ':'')+ansWord(ans[it.id]);const did=isList(it)?word:word+': '+it.title;live.textContent=did;o.onDecide&&o.onDecide(it,verdict,note);render();if(held)focusHost();shownAt=performance.now();
   if(!o.quiet)say(isList(it)?word:word+': '+shortName(it))};
  const discardIt=it=>{if(!cur||overlay||busy||items[idx]!==it)return;const c=cur;busy=true;c.classList.add('leaving');setTimeout(()=>{busy=false;commit('discard',null,it)},120)};
  const undo=()=>{if(!undoable())return;const last=done.pop();if(last.laterOnly)later.delete(last.item.id);else if(last.prev){ans[last.item.id]=last.prev;if(last.prevPick)picked[last.item.id]=last.prevPick}else delete ans[last.item.id];
@@ -985,6 +1009,11 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const openOverlay=(node,focusEl)=>{overlay=node;[top,stage,acts,laterRow].forEach(n=>n.inert=true);host.append(node);(focusEl||node.querySelector('button,[href],input,textarea'))?.focus()};
  /* closing gives focus back to what opened it (the list's opener on a phone), else to the deck */
  const closeOverlay=quiet=>{if(!overlay)return;overlay.remove();overlay=null;[top,stage,acts,laterRow].forEach(n=>n.inert=false);const back=overlayBack;overlayBack=null;if(!quiet&&back&&back.isConnected!==false&&typeof back.focus==='function')back.focus();else focusHost()};
+ /* ORCH-5119 (WCAG 2.4.11): before Tab moves on, the card's controls learn how much of the window's foot the pinned answer
+    bar takes (beyond what the page keeps clear itself), so the browser scrolls the next one clear of it (widgets.css) */
+ const barRoom=()=>{if(acts.hidden||typeof getComputedStyle!=='function')return 0;const a=getComputedStyle(acts);if(a.position!=='sticky')return 0;
+  return Math.max(0,Math.ceil(acts.offsetHeight+(parseFloat(a.bottom)||0)-(parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom)||0)))};
+ host.addEventListener('keydown',e=>{if(e.key==='Tab'&&!overlay)host.style.setProperty('--swipe-bar-room',barRoom()+'px')});
  host.addEventListener('keydown',e=>{if(e.key!=='Tab'||!overlay)return;const f=[...overlay.querySelectorAll('button:not([disabled]),[href],input,textarea,[tabindex="0"]')].filter(x=>x.offsetParent!==null);if(!f.length)return;
   const a=f[0],z=f[f.length-1];if(e.shiftKey&&document.activeElement===a){e.preventDefault();z.focus()}else if(!e.shiftKey&&document.activeElement===z){e.preventDefault();a.focus()}});
  /* ---- the "All cards" list (ORCH-477 round 2): a row goes to its card (title up to two lines, the deadline under it);
@@ -1003,8 +1032,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
     DEM-4", "3 pictures · DEM-7"); a deck without lanes keeps the deadline alone. A finished-work card says it is ready
     for your check, not its kind's name "Test results", which is also a button's word (ORCH-2521) */
  const rowSub=it=>{if(!it.laneName)return it.need||'';const pics=(it.files||[]).filter(f=>f.type==='img'||f.type==='page').length;
-  const why=it.need||(it.lane==='holds_up'&&it.kind!=='stuck'?'A helper waits for this':pics?pics+(pics===1?' picture':' pictures'):it.kind==='check'?'Ready for your check':it.kindLabel||'');
-  return [why,it.ticket].filter(Boolean).join(' · ')};
+  const cap=t=>t?t[0].toUpperCase()+t.slice(1):'';/* ORCH-5059: with what really waits known, the row says what it holds, or that nothing waits on it */
+  const why=it.need||(it.waits==='work'&&it.holds?cap(it.holds):it.waits==='can_wait'&&it.lane==='holds_up'?'Nothing waits on this':it.lane==='holds_up'&&it.kind!=='stuck'&&!it.waits?'A helper waits for this':pics?pics+(pics===1?' picture':' pictures'):it.kind==='check'?'Ready for your check':it.kindLabel||'');
+  return [it.joint?it.joint.length+' cards':'',why,it.ticket].filter(Boolean).join(' · ')};
  /* ORCH-3597: a card the Reviewer left or marked ready leads with its words ("Ready for you to accept: …"), the same on
     every such card: its row names the ticket and says the Reviewer's words in short underneath */
  const askRow=it=>!!(it.reviewerAsk&&it.ticketTitle&&it.ticketTitle!==it.title);
@@ -1024,7 +1054,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   return li};
  const listGroups=()=>{const g=new Map();items.forEach((it,i)=>{const k=groupOf(it);if(!g.has(k))g.set(k,[]);g.get(k).push(i)});const wrap=el('div','review-list-groups');
   g.forEach((rows,name)=>{const sec=el('div','review-group');sec.setAttribute('role','list');sec.setAttribute('aria-label',name||'Cards');
-   if(name&&!(rows.length===1&&sameName(name,items[rows[0]].title))){sec.classList.add('has-head');const left=rows.filter(i=>!ans[items[i].id]).length,hh=el('h3','review-group-head');hh.append(el('span','review-group-name',name));if(left>1)hh.append(el('span','review-group-count',left+' waiting'));sec.append(hh)}
+   if(name&&!(rows.length===1&&sameName(name,items[rows[0]].title))){sec.classList.add('has-head');const left=weigh(rows.filter(i=>!ans[items[i].id]).map(i=>items[i])),hh=el('h3','review-group-head');hh.append(el('span','review-group-name',name));if(left>1)hh.append(el('span','review-group-count',left+' waiting'));sec.append(hh)}
    rows.forEach(i=>sec.append(listRow(i)));wrap.append(sec)});
   return wrap};
  /* keeps the focused tick or row focused across a redraw, and brings the current row into view once per change of card */
@@ -1191,7 +1221,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   else if((k==='b'||k==='B')&&cur){const w=cur.querySelector('.swipe-compare');if(w){e.preventDefault();w.cycle()}}});
  if(!o.start&&items[idx]&&ans[items[idx].id]){const w=waiting();idx=w.find(i=>!later.has(items[i].id))??w[0]??items.length}
  render();ready=true;Promise.resolve().then(()=>o.onChange&&o.onChange());
- return {jump,openOverview,step,get place(){const w=waiting(),at=w.indexOf(idx),sum=l=>l.reduce((n,i)=>n+(isList(items[i])?items[i].rows.length:1),0);return {at,n:w.length,from:sum(w.slice(0,Math.max(at,0)))+1,all:sum(w)}},get undoable(){return undoable()},answers:ans,items,fly,undo,syncUndo:()=>syncTop(),pick:id=>pick(items[idx],id),openComment,openViewer,openChooser:key=>openChooser(items[idx],key),show:(dx,dy)=>cur&&show(cur,dx,dy),pins,later,get busy(){return !!overlay||busy},get index(){return idx},
+ return {jump,openOverview,step,get place(){const w=waiting(),at=w.indexOf(idx),its=w.map(i=>items[i]);return {at,n:w.length,from:weigh(its.slice(0,Math.max(at,0)))+1,all:weigh(its)}},get undoable(){return undoable()},answers:ans,items,fly,undo,syncUndo:()=>syncTop(),pick:id=>pick(items[idx],id),openComment,openViewer,openChooser:key=>openChooser(items[idx],key),show:(dx,dy)=>cur&&show(cur,dx,dy),pins,later,get busy(){return !!overlay||busy},get index(){return idx},
   tick,compare,showPair,setPicking,drawList,tickBox,optionRefs,openFile,get ticked(){return ticked.slice()},get comparing(){return !!pairNow()},get picking(){return picking}}};
 /* Attention tiles (ORCH-2184, Focused review C; owner's words of 26 Nov). UI.attentionTiles(groups, o) -> .stat-row of three
    tile buttons (in a .attn-tiles-wrap with the deadline as one line under them on a phone): Quick look, Short decision, Take your time. groups: [{group, name, count, hold (cards that hold up work),
@@ -1270,6 +1300,16 @@ UI.doorLogin=o=>{o=o||{};const [g,inner]=shell('Sign in','Open your sign-in link
  part('Is this your own workspace?','In your terminal, in the workspace folder, run ',el('code','','orch login'),'. The dashboard opens, signed in.');
  part('Did someone send you this address?',el('strong','','Ask that person'),' for a sign-in link, just for you. It works once; then this browser stays signed in.');
  return g};
+/* Sign-in problem (ORCH-5519). UI.doorProblem({title, text, onRetry}) is the full page of a sign-in page that cannot
+   go on (the workspace does not answer, the dashboard did not open): one card, the sentence (role=alert) and one
+   button "Try again". onRetry() may return a promise; the button is busy until it ends. Returns the .door element.
+   Text only through textContent. */
+UI.doorProblem=o=>{o=o||{};const [g,inner]=shell(o.title||'Sign in',null);
+ const card=el('div','door-card'),line=el('p','door-error',o.text||'That did not work. Try again.'),go=el('button','btn primary','Try again');
+ line.setAttribute('role','alert');go.type='button';card.append(line,go);inner.append(card);
+ go.addEventListener('click',async()=>{if(go.disabled)return;go.disabled=true;go.setAttribute('aria-busy','true');
+  try{if(o.onRetry)await o.onRetry()}catch(_){/* the sentence stays */}go.disabled=false;go.removeAttribute('aria-busy');if(g.isConnected)go.focus()});
+ setTimeout(()=>go.focus(),0);return g};
 /* Password door (ORCH-3035, look A of ORCH-3027). UI.doorPassword({title, onPassword, onCode, onRecovery,
    notice}) is the full-page sign-in on a network address: name + password, then the 6-digit code of the authenticator
    app, or one recovery code ("Lost your authenticator?"). onPassword(name, password) / onCode(code) /

@@ -1,4 +1,4 @@
-"""The ONE reader for a file inside a ticket's folder (.orch/tickets/<id>/<folder>/<name>).
+"""The ONE reader for a file inside a ticket's folder (.orch/tickets/<id>/<folder>/<name>) or a space's files.
 
 Used wherever a file a person or an agent could have tampered with is read and shown or sent (the phone view
 of proof files, the dashboard's Artifacts tab). The rules are enforced here and nowhere else:
@@ -49,6 +49,15 @@ def read_ticket_file(root: Path, tid: str, folder: str, name, max_bytes: int) ->
         return None
     head = [".orch", "tickets", tid, folder]
     return _read_parts(root, head, parts, max_bytes)
+
+
+def read_space_file(root: Path, sid: str, name, max_bytes: int) -> bytes | None:
+    """The bytes of .orch/spaces/<sid>/files/<name> (a to-do's file), by the same rules. The caller checked
+    `sid` and `name` (spaces._file)."""
+    parts = _parts(name)
+    if parts is None or len(parts) != 1 or _parts(sid) != [sid]:
+        return None
+    return _read_parts(root, [".orch", "spaces", sid, "files"], parts, max_bytes)
 
 
 def open_file_ref(root: Path, path: str, max_bytes: int) -> bytes | None:

@@ -222,7 +222,7 @@ def test_history_is_thirty_days_and_plain(ws):
     out = page.history_rows(ws)
     assert [(r["who"], r["text"]) for r in out] == [
         ("A helper", "B: turned off"),
-        ("Usage", "A: switched to B (week 97% of 98%)"),
+        ("Usage", "Switched to B (week 97% of 98%)"),
     ]
 
 
@@ -288,8 +288,8 @@ def test_history_folds_only_neighbours_with_the_same_line(ws):
     assert [(r["who"], r["text"], r["count"]) for r in out] == [
         ("A helper", "P3: limit 50%", 1),
         ("You", "P3: limit 50% (b)", 2),  # only the reason differs: one line, the newest reason
-        ("Usage", "P3: switched to P3", 1),
-        ("Usage", "P2: switched to P2", 1),  # another pair of accounts: not folded
+        ("Usage", "Switched to P3", 1),
+        ("Usage", "Switched to P2", 1),  # another pair of accounts: not folded
     ]
 
 
@@ -368,6 +368,23 @@ def test_left_counts_against_the_own_limit_the_card_shows():
 # ---------------------------------------------------------------- the page server
 
 
+@pytest.fixture(autouse=True)
+def _vouch_key(monkeypatch):
+    """The workspace's private vouch key, without a real key folder (its own tests: test_vouched_for in core)."""
+    from orch import pagesession
+
+    monkeypatch.setattr(
+        pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30
+    )
+
+
+def _reader(ws):
+    """What the dashboard sends for a signed-in person who only reads."""
+    from orch import pagesession
+
+    return {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(ws)}
+
+
 @pytest.fixture
 def served(ws):
     model = {"accounts": [], "switcher": False, "warnings": ["The account switcher is not installed."]}
@@ -388,8 +405,17 @@ def _get(port, path, headers=None):
         return e.code, e.read(), dict(e.headers)
 
 
-def test_server_serves_page_model_and_kit_only(served):
-    code, body, hdr = _get(served, "/api/page")
+def test_reads_need_the_dashboards_word_on_this_computer_too(served, ws):
+    """ORCH-4975: a program on this computer sets Host and Sec-Fetch-Site freely; only the vouch opens /api/."""
+    for path in ("/api/page", "/api/page?fresh=1", "/api/whatif?verb=x&target=y"):
+        code, body, _ = _get(served, path)
+        assert code == 403 and body.startswith(b"Sign in to "), path
+        assert _get(served, path, {"X-Orch-Reader": "guess", "X-Orch-Person": "guess"})[0] == 403, path
+        assert _get(served, path, _reader(ws))[0] != 403, path
+
+
+def test_server_serves_page_model_and_kit_only(served, ws):
+    code, body, hdr = _get(served, "/api/page", _reader(ws))
     assert code == 200 and json.loads(body)["schema"] == "orch.usage-page/1"
     assert "default-src 'self'" in hdr["Content-Security-Policy"]
     code, body, _ = _get(served, "/", {"X-Forwarded-Prefix": "/addon/usage"})
@@ -411,7 +437,7 @@ def test_page_loads_the_frame_code_first(served):
     assert code == 200 and b"X-Orch-Frame" in body
 
 
-def test_server_only_reads_and_proves_its_start(served):
+def test_server_only_reads_and_proves_its_start(served, ws):
     req = urllib.request.Request(f"http://127.0.0.1:{served}/api/page", data=b"{}", method="POST")
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req, timeout=5)
@@ -419,9 +445,9 @@ def test_server_only_reads_and_proves_its_start(served):
     code, body, _ = _get(served, "/ready?c=" + "0" * 32)
     assert code == 200 and set(json.loads(body)) == {"pid", "mac"}
     assert _get(served, "/ready?c=xyz")[0] == 404
-    code, _, _ = _get(served, "/api/page", {"Host": "evil.test"})
+    code, _, _ = _get(served, "/api/page", {**_reader(ws), "Host": "evil.test"})
     assert code == 403
-    code, _, _ = _get(served, "/api/page", {"Sec-Fetch-Site": "cross-site"})
+    code, _, _ = _get(served, "/api/page", {**_reader(ws), "Sec-Fetch-Site": "cross-site"})
     assert code == 403
 
 

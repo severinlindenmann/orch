@@ -425,6 +425,13 @@ def _setup(rest: list[str]) -> tuple[int, str]:
     return (0, "The browser is ready.") if r.returncode == 0 else (2, "The browser download did not finish.")
 
 
+def _setup_row() -> dict:
+    """This add-on's row in `orch doctor workspace` (ORCH-4729). Read only."""
+    ok = _downloaded()
+    fact = "Its program is downloaded." if ok else "Its program is not downloaded yet."
+    return {"ok": ok, "fact": fact, "next": None if ok else "Run: orch browse setup"}
+
+
 def _view() -> dict:
     """An empty add-on view (contracts/addon-view.schema.json): the dashboard draws the Browser page natively."""
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -451,6 +458,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if cmd == "setup":
             code, out = _setup(rest)
+        elif cmd == "setup-check":
+            code, out = 0, json.dumps(_setup_row())
         elif cmd == "view":  # the dashboard's tab: it draws the browsers itself (panel "browser", ORCH-1494)
             code, out = 0, json.dumps(_view())
         else:
