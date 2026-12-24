@@ -75,7 +75,7 @@ test('UI.shortGroup: header with count, rows with number, title, fact and one si
   assert.equal(all(folded).find(n => n.tagName === 'BUTTON').attrs['aria-expanded'], 'false');
 });
 
-// the Tickets page: a phone-only list beside the wide-only table
+// the Tickets page: the short list (phone, narrow page area); the table is not drawn then (ORCH-5752)
 const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false), setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {}, dataset:{}, append(...k) { this.children.push(...k); }});
 function listCtx(list, extra = {}) {
   const groups = [];
@@ -98,7 +98,7 @@ test('phone list: groups as short rows, the state mark on the right (never a but
   ];
   const {c, groups} = listCtx(list);
   const out = c.phoneList(list);
-  assert.match(out.attrs.className, /phone-only/);
+  assert.equal(out.attrs.className, 'short-list', 'the page draws it only where it is the list, so no width hides it');
   assert.deepEqual(groups.map(g => g.title), ['Needs you', 'Working', 'Backlog']);
   const need = groups[0].rows[0];
   assert.equal(need.key, 'WS-1');
@@ -123,10 +123,9 @@ test('phone list: a long group shows 8 rows and "n more"; a folded group no rows
   assert.equal(groups[0].folded, true);
 });
 
-test('the table is wide-only with the phone list beside it; the List/Board switch and the Board show on the phone too (ORCH-240)', () => {
-  assert.match(listSrc, /className:'table-wrap wide-only'/);
+test('the table or the phone list is drawn, never both (ORCH-5752); the List/Board switch and the Board show on the phone too (ORCH-240)', () => {
   assert.match(listSrc, /className:'view-toggle', role:'group'/);
-  assert.match(listSrc, /fragment\(ticketTable\(visible\), bulkBar\(visible\), window\.UI\?\.shortGroup \? phoneList\(visible\) : null\)/);
+  assert.match(listSrc, /narrow \? phoneList\(visible\) : fragment\(ticketTable\(visible\), bulkBar\(visible\)\)/);
   assert.match(listSrc, /h\('div', \{'data-key':'board-wide'\}, board\(\)\)/);
 });
 

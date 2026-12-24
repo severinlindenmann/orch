@@ -1201,7 +1201,7 @@ function ticketTable(visible) {
       h('th', {className:'numeric'}, h('span', {className:'meta'}, window.DashHelpers.spendWords(total) || '–')), h('th', {colSpan:3})));
   }
   const heads = [[searchHead(unfiltered() ? Math.max(0, workCount() - (ticketSpaces ? 0 : spacesHidden())) : visible.length), ''], ['Due', ''], ['Tasks', ''], ['Time · cost', 'numeric'], ['Last change', ''], ['State', '']];
-  return h('div', {className:'table-wrap wide-only', 'data-key':'ticket-table'}, h('table', {className:'ticket-table'},
+  return h('div', {className:'table-wrap', 'data-key':'ticket-table'}, h('table', {className:'ticket-table'},
     h('thead', {}, h('tr', {}, pickAll(visible), heads.map(([label, cls]) => h('th', {scope:'col', className:cls || null}, label)), h('th', {scope:'col'}, h('span', {className:'sr-only'}, 'Actions')))),
     h('tbody', {}, body)));
 }
@@ -1337,9 +1337,9 @@ function shortFact(t, row) {
 }
 // The one thing on the right of a compact row: the state mark (O-15 C, W-022 C), never a button.
 function shortSide(t) { return ticketMark(t); }
-// W-022 C: `always` = the page area is under 900 px wide (a panel beside it, a small window): these rows are
-// the list then, at any screen width, and the table is not drawn.
-function phoneList(visible, always = false) {
+// W-022 C: drawn when the page area is under 900 px wide (a phone, a panel beside it, a small window), at any screen
+// width; the table is not drawn then.
+function phoneList(visible) {
   const rel = shelfReleases(visible), groups = ticketGroups(visible.filter(t => !rel.inRelease.has(t.id))), out = [];
   releaseFolds(rel.groups);
   const order = [...rel.groups, ...groupOrder().map(status => groups.find(g => g.status === status))];
@@ -1371,7 +1371,7 @@ function phoneList(visible, always = false) {
   }
   const more = searchMore();
   if (more) out.push(moreMark('phone-search', 0, more));
-  return h('div', {className:(always ? '' : 'phone-only ') + 'short-list', 'data-key':'ticket-short'}, out);
+  return h('div', {className:'short-list', 'data-key':'ticket-short'}, out);
 }
 /* ORCH-1081 (owner picked draft C, 20 Nov): the Calendar layout. Month = the weeks as rows (Mon-Fri and one Weekend
    cell; this week tallest, past weeks only "1 done"), Week = one full-width row per day with readable cards. Late
@@ -1528,17 +1528,19 @@ function list() {
   if (ticketView === 'board' && tickets().length) return fragment(top, h('div', {'data-key':'board-wide'}, board()));
   if (ticketView === 'calendar' && tickets().length) return fragment(top, calendarView(visible));
   // W-022 C: under 900 px of page area the list is the compact rows (name, one line of state, the state mark at the
-  // right edge), never a table that scrolls sideways
+  // right edge), never a table that scrolls sideways. One form only (ORCH-5752): the other one, drawn and hidden, made
+  // every open and every refresh of the list twice as long.
   const narrow = pageNarrow() && !!window.UI?.shortGroup;
-  return fragment(top, narrow ? phoneList(visible, true) : fragment(ticketTable(visible), bulkBar(visible), window.UI?.shortGroup ? phoneList(visible) : null));
+  return fragment(top, narrow ? phoneList(visible) : fragment(ticketTable(visible), bulkBar(visible)));
 }
 // The width of the page area (the window less the menu and a panel beside it). The list is drawn again when the
 // area crosses 900 px (a panel opens, the menu folds, the window is resized): only then, so nothing loops.
+// An area that has no width yet (not laid out) counts as wide as the window.
 const LIST_NARROW = 900;
 let narrowShown = false, narrowWatch = null;
 function pageNarrow() {
   const area = typeof document === 'object' && document.getElementById ? document.getElementById('content') : null;
-  const narrowNow = () => { const w = area?.clientWidth || 0; return w > 0 && w < LIST_NARROW; };
+  const narrowNow = () => { const w = area?.clientWidth || globalThis.innerWidth || 0; return w > 0 && w < LIST_NARROW; };
   if (area && !narrowWatch && typeof ResizeObserver === 'function') {
     narrowWatch = new ResizeObserver(() => {
       if (narrowNow() !== narrowShown && String(location.hash || '').split('?')[0] === '#tickets' && ticketView === 'list') render();
