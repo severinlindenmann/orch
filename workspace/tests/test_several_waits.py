@@ -199,3 +199,39 @@ def test_an_older_orch_that_clears_the_wait_never_brings_the_waits_back(proj, ru
     tickets.apply_op(proj, tid, lambda x: x.update(status="active"), by="agent:claude")
     assert tickets.agent_stopped(proj, tid, "agent:claude") is True
     assert tickets.load(proj, tid)["status"] == "ready"
+
+
+# -- ORCH-5473: a question never takes the ticket's other waits ---------------------------------------------
+
+
+def _ask_and_answer(run, tid):
+    assert run("ask", tid, "Blue or red?", "--option", "Blue", "--option", "Red")[0] == 0
+    code, shown, _ = run("ticket", "show", tid)
+    code, _, err = run("answer", tid, "q1", "Blue")
+    assert code == 0, err
+    return shown
+
+
+def test_an_answer_wakes_it_and_the_other_waits_stay(proj, run, new_ticket):
+    tid = new_ticket("x")
+    assert run("wait", tid, "--on", "external:other")[0] == 0
+    assert run("wait", tid, "--until", LATER, "--also")[0] == 0
+    assert "Also waiting on external other; until " in _ask_and_answer(run, tid)
+    t = tickets.load(proj, tid)
+    assert t["status"] == "ready" and t["waiting_on"] is None and _kinds(t) == ["external", "time"]
+    assert any("it still waits on external other; until " in h["text"] for h in t["history"])
+    assert "Waits again after this run on external other; until " in run("ticket", "show", tid)[1]
+    tickets.apply_op(proj, tid, lambda x: x.update(status="active"), by="agent:claude")
+    assert tickets.agent_stopped(proj, tid, "agent:claude") is True  # the run that read the answer ended
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "time", "until": LATER}
+    assert _kinds(t) == ["external", "time"]
+
+
+def test_a_question_keeps_the_one_wait_the_ticket_had(proj, run, new_ticket):
+    tid = new_ticket("x")
+    assert run("wait", tid, "--until", LATER)[0] == 0
+    assert "Also waiting until " in _ask_and_answer(run, tid)
+    t = tickets.load(proj, tid)
+    assert t["status"] == "ready" and _kinds(t) == ["time"]
+    assert any("it still waits until " in h["text"] for h in t["history"])
