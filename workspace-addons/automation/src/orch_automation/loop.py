@@ -885,7 +885,9 @@ class Scheduler:
                     f"Input waiting on this ticket could not start a helper after "
                     f"{QUEUED_TRIES} tries. It stays queued.",
                 )
-                self.fail(tid, f"the helper could not be started for the waiting input ({QUEUED_TRIES} tries)")
+                self.fail(
+                    tid, f"the helper could not be started for the waiting input ({QUEUED_TRIES} tries)"
+                )
         return started
 
     def chat_stub(self) -> list[dict]:
