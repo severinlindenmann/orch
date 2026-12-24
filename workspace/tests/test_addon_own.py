@@ -464,3 +464,20 @@ def test_its_rule_area_gives_its_line_and_its_past(ws, run):
     rulelog.import_past(ws)  # a read may have taken its older changes in already: once either way
     rows = rulelog.read(ws, limit=50)
     assert [r.get("imported") for r in rows if r.get("what") == "Colour off"] == [True], rows
+
+
+def test_a_folder_or_link_with_a_file_manager_name_is_still_checked(ws, run):
+    folder = _on(run, ws)
+    hidden = folder / "Thumbs.db"
+    hidden.mkdir()
+    (hidden / "extra.py").write_text("x = 1\n", encoding="utf-8")
+    assert "Thumbs.db/extra.py" in addonsnap.read_tree(folder)
+    assert addonown.state(ws, "printer") == "changed"
+    (hidden / "extra.py").unlink()
+    hidden.rmdir()
+    try:
+        (folder / ".DS_Store").symlink_to(folder / "main.py")
+    except OSError:
+        pytest.skip("no symlinks here")
+    with pytest.raises(Refused, match="link or a special file"):
+        addonsnap.read_tree(folder)

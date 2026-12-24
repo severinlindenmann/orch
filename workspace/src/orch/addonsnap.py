@@ -27,12 +27,7 @@ MAX_TOTAL = 25 * 1024 * 1024
 
 
 def _skip(rel: tuple[str, ...]) -> bool:
-    return (
-        rel[0] in SKIP_TOP
-        or rel[0].endswith(".egg-info")
-        or "__pycache__" in rel
-        or rel[-1].lower() in SKIP_FILES
-    )
+    return rel[0] in SKIP_TOP or rel[0].endswith(".egg-info") or "__pycache__" in rel
 
 
 def read_tree(folder: Path) -> dict[str, bytes]:
@@ -56,6 +51,8 @@ def read_tree(folder: Path) -> dict[str, bytes]:
             if stat.S_ISDIR(mode):
                 walk(Path(e.path), r)
             elif stat.S_ISREG(mode):
+                if e.name.lower() in SKIP_FILES:  # only an ordinary file: a folder or link so named counts
+                    continue
                 if len(files) >= MAX_FILES:
                     raise Refused("This add-on folder has too many files to check.")
                 data = saferead.read_private(base, "/".join(r), MAX_FILE)
