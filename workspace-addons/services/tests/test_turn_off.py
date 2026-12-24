@@ -161,7 +161,7 @@ def test_orch_uninstall_names_a_service_left_by_the_addon_that_was_turned_off_be
     core, fake, monkeypatch, capsys
 ):
     """ORCH-5502: `orch addon remove services` drops the consent, and an add-on that is off is never run, so
-    `orch uninstall` did not ask it: exit 0, the service still installed and starting at sign-in, not a word.
+    `orch uninstall` did not ask it: exit 0, the service still installed and starting with the computer, not a word.
     Now turning it off names what stays, and the uninstall refuses with that name and the one next step, before
     anything changed. Turned on again, the uninstall takes the service away as before."""
     proj, run = core
