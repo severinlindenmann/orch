@@ -11,8 +11,9 @@ A recorder is a way in (ways.py) with part = "meetings" and two actions:
               "pending" (optional): calls not finished yet (being transcribed, or a plain problem), shown as is
     meeting   stdin {"action": "meeting", "values": {"ref", "rev", "cursor"}}
               stdout {"rev", "summary", "steps": [{"text", "who", "due"}], "transcript": [{"who", "at", "text"}],
-                      "next": "<cursor>" | null}
-              one page; summary and steps on the first page only; the same rev on every page
+                      "next": "<cursor>" | null, "cut_at"}
+              one page; summary and steps on the first page only; the same rev on every page. "cut_at" (optional,
+              first page): the recording breaks off there (a clock like "at"), so the transcript is a part only
 
 Consent (Swiss Criminal Code art. 179bis ff.): nothing of a meeting but its title, time and people is read until the
 person said that everyone on the call agreed before the recording started. A "no" means it is never read; it stays
@@ -215,7 +216,7 @@ def _pending_row(row, name: str) -> dict | None:
 def _fetch(root: Path, way: str, ref: str, rev: str) -> dict:
     """Every page of one meeting at one rev. A rev that changes between pages starts over once."""
     for _attempt in range(2):
-        cursor, pages, summary, steps, lines, got_rev = None, 0, "", [], [], None
+        cursor, pages, summary, steps, lines, got_rev, cut_at = None, 0, "", [], [], None, ""
         while True:
             pages += 1
             if pages > MAX_PAGES:
@@ -228,6 +229,7 @@ def _fetch(root: Path, way: str, ref: str, rev: str) -> dict:
                 break  # it changed while we read it: start over
             if pages == 1:
                 summary = _clean(page.get("summary"), 8000)
+                cut_at = _line(page.get("cut_at"), 32)
                 raw_steps = page.get("steps") if isinstance(page.get("steps"), list) else []
                 steps = [s for s in (_step(x) for x in raw_steps[:MAX_STEPS]) if s]
             for x in page.get("transcript") if isinstance(page.get("transcript"), list) else []:
@@ -243,7 +245,13 @@ def _fetch(root: Path, way: str, ref: str, rev: str) -> dict:
                 raise Refused(f"The transcript has more than {MAX_LINES} lines.")
             nxt = page.get("next")
             if nxt in (None, ""):
-                return {"rev": got_rev, "summary": summary, "steps": steps, "transcript": lines}
+                return {
+                    "rev": got_rev,
+                    "summary": summary,
+                    "steps": steps,
+                    "transcript": lines,
+                    "cut_at": cut_at,
+                }
             if not isinstance(nxt, str) or len(nxt) > 256 or nxt == cursor:
                 raise Refused("The recorder gave a page marker that cannot be followed.")
             cursor = nxt
@@ -351,6 +359,8 @@ def pickup(root: Path) -> dict:
                     "transcript": got["transcript"],
                     "arrived": store.now(),
                 }
+                if got["cut_at"]:  # a whole recording's file looks as before
+                    m["cut_at"] = got["cut_at"]
                 with _locked(root):
                     data = seen(root)
                     if data.get(key, {}).get("state") not in ("agreed", "stuck"):
@@ -472,6 +482,17 @@ def set_summary(root: Path, mid: str, summary: str, steps: list[dict], by: str, 
         return m
 
 
+def cut_words(m: dict) -> str:
+    """A meeting whose recording breaks off says so wherever it is read (ORCH-5498), in orch Companion's own
+    words; "" for a whole one. Without it a part of a meeting reads as the whole one."""
+    at = _line(m.get("cut_at"), 32)
+    if not at:
+        return ""
+    return (
+        f"The recording breaks off at {at}. What comes after it could not be read, so it is not in this transcript."
+    )
+
+
 def as_markdown(m: dict, with_transcript: bool, note: str) -> str:
     when = (
         f"{m.get('started', '')[:16].replace('T', ' ')} · {m.get('minutes') or 0} min · {m.get('source', '')}"
@@ -479,6 +500,8 @@ def as_markdown(m: dict, with_transcript: bool, note: str) -> str:
     out = [f"<!-- {note} From Personal > Meetings: {m['id']} -->", "", f"# {m['title']}", "", when]
     if m.get("people"):
         out.append("With: " + ", ".join(m["people"]))
+    if cut_words(m):
+        out += ["", f"_{cut_words(m)}_"]
     out += ["", "## Summary", "", m.get("summary") or "No summary yet."]
     if m.get("steps"):
         out += ["", "## Next steps", ""]

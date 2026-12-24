@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import stat
@@ -142,8 +143,20 @@ def _call(folder, making=None):
     return row, "failed" if t.get("state") == "failed" else "waiting", problem, None
 
 
+def _cut(t) -> float | None:
+    """Where the recording breaks off (transcript.json `cut_at`, seconds; ORCH-3800). None: it is whole."""
+    c = t.get("cut_at")
+    if isinstance(c, bool) or not isinstance(c, (int, float)) or not math.isfinite(c) or c < 0:
+        return None
+    return float(c)
+
+
 def _rev(t) -> str:
-    return hashlib.sha256(json.dumps(t.get("lines"), sort_keys=True).encode()).hexdigest()[:16]
+    body = json.dumps(t.get("lines"), sort_keys=True)
+    cut = _cut(t)
+    if cut is not None:  # a whole recording keeps the rev it had
+        body += f"\ncut {cut}"
+    return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
 def _at(seconds) -> str:
@@ -204,8 +217,10 @@ def meeting(values: dict) -> dict:
         start = max(0, int(values.get("cursor") or 0))
     except (TypeError, ValueError):
         start = 0
+    cut = _cut(t)
     return {
         "rev": _rev(t),
+        "cut_at": _at(cut) if cut is not None else "",
         "summary": "",
         "steps": [],
         "transcript": [

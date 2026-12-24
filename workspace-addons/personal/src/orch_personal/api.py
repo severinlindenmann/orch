@@ -505,6 +505,7 @@ def meetings_show(root: Path, who: Who, mid: str) -> dict:
         "summary_by": m.get("summary_by"),
         "steps": m.get("steps") or [],
         "transcript": m.get("transcript") or [],
+        "cut_words": meetings_mod.cut_words(m),
         "consent": m.get("consent"),
         "data_note": MEETING_NOTE,
         "tickets_using": sorted(
