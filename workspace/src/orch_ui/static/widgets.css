@@ -4547,6 +4547,10 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .swipe .swipe-opts.rows .swipe-opt,.swipe-card .swipe-opts.rows .swipe-opt{display:flex;flex-direction:row;align-items:center;gap:var(--s3);width:100%;padding:var(--s3);background:none;border:0;border-radius:var(--radius-card);box-shadow:none;cursor:pointer}
 .swipe-opts.rows .swipe-opt:hover{background:var(--surface-2)}
 .swipe-opts.rows .swipe-opt[aria-pressed=true]{box-shadow:none}
+/* ORCH-5119: the focus ring wins over the row's plain look and over the picked mark */
+.swipe .swipe-opts.rows .swipe-opt:focus-visible,.swipe-card .swipe-opts.rows .swipe-opt:focus-visible,.swipe-opt[aria-pressed=true]:focus-visible{box-shadow:var(--focus-ring)}
+/* a control reached with Tab scrolls clear of the pinned answer bar; UI.swipeDeck measures the bar's room */
+.swipe>:is(.swipe-top,.swipe-stage) :is(a,button,summary,input,textarea,select,[tabindex]){scroll-margin-bottom:calc(var(--swipe-bar-room,0px) + var(--s2))}
 .swipe-opts.rows .opt-letter{align-self:flex-start;width:24px;height:24px}
 .opt-body{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .swipe-opts.rows .opt-h{flex-direction:row;flex-wrap:wrap;width:auto;font-size:14px;line-height:20px}
