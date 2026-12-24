@@ -35,13 +35,13 @@ module.exports = {
       return id;
     };
     // one question, the tool answer with its app (as orch's door writes it), the helper's reply
-    let chat = '', n = 0;
+    let chat = '', asked = '', n = 0;
     const talk = async (words, html, domains, title = 'Open deals') => {
       if (!chat) { await page.locator('.chat-page [data-hc="new"]').first().click(); await page.locator('.chat-page .chat-start').waitFor(); }
       await page.locator('.chat-page textarea[data-thread]').fill(words);
       await act('chat.say', () => page.locator('.chat-page [data-key="send"]').click());
       const s = await until(x => (x.chat?.messages || []).some(m => m.text === words), 'the question');
-      chat = s.chat.messages.find(m => m.text === words).chat;
+      ({ chat, id: asked } = s.chat.messages.find(m => m.text === words));
       const id = String(Date.now()).padStart(19, '0') + String(n++) + '-' + crypto.randomBytes(4).toString('hex');
       put(path.join('mcp-answers', s.chat.ticket), id + '.json', JSON.stringify({ at: new Date().toISOString().slice(0, 19) + 'Z', run: 'r1', server: 'crm', tool: 'deals', title,
         app: keep(html, domains), input: { month: 'December' }, result: { content: [{ type: 'text', text: '14 open deals' }] } }));
@@ -144,6 +144,15 @@ module.exports = {
     await open('#chat/' + chat);
     await reload();
     for (const id of [a, b]) await app(id).locator('#t').filter({ hasText: '14 open deals' }).waitFor({ timeout: 20000 });
+    // ---- Try again: the new answer is "2 of 2"; one arrow back stands the first answer, with its app
+    await inside().evaluate(() => { window.kept = 'same page'; });
+    await act('chat.again', () => page.locator('.chat-page .msg-actions.newest [data-hc="again"]').click());
+    orch('chat', 'reply', 'Another answer: 14 deals, 3 of them new.', '--reply-to', asked);
+    await page.locator('.msg-versions', { hasText: '2 of 2' }).waitFor({ timeout: 20000 });
+    must(!(await card(b).count()), 'the second answer shows the app of the first');
+    await kept('after Try again');
+    await page.locator('.msg-versions [data-hc="ver"][data-to="0"]').click();
+    await app(b).locator('#t').filter({ hasText: '14 open deals' }).waitFor({ timeout: 20000 });
     const c = await talk('And on a map?', APP, ['https://cdn.crm.example.com', 'https://maps.example.com']);
     const again = await ask(c).innerText();
     must(again.includes('CRM’s app wants a new address') && /maps\.example\.com\s+New/.test(again) && !/cdn\.crm\.example\.com\s+New/.test(again), 'the new address is not named: ' + again);
