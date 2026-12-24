@@ -99,6 +99,56 @@ pub async fn serve(
     Ok(())
 }
 
+/// A file this young may belong to an upload that is about to store its row.
+const LEFTOVER_AFTER: Duration = Duration::from_secs(3600);
+
+/// Removes files no row names: a restart between writing a file and storing its row leaves one behind, and the
+/// purge lists files from the database, so it never finds it (ORCH-5032). Only plain files older than an hour; a
+/// lookup that fails keeps the file. Returns how many went and their bytes.
+pub fn sweep_leftover_files(app: &state::App, now: std::time::SystemTime) -> (usize, u64) {
+    let folders = [
+        (
+            app.cfg.data_dir.join("blobs"),
+            "SELECT EXISTS(SELECT 1 FROM blobs WHERE id=?1)",
+        ),
+        (
+            app.cfg.data_dir.join("mac-blobs"),
+            "SELECT EXISTS(SELECT 1 FROM mac_blobs WHERE id=?1)",
+        ),
+    ];
+    let (mut files, mut bytes) = (0, 0);
+    for (dir, named) in folders {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue; // no Mac has sent a file yet
+        };
+        for entry in entries.flatten() {
+            // of the entry itself: a link is never followed
+            let Ok(meta) = entry.metadata() else { continue };
+            let old = meta
+                .modified()
+                .ok()
+                .and_then(|m| now.duration_since(m).ok())
+                .is_some_and(|age| age > LEFTOVER_AFTER);
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !meta.is_file() || !old {
+                continue;
+            }
+            let has_row = app
+                .db
+                .lock()
+                .unwrap()
+                .query_row(named, [&name], |r| r.get::<_, bool>(0));
+            if matches!(has_row, Ok(false)) && std::fs::remove_file(entry.path()).is_ok() {
+                files += 1;
+                bytes += meta.len();
+            }
+        }
+    }
+    (files, bytes)
+}
+
 pub fn spawn_purge(app: state::AppState) {
     tokio::spawn(async move {
         loop {
@@ -149,6 +199,14 @@ pub fn spawn_purge(app: state::AppState) {
             })
             .await;
             speech::purge(&app.cfg.data_dir, util::now(), store::RETENTION_SECS);
+            let a = app.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let (files, bytes) = sweep_leftover_files(&a, std::time::SystemTime::now());
+                if files > 0 {
+                    tracing::info!("removed {files} files without a row ({bytes} bytes)");
+                }
+            })
+            .await;
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });
