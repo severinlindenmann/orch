@@ -410,7 +410,23 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  click([...toasts.at(-1).querySelectorAll('button')].find(b=>b.textContent==='Undo'));await wait();await wait();
  check('ORCH-3440 Undo puts back only its own switch',()=>assert.deepEqual([w.portalDemo.rules[0].text,w.portalDemo.rules[0].delegate,w.portalDemo.rules[0].start],[true,false,false]));
  w.portalDemo.rules=[];
- check('P-004 absent address leaves peer link hidden',()=>assert.equal(d.querySelector('#other-portal').hidden,true));
+ check('ORCH-5655 the page the server sends has no link to another admin page and no code for one',()=>{assert.equal(d.querySelector('#other-portal'),null);assert.doesNotMatch(html,/other-portal|admin-url/)});
+ // ORCH-5655: a read that failed shows an error line with Try again, never the text of an empty list.
+ {const failing=new Set(['/problems','/messages/busiest']),real=w.fetch,cell=()=>d.querySelector('tr[data-list-row='+w.portalDemo.groups[0].id+'] td[data-label="Messages inside the group"]').textContent;
+  w.fetch=async(url,...rest)=>failing.has(new w.URL(url,w.location.href).pathname.replace('/admin/api',''))?{status:500,ok:false,text:async()=>'{}'}:real(url,...rest);
+  w.portalDemo.problems[0].status='new';await go('overview');
+  check('ORCH-5655 overview: reports that could not be read are an error row with Try again, not "Nothing needs you."',()=>{const n=d.querySelector('#needs'),row=n.querySelector('[data-load-error=problems]');assert.ok(row,'error row');
+   assert.match(row.textContent,/Problem reports could not be loaded/);assert.match(row.textContent,/Something went wrong on our side/);assert.ok(byText(row,'button','Try again'));assert.doesNotMatch(n.textContent,/Nothing needs you/)});
+  check('ORCH-5655 overview: a busiest list that could not be read is an error with Try again, not "No messages this week."',()=>{const c=[...d.querySelectorAll('#app section.card')].find(x=>x.querySelector('h2')?.textContent==='Busiest links');
+   assert.match(c.textContent,/Busiest links could not be loaded/);assert.ok(byText(c,'button','Try again'));assert.doesNotMatch(c.textContent,/No messages this week/)});
+  failing.clear();click(byText(d.querySelector('[data-load-error=problems]'),'button','Try again'));await wait();await settle();
+  check('ORCH-5655 overview: Try again reads both again',()=>{assert.equal(d.querySelector('[data-load-error]'),null);assert.doesNotMatch(text(),/could not be loaded/);assert.match(d.querySelector('#needs').textContent,/1 new problem report/);assert.match(text(),/Marketing → Studio/)});
+  failing.add('/rules');w.portalDemo.groups[0].talk=false;await go('groups');
+  check('ORCH-5655 groups: links that could not be read are an error line with Try again, and no group says "No"',()=>{const e=d.querySelector('[data-load-error=links]');assert.ok(e,'error line');assert.match(e.textContent,/The links between workspaces could not be loaded/);
+   assert.ok(byText(e,'button','Try again'));assert.equal(cell(),'Not loaded')});
+  failing.clear();click(byText(d.querySelector('[data-load-error=links]'),'button','Try again'));await wait();await settle();
+  check('ORCH-5655 groups: Try again reads the links again',()=>{assert.equal(d.querySelector('[data-load-error]'),null);assert.equal(cell(),'None')});
+  w.portalDemo.groups[0].talk=true;w.fetch=real}
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));

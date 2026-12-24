@@ -1,7 +1,6 @@
 /* Demo data for the real relay portal. No request leaves this in-memory fixture. */
 (() => {
  const options=new URLSearchParams(location.search);
- if(options.has('peer'))document.querySelector('meta[name="publish-admin-url"]').content=new URL('../publish/portal.html',location.href).href;
  const stamp='2026-11-28T12:00:00Z';
  const state={
   workspaces:[{id:'ws_demo_a',name:'Marketing',group:'g_work',online:true,unread:0,last_seen:stamp,last_contact:stamp,days_left:30,idle_warning:false,unlinked_at:null,tags:[],orch_version:'33',dashboard_url:'https://marketing.example.com',dashboard_urls:['https://marketing.example.com','https://marketing.example.com:8443'],web_app:{on:true,by:'admin',at:stamp,off_here:false,url:'https://relay.example/app'},mac:{on:true,by:'admin',at:stamp,workspace_on:true},people_with_right:2},{id:'ws_demo_b',name:'Studio',group:'g_private',online:false,unread:1,last_seen:stamp,last_contact:stamp,days_left:2,idle_warning:true,unlinked_at:null,tags:[],web_app:{on:false,by:null,at:null,off_here:false,url:'https://relay.example/app'},mac:{on:false,by:null,at:null,workspace_on:false},people_with_right:1}],
