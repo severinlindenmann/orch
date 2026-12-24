@@ -632,7 +632,9 @@ def _why(e, root):
     if isinstance(e, repo.Refused):
         return str(e)
     if isinstance(e, PermissionError) and e.filename and repo.safe(root, "") in Path(e.filename).parents:
-        name = Path(e.filename).name
+        from .act import plain
+
+        name = plain(Path(e.filename).name)  # a file name may hold control characters
         return f"orch is not allowed to read a file of this workspace: {name}. Allow it, then try again."
     if isinstance(e, PermissionError):
         return "orch is not allowed to use the copy's folder. Allow it in the computer's privacy settings, or pick another folder."

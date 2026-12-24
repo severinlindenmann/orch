@@ -92,3 +92,9 @@ def test_a_refused_file_is_said_in_plain_words(work, monkeypatch, inside, says):
     with pytest.raises(repo.Refused, match=says):
         safecopy.run(work[0], NOW + DAY)
     assert says in safecopy.status(work[0])["problem"]
+
+
+def test_a_file_name_never_reaches_the_terminal_raw(work):  # noqa: F811
+    path = work[0].resolve() / ".orch/tickets/a\x1b[2Jb\nc.json"
+    said = safecopy._why(PermissionError(13, "Permission denied", str(path)), work[0])
+    assert "read a file of this workspace" in said and said.isprintable()
