@@ -14,9 +14,10 @@ nothing is stored.
   ORCH-1741: a ticket in Review whose pull request the merge queue (or a working helper) still holds is not
   counted (its id is listed under "queue"), and a ticket's Check card gives way to its other card (an open
   question, a pull request to merge), so one ticket never shows two cards (`quiet`).
-  #2385: plus one per row of work that stopped (stuck.rows: a pull request left open, an idle helper, a stuck
-  ticket, a ticket the Reviewer was not sure about), as Home lists them; a "Reviewer not sure" row stands in
-  for that ticket's Check card, so the ticket is counted once.
+  #2385: plus one per row of work that stopped (stuck.rows: a pull request left open, an idle helper, a helper
+  that is gone with tasks open (ORCH-5709), a stuck ticket, a ticket the Reviewer was not sure about), as
+  Home lists them; a "Reviewer not sure" row stands in for that ticket's Check card, so the ticket is counted
+  once.
   ORCH-2431: a parked ticket (parked.py: in Backlog, or waiting on a time, a ticket or something outside) is
   never counted; it is In progress or Not started until it comes back.
   ORCH-4412: an item of a ticket in a Space carries that Space (`space`, read from the ticket, so a ticket
@@ -44,7 +45,14 @@ WONT_DO = "won't do"  # the one word for a task that will not be done (never "sk
 HELPER_STATES = ("working", "starting", "you", "waiting", "idle", "stuck", "limit")
 WORKING = ("working", "starting")  # what "N working" counts
 # the needs rows of work that stopped (stuck.rows); each is one of the needs-you number (#2385)
-STOPPED_KINDS = ("helper:unmerged", "helper:idle", "helper:permission", "helper:failing", "reviewer:unsure")
+STOPPED_KINDS = (
+    "helper:unmerged",
+    "helper:idle",
+    "helper:gone",  # ORCH-5709: a started ticket whose helper is gone with tasks open
+    "helper:permission",
+    "helper:failing",
+    "reviewer:unsure",
+)
 
 
 def _tasks(ticket: dict) -> list[dict]:

@@ -1055,10 +1055,12 @@ class Scheduler:
         holds, a run is still on record), the same waits are asked about again only after WAITS_AGAIN, not every
         pass. A failure never stops the pass. Returns the ids core started.
         ORCH-4787: the same call moves the line for a free helper place, so it is made on every pass while a
-        ticket stands in line (before, a free place could stay empty until the next full `orch run tend`)."""
+        ticket stands in line (before, a free place could stay empty until the next full `orch run tend`).
+        ORCH-5709: the same call continues a started ticket whose helper is gone with tasks open (core does it
+        once), so it is also made when a ticket looks like that (startwaits.stopped)."""
         try:
             rows = read_tickets(self.root) if rows is None else rows
-            due = sorted(startwaits.due(rows, now))
+            due = sorted(startwaits.due(rows, now)) + startwaits.stopped(self.root, rows, now)
             line = startwaits.line_waits(self.root, rows)
             self.line_moves = False
             if not due:
@@ -1077,7 +1079,7 @@ class Scheduler:
             woke = [
                 a["ticket"]
                 for a in acts or []
-                if isinstance(a, dict) and a.get("done") and a.get("action") == "wake"
+                if isinstance(a, dict) and a.get("done") and a.get("action") in ("wake", "continue")
             ]
             if due:
                 other = any(

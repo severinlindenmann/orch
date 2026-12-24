@@ -74,11 +74,14 @@ pub fn purge(c: &Connection) -> rusqlite::Result<usize> {
     c.execute(
         "DELETE FROM ticket_snaps WHERE seq NOT IN (SELECT seq FROM messages)",
         [],
-    )?;
-    c.execute(
-        "DELETE FROM fan_rows WHERE seq NOT IN (SELECT seq FROM messages)",
-        [],
     )
+    .and_then(|_| {
+        c.execute(
+            "DELETE FROM fan_rows WHERE seq NOT IN (SELECT seq FROM messages)",
+            [],
+        )
+    })
+    .inspect_err(|e| tracing::warn!("purge of the feed failed: {e}"))
 }
 
 /// Routes with workspace auth (public listener).

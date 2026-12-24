@@ -851,7 +851,8 @@
     }
    ],
    "good": [
-    "Chat is one conversation per workspace; a new day starts at 04:00."
+    "Chat is one conversation per workspace; a new day starts at 04:00.",
+    "A ticket has one chat: Live, its space, the Chat page and Review show the same conversation."
    ],
    "related": [
     "new-ticket"

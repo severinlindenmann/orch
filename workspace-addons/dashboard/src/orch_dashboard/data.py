@@ -920,6 +920,7 @@ def _shape_ticket(
     for k in ("checklist", "refs", "questions", "history"):
         if not isinstance(t.get(k), list):
             t[k] = []
+    mark_made_here(root, t)  # before any other mark: the stored line is proved
     _add_question_digests(t, root)
     t.pop("review_tip", None)  # only ever from the core's signed record (the ticket file is not)
     if t["status"] == "review":
@@ -936,6 +937,22 @@ def _shape_ticket(
     _mark_repeat(t)
     _mark_wait_workspace(root, t)
     return t
+
+
+def mark_made_here(root: Path, t: dict) -> list:
+    """`made_here: true` on a helper's chat line this computer wrote itself (orch.history.mark_made_here): only such
+    a line may offer Run here on a command (ORCH-4701). A mark the file brought is taken off here first, so without
+    the core, or with one that does not know the mark, no line has it (fail closed)."""
+    rows = t.get("history") if isinstance(t.get("history"), list) else []
+    t["history"] = [
+        {k: v for k, v in h.items() if k != "made_here"} if isinstance(h, dict) else h for h in rows
+    ]
+    try:
+        from orch import history
+    except ImportError:
+        return t["history"]
+    mark = getattr(history, "mark_made_here", None)
+    return mark(root, t) if mark is not None else t["history"]
 
 
 def _mark_wait_workspace(root: Path, t: dict) -> None:
@@ -1421,10 +1438,10 @@ def _space_lead(root: Path, sp: dict) -> dict | None:
     if st.get("id"):
         try:
             t = core.load(root, st["id"])
-            keep = ("at", "by", "text", "chat_message", "summary", "report")
+            keep = ("at", "by", "via", "text", "chat_message", "summary", "report", "made_here")
             lines = [
                 {k: x[k] for k in keep if k in x}
-                for x in history.lines(root, t)
+                for x in mark_made_here(root, {"id": t["id"], "history": history.lines(root, t)})
                 if isinstance(x, dict)
                 and (x.get("chat_message") is True or isinstance(x.get("report"), dict))
             ]

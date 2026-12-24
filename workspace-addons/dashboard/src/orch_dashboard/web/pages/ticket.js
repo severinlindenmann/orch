@@ -1866,7 +1866,7 @@ function ticketPhone(q) {
 }
 // ORCH-238 (owner, 17 Nov): what a person adds to a ticket (words, screenshots, files) reaches the helper in one path:
 // the files go on the ticket (`ticket.attach`), then the helper is told (`run.send`, and `run.start` when no helper is
-// on it; `ticket.changes` for a ticket in Review). Ticket chat, Review and the session panes send through it (O-07, 28 Nov:
+// on it; also in Review, ORCH-4701). Ticket chat, Review and the session panes send through it (O-07, 28 Nov:
 // the write box left the ticket's Overview).
 const TALK_SEND_MAX = 2000;  // run.send's limit (actions.MAX_TEXT)
 const TALK_TYPED_MAX = 1500;  // longer words go whole as a file (ORCH-4280, as New ticket's note.md): the message stays short
@@ -1921,10 +1921,7 @@ async function ticketTalkSend(tid, message) {
   if (!kept.ok) return kept;
   const text = ticketTalkText(message.text, kept.names);
   const partial = r => ({ok:false, dropFiles:files.length > 0, text:(files.length ? 'The files are on the ticket, but the helper was not told: ' : '') + talkFailed(r)});
-  if (t.status === 'review') {  // the same call as Send back: Ready, the note queued, a helper starts from it
-    const back = await act('ticket.changes', {ticket:tid, text});
-    return back.ok ? {ok:true, said:text, text:'Sent back to the helper with your note.'} : partial(back);
-  }
+  // ORCH-4701: also in Review a message is a message. Send back is its own button; the chat never moves the ticket.
   const sent = await act('run.send', {ticket:tid, text});
   if (!sent.ok) return partial(sent);
   const r = sent.state?.send_result;
