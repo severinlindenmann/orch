@@ -368,7 +368,34 @@ _TEXT_KEEP = (
     "proposal_result",
     "review_result",
 )
-_QUESTION_KEEP = ("card", "review", "round", "digest", "kind", "allow_question", "preview", "scope", "action")
+_QUESTION_KEEP = (
+    "card",
+    "review",
+    "round",
+    "digest",
+    "kind",
+    "allow_question",
+    "preview",
+    "previews",
+    "scope",
+    "action",
+)
+
+
+def takes_own_words(b: dict) -> bool:
+    """May the person answer this question in their own words (`request.free_text`, message-standard.md §6.2)?
+    Every plain question of a ticket (`q<n>`), as `orch answer` and the dashboard take them; never a review
+    round, a proposal or a permission (their options are the only answers that mean something)."""
+    labels = {str(o).lower() for o in b.get("options") or []}
+    permission = (
+        b.get("allow_question") or b.get("scope") or ("always" in labels and labels & {"once", "allow once"})
+    )
+    return bool(
+        re.fullmatch(r"q[0-9]{1,4}", str(b.get("question_id")))
+        and not b.get("review")
+        and not b.get("proposal")
+        and not permission
+    )
 
 
 def _decision_lines(b: dict) -> list[str]:
@@ -437,6 +464,8 @@ def to_person(root: Path, v1: dict) -> dict | None:
         keep = {k: b[k] for k in _QUESTION_KEEP if k in b}
         if keep:
             m["body"] = {**m["body"], **keep}
+        if takes_own_words(b):
+            m["request"]["free_text"] = True
         if lines := _decision_lines(b):  # the phone's request card shows summary and details only (ORCH-3055)
             m["details"] = "\n".join([*filter(None, [m.get("details")]), *lines])[:65536]
     elif v1.get("type") == "text" and "taken_back" in b:
@@ -877,6 +906,9 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
     text = by_id.get(str(a.get("option"))) if a.get("option") != "other" else a.get("text")
     if not isinstance(text, str) or not text.strip():
         return None
+    body = m.get("body") if isinstance(m.get("body"), dict) else {}
+    # Discard (message-standard.md §6.2): the same path as a Discard on the older route (relay._apply_discard)
+    discard = {"discard": True} if a.get("option") == "other" and body.get("discard") is True else {}
     return {
         "schema": "orch.msg/1",
         "id": m["id"],
@@ -890,6 +922,7 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
             "question_id": asked.get("question_id"),
             "answer": text,
             "answered_by": f"human:{m['from']}",
+            **discard,
         },
     }
 
@@ -925,7 +958,9 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
         owner_state(root, of, "answered", where, None, chat, tk)
         return "already answered here: the workspace's answer stands", None
     note, tid = relay._apply_answer(root, v1)
-    if tid:
+    if tid and v1["body"].get("discard"):  # closed without an answer: every place says why
+        owner_state(root, of, "taken_back", _where_of(m), tickets.DISCARDED, chat, tk)
+    elif tid:
         owner_state(root, of, "answered", _where_of(m), None, chat, tk)
     else:
         owner_state(root, of, "expired", "orch", not_accepted(note, _where_of(m)), chat, tk)
