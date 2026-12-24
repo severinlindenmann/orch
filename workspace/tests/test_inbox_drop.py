@@ -525,3 +525,14 @@ def test_today_is_the_day_on_this_computer_not_the_utc_day(monkeypatch):
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+def test_put_on_tickets_shows_the_last_seven_days(proj, starts, monkeypatch):
+    """The page says 7 days and Take back is refused after that; the list kept every item for good."""
+    r = _drop3(proj)
+    inbox_drop.put(proj, [r["batch"]], _ticket(proj, "Kitchen renovation"), by=ME, how="person")
+    now = datetime.now(UTC)
+    monkeypatch.setattr(inbox_drop, "_now", lambda: now + timedelta(days=6))
+    assert len(inbox_drop.listing(proj, "put")["groups"]) == 1
+    monkeypatch.setattr(inbox_drop, "_now", lambda: now + timedelta(days=8))
+    assert inbox_drop.listing(proj, "put")["groups"] == []
