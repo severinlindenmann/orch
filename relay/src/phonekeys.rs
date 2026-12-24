@@ -12,10 +12,11 @@ use crate::util::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-pub fn init(c: &Connection) {
+pub fn init(c: &Connection) -> rusqlite::Result<()> {
     for col in ["sign_key TEXT", "sign_key_at INTEGER"] {
-        let _ = c.execute(&format!("ALTER TABLE phones ADD COLUMN {col}"), []);
+        crate::store::add_column(c, "phones", col)?;
     }
+    Ok(())
 }
 
 /// The key a pairing request carries, checked before anything is written. `None` when it sent none (an older

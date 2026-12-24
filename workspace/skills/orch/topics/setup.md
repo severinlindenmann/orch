@@ -60,11 +60,15 @@ puts them on the card, every page at each width.
     orch mcp add <name> --url https://... --block <tool>,<tool>   # helpers do not get these tools (exact names); --block-none clears
     orch mcp import                                 # the servers set up inside Claude, Codex or Copilot; the person moves one in: orch mcp import <name>
     orch mcp remove <name>
+    orch mcp log --ticket <id>                      # which helper used which tool, and what was refused (never the contents)
 
 Names use a-z, 0-9, dash and underscore; a name the admin already shares cannot be added here. A server a helper adds
 waits for a person's OK before helpers get it: ask the person with `orch ask`. Keys never go in the command. A server
-that needs a sign-in: the person signs in once with `orch mcp signin <name>` (helpers are refused; ask with `orch ask`),
-orch keeps it outside the folder and every helper tool gets it at its next start.
+that needs a sign-in: the person presses Sign in on the Skills page, or runs `orch mcp signin <name>` (helpers are refused;
+ask with `orch ask`). orch keeps it outside the folder, uses it for every helper and renews it while you work. When a sign-in
+runs out, your call waits up to 5 minutes while the person sees a Sign in again button. When it answers that nobody
+signed in yet, do not ask for it: go on without that server, or call the tool again later. You get each server at a local address of orch's own:
+never look for its sign-in or call the service around it.
 
 **Skills of this workspace** (writing or changing a skill)
 

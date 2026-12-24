@@ -80,8 +80,18 @@ function cwSplit(text, mentions) {
   return parts.filter(p => p !== '');
 }
 
+// The picks that are still in the words. "@Anna" is not "@Ann" and "@ORCH-12" is not "@ORCH-1": a longer pick is
+// taken out first, and a digit right after the name makes it another one.
+function cwPicked(text, picks) {
+  return picks.filter(m => {
+    const longer = picks.map(p => p.label).filter(l => l !== m.label && l.startsWith(m.label)).sort((a, b) => b.length - a.length);
+    const rest = longer.reduce((t, l) => t.split('@' + l).join(' '), String(text || ''));
+    return rest.split('@' + m.label).slice(1).some(after => !/^\d/.test(after));
+  });
+}
+
 if (typeof module === 'object' && module.exports) {
-  module.exports = {cwDoes, cwDid, cwTrigger, cwOnText, cwMeterWords, cwMoney, cwChose, cwSplit, CW_MODELS, CW_NAMED};
+  module.exports = {cwPicked, cwDoes, cwDid, cwTrigger, cwOnText, cwMeterWords, cwMoney, cwChose, cwSplit, CW_MODELS, CW_NAMED};
 } else {
 // ---------------------------------------------------------------- the open chat's own state
 const cwChat = () => (typeof hcSelected === 'function' ? hcSelected() : 'new');
@@ -257,7 +267,7 @@ function cwChoose(it) {
 function cwDrawMentions() {
   const els = cwUi.els, field = cwField();
   if (!els || !field) return;
-  cwUi.mentions = cwUi.mentions.filter(m => field.value.includes('@' + m.label));
+  cwUi.mentions = cwPicked(field.value, cwUi.mentions);
   els.ment.hidden = !cwUi.mentions.length;
   els.ment.replaceChildren(...cwUi.mentions.map(m => h('span', {className:'chat-ment-i'}, cwChip(m), chatText('span', 'meta', m.does || cwDoes(m)))));
 }
@@ -345,13 +355,14 @@ function cwMeter(meter) {
 }
 
 // ---------------------------------------------------------------- what goes out with the message
+hcPicks = text => cwPicked(text, cwUi.mentions).slice(0, 8);
+hcPutPicks = picks => picks.forEach(p => { if (!cwUi.mentions.some(m => m.kind === p.kind && m.id === p.id)) cwUi.mentions.push(p); });
 const cwSayWithoutWork = chatSayArgs;
 chatSayArgs = args => {
   const out = cwSayWithoutWork(args);
   if (!cwLive()) return out;
-  const field = cwField(), text = String(out.text || '');
-  const picked = cwUi.mentions.filter(m => text.includes('@' + m.label));
-  if (picked.length) out.mentions = picked.slice(0, 8).map(m => ({kind:m.kind, id:m.id}));
+  const picked = hcPicks(out.text);
+  if (picked.length) out.mentions = picked.map(m => ({kind:m.kind, id:m.id}));
   if (out.new) {
     const p = cwUi.pending;
     if (p.on) out.on = {kind:p.on.kind, id:p.on.id, anyway:!!p.on.anyway};

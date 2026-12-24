@@ -161,6 +161,8 @@ def run(args) -> int:
             if args.part == "mail"
             else "orch personal meetings companion  (or put your own recorder into ways/<name>/way.toml)"
             if args.part == "meetings"
+            else "orch personal mac status"
+            if args.part == "mac"
             else "put its way in into .orch/addons/personal/ways/<name>/way.toml, then orch personal ways on <name>",
         )
     if cmd == "remove":

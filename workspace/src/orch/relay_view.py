@@ -12,7 +12,7 @@ import json
 import re
 from pathlib import Path
 
-from orch import net, relay, tickets
+from orch import net, relay, thanks, tickets
 from orch.errors import Refused
 from orch.text import at_word, clean_untrusted
 
@@ -23,6 +23,7 @@ SENT_MAX = 400  # lines kept in the sent log
 SENT_PEER_DAYS = 30
 SENT_PEER_MAX = 10000  # a size bound only: far above the messages a workspace sends to others in 30 days
 SENT_TEXT_MAX = 20000  # a text's own limit on the wire (message.schema.json): the sent log keeps all of it
+SENT_LINES_MAX = 20  # newest messages to other workspaces `orch ticket show` lists for one ticket
 THREAD_MAX = 500  # newest relay items of one workspace's conversation in Chat (the stored thread's own cap)
 MESSAGE_ID = re.compile(r"m_[a-z0-9]{16}")
 KINDS = {
@@ -99,7 +100,8 @@ def is_update(type_: str, line: str, kind) -> bool:
     if kind or any(line == t or (t.endswith(":") and line.startswith(t)) for t in AUTO_TEXTS):
         return True
     # the stuck alert and the "Taken back" note are the workspace's own, whatever an old log line says
-    return line.startswith("Taken back:") or re.match(r"\S+ is stuck\. ", line) is not None
+    # (sent as "is stuck." before ORCH-4857: those stay recognised)
+    return line.startswith("Taken back:") or re.match(r"\S+ is (?:blocked|stuck)\. ", line) is not None
 
 
 SHOWN_UPDATES = ("note", "result", "failure")
@@ -181,6 +183,7 @@ def record_sent(root: Path, msg: dict) -> None:
         and str(msg["to"]).startswith("ws_")
         and "ticket" in entry
         and not {"update", "group"} & set(body)
+        and not thanks.only_thanks(body.get("text"))  # ORCH-4720: nobody answers a thank-you
         and (_asks(body.get("text")) or not _after_theirs(root, msg))
     ):
         # ORCH-2348: a text or file of ours to one workspace about a ticket: an answer is looked for (and the
@@ -614,8 +617,11 @@ def _peer_items(
         at = str(m.get("created_at") or "")
         item: dict = {"id": str(m["id"]), "who": "them", "at": _stamp(at) or "-"}
         rto = m.get("reply_to")
-        if m["type"] in ("text", "file") and not note and isinstance(rto, str) and MESSAGE_ID.fullmatch(rto):
-            item["reply_to"] = rto  # what it answers (the conversation links the two)
+        result = note and body["update"]["kind"] == "result"  # ORCH-4711: the result of what we asked
+        answers_ours = m["type"] in ("text", "file") and (not note or result)
+        if answers_ours and isinstance(rto, str) and MESSAGE_ID.fullmatch(rto):
+            if not result:
+                item["reply_to"] = rto  # what it answers (the conversation links the two)
             key = (str(m["from"]), rto)
             if key not in answers or at < answers[key][1]:
                 answers[key] = (str(m["id"]), at)
@@ -714,6 +720,37 @@ def _peer_items(
             item["state"] = {"label": "Sent", "tone": "good"}
         add(pid, at, item)
     return by_peer
+
+
+def sent_lines(root: Path, tid: str) -> list[str]:
+    """ORCH-4711: where each message sent to another workspace for ticket `tid` is now (`orch ticket show`):
+    "Reports: On their ticket RPT-12 - Can you check the numbers?". The state is the conversation's own
+    (_peer_items), so both say the same. Empty, and no other file read, when none was sent."""
+    mine = [e for e in _sent(root) if e.get("ticket") == tid and str(e.get("to", "")).startswith("ws_")]
+    mine = [e for e in mine if not e.get("update")][-SENT_LINES_MAX:]
+    if not mine:
+        return []
+    picked = {r["id"]: r for r in relay.pickups(root)}
+    handled = relay.seen(root, strict=False)
+    states = {
+        it["id"]: it
+        for rows in _peer_items(root, _received(root), mine, picked, handled).values()
+        for _, it in rows
+        if it["who"] == "you"
+    }
+    out = []
+    for e in mine:
+        it = states.get(str(e["id"]))
+        if it is None:
+            continue
+        label = it["state"]["label"]
+        where = next((d["value"] for d in it.get("detail") or [] if d.get("label") == "Delivered"), "")
+        if where and where != "Delivered":
+            label += f", {where[0].lower()}{where[1:]}"
+        out.append(
+            f"{plain(relay.name_of(root, e['to']), 60)}: {label} - {plain(e.get('preview') or '-', 80)}"
+        )
+    return out
 
 
 def thread(root: Path, ws: str) -> list[dict]:

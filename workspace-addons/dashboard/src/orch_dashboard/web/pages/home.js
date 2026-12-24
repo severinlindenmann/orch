@@ -129,17 +129,19 @@ const isStuckRow = row => isHelperRow(row) && STUCK_ROWS.includes(row.kind);
 // The words sent to the helper are fixed here; the Review page's stuck card sends the same ones.
 const MERGE_ASK = 'The pull request of this ticket passed its checks but is still open. If the ticket or the workspace rules say to merge it, merge it now and record it on the ticket; if not, say on the ticket why it stays open.';
 const NUDGE = 'You have been idle for a while with open tasks on this ticket. Carry on with the next open task, or ask if something blocks you.';
-async function nudgeHelper(tid, text) {
+// report(result): how the start went that Take over sent (pages/start.js startDirect, ORCH-5518); an answer with
+// told:true already has its notice on screen.
+async function nudgeHelper(tid, text, report) {
   const sent = await act('run.send', {ticket:tid, text});
   if (!sent.ok) return sent;
-  return state.runs?.[tid]?.running === true ? sent : act('run.start', {ticket:tid});
+  return state.runs?.[tid]?.running === true ? sent : startDirect({ticket:tid}, report);
 }
-async function restartFresh(tid) {
+async function restartFresh(tid, report) {
   if (state.runs?.[tid]?.running === true) {
     const stopped = await act('run.stop', {ticket:tid});
     if (!stopped.ok) return stopped;
   }
-  return act('run.start', {ticket:tid, fresh:true});
+  return startDirect({ticket:tid, fresh:true}, report);
 }
 function stoppedRow(row) {
   const key = 'need-' + row.id, t = ticketOf(row.ticket), pull = row.pull || {};
@@ -148,8 +150,9 @@ function stoppedRow(row) {
       if (changeUnavailable() || locks.has(key)) return;
       locks.add(key);
       try {
-        const result = await run();
-        window.orch.toast(result.ok ? done : changeError(result), result.ok ? 'ok' : 'error');
+        const say = result => window.orch.toast(result.ok ? done : changeError(result), result.ok ? 'ok' : 'error');
+        const result = await run(say);
+        if (!result.told) say(result);
       } finally { locks.delete(key); render(); }
     });
     control.dataset.key = key + '-act-' + label;
@@ -157,7 +160,7 @@ function stoppedRow(row) {
   };
   const pullNumber = (/\/pull\/(\d+)(?:[/?#]|$)/.exec(String(pull.url || '')) || [])[1];
   const action = row.kind === 'helper:unmerged' ? (snapshot ? null : click(pullNumber ? 'Merge #' + pullNumber : 'Merge pull request', 'Merged', () => act('pull.merge', {ticket:row.ticket, url:pull.url, head:pull.head})))
-    : row.kind === 'helper:idle' ? (snapshot ? null : click('Remind', 'Message sent', () => nudgeHelper(row.ticket, NUDGE)))
+    : row.kind === 'helper:idle' ? (snapshot ? null : click('Remind', 'Message sent', say => nudgeHelper(row.ticket, NUDGE, say)))
     : t ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':key + '-open'}, 'Open') : null;
   const link = row.kind === 'helper:unmerged' && /^https:\/\/github\.com\//.test(String(pull.url || '')) ? h('a', {href:pull.url, target:'_blank', rel:'noopener noreferrer'}, 'Pull request') : null;
   return blockedRow(key, 'stopped', clean(row.text), [t ? ticketLink(t) : clean(row.title), link ? [' · ', link] : null], action,
@@ -167,8 +170,9 @@ function startFailedRow(t, sf) {
   const key = 'start-failed-' + t.id;
   const again = snapshot ? null : startHost(t, key + '-retry', {label:'Try again', continueLabel:'Try again'}) || button('Try again', 'outline sm', async () => {
     if (changeUnavailable()) return;
-    const result = await act('run.start', {ticket:t.id});
-    window.orch.toast(result.ok ? 'Starting again' : changeError(result), result.ok ? 'ok' : 'error');
+    const say = result => window.orch.toast(result.ok ? 'Starting again' : changeError(result), result.ok ? 'ok' : 'error');
+    const result = await startDirect({ticket:t.id}, say);
+    if (!result.told) say(result);
   });
   return blockedRow(key, 'start', clean(sf.text), ticketLink(t), again, {'data-counts':'1'});
 }
@@ -682,7 +686,7 @@ function home() {
   const signIns = blockedLogins(logins.stopped).filter(i => i.name !== helper?.item?.name);
   const holdsFilled = el => !!el && (/\bprimary\b/.test(String(el.className || el.attrs?.className || '')) || [...(el.children || [])].some(holdsFilled));
   const mark = (el, kind) => { el.setAttribute?.('data-blocked', kind); el.setAttribute?.('data-counts', '0'); return el; };
-  const blocked = [...signIns.map(loginStoppedRow), stoppedServicesRow(), ...broken.map(g => mark(needActionsRow(g.row, 'need-' + g.row.id), 'addon')),
+  const blocked = [...signIns.map(loginStoppedRow), ...(typeof serverSignins === 'function' ? serverSignins().map(serverSigninRow) : []), stoppedServicesRow(), ...broken.map(g => mark(needActionsRow(g.row, 'need-' + g.row.id), 'addon')),
     ...failed.map(([t, sf]) => startFailedRow(t, sf)), ...stopped.map(g => stoppedRow(g.row))].filter(Boolean);
   // THE number (the Review badge) minus the blocked rows that are part of it: what Needs you holds
   const waiting = Math.max(0, mainCount - stopped.length - failed.length);

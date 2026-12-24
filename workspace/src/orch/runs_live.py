@@ -42,7 +42,20 @@ import time
 import unicodedata
 from pathlib import Path
 
-from orch import adapters, brake, diag, history, holders, modelpick, people, procs, runhooks, runs, tickets
+from orch import (
+    adapters,
+    addons,
+    brake,
+    diag,
+    history,
+    holders,
+    modelpick,
+    people,
+    procs,
+    runhooks,
+    runs,
+    tickets,
+)
 from orch.errors import Refused
 from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits (Homebrew, /usr/local)
 
@@ -203,8 +216,6 @@ def install_tmux() -> bool:
 
 def live_view_on(root: Path) -> bool:
     """An active add-on shows every helper's live session: [page] live_session of its manifest."""
-    from orch import addons
-
     try:
         found = addons.active_manifests(root)
     except (Refused, OSError, ValueError):
@@ -291,14 +302,18 @@ def _status(root: Path, tid: str) -> str | None:
 LATER_WAITS = ("ticket", "time", "pr")
 
 
-def _waits_for_later(root: Path, tid: str) -> bool:
+def _waits_for_later(root: Path, tid: str, items: list[dict]) -> bool:
     """ORCH-4530: the ticket is Waiting on another ticket, a time or a pull request: its own wake starts it
     then (a wake that finds no free place clears the wait and queues it again). A place in line it got before
-    (a start that waited) must not start it early."""
+    (a start that waited) must not start it early. Unlike a start a person asked for while it already
+    waited: that one starts at once when a place is free, so it keeps the place in line it was promised."""
     with contextlib.suppress(Exception):
         t = tickets.load(root, tid)
         w = t.get("waiting_on") or {}
-        return t.get("status") == "waiting" and w.get("kind") in LATER_WAITS and not w.get("start")
+        if t.get("status") != "waiting" or w.get("kind") not in LATER_WAITS or w.get("start"):
+            return False
+        since = w.get("at")
+        return not (since and any(str(i.get("person_at") or "") >= since for i in items))
     return False
 
 
@@ -710,8 +725,14 @@ def line_hold(root: Path, tid: str) -> str | None:
     free now"."""
     with contextlib.suppress(Exception):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        by = str(items[0].get("by") or "") if items else ""
-        if not items or brake.is_person(by):
+        if not items:
+            return None
+        from orch import toolhold
+
+        if tool := toolhold.item_why(root, items[0]):  # ORCH-4729
+            return tool
+        by = str(items[0].get("by") or "")
+        if brake.is_person(by):
             return None
         why = auto_hold(root, tid, by)
         if why is None and _start_held_by(root, tid):
@@ -817,6 +838,8 @@ def _queue_for_slot(
             made = True
         changed = False
         for i in mine:
+            if history.is_person_line(by):  # also on a place it already had (_waits_for_later)
+                i["person_at"], changed = runs._iso(time.time()), True
             if made:
                 i["seq"], changed = time.time_ns(), True  # the second in "at" and a coarse file time tie
             if made and prepare and not i.get("prepare"):
@@ -894,9 +917,14 @@ def start_live(
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     # never blocks a start: a screen the tool still shows is explained by check_starting
     with contextlib.suppress(Exception):
+        from orch import worktrees
+
         adapters.trust_folder(name, root)
         if work != root:
             adapters.trust_folder(name, work)
+        elif group := worktrees.group_for(root, tid):
+            # ORCH-5188: given to the tool with --add-dir (runs.store_access): untrusted, it asks about it
+            adapters.trust_folder(name, group, copy_of=root)
     hooks_path = runs.run_dir(root) / f"hooks-{run}.json"
     try:
         hooks = adapters.hooks_doc(name, run, root)
@@ -1365,7 +1393,8 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
     holds the ticket (run == the claim's run, not being stopped): that read marks the input delivered. For a
     live session it is the sign the notice was taken; a one-step run (#1268) reads what arrived while it
     works, so a person's message reaches it at its next step and it can finish the ticket. When no run holds
-    the ticket (none, or it ended), the agent working on it now reads and marks it (ORCH-914). A person (no
+    the ticket (none, or it ended), the agent working on it now reads and marks it (ORCH-914). A claim made by
+    hand is read by the session that made it, which has no ORCH_RUN (ORCH-5103). A person (no
     agent environment) only looks: nothing is marked, nothing changes for the run. Anyone else is refused."""
     if not _TID.fullmatch(tid):
         raise Refused("Say which ticket: orch run input <ticket id>")
@@ -1382,9 +1411,10 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             rec = None
         else:
             mode = rec.get("mode") or "oneshot"
-            if not run or rec["run"] != run or mode not in ("live", "oneshot"):
+            hand = runs.own_hand_claim(rec, run)
+            if not hand and (not run or rec["run"] != run or mode not in ("live", "oneshot")):
                 raise Refused(f"Only the run working on {tid} reads its input.")
-            if mode == "oneshot" and runs.state(rec) != "alive":
+            if not hand and mode == "oneshot" and runs.state(rec) != "alive":
                 raise Refused(f"Only the run working on {tid} reads its input.")
             if rec.get("stop_requested"):
                 raise Refused(f"The run on {tid} is closing; the input waits for the next start.")
@@ -1399,7 +1429,26 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             runs._write(root, rec)
     if items:
         runs.notify_working(root)
-    return input_text(items), len(items)
+    return input_text(items) + _still_open(root, tid, items), len(items)
+
+
+def _still_open(root: Path, tid: str, items: list[dict]) -> str:
+    """ORCH-4722: a person's new words can settle a question that is still open. The helper that reads them is
+    told which ones were asked before, so it takes an outdated one back instead of leaving it on the list."""
+    times = [str(i.get("at") or "") for i in items if str(i.get("by") or "").startswith("human:")]
+    if not times:
+        return ""
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        t = tickets.load(root, tid)
+        ids = set(tickets._open_questions(t))
+        old = [q for q in t["questions"] if q["id"] in ids and str(q.get("asked_at") or "") < max(times)]
+        if old:
+            rows = "\n".join(f"- {q['id']}: {clean(' '.join(str(q['text']).split()))}" for q in old)
+            return (
+                f"\n\nStill open for the person, asked before this:\n{rows}\nIf the new input settles one: "
+                f'orch ask {t.get("key") or tid} --take-back <q> "<why>"'
+            )
+    return ""
 
 
 def notice_context(root: Path, tid: str | None, run: str | None, payload: dict | None) -> str | None:
@@ -2386,6 +2435,13 @@ def event(
     return result
 
 
+def _quotes_a_held_call(q: dict) -> bool:
+    """The card of a held webhook call: it quotes text no helper may read before a person releases it."""
+    from orch import webhookcheck
+
+    return q.get("kind") == webhookcheck.KIND
+
+
 def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) -> dict | None:
     """A person answered. An agent works on the ticket: the answer goes to it like a message (live: pasted
     when it is idle). None works on it: the workspace agent is started again on the ticket (its own session
@@ -2397,9 +2453,11 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     ORCH-2510: a live session outside orch's runs that works the ticket (holders.py) gets the answer from the
     ticket itself; no helper is started next to it.
     An agent's own answer, or an add-on's question, starts nothing. Returns the start result, if any.
+    Release or Drop on a held webhook call goes to no helper: the question quotes the held text, and
+    webhookcheck.settle hands over a released call.
     wait=False (a person's answer command): the start runs in a detached `orch run _resume`, so the answer
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
-    if by.startswith("agent:"):
+    if by.startswith("agent:") or _quotes_a_held_call(q):
         return None
     target = answer_target(root, tid, q)
     if target != tid:
@@ -2415,10 +2473,13 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     return None
 
 
-def tell_discarded(root: Path, tid: str, q: dict, by: str) -> dict:
+def tell_discarded(root: Path, tid: str, q: dict, by: str) -> dict | None:
     """ORCH-3443 (owner, 8 Dec): a question the person discarded (it no longer matters) never starts a helper.
     The helper that asked (ORCH-2509: on its own ticket) gets one line: at once when it is working,
-    else it waits in the ticket's input for its next run. Returns the send result."""
+    else it waits in the ticket's input for its next run. Returns the send result; None for a held webhook
+    call, which no helper asked."""
+    if _quotes_a_held_call(q):
+        return None
     target = answer_target(root, tid, q)
     on = "" if target == tid else f" on {ref(root, tid)}"
     return send(
@@ -2428,6 +2489,7 @@ def tell_discarded(root: Path, tid: str, q: dict, by: str) -> dict:
         f"The person discarded your question {q['id']}{on} ({q.get('text') or ''}): it no longer matters. "
         "Do not act on it; go on without it.",
         "answer",
+        starts=False,  # automation starts a helper for a person's waiting input: never for this line
     )
 
 
@@ -2451,7 +2513,10 @@ def _asked(q: dict) -> str:
 
 
 def _answer_words(root: Path, tid: str, q: dict) -> str:
-    return f"Answer to your question {q['id']} on {ref(root, tid)}{_asked(q)}: {q['answer']}"
+    phone = tickets.answered_device(q)
+    return f"Answer to your question {q['id']} on {ref(root, tid)}{_asked(q)}: {q['answer']}" + (
+        f" (answered on the phone {phone})" if phone else ""
+    )
 
 
 def _pass_to_asker(root: Path, tid: str, target: str, q: dict, by: str, wait: bool) -> dict | None:
@@ -2579,13 +2644,16 @@ def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
     return _start_for_answer(root, tid, by, prepare=_goes_on_preparing(root, tid, q))
 
 
-def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dict:
+def send(root: Path, tid: str, by: str, text: str, kind: str = "message", *, starts: bool = True) -> dict:
     """Queue a message for the agent. The words are always put into the ticket's pending input first and never
     typed into the session: only the fixed notice line is, and only when the tool is up and idle at its prompt
     (deliver). Starting up, first-run screens, a busy or waiting session: it stays queued and goes in at
-    the next turn end or start. The answer says which: delivered (n > 0, queued False) or queued."""
+    the next turn end or start. The answer says which: delivered (n > 0, queued False) or queued.
+    starts=False: waiting, it never starts a helper (runs.pending_add)."""
     tickets.load(root, tid)
-    item = runs.pending_add(root, tid, by, kind, text)
+    if kind == "answer":
+        text = _fit_answer(text, tid)
+    item = runs.pending_add(root, tid, by, kind, text, starts=starts)
     rec = runs.read(root, tid)
     if not rec or runs.state(rec) != "alive":
         return {"id": item["id"], "delivered": 0, "queued": True, "state": "none"}
@@ -2605,6 +2673,20 @@ def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dic
     return {"id": item["id"], "delivered": n, "queued": not n, "state": state}
 
 
+INPUT_MAX = 8000  # runs._pending_add_locked: the most one input may hold
+
+
+def _fit_answer(text: str, tid: str) -> str:
+    """An answer has no length limit, a helper's input has one. A longer answer was refused here, and the
+    commands that save an answer swallow that (the answer is saved): a helper at work never heard of it. The
+    whole answer is on the ticket, so the input holds its beginning and where the rest is."""
+    text = (text or "").strip()
+    if len(text) <= INPUT_MAX:
+        return text
+    rest = f" ... (cut: the answer is longer; read all of it with: orch ticket show {tid})"
+    return text[: INPUT_MAX - len(rest)].rstrip() + rest
+
+
 def send_text(result: dict, tid: str) -> str:
     if result["delivered"]:
         return "Sent."
@@ -2620,9 +2702,15 @@ def attach(root: Path, tid: str, watch: bool) -> None:
     rec = runs.read(root, tid)
     if rec and rec.get("mode") != "live" and runs.state(rec) == "alive":
         log = f" Or follow its output: tail -f {rec['log']}" if rec.get("log") else ""
+        # Focus is named only where it is on: `orch focus open` is refused in every other workspace
+        watch_it = (
+            f"Watch it in Focus: orch focus open {tid}."
+            if "focus" in addons.active(root)
+            else f"See what it does: orch run status {tid}."
+        )
         raise Refused(
             f"The agent on {tid} works one step at a time, so there is no live session to open. "
-            f"Watch it in Focus: orch focus open {tid}.{log}"
+            f"{watch_it}{log}"
         )
     if not rec or rec.get("mode") != "live" or not session_exists(root, tid):
         why = "" if tmux_bin() else " Live sessions need tmux, which is not installed here."
@@ -3211,7 +3299,7 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
             if closed is not None:
                 closed.append(tid)
             continue
-        if _waits_for_later(root, tid):
+        if _waits_for_later(root, tid, items):
             continue  # ORCH-4530: it starts when its wait is over, not when a place is free
         rank = _line_rank(root, tid, items)
         with contextlib.suppress(OSError):

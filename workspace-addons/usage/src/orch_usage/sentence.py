@@ -134,11 +134,11 @@ def _by_id(root: Path, verb: str, target: str) -> tuple[str, str]:
 def _line(a: dict, tz) -> str:
     from .cli import _rule_text
 
-    text = f"{a['label']}: {_rule_text(a['rule'], tz)}, {'on' if a['on'] else 'off'}, place {a['order']}"
+    text = f"{a['label']}: {_rule_text(a['rule'], tz, a['type'] == 'subscription')}, {'on' if a['on'] else 'off'}, place {a['order']}"
     prev = a.get("prev")
     if a["rule"].get("ends") and isinstance(prev, dict) and isinstance(prev.get("limits"), list):
         try:
-            text += f"; then back to {_rule_text(prev, tz)}"
+            text += f"; then back to {_rule_text(prev, tz, a['type'] == 'subscription')}"
         except (KeyError, TypeError):
             pass
     return text + "."
@@ -272,6 +272,11 @@ def _cut(text: str, n: int) -> str:
     return head.rstrip(" ,;:.-") + "…"
 
 
+def _parts(words: str) -> list[str]:
+    """The parts of an account's line; a comma inside brackets ("90% (5 hours, default)") does not split one."""
+    return re.split(r", (?![^(]*\))", words.rstrip("."))
+
+
 def _pair(now: str, after: str) -> str:
     """One account, now and after on one line: "lindenmann: 98% per week → 85% per week." Parts both lines
     share (on, place 2) are left out, so the line says only what Apply changes."""
@@ -279,15 +284,20 @@ def _pair(now: str, after: str) -> str:
     a_label, a_sep, a_rest = after.partition(": ")
     if not sep or not a_sep or label != a_label:
         return f"{now.rstrip('.')} → {after}"
-    old, new = rest.rstrip(".").split(", "), a_rest.rstrip(".").split(", ")
+    a_rest, back, tail = a_rest.partition("; then back to ")
+    old, new = _parts(rest), _parts(a_rest)
+    if back:  # what a temporary rule falls back to: also only the parts it changes (ORCH-4914)
+        same = [x for x in _parts(tail) if x in old and x in new]
+        back += ", ".join([x for x in _parts(tail) if x not in same] or _parts(tail))
     if len(old) == len(new) and old != new:  # the same parts: only the ones that change
         old, new = zip(*[(o, n) for o, n in zip(old, new, strict=True) if o != n], strict=True)
-        return f"{label}: {', '.join(old)} → {', '.join(new)}."
-    while len(old) > 1 and len(new) > 1 and old[0] == new[0]:
-        old, new = old[1:], new[1:]
+        return f"{label}: {', '.join(old)} → {', '.join(new)}{back}."
+    # the end first: a stop that is new stands right after the other stops, so the line names the stops before and after
     while len(old) > 1 and len(new) > 1 and old[-1] == new[-1]:
         old, new = old[:-1], new[:-1]
-    return f"{label}: {', '.join(old)} → {', '.join(new)}."
+    while len(old) > 1 and len(new) > 1 and old[0] == new[0]:
+        old, new = old[1:], new[1:]
+    return f"{label}: {', '.join(old)} → {', '.join(new)}{back}."
 
 
 def _facts(now: list[str], after: list[str], then: str | None = None) -> list[str]:
@@ -379,7 +389,7 @@ def propose(
     for verb, target in pairs:
         pct = re.fullmatch(r"[^:]+:[^:]+:(\d+(?:\.\d+)?)%(?::.*)?", target) if verb == "limit" else None
         if pct and float(pct.group(1)) > 100:
-            raise Refused("A limit in % is at most 100 %. Say it again with a number up to 100.")
+            raise Refused("A stop is at most 100%. Say it again with a number up to 100.")
     view = preview(root, pairs)
     facts = _facts(view["now"], view["after"], view.get("lasts"))
     tid = card_ticket(root, ticket)
