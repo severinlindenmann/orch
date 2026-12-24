@@ -5,10 +5,11 @@ With 10,000 tickets the page cannot hold every ticket: /api/state carries the op
 
 A page without search words is listed from the core's ticket index rows (ORCH-3569): filters, counts, order and
 paging need only the row, so only the files of the tickets on the page are read (the first Tickets page read
-every ticket file: 2.4 s at 3,574 tickets, about 4 s at 6,000). A search needs the texts: rows are read from the
+every ticket file: 2.4 s at 3,574 tickets, about 4 s at 6,000). A search needs the texts: they are read from the
 ticket files and kept in memory per file (size and change time), a request after a change reads only the files
-that changed; the server reads them once in the background after start (warm). A row is slim: the history is cut
-to its last lines and long texts are cut; the full ticket comes with the ticket page."""
+that changed; the server reads them once in the background after start (warm). Of a ticket not on a page only its
+search text and a short row stay in memory (ORCH-5741). A shown row is slim: the history is cut to its last lines
+and long texts are cut; the full ticket comes with the ticket page."""
 
 import json
 import os
@@ -16,6 +17,7 @@ import re
 import stat
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 from orch.ticketindex import done_at
@@ -30,9 +32,12 @@ TEXT_CAP = 400
 WARM_DELAY = 10.0  # seconds after the first state before the warm-up reads every ticket file
 WARM_BATCH = 50  # the warm-up gives way after this many files read
 WARM_PAUSE = 0.01  # seconds it gives way (6,000 tickets: about 1.2 s longer in the background)
+KEEP_SHOWN = 2 * MAX_PAGE  # slim rows kept: the pages on screen, never every ticket of the workspace
 REFRESH_AGE = 2.0  # a listing at most this old is used again without looking at the files
 STATUSES = ("open", "ready", "active", "waiting", "blocked", "review", "done", "dropped")
 _ID = re.compile(r"t_[a-z0-9]{6,16}")
+# What the filters, the order and the counts of a page need of a ticket
+_LITE = ("id", "key", "owner", "parent", "status", "updated_at", "done_at", "closed_at")
 
 
 def _shown(root: Path, t: dict) -> dict:
@@ -84,12 +89,18 @@ def slim(t: dict) -> dict:
 
 
 class TicketRows:
-    """Every ticket as a slim row, kept per file; `rows()` reads only the files that changed since the last call."""
+    """Every ticket as a short row and its search text, kept per file; `rows()` reads only the files that changed
+    since the last call. The slim rows a page shows come from `one()`: 10,000 of them held in memory were most of
+    what the dashboard needed (ORCH-5741), so only the last KEEP_SHOWN stay."""
 
     def __init__(self, root: Path):
         self.root = root
         self.lock = threading.Lock()
-        self.files: dict[str, tuple[tuple, dict | None, str]] = {}  # stem -> (stat key, row, search text)
+        # stem -> (stat key, short row, search text) of every ticket
+        self.files: dict[str, tuple[tuple, dict | None, str]] = {}
+        # stem -> (stat key, slim row) of the last pages
+        self.shown: OrderedDict[str, tuple[tuple, dict | None]] = OrderedDict()
+        self.shown_lock = threading.Lock()
         self.listing: list[tuple[dict, str]] = []
         self.at = 0.0
         self.read = 0  # ticket files read (tests count them)
@@ -135,7 +146,7 @@ class TicketRows:
                     seen[stem] = old
                 else:
                     row, text = self._read(Path(e.path), stem)
-                    seen[stem] = (key, row, text)
+                    seen[stem] = (key, None if row is None else {k: row.get(k) for k in _LITE}, text)
                     self.read += 1
                     if pause and self.read % WARM_BATCH == 0:
                         time.sleep(pause)
@@ -148,8 +159,7 @@ class TicketRows:
 
     def one(self, stem: str) -> dict | None:
         """The slim row of one ticket file, from the kept rows while the file is unchanged, else read now (a page
-        listed from the index reads only its own tickets). No lock: the full read of rows() may hold it for
-        seconds, and a row kept twice is only a cache."""
+        reads only its own tickets). Never under the lock of rows(): the full read may hold it for seconds."""
         if not stem.startswith("t_") or any(c in stem for c in "/\\\0"):
             return None  # a ticket file name in the tickets folder (the index lists t_*.json), never a path
         path = self.root / ".orch" / "tickets" / f"{stem}.json"
@@ -160,13 +170,18 @@ class TicketRows:
         if not stat.S_ISREG(st.st_mode):
             return None
         key = (st.st_mtime_ns, st.st_size)
-        old = self.files.get(stem)
+        with self.shown_lock:
+            old = self.shown.get(stem)
         if old and old[0] == key:
             row = old[1]
         else:
-            row, text = self._read(path, stem)
-            self.files[stem] = (key, row, text)
+            row, _text = self._read(path, stem)
             self.read += 1
+        with self.shown_lock:
+            self.shown[stem] = (key, row)
+            self.shown.move_to_end(stem)
+            while len(self.shown) > KEEP_SHOWN:
+                self.shown.popitem(last=False)
         return dict(row) if row is not None else None
 
 
@@ -220,9 +235,6 @@ def _one(query: dict, name: str) -> str:
     return str(v[0] if isinstance(v, list) and v else v or "").strip()
 
 
-_LITE = ("id", "key", "owner", "parent", "status", "updated_at", "done_at", "closed_at")
-
-
 def index_listing(root: Path) -> list[tuple[dict, str]] | None:
     """Every listed ticket as a short row from the core's ticket index, in the order and with the parts rows()
     gives them; None without a usable index (an older core, a broken index): the caller reads the files."""
@@ -247,7 +259,7 @@ def index_listing(root: Path) -> list[tuple[dict, str]] | None:
 
 
 def page(rows: list[tuple[dict, str]], query: dict, me: str = "", login: str = "") -> dict:
-    """One page of rows for the query (each value the first one given):
+    """One page of short rows (see filled) for the query (each value the first one given):
     q       search words: a ticket number or words in the title, owner, note, description and tasks
     status  comma list of statuses (default: every status but dropped)
     who     the owner, one person however it is spelled (owner_key); mine=1: the person's own (or every non-helper ticket when nobody is known)
@@ -322,6 +334,19 @@ def warm(root: Path, delay: float = WARM_DELAY) -> None:
     threading.Thread(target=run, name="ticket-rows", daemon=True).start()
 
 
+def filled(root: Path, got: dict) -> dict:
+    """The page with the slim row of each of its tickets: only their files are read."""
+    src, items = rows_for(root), []
+    for lite in got["items"]:
+        row = src.one(lite["id"])
+        if row is None:  # gone or unreadable since the look: left out, as the full read leaves it out
+            continue
+        row.update(children=lite["children"], parts_done=lite["parts_done"], parts_total=lite["parts_total"])
+        items.append(row)
+    got["items"] = items
+    return got
+
+
 def from_index(root: Path, query: dict, me: str = "", login: str = "") -> dict | None:
     """The page for a query without search words, listed from the index rows: only the files of the tickets on
     the page are read. None when there is no usable index or a search needs the texts."""
@@ -330,20 +355,11 @@ def from_index(root: Path, query: dict, me: str = "", login: str = "") -> dict |
     listing = index_listing(root)
     if listing is None:
         return None
-    got = page(listing, query, me, login)
-    src, items = rows_for(root), []
-    for lite in got["items"]:
-        row = src.one(lite["id"])
-        if row is None:  # gone or unreadable since the index look: left out, as the full read leaves it out
-            continue
-        row.update(children=lite["children"], parts_done=lite["parts_done"], parts_total=lite["parts_total"])
-        items.append(row)
-    got["items"] = items
-    return got
+    return filled(root, page(listing, query, me, login))
 
 
 def answer(root: Path, query: dict, me: str = "", login: str = "") -> bytes:
     got = from_index(root, query, me, login)
     if got is None:
-        got = page(rows_for(root).rows(), query, me, login)
+        got = filled(root, page(rows_for(root).rows(), query, me, login))
     return json.dumps(got).encode()
