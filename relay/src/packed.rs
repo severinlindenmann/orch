@@ -113,13 +113,20 @@ fn holds_secret(v: &Value) -> bool {
         Value::String(s) => crate::phone::text_holds_link_secret(s),
         Value::Array(a) => a.iter().any(holds_secret),
         Value::Object(o) => o.iter().any(|(k, v)| {
-            if k == "envelope" && v["signed"].is_string() && !crate::phone::envelope_may_ride(v) {
+            if k == "envelope" && v["signed"].as_str().is_some_and(signed_holds_secret) {
                 return true;
             }
             k == "keep_key" || crate::phone::text_holds_link_secret(k) || holds_secret(v)
         }),
         _ => false,
     }
+}
+
+/// The same check on the message a signed copy carries.
+fn signed_holds_secret(signed: &str) -> bool {
+    crate::msgsig::b64url_decode_strict(signed)
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .map_or(true, |m| holds_secret(&m))
 }
 
 /// One gzip stream (RFC 1952) of the parts, each closed on a byte boundary with nothing carried into the next.
@@ -248,6 +255,10 @@ mod tests {
         let b64 = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
         let e = |signed: String| json!({"message": {"envelope": {"signed": signed}}});
         assert!(holds_secret(&e(b64(r#"{"text":"https://x.example/f#k=abc"}"#))));
+        assert!(holds_secret(&e(b64(
+            r#"{"ext":{"keep_key":{"value":"hunter2"}}}"#
+        ))));
+        assert!(holds_secret(&e(b64("not JSON"))));
         assert!(holds_secret(&e("not base64!".into())));
         assert!(!holds_secret(&e(b64(r#"{"text":"https://github.com/a/b/pull/7"}"#))));
     }
