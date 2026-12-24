@@ -420,7 +420,7 @@ values are `"relay"` and `"publish"`; each checks the saved connection locally, 
 Keep `SKILL.md` short: rare parts go in `topics/<page>.md` next to it, and `SKILL.md` says when to read which page. Pages
 may hold the same tags; a page that renders empty (its feature is off) is not installed.
 Core renders it (`skillrender`) when an add-on is added or removed and when the relay or publish connection changes;
-it writes only on change and prints "Skills updated; they apply from the next agent session." A skill with no
+it writes only on change and prints "Skills updated; helpers use them from their next session." A skill with no
 `{{` is copied as is. Every skill has the parts "When to use", "Recipes", "Rules"; the AGENTS block is a heading plus at
 most 3 lines. `workspace/tests/test_skills_lint.py` checks all of this for every shipped skill and every fact combination.
 
