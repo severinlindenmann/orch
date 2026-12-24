@@ -321,6 +321,8 @@ Those workspaces can send the phone text and questions (`orch relay send ph_… 
 
 ## Tests
 - T0: `cargo test --test messages -- rule` (one test file per area: messages, inbox, allow, webhooks, shared, phone, admin).
+  On a computer that several helpers share, wait for a test slot first (in `relay/`):
+  `python3 -I ../workspace/src/orch/hostslots.py run tests relay -- cargo test --test messages`.
 - In-process server + temp dir; APNs behind a trait with a fake. Every `contracts/examples/message/*` is accepted/refused as expected.
 - CI: `relay/**`, `contracts/**`; `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`.
 
