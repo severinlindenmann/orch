@@ -6,7 +6,7 @@ import json
 import pytest
 from fakes import ADMIN_TOKEN, WS, make_admin, make_relay
 
-from orch import secretscan, signkey
+from orch import net, secretscan, signkey
 
 CODE = "orcc_" + "C" * 43
 
@@ -141,6 +141,7 @@ def test_orch_5547_a_replaced_computer_is_told_the_relay_refuses_it(proj, run, r
     assert "check again later" not in out and "orch relay connect <address> --code" in out
     st = json.loads(run("relay", "status", "--json")[1])
     assert st["reachable"] is False and st["refused"] is True
+    monkeypatch.setattr(net, "RETRY_DELAYS", ())
     rel.stop()  # no answer at all: waiting does help
     out = run("relay", "status")[1]
     assert "Can't reach" in out and "sign-in" not in out
