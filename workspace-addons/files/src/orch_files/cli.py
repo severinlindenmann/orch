@@ -7,6 +7,7 @@ import errno
 import json
 import os
 import signal
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -224,11 +225,19 @@ def main(argv=None) -> int:
         if args.cmd == "index":
             return _index(args, root)
         return _serve(args, root) if args.cmd == "serve" else _manage(args, root)
-    except (RuntimeError, OSError) as error:
+    except (RuntimeError, OSError, sqlite3.OperationalError) as error:
         if getattr(error, "errno", None) == errno.ENOSPC:
             raise  # a full disk: the start file answers it (ORCH-5423)
+        said = str(error)
+        if isinstance(error, sqlite3.OperationalError):  # SQLite's own words for a full disk are these two
+            if said not in ("disk I/O error", "database or disk is full"):
+                raise
+            said = (
+                "Files could not write its search list: the disk is probably full. Free some disk space (empty "
+                "the trash, delete large files you no longer need), then try again."
+            )
         if getattr(args, "json", False):
-            print(json.dumps({"error": str(error)}))
+            print(json.dumps({"error": said}))
         else:
-            print(str(error), file=sys.stderr)
+            print(said, file=sys.stderr)
         return 2
