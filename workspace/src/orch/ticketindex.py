@@ -456,9 +456,18 @@ def children(root: Path, tid: str) -> list[dict]:
     """The rows of one ticket's sub-tickets, by creation time, hidden tickets left out (as rows()). One pass
     over the look, and only these rows are copied and sorted: rows() copies and sorts every row, 13 ms at
     10,000 tickets, and every Review card asks for its sub-tickets (ORCH-4889)."""
-    found = (f["row"] for f in _fresh(root).values())
-    out = [_own(r) for r in found if isinstance(r, dict) and r.get("parent") == tid and not r.get("hidden")]
+    out = [_own(r) for r in once("parents", root, lambda: _by_parent(root)).get(tid, ())]
     out.sort(key=lambda r: (str(r.get("created_at") or ""), r["id"]))
+    return out
+
+
+def _by_parent(root: Path) -> dict[str, list[dict]]:
+    """{parent id: its sub-tickets' rows}, hidden ones left out (200 Review cards ask in one pass)."""
+    out: dict[str, list[dict]] = {}
+    for f in _fresh(root).values():
+        r = f["row"]
+        if isinstance(r, dict) and isinstance(r.get("parent"), str) and not r.get("hidden"):
+            out.setdefault(r["parent"], []).append(r)
     return out
 
 

@@ -24,7 +24,7 @@ from .runner import history, load_config, load_state, sdir, update_state
 SORT_PER_PASS = 3  # ORCH-3059: guesses per inbox pass (each one is a short model call)
 OPEN = ("open", "ready", "active", "waiting", "review")
 WATCH_AGAIN = 5  # seconds between two looks at the runs going on (watch_pass)
-WATCH_FULL = 15  # seconds between two whole passes while a run goes on, also when nothing asks for one sooner
+WATCH_FULL = 30  # seconds between two whole passes while a run goes on, also when nothing asks for one sooner
 LINE_AGAIN = 31  # seconds to the next pass while the line moves: just over core's pace between two starts
 WAITS_AGAIN = timedelta(minutes=10)  # ORCH-4298: a wait core did not start is asked about again after this
 REPORT_STARTS = 2  # helpers started on new problem-report tickets per pass (the old watcher: 2)

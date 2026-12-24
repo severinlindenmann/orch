@@ -1,5 +1,5 @@
-"""The nightly check of what orch's own processes cost (e2e/perf/own_load.py, ORCH-5741, R8.3): more than 30% above
-develop fails it, noise and a missing yardstick do not, and a night that failed never becomes the yardstick."""
+"""The nightly check of what orch's own processes cost (e2e/perf/own_load.py, ORCH-5741, R8.3): more than
+30% above develop fails it, noise and a missing yardstick do not, and a night that failed never becomes the yardstick."""
 
 from __future__ import annotations
 

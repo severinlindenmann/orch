@@ -696,3 +696,17 @@ def test_a_read_only_pass_asks_once_whether_sync_is_on(proj, run, monkeypatch):
     history.sync_enabled(proj)
     history.sync_enabled(proj)
     assert len(asked) == 3  # outside a pass it is looked at each time, as before
+
+
+def test_sub_tickets_of_many_cards_come_from_one_pass_over_the_rows(proj, run, monkeypatch):
+    """ORCH-5741: 200 Review cards each went through all 10,000 rows for their sub-tickets."""
+    run("init")
+    epic = _new(run, "Autumn campaign")
+    kid = _new(run, "Write the post", "--parent", epic)
+    passes, real = [], ticketindex._by_parent
+    monkeypatch.setattr(ticketindex, "_by_parent", lambda root: passes.append(1) or real(root))
+    with ticketindex.reuse():
+        for _ in range(5):
+            assert [r["id"] for r in ticketindex.children(proj, epic)] == [kid]
+        assert ticketindex.children(proj, kid) == []
+    assert passes == [1]

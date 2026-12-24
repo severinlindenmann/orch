@@ -1841,7 +1841,7 @@ def test_a_people_act_reads_both_forms_of_by(proj, monkeypatch):
 
 
 def test_an_installed_manifest_is_checked_once_while_its_files_stay_the_same(tmp_path, monkeypatch):
-    """ORCH-5741: every state build of the dashboard checked every add-on's manifest and skill folder eight times."""
+    """ORCH-5741: each state build of the dashboard checked every add-on's manifest and skill eight times."""
     folder = make_addon(tmp_path / "a")
     monkeypatch.syspath_prepend(str(folder / "src"))
     monkeypatch.setattr(addons, "_entry_points", lambda: {"hello": "orch_hello"})
