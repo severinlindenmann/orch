@@ -221,15 +221,12 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
     }
     match typ.as_str() {
         "answer" => {
-            let q = reply_target(c, &msg)?;
+            let q = reply_target(c, &msg, sender)?;
             // Questions to phones are answered by phones only (POST /v1/phone/answer).
             if q.typ != "question" || q.from != to || q.to != sender {
                 return Err(not_allowed("That is not a question for you to answer."));
             }
-            // ORCH-2798: nothing is stored for an unlinked workspace, also not an answer
-            if crate::idle::unlinked(c, &to) {
-                return Err(not_allowed(crate::idle::unlinked_refusal(c, &to)));
-            }
+            check_still_connected(c, sender, &to)?;
             let prev = c
                 .query_row(
                     "SELECT 1 FROM messages WHERE reply_to=?1 AND type='answer'",
@@ -264,16 +261,14 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
             Ok(msg)
         }
         "allow" => {
-            let q = reply_target(c, &msg)?;
+            let q = reply_target(c, &msg, sender)?;
             let kind = msg["body"]["kind"].as_str().unwrap_or("");
             if q.from != to || q.to != sender || q.typ != kind {
                 return Err(not_allowed(
                     "An allow must answer a delegate or start sent to you.",
                 ));
             }
-            if crate::idle::unlinked(c, &to) {
-                return Err(not_allowed(crate::idle::unlinked_refusal(c, &to)));
-            }
+            check_still_connected(c, sender, &to)?;
             Ok(msg)
         }
         _ => Err(forbidden("Only the relay makes this kind of message.")),
@@ -830,9 +825,27 @@ fn check_inbox_view(c: &Connection, sender: &str, msg: &Value) -> Res<()> {
     Ok(())
 }
 
-fn reply_target(c: &Connection, msg: &Value) -> Res<store::Msg> {
+/// The message an answer or allow replies to. One that `sender` neither sent nor got answers like an unknown id
+/// (ORCH-4843), so a reply cannot probe which message ids exist.
+fn reply_target(c: &Connection, msg: &Value, sender: &str) -> Res<store::Msg> {
     let rid = msg["reply_to"].as_str().unwrap_or("");
-    get_msg(c, rid)?.ok_or_else(|| not_found("The message you reply to does not exist."))
+    get_msg(c, rid)?
+        .filter(|q| q.from == sender || q.to == sender)
+        .ok_or_else(|| not_found("The message you reply to does not exist."))
+}
+
+/// ORCH-4843: an answer or allow needs no pair rule of its own, but the two must still be connected (a rule or a
+/// talk group, either way) and the receiver not unlinked, as for a new message.
+fn check_still_connected(c: &Connection, sender: &str, to: &str) -> Res<()> {
+    if store::rule_flags(c, sender, to).is_none() && store::rule_flags(c, to, sender).is_none() {
+        return Err(not_allowed(
+            "You are no longer connected to the workspace that asked. Ask the admin to connect you again.",
+        ));
+    }
+    if crate::idle::unlinked(c, to) {
+        return Err(not_allowed(crate::idle::unlinked_refusal(c, to)));
+    }
+    Ok(())
 }
 
 fn check_blob(c: &Connection, sender: &str, msg: &Value) -> Res<()> {

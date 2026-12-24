@@ -287,7 +287,7 @@ def test_a_set_limit_queues_the_start_and_names_where_to_change_it(proj, run):
 
 
 @pytest.mark.parametrize(
-    "value,want", [("3", 3), ("10", 10), ("2", 2), ("none", None), ("off", None), ("0", None)]
+    "value,want", [("3", 3), ("10", 10), ("20", 20), ("2", 2), ("none", None), ("off", None), ("0", None)]
 )
 def test_live_max_setting_values(proj, value, want):
     config.set_live_max(proj, "5")
@@ -297,7 +297,7 @@ def test_live_max_setting_values(proj, value, want):
         assert "live_max" not in config.path(proj).read_text(encoding="utf-8")  # no limit = no line
 
 
-@pytest.mark.parametrize("value", ["1", "11", "-2", "many", ""])
+@pytest.mark.parametrize("value", ["1", "21", "-2", "many", ""])
 def test_live_max_refuses_other_values(proj, value):
     from orch.errors import Refused
 

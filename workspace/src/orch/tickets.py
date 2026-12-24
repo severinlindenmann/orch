@@ -6,6 +6,7 @@ Unknown fields are kept: a ticket is loaded as a plain dict, changed, saved whol
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import getpass
 import hashlib
 import json
@@ -18,6 +19,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import urllib.parse
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -55,7 +57,9 @@ STATUS_WORDS = {
 def changes_asked(t: dict) -> bool:
     """True while a person's Send back is still open: the ticket is back on the list (Ready) and a task
     made from their words (origin change_request) is neither done nor set aside. Derived, never stored:
-    Undo and finishing the task clear it by themselves."""
+    Undo and finishing the task clear it by themselves. A ticket index row carries the answer itself."""
+    if "checklist" not in t and "changes_asked" in t:
+        return bool(t["changes_asked"])
     return t.get("status") == "ready" and any(
         c.get("origin") == "change_request" and not c.get("done") and not c.get("wont_do")
         for c in t.get("checklist") or []
@@ -150,10 +154,12 @@ def parse_time(text: str) -> str:
     if t.endswith(("Z", "z")):
         t = t[:-1] + "+00:00"
     try:
-        dt = datetime.fromisoformat(t)
-    except ValueError:
+        # a naive time is read as local by astimezone; a year no calendar holds once it is UTC (ORCH-5011)
+        # isoformat, not %Y: Linux does not pad a year below 1000
+        utc = datetime.fromisoformat(t).astimezone(UTC).replace(tzinfo=None)
+        return utc.isoformat(timespec="seconds") + "Z"
+    except (ValueError, OverflowError, OSError):
         raise Refused(f"'{text}' is not a time. Use e.g. 2026-11-05T08:00:00+01:00") from None
-    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")  # a naive time is read as local by astimezone
 
 
 def agent_tool() -> str | None:
@@ -990,6 +996,12 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
         was_review = ticket.get("status") == "review"
         wont_before = _wont_view(ticket)
         result = fn(ticket)
+        if ticket.get("status") != eff_status and history.status_here(
+            root, {"id": tid, "status": eff_status}
+        ):
+            # ORCH-5298: a move core makes from a status that was this computer's is this computer's too.
+            # One made from a status that came through sync is not (only a status set here by hand is)
+            history.created("status", ticket)
         if agent_tool() and not info.get("person_click"):
             ids = [c.get("id") for c in ticket.get("checklist") or [] if isinstance(c, dict)]
             if len(ids) != len(set(ids)):
@@ -1248,9 +1260,11 @@ def session_title(kind: str, number: int = 1) -> str:
 
 def sessions_of(root: Path, kind: str) -> list[dict]:
     """Every hidden ticket of a session without a ticket of this kind, by number (one per number: the
-    oldest wins when a number was made twice)."""
+    oldest wins when a number was made twice). Only the hidden tickets are read (ORCH-5299: every ticket
+    was read, for each kind and each id of `orch session list`: 3 s at 5,000 tickets, and a terminal's
+    screen in the dashboard waits for that list)."""
     out: dict[int, dict] = {}
-    for t in list_all(root, include_general=True):
+    for t in _hidden_tickets(root):
         if isinstance(t, dict) and t.get("session") == kind and hidden_kind(t) == kind:
             out.setdefault(session_number(t), t)
     return [out[n] for n in sorted(out)]
@@ -1391,7 +1405,8 @@ def history_line(text: str, checklist: list[dict] | None = None) -> str:
         return "Asked a question"
     if m := re.fullmatch(r"Answered q\d+: (.*)", t, re.DOTALL):
         return f"Answered a question: {m.group(1)}"
-    if m := re.fullmatch(r"Status (\w+) -> (\w+)", t):
+    # the page's Close it and Reopen patch the status alone: the same words as orch ticket status (ORCH-5106)
+    if m := re.fullmatch(r"(?:Status (\w+) -> |Patched status \(status \w+ -> )(\w+)\)?", t):
         return f"Moved to {STATUS_WORDS.get(m.group(2), m.group(2))}"
     if m := re.fullmatch(r"Edited ([a-z_, ]+)(?: \(was: .* \| now: .*\))?", t, re.DOTALL):
         if (f := _fields_text(m.group(1))) is not None:
@@ -1499,6 +1514,7 @@ def add_history(
     by_name: str | None = None,
     summary: str | None = None,
     report: dict | None = None,
+    moved: tuple[str, str] | None = None,
 ) -> None:
     """THE one point where core appends a history line (contracts/history.md). chat=True marks a real Chat or
     group message (`chat_message: true`): the only lines the Chat shows. A chat line also gets a stable `id`
@@ -1522,6 +1538,8 @@ def add_history(
         raise Refused("Only a chat line carries an id, a typed name and a short line.")
     if report is not None:  # a report line in a space lead's chat (ORCH-4225, orch.spacelead)
         entry["report"] = dict(report)
+    if moved is not None:  # ORCH-5448: the move of a line whose words name no "a -> b"
+        entry["moved"] = {"from": moved[0], "to": moved[1]}
     addon = _env_addon(by)
     if addon:
         entry["addon"] = addon
@@ -1666,10 +1684,12 @@ def create(
         from orch import startwhen
 
         ticket["status"], ticket["waiting_on"] = "waiting", dict(waiting_on)
+        history.created("waits", ticket["waiting_on"])  # ORCH-5175: set on this computer
         add_history(ticket, by, startwhen.note(waiting_on, root), at=t)
     elif ready:
         ticket["status"] = "ready"
         add_history(ticket, by, "Status open -> ready", at=t)
+    history.created("status", ticket)  # ORCH-5298: made on this computer
     if tid is not None and ticket_path(root, tid).exists():
         raise Refused(f"That ticket already exists. Open it with: orch ticket show {tid}")
     save(
@@ -2058,7 +2078,8 @@ def _clean_no_picture(reason: str) -> str:
 def _check_result_pictures(root: Path, ticket: dict, by: str, no_picture: str | None) -> None:
     """ORCH-4328 (owner picked plan A on ORCH-3588): refused (exit 2) when the work is visual and no task or
     card shows the result; `--no-picture ci-only|not-visible-yet` lets it through with that reason in red on
-    Review. Pictures in the files folder that are on no task get one history line."""
+    Review. Pictures on no task are named only in that refusal (ORCH-4726): once a task shows the result, the
+    others are on the Files tab and need no warning."""
     from orch import pictures
 
     if no_picture is not None:
@@ -2080,10 +2101,6 @@ def _check_result_pictures(root: Path, ticket: dict, by: str, no_picture: str | 
         return
     if res["results"]:
         ticket.pop("no_picture", None)
-    if res["left_over"]:
-        add_history(
-            ticket, by, pictures.left_over_line(res) + ". Put the ones that show the result on a task."
-        )
 
 
 def _check_proof(root: Path, ticket: dict, by: str) -> None:
@@ -2144,7 +2161,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
             _check_can_finish(ticket, root)
             if _waits_on_open_kids(root, ticket, by):  # ORCH-4615: a draft epic waits like any other
                 return "waiting", by
-            add_history(ticket, by, f"{by} finished the work and sent it to Review: {DRAFT_TO_CHECK}")
+            line = f"{by} finished the work and sent it to Review: {DRAFT_TO_CHECK}"
+            add_history(ticket, by, line, moved=(ticket["status"], "review"))
             return "review", by
         ownerpick.refuse_ticket(ticket, person)
     if status in ("done", "review") and by.startswith("agent:") and ticket["status"] != status:
@@ -2158,7 +2176,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
     if status == "done" and by.startswith("agent:"):
         _check_can_finish(ticket, root)
         if not config.agents_may_finish(root):
-            add_history(ticket, by, f"{by} finished the work and sent it to Review")
+            line = f"{by} finished the work and sent it to Review"
+            add_history(ticket, by, line, moved=(ticket["status"], "review"))
             return "review", by
     return status, by
 
@@ -2238,6 +2257,7 @@ REVIEWER = "agent:reviewer"  # the Reviewer role (reviewer.py): acts for the own
 REVIEWER_VIA = "reviewer"
 ACCEPTED_LINE = "Accepted for you by the Reviewer: "
 SENT_BACK_LINE = "Sent back by the Reviewer: "
+AUTO_SENT_BACK_LINE = "Sent back by the Auto Reviewer: "  # autoreview.py writes it; runs: seen input
 CHANGES_LINE = "Asked for changes: "  # how a person's change request reads in History (runs: seen input)
 
 
@@ -2735,6 +2755,7 @@ def wait_for_start(root: Path, tid: str, reason: str, by: str) -> None:
         ticket["status"] = "waiting"
         ref = (reason.strip() or "The agent did not start")[:200]
         ticket["waiting_on"] = {"kind": "external", "ref": ref, "start": True}
+        history.created("waits", ticket["waiting_on"])  # ORCH-5298: set on this computer (renew.go_on asks)
         if by.startswith("agent:") and by[6:].strip():  # ORCH-4159: the page names the helper that ran
             ticket["waiting_on"]["agent"] = by[6:].strip()[:60]
         add_history(ticket, by, "Waiting: the agent is not up")
@@ -2760,6 +2781,7 @@ def wait_for_signin(root: Path, tid: str, line: str, by: str) -> bool:
             return NO_WRITE  # a dated or outside wait keeps its own reason; one for the sign-in is said once
         ticket["status"] = "waiting"  # never "start": nothing failed to start, nothing was started
         ticket["waiting_on"] = {"kind": "external", "ref": line[:200], "signin": True}
+        history.created("waits", ticket["waiting_on"])  # ORCH-5298: set on this computer (renew.go_on asks)
         add_history(ticket, by, f"No helper started: {line}")
         return True
 
@@ -2848,6 +2870,9 @@ def set_status(
     if superseded_by is not None and status != "dropped":
         raise Refused("--superseded-by goes with the status dropped (Won't do).")
     other = superseded_value(root, tid, superseded_by) if superseded_by is not None else None
+    from orch import copyfiles
+
+    copyfiles.gather(root, tid)  # ORCH-4726: files made in a working copy show on the ticket
 
     def op(ticket):
         target, actor = _finish_status(root, ticket, status, by, person, no_picture)
@@ -2866,6 +2891,7 @@ def set_status(
             ticket["waiting_on"].pop("start", None)  # a person's choice: no hook turns it back
         old = ticket["status"]
         ticket["status"] = target
+        history.created("status", ticket)  # ORCH-5298: set on this computer (history.status_here)
         if old != target and target == status:
             add_history(ticket, actor, f"Status {old} -> {target}")
         if target == "done" and old != "done":
@@ -3361,6 +3387,8 @@ def _set_parent(root: Path, tid: str, parent: str | None, by: str, if_revision: 
             apply_op(root, other["id"], lambda p, w=words: add_history(p, by, w), by=by)
         except (Refused, OSError, ValueError):
             pass
+    if old is not None:  # ORCH-5011: its last open sub-ticket left: an epic that waited for them goes on
+        kids_finished(root, old["id"])
     return t
 
 
@@ -3476,6 +3504,7 @@ def set_auto_title(root: Path, tid: str, title: str, by: str, description: str |
         raise Refused("A title needs 1 to 200 characters. Give it a title in that range and try again.")
     if description is not None:
         clean_field("note", description)  # the same plain-text rules and 2000 characters
+    no_secret(root, {"title": title, "description": description}, "ticket")  # R5.2, as tidy
 
     def op(ticket):
         if not ticket.get("title_auto"):
@@ -3496,6 +3525,7 @@ def set_auto_title(root: Path, tid: str, title: str, by: str, description: str |
 
 
 TIDY_LINE = "Title tidied from: "
+TIDY_KEPT = "Ticket tidied: the title stays"
 
 
 def tidied(root: Path, ticket: dict) -> bool:
@@ -3548,6 +3578,8 @@ def set_prepare(
         if state == "prepared":  # what Prepare left, so Start can tell what changed since (ORCH-739)
             rec["seen"] = _prepare_seen(root, ticket)
         ticket["prepare"] = rec
+        if rec.get("signin"):
+            history.created("waits", rec)  # ORCH-5298: it waits for the sign-in, set on this computer
         if state == "prepared":
             add_history(ticket, by, PREPARED_LINE)
         elif state == "not_prepared":
@@ -3873,13 +3905,50 @@ def kind_by_person(ticket: dict) -> bool:
     return kind(ticket) is not None and str(k.get("by") or "").startswith("human:")
 
 
-def _put_kind(ticket: dict, name: str, by: str) -> bool:
+def _set_wrong_by_helper(ticket: dict) -> bool:
+    """ORCH-4726: "draft" that a helper set itself and nothing was built on yet: no draft, choice or plan card
+    ever went to the person (one taken back counts too). A draft the person was shown stays theirs."""
+    return str((ticket.get("kind") or {}).get("by") or "").startswith("agent:") and not any(
+        isinstance(q.get("card"), dict) and q["card"].get("kind") in PICK_CARD_KINDS
+        for q in ticket.get("questions") or []
+    )
+
+
+def _asked_kind(q: dict) -> str | None:
+    """The kind a question asks to change the ticket to, in the exact words _put_kind tells helpers."""
+    m = re.fullmatch(r"Change the kind to (.+?)\??", str(q.get("text") or "").strip(), re.IGNORECASE)
+    return next((k for k, label in KINDS.items() if m and label.casefold() == m[1].casefold()), None)
+
+
+def _kind_yes(root: Path, ticket: dict, q: dict, ans: str) -> str | None:
+    """The kind a person's yes sets: only the exact question _put_kind tells helpers to ask, with a yes
+    option, and only while the kind is still the one it was when the question was asked (ORCH-4726)."""
+    name = _asked_kind(q)
+    yeses = [
+        o.strip().casefold()
+        for o in q.get("options") or []
+        if isinstance(o, str) and _YES.fullmatch(o.strip())
+    ]
+    if name is None or not yeses or ans.strip().casefold() not in {*yeses, "yes"}:
+        return None
+    lines = [
+        str(h.get("text", "")).removeprefix(history.SYNCED_UNVERIFIED) for h in history.lines(root, ticket)
+    ]
+    asked = next(
+        (i for i, x in enumerate(lines) if re.match(rf"Asked {re.escape(str(q.get('id')))}\b", x)), None
+    )
+    if asked is None or any(x.startswith("Kind: ") for x in lines[asked:]):
+        return None
+    return name
+
+
+def _put_kind(ticket: dict, name: str, by: str, *, said_yes: bool = False) -> bool:
     """Set the kind (a history line); False when it already is that. A person's kind stays: only a person
-    changes it."""
+    changes it. said_yes: the person just answered yes to the question for it."""
     if kind(ticket) == name:
         return False
     old = kind(ticket)
-    person = _is_person(by)
+    person = said_yes or _is_person(by)
     ask = (
         f'Ask instead: orch ask {ticket.get("id", "<id>")} "Change the kind to {KINDS[name]}?" '
         "--option yes --option no --recommend yes"
@@ -3887,7 +3956,8 @@ def _put_kind(ticket: dict, name: str, by: str) -> bool:
     if not person:
         if kind_by_person(ticket):
             raise Refused(f"A person set this ticket's kind ({KINDS[old]}); only a person changes it. {ask}")
-        if old == "draft":  # a helper never turns a draft into work the Reviewer may accept
+        # a helper never turns a draft the person was shown into work the Reviewer may accept
+        if old == "draft" and not _set_wrong_by_helper(ticket):
             raise Refused(f"Only a person moves a ticket out of Draft or design. {ask}")
         if ticket.get("status") in ("review", "done", "dropped"):
             raise Refused(f"The work is finished: only a person changes its kind now. {ask}")
@@ -3996,15 +4066,11 @@ def tidy(
             ticket[k] = more[k]
             add_history(ticket, by, PREPARE_FIELDS[k] + ": " + _field_words(root, k, more[k]))
         kinded = bool(kind_name and not kind(ticket) and _put_kind(ticket, kind_name, by))
-        if (
-            (title == old or edited)
-            and not filled
-            and not wrote
-            and not estimated
-            and not added
-            and not kinded
-        ):
-            add_history(ticket, by, "Ticket tidied: nothing to change")
+        if title == old or edited:
+            # no "Title tidied from" line: this line is then what marks the ticket as tidied (tidied()), or
+            # every later start is told to tidy it again and a second tidy renames it
+            some = filled or wrote or estimated or added or kinded
+            add_history(ticket, by, TIDY_KEPT if some else "Ticket tidied: nothing to change")
 
     return apply_op(root, tid, op, by=by)[0]
 
@@ -4390,6 +4456,7 @@ def set_plan(root: Path, tid: str, goal: str, not_included: str | None, by: str)
     ni = (not_included or "").strip()
     if not goal or len(goal) > 500 or len(ni) > 500:
         raise Refused("The goal needs 1 to 500 characters, 'Not included' at most 500.")
+    no_secret(root, {"goal": goal, "not included": ni}, "plan")  # R5.2
 
     def op(ticket):
         ticket["plan"] = {"goal": goal, **({"not_included": ni} if ni else {}), "by": by[:100]}
@@ -4409,6 +4476,9 @@ def set_summary(root: Path, tid: str, text: str, by: str) -> dict:
         )
     clean_field("summary", text)
     no_secret(root, {"summary": text}, "summary")
+    from orch import copyfiles
+
+    copyfiles.gather(root, tid)  # ORCH-4726: files made in a working copy show on the ticket
 
     def op(t):
         _set_field(t, "summary", text)
@@ -4482,7 +4552,7 @@ def _item(ticket: dict, cid: str) -> dict:
     """The task named `cid`. A plain number N is the task c<N> (checks are named c1, c2, ...)."""
     cid = str(cid)
     ids = [c["id"] for c in ticket["checklist"]]
-    if cid not in ids and cid.isdigit() and f"c{int(cid)}" in ids:
+    if cid not in ids and cid.isdecimal() and f"c{int(cid)}" in ids:
         cid = f"c{int(cid)}"
     item = next((c for c in ticket["checklist"] if c["id"] == cid), None)
     if item is None:
@@ -4521,7 +4591,7 @@ def check_add(root: Path, tid: str, text: str, by: str, covers: str | None = Non
     if not text.strip():
         raise Refused("A checklist item needs text. Say what to do: orch check add <ticket> '<text>'")
     covers = _clean_covers(covers)
-    no_secret(root, {"text": text}, "task")
+    no_secret(root, {"text": text, "covers": covers}, "task")
 
     def op(ticket):
         item = {"id": _next_step_id(root, ticket), "text": text.strip(), "done": False, "evidence": []}
@@ -4687,8 +4757,13 @@ def check_done(
             "(also --url, --command, --pr, --commit)."
         )
     refuse_secret_in_evidence(root, evidence)
+    if proved:
+        no_secret(root, {"proves": "\n".join(proved)}, "task")  # R5.2: kept on the step like its text
     evs = [parse_evidence(e) for e in evidence]
     _item(ticket, cid)
+    from orch import copyfiles
+
+    copyfiles.gather(root, ticket["id"])  # ORCH-4726: files made in a working copy show on the ticket
 
     def op(t):
         item = _item(t, cid)
@@ -4703,6 +4778,7 @@ def check_done(
         note_results(root, t, _result_by(by))
         add_history(t, by, f"Check {item['id']} done")
         _note_run_task(t, item["id"])
+        _drop_step_questions(root, t, by)
         return item
 
     return apply_op(root, tid, op, by=by)
@@ -4712,6 +4788,7 @@ WONT_DO_AGENT = (
     "Only a person marks a step as won't do. Ask them, and say where the step would run if they say no: "
     'orch ask {tid} "Mark step {cid} as won\'t do?" --option yes '
     '--option "No, run it in CI" --check {cid}'
+    ' (several steps: one question, "Mark steps c2 and c3 as won\'t do?" with --check c2 --check c3)'
 )
 
 _WONT_DO_Q_RE = re.compile(r"\bwon'?t do\b|\bskip\b", re.IGNORECASE)
@@ -4721,7 +4798,7 @@ _TEST_WORD_RE = re.compile(
 
 
 def _guard_question(
-    root: Path, text: str, options: list[str], recommended: str | None, check: str | None
+    root: Path, text: str, options: list[str], recommended: str | None, check: list[str] | None
 ) -> None:
     """Two plain refusals (ORCH-332). A question never offers a protected (production) machine for a test.
     A question that asks whether to skip a step must name where it would run if the answer is no (a bare
@@ -4774,13 +4851,19 @@ def _guard_question(
         and any(isinstance(o, str) and _YES.fullmatch(o.strip()) for o in options or [])
         and not _wont_do_canon(check).fullmatch(text.strip())
     ):
+        steps = _wont_do_steps(check)
         # ORCH-3942: only these exact words mark the step on a yes (_wont_do_yes); any other wording was taken
         # and its yes then left the step open without a word.
         raise Refused(
-            f"A yes marks {check} as won't do only when the question is exactly "
-            f'"Mark step {check} as won\'t do?". '
+            f"A yes marks {steps} as won't do only when the question is exactly "
+            f'"Mark step{"s" if len(check) > 1 else ""} {steps} as won\'t do?". '
             f"Ask it in those words; give the reason in the no option or first in a note on the step "
-            f'(orch check note <ticket> {check} "<why>").'
+            f'(orch check note <ticket> {check[0]} "<why>").'
+        )
+    if check and len(check) > 1 and not _wont_do_canon(check).fullmatch(text.strip()):
+        raise Refused(
+            "--check more than once goes only with the question "
+            f'"Mark steps {_wont_do_steps(check)} as won\'t do?". Tie any other question to one step.'
         )
 
 
@@ -4805,9 +4888,12 @@ def check_wont_do(root: Path, tid: str, cid: str, by: str, reason: str | None = 
     why = " ".join((reason or "").split())
     if len(why) > 200 or (why and not why.isprintable()):
         raise Refused("The reason is one line of at most 200 characters.")
+    no_secret(root, {"reason": why}, "task")  # R5.2
 
     def op(t):
-        return _mark_wont_do(t, cid, by, why)
+        item = _mark_wont_do(t, cid, by, why)
+        _drop_step_questions(root, t, by)
+        return item
 
     return apply_op(root, tid, op, by=by)
 
@@ -4841,9 +4927,25 @@ _WONT_WORDS_RE = re.compile(
 )
 
 
-def _wont_do_canon(cid: str) -> re.Pattern:
-    """The one won't-do question a yes counts for (WONT_DO_AGENT's words)."""
-    return re.compile(rf"Mark step {re.escape(cid)} as won['\u2019]t do\??", re.IGNORECASE)
+def checks_of(q: dict) -> list[str]:
+    """The steps a question belongs to: `checks` (one won't-do card for several, ORCH-4722), else `check`."""
+    many = q.get("checks")
+    if isinstance(many, list) and many and all(isinstance(c, str) for c in many):
+        return list(many)
+    return [q["check"]] if isinstance(q.get("check"), str) else []
+
+
+def _wont_do_steps(cids: list[str]) -> str:
+    """ "c2", "c2 and c3", "c2, c3 and c4"."""
+    return cids[0] if len(cids) == 1 else ", ".join(cids[:-1]) + " and " + cids[-1]
+
+
+def _wont_do_canon(cids: list[str]) -> re.Pattern:
+    """The one won't-do question a yes counts for (WONT_DO_AGENT's words), for exactly these steps."""
+    steps = re.escape(_wont_do_steps(cids))
+    return re.compile(
+        rf"Mark step{'s' if len(cids) > 1 else ''} {steps} as won['\u2019]t do\??", re.IGNORECASE
+    )
 
 
 def _wont_do_yes(q: dict, ans: str) -> bool:
@@ -4851,10 +4953,10 @@ def _wont_do_yes(q: dict, ans: str) -> bool:
     tied to that step, with a yes option). ORCH-267: the yes marks the step; no second click. Only that exact
     wording counts, so a helper cannot word another question so that its yes also drops a step. A yes option
     is "yes" or "Yes: <why>"; the answer is that option (or a plain yes)."""
-    cid, text = q.get("check"), q.get("text")
-    if not isinstance(cid, str) or not isinstance(text, str):
+    cids, text = checks_of(q), q.get("text")
+    if not cids or not isinstance(text, str):
         return False
-    canon = _wont_do_canon(cid)
+    canon = _wont_do_canon(cids)
     yeses = [
         o.strip().casefold()
         for o in q.get("options") or []
@@ -4902,7 +5004,8 @@ def check_record(
     line = " ".join(clean_untrusted(cmd or "", 500).split())
     if not line:
         raise Refused('Say what ran, e.g. --cmd "uv run pytest -q".')
-    _item(load(root, tid), cid)  # a wrong ticket or task is refused before anything is read
+    # a wrong ticket or task is refused before anything is read; so is a step a person set aside
+    _refuse_if_wont_do(_item(load(root, tid), cid), tid, cid)
     ev: dict = {"type": "command", "ref": line}
     if exit_code is not None:
         ev["exit"] = exit_code
@@ -4919,6 +5022,7 @@ def check_record(
 
     def op(t):
         item = _item(t, cid)
+        _refuse_if_wont_do(item, tid, cid)  # as check_note: its run would read as a failed task
         add_evidence(item, [ev], trim=True)
         add_history(
             t,
@@ -4983,6 +5087,18 @@ def check_exists(root: Path, tid: str, cid: str) -> None:
     _item(load(root, tid), cid)
 
 
+def check_takes_evidence(
+    root: Path, tid: str, cid: str, evidence: list[str], proves: list[str] | None = None
+) -> None:
+    """Before `orch check done` copies a file: the step exists, no person set it aside, every other evidence
+    of the call is well-formed and `proves` holds no secret. A refusal after the copy left the file in
+    evidence/ with no step."""
+    _refuse_if_wont_do(_item(load(root, tid), cid), tid, cid)
+    no_secret(root, {"proves": "\n".join(proves or [])}, "task")
+    for e in evidence:
+        parse_evidence(e)
+
+
 def check_edit(
     root: Path,
     tid: str,
@@ -4998,6 +5114,7 @@ def check_edit(
     if text is not None and not text.strip():
         raise Refused("A checklist item needs text. Say what to do: orch check add <ticket> '<text>'")
     covers = _clean_covers(covers)
+    no_secret(root, {"text": text, "covers": covers}, "task")  # R5.2, as check_add
 
     def op(t):
         item = _item(t, cid)
@@ -5182,7 +5299,7 @@ def ref_remove(root: Path, tid: str, target: str, by: str) -> tuple[dict, dict]:
 
     t = load(root, tid)
     wanted = None
-    if not target.isdigit():
+    if not target.isdecimal():
         try:
             wanted = refs.detect(root, t["id"], target, check_exists=False)
         except Refused:  # a file that became a link is refused by detect: match its stored text instead
@@ -5205,7 +5322,7 @@ def ref_remove(root: Path, tid: str, target: str, by: str) -> tuple[dict, dict]:
                 if isinstance(r, dict)
                 and (
                     n == int(target)
-                    if target.isdigit()
+                    if target.isdecimal()
                     else all(r.get(k) == v for k, v in wanted.items() if k != "kind")
                 )
             ),
@@ -5238,7 +5355,7 @@ def ref_set(root: Path, tid: str, target: str, status: str, by: str) -> tuple[di
     t = load(root, tid)
     key = t.get("key") or t["id"]
     wanted = None
-    if not target.isdigit():
+    if not target.isdecimal():
         try:
             wanted = refs.detect(root, t["id"], target, check_exists=False)
         except Refused:
@@ -5255,7 +5372,7 @@ def ref_set(root: Path, tid: str, target: str, status: str, by: str) -> tuple[di
                 if isinstance(r, dict)
                 and (
                     n == int(target)
-                    if target.isdigit()
+                    if target.isdecimal()
                     else wanted is not None and all(r.get(k) == v for k, v in wanted.items() if k != "kind")
                 )
             ),
@@ -5396,6 +5513,27 @@ def repeat_off_only(cur: dict, new: dict, off: dict) -> bool:
     never switches one on there or changes anything else."""
     changed = {k for k in set(cur) | set(new) if cur.get(k) != new.get(k)}
     return all(k in off and new.get(k) is off[k] for k in changed)
+
+
+def outside_ext() -> dict[str, dict]:
+    """The mark "words from outside" (a mail, a call, a webhook, another workspace, a tool) for a new ticket's
+    first write: `create(..., ext=outside_ext())`. The dispatcher never moves such a ticket out of Backlog by
+    itself; a person starts it (R3.2). For the core and every add-on."""
+    return {"relay": {"outside": True}}
+
+
+def mark_outside(root: Path, tid: str) -> bool:
+    """The same mark on a ticket that is there already, set before the words go on it. It stays when they are
+    taken off again. True when it is new; marked already: nothing is written."""
+
+    def op(ticket):
+        r = ticket.setdefault("ext", {}).setdefault("relay", {})
+        if r.get("outside") is True:
+            return NO_WRITE
+        r["outside"] = True
+        return True
+
+    return apply_op(root, tid, op, by=SYSTEM)[1] is True
 
 
 def ext_set(
@@ -5557,7 +5695,7 @@ def ask(
     by: str,
     kind: str | None = None,
     action: str | None = None,
-    check: str | None = None,
+    check: str | list[str] | None = None,
     card: dict | None = None,
     shown: dict | None = None,
     group: str | None = None,
@@ -5572,8 +5710,23 @@ def ask(
     needs_answers: str | None = None,
     from_ticket: str | None = None,
     start_when: dict | None = None,
+    idea_words: list[list[str]] | None = None,
+    triage: list[dict] | None = None,
+    reuse_answer: bool = False,
+    previewed: bool = False,
+    instead_of: tuple[str, str, str] | None = None,
 ) -> tuple[dict, dict]:
-    """start_when (ORCH-4060): only from startwhen.ask (the watcher's own question); a caller's --action
+    """idea_words, triage (ORCH-4983): only from triagerules (its one card): each idea's own answers in
+    place of Keep, Later and No, the last one changes nothing; a caller's --action can never carry them.
+    reuse_answer (ORCH-4722, only the CLI for a helper's plain question): the same question the person
+    answered a short while ago is not asked again; the answered question is returned (standing_answer).
+    previewed (ORCH-4792, only the CLI for --preview and --scope): the phone shows more than the question
+    holds. It is asked anew each time (an open one of the same helper makes room) and marked, so its answer
+    never stands for a later question.
+    instead_of (ORCH-4722, only mergecards.renew): (question id, its digest, why): that open question is taken
+    back in the same write, so the person always has exactly one of the two; refused when it changed.
+    check: the step the question belongs to; several only for the one won't-do question about all of them.
+    start_when (ORCH-4060): only from startwhen.ask (the watcher's own question); a caller's --action
     can never carry it, so a person's Drop it too never drops a ticket under other words.
     from_ticket (ORCH-2509): the ticket of the helper run that asks, when that is another ticket (a
     sub-ticket's helper asking on its parent, or the other way round); the answer goes to that helper.
@@ -5629,7 +5782,9 @@ def ask(
         raise Refused(f"A --fact is one line of at most {BECAUSE_MAX} characters.")
     if kind is not None and not KIND_RE.fullmatch(kind):
         raise Refused("A question kind is plain or <add-on>:<name>, lowercase.")
-    ideas = clean_ideas(ideas, options, recommended, card) if ideas else None
+    ideas = clean_ideas(ideas, options, recommended, card, own_words=bool(idea_words)) if ideas else None
+    if idea_words and (len(idea_words) != len(ideas or []) or any(not 2 <= len(w) <= 3 for w in idea_words)):
+        raise Refused("Every line needs its own 2 or 3 answers.")
     act = None
     if action is not None:
         try:
@@ -5642,6 +5797,8 @@ def ask(
             raise Refused("Asking to add a workspace: orch relay group ask-add <ticket> <workspace>.")
         if "start_when" in act:
             raise Refused("Only the helper watcher asks about a ticket that waits on another ticket.")
+        if "triage" in act:
+            raise Refused("Only triage makes its card: orch triage.")
         if "merge" in act and card is None:  # a merge is only ever the --merge link card's
             raise Refused(
                 "A merge goes with a link card: orch ask --link TITLE --open <pull request> --merge."
@@ -5654,7 +5811,10 @@ def ask(
         start_when = dict(start_when)
         expect_wait = start_when.pop("expect", None)
         act = {**(act or {}), "start_when": start_when}
-    _guard_question(root, text, options, recommended, check)
+    if triage is not None:
+        act = {**(act or {}), "triage": triage}
+    cids = list(dict.fromkeys([check] if isinstance(check, str) else check or []))
+    _guard_question(root, text, options, recommended, cids or None)
     # ORCH-4718 (owner, 22 Dec): a question and its answer are saved with no password check
     for part in (
         text,
@@ -5692,17 +5852,48 @@ def ask(
     same: list[dict] = []
 
     def op(ticket):
+        if instead_of is not None:
+            qid, digest, why = instead_of
+            old = next((x for x in ticket["questions"] if x["id"] == qid), None)
+            if old is None or old["answer"] is not None or question_digest(old) != digest:
+                raise Refused(QUESTION_CHANGED.format(qid=qid))
+            _settle_taken_back(ticket, old, why, by, None)
         for old in ticket["questions"]:  # the same open question is not asked twice
             if (
                 old["answer"] is None
+                and not (previewed or old.get("previewed"))  # another preview, or none (ORCH-4792)
                 and old["text"] == text.strip()
                 and old["options"] == list(options)
                 and old.get("ideas") == ideas
             ):
+                if card is not None and (old.get("card"), old.get("shown")) != (card, shown):
+                    continue  # ORCH-5011: the same words on a changed draft: a new card, never the old one
                 same.append(old)
                 return NO_WRITE  # no new revision: no Conflict for a person's open editor (ORCH-3725)
-        if check is not None:
-            _item(ticket, check)
+        for cid in cids:
+            _item(ticket, cid)
+        plain = kind in (None, "plain") and act is None and card is None and not ideas
+        shown_facts = facts
+        if plain and cids and not facts and _wont_do_canon(cids).fullmatch(text.strip()):
+            shown_facts = _step_names(ticket, cids)
+        if plain and reuse_answer and not previewed:
+            new = {
+                "text": text,
+                "options": options,
+                "because": because,
+                "if_wait": if_wait,
+                "facts": shown_facts,
+            }
+            new |= {"said": said_ref, "check": cids[0] if cids else None, "checks": cids}
+            if (old := standing_answer(root, ticket, new)) is not None:
+                same.append(old)
+                return NO_WRITE
+        if plain and _agent_actor(by):  # the same question with other answers takes the place of the open one
+            for old in ticket["questions"]:
+                own = old.get("asked_by") == by and checks_of(old) == cids
+                own = own and (old.get("from_ticket") or ticket["id"]) == (from_ticket or ticket["id"])
+                if own and old["answer"] is None and _plain_question(old) and _same_words(old["text"], text):
+                    _settle_taken_back(ticket, old, ASKED_AGAIN, by, None)
         if start_when is not None and expect_wait not in active_waits(ticket):
             # ORCH-5120: any of its waits (`orch wait --also`), not only the one shown as waiting_on
             raise Refused("The ticket no longer waits on that ticket: nothing to ask.")  # ORCH-4060, locked
@@ -5726,22 +5917,28 @@ def ask(
             q["kind"] = kind
         if act is not None:
             q["action"] = act
-        if check is not None:
-            q["check"] = check
+        if cids:
+            q["check"] = cids[0]
+            if len(cids) > 1:  # RULE A (ORCH-4722)
+                q["checks"] = cids
         if because:  # RULE A: only when given (old digests stay the same); part of what the person is shown
             q["because"] = because
         if if_wait:  # RULE A, as because (ORCH-2182)
             q["if_wait"] = if_wait
-        if facts:
-            q["facts"] = facts
+        if shown_facts:
+            q["facts"] = shown_facts
         if quoted:  # RULE A, as because (ORCH-2183)
             q["said"] = quoted
+        if previewed:  # RULE A (ORCH-4792)
+            q["previewed"] = True
         if due_at:  # RULE A (ORCH-2184)
             q["due"] = due_at
         if from_ticket and from_ticket != ticket["id"]:  # RULE A (ORCH-2509): the asking helper's ticket
             q["from_ticket"] = from_ticket
         if ideas:  # RULE A (ORCH-2186)
             q["ideas"] = ideas
+        if idea_words:  # RULE A (ORCH-4983)
+            q["idea_words"] = [list(w) for w in idea_words]
         if card is not None:  # RULE A: only a card question carries these (old digests stay the same)
             q["card"] = card
             q["shown"] = shown
@@ -5750,6 +5947,7 @@ def ask(
             if links:  # part of what the person is shown: in the digest (question_digest)
                 q["links"] = [dict(x) for x in links]
         ticket["questions"].append(q)
+        history.created("asked", q)  # ORCH-5298: asked on this computer (history.asked_here)
         if preparing and ticket["status"] == "open":  # Prepare's one question: the ticket stays in Backlog
             add_history(ticket, by, f"Asked {q['id']}")
             return q
@@ -5762,6 +5960,115 @@ def ask(
     if not same:
         space_report(root, t, "asked", q.get("id") if isinstance(q, dict) else None)
     return t, (same[0] if same else q)
+
+
+ASKED_AGAIN = "Asked again with other answers."
+STEP_FINISHED = "The step it was about is finished."
+ANSWER_STANDS = 12 * 3600  # seconds an answer counts for the same question again; later it is a new case
+
+
+def _same_words(a, b) -> bool:
+    """Two questions in the same words: capitals, spaces and the mark at the end do not count."""
+
+    def words(x) -> str:
+        return " ".join(str(x or "").split()).rstrip("?!. ").casefold()
+
+    return words(a) == words(b)
+
+
+def _step_names(ticket: dict, cids: list[str]) -> list[str]:
+    """What the steps of a won't-do question are ("c2: Print it on paper"), as its facts, so nobody has to
+    look up a number (ORCH-4722). At most FACTS_MAX lines; more steps share the last one."""
+    rows = [f"{c}: " + " ".join(str(_item(ticket, c).get("text") or "").split()) for c in cids]
+    if len(rows) > FACTS_MAX:
+        rows = [*rows[: FACTS_MAX - 1], "; ".join(rows[FACTS_MAX - 1 :])]
+    return [r if len(r) <= BECAUSE_MAX else r[: BECAUSE_MAX - 1].rstrip() + "\u2026" for r in rows]
+
+
+def _plain_question(q: dict) -> bool:
+    """A helper's plain question: no card, no add-on's own kind, nothing that happens on its answer."""
+    return q.get("kind") in (None, "plain") and not any(q.get(k) for k in ("action", "card", "ideas"))
+
+
+_HOW_OFTEN = {"hourly", "daily", "weekly", "monthly", "yearly"}
+_YES_NO = {"allow", "yes", "no", "always", "never"}
+
+
+def _permission_question(options) -> bool:
+    """A question with a one-time answer (relay.allow_choice: Once, Allow once, Allow this task; or a helper's
+    own "Yes, just once"), whatever the other answers are: each time is its own. Only a plain how-often
+    question (Once, Daily, Weekly) is none."""
+    from orch import relay
+
+    words = [set(re.findall(r"\w+", str(o).casefold())) for o in options or []]
+    once = any("once" in w for w in words) or any(relay.allow_choice(o) == "once" for o in options or [])
+    said = set().union(*words)
+    return once and not (said & _HOW_OFTEN and not said & _YES_NO)
+
+
+def standing_answer(root: Path, ticket: dict, asked: dict) -> dict | None:
+    """ORCH-4722: the question on this ticket that was the same as `asked` (text, options, steps, because,
+    if_wait, facts, said) and was answered with one of its options less than ANSWER_STANDS ago, else None.
+    Only the newest one in the same words counts, and only when the person saw all of it as it is asked now:
+    a yes never covers new facts. Words of the person's own ("ask me later") are no such answer, nor is one a
+    helper gave itself, and a ticket on a schedule asks for each run anew (yesterday's yes is not today's).
+    A permission counts for the one time it was given, and a question whose phone card showed a preview does
+    not count: what the preview was is not known here (ORCH-4792)."""
+    from orch import addons
+
+    def seen(q: dict) -> tuple:
+        opts = frozenset(str(o).strip().casefold() for o in q.get("options") or [])
+        return (opts, checks_of(q), *(q.get(k) or None for k in ("because", "if_wait", "facts")))
+
+    if not asked.get("options") or asked.get("said") or addons.scheduled_by_addon(ticket):
+        return None
+    if _permission_question(asked["options"]):
+        return None
+    ticket = history.shown_ticket(
+        root, ticket
+    )  # who answered, as proven: a synced or forged name is no person
+    rows = [q for q in ticket.get("questions") or [] if _same_words(q.get("text"), asked["text"])]
+    q = next((q for q in reversed(rows) if q.get("answer") is not None and not q.get("taken_back")), None)
+    if q is None or not _plain_question(q) or q.get("said") or seen(q) != seen(asked):
+        return None
+    if q.get("previewed"):
+        return None
+    if not (str(q.get("answered_by") or "").startswith("human:") or q.get("answered_by") == REVIEWER):
+        return None
+    d = q.get("decision")
+    said = d.get("picked") if isinstance(d, dict) and d.get("action") == "use" else q["answer"]
+    if not isinstance(said, str) or said.strip().casefold() not in seen(asked)[0]:
+        return None
+    if _asked_kind(q) and _YES.fullmatch(said.strip()):
+        return None  # that yes changed the kind once (_kind_yes); asked again, it changed back since
+    try:
+        age = (_parse_utc(now()) - _parse_utc(q.get("answered_at"))).total_seconds()
+    except (TypeError, ValueError):
+        return None
+    return q if age < ANSWER_STANDS else None
+
+
+def _parse_utc(at: str) -> datetime:
+    return datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ")
+
+
+def _drop_step_questions(root: Path, ticket: dict, by: str) -> None:
+    """Inside an apply_op (ORCH-4722): an open plain question tied to steps that are all finished or won't be
+    done is outdated, so it is taken back by itself and leaves the person's list (the phones drop it on the
+    next look, relay.sync_closed)."""
+
+    def closed(cid: str) -> bool:
+        try:
+            item = _item(ticket, cid)  # also a step named by its plain number (`--check 2`)
+        except Refused:
+            return False
+        return bool(item.get("done") or item.get("wont_do"))
+
+    for q in ticket.get("questions") or []:
+        cids = checks_of(q)
+        if q.get("answer") is None and _plain_question(q) and cids and all(closed(c) for c in cids):
+            _settle_taken_back(ticket, q, STEP_FINISHED, by, None)
+            _release_wait(root, ticket["id"], ticket, q["id"])
 
 
 def space_report(root: Path, ticket, event: str, qid: str | None = None) -> None:
@@ -5781,7 +6088,7 @@ FACTS_MAX = 4
 IDEAS_MIN, IDEAS_MAX = 2, 12  # ORCH-2186: a list to sort, short enough to sort in one sitting
 
 
-def clean_ideas(ideas, options, recommended, card) -> list[str]:
+def clean_ideas(ideas, options, recommended, card, own_words: bool = False) -> list[str]:
     """The ideas of `orch ask --idea` (ORCH-2186): one line each, no repeats, IDEAS_MIN to IDEAS_MAX of them,
     never with --option, --recommend or a card (each idea gets its own Keep, Later or No)."""
     if options or recommended or card is not None:
@@ -5790,7 +6097,7 @@ def clean_ideas(ideas, options, recommended, card) -> list[str]:
             "each idea gets Keep, Later or No."
         )
     out = [i for i in (" ".join(str(x or "").split()) for x in ideas) if i]
-    if not IDEAS_MIN <= len(out) <= IDEAS_MAX:
+    if not (1 if own_words else IDEAS_MIN) <= len(out) <= IDEAS_MAX:
         raise Refused(f"Give {IDEAS_MIN} to {IDEAS_MAX} --idea lines, one idea each.")
     if any(len(i) > BECAUSE_MAX for i in out):
         raise Refused(f"An --idea is one line of at most {BECAUSE_MAX} characters.")
@@ -5846,6 +6153,8 @@ def question_digest(q) -> str:
         "said",
         "due",
         "ideas",
+        "idea_words",
+        "checks",
     ):  # RULE A: only when present, so a question without them keeps its digest
         if q.get(k) is not None:
             shown[k] = q[k]
@@ -5870,6 +6179,39 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
                 ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
+
+
+def _start_when_again(ticket: dict, q: dict) -> str | None:
+    """ORCH-5397: the question about a dropped or unknown ticket (orch/startwhen.py) answered with words that
+    are none of its answers. Nothing may happen then: the ticket was freed for any answer, went to To do and
+    orch started it by itself, against words like "No, leave it for now". The same question is asked again
+    in the same write, so the ticket never stops waiting and keeps its other waits. Returns the line for the
+    ticket, or None when this is not that case (the answer then frees the ticket as before)."""
+    from orch import startwhen
+
+    act, w = q.get("action"), ticket.get("waiting_on")
+    if (
+        q.get("kind") != startwhen.QUESTION_KIND
+        or not isinstance(act, dict)
+        or "start_when" not in act
+        or q["answer"] in q["options"]
+        or ticket.get("status") != "waiting"
+        or not isinstance(w, dict)
+        or (w.get("kind"), w.get("ref")) != ("question", q["id"])
+    ):
+        return None
+    n = {
+        "id": _next_id(ticket["questions"], "q"),
+        **{k: q[k] for k in ("text", "options", "recommended", "kind", "action", "asked_by") if k in q},
+        "answer": None,
+        "answered_by": None,
+        "via": None,
+        "asked_at": now(),
+    }
+    ticket["questions"].append(n)
+    history.created("asked", n)  # asked on this computer, as the first one (ORCH-5298)
+    ticket["waiting_on"] = {"kind": "question", "ref": n["id"]}
+    return startwhen.nothing_started(ticket, n)
 
 
 PICKED_UP = "Picked up the answer to "
@@ -5955,6 +6297,13 @@ def refuse_if_taken_back(q: dict) -> None:
         raise Refused(f"This question was taken back: {text[len(TAKEN_BACK) :]}")
 
 
+def _settle_taken_back(ticket: dict, q: dict, reason: str, by: str, via: str | None) -> None:
+    """The one place a question becomes taken back (the caller releases the wait or sets a new one)."""
+    q["taken_back"] = {"at": now(), "by": by, "reason": reason}
+    q["answer"], q["answered_by"], q["via"] = TAKEN_BACK + reason, by, via or _env_via()
+    add_history(ticket, by, TAKEN_BACK + reason)
+
+
 def take_back(
     root: Path,
     tid: str,
@@ -5991,11 +6340,8 @@ def take_back(
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
             raise Refused(QUESTION_CHANGED.format(qid=qid))
-        at = now()
-        q["taken_back"] = {"at": at, "by": by, "reason": reason}
-        q["answer"], q["answered_by"], q["via"] = TAKEN_BACK + reason, by, via or _env_via()
+        _settle_taken_back(ticket, q, reason, by, via)
         _release_wait(root, tid, ticket, qid)
-        add_history(ticket, by, TAKEN_BACK + reason)
         return q
 
     def own(ticket) -> bool:  # ORCH-4727: who asked may settle its own open question on a closed ticket too
@@ -6089,6 +6435,11 @@ def answered_in_conversation(root: Path, tid: str, qid: str, words: str, by: str
             raise Refused(f"{qid} is already answered. See the ticket for the answer: orch ticket show {tid}")
         if q.get("action") or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} does something when it is answered: the person answers it on the card.")
+        ownerpick.refuse_card(q, False)  # ORCH-5011: a draft is the person's own pick, as in `answer`
+        if isinstance(q.get("card"), dict) and q["card"].get("kind") == "run":
+            from orch import runcard
+
+            raise Refused(runcard.OK_REFUSAL)  # only the run itself answers a run card (ORCH-848)
         at = now()
         q["in_conversation"] = {"at": at, "by": by}
         q["answer"], q["answered_by"], q["via"], q["answered_at"] = (
@@ -6102,6 +6453,36 @@ def answered_in_conversation(root: Path, tid: str, qid: str, words: str, by: str
         return q
 
     return apply_op(root, tid, op, by=by)[1]
+
+
+_DEVICE: contextvars.ContextVar[str | None] = contextvars.ContextVar("orch_answer_device", default=None)
+
+
+@contextlib.contextmanager
+def answered_on(device: str | None):
+    """The name of the phone the answers written inside came from (ORCH-4722): kept on the question as
+    `device`, so the ticket says whose phone it was. Set only by the relay client, from its phone list."""
+    token = _DEVICE.set(device or None)
+    try:
+        yield
+    finally:
+        _DEVICE.reset(token)
+
+
+def answered_device(q: dict) -> str | None:
+    """The phone's name to show beside who answered, None when there is none."""
+    d = q.get("device")
+    return d if isinstance(d, str) and d else None
+
+
+def _device_of(by: str, via: str) -> str | None:
+    """The phone's name for this answer; None when `by` is that name already (nothing to add)."""
+    d = _DEVICE.get() if via == "phone" else None
+
+    def bare(x: str) -> str:
+        return re.sub(r"[^\w]+|_+", " ", x).strip().casefold()
+
+    return d if d and bare(d) != bare(by.partition(":")[2]) else None
 
 
 def answer(
@@ -6132,6 +6513,14 @@ def answer(
     text = text.strip()
 
     person_click = by.startswith("human:") and (via != "cli" or not agent_tool())
+    kept = None  # ORCH-5203: the name of the key a person pasted into this answer, kept for the ticket
+    if person_click and decision is None:
+        from orch import keepkey
+
+        found = keepkey.in_answer(root, text)
+        if found and _new_to_question(root, tid, qid, found[1]):
+            if keepkey.keep_answer(root, found[0], found[1], tid, by):
+                kept, text = found[0], found[2]  # the ticket, its history and the helper see the name only
 
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
@@ -6144,7 +6533,7 @@ def answer(
             raise Refused(f"{qid} is already answered.")
         if isinstance(q.get("card"), dict) and not str(by).startswith("human:"):
             raise Refused(
-                "This card waits for the owner. Ask with orch review add and wait with orch review wait."
+                "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
             )
         ownerpick.refuse_card(q, person and str(by).startswith("human:"))
         if not ran and _claims_ran(q, text, decision):
@@ -6155,6 +6544,8 @@ def answer(
             raise Refused(f"{qid} merges a pull request: answer it on the card (Merge or Not now).")
         if isinstance(q.get("action"), dict) and "add_workspace" in q["action"] and not person_click:
             raise Refused(f"{qid} adds a workspace to the chat: only the person answers it (Add or Not now).")
+        if isinstance(q.get("action"), dict) and "triage" in q["action"] and not person_click:
+            raise Refused(f"{qid} is the person's own pick for each ticket: only the person answers it.")
         if expected_question_digest is not None and (
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
@@ -6166,25 +6557,43 @@ def answer(
                 break
         q["answer"], q["answered_by"], q["via"] = ans, by, via
         q["answered_at"] = now()  # when, whatever `via` says (a page shows "Answered on your phone 12:34")
+        q.pop("device", None)
+        if device := _device_of(by, via):
+            q["device"] = device
         if person_click:  # a person's own click or terminal, not a helper writing human:<name> (usage:rule)
             q["person"] = True
         else:
             q.pop("person", None)
         if decision is not None:
             q["decision"], q["at"] = dict(decision), now()
-        _release_wait(root, tid, ticket, qid)
+        again = _start_when_again(ticket, q)
+        if again is None:
+            _release_wait(root, tid, ticket, qid)
         add_history(ticket, by, f"Answered {qid}: {ans}", via)
+        if again is not None:
+            add_history(ticket, "orch", again)
+        if kept:
+            add_history(
+                ticket,
+                by,
+                f"Kept {kept} as a key for this ticket: the answer says [key {kept}] where it was. "
+                f"The helper uses it with: orch secret env {kept} -- <command>",
+            )
         _ideas_left(ticket, q, decision, by)
         history.created("answers", q)  # the answer point: this question, as answered, is core's own
         # A click on the dashboard or a phone is a person even when that server was started from a helper's
         # session (its environment then shows an agent tool, which only says who runs the CLI). #1354.
         if person_click and _wont_do_yes(q, ans):
-            try:
-                item = _item(ticket, q["check"])
-            except Refused:
-                item = None  # ORCH-5120: the step was removed meanwhile: the answer is kept, nothing to mark
-            if item is not None and not item.get("done") and not item.get("wont_do"):
-                _mark_wont_do(ticket, item["id"], by, f"Answered yes to {qid}")
+            for cid in checks_of(q):
+                try:
+                    item = _item(ticket, cid)
+                except Refused:
+                    continue  # ORCH-5120: the step was removed meanwhile: the answer is kept, nothing to mark
+                if not item.get("done") and not item.get("wont_do"):
+                    _mark_wont_do(ticket, item["id"], by, f"Answered yes to {qid}")
+            _drop_step_questions(root, ticket, by)
+        if person_click and (to := _kind_yes(root, ticket, q, ans)):
+            _put_kind(ticket, to, by, said_yes=True)
         return q
 
     adding = person_click and _asks_to_add(root, tid, qid)
@@ -6199,6 +6608,8 @@ def answer(
     except BaseException:
         if adding:
             chat_groups.add_done(root, tid, qid)
+        if kept and not _answer_names(root, tid, qid, kept):  # written already: the key stays
+            keepkey.drop_answer(root, kept, resolve(root, tid))
         raise
     q = res[1] if isinstance(res, tuple) else res
     if str(by).startswith("human:") and isinstance(q, dict):
@@ -6219,7 +6630,34 @@ def answer(
         from orch import startwhen  # ORCH-4060: Start anyway, Drop it too, Remove the wait
 
         startwhen.after_answer(root, tid, q, by)
+    if isinstance(q, dict) and isinstance(q.get("action"), dict) and "triage" in q["action"]:
+        from orch import triagerules  # ORCH-4983: the person's pick for each line of triage's card
+
+        triagerules.after_answer(root, tid, q, by)
     return res
+
+
+def _new_to_question(root: Path, tid: str, qid: str, value: str) -> bool:
+    """Is `qid` there, still without an answer, and without `value` in its own text or options? Asked before
+    a pasted key is kept for it (ORCH-5203): a key the question shows is on the ticket already."""
+    try:
+        t = load(root, resolve(root, tid))
+    except (Refused, OSError, ValueError):
+        return False
+    q = next((x for x in t.get("questions", []) if x.get("id") == qid), None)
+    if not isinstance(q, dict) or q.get("answer") is not None:
+        return False
+    return value not in json.dumps(q, ensure_ascii=False)
+
+
+def _answer_names(root: Path, tid: str, qid: str, name: str) -> bool:
+    """Does the saved answer of `qid` say [key <name>]? Unreadable counts as yes: a key is never lost."""
+    try:
+        t = load(root, resolve(root, tid))
+    except (Refused, OSError, ValueError):
+        return True
+    q = next((x for x in t.get("questions", []) if x.get("id") == qid), None)
+    return f"[key {name}]" in str((q or {}).get("answer") or "")
 
 
 def _asks_to_add(root: Path, tid: str, qid: str) -> bool:
@@ -6287,7 +6725,7 @@ def record_answered(
         raise Refused("An answer needs text. Write it: orch answer <ticket> <question> '<answer>'")
     if isinstance(entry.get("card"), dict) and not str(by).startswith("human:"):
         raise Refused(
-            "This card waits for the owner. Ask with orch review add and wait with orch review wait."
+            "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
         )
     ownerpick.refuse_card(entry, person and str(by).startswith("human:"))
 
@@ -6326,8 +6764,8 @@ def waiting_value(kind: str, ref: str | None = None, until: str | None = None) -
     if kind not in WAIT_KINDS:
         raise Refused(f"A wait kind is one of: {', '.join(WAIT_KINDS)}.")
     if kind == "time":
-        if not until:
-            raise Refused("Waiting for a time needs until.")
+        if not isinstance(until, str) or not until.strip():  # a patch can carry any JSON value (ORCH-5011)
+            raise Refused("Waiting for a time needs until, e.g. 2026-11-05T08:00:00+01:00.")
         w = {"kind": "time", "until": parse_time(until)}
         if ref is not None:  # ORCH-235: what it waits for, as a person wrote it (optional)
             if not isinstance(ref, str) or len(ref.strip()) > 200:
@@ -6345,6 +6783,13 @@ def waiting_value(kind: str, ref: str | None = None, until: str | None = None) -
             )
         return {"kind": "pr", "ref": m.group(0)}
     return {"kind": kind, "ref": ref.strip()}
+
+
+def _no_secret_in_wait(root: Path, w: dict | None) -> None:
+    """R5.2: what a wait names is ticket text, whatever its kind: the outside thing and the reason of a time
+    are free words, and a patch takes any words as a ticket or a question too."""
+    if isinstance(w, dict) and isinstance(w.get("ref"), str):
+        no_secret(root, {"reason": w["ref"]}, "wait")
 
 
 def pr_ref(ticket: dict, url: str) -> dict | None:
@@ -6431,6 +6876,7 @@ def wait(
 
         return apply_op(root, tid, op, by=by)[0]
     w, note = _new_wait(root, tid, until, on, event, workspace)
+    _no_secret_in_wait(root, w)
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)
@@ -6439,6 +6885,7 @@ def wait(
 
     def op2(ticket):
         replaced.clear()  # apply_op may run it again on a newer revision
+        history.created("waits", w)  # ORCH-5175: this wait is set on this computer (history.wait_here)
         old = waits_of(ticket)
         cur = ticket.get("waiting_on")
         if isinstance(cur, dict) and plain_wait(cur) and cur not in old:
@@ -6453,7 +6900,7 @@ def wait(
             ticket["status"] = "waiting"
             line = note + (f", and {'; '.join(wait_words(x) for x in keep)}" if keep else "")
             if gone:
-                replaced["words"] = "; ".join(wait_words(x) for x in gone)
+                replaced["words"] = "; ".join(wait_words(x, root) for x in gone)
                 line += f" (it replaced the wait {replaced['words']}: a ticket keeps one time)"
             add_history(ticket, by, line)
             return
@@ -6463,7 +6910,7 @@ def wait(
         gone = [x for x in old if _wait_id(x) != _wait_id(w)]
         if gone:
             # ORCH-4626: the waits it replaces are said, never dropped in silence (--also keeps them)
-            replaced["words"] = "; ".join(wait_words(x) for x in gone)
+            replaced["words"] = "; ".join(wait_words(x, root) for x in gone)
             add_history(ticket, by, f"{note} (it replaced the wait {replaced['words']})")
         else:
             add_history(ticket, by, note)
@@ -6653,8 +7100,9 @@ def settle_waits(ticket: dict) -> None:
     ticket["waits"] = ws
 
 
-def wait_words(w: dict) -> str:
-    """A wait in plain words: 'until Wed 23 Dec 08:55' or 'on external wh_ab12'."""
+def wait_words(w: dict, root: Path | None = None) -> str:
+    """A wait in plain words: 'until Wed 23 Dec 08:55' or 'on external wh_ab12'. root: the workspace, so a
+    ticket of it is named by its key, not its internal id (ORCH-5106)."""
     if w.get("kind") == "time":
         from .net import when as _local_when
 
@@ -6662,7 +7110,11 @@ def wait_words(w: dict) -> str:
             return f"until {_local_when(w.get('until'))}"
         except Exception:  # noqa: BLE001 - a stored time that does not parse is shown as it is
             return f"until {w.get('until')}"
-    return f"on {w.get('kind')} {w.get('ref') or ''}".strip()
+    ref = w.get("ref") or ""
+    if root is not None and w.get("kind") == "ticket" and not w.get("workspace"):
+        with contextlib.suppress(Refused, ValueError, OSError):
+            ref = load(root, ref).get("key") or ref
+    return f"on {w.get('kind')} {ref}".strip()
 
 
 def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wait cleared") -> bool:
@@ -6719,6 +7171,12 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
     for k in ("owner", "due", "note", "done_when", "summary"):
         if k in obj:
             clean_field(k, obj[k])
+    texts = {
+        k: obj[k] for k in ("title", "owner", "note", "done_when", "summary") if isinstance(obj.get(k), str)
+    }
+    if texts:  # R5.2: the same texts `orch ticket edit` scans; a patch of the status alone scans nothing
+        no_secret(root, texts, "ticket")
+    _no_secret_in_wait(root, obj.get("waiting_on"))  # as given: its shape is checked just below
     w = obj.get("waiting_on")
     if "waiting_on" in obj and w is not None:
         if not isinstance(w, dict) or set(w) - {"kind", "until", "ref"}:
@@ -6760,12 +7218,15 @@ def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person:
                     'waiting_on goes with the status waiting: add "status": "waiting" to the patch.'
                 )
             ticket["waiting_on"] = w
+            history.created("waits", w)  # ORCH-5175: set on this computer (None is not recorded)
         if status != "waiting":
             ticket["waiting_on"] = None
         if status in ("open", "ready"):  # ORCH-4656: moved out of waiting by hand: no wait comes back
             ticket.pop("waits", None)
         _keep_superseded(ticket, status, other, "superseded_by" in obj)
         old, ticket["status"] = ticket["status"], status
+        if "status" in obj:
+            history.created("status", ticket)  # ORCH-5298: set on this computer
         note = f" (status {old} -> {status})" if old != status else ""
         add_history(ticket, actor, "Patched " + ", ".join(sorted(obj)) + note)
         if status == "done" and old != "done":
@@ -7565,6 +8026,13 @@ def _check_attach(name: str, data) -> str:
     return ext
 
 
+def attach_check(hint, data, originals: bool = False, any_type: bool = False) -> str:
+    """Would `attach` keep this file? The name it gets, or Refused with the reason. Nothing is written."""
+    name = attach_name(hint, originals, any_type)
+    _check_attach(name, data)
+    return name
+
+
 def _open_artifacts_fd(root: Path, tid: str, sub: tuple = ()) -> int:
     """A handle on .orch/tickets/<id>/artifacts (created), every folder opened from the workspace root with
     O_NOFOLLOW|O_DIRECTORY: a folder swapped for a link meanwhile is refused, never followed."""
@@ -7774,6 +8242,58 @@ def _attach_write(
     return {"name": shown, "size": len(data), "path": _art_rel(tid, shown)}
 
 
+_WORK_FIELDS = ("checklist", "questions", "summary", "outcome", "plan", "found", "refs")
+
+
+def names_file(ticket: dict, name: str) -> bool:
+    """ORCH-5453: does the ticket's work name this file of its artifacts folder: a task or its evidence, a
+    card (question), the summary, the outcome, the plan, what was found, a link? Anywhere else (its note, its
+    description) only the path artifacts/<name> counts: a request that says "read a.txt" does not use the
+    copy. History lines say what happened, not what is in use."""
+    plain = lambda s: unicodedata.normalize("NFC", s).casefold()  # noqa: E731
+    end = re.escape(plain(name)) + r"(?![\w-]|\.\w)"
+    named, by_path = re.compile(r"(?<![\w-])" + end), re.compile(r"artifacts/" + end)
+
+    def hit(value, rx) -> bool:
+        if isinstance(value, dict):
+            return any(hit(v, rx) for v in value.values())
+        if isinstance(value, list):
+            return any(hit(v, rx) for v in value)
+        return isinstance(value, str) and any(
+            rx.search(plain(s)) for s in (value, urllib.parse.unquote(value))
+        )
+
+    return any(hit(v, named if k in _WORK_FIELDS else by_path) for k, v in ticket.items() if k != "history")
+
+
+def remove_attached(root: Path, ticket: dict, name: str, same: list[bytes]) -> bool:
+    """ORCH-5453: take a file `attach` kept off the ticket again (Undo of a drop). Called inside a write
+    (apply_op), so nothing can start to use it meanwhile. True when it is gone; False when it stays: the
+    ticket's work names it, or it is no longer the file that was attached (`same`: its bytes)."""
+    from orch import safefile
+
+    tid = ticket["id"]
+    if "/" in name or "\\" in name or names_file(ticket, name):
+        return False
+    folder = artifacts_path(root, tid)
+    if not os.path.lexists(folder / name):
+        return True
+    try:
+        if safefile.read_ticket_file(root, tid, "artifacts", name, ATTACH_MAX) not in same:
+            return False
+        if hasattr(os, "O_DIRECTORY") and os.unlink in os.supports_dir_fd:
+            dfd = _open_artifacts_fd(root, tid)
+            try:
+                os.unlink(name, dir_fd=dfd)
+            finally:
+                os.close(dfd)
+        else:  # Windows: no handles on folders; the folders are checked one by one
+            (_artifacts_dir_raw(root, tid) / name).unlink()
+    except (OSError, Refused, safefile.TooLarge):
+        return False
+    return True
+
+
 def _nofollow_link() -> dict:
     # Windows CPython has no linkat: follow_symlinks=False raises NotImplementedError there. The identity
     # check after linking (device + inode) covers a swapped file either way.
@@ -7874,6 +8394,22 @@ def artifacts_list(root: Path, tid: str) -> list[dict]:
                     "path": f.relative_to(root).as_posix(),
                 }
             )
+    return out
+
+
+def other_files(root: Path, tid: str) -> list[dict]:
+    """The ticket's files outside its files folder: proof of its tasks (evidence/) and what a phone sent
+    (files/). name, size, path, from ("proof" or "phone")."""
+    out = []
+    for folder, frm in (("evidence", "proof"), ("files", "phone")):
+        d = tickets_dir(root) / tid / folder
+        if d.is_symlink() or not d.is_dir():
+            continue
+        for f in sorted(d.iterdir()):
+            if f.name.startswith(".") or f.is_symlink() or not f.is_file():
+                continue
+            path = f.relative_to(root).as_posix()
+            out.append({"name": f.name, "size": f.stat().st_size, "path": path, "from": frm})
     return out
 
 

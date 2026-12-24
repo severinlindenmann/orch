@@ -56,7 +56,8 @@ $ orch publish view --json  # server
 - **Without a terminal:** the dashboard's Publish page has Share a file: pick a file (as big as the publish server takes, 100 MB unless
   its owner changed it), choose Keep it for 7, 30 or 90 days and add a note. Extend in the row's menu has the same three choices.
 - **Extend:** `orch publish extend <file id> --days 30` keeps the file longer under the same link. It is never shorter than now,
-  and a permanent file stays permanent.
+  and a permanent file stays permanent. You can extend again and again, also without the permanent right: a link lives as long
+  as its workspace keeps extending it.
 - **Replace:** `orch publish file report.csv --replace <file id>` puts new content under the same link and the same end date.
 - **Note:** `--note "..."` (up to 280 characters) is shown to the person who opens the link.
 - **Publish tab:** `orch publish view --json` is what the dashboard shows under Publish: your files and apps, no keys.
@@ -98,10 +99,9 @@ Apps: systemd `orch-app@<name>.service` units (from orch core). Caddy in front.
 ## Folder layout
 ```
 publish/
-  Cargo.toml  src/{main.rs, api.rs, admin.rs, files.rs, apps.rs, sweep.rs, db.rs}
-  web/{portal.html, file.html, file.js, frame.html, frame.js, private.html, style.css, favicon.svg, apple-touch-icon.png}
-  onboarding/{onboarding.sh, onboarding.ps1}   (the orch-publish skill lives in workspace/skills/)
-  templates/{static, python, node}   (from orch core publish templates)
+  Cargo.toml  src/{main.rs, api.rs, admin.rs, files.rs, apps.rs, domains.rs, bigfiles.rs, sweep.rs, db.rs, ...}
+  web/{portal.html, file.html, file.js, frame.html, frame.js, style.css, favicon.svg, apple-touch-icon.png, ...}
+  onboarding/{onboarding.sh, onboarding.ps1}   (the orch-publish skill lives in workspace/src/orch/builtin/publish/skills/, the app templates in workspace/src/orch/templates/)
   deploy/{orch-publish.service, install.sh, publish.caddy}
   tests/
 ```
@@ -113,12 +113,17 @@ publish/
 - SQLite `/var/lib/orch-publish/publish.db`: workspaces (name, description, tags, token hash, rights), files (id, workspace, size, expiry), apps.
 - Blobs: `/var/lib/orch-publish/files/<id>` (ciphertext only).
 - Apps: `/srv/orch-publish/apps/<name>/` (code), `/var/lib/orch-publish/apps/<name>/data` (DATA_DIR).
+- Bigger files (ORCH-5204): set `PUBLISH_MAX_FILE_MB` (500 is tried) and let the proxy in front pass 5 % more for
+  `/v1/files` (`request_body` in `deploy/publish.caddy`). The workspaces follow what the server says. The person who
+  opens the link needs about three times the file's size in free memory, as the browser decrypts it in one go.
 - Sweep every hour: deletes expired files and stops + removes expired apps. Env: `PUBLISH_MAX_FILE_MB` (100), `PUBLISH_DEFAULT_DAYS` (7), `PUBLISH_MAX_DAYS` (90).
-- Upload and storage limits (ORCH-4008): at most `PUBLISH_UPLOADS_AT_ONCE` (4) upload bodies (files and app bundles) are held in memory over all workspaces; a further one waits `PUBLISH_UPLOAD_WAIT_MS` (5000) for its turn, then gets 503 `busy`. One workspace reads at most `PUBLISH_UPLOADS_PER_WORKSPACE` (1; capped at a quarter of `PUBLISH_UPLOADS_AT_ONCE`, so a few workspaces cannot take every turn) uploads at once (a further one gets 429) and one app deploy (its place is taken before the bundle is read). An upload sending nothing for `PUBLISH_UPLOAD_IDLE_SECS` (30), taking longer than `PUBLISH_UPLOAD_SECS` (900), or past `PUBLISH_UPLOAD_GRACE_SECS` (30) averaging under `PUBLISH_UPLOAD_MIN_KBPS` (32) KB/s gets 408 (checked on the clock, so a trickle of bytes cannot hold a turn). 32 KB/s is about 0.26 Mbit/s: for honest workspaces on a weak uplink lower it, or 0 turns the floor off. An app bundle gives its turn back once read; it stays in memory through its deploy, one per workspace. Per workspace: `PUBLISH_WORKSPACE_MAX_FILES` (2000) files, `PUBLISH_WORKSPACE_MAX_MB` (5120) MB of stored file bytes and `PUBLISH_WORKSPACE_MAX_APPS` (20) apps; past them an upload or a new app gets 507 `quota_exceeded` (0 = no limit). The quota counts the stored blob bytes, never the size the client claims.
+- Upload and storage limits (ORCH-4008): at most `PUBLISH_UPLOADS_AT_ONCE` (4) uploads (files and app bundles) come in at the same time over all workspaces. A shared file goes to the disk as it comes in, whatever its size (ORCH-5204); an app bundle (up to 100 MB) is held in memory; a further one waits `PUBLISH_UPLOAD_WAIT_MS` (5000) for its turn, then gets 503 `busy`. One workspace reads at most `PUBLISH_UPLOADS_PER_WORKSPACE` (1; capped at a quarter of `PUBLISH_UPLOADS_AT_ONCE`, so a few workspaces cannot take every turn) uploads at once (a further one gets 429) and one app deploy (its place is taken before the bundle is read). An upload sending nothing for `PUBLISH_UPLOAD_IDLE_SECS` (30), taking longer than `PUBLISH_UPLOAD_SECS` (900) for each 100 MB, or past `PUBLISH_UPLOAD_GRACE_SECS` (30) averaging under `PUBLISH_UPLOAD_MIN_KBPS` (32) KB/s gets 408 (checked on the clock, so a trickle of bytes cannot hold a turn). 32 KB/s is about 0.26 Mbit/s: for honest workspaces on a weak uplink lower it, or 0 turns the floor off. An app bundle gives its turn back once read; it stays in memory through its deploy, one per workspace. Per workspace: `PUBLISH_WORKSPACE_MAX_FILES` (2000) files, `PUBLISH_WORKSPACE_MAX_MB` (5120) MB of stored file bytes and `PUBLISH_WORKSPACE_MAX_APPS` (20) apps; past them an upload or a new app gets 507 `quota_exceeded` (0 = no limit). The quota counts the stored blob bytes, never the size the client claims.
 - Start page (the bare address): says it is a private server, one line on what orch is and a "Get orch on GitHub" button. `ORCH_PUBLISH_OPERATOR_NAME`, `ORCH_PUBLISH_OPERATOR_ROLE` and `ORCH_PUBLISH_OPERATOR_URL` (http/https) add "This server is run by <name>, <role>" below it; without a name it shows "Made with orch.".
 
 ## Tests
 - T0: `cargo test --test files -- upload` (one test file per area: files, apps, admin, auth).
+  On a computer that several helpers share, wait for a test slot first (in `publish/`):
+  `python3 -I ../workspace/src/orch/hostslots.py run tests publish -- cargo test --test files`.
 - Previews in a real browser (local, not in CI): `node e2e/walkthrough/publish-previews.mjs [out dir]` builds and starts
   the server on 127.0.0.1, shares one file of each kind (html, folder, png, pdf, md, py, csv, docx), checks the
   preview and the sandbox, and saves a screenshot of each. Embedded YouTube and Vimeo with and without a frame address:
@@ -161,6 +166,15 @@ Publish has no groups (they live on the relay). `GET /admin/api/workspaces/<id>/
 A delete runs to its end even when the admin client gives up waiting (a running deploy of one of its apps is waited
 for). One that was cut off anyway (a restart) can be run again: both routes still answer while files or apps of the
 deleted workspace are left, its files are no longer served, and the hourly sweep removes what is left (ORCH-4010).
+
+A delete, restart, stop or replace that cannot be saved (full disk, database error) answers `500` with one sentence and
+leaves the file or app as it was. The hourly sweep also removes what a crash left: files in `<data dir>/files` that belong
+to no upload and are older than a day, and folders of deleted apps (`.gone-...` in the apps folder). So after putting back
+an older `publish.db`, files uploaded since then are removed a day later: copy them first if you need them (ORCH-5028).
+
+An admin token file that is empty or cannot be read stops the start with a sentence that names the file; the server never
+goes on with another token. A number setting that is not a number (`PUBLISH_WORKSPACE_MAX_MB=10GB`) is named in the log
+and its default is used.
 
 `apps move` gives an app to another workspace (ORCH-2844). Its name, code, data folder and variables stay where they
 are (all are keyed by the app's name) and it is not restarted. The receiving workspace needs the apps right, and the
@@ -356,7 +370,10 @@ use the machine's resolvers (`/etc/resolv.conf` for the TXT entry). As for opera
 below a shared domain can set a cookie for that domain with JavaScript.
 
 ## Sandbox (`ORCH_PUBLISH_SANDBOX`)
-- unset: plain child process (development and tests). `systemd`: one transient unit per app (static, python, node).
+- unset or empty: plain child process with the server's own rights (development and tests); the server warns at start.
+  `systemd`: one transient unit per app (static, python, node). Any other value than `systemd` and `container` (also
+  `Container`) stops the start. The start line in the log names the mode (`app sandbox container`). The old name
+  `PUBLISH_SANDBOX` counts too when the new one is not set.
 - `systemd` mode is only for a server with one workspace that has apps (ORCH-4841). Its apps, and their build and test
   steps, use the server's own network: an app can open the port of every other app without that app's link, and reach
   the admin port and the private network. So the server refuses the apps right for a second workspace (`409`; a new
@@ -374,7 +391,7 @@ below a shared domain can set a cookie for that domain with JavaScript.
   and exits, within about 20 s; the unit's `TimeoutStopSec=30` is only the backstop (ORCH-3189).
 - `container`: one container per app on the Kiri engine, driven with the `docker` CLI against
   `ORCH_PUBLISH_ENGINE_SOCKET` (default `/run/kiri/docker.sock`; CLI path `ORCH_PUBLISH_DOCKER`, default `docker`).
-  Per app: its own network (`orch-net-…`, one /28 from 10.213.0.0/16, never removed), port published on 127.0.0.1 only, 128 MB, 0.5 CPU, 64 processes, read-only root,
+  Per app: its own network (`orch-net-…`, one /28 from 10.213.0.0/16, never removed), port published on 127.0.0.1 only, 128 MB, 0.5 CPU (more for one app: "One app that needs more" below), 64 processes, read-only root,
   `/tmp` tmpfs, no capabilities, `no-new-privileges`, uid 61000 with the server's group (data and code folders are group-writable, mode 2770), code at `/app` (read-only), data at `/data`.
   Images `python:3.12-slim` / `node:22-slim`; build steps (venv + pip, `npm ci --omit=dev`) and test steps run in the
   same image (512 MB). Stack `docker` (needs `ORCH_PUBLISH_SANDBOX=container` AND `ORCH_PUBLISH_DOCKER_APPS=1`, off by default because image builds run in a privileged builder; otherwise "This server doesn't run apps with their own Dockerfile."): the bundle has
@@ -390,6 +407,45 @@ below a shared domain can set a cookie for that domain with JavaScript.
   (the admin portal says "Sleeping"). Requests still open (SSE, long polls) keep an app awake. After a server restart, apps are not started:
   they wake on their first request. Apps must keep state in `DATA_DIR`; timers and background work stop while the app sleeps.
   After a wake the first requests arrive together: use a normal listen backlog (Python's `http.server` default of 5 is small; the templates' `ThreadingHTTPServer` is fine, or set `request_queue_size`). Requests are proxied as plain HTTP: WebSocket upgrades are not forwarded, so they do not work through `/a/<name>/` and do not keep an app awake (SSE and long polls do). At most 4 apps start at the same time. A failed wake is not retried for 30 s (visitors get the 503 page at once); a restart clears that.
+
+## One app that needs more (ORCH-5269)
+Only the operator sets these, on the server (or through the admin port); the workspace sees them in its app list.
+They stay through a deploy and a move to another workspace, and go when the app is deleted.
+```
+orch-publish admin apps set shop --memory 512MB --cpus 1 --awake on --backup on
+orch-publish admin apps set shop                      # what is set, the last backup, how it last ended
+```
+- Memory 128 MB to 2 GB, processors 0.5 to 2. A running app restarts when they change. All apps with more memory
+  together stay under `ORCH_PUBLISH_APPS_MEMORY_MB` (4096), so they cannot take the memory of the server itself.
+- Stay awake: the app never sleeps, starts with the server, and starts again when it ends by itself (after 30 s, 60 s,
+  up to 10 minutes while it keeps ending). A restart, a deploy and a crash still interrupt its background work, and
+  during a deploy the old and the new version run side by side for some seconds: work that must happen once (sending a
+  paid order) needs its own guard in the app, for example an order number the receiver refuses twice.
+- An app with stay awake or backup on does not expire. Turned off again, it has no end date until its workspace sets one.
+
+**Backups.** With `--backup on` the app's data folder is backed up once a day; `apps backup <name>` does it now.
+- The folder is copied while the app runs, then the app is held still for the seconds it takes to copy what changed, so
+  a backup is one moment of the folder. SQLite opens it like after a power cut. The app must not write files only it can
+  read (mode 0600): then the backup fails and says which file. Links are left out.
+- Each backup is one file, sealed (AES-256-GCM) with `ORCH_PUBLISH_BACKUP_KEY_FILE` (default `app-backup.key` next to the
+  app variable key). **Keep a copy of that key off the server: without it no backup opens.** On a server
+  installed before this, make the key once as root:
+  `install -o orch-publish -g orch-publish -m 0600 <(head -c 32 /dev/urandom) /etc/orch-publish/app-backup.key`
+- The last 7 are kept. With the S3 store on, all of them are in it (`backups/<app>/`) and the newest 2 also in
+  `<data folder>/backups/`. Without S3 they are only on the server's own disk and are lost with it.
+- A backup never leaves less than `ORCH_PUBLISH_BACKUP_MIN_FREE_MB` (5120) free. A failed one is tried again after an
+  hour; `ops.backup` in `GET /admin/api/apps` has `error`, and `late: true` after 36 hours without a good one.
+- After an app is deleted its backups stay 30 days: deploy the app again under the same name, then restore. Backups
+  belong to the workspace too (a move takes them along): one that another workspace made under the same name is
+  refused without `--other-workspace`.
+```
+orch-publish admin apps backups shop
+orch-publish admin apps restore shop <backup id>      # stops the app; --start starts it again
+orch-publish admin apps restore shop --file <path>    # on a new server: the file from S3, and the key file in place
+```
+A restore keeps the data it replaces for a week, as `data.before-restore-<day>-…` beside it. The app stays stopped without `--start`:
+it may not know any more what it did after the backup (orders sent), so look first. A backup holds the data folder only,
+not the app's code or its variables. Running apps can be backed up in container mode, not in `systemd` mode.
 
 ## Container mode: host setup
 
@@ -460,7 +516,7 @@ links stay the same. All settings empty = everything stays on this disk (today's
 
 | Setting | |
 |---|---|
-| `ORCH_PUBLISH_S3_ENDPOINT` | S3 address publish talks to, no path (`https://s3.internal.example`) |
+| `ORCH_PUBLISH_S3_ENDPOINT` | S3 address publish talks to, no path (`https://s3.internal.example`). `http://` only for this computer or a private address (`http://10.0.0.5:3900`, a container name); any other `http://` address stops the start |
 | `ORCH_PUBLISH_S3_BUCKET` | bucket; the key needs read, write, list and delete on it |
 | `ORCH_PUBLISH_S3_KEY_ID`, `ORCH_PUBLISH_S3_SECRET_FILE` | access key id, and a file (mode 600) that holds its secret; never the secret inline |
 | `ORCH_PUBLISH_S3_REGION` | default `garage` |
@@ -500,8 +556,32 @@ and how many files of each app are on publish and in S3.
 Test against a real store by hand: `ORCH_TEST_S3_ENDPOINT=… ORCH_TEST_S3_BUCKET=… ORCH_TEST_S3_KEY_ID=…
 ORCH_TEST_S3_SECRET_FILE=… cargo test --test bigfiles real_store -- --ignored` (writes and deletes below `orch-test/`).
 
+## Plain download links (`orch publish file <file> --raw`)
+
+For a program that cannot open a private link, such as a print shop's that fetches a PDF by its address (ORCH-5069):
+
+    orch publish file book.pdf --raw --hours 24 --yes
+    https://publish.example.com/d/f_<26 characters>/book.pdf
+
+- **Not encrypted**: anyone with the link can download the file and the publish server can read it. The command says so
+  and does nothing without `--yes`; an agent asks the person first, for each file or for a batch with every file named.
+- Off for every workspace until the admin turns on "Plain download links" for it on the admin page. Turning it off stops
+  its links at once (on again within their time, they work again).
+- One file up to 200 MB (encrypted files have their own limit, `PUBLISH_MAX_FILE_MB`), 1 to 168 hours, never longer: it cannot be extended, replaced
+  or made permanent. `orch publish delete <id>` stops it. A download that already runs is finished.
+- Always a download, never shown as a page. A download that broke off can go on (`Range`, `curl -C -`).
+- It counts against the workspace's files and MB like every other file, from the moment the upload starts.
+- Big ones move to the S3 store like other files and are still sent through publish. Stop and expiry (hourly clean-up)
+  delete the copy there too; the link itself ends on time.
+
+The proxy in front must let 200 MB through for `/v1/files/raw`: see the two `request_body` lines in
+`publish/deploy/publish.caddy` (an existing server's Caddyfile needs them once, by hand). The address is the only
+protection of the file, so keep it out of every log: publish never writes it, and the Caddy block has no access log (if
+you turn one on, add `log_skip /d/*`). Caddy's own error log names it when publish does not answer: the comment in
+`publish.caddy` has the global `log` filter that drops the address.
+
 ## Not included
-Several admins, custom domains per app, app logs view, own databases beyond SQLite.
+Several admins, app logs view, own databases beyond SQLite.
 
 ## Workspace profile
 

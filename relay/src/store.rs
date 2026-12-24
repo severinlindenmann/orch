@@ -36,6 +36,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS question_taken_back(question_id TEXT PRIMARY KEY, msg_id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS view_blobs(blob_id TEXT NOT NULL, msg_id TEXT NOT NULL, PRIMARY KEY(blob_id, msg_id));
         CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY, uploader TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS blob_uploader ON blobs(uploader, created_at, size);
+        CREATE INDEX IF NOT EXISTS msg_from ON messages(from_addr);
         CREATE TABLE IF NOT EXISTS webhooks(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, mode TEXT NOT NULL, ticket TEXT,
             token_hash TEXT NOT NULL, created_at INTEGER NOT NULL, last_call_at INTEGER, used INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS phone_mutes(phone TEXT NOT NULL, ws TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY(phone, ws));
@@ -127,6 +129,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::webapp::init(c)?;
     crate::mac::init(c)?;
     crate::places::init(c)?;
+    crate::connect::init(c)?;
     crate::gateways::init(c)?;
     // ORCH-4143: read-aloud use is the person's: it is kept with the person, so it still counts when the device
     // that used it is removed. Rows from before get their person while the device is still there.
@@ -975,90 +978,132 @@ pub fn purge_batch(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<usize
     Ok(n)
 }
 
-/// Delete messages and blobs older than 90 days.
+/// Delete messages and blobs older than 90 days, in one go on one connection (tests, tools).
 pub fn purge(
     c: &Connection,
     key: &Key,
     data_dir: &Path,
     at: i64,
 ) -> rusqlite::Result<(usize, usize)> {
+    purge_each(|piece| piece(c), key, data_dir, at)
+}
+
+/// The purge as a row of small pieces (ORCH-5031). `hold` runs one piece on the connection and returns its
+/// count; the running relay takes the database lock for each piece on its own and gives it back in between, so
+/// no request waits for the whole purge. Old messages and old files go `PURGE_BATCH` at a time, and a file is
+/// deleted from the disk after its piece, outside the lock. Returns (messages, files) deleted.
+pub fn purge_each(
+    mut hold: impl FnMut(&dyn Fn(&Connection) -> rusqlite::Result<usize>) -> rusqlite::Result<usize>,
+    key: &Key,
+    data_dir: &Path,
+    at: i64,
+) -> rusqlite::Result<(usize, usize)> {
     let cutoff = at - RETENTION_SECS;
-    let tx = c.unchecked_transaction()?;
-    let lost = not_picked_up(&tx, cutoff, -1)?;
-    let m = tx.execute("DELETE FROM messages WHERE stored_at<?1", [cutoff])?;
-    tell_not_picked_up(&tx, key, lost)?;
-    tx.commit()?;
-    c.execute(
-        "DELETE FROM view_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    c.execute(
-        "DELETE FROM phone_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    c.execute(
-        "DELETE FROM webhook_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    c.execute(
-        "DELETE FROM phone_client_ids WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
+    let mut m = 0;
+    loop {
+        let n = hold(&|c| purge_batch(c, key, at))?;
+        m += n;
+        if n < PURGE_BATCH {
+            break;
+        }
+    }
+    for t in [
+        "view_blobs",
+        "phone_blobs",
+        "webhook_blobs",
+        "phone_client_ids",
+    ] {
+        hold(&|c| {
+            c.execute(
+                &format!("DELETE FROM {t} WHERE msg_id NOT IN (SELECT id FROM messages)"),
+                [],
+            )
+        })?;
+    }
     // the mark "taken back" goes with its question
-    c.execute(
-        "DELETE FROM question_taken_back WHERE question_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    // ORCH-4940: no message to or from a device that ended this long ago is left
-    c.execute("DELETE FROM person_devices WHERE ended_at<?1", [cutoff])?;
-    // replay marks of verified webhooks: as long as messages, and none for a removed webhook
-    c.execute(
-        "DELETE FROM webhook_seen WHERE at<?1 OR webhook NOT IN (SELECT id FROM webhooks)",
-        [at - RETENTION_SECS],
-    )?;
-    c.execute("DELETE FROM phone_mutes WHERE until>=0 AND until<?1", [at])?;
-    c.execute(
-        "DELETE FROM phone_mute_all WHERE until>=0 AND until<?1",
-        [at],
-    )?;
-    c.execute(
-        "DELETE FROM phone_group_mutes WHERE until>=0 AND until<?1",
-        [at],
-    )?;
-    for t in ["phone_mutes", "phone_mute_all", "phone_group_mutes"] {
+    hold(&|c| {
         c.execute(
-            &format!("DELETE FROM {t} WHERE phone NOT IN (SELECT id FROM phones)"),
+            "DELETE FROM question_taken_back WHERE question_id NOT IN (SELECT id FROM messages)",
             [],
+        )
+    })?;
+    // ORCH-4940: no message to or from a device that ended this long ago is left
+    hold(&|c| c.execute("DELETE FROM person_devices WHERE ended_at<?1", [cutoff]))?;
+    hold(&|c| {
+        // replay marks of verified webhooks: as long as messages, and none for a removed webhook
+        c.execute(
+            "DELETE FROM webhook_seen WHERE at<?1 OR webhook NOT IN (SELECT id FROM webhooks)",
+            [cutoff],
         )?;
-    }
-    // the settings of a removed device stay only while its read-aloud use counts for its person: this month
-    c.execute(
-        "DELETE FROM phone_settings WHERE tts_month<>?1 AND phone NOT IN (SELECT id FROM phones)",
-        [month_key(at)],
-    )?;
-    // Phone uploads never named in a sent text or v2 message go after 24 hours.
+        c.execute("DELETE FROM phone_mutes WHERE until>=0 AND until<?1", [at])?;
+        c.execute(
+            "DELETE FROM phone_mute_all WHERE until>=0 AND until<?1",
+            [at],
+        )?;
+        c.execute(
+            "DELETE FROM phone_group_mutes WHERE until>=0 AND until<?1",
+            [at],
+        )?;
+        for t in ["phone_mutes", "phone_mute_all", "phone_group_mutes"] {
+            c.execute(
+                &format!("DELETE FROM {t} WHERE phone NOT IN (SELECT id FROM phones)"),
+                [],
+            )?;
+        }
+        // the settings of a removed device stay only while its read-aloud use counts for its person: this month
+        c.execute(
+            "DELETE FROM phone_settings WHERE tts_month<>?1 AND phone NOT IN (SELECT id FROM phones)",
+            [month_key(at)],
+        )
+    })?;
     // A blob a stored problem names goes with that problem (crate::problems::purge), not by its own age.
-    // ORCH-3731: an old upload that a newer stored message still names stays until that message goes.
-    crate::problems::purge(c, data_dir, cutoff)?;
-    let mut st = c.prepare(
-        "SELECT id FROM blobs WHERE (created_at<?1 OR (uploader LIKE 'ph\\_%' ESCAPE '\\' AND created_at<?2
-           AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
-           AND id NOT IN (SELECT blob_id FROM problems)
-           AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
-           AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)
-           AND id NOT IN (SELECT blob_id FROM webhook_blobs)",
-    )?;
-    let ids: Vec<String> = st
-        .query_map([cutoff, at - 86400], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
-    // ORCH-3729: the row goes first, the file after; an error never leaves a row whose file is gone
-    for id in &ids {
-        c.execute("DELETE FROM blobs WHERE id=?1", [id])?;
-        let _ = std::fs::remove_file(data_dir.join("blobs").join(id));
+    hold(&|c| crate::problems::purge(c, data_dir, cutoff))?;
+    let mut b = 0;
+    loop {
+        let ids = std::cell::RefCell::new(Vec::new());
+        let n = hold(&|c| {
+            *ids.borrow_mut() = purge_blob_batch(c, at)?;
+            Ok(ids.borrow().len())
+        })?;
+        // ORCH-3729: the row went first, the file goes after; an error never leaves a row whose file is gone
+        for id in ids.borrow().iter() {
+            let _ = std::fs::remove_file(data_dir.join("blobs").join(id));
+        }
+        b += n;
+        if n < PURGE_BATCH {
+            break;
+        }
     }
-    c.execute("DELETE FROM gone_events WHERE at<?1", [cutoff])?;
-    c.execute("DELETE FROM pair_codes WHERE expires_at<?1", [at - 86400])?;
-    Ok((m, ids.len()))
+    hold(&|c| {
+        c.execute("DELETE FROM gone_events WHERE at<?1", [cutoff])?;
+        c.execute("DELETE FROM pair_codes WHERE expires_at<?1", [at - 86400])?;
+        c.execute("DELETE FROM connect_codes WHERE expires_at<?1", [at])
+    })?;
+    Ok((m, b))
+}
+
+/// Delete the rows of at most `PURGE_BATCH` files that ran out and return their ids (the caller deletes the
+/// files): older than 90 days, or a phone upload never named in a sent text or v2 message after 24 hours.
+/// ORCH-3731: an old upload that a newer stored message still names stays until that message goes.
+fn purge_blob_batch(c: &Connection, at: i64) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare(
+        "DELETE FROM blobs WHERE id IN (
+           SELECT id FROM blobs WHERE (created_at<?1 OR (uploader LIKE 'ph\\_%' ESCAPE '\\' AND created_at<?2
+             AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
+             AND id NOT IN (SELECT blob_id FROM problems)
+             AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
+             AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)
+             AND id NOT IN (SELECT blob_id FROM webhook_blobs)
+           LIMIT ?3)
+         RETURNING id",
+    )?;
+    let ids = st
+        .query_map(
+            params![at - RETENTION_SECS, at - 86400, PURGE_BATCH as i64],
+            |r| r.get(0),
+        )?
+        .collect();
+    ids
 }
 
 // ---------- phone v3: mute, settings ----------

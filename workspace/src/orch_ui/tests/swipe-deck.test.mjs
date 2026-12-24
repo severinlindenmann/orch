@@ -779,6 +779,18 @@ test('ideas: everything sorted is a plain Save; the answer reads as counts', asy
   assert.equal(vm2.window.UI.ideasWord({keep: [1, 3], no: [2]}, 3), '2 kept, 1 no');
   assert.equal(vm2.window.UI.ideasWord({keep: [1], no: [], later: [2]}, 5), '1 kept, 0 no, 4 for later');
 });
+// ORCH-4983: triage's card: each line has its own answers, sent as the very words; no switch needed, one line is enough
+const linesCard = extra => ideasCard({title: 'Triage', ideas: ['A waits for B', 'C looks like D', 'E had no change'], ideaWords: [['Move B to To do', 'Stop waiting', 'Leave'], ['Same ticket', 'Different'], ['Park until 21 Jan', 'Drop', 'Keep']], ...extra});
+test('lines with their own answers: those words are on the buttons and in the answer', async () => {
+  const {host, okBtn, decided} = deck([linesCard(), linesCard({id: 'q8'})]);
+  const rows = host.querySelectorAll('.swipe-idea');
+  const words = [...rows].map(r => [...r.querySelectorAll('button')].map(b => b.textContent));
+  assert.deepEqual(words, [['Move B to To do', 'Stop waiting', 'Leave'], ['Same ticket', 'Different'], ['Park until 21 Jan', 'Drop', 'Keep']]);
+  rows[0].querySelectorAll('button')[1].click(); rows[1].querySelectorAll('button')[1].click();
+  assert.match(okBtn.textContent, /Save, 1 not answered/);
+  okBtn.click(); await new Promise(r => setTimeout(r, 200));
+  assert.deepEqual(JSON.parse(JSON.stringify(decided)), [{id: 'q7', v: 'ok', note: {picks: {1: 'Stop waiting', 2: 'Different'}}}]);
+});
 test('ideas: switch off draws the plain list and Looks good, as before', () => {
   const {host, okBtn} = deck([ideasCard()]);
   assert.equal(host.querySelector('.swipe-idea'), null);
@@ -919,12 +931,44 @@ test('ORCH-3597: two cards the Reviewer marked ready give two different rows, an
   assert.equal(card.querySelector('.swipe-head').children.find(x => x.tag === 'h3').textContent, ready, "the Reviewer's words stay the title");
   assert.equal(card.querySelector('.swipe-ticket').textContent, 'Plakat Herbstkampagne gestalten', 'the ticket name beside them');
   assert.match(card.querySelector('.swipe-meta').textContent, /MA-1/, 'and its key');
-  // a result card titled by what changed keeps that title in its row; the card still names its ticket
+  // ORCH-4902: a result card titled by what changed names its ticket in its row too ("Fixed, tests pass." told nothing apart)
   const c = {...check('r3'), title: 'The banner is drawn.', ticket: 'MA-4', ticketTitle: 'Banner'};
   const one = deck([c, draft('r4')]);
   const l2 = new N('div'); one.d.drawList(l2);
-  assert.equal(l2.querySelectorAll('.review-row-title')[0].textContent, 'The banner is drawn.');
+  assert.equal(l2.querySelectorAll('.review-row-title')[0].textContent, 'Banner');
+  assert.equal(l2.querySelectorAll('.review-row')[0].title, 'Banner: The banner is drawn.', 'its own words on hover');
   assert.equal(one.host.querySelector('.swipe-ticket').textContent, 'Banner');
+});
+
+// ORCH-4902 (owner picked A, 22 Dec): finished results in one list, closed with one click
+const results = n => ({id: 'core:results', kind: 'results', kindLabel: 'Results', icon: 'check', ticket: n + ' tickets', title: n + ' results are ready to close', listTitle: n + ' results ready to close',
+  why: 'For each one, everything you asked for is done and tested.', okLabel: 'Close all ' + n, noLabel: 'One by one', suggest: 'ok', left: {tone: 'ok', title: 'All steps are done on all ' + n}, then: 'They are done.', noThen: 'Opens that one.',
+  rows: Array.from({length: n}, (_, i) => ({id: 'r' + i, ticket: 'PIL-' + i, ticketTitle: 'Ticket ' + i, title: 'Fixed, tests pass.', got: i + ' passed'}))});
+test('ORCH-4902: the list card has a row per ticket, no Comment, and Close all answers it once with Undo', async () => {
+  const undone = [], {d, host, decided, noBtn, talkBtn, okBtn, undoBtn, note} = deck([results(3), draft('z')], {decisionFirst: true, onUndo: it => undone.push(it.id)});
+  assert.deepEqual(host.querySelectorAll('.swipe-part-asked').map(x => x.textContent), ['PIL-0 Ticket 0', 'PIL-1 Ticket 1', 'PIL-2 Ticket 2']);
+  assert.equal(host.querySelectorAll('.swipe-part-got')[1].textContent, 'You got: 1 passed');
+  assert.equal(talkBtn.hidden, true, 'a comment belongs to one result');
+  assert.match(okBtn.textContent, /Close all 3/); assert.match(noBtn.textContent, /One by one/);
+  assert.equal(okBtn.classList.contains('suggested'), true);
+  okBtn.click(); await wait(180);
+  assert.deepEqual(decided.map(x => [x.id, x.v]), [['core:results', 'ok']]);
+  assert.equal(note.textContent, 'Closed 3 tickets');
+  undoBtn.click();
+  assert.deepEqual(undone, ['core:results']); assert.equal(Object.keys(d.answers).length, 0);
+});
+test('ORCH-4902: Look opens that row, One by one opens them all; neither answers anything', () => {
+  const looked = [], {host, decided, noBtn} = deck([results(2), draft('z')], {onLook: (it, row) => looked.push(row ? row.id : 'all')});
+  host.querySelectorAll('.btn').filter(b => b.dataset.look)[1].click();
+  noBtn.click();
+  assert.deepEqual(looked, ['r1', 'all']); assert.equal(decided.length, 0);
+});
+
+test('ORCH-4902: the deck\'s place counts cards for the arrows and tickets for the words', () => {
+  const {d} = deck([draft('a'), results(3), draft('z')]), at = () => { const p = d.place; return [p.at, p.n, p.from, p.all]; };
+  assert.deepEqual(at(), [0, 3, 1, 5]);
+  d.step(1); assert.deepEqual(at(), [1, 3, 2, 5]);
+  d.step(1); assert.deepEqual(at(), [2, 3, 5, 5]);
 });
 
 // ORCH-3775 (UX audit 10 Dec r2): the finish card counts each answer by what it was, never "approved" (L2); a question
@@ -1121,4 +1165,25 @@ test('phone row: the sheet holds the tabs, the page\'s button and the list; a pi
   assert.equal(p.sheet(), null); assert.equal(p.d.index, 1); assert.equal(p.at.view, 'deck', 'a row always shows its card');
   assert.equal(p.nav.parent.classList.contains('wide-only'), true);
   p.list.click(); p.tap(p.tab); assert.equal(p.sheet(), null);
+});
+
+// ---- ORCH-5197: one card for a ticket's same-worded questions ----
+const jq = n => ({id: 'q' + n, kind: 'choice', kindLabel: 'Question', ticket: 'PIL-7', title: 'Release ' + n + '?', preview: {type: 'options', options: [{id: 'Wait', title: 'Wait'}, {id: 'Go', title: 'Go'}]}});
+const joint = () => ({...jq(1), id: 'joint:x', title: 'Release 3 pull requests?', joint: [jq(1), jq(2), jq(3)], jointRows: [{name: 'Pull request #1', text: 'Low'}, {name: 'Pull request #2', text: 'High'}, {name: '', text: 'Asked today'}]});
+
+test('ORCH-5197: a joint card shows a row each with Answer alone, says one answer is for all, and counts as its questions', () => {
+  const alone = [], {d, host, decided, okBtn} = deck([joint(), jq(9)], {onAlone: m => alone.push(m.id)});
+  const rows = host.querySelectorAll('.swipe-joint-row').map(r => r.querySelector('.swipe-joint-text').textContent);
+  assert.deepEqual(rows, ['Pull request #1 Low', 'Pull request #2 High', 'Asked today']);
+  assert.match(host.querySelector('.swipe-bar-then').textContent, /^One answer for all 3, or answer one alone above\.$/);
+  assert.deepEqual({...d.place}, {at: 0, n: 2, from: 1, all: 4});
+  host.querySelectorAll('.swipe-alone')[1].click(); assert.deepEqual(alone, ['q2']);
+  okBtn.click(); assert.equal(decided.length, 0, 'pick first');
+  d.step(1); assert.deepEqual({...d.place}, {at: 1, n: 2, from: 4, all: 4});
+});
+
+test('ORCH-5197: a question opened alone has the way back to all; without partners there is none', () => {
+  const back = [], {host} = deck([{...jq(2), jointAll: 3}], {onTogether: it => back.push(it.id)}), b = host.querySelector('.swipe-together');
+  assert.equal(b.textContent, 'Answer all 3 together'); b.click(); assert.deepEqual(back, ['q2']);
+  assert.equal(deck([jq(2)], {onTogether() {}}).host.querySelector('.swipe-together'), null);
 });

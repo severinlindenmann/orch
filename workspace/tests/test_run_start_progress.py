@@ -115,7 +115,8 @@ def test_codex_start_says_why_it_cannot_reach_out_below_full(proj, run, monkeypa
     config.set_permissions(proj, "auto")
     p = runs.plan(proj, tid, mode="oneshot")
     assert 'sandbox_mode="workspace-write"' in p["argv"]
-    assert "no other folders, no GitHub" in p["permission_note"] and p["permission_note"] in p["note"]
+    assert "no GitHub, printer or online tools" in p["permission_note"] and p["permission_note"] in p["note"]
+    assert p["permission_note"] in p["prompt"] and "with orch ask" in p["prompt"]  # ORCH-4460: the helper too
     config.set_permissions(proj, "full")
     p = runs.plan(proj, tid, mode="oneshot")
     assert 'sandbox_mode="danger-full-access"' in p["argv"] and p["permission_note"] is None
@@ -444,7 +445,10 @@ def test_a_prompt_of_a_dead_run_is_not_nested_into_the_next(proj, run):
 # ---------------------------------------------------------------- attach and the start note
 
 
-def test_attach_on_a_one_shot_run_points_to_focus_and_the_log(proj, run):
+def test_attach_on_a_one_shot_run_points_to_focus_and_the_log(proj, run, monkeypatch):
+    from orch import addons
+
+    monkeypatch.setattr(addons, "active", lambda root: {"focus": {}})  # Focus is on here; off: no such hint
     tid = _ticket(run)
     runs.claim(proj, tid, "human:t", "claude", "oneshot", pid=os.getpid())
     rec = runs.read(proj, tid)

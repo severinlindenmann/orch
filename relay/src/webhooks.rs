@@ -107,6 +107,18 @@ pub async fn create(
                 "A workspace can have at most 20 Inbox addresses. Delete one first: orch relay webhook delete <id>.",
             ));
         }
+    } else {
+        // a used `once` address takes no call any more, so it does not count
+        let n: i64 = c.query_row(
+            "SELECT COUNT(*) FROM webhooks WHERE workspace=?1 AND inbox=0 AND (mode='permanent' OR used=0)",
+            [&me],
+            |r| r.get(0),
+        )?;
+        if n >= crate::state::WEBHOOKS_MAX {
+            return Err(invalid(
+                "A workspace can have at most 200 webhooks. Delete one first: orch relay webhook delete <id>.",
+            ));
+        }
     }
     let id = rand_id("wh_", 10);
     let token = rand_token("whk_", 16);
@@ -244,6 +256,13 @@ fn deliver(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
+    // ORCH-4843: the kept headers and the query are stored too, so they count like the body
+    let mut size = body.len() + content_type.len();
+    size += q.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
+    size += kept
+        .iter()
+        .map(|(k, v)| k.len() + v.as_str().map_or(0, str::len))
+        .sum::<usize>();
     let mut wh_body = json!({"webhook_id": id, "method": method.as_str(), "content_type": content_type,
         "headers": kept, "query": q, "payload": String::from_utf8_lossy(&body), "verified": false});
 
@@ -312,7 +331,7 @@ fn deliver(
         }
     }
     // Counted only after the token check and before anything is stored or a `once` webhook is used up.
-    if let Err(limit) = app.webhook_admit(&id, body.len() as u64, now()) {
+    if let Err(limit) = app.webhook_admit(&id, size as u64, now()) {
         return Ok(Err(limit));
     }
     // One transaction: a `once` webhook is used up in the same step that stores the message.

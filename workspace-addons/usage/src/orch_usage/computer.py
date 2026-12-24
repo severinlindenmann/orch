@@ -32,7 +32,7 @@ from pathlib import Path
 # The words people see (owner's pick on ORCH-943, card q2). {name} = the workspace that switches.
 WORDS = {
     "title": "{name} switches the accounts on this computer",
-    "text": "This workspace follows: same accounts, limits and order, and its helpers go on after each switch.",
+    "text": "This workspace follows: same accounts, stops and order, and its helpers go on after each switch.",
     "follow": "Follow",
     "take": "Take over",
     "tag": "Switched by {name}",
@@ -186,12 +186,15 @@ def append_lines(p: Path, rows: list[dict]) -> None:
 
 
 def _replace(p: Path, body: str, prefix: str) -> None:
-    """Write a whole file at once; a write that fails leaves no temporary file behind."""
+    """Write a whole file at once; a write that fails leaves no temporary file behind. Windows: a reader holding
+    the file open is waited out (orch.procs.replace), as for the other state files here."""
+    from orch import procs  # the core, imported when used (Usage starts fast)
+
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=prefix, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(body)
-        os.replace(tmp, p)
+        procs.replace(tmp, p)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -299,7 +302,8 @@ def import_local(root: Path, shared: Path) -> bool:
             _write(dst, merged)
         elif n == "starts.json":
             a, b = _read(src), _read(dst)
-            starts = {**(a.get("starts") or {}), **(b.get("starts") or {})}
+            a, b = ({**x, "starts": x["starts"] if isinstance(x.get("starts"), dict) else {}} for x in (a, b))
+            starts = {**a["starts"], **b["starts"]}
             if starts:
                 _write(dst, {**b, "starts": starts})
         elif n == "settings.json":
@@ -538,6 +542,15 @@ def view(root: Path, shared: Path | None) -> dict | None:
     if not mine:
         out["words"] = words(o.get("name") or "another workspace")
     return out
+
+
+def work_moves(root: Path, seen: dict | None = None) -> bool:
+    """Work goes to another account by itself: this workspace switches, or the one that switches for the computer
+    is running. `seen`: view()'s answer when the caller has it."""
+    from . import switching
+
+    o = seen or view(root, shared_dir(root))
+    return switching.switching_on(root) or bool(o and not o.get("mine") and o.get("running"))
 
 
 # ---------------------------------------------------------------- switch events (for the carry-on)

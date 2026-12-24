@@ -13,6 +13,7 @@ workspace's ticket, which the relay event wakes on arrival (core's watch.wake_no
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -35,22 +36,34 @@ def line_waits(root: Path, tickets: list[dict]) -> bool:
     for f in sorted((Path(root) / ".orch" / "run" / "pending").glob("t_*.jsonl")):
         if f.stem in later:
             continue
-        try:
-            if f.stat().st_size > LINE_FILE_MAX:
-                continue
-            rows = f.read_text(encoding="utf-8").splitlines()
-        except (OSError, ValueError):
-            continue
-        for row in rows:
-            if '"slots"' not in row:
-                continue
-            try:
-                item = json.loads(row)
-            except ValueError:
-                continue
-            if isinstance(item, dict) and item.get("via") == "slots" and not item.get("delivered_at"):
-                return True
+        if any(i.get("via") == "slots" and not i.get("delivered_at") for i in _items(f, '"slots"')):
+            return True
     return False
+
+
+def _items(f: Path, having: str = "") -> Iterator[dict]:
+    """The entries of one of core's input files (only lines with `having`); a file or line that cannot be read
+    gives none."""
+    try:
+        if f.stat().st_size > LINE_FILE_MAX:
+            return
+        rows = f.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return
+    for row in rows:
+        if having not in row:
+            continue
+        try:
+            item = json.loads(row)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            yield item
+
+
+def inputs(root: Path, tid: str) -> list[dict]:
+    """What was queued for this ticket's helper; an entry a helper got has delivered_at."""
+    return list(_items(Path(root) / ".orch" / "run" / "pending" / f"{tid}.jsonl"))
 
 
 def _hit(status: object, on: object) -> bool:
