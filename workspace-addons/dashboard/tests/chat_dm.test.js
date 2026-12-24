@@ -339,6 +339,24 @@ test('O-26: the workspace conversation shows helper texts short, files, tasks an
   assert.doesNotMatch(view, /Picked up · ORCH-12/);               // an old "picked up" is in the opened message, not on every line
   assert.match(JSON.stringify(c.chatList()), /Thanks/);
 });
+// ORCH-5122: what the relay refused is in the conversation as not sent, with the reason, never as Sent or Waiting
+test('ORCH-5122: a text and a task the relay refused say Not sent with the reason', () => {
+  const c = context();
+  const why = 'Home is not in your list yet: your admin chooses who you can write to on the relay admin page. After that, run: orch relay refresh';
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
+    {id:'m1', at:'2026-11-28T09:00:00Z', by:'helper', text:'First hello', state:'delivered', status:{label:'Sent', tone:'good'}},
+    {id:'m2', at:'2026-11-28T09:10:00Z', by:'helper', text:'Are you still there?', state:'delivered', status:{label:${JSON.stringify('Not sent: ' + why)}, tone:'warn'}},
+    {id:'m3', at:'2026-11-28T09:20:00Z', by:'workspace', task:{title:'Draw the logo', from:'ORCH-7', note:${JSON.stringify(why)}}, state:'delivered', status:{label:'Not sent', tone:'warn'}},
+    {id:'m4', at:'2026-11-28T09:30:00Z', by:'${WS}', text:'Hello again'}]});`, c);
+  const find = (n, ok, out = []) => { if (n && n.attrs && ok(n)) out.push(n); (n && n.children || []).forEach(k => find(k, ok, out)); return out; };
+  const states = find(c.chatDmThread(), n => /chat-delivery/.test(n.attrs.className || '')).map(n => JSON.stringify(n));
+  assert.equal(states.length, 1);                                  // the text that went out and is not the last one says nothing
+  assert.match(states[0], /saved/); assert.match(states[0], /"grow"/);  // the sentence wraps beside its dot
+  assert.match(states[0], /Not sent: Home is not in your list yet/);
+  const view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /Task you handed over · from ticket ORCH-7/); assert.match(view, /badge needs[^}]*}[^\]]*Not sent/);
+  assert.doesNotMatch(view, /Waiting for/);
+});
 // ORCH-3471 (owner, 16 Dec): a text from another workspace that orch sorted gets the same line with Move as a phone text
 test('ORCH-3471: a sorted text from a workspace shows where it went with Move, in place of Picked up; ours never', () => {
   const c = context();
