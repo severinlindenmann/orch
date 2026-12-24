@@ -348,7 +348,11 @@ def _look(root: Path) -> dict:
 
 def _own(row: dict) -> dict:
     """A copy the caller may change, its lists and dicts too: the kept entries stay as they were read."""
-    return {k: v.copy() if isinstance(v, dict | list) else v for k, v in row.items()}
+    out = dict(row)
+    for k in ("steps", "waiting_on", "waits", "ext"):  # the fields of _row that hold one
+        if isinstance(out.get(k), dict | list):
+            out[k] = out[k].copy()
+    return out
 
 
 def rows(root: Path, include_hidden: bool = False) -> list[dict]:

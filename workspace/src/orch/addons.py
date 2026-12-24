@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import copy
 import fnmatch
 import hashlib
 import importlib.util
@@ -1913,7 +1914,7 @@ def _manifest_file(module: str) -> Path | None:
 
 def core_manifests() -> dict[str, dict]:
     base = Path(__file__).resolve().parent / "builtin"
-    return {n: parse_manifest(base / n / MANIFEST, core=True) for n in CORE_ADDONS}
+    return {n: _installed_manifest(base / n / MANIFEST, core=True) for n in CORE_ADDONS}
 
 
 def bundled_manifests() -> dict[str, dict]:
@@ -1961,6 +1962,35 @@ def shipped_recommended(fetch: bool = True) -> dict[str, dict]:
     return {n: m for n, m in shipped_available(fetch).items() if m.get("recommended")}
 
 
+_MANIFESTS: dict[tuple[str, bool], tuple] = {}  # (manifest file, core) -> (read at, marks, the manifest)
+MANIFEST_FOR = 60.0
+
+
+def _manifest_marks(file: Path, skill: str) -> list:
+    """The time, size and inode of what an install or an update of a package replaces."""
+    out = []
+    for p in (file, file.parent, file.parent / skill, file.parent / skill / "SKILL.md"):
+        st = p.stat()
+        out.append((st.st_mtime_ns, st.st_size, st.st_ino))
+    return out
+
+
+def _installed_manifest(file: Path, core: bool = False) -> dict:
+    """parse_manifest of an installed package, kept for MANIFEST_FOR seconds while its files stay as they were.
+    A dashboard state build asked for all of them eight times, with every path of every skill folder resolved:
+    a tenth of what the dashboard used (ORCH-5741)."""
+    key, now = (str(file), core), time.monotonic()
+    had = _MANIFESTS.get(key)
+    if had and now - had[0] < MANIFEST_FOR:
+        with contextlib.suppress(OSError):
+            if _manifest_marks(file, had[2]["skill"]) == had[1]:
+                return copy.deepcopy(had[2])
+    m = parse_manifest(file, core=core)
+    with contextlib.suppress(OSError):
+        _MANIFESTS[key] = (now, _manifest_marks(file, m["skill"]), copy.deepcopy(m))
+    return m
+
+
 def discover() -> dict[str, dict]:
     """Every installed add-on with a valid manifest, by name (the built-in core ones included)."""
     importlib.invalidate_caches()
@@ -1978,7 +2008,7 @@ def discover() -> dict[str, dict]:
         if f is None:
             continue
         try:
-            m = parse_manifest(f)
+            m = _installed_manifest(f)
         except Refused:
             continue
         if m["name"] != name or m["run"] != module:  # the entry point must say what the manifest says

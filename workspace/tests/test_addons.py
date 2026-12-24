@@ -1838,3 +1838,22 @@ def test_a_people_act_reads_both_forms_of_by(proj, monkeypatch):
         with pytest.raises(Refused, match="Only a person"):
             addons._people_only("x", act, "on", argv)
     addons._people_only("x", act, "on", ["act", "on", "--by=human:anna"])
+
+
+def test_an_installed_manifest_is_checked_once_while_its_files_stay_the_same(tmp_path, monkeypatch):
+    """ORCH-5741: every state build of the dashboard checked every add-on's manifest and skill folder eight times."""
+    folder = make_addon(tmp_path / "a")
+    monkeypatch.syspath_prepend(str(folder / "src"))
+    monkeypatch.setattr(addons, "_entry_points", lambda: {"hello": "orch_hello"})
+    addons._save_registry([{"name": "hello", "source": str(folder), "version": "0.1.0"}])
+    checked, real = [], addons.parse_manifest
+    monkeypatch.setattr(addons, "parse_manifest", lambda f, core=False: checked.append(f) or real(f, core))
+    first = addons.discover()
+    first["hello"]["dashboard"]["label"] = "changed by a caller"
+    checked.clear()
+    assert addons.discover()["hello"]["dashboard"]["label"] == "Hello" and checked == []
+    toml = folder / "src" / "orch_hello" / "orch-addon.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace('"Hello"', '"Hello there"'), encoding="utf-8")
+    assert addons.discover()["hello"]["dashboard"]["label"] == "Hello there" and len(checked) == 1
+    (folder / "src" / "orch_hello" / "skills" / "orch-hello" / "SKILL.md").unlink()
+    assert "hello" not in addons.discover()  # its skill is gone: no manifest of an earlier look

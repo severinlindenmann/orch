@@ -583,10 +583,10 @@ FINISHED = ("done", "dropped")
 ANSWERED_MAX = 200  # decided questions in the live state (Review > Answered), newest first
 
 
-_ROWS: dict[str, tuple[str, list[dict]]] = {}  # per workspace: (ticket files' look, their index rows)
+_ROWS: dict[str, tuple[list, list[dict]]] = {}  # per workspace: (ticket files' look, their index rows)
 
 
-def _tickets_look(root: Path) -> str | None:
+def _tickets_look(root: Path) -> list | None:
     """Name, times and size of every ticket file in one scandir pass (tens of ms at 10,000): the index rows of the
     same look are the same, so they are kept instead of read again (a quarter second each at 10,000)."""
     rows = []
@@ -598,11 +598,10 @@ def _tickets_look(root: Path) -> str | None:
                         st = e.stat(follow_symlinks=False)
                     except OSError:
                         continue
-                    rows.append(f"{e.name}\0{st.st_mtime_ns}\0{st.st_ctime_ns}\0{st.st_size}\0{st.st_ino}")
+                    rows.append((e.name, st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino))
     except OSError:
         return None
-    rows.sort()
-    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
+    return rows  # compared as it is (ORCH-5741: writing, sorting and hashing 10,000 lines took longer than the look)
 
 
 def _index_rows(root: Path) -> list[dict] | None:
