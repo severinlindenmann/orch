@@ -973,6 +973,25 @@ def test_loop_looks_at_skill_review_dates_once_an_hour_without_an_agent(ws):
     assert runs_started(ws) == []
 
 
+def test_loop_asks_core_for_the_nightly_triage_once_an_hour_and_not_while_paused(ws):
+    """ORCH-4983: core tidies the ticket list by rule once a night and decides when; the loop only asks."""
+    s = Scheduler(ws)
+
+    def asked():
+        return [c for c in calls(ws) if c["args"][:2] == ["triage", "--nightly"]]
+
+    s.tick(T(10, 0))
+    s.tick(T(10, 30))
+    assert len(asked()) == 1 and asked()[0]["by"] is None
+    (ws / ".orch" / "run").mkdir(parents=True, exist_ok=True)
+    (ws / ".orch" / "run" / "paused.json").write_text("{}")
+    s.tick(T(11, 30))
+    assert len(asked()) == 1
+    (ws / ".orch" / "run" / "paused.json").unlink()
+    s.tick(T(11, 31))
+    assert len(asked()) == 2 and runs_started(ws) == []
+
+
 def test_failed_wake_start_is_retried_a_few_times_then_left(ws):
     """ORCH-255: a passed wake time must not leave the ticket without a helper after one failed start."""
     (ws / "noagent").write_text("")

@@ -196,6 +196,8 @@ def target(root: Path, name: str) -> dict:
         e = found[0]
         if e["state"] == "waits":
             raise Refused(f"{name} cannot get a sign-in: {e['why']}.")
+        if e["state"] == "off":
+            raise Refused(f"{name} is off here: turn it on first (Skills page, Connected services).")
         raise Refused(
             f"{name} is not on the list helpers get yet ({e.get('why') or 'not used'}). "
             f"Give it its OK first: orch mcp ok {name}"

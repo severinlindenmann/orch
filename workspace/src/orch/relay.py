@@ -7173,6 +7173,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         line = f"Message from {who}: {said}"
     if why := landed_why(rule):
         line += f" (landed {'in Chat' if general else 'here'}: {why})"  # ORCH-3932
+    from orch import inbox_drop
 
     def op(t):
         r = t.setdefault("ext", {}).setdefault("relay", {})
@@ -7184,6 +7185,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
             _next_ask(r, msg)
         _keep_line(r, got)
         tickets.add_history(t, by, line, "relay")
+        inbox_drop.several(t, r, {frm})  # ORCH-5543: moved or landed here from a workspace it does not answer
         if t.get("status") == "done":  # Review/Done: the other workspace has more on it
             t["status"] = "open"
             tickets.add_history(t, by, f"Opened again by a message from {who}", "relay")
@@ -7522,6 +7524,8 @@ def apply_request_answers(root: Path) -> list[str]:
         q = next((x for x in t.get("questions") or [] if x.get("id") == r["hold"]), None)
         if t.get("status") in ("done", "dropped"):
             decided[r["id"]] = ("drop", "the ticket was closed")
+        elif r["id"] in (((t.get("ext") or {}).get("relay") or {}).get("left") or []):
+            decided[r["id"]] = ("drop", "the person moved it")  # ORCH-5582
         elif q is None or q.get("taken_back"):
             decided[r["id"]] = ("drop", "its question is gone")
         elif q.get("answer") is None:

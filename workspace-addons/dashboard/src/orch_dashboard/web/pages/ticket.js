@@ -3770,7 +3770,7 @@ function mountQuestion(host, q, context = {}) {
     discard: async () => {
       const lock = context.lock || host.dataset.key;
       if (lock) locks.add(lock);
-      const result = await act('question.discard', {ticket:q.ticket, question:q.id});
+      const result = await act('question.discard', {ticket:q.ticket, question:q.id, digest:q.digest});  // ORCH-5522: the question as shown
       if (!result.ok) {
         await readAgain(result);
         if (takenBack()) { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); return {ok:true}; }

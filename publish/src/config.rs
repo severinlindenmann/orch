@@ -34,6 +34,8 @@ pub struct Config {
     pub default_days: i64,
     pub max_days: i64,
     pub admin_token: String,
+    /// The admin token could not be read or saved: `validate` stops the start with it (fail closed).
+    pub admin_token_error: Option<String>,
     /// The key that seals the apps' own variables at rest (ORCH-2590): `ORCH_PUBLISH_ENV_KEY_FILE`, default
     /// `<data dir>/app-env.key`, made on first use.
     pub env_key_file: PathBuf,
@@ -240,8 +242,15 @@ pub fn sandbox() -> Result<Sandbox, String> {
     parse_sandbox(&v.to_string_lossy())
 }
 
-fn env_or<T: std::str::FromStr>(k: &str, d: T) -> T {
-    var(k).and_then(|v| v.parse().ok()).unwrap_or(d)
+/// A number setting. One that does not parse is logged by its name (never its value) and the default is used.
+fn env_or<T: std::str::FromStr + std::fmt::Display>(k: &str, d: T) -> T {
+    let Some(v) = var(k).filter(|v| !v.trim().is_empty()) else {
+        return d;
+    };
+    v.trim().parse().unwrap_or_else(|_| {
+        tracing::warn!("ORCH_PUBLISH_{k} is not a valid number, so the default {d} is used. Write digits only.");
+        d
+    })
 }
 
 impl Config {
@@ -271,6 +280,7 @@ impl Config {
             default_days: 7,
             max_days: 90,
             admin_token,
+            admin_token_error: None,
             port_lo: 9100,
             port_hi: 9199,
             health_secs: 20,
@@ -302,8 +312,12 @@ impl Config {
     pub fn from_env() -> Self {
         let data_dir =
             PathBuf::from(var("DATA_DIR").unwrap_or_else(|| "/var/lib/orch-publish".into()));
-        let token = admin_token(&data_dir);
+        let (token, token_error) = match admin_token(&data_dir) {
+            Ok(t) => (t, None),
+            Err(e) => (String::new(), Some(e)),
+        };
         let mut c = Config::new(data_dir, token);
+        c.admin_token_error = token_error;
         if let Some(a) = var("APPS_DIR") {
             c.apps_dir = PathBuf::from(a);
         }
@@ -388,12 +402,17 @@ impl Config {
             Ok(s) => c.s3 = s,
             Err(e) => c.s3_error = Some(e),
         }
-        if let Some(r) = var("APP_PORTS") {
-            if let Some((a, b)) = r.split_once('-') {
-                if let (Ok(a), Ok(b)) = (a.parse(), b.parse()) {
-                    c.port_lo = a;
-                    c.port_hi = b;
-                }
+        if let Some(r) = var("APP_PORTS").filter(|r| !r.trim().is_empty()) {
+            let range = r
+                .split_once('-')
+                .and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
+            match range {
+                Some((a, b)) => (c.port_lo, c.port_hi) = (a, b),
+                None => tracing::warn!(
+                    "ORCH_PUBLISH_APP_PORTS is not a port range (form: 9100-9199), so the default {}-{} is used.",
+                    c.port_lo,
+                    c.port_hi
+                ),
             }
         }
         c
@@ -401,6 +420,9 @@ impl Config {
 
     /// Startup check: the private-network listener and its URL are set together or not at all.
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(e) = &self.admin_token_error {
+            return Err(e.clone());
+        }
         if let Some(e) = &self.app_hosts_error {
             return Err(e.clone());
         }
@@ -548,40 +570,58 @@ impl Config {
     }
 }
 
-fn admin_token(data_dir: &std::path::Path) -> String {
-    if let Some(t) = var("ADMIN_TOKEN") {
-        return t.trim().to_string();
+/// The admin token, or the sentence the start stops with (ORCH-5028): a token file that is there but cannot be read
+/// or is empty never falls through to another token, which would lock the admin out without a word.
+fn admin_token(data_dir: &std::path::Path) -> Result<String, String> {
+    if let Some(t) = var("ADMIN_TOKEN").filter(|t| !t.trim().is_empty()) {
+        return Ok(t.trim().to_string());
     }
-    let file = var("ADMIN_TOKEN_FILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/etc/orch-publish/admin-token"));
-    if let Ok(t) = std::fs::read_to_string(&file) {
-        return t.trim().to_string();
-    }
+    let named = var("ADMIN_TOKEN_FILE").filter(|f| !f.trim().is_empty());
+    let file = PathBuf::from(
+        named
+            .as_deref()
+            .map_or("/etc/orch-publish/admin-token", str::trim),
+    );
     let own = data_dir.join("admin-token");
-    if let Ok(t) = std::fs::read_to_string(&own) {
-        return t.trim().to_string();
+    match read_token(&file)? {
+        Some(t) => return Ok(t),
+        None if named.is_some() => tracing::warn!(
+            "the admin token file {} (ORCH_PUBLISH_ADMIN_TOKEN_FILE) does not exist, so the token in {} is used",
+            file.display(),
+            own.display()
+        ),
+        None => {}
+    }
+    if let Some(t) = read_token(&own)? {
+        return Ok(t);
     }
     let t = crate::util::rand_token("", 32);
-    let _ = std::fs::create_dir_all(data_dir);
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&own)
-        {
-            let _ = f.write_all(t.as_bytes());
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = std::fs::write(&own, &t);
+    std::fs::create_dir_all(data_dir)
+        .and_then(|_| crate::util::write_private(&own, t.as_bytes()))
+        .map_err(|e| {
+            format!(
+                "the admin token cannot be saved to {}: {e}. Make the folder writable for the service user, or free disk space.",
+                own.display()
+            )
+        })?;
     eprintln!("orch-publish: admin token written to {}", own.display());
-    t
+    Ok(t)
+}
+
+/// None = no such file.
+fn read_token(file: &std::path::Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(file) {
+        Ok(t) if t.trim().is_empty() => Err(format!(
+            "the admin token file {} is empty. Write a long random text into it, or delete it.",
+            file.display()
+        )),
+        Ok(t) => Ok(Some(t.trim().to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!(
+            "the admin token file {} cannot be read: {e}. Make it readable for the service user.",
+            file.display()
+        )),
+    }
 }
 
 /// Lower-case host of a URL (scheme, port and path dropped).
