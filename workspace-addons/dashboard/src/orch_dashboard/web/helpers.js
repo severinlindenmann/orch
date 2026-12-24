@@ -54,6 +54,11 @@
   }
   /* ORCH-235: what a Waiting ticket waits for, in one line: "Waits until Mon 09:00 · The price list",
      "Waits for ORCH-12", "Waits: the supplier". `all` finds the other ticket, `stamp(at)` says a time. '' = nothing known. */
+  // ORCH-5105: the ticket's own link to the pull request it waits on: that very number, never /pull/90 for /pull/9
+  function prOf(t, ref) {
+    const want = String(ref || '').toLowerCase();
+    return arr(t && t.refs).find(r => { const u = String((r && r.url) || '').trim().toLowerCase(); return want !== '' && u.startsWith(want) && !/^\d/.test(u.slice(want.length)); }) || null;
+  }
   function waitWords(t, all, stamp, startsWaits) {
     const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
     if (w.kind === 'ticket' && ref) {
@@ -72,11 +77,13 @@
       return 'Waits for its sub-tickets' + (kids.length ? ' (' + done + ' of ' + kids.length + ' done)' : '');
     }
     // ORCH-4959: a pull request by its number, never its address
-    if (w.kind === 'pr') { const n = /\/pull\/(\d+)/.exec(ref); return 'Waits for ' + (n ? 'pull request #' + n[1] : 'a pull request'); }
+    if (w.kind === 'pr') {
+      const n = /\/pull\/(\d+)/.exec(ref), name = n ? 'pull request #' + n[1] : 'a pull request';
+      return startsWaits === false && ['merged', 'closed'].includes(prOf(t, ref)?.status) ? 'Can start now: ' + name + ' is ' + prOf(t, ref).status : 'Waits for ' + name;
+    }
     // ORCH-2523: a wake time that has passed is due now, never "Waits until" a time that is gone
     if (w.kind === 'time' && w.until && Date.parse(w.until) <= Date.now()) return 'Due now, set for ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     if (w.kind === 'time' && w.until) return 'Waits until ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
-    if (w.kind === 'pr' && ref && startsWaits === false) return 'Waits for a pull request';
     // ORCH-1688: a helper that could not start says so in plain words, never the tool's own text ("Please run /login")
     // ORCH-3774: no helper started because it is signed out: the core's one plain line, as it is
     if (w.signin === true && ref) return ref;
@@ -1297,5 +1304,5 @@
     return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
       more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
   }
-  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks};
+  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, prOf, waitWords, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks};
 });

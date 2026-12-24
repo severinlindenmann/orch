@@ -118,4 +118,9 @@ test('a pull request wait shows the card only when nothing starts it by itself',
   assert.equal(text(c.ticketStartWhenCard(t).children[0]), 'This ticket waits until the pull request is merged. Then press Start now.');
   assert.equal(text(c.ticketStartWhenCard({...t, refs:[{url, status:'merged'}]}).children[0]), 'This ticket can start now.');
   assert.equal(nodes(c.ticketStartWhenCard({...t, waiting_on:{kind:'pr', ref:'javascript:alert(1)'}})).some(n => n.tag === 'a'), false);
+  // another pull request whose number starts the same is not this one
+  const other90 = {...t, refs:[{url:url + '0', status:'merged'}, {url, status:'checks running'}]};
+  assert.match(text(c.ticketStartWhenCard(other90).children[0]), /waits until the pull request is merged/);
+  assert.equal(helpers.waitWords(other90, [], null, false), 'Waits for pull request #9');
+  assert.equal(helpers.waitWords({...t, refs:[{url, status:'merged'}]}, [], null, false), 'Can start now: pull request #9 is merged');
 });

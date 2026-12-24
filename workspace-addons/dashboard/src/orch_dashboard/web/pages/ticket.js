@@ -3219,7 +3219,7 @@ function ticketStartWhenCard(t) {
     const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
     const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
     const other = tickets().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
-    const pr = w.kind === 'pr' ? array(t.refs).find(r => String(r?.url || '').toLowerCase().startsWith(String(w.ref).toLowerCase())) : null;
+    const pr = w.kind === 'pr' ? window.DashHelpers.prOf(t, w.ref) : null;
     const over = w.kind === 'pr' ? ['merged', 'closed'].includes(pr?.status)
       : !!other && (w.on === 'done' ? other.status === 'done' : ['review', 'done', ...(w.on ? [] : ['dropped'])].includes(other.status));
     // ORCH-5104: the word of that ticket's own chip: one that only waits is Waiting, never Needs you
