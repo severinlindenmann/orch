@@ -1343,8 +1343,12 @@ def switch_model(root: Path, tid: str, model: str, by: str, up: bool = True) -> 
     """The ticket moved up (or a person chose another model, up=False) while a live session runs: at its
     next turn end orch types the adapter's fixed model line, then the notice for one fixed message saying so
     (the reason stays in the history only: no caller's words go into the session). True when a live session
-    will switch; False when none runs or its tool cannot switch (then the next start uses the new model)."""
+    will switch; False when none runs or its tool cannot switch (then the next start uses the new model).
+    A one-step run cannot switch in the middle of its turn: after a move-up its wrapper takes the next turn
+    on the new model (runs.switch_next_turn, ORCH-5710); the answer here stays False."""
     if model not in modelpick.MODELS:
+        return False
+    if up and runs.switch_next_turn(root, tid, model):
         return False
     with runs.locked(root, tid):
         rec = runs.read(root, tid)
