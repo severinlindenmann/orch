@@ -69,3 +69,18 @@ health reads "68 % used" and "N of M min of helper time used · time waiting for
 non-developer: "your helper" (never "your agent"), "about 3 min of your time", tag words as in the question text
 ("your call", "can't be undone"), and a "Checked" line only when the helper checked something. Loading says
 "Loading…"; the error card says what happened and offers Try again and Back to Factory.
+
+## The state of an order, said truly (ORCH-5112)
+"Read proposal" shows only when the order has a proposal; `proposal.html?state=noplan` is the page without one (it leads
+back to the order, no Answer). The proposal page ends with what can be done now: Answer while a question is open, the
+"Saved for later" card with Start after Not now (`proposal.html?state=later`), else nothing. "Saved for later" is the one
+word for that state on home, order and proposal. "Ready around" shows only while a run waits for its Start or runs; a
+shipped order says Shipped once. Team rows use plain words: not started, to do, working, waiting, in review, done, won't
+do. `order.html?state=gone`: an order that does not exist leads back to Factory, with no Try again; an address that never
+existed says "This page does not exist". Try again stays where trying again can help, with Back to Factory beside it.
+
+## Only an idea (23 Dec, ORCH-5055)
+`order.html?state=idea` ("Only an idea"): an order in Draft shows one column with where it stands, your idea (version 1,
+your own words) and only the sections that hold something. One line names the rest: "Stages, time and budget, team,
+changes, activity and pauses show here once the draft is there." With the draft ready, Drafts takes the place of Your idea
+and the line ends "once the run is planned." From Running on, every section shows as before.
