@@ -702,6 +702,8 @@ ACT_ARGS = {
     "look.profile": {"service": "relay", "description": "Demo", "tags": ["a"]},
     "copies.clean": {},
     "triage.start": {"lanes": ["backlog"]},
+    "triage.run": {},
+    "triage.undo": {},
     "diag.set": {"on": False},
     "typing.set": {"on": True},
     "terminal-typing.set": {"on": True},
