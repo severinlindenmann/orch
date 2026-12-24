@@ -1141,11 +1141,11 @@ def _set_key_refused(root: Path, text: str | None) -> None:
     p = _key_refused_path(root)
     if (root / ".orch").is_symlink() or p.parent.is_symlink():  # never follow a link
         return
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, Refused):
         if text:
             if key_refused(root) != text:
                 p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(text, encoding="utf-8")
+                net.write_atomic(p, text.encode("utf-8"))  # replaces a planted link, never writes through it
         elif p.is_file() or p.is_symlink():
             p.unlink(missing_ok=True)
 
