@@ -909,16 +909,7 @@ def start_live(
     run = rec["run"]
     runs.keep_subscription(root, tid, run, subscription, by)  # ORCH-4396: before plan() builds the command
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
-    # never blocks a start: a screen the tool still shows is explained by check_starting
-    with contextlib.suppress(Exception):
-        from orch import worktrees
-
-        adapters.trust_folder(name, root)
-        if work != root:
-            adapters.trust_folder(name, work)
-        elif group := worktrees.group_for(root, tid):
-            # ORCH-5188: given to the tool with --add-dir (runs.store_access): untrusted, it asks about it
-            adapters.trust_folder(name, group, copy_of=root)
+    trust_start_folders(root, tid, name, work, (runs.read(root, tid) or {}).get("subscription"))
     hooks_path = runs.run_dir(root) / f"hooks-{run}.json"
     try:
         hooks = adapters.hooks_doc(name, run, root)
@@ -3099,8 +3090,9 @@ def check_starting(
 
     Only the run's own wrapper passes `answered` (see watch_start): it then answers a harmless first-run
     screen (adapter live.screens with answer) by sending those keys to this run's own pane, at most once per
-    screen per run. A folder-trust screen is answered only for the folder set up with `orch init` (its
-    consent), and only when the screen names that folder. A login or any other screen is never answered.
+    screen per run. A folder screen (trust this folder, add this folder) is answered only in a workspace set
+    up with `orch init` (its consent), and only when the screen names a folder orch set up for this run
+    (_names_own_folder). A login or any other screen is never answered.
     The tool's own hooks set the state again once it is up."""
     tid, run = rec["ticket"], rec["run"]
     try:
@@ -3117,7 +3109,7 @@ def check_starting(
         if answered is None or scr["what"] in answered:
             scr = None  # the wrapper answers it (or already did: the tool is still redrawing)
         elif not scr.get("folder") or _names_own_folder(
-            root, pane.stdout, runs.workdir_for(root, rec, rec.get("ticket"))
+            root, pane.stdout, runs.workdir_for(root, rec, rec.get("ticket")), rec.get("ticket")
         ):
             for i, k in enumerate(scr["answer"]):
                 if i:
@@ -3162,13 +3154,51 @@ def _note_screen(root: Path, tid: str, run: str) -> None:
             runs._write(root, cur)
 
 
-def _names_own_folder(root: Path, text: str, work: Path | None = None) -> bool:
+def _names_own_folder(root: Path, text: str, work: Path | None = None, tid: str | None = None) -> bool:
+    """The screen names a folder orch itself set up for this run: the folder it works in, or (ORCH-5695) the
+    ticket's own copy folder, which orch made and hands to the tool as an added folder. Any other folder on
+    the screen is the person's to answer."""
     if not adapters.orch_folder(root):
         return False
-    work = work or root
+    own = [work or root]
+    if tid:
+        from orch import worktrees
+
+        own += [g for g in [worktrees.group_for(root, tid)] if g is not None]
     lines = [ln.strip() for ln in text.splitlines()]
     joined = lines + [a + b for a, b in zip(lines, lines[1:], strict=False)]  # a long path may wrap
-    return bool({str(work), str(work.resolve())} & set(joined))  # the whole line, not a part of a path
+    names = {n for f in own for n in (str(f), str(f.resolve()))}
+    return bool(names & set(joined))  # the whole line, not a part of a path
+
+
+def trust_start_folders(root: Path, tid: str, name: str, work: Path, sub: dict | None = None) -> list[str]:
+    """Before a live start: every folder orch hands to the tool is marked trusted where the tool looks for it
+    (adapters.trust_folder), so the helper never stops on the tool's trust question for a folder orch set up:
+    the workspace, the copy the run works in, and the ticket's own copy folder that goes in as an added
+    folder (ORCH-5188). ORCH-5695: a run on a stored subscription reads the account's own tool folder, not
+    the usual one, so the same goes in there too. Never blocks a start: a screen the tool still shows is
+    answered or explained by check_starting. Returns what trust_folder said, for tests."""
+    from orch import acctrun, worktrees
+
+    homes: list[dict | None] = [None]
+    with contextlib.suppress(Exception):
+        var = ((adapters.load(name, root).get("live") or {}).get("trust") or {}).get("dir_env")
+        if var and sub:
+            homes += [{var: str(d)} for d in acctrun.own_folders(name, sub, root)]
+    folders: list[tuple[Path, Path | None]] = [(root, None)]
+    with contextlib.suppress(Exception):
+        if work != root:
+            folders.append((work, None))
+        elif group := worktrees.group_for(root, tid):
+            folders.append((group, root))  # given to the tool with --add-dir (runs.store_access)
+    said = []
+    for env in homes:
+        for folder, copy_of in folders:
+            try:
+                said.append(adapters.trust_folder(name, folder, env, copy_of=copy_of))
+            except Exception:
+                said.append("skipped")
+    return said
 
 
 def watch_start(root: Path, tid: str, run: str, name: str, proc: subprocess.Popen) -> list[str]:
