@@ -76,10 +76,17 @@ def _save(root: Path, names: dict[str, int]) -> None:
 
 
 def _again(func, path, _exc) -> None:  # a read-only file (Windows, OneDrive): make it writable, try once more
+    """shutil.rmtree's error handler. `func` is whatever failed, and not all of them take a path alone (os.open on a
+    folder that cannot be read), so it is never called again: the try is chosen by what `path` is (ORCH-5495)."""
     with contextlib.suppress(OSError):
         mode = os.lstat(path).st_mode
         os.chmod(path, mode | (stat.S_IRWXU if stat.S_ISDIR(mode) else stat.S_IWRITE))  # add the bits, keep the rest
-        func(path)
+        if not stat.S_ISDIR(mode):
+            os.unlink(path)
+        elif os.lstat(path).st_mode != mode:  # now it can be read: once per folder, the bits are set after that
+            shutil.rmtree(path, onerror=_again)
+        else:
+            os.rmdir(path)
 
 
 def _delete(folder: Path) -> bool:

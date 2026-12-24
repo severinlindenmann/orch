@@ -250,7 +250,7 @@ MODEL_PROMPT = (
 
 def _day(root: Path) -> dict:
     d = net.read_json(_p(root, CAP_FILE), {})
-    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    today = tickets.local_day()
     if not isinstance(d, dict) or d.get("day") != today:
         d = {"day": today, "calls": 0, "usd": 0.0}
     return d
@@ -393,6 +393,7 @@ def check_call(root: Path, mid: str, wid: str, tid: str, raw: str, by: str) -> d
     {"checked": True, "verdict": "suspicious", "reasons": [...], "held": <question id or None>}. The same
     message gives the same answer again (a pass that crashed after the check asks once more); a stored
     "safe" counts only for the same text, webhook and ticket. The card is made under the lock, once."""
+    tickets.mark_outside(root, tid)  # checked or not: the call's text goes to this ticket
     if not is_checked(root, wid):
         return {"checked": False}
     digest = _digest(raw)

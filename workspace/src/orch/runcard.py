@@ -160,6 +160,9 @@ def _refuse(msg: str):
 SLOT_MAX = 200  # characters of one {slot} value of an add-on's card command (a folder path)
 
 
+COMMAND_WORDS = 10  # an orch command a card takes is shorter: how far command_in looks into a question
+
+
 FOLDER_SLOT = "folder"  # a free slot with this name is a folder: the card shows its full path (ORCH-1911)
 
 
@@ -259,6 +262,21 @@ def _orch_op(argv: list[str], root: Path | None = None) -> dict | None:
         _refuse("Give the whole orch command, e.g. orch config get workspace.agent.")
     if any(a.split("=", 1)[0] in ("--b", "--by") for a in rest):  # --b: argparse takes a short form too
         _refuse("Leave --by out: orch notes the person who runs it by itself.")
+    return None
+
+
+def command_in(root: Path, text: str) -> str | None:
+    """The orch command a run card runs by a click, at the start of `text` (more words may follow it), or
+    None. Only a typed operation counts: when _orch_op names none for a command, it is not one."""
+    words = text.split()[:COMMAND_WORDS]
+    for n in range(len(words), 1, -1):
+        for tail in (".,;:!?)", ".,;:!?)\"'"):  # the sentence's own marks; a quote may be the command's
+            command = " ".join(words[:n]).rstrip(tail)
+            if "'" in command or any(c in _SHELL for c in command):
+                continue
+            with contextlib.suppress(Refused, ValueError):
+                if _orch_op(shlex.split(command), root):
+                    return command
     return None
 
 
@@ -646,6 +664,8 @@ def run(
     confirmed: bool = False,
     timeout: float = TIMEOUT,
     terminal: bool = False,
+    starting=None,
+    finished=None,
 ) -> dict:
     """Run a run card's command for the person and answer it. Returns {ok, exit, output, answered, ...}.
     A failure (exit not 0, a timeout, a setting that did not change) saves the attempt on the ticket and
@@ -653,6 +673,7 @@ def run(
     and the answer (review.decide refuses another answer while it is held)."""
     from orch import tickets
 
+    # starting(): right before the command (it raising means nothing ran); finished(attempt): right after it.
     attempt = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "by": by, "via": via, "ticket": tid,
                "question": qid}  # fmt: skip
     tickets.load(root, tid)  # a plain ticket id before the lock file is named after it
@@ -670,6 +691,8 @@ def run(
             return _start_signin(root, tid, qid, digest, spec, attempt, kind="cardrun")
         argv = [*_orch_argv(), *spec["argv"][1:], "--by", by] if spec["class"] == "orch" else [
             spec["exe"], *spec["argv"][1:]]  # fmt: skip
+        if starting:
+            starting()
         code, out, secs = _exec(argv, Path(spec["cwd"]), timeout)
         out = masked(root, out)
         ok, reason = code == 0, None
@@ -683,6 +706,8 @@ def run(
         why = error_words(reason, code, spec)
         tail = _tail(out)
         attempt.update(exit=code, secs=round(secs, 1), ok=ok, output=tail, reason=reason)
+        if finished:
+            finished(attempt)
         _log(root, attempt)
         with contextlib.suppress(Refused, OSError):
             tickets.note_history(root, tid, by, f"Ran the card's command ({'ok' if ok else 'failed'}): "
@@ -690,16 +715,23 @@ def run(
         if not ok:
             _save_attempt(root, tid, qid, attempt, why)
             return {"ok": False, "exit": code, "output": tail, "error": why, "answered": False}
-        d = {
-            "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
-            "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,
-            "ran": {"at": attempt["at"], "exit": code, "secs": attempt["secs"], "output": tail,
-                    "digest": digest},
-        }  # fmt: skip
-        tickets.answer(root, tid, qid, OK_LABEL, by, via, expected_question_digest=digest, decision=d,
-                       person=True, ran=True)  # fmt: skip
-        _save_attempt(root, tid, qid, attempt, None)
+        record_ran(root, tid, qid, digest, attempt, by, via)
     return {"ok": True, "exit": code, "output": tail, "answered": True}
+
+
+def record_ran(root: Path, tid: str, qid: str, digest: str, attempt: dict, by: str, via: str) -> None:
+    """Answer a card whose command ran and worked. Never runs anything."""
+    from orch import tickets
+
+    d = {
+        "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
+        "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,
+        "ran": {"at": attempt["at"], "exit": attempt["exit"], "secs": attempt["secs"],
+                "output": attempt["output"], "digest": digest},
+    }  # fmt: skip
+    tickets.answer(root, tid, qid, OK_LABEL, by, via, expected_question_digest=digest, decision=d,
+                   person=True, ran=True)  # fmt: skip
+    _save_attempt(root, tid, qid, attempt, None)
 
 
 def _checked(
@@ -1156,8 +1188,7 @@ def signin(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, wait
                                  SIGNIN_VIA)  # fmt: skip
         with contextlib.suppress(Refused, KeyError, StopIteration, OSError):
             q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
-            runs_live.pass_answer(root, tid, {"id": qid, "answer": q.get("answer"),
-                                              "decision": q.get("decision")}, by)  # fmt: skip
+            runs_live.pass_answer(root, tid, q, by)  # the stored question: it names who asked (ORCH-5659)
         say("\norch: " + words + " The card is answered.")
     if wait is not None:
         wait()
@@ -1517,8 +1548,7 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         rc = end(None, 0, secs, tail)
         with contextlib.suppress(Refused, KeyError, StopIteration, OSError):
             q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
-            runs_live.pass_answer(root, tid, {"id": qid, "answer": q.get("answer"),
-                                              "decision": q.get("decision")}, by)  # fmt: skip
+            runs_live.pass_answer(root, tid, q, by)  # the stored question: it names who asked (ORCH-5659)
         say("\norch: it ended well. The card is answered; what it printed is saved on the ticket.")
     if wait is not None:
         wait()
