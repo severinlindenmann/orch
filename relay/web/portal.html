@@ -816,7 +816,7 @@ const subscriberKinds=[['updates','Updates','Started, working, notes — can be 
 const subscriberPath=s=>'/subscribers/'+enc(s.id);
 const subscriberMembers=s=>[...new Set([...(s.workspaces||[]),...groupList.filter(g=>(s.groups||[]).includes(g.id)).flatMap(g=>g.members||[])])];
 function subscriberKindsText(s){const kinds=['updates','results','questions','files'].filter(k=>s.kinds?.[k]);return (kinds.length===4?'All kinds':kinds.map(k=>subscriberKinds.find(x=>x[0]===k)[1]).join(' · ')||'No kinds')+(s.can_answer?' · Answers':'')}
-function subscriberStatus(s,map=false){return s.push?(map?'Push · ':'')+({ok:'Delivering',retrying:'Retrying',failing:'Failing'}[s.push.state]||'Not used yet'):s.streams>0?(map?'Connected · live':'Connected'):s.last_seen?'Last call '+ago(s.last_seen):'Not used yet'}
+function subscriberStatus(s,map=false){return s.push?(map?'Push · ':'')+({ok:'Delivering',retrying:'Trying again',failing:'Failing'}[s.push.state]||'Not used yet'):s.streams>0?(map?'Connected · live':'Connected'):s.last_seen?'Last call '+ago(s.last_seen):'Not used yet'}
 function subscriberScope(s){return [...(s.groups||[]).map(gChip),...(s.workspaces||[]).map(id=>el('span',{class:'chip'},name(id)))]}
 function subscriberModal(title,...body){const d=el('dialog',{class:'dialog sub-dialog','aria-label':title},el('div',{class:'row'},el('h2',{class:'grow'},title),button('×',()=>orch.close(d),'ghost icon')), ...body);d.querySelector('button').setAttribute('aria-label','Close');d.addEventListener('close',()=>d.remove());document.body.append(d);enhance(d);orch.open(d);return d}
 function subscriberCurl(link='<your link>',access='<your token>'){
@@ -856,7 +856,7 @@ function subscriberReady(s,r,rotated=false){
  const secret=(label,value)=>el('div',{class:'sub-secret'},el('h3',{},label),el('div',{class:'secret-line'},el('pre',{class:'sub-code',tabindex:0},value),button('Copy',()=>copy(value))));
  let d;d=subscriberModal(rotated?'New link for '+s.name:s.name+' is ready',
   el('div',{class:'banner attn'},r.link?'Copy this link now. It is shown only once.':'Copy this signing secret now. It is shown only once.'),
-  r.link?el('p',{class:'meta muted'},'Lost it? Use Rotate link: you get a new one and the old one stops.'):null,
+  r.link?el('p',{class:'meta muted'},'Lost it? Use Replace link: you get a new one and the old one stops.'):null,
   r.link?secret('Your link',r.link):null,
   r.push_secret?[secret('Signing secret',r.push_secret),sub('Your system checks the X-Orch-Signature header with this secret.')]:null,
   r.link?[el('h3',{class:'sub-kicker'},'Try it'),subscriberCurl(r.link,r.token)]:null,
@@ -896,9 +896,9 @@ function subscriberSheet(s){let d;const activity=el('div'),warn=s.push&&s.push.s
   s.push?sub('Push to '+s.push.url):s.streams>0?sub('Live now'):null,
   s.push?.state==='retrying'?sub('Next try '+(time(s.push.next_try_at)||'soon')):null,
   s.push?.state==='failing'?el('p',{class:'meta sub-warn'},'Deliveries stopped after repeated failures.'):null,
-  el('div',{class:'actions'},warn?button('Try again now',async()=>{const updated=await api(subscriberPath(s)+'/push/retry','POST');subList=subList.map(x=>x.id===s.id?updated:x);await close();subscribersPage();toast('Retry requested')},'primary'):null,
+  el('div',{class:'actions'},warn?button('Try again now',async()=>{const updated=await api(subscriberPath(s)+'/push/retry','POST');subList=subList.map(x=>x.id===s.id?updated:x);await close();subscribersPage();toast('Trying again')},'primary'):null,
    button('Edit',async()=>{await close();subscriberDialog(s)},'outline'),button('Activity',()=>subscriberActivity(s,activity),'ghost'),
-   button('Rotate link',async()=>{if(!await confirmDialog('Rotate link for '+s.name+'?','You get a new link. The old one stops at once.','Rotate link'))return;const r=await api(subscriberPath(s)+'/token','POST');await close();subscriberReady(s,r,true)},'ghost'),
+   button('Replace link',async()=>{if(!await confirmDialog('Replace link for '+s.name+'?','You get a new link. The old one stops at once.','Replace link'))return;const r=await api(subscriberPath(s)+'/token','POST');await close();subscriberReady(s,r,true)},'ghost'),
    s.push?button('Send test event',async()=>{const r=await api(subscriberPath(s)+'/push/test','POST');toast(r.detail,r.ok?'ok':'error')},'ghost'):null,
    button('Remove',async()=>{if(!await confirmDialog('Remove '+s.name+'?','Its link stops working at once.','Remove'))return;await api(subscriberPath(s),'DELETE');subList=subList.filter(x=>x.id!==s.id);await close();subscribersPage();toast('Message feed removed')},'ghost danger')),activity);
  return d}
@@ -918,7 +918,7 @@ async function subscribersPage(v=epoch){
 async function subscriberActivity(s,host){
  const v=epoch,card=panel('Activity · '+s.name),content=el('div'),filters=el('div',{class:'row'});let revision=0;
  card.firstChild.append(filters);card.append(sub('Times shown in your time zone · Kept for 30 days'),content);host.replaceChildren(card);card.scrollIntoView({block:'nearest'});focusSoon(card.querySelector('h2'));
- const labels={created:'Created',changed:'Changed',rotated:'Rotated link',events:'Fetched events',stream:'Live stream',file:'File',answer:'Answered',push:'Push',test:'Test event',retry:'Try again'};
+ const labels={created:'Created',changed:'Changed',rotated:'Replaced link',events:'Fetched events',stream:'Live stream',file:'File',answer:'Answered',push:'Push',test:'Test event',retry:'Try again'};
  async function load(failed){const rev=++revision;filters.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',String(!!i===failed)));content.replaceChildren(sub('Loading…'));
   try{const r=await api(subscriberPath(s)+'/log'+(failed?'?failed=1':''));if(v!==epoch||rev!==revision||!card.isConnected)return;
    const headers=['Time','What','Event','Result'];content.replaceChildren(r.items?.length?el('table',{class:'sub-log'},el('thead',{},el('tr',{},headers.map(t=>el('th',{scope:'col'},t)))),el('tbody',{},r.items.map(row=>el('tr',{},[time(row.at),labels[row.what]||row.what,row.event||'—',row.result||'—'].map((value,i)=>el('td',{'data-label':headers[i],class:i===3?(row.ok?'sub-ok':'sub-warn'):''},value)))))):empty('No activity yet',failed?'No failed activity for this message feed.':'Calls and changes will appear here.'));
