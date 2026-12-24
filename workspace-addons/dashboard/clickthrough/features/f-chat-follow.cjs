@@ -114,7 +114,7 @@ module.exports = {
     await page.locator('.chat-list [data-chat-filter="spaces"]').click();
     await page.locator('.chat-list').getByText('No chats here.').waitFor({ timeout: 10000 });
     await page.locator('.chat-list [data-chat-filter="tickets"]').click();
-    await page.locator('.chat-list .chat-list-row', { hasText: a.title }).waitFor({ timeout: 10000 });
+    await page.locator(`.chat-list .chat-list-row[data-id="${a.id}"]`).waitFor({ timeout: 10000 });
     await shot('chat-page-filter', page.locator('.chat-page'));
     await page.locator('.chat-list [data-chat-filter="all"]').click();
     await go(a);
