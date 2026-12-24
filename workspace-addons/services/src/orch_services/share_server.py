@@ -81,6 +81,13 @@ class Server(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             super().server_bind()
 
+    def server_activate(self):
+        super().server_activate()
+        # Linux takes a port again only when the old server's connections allowed it too (macOS asks only the new
+        # one), and they copy it from here. Set after listen: another server is still refused while this one listens.
+        if sys.platform == "linux":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
 
 # names that public DNS cannot point anywhere, so no website can rebind them
 LOCAL_ENDINGS = (".localhost", ".local", ".lan", ".internal", ".home.arpa")
