@@ -715,9 +715,16 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         )
         if by_page and on and e.get("state") == "on":
             it["sign_in"] = "first"
+    # ORCH-5410: the tools helpers do not get, as orch mcp list names them; a person's OK covers this list
+    blocked = ", ".join(e.get("blocked_tools") or [])
+    if blocked:
+        it["blocked"] = blocked
     if e.get("state") == "needs-ok":
+        off = f"Blocked tools: {blocked}. " if blocked else ""
         look = _look(
-            "Waits for a person's OK", "Helpers get it after a person's OK.", f"In your terminal: orch mcp ok {name}."
+            "Waits for a person's OK",
+            "Helpers get it after a person's OK.",
+            f"{off}In your terminal: orch mcp ok {name}.",
         )
         it["problems"].append(look["detail"])
         it["looks"].append(look)
