@@ -18,10 +18,11 @@ let ticketSpaces = false;
 let ticketShelf = '';
 // ORCH-1081: the Calendar layout shows a month or a week; calDay is a day in it ('' = today).
 let calMode = 'month', calDay = '';
-// Saved views live on the address: #tickets?view=needs-you|this-week|stuck|working|waiting|done-week.
-const TICKET_VIEWS = [['', 'All'], ['needs-you', 'Needs you'], ['this-week', 'This week'], ['stuck', 'Blocked'], ['working', 'Working'], ['waiting', 'Waiting'], ['backlog', 'Backlog'], ['done-week', 'Done this week']];
-// Views reached only by a link (Home's "All finished today"), with no chip of their own.
-const LINK_VIEWS = [['done-today', 'Finished today']];
+// Saved views live on the address: #tickets?view=needs-you|working|built|todo|waiting|quiet|backlog|done-week.
+// ORCH-4985 (owner picked A on ORCH-4961): the chips follow the work and each says how many tickets it shows.
+const TICKET_VIEWS = [['', 'All'], ['needs-you', 'Needs you'], ['working', 'Being built'], ['built', 'Built, waits for the merge'], ['todo', 'Not started'], ['waiting', 'Waiting'], ['quiet', 'Quiet for a week'], ['backlog', 'Backlog'], ['done-week', 'Done this week']];
+// Views reached only by a link (Home's "All finished today" and "Blocked now"): a chip only while one is open.
+const LINK_VIEWS = [['done-today', 'Finished today'], ['stuck', 'Blocked'], ['this-week', 'This week']];
 function savedView() {
   const full = typeof location === 'object' ? String(location.hash || '') : '', at = full.indexOf('?');
   const view = at < 0 ? '' : new URLSearchParams(full.slice(at + 1)).get('view') || '';
@@ -192,8 +193,11 @@ function inView(t, view, nowMs = Date.now()) {
   // ORCH-236: exactly what the one Needs you number counts (open questions and results to check), so the header and the
   // filter agree; changes waiting to be added show on Home and on the card, not here.
   // ORCH-1687: the same tickets Home's Needs you counts (a helper that could not start too), not a list of its own
-  if (view === 'needs-you') return !FINISHED.includes(status) && ((questions(t).length > 0 && !parkedAsk(t)) || status === 'review' || (typeof needsYouTicketIds === 'function' && needsYouTicketIds().has(t.id)));
-  if (view === 'working') return status === 'active';
+  if (view === 'needs-you') return !FINISHED.includes(status) && ((questions(t).length > 0 && !parkedAsk(t)) || (status === 'review' && !mergeHolds(t)) || (typeof needsYouTicketIds === 'function' && needsYouTicketIds().has(t.id)));
+  if (view === 'working') return ticketGroupOf(t) === 'active';
+  if (view === 'built') return ticketGroupOf(t) === 'built';
+  if (view === 'todo') return ticketGroupOf(t) === 'ready';
+  if (view === 'quiet') return t.quiet_week === true && !['done', 'open'].includes(status);
   if (view === 'this-week') return window.DashHelpers.inThisWeek(t, status, nowMs);
   if (view === 'stuck') return isStuck(t);
   if (view === 'waiting') return ticketWaitsOnly(t) || status === 'blocked';  // the Waiting lane: no question for a person, it waits for a time, a ticket or the outside
@@ -298,11 +302,68 @@ const countedNeeds = () => { const ids = state?.counts?.needs_you?.tickets; retu
 const PARK_KINDS = ['time', 'ticket', 'external'], FINISHED = ['done', 'dropped', 'superseded'];  // finished asks nothing (counts.OPEN_DONE)
 const parkedAsk = t => { const ids = countedNeeds(), w = t.waiting_on, col = window.DashHelpers.columnOf(shown(t).status); return !!ids && !ids.has(t.id) && (col === 'open' || (col === 'waiting' && PARK_KINDS.includes(w?.kind) && w?.start !== true)); };
 const ticketWaitsOnly = t => window.DashHelpers.columnOf(shown(t).status) === 'waiting' && (!questions(t).length || parkedAsk(t)) && t.waiting_on?.start !== true;
-function ticketGroupOf(t) { return ticketWaitsOnly(t) ? 'blocked' : ticketColumn(t); }
+// ORCH-4985: the group a ticket stands in. Two groups are no status: built (only the merge is left) and trouble (its
+// pull request has failed checks or a conflict). Both facts come from the core (t.stands, orch.standing, also behind the
+// Queue tab and `orch ticket list`); standing.place is the same order, tests/places.json holds the cases for both.
+function ticketGroupOf(t) {
+  if (ticketWaitsOnly(t)) return 'blocked';
+  const lane = ticketColumn(t);
+  if (!['ready', 'active', 'review'].includes(lane)) return lane;
+  if (lane !== 'review' && hasHelper(t)) return 'active';
+  const f = shown(t).status === t.status ? t.stands || {} : {};  // a move just made: the core has not looked yet
+  if (f.built && !array(state?.start_line?.by_hand).includes(t.id)) return 'built';  // in line for a helper: a person asked for more work
+  return f.trouble ? 'trouble' : lane;
+}
+const hasHelper = t => !!window.DashHelpers.helperState(state?.runs?.[t.id], t);  // alive, also while it waits or is idle: as the Queue tab counts it
+const atWork = t => ['working', 'starting'].includes(window.DashHelpers.helperState(state?.runs?.[t.id], t)?.state);
+// A result the merge queue holds asks nothing of the person now (the core leaves it out of the one Needs you number).
+const mergeHolds = t => { const ids = countedNeeds(); return !!t.stands?.built && !!ids && !ids.has(t.id); };
+// What a Waiting ticket waits for; a wait set a moment ago has no word from the core yet.
+const waitReason = t => t.stands?.waits || (['ticket', 'tickets', 'pr', 'time'].includes(t.waiting_on?.kind) ? t.waiting_on.kind : 'other');
+const GROUP_TITLE = {active:'Being built', blocked:'Waiting', built:'Built, waits for the merge', trouble:'Pull request needs work'};
+// The few quiet words after a group's number.
+function groupNote(group) {
+  const {status, tickets:list} = group;
+  if (ticketShelf === 'ongoing') return '';
+  if (status === 'active') return list.length && list.every(atWork) ? 'a helper works on ' + (list.length === 1 ? 'it' : 'them') + ' now' : '';
+  if (status === 'trouble') return 'failed checks or a conflict';
+  if (status === 'built') return !state?.settings?.merge_queue ? '' : list.some(looksFirst) ? 'after your look the merge queue takes them' : 'nothing to do, the merge queue takes them';
+  if (status === 'ready') {
+    const next = Math.min(Number(state?.settings?.helpers_now?.aim) || 0, list.length);
+    return [list.some(ticketIsPaused) ? '' : 'not started', next ? (next === 1 ? 'the next one starts' : 'the next ' + next + ' start') + ' when a helper is free' : ''].filter(Boolean).join(' · ');
+  }
+  return '';
+}
+const looksFirst = t => shown(t).status === 'review' && inView(t, 'needs-you');
+// The folded lines inside a group: Waiting by what it waits for, Built by who is next. null: the group is one list.
+function groupParts(group) {
+  const list = group.tickets;
+  if (ticketShelf === 'ongoing' || !list.length) return null;
+  if (group.status === 'built') {
+    const look = list.filter(looksFirst);
+    return look.length ? [{id:'built:look', label:'Your look first (Review)', tickets:look}, {id:'built:pull', label:'Pull request open', tickets:list.filter(t => !looksFirst(t))}].filter(p => p.tickets.length) : null;
+  }
+  if (group.status !== 'blocked') return null;
+  return window.DashHelpers.WAIT_LINES.map(([id, label]) => {
+    const mine = list.filter(t => waitReason(t) === id), stuck = mine.filter(t => t.held_by), n = stuck.length;
+    return {id:'wait:' + id, label, tickets:n ? [...stuck, ...mine.filter(t => !t.held_by)] : mine, warn:n > 0 || id === 'signin',
+      note:n ? n + ' can never start: the ticket ' + (n === 1 ? 'it waits' : 'they wait') + ' for is in Backlog' : id === 'computer' ? window.DashHelpers.WAIT_NOTE(mine.length) : ''};
+  }).filter(p => p.tickets.length);
+}
+// A line starts folded, except one with a wait that cannot end; the person's own click then stays. A search opens all.
+const partClicks = new Map();
+const partKey = p => savedView() + '|' + p.id;  // each view has its own folds. A chip shows its tickets at once; Waiting is for its lines
+const partFolded = p => String(ticketSearch).trim() ? searchFolds.has(p.id) : partClicks.has(partKey(p)) ? partClicks.get(partKey(p)) : savedView() && savedView() !== 'waiting' ? false : !p.note || !p.warn;
+const partShut = new Map();  // as drawn last: the page keeps a button with the click of its first draw (O-13), so a click reads this
+function togglePart(p) {
+  if (!String(ticketSearch).trim()) partClicks.set(partKey(p), !partShut.get(p.id));
+  else if (!searchFolds.delete(p.id)) searchFolds.add(p.id);
+  render();
+}
 function ticketGroups(items) {
   if (ticketShelf === 'ongoing') return ONGOING_GROUPS.map(([status, title]) => ({status, title, tickets:items.filter(t => ongoingOf(t) === status)}));  // ORCH-2581
-  const groups = ['waiting', 'active', 'blocked', 'ready', 'open', 'review', 'done'].map(status => ({status, title:status === 'blocked' ? blockedTitle(items) : window.DashHelpers.STATUS_WORD[status], tickets:[]}));
-  // ORCH-62: every ticket sits in the group of its OWN status, so a group's count is the rows it shows and equals its
+  const groups = GROUP_ORDER.map(status => ({status, title:GROUP_TITLE[status] || window.DashHelpers.STATUS_WORD[status], tickets:[]}));
+  // ORCH-62: every ticket sits in one group, its own (never its parent's), so a group's count is the rows it shows and equals its
   // filter. A part whose parent is in another group stands alone with a "Sub-ticket of <parent>" line.
   for (const t of items) groups.find(group => group.status === ticketGroupOf(t))?.tickets.push(t);
   return groups;
@@ -336,12 +397,23 @@ function releaseFolds(groups) {  // a finished release starts folded, once; the 
 }
 // a plain link, never a button (O-15 C: a group line has no button)
 const releaseOpen = g => h('a', {className:'meta group-action', href:href(g.release.id), 'data-key':'release-open-' + g.release.id}, 'Open release');
-const blockedTitle = items => items.filter(ticketWaitsOnly).every(t => t.waiting_on?.kind === 'ticket') ? 'Waiting for another ticket' : 'Waiting';
 // "Waits for ORCH-56" under a ticket that waits for another one; "Waits until 18:00" for a time.
-function waitsLine(t) {
+// ORCH-4985: a wait that cannot end says so; a wait for the computer never shows the raw numbers of its hold.
+function waitsLine(t, section = '') {
   if (!ticketWaitsOnly(t)) return null;
-  const text = clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp));
+  if (t.held_by) return h('p', {className:'ticket-sub group-note is-warn', 'data-key':'waits-' + t.id}, 'Cannot start: ' + clean(t.held_by.key || t.held_by.title || 'the ticket it waits for') + ' is in Backlog');
+  const text = waitReason(t) === 'computer' ? (section === 'wait:computer' ? '' : 'Waits for the computer') : clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp));
   return text ? h('p', {className:'meta ticket-sub', 'data-key':'waits-' + t.id}, text) : null;
+}
+// "Pull request #12 open · 3 of 3 tasks done" under a built ticket; what is wrong with it under one that needs work.
+function pullLine(t) {
+  const group = ticketGroupOf(t);
+  if (group !== 'built' && group !== 'trouble') return null;
+  const name = 'Pull request' + (t.stands.pull ? ' #' + t.stands.pull : ''), warn = group === 'trouble';
+  const tasks = array(t.checklist).filter(c => !c.wont_do), done = tasks.filter(c => c.done).length;
+  const text = warn ? name + (t.stands.trouble === 'conflict' ? ' has a conflict' : ' has failed checks')
+    : name + ' open' + (tasks.length ? ' · ' + (done === tasks.length ? 'all tasks done' : done + ' of ' + tasks.length + ' tasks done') : '');
+  return h('p', {className:warn ? 'ticket-sub group-note is-warn' : 'meta ticket-sub', 'data-key':'pull-' + t.id}, text);
 }
 // `section`: the group or column the row sits in; its own status chip is left out there. Done shows when it finished.
 function ticketAttentionChip(t, section) {
@@ -407,13 +479,22 @@ function ticketSelect(label, key, choices, value, onChange) {
   select.addEventListener('change', event => onChange(event.currentTarget.value));
   return select;
 }
-// Views as chips on the Tickets page: All, Needs you, Working, To do, Done this week. ORCH-236 (owner, 17 Nov): no
-// saved views of one's own.
+// Views as chips on the Tickets page. ORCH-236 (owner, 17 Nov): no saved views of one's own. ORCH-4985: a chip's number
+// is the tickets a click on it shows, with the person, Part of and Show choices of now; while a search is typed there is
+// none (the server holds the rest of the hits). All counts the open tickets; the table's head counts the finished too.
+function viewCounts() {
+  if (String(ticketSearch).trim()) return {};
+  const who = typeof state?.who === 'string' ? state.who : '';
+  const list = topOnly(spaceOnly(shelfTickets(filterTickets(ticketParents(tickets()), '', ticketMine, who, ticketPerson, '', ticketGroup))));
+  const out = {'':list.filter(t => !FINISHED.includes(shown(t).status)).length}, rows = list.filter(t => !t.release);  // a release is a heading, not a row
+  for (const [id] of TICKET_VIEWS) if (id && id !== 'done-week') out[id] = (id === 'needs-you' ? list : rows).filter(t => inView(t, id)).length;
+  return out;
+}
 function viewChips() {
-  const current = savedView(), filtered = !!(ticketSearch || ticketPerson || ticketGroup);
+  const current = savedView(), counts = viewCounts(), filtered = !!(ticketSearch || ticketPerson || ticketGroup);
   const chip = (label, active, attrs) => h('a', Object.assign({className:'chip view-chip' + (active ? ' active' : ''), 'aria-current':active ? 'true' : null}, attrs), label);
   return h('div', {className:'view-chips row', role:'group', 'aria-label':'Ticket views', 'data-key':'view-chips'},
-    TICKET_VIEWS.map(([id, text]) => chip(id ? (id === 'stuck' ? stuckLabel() : text) : 'All', id === current && !filtered, {href:ticketAddress({view:id}), 'data-key':'view-chip-' + (id || 'all')})));
+    [...TICKET_VIEWS, ...LINK_VIEWS.filter(([id]) => id === current)].map(([id, text]) => chip(counts[id] == null ? text : [text + ' ', h('strong', {}, String(counts[id]))], id === current && !filtered, {href:ticketAddress({view:id}), 'data-key':'view-chip-' + (id || 'all')})));
 }
 // O-14, improved 28 Nov, then ORCH-4223 (Spaces 2, draft D2 the owner approved 15 Dec): what the list leaves out is ONE
 // button that says how many tickets it hides ("13 hidden", "All tickets" when none) and opens the Show menu: a ticked
@@ -448,10 +529,6 @@ function showOption(id, on) {
   else return;
   writeTicketAddress(); render();
   if (typeof document === 'object') document.querySelector('[data-key="show-opt-' + id + '"]')?.focus();  // the keyboard stays on the tick after the redraw
-}
-function stuckLabel() {
-  const n = ticketParents(tickets()).filter(isStuck).length;
-  return n ? 'Blocked ' + n : 'Blocked';
 }
 // ORCH-2159: leave typing in the native input; coalesce costly page redraws after a short pause.
 // Keep the URL and server debounce current immediately, so a slow previous reply cannot win.
@@ -561,7 +638,7 @@ function ticketMenuStart(t, scope) {
     startHost(t, 'menu-start-' + scope + '-' + t.id));
 }
 // Status badge of a table row: icon + the shared word (Backlog, To do, Working, Needs you, Waiting, Check, Done, ...).
-const STATUS_BADGE = {open:['○', 'todo'], ready:['○', 'todo'], active:['◉', 'working'], waiting:['!', 'needs'], blocked:['◷', 'todo'], review:['◇', 'review'], done:['✓', 'done'], dropped:['–', 'todo'], superseded:['→', 'todo'], repeating:['↻', 'todo'], kept:['◎', 'todo']};
+const STATUS_BADGE = {open:['○', 'todo'], ready:['○', 'todo'], active:['◉', 'working'], waiting:['!', 'needs'], blocked:['◷', 'todo'], review:['◇', 'review'], done:['✓', 'done'], dropped:['–', 'todo'], superseded:['→', 'todo'], built:['○', 'todo'], trouble:['!', 'needs'], repeating:['↻', 'todo'], kept:['◎', 'todo']};
 function ticketColumn(t) { const status = shown(t).status; return questions(t).length && !FINISHED.includes(status) && !parkedAsk(t) ? 'waiting' : window.DashHelpers.columnOf(status); }
 // ORCH-62: the group says the status; a row carries a chip only when its helper is Idle or Stuck.
 function helperChip(t) {
@@ -601,7 +678,7 @@ function treeBranch(rows, index, section) {
   const inRelease = String(section || '').startsWith('release:');
   // O-14 D: with Top tickets only a ticket says what is inside it; a sub-ticket whose parent sits in another group
   // always names that parent beside its title (never only when nothing else was to say)
-  const sub = partsLine(t) || changesLine(t) || waitsLine(t) || (nextText ? h('p', {className:'meta ticket-sub truncate', title:nextText}, nextText) : null) || (helper?.line ? h('p', {className:'meta ticket-sub'}, helper.line) : null);
+  const sub = partsLine(t) || changesLine(t) || waitsLine(t, section) || (questions(t).length ? null : pullLine(t)) || (nextText ? h('p', {className:'meta ticket-sub truncate', title:nextText}, nextText) : null) || (helper?.line ? h('p', {className:'meta ticket-sub'}, helper.line) : null);
   const at = shown(t).status === 'done' ? window.DashHelpers.doneAt(t) : t.updated_at;
   const node = h('tr', {className:'ticket-row' + (row.depth ? ' child' : '') + (picked.has(t.id) ? ' is-picked' : ''), 'data-key':'tree-' + t.id},
     pickCell(t), h('td', {className:'ticket-cell title-cell'}, h('div', {className:'ticket-line'},
@@ -1140,16 +1217,22 @@ function keepOpen(id, on, undoing = false) {
   return run;
 }
 const keepSaving = new Map();
-const GROUP_ORDER = ['waiting', 'review', 'active', 'blocked', 'ready', 'open', 'done'];
+const GROUP_ORDER = ['waiting', 'review', 'active', 'trouble', 'built', 'ready', 'blocked', 'open', 'done'];
 const groupOrder = () => ticketShelf === 'ongoing' ? ONGOING_GROUPS.map(([id]) => id) : GROUP_ORDER;  // ORCH-2581
 // Ongoing has no release groups: a release is work that gets finished.
 const shelfReleases = visible => ticketShelf === 'ongoing' ? {groups:[], inRelease:new Set()} : releaseGroups(visible);
-const foldedGroups = new Set(), searchFolds = new Set();
+// Built starts folded: nothing to do there. A view (a chip) opens its groups and has folds of its own.
+const foldedGroups = new Set(['built']), searchFolds = new Set(), viewFolds = new Set();
+let viewFoldsOf = '';
 let foldSeen = false;
 // O-13 (ORCH-2438): a click on a group line reads what is folded NOW. The page keeps the button of the last draw
 // (reconcile, by data-key) with the click it got then, so a click that remembered "open" from its own draw folded the
 // group again and again: a closed group never opened. While a search is typed the folds are that search's own.
-const groupFolds = () => String(ticketSearch).trim() ? searchFolds : foldedGroups;
+const groupFolds = () => {
+  const view = savedView();
+  if (view !== viewFoldsOf) { viewFoldsOf = view; viewFolds.clear(); }
+  return String(ticketSearch).trim() ? searchFolds : view ? viewFolds : foldedGroups;
+};
 function toggleGroup(status) {
   const folds = groupFolds();
   if (folds.has(status)) folds.delete(status); else folds.add(status);
@@ -1161,6 +1244,20 @@ const searchHead = n => { const q = String(ticketSearch).trim(); if (q && search
 // The number on a group: for Done the server's count when only part of the finished tickets are here (ORCH-523).
 const groupCount = (status, n) => status === 'done' && !savedView() && !String(ticketSearch).trim() ? Math.max(n, finishedTotal() || 0) : n;
 const searchMore = () => searchServed() && hits.next != null ? () => searchPage(hits.key, hits.next) : null;
+// One line inside a group (ORCH-4985): its name, its number, a few words, and its tickets under it when it is open.
+function partRows(p, cols) {
+  const shut = partFolded(p), out = [];
+  partShut.set(p.id, shut);
+  const toggle = h('button', {type:'button', className:'part-toggle', 'aria-expanded':String(!shut), 'data-key':'part-toggle-' + p.id}, h('span', {'aria-hidden':'true'}, shut ? '› ' : '⌄ '), p.label + ' ', h('span', {className:'meta'}, String(p.tickets.length)),
+    p.note ? h('span', {className:'group-note' + (p.warn ? ' is-warn' : '')}, '· ' + p.note) : null);
+  toggle.addEventListener('click', () => togglePart(p));
+  out.push(h('tr', {className:'part-row', 'data-key':'part-' + p.id}, h('th', {colSpan:cols}, toggle)));
+  if (shut) return out;
+  const rows = window.DashHelpers.treeRows(p.tickets), roots = rows.map((row, i) => ({row, i})).filter(({row}) => row.depth === 0), cap = capOf('list-' + p.id);
+  for (const {i} of roots.slice(0, cap)) out.push(treeBranch(rows, i, p.id));
+  if (roots.length > cap) out.push(h('tr', {className:'group-row', 'data-key':'more-row-' + p.id}, h('td', {colSpan:cols}, moreMark('list-' + p.id, roots.length - cap))));
+  return out;
+}
 function ticketTable(visible) {
   const rel = shelfReleases(visible), groups = ticketGroups(visible.filter(t => !rel.inRelease.has(t.id)));
   if (!foldSeen) { foldSeen = true; if (groupCount('done', groups.find(g => g.status === 'done')?.tickets.length || 0) > 5) foldedGroups.add('done'); }
@@ -1168,7 +1265,7 @@ function ticketTable(visible) {
   releaseFolds(rel.groups);
   for (const group of rel.groups) {
     const status = group.status, rows = window.DashHelpers.treeRows(group.tickets);
-    const folds = String(ticketSearch).trim() ? searchFolds : foldedGroups, folded = folds.has(status);
+    const folded = groupFolds().has(status);
     const toggle = h('button', {type:'button', className:'group-toggle', 'aria-expanded':String(!folded), 'data-key':'group-toggle-' + status}, h('span', {'aria-hidden':'true'}, folded ? '› ' : '⌄ '), group.title + ' ', h('span', {className:'meta'}, releaseCount(group)));
     toggle.addEventListener('click', () => toggleGroup(status));
     body.push(h('tr', {className:'group-row', 'data-key':'group-' + status}, h('th', {colSpan:cols}, h('div', {className:'group-head'}, toggle, folded ? null : releaseOpen(group)))));
@@ -1182,12 +1279,16 @@ function ticketTable(visible) {
     const roots = rows.map((row, i) => ({row, i})).filter(({row}) => row.depth === 0);
     if (!roots.length && !(status === 'done' && moreFinished(0))) continue;  // Done shows with the server's count (ORCH-523)
     // a search shows its hits: every group opens while a search is typed; folding then lasts for that search (ORCH-58)
-    const folds = String(ticketSearch).trim() ? searchFolds : foldedGroups;
+    const folds = groupFolds(), parts = groupParts(group), note = groupNote(group);
     const [icon] = STATUS_BADGE[status] || STATUS_BADGE.open, folded = folds.has(status);
-    const toggle = h('button', {type:'button', className:'group-toggle', 'aria-expanded':String(!folded), 'data-key':'group-toggle-' + status}, h('span', {'aria-hidden':'true'}, (folded ? '› ' : '⌄ ') + icon + ' '), group.title + ' ', h('span', {className:'meta'}, String(groupCount(status, group.tickets.length))));
+    const toggle = h('button', {type:'button', className:'group-toggle', 'aria-expanded':String(!folded), 'data-key':'group-toggle-' + status}, h('span', {'aria-hidden':'true'}, (folded ? '› ' : '⌄ ') + icon + ' '), group.title + ' ', h('span', {className:'meta'}, String(groupCount(status, group.tickets.length))), note ? h('span', {className:'group-note'}, '· ' + note) : null);
     toggle.addEventListener('click', () => toggleGroup(status));
     body.push(h('tr', {className:'group-row', 'data-key':'group-' + status}, h('th', {colSpan:cols}, h('div', {className:'group-head'}, toggle))));
     if (folded) continue;
+    if (parts) {
+      for (const p of parts) body.push(...partRows(p, cols));
+      continue;
+    }
     const cap = capOf('list-' + status), fetchMore = status === 'done' && moreFinished(group.tickets.length) ? loadFinished : null;
     for (const {i} of roots.slice(0, cap)) body.push(treeBranch(rows, i, status));
     if (roots.length > cap || fetchMore) body.push(h('tr', {className:'group-row', 'data-key':'more-row-' + status}, h('td', {colSpan:cols}, moreMark('list-' + status, roots.length - cap, fetchMore))));
@@ -1320,14 +1421,14 @@ function bulkAction(control) {
 // One row: number and title, one fact, one thing on the right (Answer where the person is needed, else steps n/m or an
 // Idle/Stuck chip). A group shows its first PHONE_ROWS rows, then "n more".
 const PHONE_ROWS = 8, phoneMore = new Set();
-const SHORT_ICON = {waiting:'needs', review:'check', active:'working', blocked:'todo', ready:'todo', open:'todo', done:'done', repeating:'todo', kept:'todo'};
-function shortFact(t, row) {
+const SHORT_ICON = {waiting:'needs', review:'check', active:'working', blocked:'todo', ready:'todo', open:'todo', done:'done', built:'todo', trouble:'needs', repeating:'todo', kept:'todo'};
+function shortFact(t, row, section = '') {
   const ago = iso => iso && window.DashHelpers.ago ? window.DashHelpers.ago(iso, Date.now()) : '';
   if (questions(t).length && shown(t).status !== 'done') { const since = window.DashHelpers.askedAt(t, needsList()); return 'Question' + (ago(since) ? ' · ' + ago(since) : ''); }
   if (ticketShelf === 'ongoing' && ongoingOf(t)) return window.DashHelpers.ongoingLine(t);  // ORCH-2581
   if (changesPending(t)) return 'Changes to add';
-  const waits = waitsLine(t)?.textContent;
-  if (waits) return waits;
+  const line = waitsLine(t, section) || pullLine(t);
+  if (line?.textContent) return line.textContent;
   if (t.quiet_since) return window.DashHelpers.quietWords(t.quiet_since, now());
   const helper = helperChip(t);
   if (helper?.line) return helper.line;
@@ -1347,18 +1448,24 @@ function phoneList(visible, always = false) {
     const status = group.status, rows = window.DashHelpers.treeRows(group.tickets), isRel = !!group.release;
     const roots = rows.filter(row => row.depth === 0);
     if (!roots.length && !(!isRel && status === 'done' && moreFinished(0))) continue;
-    const folds = String(ticketSearch).trim() ? searchFolds : foldedGroups, folded = folds.has(status);
-    const shownRows = rows.filter(row => row.depth <= 1), all = phoneMore.has(status), cut = shownRows.slice(0, all ? capOf('phone-' + status) : PHONE_ROWS);
+    const folded = groupFolds().has(status), parts = isRel ? null : groupParts(group), drawn = [];
+    const shortRows = (list, section) => list.map(row => { drawn.push(row); return {key:typeof row.ticket.key === 'string' ? row.ticket.key : '', title:clean(row.ticket.title), href:ticketOpenHref(row.ticket), child:row.depth > 0,
+      fact:[window.DashHelpers.kindWord(row.ticket), spaceWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row, section), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id}; });
+    const shownRows = rows.filter(row => row.depth <= 1), all = phoneMore.has(status), cut = parts ? [] : shownRows.slice(0, all ? capOf('phone-' + status) : PHONE_ROWS);
     const fetchMore = !isRel && status === 'done' && moreFinished(group.tickets.length) ? loadFinished : null, total = isRel ? group.tickets.length : groupCount(status, group.tickets.length);
     const sec = window.UI.shortGroup({key:'short-' + status, title:isRel ? group.title + ' · ' + releaseCount(group) : group.title, icon:isRel ? (group.finished ? 'done' : 'todo') : SHORT_ICON[status], count:total, folded,
-      onToggle:() => toggleGroup(status),
-      rows:cut.map(row => ({key:typeof row.ticket.key === 'string' ? row.ticket.key : '', title:clean(row.ticket.title), href:ticketOpenHref(row.ticket), child:row.depth > 0,
-        fact:[window.DashHelpers.kindWord(row.ticket), spaceWord(row.ticket), partsWords(row.ticket), shortFact(row.ticket, row), row.parentMissing && !isRel ? partOfWords(row.ticket) : ''].filter(Boolean).join(' · '), side:shortSide(row.ticket), dataKey:'short-' + row.ticket.id})),
-      more:!all && (cut.length < shownRows.length || fetchMore) ? {label:Math.max(shownRows.length - cut.length, total - cut.length) + ' more', onClick:() => { phoneMore.add(status); render(); }} : null});
+      note:isRel ? '' : groupNote(group), onToggle:() => toggleGroup(status), rows:shortRows(cut),
+      parts:folded || !parts ? null : parts.map(p => {
+        const list = window.DashHelpers.treeRows(p.tickets).filter(row => row.depth <= 1), shut = partFolded(p), some = list.slice(0, phoneMore.has(p.id) ? capOf('phone-' + p.id) : PHONE_ROWS);
+        partShut.set(p.id, shut);
+        return {key:'short-' + p.id, label:p.label, count:p.tickets.length, note:p.note, warn:p.warn, folded:shut, onToggle:() => togglePart(p), rows:shut ? [] : shortRows(some, p.id),
+          more:!shut && some.length < list.length ? {label:(list.length - some.length) + ' more', onClick:() => { if (phoneMore.has(p.id)) rowsCap.set('phone-' + p.id, capOf('phone-' + p.id) + ROWS_STEP); phoneMore.add(p.id); render(); }} : null};
+      }),
+      more:!parts && !all && (cut.length < shownRows.length || fetchMore) ? {label:Math.max(shownRows.length - cut.length, total - cut.length) + ' more', onClick:() => { phoneMore.add(status); render(); }} : null});
     // ORCH-2627: a phone title wraps to two lines (widgets.css clamps it there, with …); the full title stays in the tooltip
     sec.querySelectorAll('.short-title').forEach(title => { if (!title.getAttribute('title')) title.setAttribute('title', title.textContent); });
     sec.querySelectorAll('.short-row').forEach(rowEl => {
-      const t = cut.find(row => 'short-' + row.ticket.id === rowEl.dataset.key)?.ticket;
+      const t = drawn.find(row => 'short-' + row.ticket.id === rowEl.dataset.key)?.ticket;
       if (t && !snapshot) rowEl.querySelector('.short-side')?.append(ticketMenu(t, 'short'));
       rowEl.addEventListener('click', e => {
       if (e.target.closest('a,button,summary,details')) return;
@@ -1367,7 +1474,7 @@ function phoneList(visible, always = false) {
     });
     sec.querySelector('.card-h button')?.setAttribute('data-key', 'short-toggle-' + status);
     out.push(sec);
-    if (all && !folded && (cut.length < shownRows.length || fetchMore)) out.push(moreMark('phone-' + status, shownRows.length - cut.length, fetchMore));
+    if (all && !parts && !folded && (cut.length < shownRows.length || fetchMore)) out.push(moreMark('phone-' + status, shownRows.length - cut.length, fetchMore));
   }
   const more = searchMore();
   if (more) out.push(moreMark('phone-search', 0, more));

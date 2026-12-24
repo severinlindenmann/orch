@@ -203,7 +203,40 @@ def _progress(t: dict) -> str:
     return tickets.progress_text(t)
 
 
-def _line(t: dict) -> str:
+def _stands_word(t: dict, held_by: dict | None = None) -> str:
+    """What the status alone does not say (ORCH-4985): built and waiting for the merge, a pull request
+    that needs work, a wait that cannot end. The rule is orch.standing's, as on the Tickets page."""
+    if held_by:
+        return f"cannot start: {held_by.get('key') or held_by.get('title')} is in Backlog"
+    f = t.get("stands") or {}
+    if f.get("built"):
+        return "built, waits for the merge"
+    if f.get("trouble"):
+        return "pull request needs work: " + {"conflict": "a conflict"}.get(f["trouble"], "failed checks")
+    return ""
+
+
+def _places_line(root: Path, ts: list[dict], everything: list[dict]) -> str:
+    """The last line of the text list: how many open tickets stand where, in the words of the Tickets page."""
+    from collections import Counter
+
+    from orch import parked, runs, runs_live, standing
+
+    status_of = parked.lookup(everything)
+    line = {tid for tid, _ in runs_live.waiting_line(root)}
+
+    def busy(t: dict) -> bool:
+        return t["status"] in ("ready", "active") and runs.held(root, t["id"])
+
+    n = Counter(
+        standing.place(t, busy(t), t["id"] in line and runs_live.by_hand(root, t["id"]), status_of)
+        for t in ts
+        if not t.get("release")  # a release is the heading of its tickets, not work of its own
+    )
+    return " · ".join(f"{word} {n[k]}" for k, word in standing.PLACES.items() if n[k])
+
+
+def _line(t: dict, held_by: dict | None = None) -> str:
     kind = ["Release"] if t.get("release") else ["Epic"] if t.get("epic") else []  # ORCH-906
     bits = kind + [tickets.status_word(t)] + ([_progress(t)] if _progress(t) else [])
     if tickets.priority(t) != "normal":
@@ -212,6 +245,8 @@ def _line(t: dict) -> str:
         bits.append(due)  # only a due with a time shows in the list; a day-only due stays as it was
     if quiet := tickets.quiet_label(t.get("quiet_since")):
         bits.append(quiet)  # G2: only `ticket list` sets quiet_since
+    if stands := _stands_word(t, held_by):
+        bits.append(stands)
     return (f"{t['key']}  " if t.get("key") else "") + f"{t['title']}  ({', '.join(bits)})  [{t['id']}]"
 
 
@@ -2022,7 +2057,7 @@ def run(args: argparse.Namespace) -> None:
         everything = tickets.list_all(root)
         _out(args, top, "\n".join([top["title"], *_tree(everything, top)]))
     elif cmd == "ticket" and sub == "list":
-        from orch import reads, ticketindex, ticketsearch
+        from orch import reads, standing, ticketindex, ticketsearch
 
         search = ticketsearch.needle(args.search)
         picked = bool(search or args.waiting or args.blocked)
@@ -2043,8 +2078,9 @@ def run(args: argparse.Namespace) -> None:
             if args.status or args.all or args.ext or picked
             else sum(1 for t in everything if t["status"] in ("done", "dropped"))
         )
+        held_by = {} if args.json else standing.cannot_start(everything)
         txt = "\n".join(
-            _line(t)
+            _line(t, held_by.get(t["id"]))
             + (" - parent missing" if not args.ext and t.get("parent") and t["parent"] not in ids else "")
             for t in ts
         ) or (
@@ -2057,6 +2093,9 @@ def run(args: argparse.Namespace) -> None:
             if args.all and not args.ext
             else "No open tickets."
         )
+        if ts and not (args.json or args.status or args.ext or picked):  # the whole list: the page's numbers
+            line = _places_line(root, ts, everything)
+            txt += f"\n\n{line}" if line else ""
         if hidden and not args.json:
             txt += f"\n({hidden} finished - show them with: orch ticket list --all)"
         for name in getattr(args, "_broken_tickets", ()):  # ORCH-2019: never left out silently

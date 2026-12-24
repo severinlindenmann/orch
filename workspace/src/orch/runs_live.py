@@ -454,6 +454,16 @@ def helpers_alive(root: Path) -> list[dict]:
     return live + oneshot_alive(root, live)
 
 
+def by_hand(root: Path, tid: str) -> bool:
+    """A person asked for this start in the waiting line (orch itself did not): the Queue tab, the Tickets
+    list and `orch ticket list` keep such a ticket out of "Built" (ORCH-4985)."""
+    try:
+        items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+        return history.is_person_line(str(items[0].get("by") or "")) if items else False
+    except Exception:  # noqa: BLE001 - unreadable line entry: nobody is known to have asked
+        return False
+
+
 def places(root: Path) -> dict:
     """ORCH-4161: {"held": helpers holding a place against the limit (helpers_alive), "max": the limit or
     None}. The one count a page shows as "n of max": the very number the limit is checked against, so a page

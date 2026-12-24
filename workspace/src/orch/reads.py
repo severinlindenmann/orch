@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-from orch import history, review, ticketindex, tickets
+from orch import history, review, standing, ticketindex, tickets
 from orch.errors import Refused
 
 _EXT_NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")  # an add-on name as `ticket list --ext` is asked here
@@ -43,6 +43,8 @@ def ticket_rows(
         for t in ts:
             if quiet := tickets.quiet_since(t):
                 t["quiet_since"] = quiet
+            if stands := standing.facts(t):
+                t["stands"] = stands
         ts.sort(key=lambda t: tuple(tickets.STATUS_WORDS).index(t["status"]))
         return ts
     everything = ticketindex.rows(root)  # which tickets and their children: the index, not every file
@@ -59,6 +61,8 @@ def ticket_rows(
         t["children"] = dict(kids.get(t["id"]) or ticketindex.no_children())
         if quiet := tickets.quiet_since(t):
             t["quiet_since"] = quiet
+        if stands := standing.facts(t):
+            t["stands"] = stands
         ts.append(t)
     ts.sort(key=lambda t: tuple(tickets.STATUS_WORDS).index(t["status"]))
     return ts
