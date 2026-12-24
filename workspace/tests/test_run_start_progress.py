@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 
 import jsonschema
@@ -176,6 +177,79 @@ def test_trust_never_clobbers_a_write_by_the_tool(proj, run, monkeypatch):
     monkeypatch.setattr(adapters.json, "dump", tool_writes_meanwhile)
     assert adapters.trust_folder("claude", proj) == "skipped"
     assert json.loads(f.read_text()) == {"n": 3}  # the tool's last write stands
+
+
+# ---------------------------------------------------------------- ORCH-5763: two starts at once
+
+_TRUST_MANY = """
+import json, sys, time
+from pathlib import Path
+from orch import adapters
+base, me, rounds = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+said = []
+for i in range(rounds):
+    w = base / f"{me}{i}"
+    (w / ".orch" / "tickets").mkdir(parents=True)
+    (base / f"at-{me}{i}").touch()
+    end = time.monotonic() + 10
+    other = base / f"at-{'b' if me == 'a' else 'a'}{i}"
+    while not other.exists() and time.monotonic() < end:
+        pass
+    said.append(adapters.trust_folder("claude", w, {"CLAUDE_CONFIG_DIR": str(base)}))
+print(json.dumps(said))
+"""
+
+
+def test_two_starts_at_once_both_keep_their_trust_entry(tmp_path):
+    f = tmp_path / ".claude.json"
+    f.write_text(json.dumps({"projects": {f"/p{i}": {"x": "y" * 100} for i in range(400)}}))
+    rounds = 25
+    ps = [
+        subprocess.Popen(
+            [sys.executable, "-c", _TRUST_MANY, str(tmp_path), me, str(rounds)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for me in "ab"
+    ]
+    while any(p.poll() is None for p in ps):
+        json.loads(f.read_text(encoding="utf-8"))  # a reader never sees a broken file
+        time.sleep(0.002)
+    said = [json.loads(p.communicate()[0]) for p in ps]
+    assert said == [["set"] * rounds] * 2
+    got = json.loads(f.read_text(encoding="utf-8"))["projects"]
+    want = {str((tmp_path / f"{me}{i}").resolve()) for me in "ab" for i in range(rounds)}
+    assert want <= set(got) and len(got) == 400 + 2 * rounds
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith((".tmp", ".lock"))]
+
+
+def test_two_threads_do_not_delete_each_others_file(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    f = tmp_path / ".claude.json"
+    f.write_text("{}")
+    dirs = [tmp_path / f"w{i}" for i in range(16)]
+    for d in dirs:
+        (d / ".orch" / "tickets").mkdir(parents=True)
+    env = {"CLAUDE_CONFIG_DIR": str(tmp_path)}
+    with ThreadPoolExecutor(4) as pool:
+        said = list(pool.map(lambda d: adapters.trust_folder("claude", d, env), dirs))
+    assert said == ["set"] * 16
+    assert set(json.loads(f.read_text())["projects"]) == {str(d.resolve()) for d in dirs}
+
+
+def test_nothing_is_written_while_the_tool_holds_its_lock(proj, run, monkeypatch):
+    run("init", "--yes")
+    f = _cfg(proj)
+    f.write_text("{}")
+    lock = f.with_name(".claude.json.lock")
+    lock.mkdir()
+    monkeypatch.setattr(adapters, "TOOL_LOCK_WAIT", 0.05)
+    assert adapters.trust_folder("claude", proj) == "skipped"
+    assert f.read_text() == "{}" and lock.is_dir()  # the tool's lock is not taken away
+    old = time.time() - 2 * adapters.TOOL_LOCK_OLD
+    os.utime(lock, (old, old))  # left behind long ago
+    assert adapters.trust_folder("claude", proj) == "set" and not lock.exists()
 
 
 def test_a_tool_without_trust_data_is_left_alone(proj):
