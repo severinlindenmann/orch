@@ -22,6 +22,11 @@ can = "See what each account spent, and set its limits"
 until = "No limits on what helpers spend"
 turn_on = "person"
 
+# Its row in the setup check (orch doctor workspace, ORCH-4729)
+[[setup_check]]
+label = "Usage"
+args = ["setup-check", "--json"]
+
 [rule_area]
 id = "spending"
 label = "Spending limits"

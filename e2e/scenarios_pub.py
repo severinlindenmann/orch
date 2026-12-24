@@ -443,7 +443,11 @@ def p12(e):
     pd.mkdir()
     env = {**e.pub.env, "ORCH_PUBLISH_DATA_DIR": str(pd), "ORCH_PUBLISH_LISTEN": f"127.0.0.1:{pp}",
            "ORCH_PUBLISH_ADMIN_LISTEN": f"127.0.0.1:{pa}", "ORCH_PUBLISH_PUBLIC_ORIGIN": url}
-    del env["ORCH_PUBLISH_MAX_FILE_MB"]
+    mb = int(os.environ.get("E2E_SHARE_MB", "20"))  # 450 by hand: the biggest files, with the server's memory (ORCH-5204)
+    if mb > 100:
+        env["ORCH_PUBLISH_MAX_FILE_MB"] = "500"
+    else:
+        del env["ORCH_PUBLISH_MAX_FILE_MB"]
     shared = e.pub
     with open(e.tmp / "p12-publish.log", "w") as log:
         proc = subprocess.Popen([e.bins["publish"]], env=env, stdout=log, stderr=log, cwd=e.tmp)
@@ -451,19 +455,25 @@ def p12(e):
     try:
         check(lib.wait_http(url + "/health"), "the second publish server did not start; see p12-publish.log")
         e.pub = lib.Server("publish", url, admin, lib.Admin(admin, env["ORCH_PUBLISH_ADMIN_TOKEN"]), proc, pd)
-        return _p12(e, browser_half)
+        said = _p12(e, browser_half, mb)
+        peak = Path(f"/proc/{proc.pid}/status")
+        if peak.is_file():  # Linux: the most memory the server ever held
+            kb = int(next(x for x in peak.read_text().splitlines() if x.startswith("VmHWM")).split()[1])
+            check(kb < 150 * 1024, f"the publish server held {kb // 1024} MB while a {mb} MB file went through")
+            said += f", the server held {kb // 1024} MB at most"
+        return said
     finally:
         e.pub = shared
         proc.terminate()
         proc.wait(10)
 
 
-def _p12(e, browser_half):
+def _p12(e, browser_half, mb):
     from datetime import UTC, datetime
 
     e.connect_publish("Deck")
     ws = e.ws("Deck")
-    data = os.urandom(1024) * (20 * 1024)
+    data = os.urandom(1024) * (mb * 1024)
     f = e.tmp / "p12-deck.bin"
     f.write_bytes(data)
     rc, out, err = e.addon_add(ws, "dashboard")
@@ -474,7 +484,8 @@ def _p12(e, browser_half):
         launch = next((x["url"] for x in e.orchj(ws, "start", "--print-launch-url").get("launch") or []
                        if x.get("addon") == "dashboard"), "")
         check(url and "#launch=" in launch, "the dashboard did not start or gave no sign-in link")
-        got = browser_half(e, "dash_share_big.cjs", url, launch, str(f), "Slides for Monday", os.environ.get("E2E_SHOTS", ""))
+        got = browser_half(e, "dash_share_big.cjs", url, launch, str(f), "Slides for Monday", os.environ.get("E2E_SHOTS", ""),
+                           str(max(60, 2 * mb) * 1000), timeout=max(240, 5 * mb))
     finally:
         e.sh(["orch", "stop", "--all"], cwd=ws)
     row = next(x for x in e.orchj(ws, "publish", "list")["files"] if x["name"] == f.name)
@@ -489,4 +500,4 @@ def _p12(e, browser_half):
     check(got["choices"] == want and got["extend"] == [w + " from today" for w in want], f"{got['choices']} {got['extend']}")
     check(not got["errors"] and not got["hscroll"], f"page errors {got['errors'][:2]}, scrolls sideways {got['hscroll']}")
     check(not list((ws / ".orch" / "run" / "share").iterdir()), "a copy of the shared file was left behind")
-    return "20 MB from the dashboard, 30 days, note on the file page"
+    return f"{mb} MB from the dashboard, 30 days, note on the file page"

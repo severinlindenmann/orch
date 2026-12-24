@@ -56,6 +56,12 @@ pub fn router(st: State) -> Router {
             "/admin/api/apps/:name/move",
             get(app_move_preview).post(app_move),
         )
+        .route("/admin/api/apps/:name/ops", patch(app_ops))
+        .route(
+            "/admin/api/apps/:name/backups",
+            get(app_backups).post(app_backup),
+        )
+        .route("/admin/api/apps/:name/restore", post(app_restore))
         .with_state(st)
 }
 
@@ -238,6 +244,7 @@ async fn ws_create(St(st): St<State>, h: HeaderMap, body: Bytes) -> ApiResult<Re
             apps: !taken,
             permanent: false,
             public: false,
+            raw: false,
         }),
         token_hash: util::sha256_hex(&token),
         description_by: "admin".into(),
@@ -447,7 +454,13 @@ async fn files_list(St(st): St<State>, h: HeaderMap, Query(q): Query<Q>) -> ApiR
     let kinds = db::preview_kinds(&st.db.lock().unwrap(), &rows)?;
     let items: Vec<Value> = rows
         .iter()
-        .map(|f| json!({"id": f.id, "workspace": f.workspace, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at, "preview": kinds.get(&f.id)}))
+        .map(|f| {
+            let mut v = json!({"id": f.id, "workspace": f.workspace, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at, "preview": kinds.get(&f.id)});
+            if f.raw_name.is_some() {
+                v["raw"] = json!(true);
+            }
+            v
+        })
         .collect();
     Ok(Json(json!({"items": items, "next": next})))
 }
@@ -545,6 +558,50 @@ async fn app_domain_delete(
     } else {
         Err(ApiError::not_found("This app has no own domain."))
     }
+}
+
+/// Memory, processor, stay awake and backups of one app (ORCH-5269).
+async fn app_ops(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    let b = serde_json::from_slice(&body).map_err(|e| ApiError::invalid(e.to_string()))?;
+    crate::backup::change(&st, &n, b).await.map(Json)
+}
+
+/// The backups of an app name, also when the app is gone.
+async fn app_backups(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    crate::backup::list(&st, &n).map(Json)
+}
+
+async fn app_backup(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    app_exists(&st, &n)?;
+    crate::backup::run(&st, &n).await.map(Json)
+}
+
+async fn app_restore(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    app_exists(&st, &n)?;
+    let b = serde_json::from_slice(&body).map_err(|e| ApiError::invalid(e.to_string()))?;
+    crate::backup::restore(&st, &n, b).await.map(Json)
 }
 
 #[derive(Deserialize)]

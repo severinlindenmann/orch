@@ -696,6 +696,61 @@ def test_a_page_that_leaves_before_the_headers_gives_its_place_back(helper, serv
     assert wait(lambda: termbridge._PAGES[0] == 0)
 
 
+def test_an_opened_screen_leaves_one_line_in_the_debug_log(helper, server, tmp_path, monkeypatch):
+    """ORCH-5299: a report of a terminal that stayed empty showed nothing about its stream. Each open now
+    leaves one `term.open` line: what the page got first and how long finding the session and the first
+    screen took, never the screen itself."""
+    from orch_dashboard import server as srvmod
+
+    seen = []
+    monkeypatch.setattr(srvmod.diag, "log", lambda ev, lvl="debug", **kv: seen.append((ev, lvl, kv)))
+    opens = lambda: [(lvl, kv) for ev, lvl, kv in seen if ev == "term.open"]
+    port = server().server_address[1]
+    s = Stream(port)
+    s.next("screen")
+    assert wait(lambda: len(opens()) == 1)
+    lvl, kv = opens()[0]
+    assert (lvl, kv["state"], kv["ticket"]) == ("debug", "screen", TID)
+    assert 0 <= kv["find_ms"] <= kv["ms"] and set(kv) == {"root", "ticket", "state", "find_ms", "ms"}
+    s.close()
+    # no session: the reason is the state, and it is worth a look (info)
+    (tmp_path / "status.json").write_text(json.dumps({"running": False}))
+    s = Stream(port)
+    assert json.loads(s.next("end")[1]) == {"state": "none"}
+    assert wait(lambda: len(opens()) == 2)
+    assert (opens()[1][0], opens()[1][1]["state"]) == ("info", "none")
+    s.close()
+    # a slow first screen is info too
+    (tmp_path / "status.json").write_text(
+        json.dumps({"running": True, "claim": {"tmux": {"socket": SOCK[0], "session": TID}}})
+    )
+    monkeypatch.setattr(srvmod, "TERM_OPEN_SLOW_MS", 0)
+    s = Stream(port)
+    s.next("screen")
+    assert wait(lambda: len(opens()) == 3)
+    assert (opens()[2][0], opens()[2][1]["state"]) == ("info", "screen")
+    s.close()
+    time.sleep(0.2)
+    assert len(opens()) == 3  # one line per open: the page leaving later adds none
+
+
+def test_a_session_that_ends_before_its_first_screen_is_not_logged_as_none(helper, server, monkeypatch):
+    """ORCH-5299: `none` means there was no session; one that ended under the page says `ended`."""
+    from orch_dashboard import server as srvmod
+    from orch_dashboard import termbridge
+
+    seen = []
+    monkeypatch.setattr(srvmod.diag, "log", lambda ev, lvl="debug", **kv: seen.append((ev, kv)))
+    monkeypatch.setattr(
+        termbridge, "stream", lambda w, write, gone, **kv: write(b'event: end\ndata: {"state": "none"}\n\n')
+    )
+    s = Stream(server().server_address[1])
+    s.next("end")
+    assert wait(lambda: any(ev == "term.open" for ev, kv in seen))
+    assert [kv["state"] for ev, kv in seen if ev == "term.open"] == ["ended"]
+    s.close()
+
+
 def test_no_add_on_frame_may_watch_or_type_into_the_terminal():
     """ORCH-745: a sandboxed add-on page's pass (some may act) never reaches the terminal bridge, so it can never
     read or type into the plain terminal's shell. Adding these routes to FRAME_ROOT needs a security review."""

@@ -30,6 +30,7 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `[rule_area]` | optional (ORCH-4334): the add-on's area on the page of who changed what helpers may do: `id` (`[a-z][a-z0-9-]{1,31}`), `label` (≤ 40), `who` (≤ 90, who can change it), `page` (a dashboard link `#…`), `page_label` (≤ 40, the link's button), `now` (command after `orch <name>` printing `{"line": "<the rule now>"}`, read-only, under 4 s) and `past` (command printing its older changes as JSON rows `{at, what, by, before?, after?, kind?}`, imported once). The add-on calls `orch.rulelog.record(root, id, what, by, before=, after=, kind=)` after every change it saves; `kind="did"` with `by="orch:<id>"` for what its rule did by itself. Read with `orch config changes --json` |
 | `[[ticket_view]]` | Ticket detail rows from `ext.<name>`: `field`, `label`, `format` = `text` · `time` · `cron-human` · `chips` · `yes-no` · `open-page` (an "Open" button to `[page]` `path` + `/` + the value; needs `[page]`) |
 | `[[selfcheck]]` | At most 3. What orch runs after every update to see the add-on still works: `label`, `fails` (the plain words when it does not, shown on Home), `args` (the command after `orch <name>`, e.g. `["list", "--json"]`; with `--json` the answer must be JSON). A failure after moving to a newer release offers going back one release |
+| `[[setup_check]]` | At most 2 (ORCH-4729). The add-on's own row in the setup check (`orch doctor workspace`): `label` and `args` (the command after `orch <name>`). It prints `{"ok": true or false, "fact": "<one sentence>", "next": "<one step>" or null}`, or `{}` for no row. Read only, within 8 seconds; no answer = no row. It only informs and never holds work |
 | `setup` | The command after `orch <name>` (e.g. `["setup"]`) that orch runs once the add-on is turned on in a workspace and after every update, so what it needs (a download) is there before its first use. stdin is empty; its last output line is shown (`<name>: …`); a failure never fails the add or the update. A command only a person may run refuses in a helper's shell and says how a person does it |
 | `[[run_card]]` | At most 8. The add-on's own commands a run card (`orch ask <ticket> "..." --run "orch <name> ..."`) may run for the signed-in person with one click (ORCH-1749): `args` (the command after `orch <name>`, word for word; a word is literal or a slot: `{folder}` = one value, at most 200 characters, not starting with `-` (a slot named `folder` is shown on the card as its full path, and a card refuses a hidden folder in the home folder or the workspace's `.orch/`: ORCH-1911); `{part:notes\|meetings}` = one of these), `changes` (the add-on's words for what it changes, ≤ 120, may name its slots: `Turns on {part}`), optional `undo` (words after `orch <name>`, may use the slots). The card runs `orch <name> <args> --by human:<who>` (so the add-on takes `--by`); the add-on still checks the person itself. Any other `orch <name> ...` stays refused on a card |
 | `recommended` | `true` = `orch init --recommended` turns it on (the core names no add-on; it reads this key) |
@@ -160,7 +161,8 @@ Labelled "Made here, not checked by orch" (CLI `orch addon list`, Settings › A
   (git: author, commit, date, subject; or "not saved in git yet"), what it adds, `[permissions]`, the helper text.
   Only a person gives it: refused under a helper's tool, inside an orch run, and from the process of an add-on orch
   does not ship. Off a terminal it needs `--yes --expect <hash>` (the card's content hash); the dashboard's
-  `addon.link` op does `own_read` (the card) and `own_on` (exactly that hash).
+  `addon.link` op does `own_read` (the card) and `own_on` (exactly that hash), for the owner on any sign-in of theirs
+  (link, password, relay; ORCH-5304), and names the add-on by its folder, so it never reaches one from a link.
 - **What runs:** the folder is copied into the guarded home (`addonsnap`, the same snapshot rule as folder add-ons)
   and that copy runs: `<orch's python> -I <snapshot>/main.py <args>`, with the cleaned environment of an outside
   add-on. Installed list entry: `{"name", "source": "<snapshot>", "version", "hash", "folder":
@@ -201,6 +203,11 @@ An active add-on with `background = true` runs one process per workspace, starte
   `running (pid N)`), opens the first `url` in the browser when run in a terminal (`--no-open`), and records each in
   `running.json` in the user's orch folder: `[{"workspace", "name", "addon", "pid", "url"?, "started_at"}]`.
   Entries whose pid is gone are dropped whenever the file is read.
+- `orch start --install-service` (Linux): the same start, installed as the systemd user unit
+  `~/.config/systemd/user/orch-workspace-<workspace id>.service` (oneshot, `ExecStart=orch start --no-open`,
+  `ExecStop=orch stop`, the installing terminal's cleaned PATH plus the agent tools' folders) and lingering turned on;
+  `--json` adds `"service": {"unit", "path", "admin_line"}` (`admin_line`: what an admin still runs, else null). Refused
+  on macOS and Windows. `orch stop --remove-service` and `orch uninstall` remove the unit.
 - `orch stop`: in a workspace → that workspace; outside one (or `--pick`) → the running workspaces as a numbered list, the user
   picks a number or `all`; `orch stop <path|name>` / `--all` without asking. It calls `stop` on each active background add-on there.
   An add-on that is no longer on there is never run; its process ends by itself.

@@ -212,33 +212,19 @@ The **orch Companion** Mac menu bar app (it records calls for Meetings) is an op
 `orch update` keeps orch and its add-ons up to date; `orch doctor` says what is wrong here.
 
 **Keep it running on a Linux server.** On a laptop, `orch start` runs the add-ons as background programs. On a
-server nobody signs in after a restart, so give them to your account's own service manager:
+server nobody signs in after a restart, so let orch install itself as a service of your account (systemd). In your
+workspace folder:
 
 ```sh
-mkdir -p ~/.config/systemd/user
-cat > ~/.config/systemd/user/orch.service <<'UNIT'
-[Unit]
-Description=orch add-ons of my workspace
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-WorkingDirectory=%h/my-workspace
-ExecStart=%h/.local/bin/orch start --no-open
-ExecStop=%h/.local/bin/orch stop
-
-[Install]
-WantedBy=default.target
-UNIT
-systemctl --user daemon-reload
-systemctl --user enable --now orch.service
-loginctl enable-linger "$USER"     # your services start at boot, not at your first sign-in
+orch start --install-service
 ```
 
-Change `my-workspace` to your workspace folder and the `orch` path to what `command -v orch` prints. One unit per
-workspace. If `loginctl enable-linger` is refused, ask the server's admin to run it once for your user.
+It starts the add-ons now and again after every restart, with the PATH your helpers need (also for tools installed
+with npm into your home folder). Run it once per workspace, and again after you move the folder or install a helper
+tool somewhere new. If your account may not start services at boot, orch prints the one line an admin runs once
+(`sudo loginctl enable-linger <you>`). Take it out again with `orch stop --remove-service`.
+
+The whole way for a new workspace on a remote Linux machine, with the relay and sign-in: [docs/remote-linux.md](docs/remote-linux.md).
 
 </details>
 
@@ -477,8 +463,8 @@ Every pull request runs only the checks of the folders it touches.
 |---|---|---|---|
 | [`workspace/`](workspace) | The `orch` command and its skills | Python, uv | `cd workspace && uv run pytest -q -n 2 tests/<file>` |
 | [`workspace-addons/`](workspace-addons) | The add-ons (dashboard, Live, automation, ...) | Python, plain HTML/CSS/JS | `uv run pytest` in the add-on's folder; dashboard click-throughs: `node workspace-addons/dashboard/clickthrough/run.cjs --only <name>` |
-| [`relay/`](relay) | Messages, rules, webhooks, phone API | Rust | `cargo test` |
-| [`publish/`](publish) | Encrypted files and small apps | Rust | `cargo test` |
+| [`relay/`](relay) | Messages, rules, webhooks, phone API | Rust | `cargo test` (on a shared computer: [docs/relay.md](docs/relay.md#tests)) |
+| [`publish/`](publish) | Encrypted files and small apps | Rust | `cargo test` (on a shared computer: [docs/publish.md](docs/publish.md#tests)) |
 | [`mobile/`](mobile) | iPhone app | Swift | in CI |
 | [`contracts/`](contracts) | Shared formats with test vectors | JSON Schema | `uv run --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py` |
 | [`e2e/`](e2e) | End-to-end scenarios | Playwright, scripts | `e2e/run.sh A` |

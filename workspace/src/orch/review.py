@@ -1831,9 +1831,14 @@ def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
     """A yes on "Mark step cN as won't do?" (asked with --check cN) marks that step won't do, as the orch
     skill says. The answer is saved first; a step that cannot be marked (already done, a busy file) is said in
     the history, never silently dropped."""
-    cid, picked = q.get("check"), d.get("picked")
-    if not (cid and d.get("action") == "use" and isinstance(picked, str) and tickets._wont_do_yes(q, picked)):
+    picked = d.get("picked")
+    if not (d.get("action") == "use" and isinstance(picked, str) and tickets._wont_do_yes(q, picked)):
         return
+    for cid in tickets.checks_of(q):
+        _mark_one_wont_do(root, tid, cid, by)
+
+
+def _mark_one_wont_do(root: Path, tid: str, cid: str, by: str) -> None:
     step = next((c for c in tickets.load(root, tid).get("checklist") or [] if c.get("id") == cid), None)
     if step is not None and step.get("wont_do"):  # tickets.answer marked it: no second mark, no false alarm
         return
@@ -2253,6 +2258,17 @@ def _stack_tickets(root: Path) -> list[dict]:
     return out
 
 
+def _waiting_rows(root: Path, stored: list[dict]) -> list[dict]:
+    """Every ticket's id, key, status and wait, to tell which tickets wait on a card's ticket (ORCH-5059):
+    the index rows; without the index the tickets that hold a card."""
+    try:
+        from orch import ticketindex
+
+        return ticketindex.rows(root)
+    except Exception:  # noqa: BLE001 - no index (or a broken one): the tickets already read
+        return [t for t in stored if isinstance(t, dict)]
+
+
 def _plan_rows(root: Path) -> list[dict]:
     """Every ticket's parent, title, key and creation time for the steps on a "Plan ready" card: the index
     rows (ORCH-1621, ORCH-1622: every ticket file was read); without the index every ticket."""
@@ -2313,7 +2329,8 @@ def stack(root: Path) -> list[dict]:
     when its ticket is in a Space (ORCH-4412; not part of the card or its digest) (a question
     also has `one_tap`: answered with one tap on its named answer, ORCH-1847) and, when the
     question belongs to a task, `about` (its text, one line) and `task` (its id). Neither is part of the card
-    or its digest."""
+    or its digest. `joint` marks a ticket's same-worded questions, which the page shows as one card
+    (jointcards.py)."""
     from orch import (
         needs,  # needs imports tickets; no cycle back
         reviewer,  # reviewer reads review's facts; imported here, no cycle at load
@@ -2360,6 +2377,11 @@ def stack(root: Path) -> list[dict]:
                     card = _with_plan(card, q, t, (every or {}).get(t["id"], []))
                 task = tasks.get(q.get("check"))
                 about = _clip(task[1], ABOUT_MAX) if task and isinstance(task[1], str) else ""
+                if (
+                    about and len(cids := tickets.checks_of(q)) > 1
+                ):  # one card for several steps: name them all
+                    names = [tasks[c][1] for c in cids if c in tasks and isinstance(tasks[c][1], str)]
+                    about = _clip("; ".join(names), ABOUT_MAX)
                 # ORCH-2183: the quoted words; out of date asks again (no suggested answer, no one tap)
                 said = cardcontext.shown(root, raw.get(t["id"], t), q) if "said" in q else None
                 again = bool(said and said.get("stale"))
@@ -2440,6 +2462,23 @@ def stack(root: Path) -> list[dict]:
                     **({"closes_in_list": listed} if listed else {}),
                 }
             )
+    # ORCH-5059: what really waits (Work waits / Look at the result / Can wait), from facts on the ticket
+    from orch import attention
+
+    by_id = {t.get("id"): t for t in shown if isinstance(t, dict)}
+    waited = attention.waited_on(_waiting_rows(root, stored)) if out else {}
+    for r in out:
+        asked = next(
+            (
+                q.get("asked_by")
+                for q in (by_id.get(r["ticket"]) or {}).get("questions") or []
+                if isinstance(q, dict) and q.get("id") == r["key"]
+            ),
+            None,
+        )
+        r["waits"] = attention.waits_of(
+            {**r, "asked_by": asked}, by_id.get(r["ticket"]), waited.get(r["ticket"])
+        )
     # grouped: the ticket (round) with the longest-waiting card first, then its tasks in checklist order,
     # cards without a task last; inside a group oldest first
     oldest: dict[str, str] = {}
@@ -2447,7 +2486,8 @@ def stack(root: Path) -> list[dict]:
         oldest[r["ticket"]] = min(oldest.get(r["ticket"], r["since"] or ""), r["since"] or "")
     out.sort(
         key=lambda r: (
-            cardkinds.lane_rank(r),  # R2 A (owner, 25 Nov): what holds up work first, then by what you do
+            attention.waits_rank(r),  # ORCH-5059: what really waits first
+            cardkinds.lane_rank(r),  # R2 A (owner, 25 Nov): then by what you do
             oldest[r["ticket"]],
             r["ticket"],
             order[r["ticket"]].get(r["task"], 1 << 20) if r.get("task") else 1 << 30,
@@ -2456,9 +2496,10 @@ def stack(root: Path) -> list[dict]:
         )
     )
     # ORCH-2184: Quick look / Short decision / Take your time (only orders the work)
-    from orch import attention
+    attention.tag(out)
+    from orch import jointcards
 
-    return attention.tag(out)
+    return jointcards.tag(out, by_id)  # ORCH-5059: one ticket's same-worded questions, one card on the page
 
 
 # ---------------------------------------------------------------- what a helper reads
