@@ -6,10 +6,11 @@ Services page, in Open log and in `orch services log`. A log line is read by a p
 code runs out, so here they are hidden too, after the core scan:
 
 - a code after a code word on the same line (`your code for Trip 2026: 123456`, `Dein Code: 123456`, `A belépési
-  kódod: 123456`, `PIN 4711`, `otp_code: K7P-2QX9`, `Your code:123456`, `123 456`), a code before one (`123456 is
-  your sign-in code`) and a code alone (also in tags) within two lines after one that names one, or on the first two
-  lines read, whose line before is not known (fail closed): 4 to 10 digits, or 6 to 16 letters and digits with a
-  digit and a letter in them. decode, unicode, postcode and the like are no code words;
+  kódod: 123456`, `PIN 4711`, `otp_code: K7P-2QX9`, `Your code:123456`, `{"code":123456}`, `123 456`,
+  `1234-5678`), a code before one (`123456 is your sign-in code`) and a code alone (also in tags) within two lines
+  after one that names one, or on the first two lines read, whose line before is not known (fail closed): 4 to 10
+  digits, or 6 to 16 letters and digits with a digit and a letter in them. decode, unicode, postcode and the like
+  are no code words;
 - a sign-in-like name=value (`signin=`, `token=`, `otp_code=`, `k=`, `launch_token=`, `magic=`...): in a link
   always, elsewhere when the value has a digit (`code=ECONNREFUSED` stays);
 - in a link, with or without its scheme (`GET /a/?s=...`): any other parameter value or fragment that looks random
@@ -38,11 +39,13 @@ _CODE_WORD = (
     r"|one-time password|temporary password|login token|verification|bestätigung)\b)"
 )
 _CODE_WORD_RX = re.compile(_CODE_WORD, re.IGNORECASE)
-# a code: 4-10 digits (also 123 456 / 123-456), or 6-16 letters and digits (dashes inside) with a digit and a
-# letter; before it no word, dot, slash or dash (a colon only right after a letter: `code:424242`, not 10.0.0.1:8080)
+# a code: 4-10 digits (also 123 456 / 123-456 / 1234 5678 / 1234-5678), or 6-16 letters and digits (dashes inside)
+# with a digit and a letter; before it no word, dot, slash or dash. A colon only right after a letter or after a
+# name in quotes, as compact JSON writes it: `code:424242`, `{"code":424242}`, not 10.0.0.1:8080 (ORCH-5538)
 _CODE = (
-    r"(?:(?<![\w.:/-])|(?<=[^\W\d]:))"
-    r"(?:\d{3}[ -]\d{3}(?![\d])|\d{4,10}|(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]{4,14}[A-Za-z0-9])"
+    r"(?:(?<![\w.:/-])|(?<=[^\W\d]:)|(?<=[^\W\d][\"']:))"
+    r"(?:\d{3}[ -]\d{3}(?![\d])|\d{4}[ -]\d{4}(?![\d])|\d{4,10}"
+    r"|(?=[A-Za-z0-9-]*\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]{4,14}[A-Za-z0-9])"
     r"(?![\w:/-]|\.\w)"
 )
 _CODE_RX = re.compile(_CODE)
