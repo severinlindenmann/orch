@@ -8,7 +8,7 @@ name: e2e-story
 # a warning with the report names a red story; the merge queue reads every check, so a failed one would stop a
 # merge. ci.yml never calls it for a queue group (it would add a job to every group) and its final check does not
 # need it. Making it required, or running it in queue groups, is the owner's choice. The nightly full e2e (e2e.yml,
-# part `rest`) runs the story too, and there a red story is a red run.
+# part `long`) runs the story too, and there a red story is a red run.
 on:
   workflow_call:
 permissions:
