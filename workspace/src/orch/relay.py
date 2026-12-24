@@ -1687,9 +1687,9 @@ def ticket_line(root: Path, tid: str | None) -> dict | None:
 def chat_wire(root: Path, to: str, text: str) -> tuple[str, str]:
     """(to, words) for a chat text to the person's phones (ORCH-4718, owner 22 Dec: no chat is refused).
     The words as written when the outgoing scan (R5.2) takes them. An app link of this workspace goes whole to
-    a paired phone; with the relay's fan-out (§12) one phone's address reaches all of the person's devices,
-    never a subscriber. Any other password or key leaves this computer only as [hidden]: the chat here keeps
-    the words."""
+    a paired phone; with the relay's fan-out (§12) one phone's address reaches all of the person's devices.
+    A subscriber gets only the first line, and the relay cuts the link's token there (ORCH-5632). Any other
+    password or key leaves this computer only as [hidden]: the chat here keeps the words."""
     from orch import onesend, phone_results, phone_view
 
     def clean(words: str, target: str) -> bool:
@@ -1928,7 +1928,8 @@ def send_text(
 
 def own_phone(root: Path, to) -> bool:
     """ORCH-3539 (A1): `to` reaches only this workspace's own paired phones: one `ph_…` in its list, or
-    `person` (§12 fan-out: the person's own devices only, subscriber events carry no body). Never `phones`:
+    `person` (§12 fan-out: the person's own devices only; subscriber events carry no body, and the relay
+    cuts a key or token from the summary they keep, ORCH-5632). Never `phones`:
     without fan-out the admin's subscribers read it, and a message the fan-out does not rewrite (an older
     type, a fallback) goes out to `phones` as it is."""
     from orch import onesend, phone_view
