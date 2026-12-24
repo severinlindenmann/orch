@@ -2009,7 +2009,7 @@ pub fn push_words(text: &str) -> String {
 
 /// Does `s` name an app view token or a file key in any spelling: any (ASCII) case, any `%XX` escape decoded
 /// again and again (`%2523k%253D`, `%61pv_`)? Still changing after 8 rounds of decoding counts as a mark (fail closed).
-fn holds_secret_mark(s: &str) -> bool {
+pub(crate) fn holds_secret_mark(s: &str) -> bool {
     let mut t = s.as_bytes().to_vec();
     for round in 0..=8 {
         let low = t.to_ascii_lowercase();

@@ -700,6 +700,11 @@ The old event types (`type: text`, `question`, …, `subscriber-event.schema.jso
 - The subscriber's switches stay: Questions (requests and their state), Updates (updates, receipts, ticket state),
   Results (results, digests).
 - Signed with HMAC and summaries secret-scanned, as today.
+- Never a file key or an app view token (`ms_sub_text`, ORCH-5632): an item to `person` may carry whole links for
+  the own devices (crypto.md), also in its summary and in a ticket's title. In an event, every word (split at a
+  space) of the summary and of `ticket_view.title` / `status` that holds `#k=` or `apv_` (any case, `%XX` escapes
+  decoded up to 8 times, still changing then counts) is cut at its first `?`, `#` or `%`; when what is left is no
+  link (`://`) or still holds one, the word reads `link`. Any other text stays as it is.
 
 ### 12.8 Workspace: one send path, no Mobile mode (D3)
 
@@ -783,7 +788,7 @@ chat (its General chat, its ticket chats), so it numbers them itself; the relay 
 | `ms_fold_relay` | relay and owner state together, "from the relay" label |
 | `ms_reader`, `ms_read_marks` | one mark per (reader, chat), only grows, never past the last `seq` |
 | `ms_next_seq`, `ms_host_seq` | the host numbers its items to `person`, outside the envelope bytes; the relay keeps the number (§12.11) |
-| `ms_sub_event` | the reduced subscriber event |
+| `ms_sub_event`, `ms_sub_text` | the reduced subscriber event; its texts without a file key or view token |
 
 ## 13. `mac` messages (ORCH-4450)
 
