@@ -273,7 +273,8 @@ const OrchBlocks = (() => {
     const room = window.UI && window.UI.pageRoom;
     return room && typeof room.under === 'function' ? !!room.under(ROOM_NARROW) : !!w && w < ROOM_NARROW;
   }
-  // One short row: {title, link, hover, facts: [text | node], side: [node], below: [node]}. `side` stays at the right of
+  // One short row: {title, link, hover, facts: [text | node], said: [text], side: [node], below: [node]}. `said` is the
+  // quiet line's hover text when a fact's node holds more than its words (a link's hidden note). `side` stays at the right of
   // the name (a switch, one or two buttons); `below` is a line of whole buttons under the quiet line (never squeezed
   // beside the name, never broken inside a word).
   function shortRow(o) {
@@ -285,7 +286,7 @@ const OrchBlocks = (() => {
     if (facts.length) {
       const f = el('span', 'short-fact');
       facts.forEach((x, i) => { if (i) f.append(' · '); f.append(x); });
-      f.title = facts.map(x => typeof x === 'string' ? x : x.textContent).join(' · ');
+      f.title = (o.said || facts.map(x => typeof x === 'string' ? x : x.textContent)).join(' · ');
       grow.append(f);
     }
     if (arr(o.below).length) { const acts = el('div', 'row'); acts.append(...o.below); grow.append(acts); }
@@ -1178,7 +1179,7 @@ const OrchBlocks = (() => {
       const links = r.links && typeof r.links === 'object' ? r.links : {}, tones = r.tones && typeof r.tones === 'object' ? r.tones : {};
       const ownLink = c => Object.prototype.hasOwnProperty.call(links, c.key) && shownLink2(links[c.key]);
       const main = cols.find(c => !ownLink(c)) || cols[0] || {};
-      const facts = [];
+      const facts = [], saids = [];
       for (const c of cols) {
         if (c.key === main.key) continue;
         const td = cell(c, (r.cells || {})[c.key]), text = td.textContent;
@@ -1187,8 +1188,9 @@ const OrchBlocks = (() => {
         const fact = c.type === 'text' && TONES.includes(tones[c.key]) ? toneChip(tones[c.key], said) : said;
         // ORCH-5656: a cell keeps its own link here too (contracts/addon-manifest.md: a link of its own per cell)
         facts.push(ownLink(c) ? linked('cell-ref', links[c.key], [fact]) : fact);
+        saids.push(said);
       }
-      if (r.subtitle) facts.push(String(r.subtitle));
+      if (r.subtitle) { facts.push(String(r.subtitle)); saids.push(String(r.subtitle)); }
       const side = [];
       for (const a of arr(r.actions)) { const btn = rowButton(a); if (btn) side.push(...openFirst(btn)); }
       const sw = r.toggle ? toggleEl(r.toggle) : null;
@@ -1196,7 +1198,7 @@ const OrchBlocks = (() => {
       const title = String((r.cells || {})[main.key] ?? '');
       // every cell has a link of its own: the name keeps its own, as in the wide table
       const rowLink = ownLink(main) ? links[main.key] : typeof r.link === 'string' && (TICKET.test(r.link) || HTTPS.test(r.link)) ? r.link : null;
-      const row = shortRow({title, link: rowLink, hover: title + (r.subtitle ? ' · ' + r.subtitle : ''), facts, side});
+      const row = shortRow({title, link: rowLink, hover: title + (r.subtitle ? ' · ' + r.subtitle : ''), facts, said: saids, side});
       if (n >= show) { row.hidden = true; later.push(row); }
       list.append(row);
     });

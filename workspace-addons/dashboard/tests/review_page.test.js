@@ -882,13 +882,14 @@ test('ORCH-5656: answering the Check card of a result the Reviewer was not sure 
   const unsure = {ticket:'t_aaaa05', question:null, stopped:'reviewer:unsure', row:'core:unsure:t_aaaa05'};
   const idle = {ticket:'t_aaaa02', question:null, stopped:'helper:idle', row:'core:idle:t_aaaa02'};
   c.state.counts = {needs_you:{count:3, questions:1, results:0, failed:0, stopped:2, tickets:[], queue:[], items:[{ticket:'t_abcdef', question:'q3'}, unsure, idle]}};
+  c.state.tickets = [{id:'t_aaaa05', status:'review'}, {id:'t_aaaa02', status:'active'}];
   const before = c.needsYouTotal(), api = c.reviewApi();
   api.hold({id:'core:review:t_aaaa05'}, 'ok');
   assert.equal(c.needsYouTotal(), before - 1, 'Close it takes the card out of the one count while its answer waits');
   assert.match(c.reviewSubtitle(), new RegExp('^' + (before - 1) + ' things need you'));
   // a new state from the server while the answer waits: still left out; other stopped work stays counted
   assert.deepEqual(c.acceptOverlay({counts:{needs_you:{items:[unsure, idle]}}}).counts.needs_you.items.map(i => i.ticket), ['t_aaaa02']);
-  api.hold({id:'core:review:t_aaaa02'}, 'ok');
+  api.hold({id:'core:review:t_aaaa02'}, 'no');
   assert.equal(c.needsYouTotal(), before - 1, 'work that stopped for another reason is not answered by a Check card');
   api.release({id:'core:review:t_aaaa05'});  // Undo: the whole state is read again
   assert.ok(refreshed >= 1); assert.equal(c.state.rev, '');
