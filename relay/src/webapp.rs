@@ -1642,6 +1642,8 @@ async fn signout(State(app): State<AppState>, h: HeaderMap) -> Res<Response> {
             &pname,
             &format!("{pname} signed out: {dname}"),
         );
+        // a waiting inbox hears of it at once
+        app.notify.notify_waiters();
     }
     Ok(json_with_cookies(
         StatusCode::OK,
@@ -1674,6 +1676,7 @@ async fn signout_all(State(app): State<AppState>, h: HeaderMap) -> Res<Response>
         [&person],
     )?;
     tx.commit()?;
+    app.notify.notify_waiters();
     let pname: String = c
         .query_row("SELECT name FROM people WHERE id=?1", [&person], |r| {
             r.get(0)
