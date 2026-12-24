@@ -117,7 +117,10 @@ fn holds_secret(v: &Value) -> bool {
         Value::String(s) => crate::phone::text_holds_link_secret(s),
         Value::Array(a) => a.iter().any(holds_secret),
         Value::Object(o) => o.iter().any(|(k, v)| {
-            if k == "envelope" && v.is_object() && copy_holds_secret(crate::phone::envelope_bytes(v)) {
+            if k == "envelope"
+                && v.is_object()
+                && copy_holds_secret(crate::phone::envelope_bytes(v))
+            {
                 return true;
             }
             k == "keep_key" || crate::phone::text_holds_link_secret(k) || holds_secret(v)
@@ -266,8 +269,12 @@ mod tests {
             serde_json::from_str(include_str!("../../contracts/vectors/msgsig-v1.json")).unwrap();
         let real = &vectors["messages"][0];
         assert_eq!(real["name"], "good_text");
-        assert!(!holds_secret(&json!({"message": {"envelope": real["envelope"]}})));
-        assert!(holds_secret(&json!({"message": {"envelope": {"sig_v": 1}}})));
+        assert!(!holds_secret(
+            &json!({"message": {"envelope": real["envelope"]}})
+        ));
+        assert!(holds_secret(
+            &json!({"message": {"envelope": {"sig_v": 1}}})
+        ));
     }
 
     #[test]
