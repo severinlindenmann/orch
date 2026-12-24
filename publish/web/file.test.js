@@ -196,3 +196,14 @@ test("ORCH-5204: a big blob comes in pieces, a small one or a server without ran
   await assert.rejects(P.loadBlob((from, to) => (from ? b : a)(from, to)));
   await assert.rejects(P.loadBlob(async (from, to) => (from ? new Response("", { status: 410 }) : a(from, to))));
 });
+
+// ORCH-4248: this was taken out once by an unrelated change (#5179) and no test noticed. The browser scenario P10 checks how it looks.
+test("phones: only the header line stays above the file, File info brings the rest back", () => {
+  const js = fs.readFileSync(path.join(__dirname, "file.js"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
+  assert.match(js, /info\.id = "file-info"/);
+  assert.match(js, /classList\.toggle\("info-open"\)/);
+  assert.match(js, /actions\.append\(info, dl, copy\)/);
+  assert.match(css, /\.pf:not\(\.info-open\) :is\(\.pf-note,\.pf-foot,[^{]*\{display:none\}/);
+  assert.match(css, /\.pf\.info-open \.pf-detail\{display:flex/);
+});
