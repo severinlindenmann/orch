@@ -4023,7 +4023,8 @@ def _mark_seen_input(root: Path, tid: str, run: str, shown: list[dict]) -> None:
     `orch run input` must not hand the same words over a second time after the run acted on them (ORCH-1775).
     Input that no shown line carries stays queued, also a short one whose words only occur inside a longer
     line ("no" in "Added the notes"): the helper never saw it as input. A note sent back from Review is shown
-    with its lead ("Asked for changes: <note>", the Reviewer's or the Auto Reviewer's): that line is the note."""
+    with its lead ("Asked for changes: <note>", the Reviewer's or the Auto Reviewer's): that line is the
+    note."""
     # exactly what the footer printed (clipped), and who wrote it
     lines = [(str(h.get("by", "")), _words(_clip(h.get("text", ""), SEEN_TEXT_MAX))) for h in shown]
     lines = [(by, line) for by, line in lines if line]

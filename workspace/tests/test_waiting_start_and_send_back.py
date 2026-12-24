@@ -1,6 +1,8 @@
 import os
+
 import pytest
-from orch import adapters, autoreview, config, limitstop, runs, runs_live, tickets
+
+from orch import autoreview, config, limitstop, runs, tickets
 
 
 def _agent(proj):
