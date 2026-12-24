@@ -806,7 +806,11 @@ def test_a_damaged_add_on_list_stops_no_running_process(svc, proj, run, monkeypa
     is off and stopped it, and the add-ons' own loops ended because they read 'turned off'."""
     assert run("start")[0] == 0
     whole = _cut_the_list(proj)
-    for cmd, word in (("start", "Nothing was started."), ("restart", "Nothing was stopped.")):
+    for cmd, word in (
+        ("start", "Nothing was started."),
+        ("restart", "Nothing was stopped."),
+        ("stop", "Nothing was stopped."),  # it stopped none and still forgot all of them
+    ):
         code, out, err = run(cmd)
         assert code == 2 and f"{LIST_BAD} {word} {LIST_FIX}" in err, (cmd, out, err)
         assert "Nothing to start" not in out and "Stopped" not in out

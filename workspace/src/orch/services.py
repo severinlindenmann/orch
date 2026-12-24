@@ -597,6 +597,9 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
     """Stop every background process of this workspace. An add-on that is no longer on here is not run:
     its process sees that and ends by itself. `restart`: they are started again right after (see _call)."""
     root = root.resolve()
+    # which processes belong to an add-on that is on is not known: none would be stopped, and all of them
+    # would leave the list of running ones (ORCH-5552)
+    addons.list_readable(root, "Nothing was stopped.")
     workspace_rows(root)  # notes that they were running now
     orphans: list[str] = []
     _retire(root, orphans)
