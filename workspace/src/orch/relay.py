@@ -992,12 +992,35 @@ def resolve(root: Path, target: str) -> str:
             raise Refused(
                 f"{count} {label} are called {target}: {', '.join(h['id'] for h in hits)}. Send to the id."
             )
-    names = shown_names(root)
+    raise Refused(_not_listed(root, target, shown_names(root)))
+
+
+def _not_listed(root: Path, who: str, names: list[str]) -> str:
+    """The one sentence for a workspace this one cannot write to: its name and the next step."""
     known = " You can message: " + ", ".join(names) + "." if names else ""
-    raise Refused(
-        f"{target} is not in your list yet: your admin chooses who you can write to on the relay admin page."
+    return (
+        f"{who} is not in your list yet: your admin chooses who you can write to on the relay admin page."
         f"{known} After that, run: orch relay refresh"
     )
+
+
+def _said_no(root: Path, mid: str, to, e: Refused, queued: bool = False) -> Refused:
+    """ORCH-5122: the relay refused message `mid` (a clear 4xx): it never went out. Its line leaves the sent
+    log (relay_view.not_sent) and Chat shows it as "Not sent" with the reason; before, the line stayed and
+    everything read it as sent. Returns the refusal to raise, with `message_id`. The relay's own sentence for
+    a workspace the admin took away names an id and no next step: it is said like the refusal of a name that
+    is not in the list (resolve), because the list here still has the name until the next refresh."""
+    status = getattr(e, "status", None)
+    if status == 404 and str(to).startswith("ws_") and str(e).startswith("No reachable workspace"):
+        name = " ".join(clean_untrusted(str(name_of(root, to)), 60).split()) or str(to)
+        others = [n for n in shown_names(root) if n != name]
+        e = Refused(_not_listed(root, name, others))
+        e.status = status
+    e.message_id = mid
+    went_out = status == 409  # the relay has this id already: its line stays in the sent log
+    if queued or not went_out:
+        _record_not_sent(root, mid, str(e), went_out)
+    return e
 
 
 def name_of(root: Path, ws_id: str) -> str:
@@ -1274,7 +1297,7 @@ def _message(
                 return {**msg, "sent": False, "problem": str(e)}
             return {**msg, "sent": False}
         path.unlink(missing_ok=True)  # the relay said no: nothing to retry
-        raise
+        raise _said_no(root, msg["id"], to, e) from None
     _record_posted(root, msg["id"])
     path.unlink(missing_ok=True)
     _set_problem(root, None)  # it went out: whatever blocked it is fixed
@@ -1405,7 +1428,7 @@ def not_sent(root: Path) -> dict[str, str]:
     return {k: v for k, v in data.items() if isinstance(v, str)} if isinstance(data, dict) else {}
 
 
-def _record_not_sent(root: Path, mid: str, reason: str) -> None:
+def _record_not_sent(root: Path, mid: str, reason: str, went_out: bool = False) -> None:
     """Bookkeeping like _record_posted: never fails the flush."""
     with contextlib.suppress(Exception):
         p = _not_sent_path(root)
@@ -1415,6 +1438,10 @@ def _record_not_sent(root: Path, mid: str, reason: str) -> None:
             data = {k: v for k, v in not_sent(root).items() if k != mid}
             data[mid] = clean_untrusted(reason, 200)
             net.write_json(p, dict(list(data.items())[-500:]), True)
+    if not went_out:
+        from orch import relay_view
+
+        relay_view.not_sent(root, mid, reason)  # ORCH-5122: and it is no line of the sent log any more
 
 
 def resend_outbox(root: Path, timeout: float | None = None) -> dict:
@@ -1535,11 +1562,11 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     res["problem"] = str(e)  # not the network: needs fixing before anything goes out
                     _set_problem(root, res["problem"])
                 break
+            e = _said_no(root, m["id"], m.get("to"), e, queued=True)
             res["dropped"].append(
                 {"id": m["id"], "reason": str(e), "to": m.get("to"), "summary": message_summary(msg or {})}
             )
             errors[m["id"]] = e
-            _record_not_sent(root, m["id"], str(e))
         else:
             _record_posted(root, m["id"])
             res["sent"].append(m["id"])
