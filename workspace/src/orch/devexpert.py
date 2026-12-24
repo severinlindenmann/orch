@@ -44,7 +44,7 @@ import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import brake, cibusy, config, ghmerge, mergequeue, runs, tickets
+from orch import brake, cibusy, config, ghmerge, history, mergequeue, runs, tickets
 from orch import text as textmod
 from orch.errors import Refused
 
@@ -964,7 +964,7 @@ REVIEW_NOTE = (
 def _not_on(root: Path, ref: str, lines: list[str]) -> list[str]:
     """The findings the role has not yet written on the ticket (ORCH-5041); all when it cannot be read."""
     try:
-        hist = tickets.load(root, tickets.resolve(root, ref)).get("history") or []
+        hist = history.lines(root, tickets.load(root, tickets.resolve(root, ref)))
     except (Refused, OSError, ValueError):
         return lines
     said = {
