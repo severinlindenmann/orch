@@ -2387,7 +2387,12 @@ button.gtree-row:hover{background:var(--surface-2)}
 .swipe-card :is(.swipe-preview[data-type=page],.cmp-pane[data-type=page],.opt-thumb[data-type=page]){aspect-ratio:16/10}
 .swipe-card .swipe-preview:is([data-type=doc],[data-type=table]){overflow:visible;background:var(--ink)}
 .swipe-card .swipe-preview[data-type=compare]{background:none;border-color:transparent}
-.swipe-card .swipe-compare{position:relative;inset:auto;align-items:flex-start;padding-top:calc(var(--s7) + var(--s1));background:none;gap:var(--s2)}
+/* The Before / After / Both switch has its own row above the panes and the label its own room under a text: at phone
+   width the switch is 44 px high and lay on the pane, and the label lay on the last line of a text. */
+.swipe-card .swipe-compare{position:relative;inset:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;background:none;gap:var(--s2)}
+.swipe-card .swipe-compare:is([data-view=before],[data-view=after]) .cmp-pane{grid-column:1/-1}
+.swipe-card .swipe-compare>.swipe-cmp-ctl{position:static;transform:none;order:-1;grid-column:1/-1;justify-self:center}
+.swipe-card .swipe-compare .cmp-pane:not([data-type=img],[data-type=page]){padding-bottom:var(--s5)}
 .swipe-card .swipe-compare .cmp-pane{border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 .swipe-card .swipe-compare .cmp-pane[data-type=img]{border-color:transparent;background:none}
 .swipe-card .swipe-preview[data-type=options]{background:none;border-color:transparent;overflow:visible}
