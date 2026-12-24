@@ -19,7 +19,7 @@ test('a hidden tab does not poll, a shown one does', () => {
 });
 
 test('every page poller goes through the visibility guard and a shown tab refreshes once', () => {
-  assert.match(handoff, /setInterval\(whenShown\(updateStatus\), 4000\)/);
+  assert.match(handoff, /setInterval\(whenShown\(function \(\) \{ if \(updateDue\(\)\) updateStatus\(\); \}\), 4000\)/);
   assert.match(handoff, /addEventListener\("visibilitychange"/);
   const app = fs.readFileSync(web + 'app.js', 'utf8');
   assert.match(app, /setInterval\(whenShown\(refresh\), 3000\)/);
