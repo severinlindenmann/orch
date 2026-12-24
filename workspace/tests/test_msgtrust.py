@@ -1310,6 +1310,61 @@ def test_unsigned_from_a_workspace_is_refused_by_default_as_needing_an_update(ws
     assert code == 0 and json.loads(out) == {"refuse_unsigned": True, "default": True}
 
 
+def _contact_line(run, name: str = "Reports") -> str:
+    code, out, _ = run("relay", "contacts")
+    assert code == 0
+    return next(line for line in out.splitlines() if line.startswith(name))
+
+
+@pytest.mark.unsigned_refused_default
+def test_needs_an_orch_update_ends_once_the_workspace_is_accepted(ws, run, rel, person):
+    """ORCH-5613: an old peer that was updated has a key; once a person accepts it the hint is no longer
+    true. The refusal itself stays on the refused list."""
+    rel.inbox.append(_plain())
+    inbox(run)
+    assert "needs an orch update" in _contact_line(run)
+    accept(ws, PEER)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "accepted" and c["unsigned"] == 0
+    assert "needs an orch update" not in _contact_line(run)
+    assert msgtrust.refused(ws)[-1]["code"] == "missing_signature"
+
+
+@pytest.mark.unsigned_refused_default
+def test_needs_an_orch_update_ends_with_its_first_verified_signed_message(ws, run, rel):
+    """ORCH-5613: after its update the workspace signs; its first message that verifies (the paired key is
+    taken in on first contact) ends the hint, with no step by a person."""
+    rel.inbox.append(_plain())
+    inbox(run)
+    assert "needs an orch update" in _contact_line(run)
+    m = signed_msg(SEED_PEER)
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in handled_ids(ws)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["unsigned"] == 0 and "needs an orch update" not in _contact_line(run)
+    assert "last_unsigned" not in msgtrust._load(ws)["contacts"][PEER]
+
+
+def test_from_a_newer_orch_ends_once_a_later_message_is_read(ws, run, rel, person):
+    """ORCH-5613: after this computer's orch was updated the peer's next message is read fine, so "update
+    orch on this computer" is no longer true. Another refused one in between keeps the hint."""
+    accept(ws, PEER)
+    rel.inbox.append(signed_msg(SEED_PEER, later_field={"x": 1}))
+    inbox(run)
+    assert "from a newer orch: update orch on this computer" in _contact_line(run)
+    rel.inbox.append(signed_msg(SEED_EVIL))  # not from its key: refused, nothing was read
+    inbox(run)
+    assert "from a newer orch" in _contact_line(run)
+    m = signed_msg(SEED_PEER)
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in handled_ids(ws)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["newer"] == 0 and "from a newer orch" not in _contact_line(run)
+    assert "last_newer" not in msgtrust._load(ws)["contacts"][PEER]
+
+
 @pytest.mark.unsigned_refused_default
 def test_an_accepted_workspace_that_suddenly_sends_unsigned_is_not_valid(ws, run, rel, person):
     accept(ws, PEER)
