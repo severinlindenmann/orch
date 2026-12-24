@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import urllib.parse
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -1513,6 +1514,7 @@ def add_history(
     by_name: str | None = None,
     summary: str | None = None,
     report: dict | None = None,
+    moved: tuple[str, str] | None = None,
 ) -> None:
     """THE one point where core appends a history line (contracts/history.md). chat=True marks a real Chat or
     group message (`chat_message: true`): the only lines the Chat shows. A chat line also gets a stable `id`
@@ -1536,6 +1538,8 @@ def add_history(
         raise Refused("Only a chat line carries an id, a typed name and a short line.")
     if report is not None:  # a report line in a space lead's chat (ORCH-4225, orch.spacelead)
         entry["report"] = dict(report)
+    if moved is not None:  # ORCH-5448: the move of a line whose words name no "a -> b"
+        entry["moved"] = {"from": moved[0], "to": moved[1]}
     addon = _env_addon(by)
     if addon:
         entry["addon"] = addon
@@ -2157,7 +2161,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
             _check_can_finish(ticket, root)
             if _waits_on_open_kids(root, ticket, by):  # ORCH-4615: a draft epic waits like any other
                 return "waiting", by
-            add_history(ticket, by, f"{by} finished the work and sent it to Review: {DRAFT_TO_CHECK}")
+            line = f"{by} finished the work and sent it to Review: {DRAFT_TO_CHECK}"
+            add_history(ticket, by, line, moved=(ticket["status"], "review"))
             return "review", by
         ownerpick.refuse_ticket(ticket, person)
     if status in ("done", "review") and by.startswith("agent:") and ticket["status"] != status:
@@ -2171,7 +2176,8 @@ def _finish_target(root: Path, ticket: dict, status: str, by: str, person: bool 
     if status == "done" and by.startswith("agent:"):
         _check_can_finish(ticket, root)
         if not config.agents_may_finish(root):
-            add_history(ticket, by, f"{by} finished the work and sent it to Review")
+            line = f"{by} finished the work and sent it to Review"
+            add_history(ticket, by, line, moved=(ticket["status"], "review"))
             return "review", by
     return status, by
 
@@ -8215,6 +8221,58 @@ def _attach_write(
         close()
     shown = "/".join((*sub, final))
     return {"name": shown, "size": len(data), "path": _art_rel(tid, shown)}
+
+
+_WORK_FIELDS = ("checklist", "questions", "summary", "outcome", "plan", "found", "refs")
+
+
+def names_file(ticket: dict, name: str) -> bool:
+    """ORCH-5453: does the ticket's work name this file of its artifacts folder: a task or its evidence, a
+    card (question), the summary, the outcome, the plan, what was found, a link? Anywhere else (its note, its
+    description) only the path artifacts/<name> counts: a request that says "read a.txt" does not use the
+    copy. History lines say what happened, not what is in use."""
+    plain = lambda s: unicodedata.normalize("NFC", s).casefold()  # noqa: E731
+    end = re.escape(plain(name)) + r"(?![\w-]|\.\w)"
+    named, by_path = re.compile(r"(?<![\w-])" + end), re.compile(r"artifacts/" + end)
+
+    def hit(value, rx) -> bool:
+        if isinstance(value, dict):
+            return any(hit(v, rx) for v in value.values())
+        if isinstance(value, list):
+            return any(hit(v, rx) for v in value)
+        return isinstance(value, str) and any(
+            rx.search(plain(s)) for s in (value, urllib.parse.unquote(value))
+        )
+
+    return any(hit(v, named if k in _WORK_FIELDS else by_path) for k, v in ticket.items() if k != "history")
+
+
+def remove_attached(root: Path, ticket: dict, name: str, same: list[bytes]) -> bool:
+    """ORCH-5453: take a file `attach` kept off the ticket again (Undo of a drop). Called inside a write
+    (apply_op), so nothing can start to use it meanwhile. True when it is gone; False when it stays: the
+    ticket's work names it, or it is no longer the file that was attached (`same`: its bytes)."""
+    from orch import safefile
+
+    tid = ticket["id"]
+    if "/" in name or "\\" in name or names_file(ticket, name):
+        return False
+    folder = artifacts_path(root, tid)
+    if not os.path.lexists(folder / name):
+        return True
+    try:
+        if safefile.read_ticket_file(root, tid, "artifacts", name, ATTACH_MAX) not in same:
+            return False
+        if hasattr(os, "O_DIRECTORY") and os.unlink in os.supports_dir_fd:
+            dfd = _open_artifacts_fd(root, tid)
+            try:
+                os.unlink(name, dir_fd=dfd)
+            finally:
+                os.close(dfd)
+        else:  # Windows: no handles on folders; the folders are checked one by one
+            (_artifacts_dir_raw(root, tid) / name).unlink()
+    except (OSError, Refused, safefile.TooLarge):
+        return False
+    return True
 
 
 def _nofollow_link() -> dict:

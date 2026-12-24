@@ -43,6 +43,7 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `needs` | `true` = implements `orch <name> needs --json` → rows of `needs.schema.json` for `orch needs` (only rows that are not ticket questions: those come from the tickets) |
 | `leave` | `true` = implements `orch <name> leave --json`: `orch uninstall` runs it first, before anything else changes, and the add-on stops and removes everything it put on the computer outside the workspace folder for this workspace (a service entry, a scheduled task, the processes it started). Exit 0 = done (`next` is shown in the uninstall list); exit 2 = `orch uninstall` refuses with its `error` line, the one next step (ORCH-3664) |
 | `before_start` | `true` = implements `orch <name> before-start --json`: the core asks it before every helper start which tool, model and account to use, or to wait (Before a helper starts, below) |
+| `before_start_required` | Optional, needs `before_start = true` (ORCH-5454): the key of one of the add-on's own true/false settings, `[<name>] <key>` in `.orch/config.toml`. While it is `true`, no answer means wait (Before a helper starts, below) |
 | `[merge_queue]` | Optional workspace merge queue. `read` and `add` are command argument lists after `orch <name>`, e.g. `read = ["queue", "snapshot"]`, `add = ["queue", "add"]`. Only an active, installed provider counts. |
 | `chat_notes` | Optional, at most 8 (ORCH-3365). The add-on's own commands the Chat of a live session shows as a note when a helper ran them, so the core never names an add-on command: `args` (the command after `orch <name>`, matched as the start of what ran), `kind` (the note's kind the Chat draws, a short lowercase word; never a core kind: `refused`, `handover`, `ticket`, `review`, `push`, `sent`, `secret`), `take`: `url` = the pull request link among its words, note `{kind, url}` (exit 0; the link also counts as a pull request it named); `text` = its first word that is no flag, note `{kind, text}` (exit 0); `line` = the output line that holds `line` (plain words, case does not matter), note `{kind, why}` (any exit). Read from every installed add-on (entry point `orch.addons`) and from the shipped add-ons' catalog (`shipped_addons.json`), so a shipped add-on's line reads the same before it is installed; a bad entry refuses the add-on |
 | `[page]` | `path` (starts with `/`), optional `label`, optional `live_session = true` (its page shows one ticket's live session: the dashboard's Watch live opens it): the add-on serves its own local page; needs `background = true`, unless `live_session = true` (then the dashboard draws the page and there is no server). Its base url is the checked `url` from `orch <name> status --json` (`http://127.0.0.1:<port>`) |
@@ -326,6 +327,11 @@ Any add-on can say which helper tool, model and account a start uses, or that th
   "Started anyway: <why>" as a note.
 - No answer in time, exit not 0, or not an answer: the start goes on as before, with one note. No add-on with the key:
   nothing is called and nothing changes.
+- `before_start_required = "<key>"` in the manifest (ORCH-5454): while the add-on's own setting `[<name>] <key>` is
+  `true`, no answer counts as `{"go": false}` without `until`: an automatic start waits in line with a plain reason
+  and is asked about again, a person's own start goes ahead with the note. For a switch that promises something an
+  unanswered start would break. A config file that is not valid TOML but names the key counts as on. A start on an
+  API key (`credit`) is not held by a missing answer.
 - Only a real new start asks: when a helper already holds the ticket (the message goes to it), nothing is called.
 - A start on an API key adds `credit` (its label) to the request. Its answer may only refuse it: `go: false` refuses
   the start ("Not started on <credit>: <why>", for a person too, the ticket is not held); `agent`, `model` and
