@@ -130,6 +130,10 @@ final class AppModel {
     private(set) var v2Pending: [String: String] = [:] { didSet { revision &+= 1 } }
     /// A decision keeps its client_id on every retry of the same choice (§3.1).
     var v2ClientIds: [String: String] = UserDefaults.standard.dictionary(forKey: "v2ClientIds") as? [String: String] ?? [:]
+    /// The message of a choice whose reply did not come, kept so a retry sends the very same one (§3.1, ORCH-5612).
+    var v2Choices: [String: JSONValue] = (UserDefaults.standard.data(forKey: "v2Choices")).flatMap { try? JSONDecoder().decode([String: JSONValue].self, from: $0) } ?? [:] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(v2Choices), forKey: "v2Choices") }
+    }
     /// The read mark (chat lines) last sent per ticket chat key, so the same mark is not sent twice.
     var v2ReadSent: [String: Int] = UserDefaults.standard.dictionary(forKey: "v2ReadSent") as? [String: Int] ?? [:]
     /// Read marks from the workspaces already applied here, per chat id.
@@ -1799,7 +1803,7 @@ final class AppModel {
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
-        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
+        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")
