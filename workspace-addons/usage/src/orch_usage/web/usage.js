@@ -469,6 +469,12 @@
       if (!Object.keys(o).length) delete edits.acc[id];
     });
   }
+  // ORCH-5411: what the dashboard's answer adds to "Saved", the same sentence the command line gives: with order by
+  // pace on, a moved subscription moves back at the next look, and the person must read why and how to keep the order
+  function withHints(text, a) {
+    const hints = Array.isArray(a && a.hints) ? a.hints.filter(x => typeof x === 'string' && x) : [];
+    return hints.length ? text.replace(/\.?$/, '. ') + hints.join(' ') : text;
+  }
   async function reloadKeep() {
     note = null;
     await load(true);
@@ -506,11 +512,11 @@
       const missed = refused ? list[refused.index] : left.find(c => !c.quiet) || left[0];
       const saved = Number.isInteger(a.saved) ? a.saved : list.length - left.length;
       const of = Number.isInteger(a.of) ? a.of : list.length;
-      note = {text: 'Saved ' + saved + ' of ' + of + '. Not saved: ' + (missed ? missed.words : 'a change') + (refused && refused.error ? ': ' + refused.error.replace(/\.$/, '') : '') + '.'};
+      note = {text: withHints('Saved ' + saved + ' of ' + of + '. Not saved: ' + (missed ? missed.words : 'a change') + (refused && refused.error ? ': ' + refused.error.replace(/\.$/, '') : '') + '.', a)};
       draw(model);
       return;
     }
-    say(a.changed === false ? 'Saved. It was already like that.' : 'Saved');
+    say(a.changed === false ? 'Saved. It was already like that.' : withHints('Saved', a));
     stopEditing();
   }
 

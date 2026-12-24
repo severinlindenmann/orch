@@ -2,10 +2,14 @@
 
 import io
 import json
+import shutil
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
-from orch_usage import batch, page, store
+from orch_usage import batch, evenpace, page, store
 from orch_usage import cli as usage_cli
 
 
@@ -141,3 +145,57 @@ def test_a_helper_cannot_save_the_page(fake_switcher, ws, save):
     code, out, err = save([["off", first["id"]]], by="agent:claude")
     assert code == 2 and "A person saves" in _error(out, err)
     assert store.find(store.load(ws)["accounts"], first["id"])["on"] is True
+
+
+def _saved_words(answer):
+    """What the page says after this answer of its Save: the page's own withHints() run in node."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    js = (Path(page.__file__).parent / "web" / "usage.js").read_text(encoding="utf-8")
+    assert "say(a.changed === false ? 'Saved. It was already like that.' : withHints('Saved', a));" in js
+    start = js.index("  function withHints(")
+    body = js[start : js.index("\n  async function reloadKeep(", start)]
+    code = body + "\nconsole.log(JSON.stringify(withHints('Saved', JSON.parse(process.argv[1]))));"
+    out = subprocess.run(
+        [node, "-e", code, json.dumps(answer)], capture_output=True, text=True, encoding="utf-8", check=True
+    )
+    return json.loads(out.stdout)
+
+
+def test_a_moved_subscription_says_that_usage_orders_by_itself(fake_switcher, ws, save, cli):
+    """ORCH-5411: order by pace is on by default and moves a person's order back at the next look. The command line
+    says so after a move; the page's Save said only 'Saved'. Off, or for a place with an end date: no hint."""
+    _model(ws)
+    first, second, third = _subs(ws)
+    assert evenpace.is_on(ws)
+    code, out, err = save([["order", f"{second['id']}:1"], ["off", third["id"]]])
+    assert code == 0, err
+    answer = json.loads(out)
+    assert answer["hints"] == [evenpace.KEEP_ORDER]
+    assert _saved_words(answer) == "Saved. " + evenpace.KEEP_ORDER
+    assert "orch usage pace off" in evenpace.KEEP_ORDER and "by itself" in evenpace.KEEP_ORDER
+    # two moves in one Save: the sentence once
+    code, out, err = save([["order", f"{first['id']}:1"], ["order", f"{third['id']}:2"]])
+    assert code == 0, err
+    assert json.loads(out)["hints"] == [evenpace.KEEP_ORDER]
+    # a change that is no move: nothing on top
+    code, out, err = save([["limit", f"{first['id']}:5h:90"]])
+    assert code == 0, err
+    assert json.loads(out)["hints"] == [] and _saved_words(json.loads(out)) == "Saved"
+    # a place with an end date is the person's own until then: no hint
+    ends = (datetime.now(UTC) + timedelta(days=3)).strftime("%Y-%m-%dT08:00")
+    code, out, err = save([["end", f"{second['id']}:{ends}"], ["order", f"{second['id']}:1"]])
+    assert code == 0, err
+    assert json.loads(out)["hints"] == []
+    # order by pace off: the order stays, so nothing to say
+    assert cli("pace", "off", "--by", "human:owner")[0] == 0
+    code, out, err = save([["order", f"{third['id']}:1"]])
+    assert code == 0, err
+    answer = json.loads(out)
+    assert answer["changed"] is True and answer["hints"] == [] and _saved_words(answer) == "Saved"
+
+
+def test_an_older_dashboard_answer_without_hints_still_says_saved():
+    assert _saved_words({"saved": 1, "of": 1, "changed": True}) == "Saved"
+    assert _saved_words({"hints": ["A. B: c"]}) == "Saved. A. B: c"
