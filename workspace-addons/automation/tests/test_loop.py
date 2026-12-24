@@ -1078,3 +1078,12 @@ def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkey
     s.tick(datetime(2099, 1, 2, tzinfo=UTC))
     assert pw not in (store / f"{ref}.json").read_text()
     assert pw in (store / f"{kept}.json").read_text()
+
+
+def test_a_damaged_add_on_list_is_not_read_as_turned_off(tmp_path, monkeypatch):
+    from orch_automation import orchcli
+
+    (tmp_path / ".orch").mkdir()
+    (tmp_path / ".orch" / "addons.json").write_text('{"active": {"automa')
+    monkeypatch.setattr(orchcli, "addon_on", lambda root, name: False)  # what the listing answers then
+    assert orchcli.is_active(tmp_path) is None
