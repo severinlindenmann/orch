@@ -918,6 +918,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });
