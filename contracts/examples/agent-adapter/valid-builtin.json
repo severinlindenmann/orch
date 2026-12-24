@@ -51,6 +51,7 @@
           { "match": "Try the new fullscreen renderer", "answer": ["Down", "Enter"], "what": "renderer", "say": "{label} asks whether to try its new fullscreen renderer. Open the live session and answer: orch run attach {ticket}" },
           { "match": "Adding a new directory:[\\s\\S]*❯\\s*No, start without it[\\s\\S]*Yes, add it", "answer": ["Down", "Enter"], "what": "added folder", "folder": "added", "say": "{label} asks whether to add a folder it has not worked in before. Open the live session and answer: orch run attach {ticket}" },
           { "match": "Adding a new directory:", "say": "{label} asks whether to add a folder it has not worked in before. Open the live session and answer: orch run attach {ticket}" },
+          { "match": "running in Bypass Permissions mode[\\s\\S]*Yes, I accept", "say": "{label} asks you to accept its Bypass permissions mode once. Open the live session and answer: orch run attach {ticket}" },
           { "match": "trust this folder|Do you trust the files", "say": "{label} asks whether to trust this folder. Open the live session and answer: orch run attach {ticket}" }
         ]
       },

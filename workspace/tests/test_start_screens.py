@@ -38,6 +38,7 @@ ADDED_FOLDER = (FIXTURES / "claude-2.1.356-added-folder.txt").read_text("utf-8")
 TRUST_NOW = (FIXTURES / "claude-2.1.356-folder-trust.txt").read_text("utf-8")
 PROMPT = " ▐▛███▛█   Claude Code v2.1.356\n────────\n❯ \n────────"
 
+BYPASS_NOTICE = (FIXTURES / "claude-2.1.356-bypass-notice.txt").read_text("utf-8")
 OWN, OTHER = "a folder orch set up for the run", "a folder orch did not make"
 # (name, screen, the folder it names, keys orch presses, its word in the history, or how its words begin)
 SCREENS = [
@@ -63,6 +64,7 @@ SCREENS = [
         "Claude asks whether to add a folder it has not worked in before",
     ),
     ("login", LOGIN_SCREEN, None, [], "Claude wants a login"),
+    ("bypass notice", BYPASS_NOTICE, None, [], "Claude asks you to accept its Bypass permissions mode once"),
     ("permission", PERMISSION_SCREEN, None, [], "Claude has not started up"),
 ]
 
