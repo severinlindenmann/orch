@@ -27,7 +27,19 @@ def _result_file(rel, n, reply_to, name="result.md", data=DATA, text="Result fil
 
 
 def _hand_over(run, rel, tid, *by):
-    run("relay", "delegate", PEER, "Make the plant list", "--text", "x", "--check", "List", "--ticket", tid, *by)
+    args = (
+        "relay",
+        "delegate",
+        PEER,
+        "Make the plant list",
+        "--text",
+        "x",
+        "--check",
+        "List",
+        "--ticket",
+        tid,
+    )
+    run(*args, *by)
     return rel.sent[-1]["id"]
 
 
@@ -51,7 +63,7 @@ def test_the_result_file_of_a_handed_over_task_is_on_the_asking_ticket(proj, run
     assert f"orch relay download {mid}" not in told["text"]
 
 
-def test_a_second_file_of_the_same_name_keeps_both_and_the_line_names_its_name_here(proj, run, rel, new_ticket):
+def test_a_second_file_of_the_same_name_keeps_both_and_the_line_names_it(proj, run, rel, new_ticket):
     rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Fernscout"}]
     connect(run, rel)
     tid = new_ticket("Plant list")
@@ -63,7 +75,8 @@ def test_a_second_file_of_the_same_name_keeps_both_and_the_line_names_its_name_h
     assert len(names) == 2 and "result.md" in names
     other = next(n for n in names if n != "result.md")
     hist = [h["text"] for h in tickets.load(proj, tid)["history"]]
-    assert any(h.startswith("File from Fernscout: result.md") and f"(on this ticket as {other})" in h for h in hist)
+    said = [h for h in hist if h.startswith("File from Fernscout: result.md")]
+    assert any(f"(on this ticket as {other})" in h for h in said)
 
 
 def test_a_file_moved_to_a_ticket_by_hand_or_landing_in_chat_is_not_fetched(proj, run, rel, new_ticket):
@@ -73,7 +86,8 @@ def test_a_file_moved_to_a_ticket_by_hand_or_landing_in_chat_is_not_fetched(proj
     tid = new_ticket("Plant list")
     blob = "b_" + "0" * 15 + "9"
     rel.blobs[blob] = DATA
-    body = {"blob_id": blob, "name": "result.md", "size": len(DATA), "sha256": hashlib.sha256(DATA).hexdigest()}
+    sha = hashlib.sha256(DATA).hexdigest()
+    body = {"blob_id": blob, "name": "result.md", "size": len(DATA), "sha256": sha}
     rel.inbox.append(msg("m_resfile000000009", "file", body))
     assert "in the Inbox from outside" in run("relay", "inbox")[1]
     assert not tickets.artifacts_dir(proj, tid).exists() or _on_ticket(proj, tid) == []

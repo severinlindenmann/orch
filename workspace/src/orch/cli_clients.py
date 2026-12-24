@@ -1693,7 +1693,14 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
     """send, delegate and start: one path for a real send and for --dry-run (relay.dry_run())."""
     if sub == "delegate":
         return relay.send_delegate(
-            root, args.workspace, args.title, args.text, args.check, t, args.group, args.full,
+            root,
+            args.workspace,
+            args.title,
+            args.text,
+            args.check,
+            t,
+            args.group,
+            args.full,
             by=tickets.acting_by(args),
         )
     if sub == "start":
