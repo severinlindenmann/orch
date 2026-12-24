@@ -19,12 +19,9 @@ const MAX_PAYLOAD: usize = 1024 * 1024;
 
 /// Columns and the replay table for verified webhooks (message-standard.md §5.8). Older databases get them too.
 pub fn init(c: &rusqlite::Connection) -> rusqlite::Result<()> {
-    let _ = c.execute("ALTER TABLE webhooks ADD COLUMN verify TEXT", []);
-    let _ = c.execute("ALTER TABLE webhooks ADD COLUMN secret BLOB", []);
-    let _ = c.execute(
-        "ALTER TABLE webhooks ADD COLUMN inbox INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
+    crate::store::add_column(c, "webhooks", "verify TEXT")?;
+    crate::store::add_column(c, "webhooks", "secret BLOB")?;
+    crate::store::add_column(c, "webhooks", "inbox INTEGER NOT NULL DEFAULT 0")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS webhook_seen(webhook TEXT NOT NULL, mark TEXT NOT NULL, at INTEGER NOT NULL,
             PRIMARY KEY(webhook, mark));

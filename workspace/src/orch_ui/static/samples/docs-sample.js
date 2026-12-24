@@ -911,7 +911,7 @@ window.DOCS_SAMPLE = {
      "branch": [
       {
        "if": "After 45 seconds",
-       "then": "A nudge"
+       "then": "A reminder"
       },
       {
        "if": "Still idle later",

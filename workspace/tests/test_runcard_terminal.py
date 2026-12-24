@@ -159,6 +159,36 @@ def test_exit_0_answers_the_card_and_keeps_the_output(tk, run, here):
 
 
 @POSIX
+def test_exit_0_tells_the_sub_tickets_helper_that_asked(tk, run, here, monkeypatch):
+    """ORCH-5659: the helper of a sub-ticket asked the card on its parent; the answer goes to that helper."""
+    from orch import runs_live
+
+    root, tid = tk
+    code, out, err = run("ticket", "new", "Upload the build", "--parent", tid, "--json", "--by", ME)
+    assert code == 0, out + err
+    sub = json.loads(out)["id"]
+    monkeypatch.setenv("ORCH_RUN", "r_sub12345")
+    monkeypatch.setenv("ORCH_TICKET", sub)
+    q = _card(run, tid, _script(root, "echo key made\n"))
+    monkeypatch.delenv("ORCH_RUN")
+    monkeypatch.delenv("ORCH_TICKET")
+    assert q["from_ticket"] == sub
+    passed = []
+    monkeypatch.setattr(
+        runs_live,
+        "pass_answer",
+        lambda root, tid, entry, by, **k: passed.append((runs_live.answer_target(root, tid, entry), entry)),
+    )
+    _open(root, tid, q["id"])
+    fake, _ = _fake(0, b"Key made.\r\n")
+    rc = runcard.termrun(
+        Path(root), tid, q["id"], _nonce(here), say=lambda s: None, ask=lambda: "", run_argv=fake
+    )
+    assert rc == 0
+    assert [(to, e["id"], e["answer"]) for to, e in passed] == [(sub, q["id"], "I ran it")]
+
+
+@POSIX
 def test_a_failure_stays_open_with_the_output(tk, run, here):
     root, tid = tk
     q = _card(run, tid, _script(root, "exit 3\n"))
