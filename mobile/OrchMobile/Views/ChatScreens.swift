@@ -745,7 +745,9 @@ struct ConversationView: View {
                     MessageBubble(item: item, conversationId: resolved, conversationLanguage: language, workspaceName: workspaceName,
                                   quotedText: item.replyTo.flatMap { key in items.first { $0.id == key }?.preview },
                                   onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.attachments ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
-                                  hugsContent: MessageBubble.hugs(item))
+                                  hugsContent: MessageBubble.hugs(item), readOnly: historyDay != nil,
+                                  day: Calendar.current.startOfDay(for: Date()))
+                        .equatable()
                 }
             }
         }

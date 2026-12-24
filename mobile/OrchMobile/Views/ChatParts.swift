@@ -396,6 +396,10 @@ struct MessageBubble: View {
     /// "Try again later" next to the clock while the relay is throttling this message.
     var waitNote: String? = nil
     var hugsContent = false
+    /// An earlier day of General: nothing can be answered or sent again there.
+    var readOnly = false
+    /// The day the time stamp is written for ("14:05" today, "Yesterday" the day after): a new day draws the bubble again.
+    var day = Date.distantPast
     private var mine: Bool { item.side == .me }
     @State private var readerOpen = false
     @State private var gallery: GalleryStart?
@@ -445,7 +449,8 @@ struct MessageBubble: View {
                             }
                         } else { fileRowWithTime(attachment.name, mime: attachment.mime, size: attachment.size, isLast: isLastFile(attachment.id)) }
                     }
-                    if let pending = model.outbox.item(clientId: item.clientId ?? "") {
+                    // Only a message with files on the phone looks into the outbox: read here, every step of every send draws the bubble again.
+                    if !item.queuedFiles.isEmpty, let pending = model.outbox.item(clientId: item.clientId ?? "") {
                         let queuedPictures = item.queuedFiles.filter { $0.kind == .image }
                         if !queuedPictures.isEmpty {
                             PictureGrid(count: queuedPictures.count) { i in
@@ -655,6 +660,17 @@ struct MessageBubble: View {
                 Text(FileFace.subtitle(name: name, mime: mime, size: size)).themeFont(13).foregroundStyle(Theme.muted)
             }
         }
+    }
+}
+
+/// ORCH-4238: a bubble is drawn again only when what it shows changed (`.equatable()` in the chat). The closures are left
+/// out: the chat makes new ones on every draw, and they do the same for the same message. Without this one new message,
+/// a read mark or a step of a send drew every bubble of the chat again (a chat of up to 150 rows is drawn whole).
+extension MessageBubble: Equatable {
+    nonisolated static func == (a: MessageBubble, b: MessageBubble) -> Bool {
+        a.item == b.item && a.conversationId == b.conversationId && a.conversationLanguage == b.conversationLanguage
+            && a.workspaceName == b.workspaceName && a.quotedText == b.quotedText && a.attachments == b.attachments
+            && a.waitNote == b.waitNote && a.hugsContent == b.hugsContent && a.readOnly == b.readOnly && a.day == b.day
     }
 }
 

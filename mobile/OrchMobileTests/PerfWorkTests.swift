@@ -305,22 +305,42 @@ final class PerfWorkTests: XCTestCase {
                       lastSeen: SignedCheck.iso(MessageSigner.nowMs() + 60_000), openQuestions: 3, signingKey: $0.signingKey)
         }
         workspaceList!.data = try JSONCoding.encoder.encode(Page(items: workspaces, next: nil))
-        try await work("l_poll_last_contact_moved_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        let moved = try await work("l_poll_last_contact_moved_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        XCTAssertEqual(moved["bubble_bodies"], 0, "no message changed: no bubble is drawn again")
         XCTAssertEqual(m.workspaces.first?.lastSeen, workspaces.first?.lastSeen, "the poll brought the new last contact")
 
         box!.insert(try newMessage(3))
-        try await work("m_new_message_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        let arrived = try await work("m_new_message_120_open") { await m.refresh(retry: false, quiet: true); try await settle() }
+        XCTAssertLessThanOrEqual(arrived["bubble_bodies"] ?? 0, 5, "one new message draws its own bubble, not the whole chat")
         XCTAssertEqual(m.conversationItems(chat).filter { $0.kind == .message }.count, 121)
 
-        try await work("n_send_a_text_120_open") {
+        let sent = try await work("n_send_a_text_120_open") {
             _ = try await m.send(MessageDraft(text: "Thanks, please go on"), to: .topic(workspace: wsId(0), ticket: bigTicket))
             try await settle()
         }
+        XCTAssertLessThanOrEqual(sent["bubble_bodies"] ?? 0, 10, "each step of a send draws the sent bubble, not the whole chat")
         XCTAssertEqual(m.conversationItems(chat).last?.text, "Thanks, please go on")
 
         let a = XCTAttachment(string: lines.joined(separator: "\n"))
         a.name = "perf-work-long-chat"; a.lifetime = .keepAlways
         add(a)
+    }
+
+    /// ORCH-4238: what makes a bubble draw again: anything it shows, never the closures the chat makes new on every draw.
+    func testABubbleIsDrawnAgainOnlyWhenWhatItShowsChanged() {
+        func bubble(_ text: String = "Hello", receipt: Receipt? = .sent, quoted: String? = nil, wait: String? = nil,
+                    readOnly: Bool = false, day: Date = .distantPast) -> MessageBubble {
+            MessageBubble(item: ConvItem(id: "msg_1", at: "2026-12-24T10:00:00Z", side: .me, text: text, receipt: receipt),
+                          conversationId: .topic(workspace: "ws_a", ticket: "t_1"), conversationLanguage: "en", workspaceName: "Marketing",
+                          quotedText: quoted, onRetry: {}, onDiscard: {}, waitNote: wait, readOnly: readOnly, day: day)
+        }
+        XCTAssertTrue(bubble() == bubble(), "new closures alone draw nothing again")
+        XCTAssertFalse(bubble() == bubble("Hello again"))
+        XCTAssertFalse(bubble() == bubble(receipt: .delivered), "the ticks change")
+        XCTAssertFalse(bubble() == bubble(quoted: "Earlier"))
+        XCTAssertFalse(bubble() == bubble(wait: "Try again later"))
+        XCTAssertFalse(bubble() == bubble(readOnly: true))
+        XCTAssertFalse(bubble() == bubble(day: Date(timeIntervalSince1970: 1_790_000_000)), "14:05 becomes Yesterday")
     }
 
     // MARK: the logger's own rules (no device needed)
