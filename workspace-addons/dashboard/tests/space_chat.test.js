@@ -74,3 +74,47 @@ test('the picker lists the lead, the helpers at work, then the open tickets with
   assert.equal(scSessions({lead:{state:{id:null, running:false}}, tickets:[]})[0].meta, 'The space · Not started');
   for (const k of ['window', 'ticketOf', 'clean', 'state']) delete global[k];
 });
+
+// The Space's chat is the Live chat's drawing: its buttons answered only inside #live-dock, so Run here, Stop, the
+// file chips and a running command's lines did nothing in a Space.
+const WEB = path.join(__dirname, '../src/orch_dashboard/web/pages');
+// a node inside `area` that carries `attrs`; closest() knows the page's "<area> [attr]" selectors
+function nodeIn(area, attrs, dataset = {}) {
+  const el = {dataset, disabled:false, closest(sel) {
+    const m = /^(?::is\(([^)]*)\)|(#[\w-]+)) (?:button)?\[([\w-]+)\]$/.exec(sel);
+    if (!m) return /^\[([\w-]+)\]$/.test(sel) && attrs.includes(sel.slice(1, -1)) ? el : null;
+    return (m[1] || m[2]).split(',').map(x => x.trim()).includes(area) && attrs.includes(m[3]) ? el : null;
+  }};
+  return el;
+}
+for (const area of ['#live-dock', '.space-chat-area']) {
+  test('the buttons of a chat work in ' + area, () => {
+    const src = fs.readFileSync(path.join(WEB, 'livechat.js'), 'utf8'), did = [];
+    let click = null;
+    const c = vm.createContext({window:{}, document:{addEventListener:(t, f) => { if (t === 'click') click = f; }},
+      previewFile:(...a) => did.push(['file', ...a]), liveHereRun:() => did.push(['run here']), liveHereStop:() => did.push(['stop']),
+      liveRunIn:(...a) => did.push(['run', ...a])});
+    vm.runInContext(src.slice(src.lastIndexOf("if (typeof window === 'object' && typeof document === 'object'")), c);
+    click({target:nodeIn(area, ['data-live-file'], {ticket:'t_abc123', liveFile:'plan.md'})});
+    click({target:nodeIn(area, ['data-live-here', 'data-live-here-run'])});
+    click({target:nodeIn(area, ['data-live-here', 'data-live-here-stop'])});
+    click({target:nodeIn(area, ['data-live-run'], {liveRun:'plain', ticket:'t_abc123', cmd:'ls'})});
+    assert.deepEqual(did, [['file', 't_abc123', 'artifacts', 'plan.md'], ['run here'], ['stop'], ['run', 'plain', 't_abc123', 'ls']]);
+  });
+
+  test('a command run in the chat is read again and can be stopped in ' + area, async () => {
+    const filled = [], acts = [], box = {dataset:{liveChat:'t_abc123'}, hidden:false};
+    let click = null;
+    const c = vm.createContext({window:{}, state:{}, setTimeout:() => 0, clearTimeout() {}, liveChatFill:b => filled.push(b),
+      act:async (op, args) => { acts.push([op, args.ticket, args.job]); return {ok:true}; },
+      fetch:async () => ({ok:true, json:async () => ({jobs:[{id:'j_1', state:'running'}]})}),
+      document:{addEventListener:(t, f) => { if (t === 'click') click = f; },
+        querySelectorAll:sel => sel.replace(/^:is\(|\) \[data-live-chat\]$| \[data-live-chat\]$/g, '').split(',').some(x => x.trim() === area) ? [box] : []}});
+    vm.runInContext(fs.readFileSync(path.join(WEB, 'livestopped.js'), 'utf8'), c);
+    c.window.liveJobsLoad('t_abc123', true);
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(filled, [box]);
+    await click({target:nodeIn(area, ['data-live-job-stop'], {ticket:'t_abc123', liveJobStop:'j_1'})});
+    assert.deepEqual(acts, [['run.local.stop', 't_abc123', 'j_1']]);
+  });
+}

@@ -99,7 +99,7 @@ if (typeof module === 'object' && module.exports) {
     fetch('/api/jobs/' + encodeURIComponent(id), {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
       const jobs = Array.isArray(d?.jobs) ? d.jobs : hit?.jobs || [];
       liveJobs.set(id, {at:Date.now(), jobs, busy:false});
-      const boxes = [...document.querySelectorAll('#live-dock [data-live-chat]')].filter(b => b.dataset.liveChat === id && !b.hidden);
+      const boxes = [...document.querySelectorAll(':is(#live-dock, .space-chat-area) [data-live-chat]')].filter(b => b.dataset.liveChat === id && !b.hidden);
       boxes.forEach(b => { if (typeof liveChatFill === 'function') liveChatFill(b); });
       // while a command runs its lines come in every second, as long as its chat is on the page; otherwise every few
       // seconds, so a command a helper runs without asking (ORCH-3274) shows up too (one timer per ticket)
@@ -194,7 +194,7 @@ if (typeof module === 'object' && module.exports) {
     if (f) { freshOpen.set(f.dataset.liveFresh, state?.runs?.[f.dataset.liveFresh]?.running !== true); if (typeof liveLayerPaint === 'function') liveLayerPaint(); else if (typeof liveLayerFill === 'function') liveLayerFill(); return; }
     const back = e.target.closest?.('#live-dock [data-live-fresh-back]');
     if (back) { freshOpen.delete(back.dataset.liveFreshBack); if (typeof liveLayerPaint === 'function') liveLayerPaint(); return; }
-    const b = e.target.closest?.('#live-dock [data-live-job-stop]');
+    const b = e.target.closest?.(':is(#live-dock, .space-chat-area) [data-live-job-stop]');
     if (!b || b.disabled) return;
     b.disabled = true;
     const r = await act('run.local.stop', {ticket:b.dataset.ticket, job:b.dataset.liveJobStop}, {quiet:true});

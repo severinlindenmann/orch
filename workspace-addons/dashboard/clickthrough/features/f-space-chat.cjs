@@ -2,11 +2,11 @@
 // the lead's chat shows its report card and the person answers it there; the person starts the lead helper, writes
 // to it with a file; swaps the two panes, shows one, goes back to side by side, adds a pane, switches a pane to the
 // terminal and picks the space's ticket in a pane's picker, which starts a helper there. Every change is still there
-// after a reload.
+// after a reload. A command a helper suggests in that chat has a working Run here and Stop.
 module.exports = {
   name: 'Space Chat tab: report card answered, lead started and told with a file, panes swapped, one pane, picker starts a helper',
   covers: ['space.lead'],
-  async run({ page, open, reload, act, must, seen, orch }) {
+  async run({ page, open, reload, act, must, seen, orch, orchAsPerson, python }) {
     const sp = JSON.parse(orch('space', 'new', 'Shop camera', '--goal', 'A camera that shows the shelf', '--json')).space;
     const tk = JSON.parse(orch('ticket', 'new', 'Pick the payment provider', '--space', sp.id, '--json'));
     const tid = tk.id || tk.ticket?.id;
@@ -65,5 +65,34 @@ module.exports = {
     await reload();
     must((await page.locator('.space-chat-area .pane').nth(1).locator('.pane-pick > summary').innerText()).includes('Stripe as the second step'),
       'the picked ticket is not in the second pane after a reload');
+
+    // a command its helper suggests: Run here opens the terminal under it, Stop ends it (as in the Live panes)
+    python(`
+import sys, datetime
+from pathlib import Path
+from orch import tickets
+root = Path.cwd()
+tid = next(t["id"] for t in tickets.list_all(root) if t["title"] == sys.argv[1])
+t = tickets.load(root, tid)
+t.setdefault("history", []).append({"at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"), "by": "agent:standin",
+  "chat_message": True, "text": "You can check it yourself:\\n\`echo space-run-here\`"})
+tickets._write(root, t)
+`, 'Stripe as the second step');
+    try {
+      await reload();
+      const pane = page.locator('.space-chat-area .pane').nth(1);
+      await pane.getByRole('button', { name: 'Chat', exact: true }).click();
+      const cmd = page.locator('.space-chat-area .pane').nth(1).locator('[data-live-here]');
+      await cmd.waitFor({ timeout: 15000 });
+      await act('chat.term', () => cmd.locator('[data-key="live-here-run"]').click());
+      await cmd.locator('.run-term-live').waitFor({ timeout: 30000 });
+      await act('chat.term.stop', () => cmd.locator('[data-key="live-here-stop"]').click());
+      // stopped before Enter: nothing ran, so the terminal goes and Run here is back (the chat read the change itself)
+      await cmd.locator('[data-key="live-here-run"]').waitFor({ timeout: 30000 });
+      must(!(await cmd.locator('.run-term-live').count()), 'the terminal stays open after Stop');
+    } finally {
+      try { orchAsPerson('session', 'end', 'terminal'); } catch (e) { /* not open */ }
+      try { orchAsPerson('config', 'set', 'focus.terminal_typing', 'off'); } catch (e) { /* never turned on */ }
+    }
   },
 };

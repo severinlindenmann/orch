@@ -1081,10 +1081,11 @@ function liveViewApply(body) {
   else if (typeof fetch === 'function') liveTalkLoad(box.dataset.liveChat, box);
 }
 if (typeof window === 'object' && typeof document === 'object' && !(typeof module === 'object' && module.exports)) {
+  // the chat's own buttons work wherever the Live chat is drawn: the Live panes and a Space's Chat tab (spacechat.js)
   document.addEventListener('click', e => {
-    const f = e.target.closest?.('#live-dock [data-live-file]');
+    const f = e.target.closest?.(':is(#live-dock, .space-chat-area) [data-live-file]');
     if (f && typeof previewFile === 'function') { previewFile(f.dataset.ticket, 'artifacts', f.dataset.liveFile); return; }
-    const here = e.target.closest?.('#live-dock [data-live-here]');
+    const here = e.target.closest?.(':is(#live-dock, .space-chat-area) [data-live-here]');
     if (here && e.target.closest('[data-live-here-run]')) { e.target.closest('details')?.removeAttribute('open'); liveHereRun(here); return; }
     if (here && e.target.closest('[data-live-here-out]')) {
       const k = here.dataset.liveHere;
@@ -1093,9 +1094,9 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       here.querySelector('[data-live-here-out]')?.focus();
       return;
     }
-    const stop = e.target.closest?.('#live-dock [data-live-here-stop]');
+    const stop = e.target.closest?.(':is(#live-dock, .space-chat-area) [data-live-here-stop]');
     if (stop && here) { liveHereStop(here, stop); return; }
-    const run = e.target.closest?.('#live-dock [data-live-run]');
+    const run = e.target.closest?.(':is(#live-dock, .space-chat-area) [data-live-run]');
     if (run) { run.closest('details')?.removeAttribute('open'); if (typeof liveRunIn === 'function') liveRunIn(run.dataset.liveRun, run.dataset.ticket, run.dataset.cmd); return; }
     const b = e.target.closest?.('#live-dock button[data-live-view]');  // the pane body carries data-live-view too
     if (!b) return;
