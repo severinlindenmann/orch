@@ -10,7 +10,7 @@ import pytest
 from fakes import WS
 from test_relay_client import msg
 
-from orch import config, notify, phone_view, relay, review, runs, tickets
+from orch import config, counts, notify, phone_view, relay, review, reviewer, runs, tickets
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 PHONE = "ph_iphone0001"
@@ -609,6 +609,52 @@ def test_finished_text_waits_in_quiet_hours_and_goes_out_after(proj, run, new_ti
     assert sorted(phone_view.sync(proj)) == sorted([review, done])
     assert sorted(m["ticket"] for m in result_texts(conn)) == sorted([review, done])
     assert phone_view.sync(proj) == [] and len(result_texts(conn)) == 2
+
+
+def test_the_phone_hears_nothing_while_the_reviewer_has_the_ticket(proj, run, new_ticket, conn, monkeypatch):
+    """ "I review the result: no" and the Reviewer is on: no "Ready for your review", no "Is this done?" until
+    it has looked. What it accepts or sends back never asks the person; what it leaves asks once."""
+    config.set_reviewer(proj, True)
+    left, back, mine = new_ticket("Left for you"), new_ticket("Sent back"), new_ticket("I look myself")
+    for tid in (left, back):
+        tickets.set_human_review(proj, tid, False, "human:t")
+    phone_view.sync(proj)  # the status before is known
+    for tid in (left, back, mine):
+        to_review(proj, tid)
+    phone_view.sync(proj)
+    phone_view.sync_reviews(proj)
+    assert [m["ticket"] for m in result_texts(conn)] == [mine]
+    assert [m["ticket"] for m in review_questions(conn)] == [mine]
+    # the Reviewer sends one back and leaves the other for the person
+    tickets.set_status(proj, back, "working", "agent:reviewer")
+    reviewer._write_state(proj, {left: {"rev": 1, "left": "a part of Done when has no task"}})
+    phone_view.update_state(proj, lambda st: [r.update(at=0) for r in st["results"].values()])  # lease over
+    phone_view.sync(proj)
+    phone_view.sync_reviews(proj)
+    assert [m["ticket"] for m in result_texts(conn)] == [mine, left]
+    assert [m["ticket"] for m in review_questions(conn)] == [mine, left]
+
+
+def test_a_reviewer_that_never_looks_does_not_hide_a_ticket(proj, run, new_ticket, conn, monkeypatch):
+    config.set_reviewer(proj, True)
+    tid = new_ticket()
+    tickets.set_human_review(proj, tid, False, "human:t")
+    to_review(proj, tid)
+    assert phone_view.sync_reviews(proj) == []
+    late = time.time() - phone_view.REVIEWER_FIRST - 1
+    phone_view.update_state(proj, lambda st: st["review_since"].update({tid: late}))
+    assert phone_view.sync_reviews(proj) == [tid]
+
+
+def test_no_review_question_while_the_dashboard_hides_the_card(proj, run, new_ticket, conn, monkeypatch):
+    """ORCH-1741: a ticket whose pull request is in the merge queue shows no Check card; the phone neither."""
+    tid = new_ticket()
+    to_review(proj, tid)
+    hidden = {"queue": [tid], "folded": []}
+    monkeypatch.setattr(counts, "quiet", lambda root, shown: hidden)
+    assert phone_view.sync_reviews(proj) == []
+    hidden["queue"] = []
+    assert phone_view.sync_reviews(proj) == [tid]
 
 
 def test_review_question_follows_the_questions_switch(proj, run, new_ticket, conn):
