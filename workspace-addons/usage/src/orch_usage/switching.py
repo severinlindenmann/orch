@@ -286,7 +286,7 @@ def config(root: Path) -> dict:
     try:
         import tomllib
 
-        t = tomllib.loads(p.read_text(encoding="utf-8")).get("usage", {})
+        t = tomllib.loads(p.read_text(encoding="utf-8-sig")).get("usage", {})
     except (OSError, ValueError, ImportError):
         return out
     if not isinstance(t, dict):

@@ -383,7 +383,9 @@ def prepare_use(root: Path, now: float | None = None) -> dict:
 
     now = time.time() if now is None else now
     try:
-        wf = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("workflow", {})
+        wf = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")).get(
+            "workflow", {}
+        )
     except (OSError, ValueError):
         wf = {}
     wf = wf if isinstance(wf, dict) else {}

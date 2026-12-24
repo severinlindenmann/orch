@@ -40,7 +40,7 @@ def tz_of(root: Path):
     with contextlib.suppress(Exception):
         import zoneinfo
 
-        cfg = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8"))
+        cfg = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig"))
         name = (cfg.get("workspace") or {}).get("tz")
         if isinstance(name, str) and name:
             try:

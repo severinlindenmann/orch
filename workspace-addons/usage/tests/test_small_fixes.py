@@ -131,3 +131,24 @@ def test_ending_a_permanent_limit_says_what_it_falls_back_to(cli, fake_switcher,
     assert a["rule"]["limits"] == []
     b = {"type": "subscription", "prev": {"limits": [{"value": 90, "unit": "%", "period": "week"}]}}
     assert store.after_end(b) == "then stops at 90% (5 hours, default), 90% (week)"
+
+
+def test_every_setting_is_read_past_a_byte_order_mark(tmp_path):
+    """ORCH-5500: Notepad and Windows PowerShell 5 put a byte order mark first in config.toml; the core reads
+    the file, so Usage must not fall back to its defaults without a word."""
+    from orch_usage import cli, forecast, route, routing, switching, when
+
+    (tmp_path / ".orch").mkdir()
+    (tmp_path / ".orch" / "config.toml").write_text(
+        '[workspace]\ntz = "Pacific/Auckland"\n[workflow]\nprepare_daily_limit = 7\n'
+        '[usage]\nwarn_hours = 5\nroute = "{}"\nevery_seconds = 77\nonly_keys = false\n'
+        'gateway_policy = "fallback"\n'.format(route.ROUTES[-1]),
+        encoding="utf-8-sig",
+    )
+    assert forecast.warn_hours(tmp_path) == 5
+    assert route.setting(tmp_path) == route.ROUTES[-1]
+    assert switching.config(tmp_path)["every_seconds"] == 77
+    assert cli.prepare_use(tmp_path)["limit"] == 7
+    assert routing.only_keys(tmp_path) is False
+    assert routing.gateway_policy(tmp_path) == "fallback"
+    assert str(when.zone(tmp_path)) == "Pacific/Auckland"
