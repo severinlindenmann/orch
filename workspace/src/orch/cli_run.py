@@ -943,15 +943,20 @@ def dispatch(args, root: Path) -> bool:
                 f"Preparing the ticket ({r['agent']}); it stays in Backlog. Run {r['run']}. Log: {r['log']}",
             )
             return True
-        if args.wait_signin:  # ORCH-4755: a start that can only fail never begins, as an answer's (ORCH-3774)
-            from orch import health
+        from orch import health
 
+        def waits(line: str) -> bool:
+            """ORCH-4755: no run that can only fail; the ticket waits and starts after the sign-in."""
+            if not tickets.wait_for_signin(root, tid, line, "orch"):
+                return False
+            health.soon(root, force=True)  # the saved check may be old: a sign-in since then goes on at once
+            r = {"ticket": tid, "started": False, "signin": True, "line": line}
+            _out(args, r, f"Not started now. {line}; it starts after the sign-in.")
+            return True
+
+        if args.wait_signin:  # as an answer's start (ORCH-3774)
             signed_out = health.signed_out(root, agent)
-            if signed_out and tickets.wait_for_signin(root, tid, signed_out["line"], "orch"):
-                # the saved check may be old: a sign-in since then goes on at once
-                health.soon(root, force=True)
-                r = {"ticket": tid, "started": False, "signin": True, "line": signed_out["line"]}
-                _out(args, r, f"Not started now. {signed_out['line']}; it starts after the sign-in.")
+            if signed_out and waits(signed_out["line"]):
                 return True
         if args.reopen:
             if args.fresh:
@@ -960,20 +965,28 @@ def dispatch(args, root: Path) -> bool:
             if agent and agent != rec["agent"]:
                 raise Refused(f"That session belongs to {rec['label']}; it can only be continued there.")
             agent = rec["agent"]
-        r = runs.start(
-            root,
-            tid,
-            by,
-            fresh=args.fresh,
-            take_over=args.take_over,
-            allow=args.allow,
-            mode=args.mode,
-            text=args.text,
-            agent=agent,
-            priority=args.priority or "normal",
-            credit=_credit(args),
-            signin_first=True,
-        )
+        try:
+            r = runs.start(
+                root,
+                tid,
+                by,
+                fresh=args.fresh,
+                take_over=args.take_over,
+                allow=args.allow,
+                mode=args.mode,
+                text=args.text,
+                agent=agent,
+                priority=args.priority or "normal",
+                credit=_credit(args),
+                signin_first=True,
+            )
+        except Refused as e:
+            # ORCH-5416: the start asked the login itself (nothing was saved yet, right after orch init)
+            # and found the helper signed out: the same wait as above, not a refusal
+            line = (getattr(e, "extra", None) or {}).get("line")
+            if not (args.wait_signin and line and waits(line)):
+                raise
+            return True
         for note in r["notes"]:
             print(note, file=sys.stderr)
         how = "Continued the earlier conversation" if r["resumed"] else "Started fresh from the ticket"

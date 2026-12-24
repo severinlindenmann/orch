@@ -301,3 +301,39 @@ def test_a_signed_in_start_with_wait_signin_starts_as_before(proj, chosen, monke
     code, _, err = run("run", "start", tid, "--wait-signin", "--json", "--by", "human:t")
     assert code == 0 and seen == [tid], err
     assert tickets.load(proj, tid)["status"] == "open"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="shell script stubs")
+def test_the_first_start_that_waits_right_after_init_asks_the_login_and_waits(
+    proj, claims, new_ticket, run, monkeypatch, tmp_path
+):
+    """ORCH-5416: nothing is saved about the login after orch init; the first start that promised to wait
+    was refused (exit 2) and the ticket stayed in Backlog, so nothing started after the sign-in."""
+    bindir = tmp_path / "fakebin"
+    bindir.mkdir()
+    stub = bindir / "claude"
+    stub.write_text(
+        '#!/bin/sh\nif [ "$1" = auth ]; then echo \'{"loggedIn": false}\'; exit 0; fi\n'
+        "echo 'claude 2.0.0'\n"
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bindir), "/usr/bin", "/bin"]))
+    monkeypatch.delenv("ORCH_NO_HEALTH_CHECK")
+    monkeypatch.setattr(health, "soon", lambda root, **kw: False)
+    monkeypatch.setattr(setupcheck, "init_lines", lambda root, **kw: [])
+    code, out, err = run("init", "--yes")
+    assert code == 0 and config.agent_name(proj) == "claude" and health.last(proj) is None, (out, err)
+    tid = new_ticket("Write the offer")
+    code, out, err = run("run", "start", tid, "--wait-signin", "--json", "--by", "human:t")
+    assert code == 0, err
+    got = json.loads(out)
+    assert got["started"] is False and got["signin"] is True
+    assert got["line"] == "Waits for the sign-in: Claude is not signed in yet"
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and renew.waits_for_signin(t)
+    assert claims == [] and runs.read(proj, tid) is None
+    started = []
+    monkeypatch.setattr(runs, "start", lambda root, t, by, **kw: started.append(t) or {"ticket": t})
+    _logins(proj, "works")
+    renew.go_on(proj, "claude")
+    assert started == [tid]
