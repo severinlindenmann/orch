@@ -1285,7 +1285,11 @@ async fn a_ticket_in_review_is_pushed_once_never_twice_and_never_not_at_all() {
     let q = review();
     assert_eq!(post(&t, &a, &q).await.0, 201);
     let sent = t.push.sent.lock().unwrap();
-    assert_eq!(sent.len(), 2, "no push at all for the second round: {sent:?}");
+    assert_eq!(
+        sent.len(),
+        2,
+        "no push at all for the second round: {sent:?}"
+    );
     assert_eq!(sent[1].2["message_id"], q["id"]);
 }
 
@@ -1302,7 +1306,10 @@ async fn the_reply_to_the_persons_own_answer_is_not_pushed() {
     assert_eq!(s, 204);
     for (i, (field, v)) in [
         ("review_result", json!({"result": "applied"})),
-        ("proposal_result", json!({"result": "decided", "answer": "make"})),
+        (
+            "proposal_result",
+            json!({"result": "decided", "answer": "make"}),
+        ),
     ]
     .into_iter()
     .enumerate()
