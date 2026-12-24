@@ -162,7 +162,7 @@ def test_the_watchdog_reads_the_same_line(proj, new_ticket, monkeypatch):
 
 def test_a_line_an_add_on_holds_passes_by_itself(proj, new_ticket, monkeypatch):
     """Monitor says "Processor overloaded" (ORCH-4807): one more helper would make it worse."""
-    monkeypatch.setattr("orch.limitstop.held_words", lambda root: None)
+    monkeypatch.setattr("orch.limitstop.held_words", lambda root, src=None: None)
     monkeypatch.setattr("orch.dispatcher.budget_hold", lambda root: None)
     monkeypatch.setattr(runs_live, "_load_words", lambda: None)
     monkeypatch.setattr("orch.procs.helpers_busy", lambda root: None)
@@ -173,3 +173,22 @@ def test_a_line_an_add_on_holds_passes_by_itself(proj, new_ticket, monkeypatch):
     assert runs_live.waiting_line(proj) and standstill.passes_by_itself(proj)
     _queue(proj, free, ago=HOUR)  # one in line that nobody holds: that one should have started
     assert not standstill.passes_by_itself(proj)
+
+
+def test_a_line_whose_accounts_are_used_up_passes_by_itself(proj, new_ticket, monkeypatch):
+    """ORCH-4784: each ticket waits for the limit of its own account; one on another account should start."""
+    monkeypatch.setattr("orch.limitstop.held_words", lambda root, src=None: "the usage limit is reached")
+    monkeypatch.setattr("orch.limitstop.picks_account", lambda root: False)
+    monkeypatch.setattr("orch.dispatcher.budget_hold", lambda root: None)
+    monkeypatch.setattr(runs_live, "_load_words", lambda: None)
+    monkeypatch.setattr("orch.procs.helpers_busy", lambda root: None)
+    used_up, other = new_ticket("a"), new_ticket("b")
+    limits = {used_up: "the usage limit is reached"}
+    monkeypatch.setattr(runs_live, "_line_limit", lambda root, tid: limits.get(tid))
+    _queue(proj, used_up, ago=HOUR)
+    assert standstill.passes_by_itself(proj)
+    _queue(proj, other, ago=HOUR)
+    assert not standstill.passes_by_itself(proj)
+    # an add-on that picks the account goes past a used-up one by itself
+    monkeypatch.setattr("orch.limitstop.picks_account", lambda root: True)
+    assert standstill.passes_by_itself(proj)

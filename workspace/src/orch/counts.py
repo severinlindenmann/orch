@@ -428,9 +428,9 @@ def now(root) -> dict:
 
 
 def blocked_inputs(root) -> dict:
-    """{logins, services, signins, line}: the last login check, the background add-ons, the services helpers use
-    whose sign-in ran out and the standing helper line of this workspace, the parts of the Blocked count no
-    ticket holds (ORCH-3401). What cannot be read counts nothing."""
+    """{logins, services, signins, line}: the last login check, the background add-ons, the services helpers
+    use whose sign-in ran out and the standing helper line of this workspace, the parts of the Blocked count
+    no ticket holds (ORCH-3401). What cannot be read counts nothing."""
     from orch import health, mcpwaits, services, standstill
 
     logins = running = signins = line = None
