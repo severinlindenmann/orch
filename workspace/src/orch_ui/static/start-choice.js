@@ -36,9 +36,9 @@
   /* The notices of a start come once, from the button that started it, even when the page drew that button again
      (two buttons of one ticket, a notice that closed): ticket -> {name, toast} of the start in progress. */
   const said = new Map();
-  const starterFor = send => {
+  const starterFor = () => {
     if (UI.startStarter) return UI.startStarter;
-    const st = UI.startStarter = S.starter({send: (op, args) => send(op, args)});
+    const st = UI.startStarter = S.starter();
     st.subscribe(e => {
       const w = said.get(e.ticket);
       if (!w) return;
@@ -70,7 +70,7 @@
     o = Object.assign({label: 'Start helper', continueLabel: 'Continue', style: 'outline'}, o || {});
     const me = 'start-' + (++uid);
     let sendNow = o.send;
-    const starter = starterFor((op, args) => sendNow(op, args));
+    const starter = starterFor();
     const wrap = el('span', 'start-split');
     if (o.align) wrap.dataset.align = o.align;
     const whyLine = el('p', 'start-why');
@@ -333,7 +333,7 @@
       if (first === null) return;
       isOpen = false;
       said.set(o.ticket, {name: o.name || 'The ticket', toast, again: left => go(ops, how, left && left.length ? left : null)});
-      starter.start(o.ticket, rest || [...(first || []), ...ops]).then(r => {
+      starter.start(o.ticket, rest || [...(first || []), ...ops], (op, args) => sendNow(op, args)).then(r => {
         if (r && r.ok && !r.again) {
           picks.delete(o.ticket);
           /* ORCH-3412: the earlier outside session ended; said once (the click's key stays in the page's state otherwise) */

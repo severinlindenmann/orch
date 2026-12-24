@@ -28,3 +28,10 @@ test('the page destroys the mounts it takes away: on a page change and when a ro
   assert.match(app, /if \(!host\.isConnected\) leaveMount\(host, mounted\)/);
   assert.match(read('pages/ticket.js'), /function leaveMount\(host, mounted\) \{[\s\S]*?mounted\.destroy\(\);\s*mounts\.delete\(host\);/);
 });
+
+test('the starter keeps no send of its own: every page that starts without a button hands it the page\'s', () => {
+  const calls = fs.readdirSync(path.join(WEB, 'pages')).filter(f => f.endsWith('.js'))
+    .flatMap(f => (read('pages/' + f).match(/\bstarter\.start\(.*/g) || []).map(line => [f, line]));
+  assert.equal(calls.length, 3);
+  for (const [f, line] of calls) assert.match(line, /^starter\.start\(\w+, \[\['run\.start', \{ticket:\w+\}\]\], startSend\)/, f);
+});

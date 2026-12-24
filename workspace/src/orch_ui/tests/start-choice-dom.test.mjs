@@ -424,7 +424,8 @@ test('holdReason greys Start with the reason and a click starts nothing', async 
 
 // ORCH-5752: the starter lives as long as the page. A button it still tells keeps its whole removed table in memory:
 // 12,000 nodes for every visit of the Tickets list, until the tab was closed.
-const press = async (m, ticket) => { await m.ui.startStarter.start(ticket, [['run.start', {ticket}]]); await tick(); };
+const okSend = async () => ({ok: true});
+const press = async (m, ticket) => { await m.ui.startStarter.start(ticket, [['run.start', {ticket}]], okSend); await tick(); };
 function hundred() {
   const m = mount(), page = new N('div'), list = [];
   m.host.parent.append(page);
@@ -454,8 +455,18 @@ test('ORCH-5752: a button still on the page, and one built before its notice sho
   m.ui.startButton(later, {ticket: 't_late', send: async () => ({ok: true})});
   await press(m, 't_other');
   m.host.parent.append(later);
-  m.ui.startStarter.start('t_late', [['run.start', {ticket: 't_late'}]]);
+  m.ui.startStarter.start('t_late', [['run.start', {ticket: 't_late'}]], okSend);
   assert.ok(later.find(n => n.textContent === 'Starting…'), 'the notice says Starting…');
   m.main().click();
   assert.ok(m.q(n => n.textContent === 'Starting…'));
+});
+
+test('ORCH-5752: a start goes through the send of the button that was pressed; the starter keeps no button\'s send', async () => {
+  const m = mount(), mine = [], host = new N('div');
+  m.host.parent.append(host);
+  m.ui.startButton(host, {ticket: 't_2', send: async (op, args) => { mine.push([op, args]); return {ok: true}; }, agents: [{name: 'claude', label: 'Claude Code', chosen: true}], sessions: {sessions: []}});
+  host.find(n => n.dataset.start === 'main').click();
+  await tick();
+  assert.deepEqual(mine, [['run.start', {ticket: 't_2'}]]);
+  assert.deepEqual(m.sent, [], 'not through the first button of the page');
 });

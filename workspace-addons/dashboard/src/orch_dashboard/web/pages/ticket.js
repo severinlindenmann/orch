@@ -1940,7 +1940,7 @@ async function ticketTalkSend(tid, message) {
 }
 function ticketStartAfterSend(tid) {
   const starter = window.UI?.startStarter;
-  const going = starter ? starter.start(tid, [['run.start', {ticket:tid}]]) : act('run.start', {ticket:tid});
+  const going = starter ? starter.start(tid, [['run.start', {ticket:tid}]], startSend) : act('run.start', {ticket:tid});
   return Promise.resolve(going).then(r => {
     if (r?.queued) window.orch?.toast?.('The ticket waits in line for a free helper place; the helper reads your message first.', 'info');
     else if (!r?.ok && !r?.again) window.orch?.toast?.('Saved on the ticket. Start the helper to go on.', 'info');
