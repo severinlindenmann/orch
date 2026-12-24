@@ -771,7 +771,11 @@ def cmd_leave(args, root: Path) -> int:
     recs, bad = store.load_all(root)
     if getattr(args, "look", False):  # `orch addon remove services` asks what stays; nothing is changed
         left = [r["name"] for r in recs if r.get("adopted") is None]
-        nxt = f"Still on this computer: {', '.join(left)}." if left else "No services are left on this computer."
+        nxt = (
+            f"Still on this computer: {', '.join(left)}."
+            if left
+            else "No services are left on this computer."
+        )
         return _emit(args, {"left": left, "next": nxt}, nxt)
     if bad:
         raise Refused(

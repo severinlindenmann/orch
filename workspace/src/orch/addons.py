@@ -3440,25 +3440,25 @@ def _left_read(root: Path) -> dict[str, list[str]]:
 
 
 def left_behind(root: Path) -> dict[str, list[str]]:
-    """What add-ons that are turned off here still have on this computer (a service entry): {add-on: [names]}, as each
-    said when it was turned off (ORCH-5502). An add-on that is off is never run, so `orch uninstall` cannot ask
-    it; this note is how it still names what stays. One that is on again answers for itself (`leave`)."""
-    on = listed(root)
+    """What add-ons that are turned off here still have on this computer (a service entry): {add-on: [names]},
+    as each said when it was turned off (ORCH-5502). An add-on that is off is never run, so `orch uninstall`
+    cannot ask it; this note is how it still names what stays. One that is on again answers for itself."""
+    on = active(root)
     return {k: v for k, v in _left_read(root).items() if k not in on}
 
 
-def _look_left(root: Path, name: str, m: dict) -> list[str]:
+def _look_left(root: Path, name: str, m: dict) -> list[str] | None:
     """`orch <name> leave --look --json`: the names of what its leave step would take away, nothing changed.
-    An add-on that does not know the question (or fails) answers with nothing."""
+    None when it gave no answer (it does not know the question, or failed): not the same as nothing left."""
     r = _run_leave(root, name, m, "--look")
     if r is None or r[0] != 0:
-        return []
+        return None
     try:
         data = json.loads(r[1].strip().splitlines()[-1]) if r[1].strip() else {}
     except ValueError:
-        return []
+        return None
     left = data.get("left") if isinstance(data, dict) else None
-    return [str(n) for n in left] if isinstance(left, list) else []
+    return [str(n) for n in left] if isinstance(left, list) else None
 
 
 def _note_left(root: Path, name: str, left: list[str]) -> None:
@@ -3486,7 +3486,9 @@ def remove(root: Path, name: str, purge: bool = False) -> list[str]:
         _purge_check(root, name)  # refuse before anything is changed
     m = discover().get(name) if consented(root, name) else None  # never run a package nobody turned on here
     # asked while it is still on: once it is off, nothing may run it, not even `orch uninstall` (ORCH-5502)
-    left = _look_left(root, name, m) if m is not None and m.get("leave") else []
+    asked = _look_left(root, name, m) if m is not None and m.get("leave") else None
+    # no answer: what was noted before holds
+    left = _left_read(root).get(name, []) if asked is None else asked
     if purge and left:
         raise Refused(
             f"The {name} add-on still has {', '.join(left)} on this computer, and --purge deletes what orch"

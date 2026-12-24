@@ -41,7 +41,9 @@ def core(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(addons, "reexec", reexec)
 
-    def leave_here(root, name, m, *more):  # the add-on's leave step in this process, so it sees the fake driver
+    def leave_here(
+        root, name, m, *more
+    ):  # the add-on's leave step in this process, so it sees the fake driver
         import contextlib
         import io
 
