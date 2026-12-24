@@ -238,6 +238,19 @@ def test_an_old_token_browser_cannot_make_the_sign_in_link_for_another_device(li
     assert st == 200 and json.loads(body)["fragment"].startswith("#launch=")
 
 
+@pytest.mark.parametrize("door", ["password", "relay"])
+def test_a_password_or_relay_sign_in_is_not_told_to_log_in_with_a_token(live, monkeypatch, door):
+    """ORCH-5599: these sign-ins have no token; the refusal says how that person signs in on the other device."""
+    root, start, _ = live
+    port = start()
+    cookie, page = _relay_signin(monkeypatch, "member", door=door)
+    st, _, body = req(port, "POST", "/session/device-link", {}, cookie=cookie, page=page)
+    said = body.decode()
+    assert st == 403 and "launch" not in said
+    assert said == "This sign-in cannot make that link. On the other device, sign in the way you signed in here."
+    assert "token" not in said.lower() and not said.startswith("Sign in to")
+
+
 def test_a_frame_pass_of_an_old_token_browser_ends_with_it(live):
     from orch_dashboard import framepass
 
