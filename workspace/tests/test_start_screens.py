@@ -40,6 +40,7 @@ PROMPT = " ▐▛███▛█   Claude Code v2.1.356\n───────�
 
 BYPASS_NOTICE = (FIXTURES / "claude-2.1.356-bypass-notice.txt").read_text("utf-8")
 REC = "claude-2.1.358-"  # recorded from real starts, also at 80 columns and in a git worktree (ORCH-5762)
+# one edit to a recording: mcp-server says "require your OK" where Claude has a word of our banned list (R4.1)
 THEME_NOW, NOTES_NOW, TRUST_358, ADDED_358, ADDED_NO_EXIT, REPO_TRUST, MCP_SERVER = (
     (FIXTURES / f"{REC}{n}.txt").read_text("utf-8")
     for n in (

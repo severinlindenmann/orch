@@ -2,7 +2,7 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   New MCP server found in this project: {server}
 
-  MCP servers may execute code or access system resources. All tool calls require approval. Learn more in the MCP documentation.
+  MCP servers may execute code or access system resources. All tool calls require your OK. Learn more in the MCP documentation.
 
     Use this MCP server
     Use this and all future MCP servers in this project
