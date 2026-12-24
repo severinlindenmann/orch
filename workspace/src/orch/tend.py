@@ -279,8 +279,8 @@ def _gones(root: Path, now: float, state: dict) -> list[dict]:
     out = []
     limited = limitstop.read(root).get("tickets") or {}
     for r in ticketindex.rows(root):
-        if r.get("status") not in ("ready", "active") or r.get("hidden"):
-            continue
+        if r.get("status") not in ("ready", "active") or r.get("hidden") or not r.get("started"):
+            continue  # only a ticket a helper started on has its file read, once a minute
         try:
             t = tickets.load(root, r["id"])
         except Exception:  # noqa: BLE001, S112 - a broken ticket is never acted on
@@ -301,7 +301,14 @@ def _continue(root: Path, row: dict, state: dict, now: float) -> str:
     if row["action"] == "settle":
         runs.settle(root, tid, BY, ignore_input=True)
         return ""
-    state[f"gone:{tid}"] = {"done": _finished(row["t"]), "at": _iso(now)}
+    try:  # read again: a person may have stopped, started or moved it since the pass listed it
+        t = tickets.load(root, tid)
+    except Exception:  # noqa: BLE001
+        return ""
+    if stuck.gone(root, t, now) is None or not continues(root, t, state, now):
+        return ""
+    state[f"gone:{tid}"] = {"done": _finished(t), "at": _iso(now)}
+    _write_state(root, state)  # before the start: a pass that dies here never starts it a second time
     try:
         r = runs.start(root, tid, runs_live.AUTOMATION_BY)
         how = f"run {r['run']}"

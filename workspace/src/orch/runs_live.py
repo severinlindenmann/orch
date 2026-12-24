@@ -2852,6 +2852,37 @@ def clear_held(root: Path, tid: str) -> None:
             path.unlink(missing_ok=True)
 
 
+def _held_mark(root: Path, tid: str) -> dict | None:
+    """The stop-held file of a ticket: None when there is none, {} when it cannot be read."""
+    path = _held_path(root, tid)
+    if not (_held_dir_ok(path) and os.path.lexists(path)):
+        return None
+    try:
+        if not path.is_symlink() and path.is_file() and path.stat().st_size <= 100_000:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def person_stopped(root: Path, tid: str) -> bool:
+    """ORCH-5709: a person stopped this ticket's helper and no run began since."""
+    mark = _held_mark(root, tid)
+    return mark is not None and mark.get("ran") is not True
+
+
+def note_ran(root: Path, tid: str) -> None:
+    """ORCH-5709: a run that begins, however it was started, ends a person's earlier Stop: else a helper
+    that is gone after it would be hidden for good. The held input stays held (stop_held). Called under
+    the ticket's run lock."""
+    mark = _held_mark(root, tid)
+    if mark:
+        with contextlib.suppress(OSError):
+            runs._atomic(_held_path(root, tid), json.dumps({**mark, "ran": True}) + "\n")
+
+
 def stop(root: Path, tid: str, hold: bool = False) -> bool:
     """Stop the run on `tid`. `hold`: a person stopped it (`orch run stop`, also `--by focus`): the person's
     input waiting now does not restart the ticket by itself (stop_held). ORCH-5709: the hold file is kept

@@ -258,3 +258,16 @@ def test_orch_stop_leaves_a_session_alone_whose_input_was_all_taken(proj, monkey
     monkeypatch.setattr(runs_live, "stop", lambda root, tid: stopped.append(tid) or True)
     assert runs_live.stop_hidden(proj) == [waiting]
     assert stopped == [waiting]
+
+
+def test_a_run_that_begins_after_a_persons_stop_ends_the_stop(proj, run, new_ticket, monkeypatch):
+    """The stop mark is not for good: a later run that is gone with tasks open is said again."""
+    monkeypatch.setattr(runs_live, "_close", lambda root, rec, interrupt=True: _ended(root, rec["ticket"]))
+    monkeypatch.setattr(runs_live, "start_waiting", lambda root, **kw: [])
+    tid = _started(proj, run, new_ticket)
+    assert runs_live.stop(proj, tid, hold=True) is True
+    rec = runs.claim(proj, tid, runs_live.AUTOMATION_BY, "generic", pid=_dead_pid())
+    assert rec["ticket"] == tid and not runs_live.person_stopped(proj, tid)
+    tickets.mark_working(proj, tid, "agent:generic", "Generic")
+    _age(proj, tid, 120)
+    assert [r["ticket"] for r in _gone_rows(proj)] == [tid]

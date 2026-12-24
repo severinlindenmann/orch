@@ -329,7 +329,7 @@ def gone(root: Path, t: dict, now: float, limited=None) -> str | None:
         return None
     if any(i.get("via") == "slots" and not i.get("delivered_at") for i in runs._pending_read(root, tid)):
         return None
-    if runs_live._held_path(root, tid).exists() or holders.working(root, tid, now):
+    if runs_live.person_stopped(root, tid) or holders.working(root, tid, now):
         return None
     return since
 
