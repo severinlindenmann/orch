@@ -326,7 +326,7 @@
     const t = arr(tickets).find(x => x && x.id === ticketId);
     const q = arr(t && t.questions).find(x => x && x.id === questionId);
     if (!q || q.answer == null) return null;
-    return {text: String(q.answer), who: q.answered_by || '', via: q.via || ''};
+    return {text: String(q.answer), who: q.answered_by || '', via: (q.via === 'phone' && q.device) || q.via || ''};
   }
 
   /* The rows of "Needs you", each thing that needs the person exactly once: the same row id, or the same question of

@@ -284,7 +284,7 @@ UI.cardShown=(c,o)=>{o=o||{};const th=thumbs({card:c.card||{},decision:{},ticket
 UI.answerRecord=(e,o)=>{o=o||{};const d=e.decision||{},k=e.card||{},c=el('article','decision');c.dataset.id=e.id||'';
  const h=el('div','decision-h'),v=el('span','decision-verdict '+verdictClass(e),verdictWord(e));
  h.append(el('h3','',recordTitle(e)),v);
- const Q=window.QuestionCardState||{whoWord:x=>String(x||'').replace(/^human:/,''),viaWord:x=>x},by=[Q.whoWord(e.by),Q.viaWord(e.via),fmtTime(e.at,o.now)].filter(Boolean).join(' · ');
+ const Q=window.QuestionCardState||{whoWord:x=>String(x||'').replace(/^human:/,''),viaWord:x=>x},by=[Q.whoWord(e.by),e.via==='phone'&&e.device||Q.viaWord(e.via),fmtTime(e.at,o.now)].filter(Boolean).join(' · ');
  c.append(h);const tk=o.showTicket===false?'':ticketLine(e);if(tk){const t=el('div','decision-by');if(o.ticketHref&&e.ticket){const a=el('a','',tk);a.href=o.ticketHref(e.ticket);t.append(a)}else t.textContent=tk;c.append(t)}
  c.append(el('div','decision-by',by));
  const th=thumbs(e,o);if(th.length){const g=el('div','decision-shown');th.forEach(x=>g.append(x));c.append(g)}
