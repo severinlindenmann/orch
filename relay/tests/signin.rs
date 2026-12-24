@@ -2400,7 +2400,7 @@ async fn places_lists_the_persons_workspaces_only_for_a_live_sign_in_on_the_aski
 }
 
 #[tokio::test]
-async fn a_hand_over_ends_after_thirty_days_and_when_the_person_is_removed() {
+async fn a_hand_over_lasts_as_long_as_a_dashboard_session_and_ends_when_the_person_is_removed() {
     let t = start().await;
     let w = t.add_ws("Studio").await;
     let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
@@ -2422,20 +2422,28 @@ async fn a_hand_over_ends_after_thirty_days_and_when_the_person_is_removed() {
     assert_eq!(places(&t, &w, &ids[1]).await.0, 403, "pushed out");
     assert_eq!(places(&t, &w, more.last().unwrap()).await.0, 200);
     ids[1] = more.pop().unwrap();
-    // the first is older than 30 days
-    t.app
-        .db
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE signin_handovers SET created_at=created_at-?1 WHERE hash=?2",
+    // a dashboard session lives up to 180 days (CAP_DAYS in workspace/src/orch/dashlogin.py) while it is used:
+    // the hand-over works, and survives the purge, until then (ORCH-5435)
+    let old = more.pop().unwrap(); // a live one (the first sign-in's was pushed out above)
+    let aged = |days: i64, less: i64| {
+        let c = t.app.db.lock().unwrap();
+        c.execute(
+            "UPDATE signin_handovers SET created_at=?1 WHERE hash=?2",
             rusqlite::params![
-                orch_relay::places::HANDOVER_SECS,
-                orch_relay::util::token_hash(&ids[0])
+                now() - days * 86400 + less,
+                orch_relay::util::token_hash(&old)
             ],
         )
         .unwrap();
-    assert_eq!(places(&t, &w, &ids[0]).await.0, 403);
+        orch_relay::places::purge(&c, now());
+    };
+    aged(31, 0);
+    assert_eq!(places(&t, &w, &old).await.0, 200, "day 31");
+    aged(180, 600);
+    assert_eq!(places(&t, &w, &old).await.0, 200, "just under 180 days");
+    aged(180, 0);
+    let (s, v) = places(&t, &w, &old).await;
+    assert_eq!((s, v["error"].as_str()), (403, Some("handover_ended")));
     assert_eq!(places(&t, &w, &ids[1]).await.0, 200);
     orch_relay::places::purge(&t.app.db.lock().unwrap(), now());
     let (s, _) = t

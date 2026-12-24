@@ -34,7 +34,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | sort a list of ideas on Review (owner, 26 Nov, ORCH-2186) | Keep / Later / No per idea; Save (Save, N left for later) | `orch ask --idea`, `ideas`, `left_from` | Approve, Reject, Maybe, Remind me |
 | related item on a ticket (owner W-012 A, 28 Nov) | Link / Links; Add link | `ref`, `refs` | Reference, References, Add reference |
 | evidence on a task | Evidence | `evidence` | Proof, Artifact |
-| repeating work | Repeats (also the tab of a role that sets when it runs; owner, ORCH-4858) | `ext.scheduler` | Scheduler, Cron, Schedule |
+| repeating work | Repeats (also the tab of a role that sets when it runs; owner, ORCH-4858) | `ext.automation` | Scheduler, Cron, Schedule |
 | an AI tool working | its adapter label (Claude, Codex, ...) | `agent:<tool>` | Bot, Agent, Agents (the screen word is helper; add-on texts are word-checked too) |
 | the person | You / first name | `human:<name>`; a password or relay sign-in `human:pw.p_…` / `human:relay.rp_…`, always shown as the current name | Human |
 | where it was done | dashboard, phone, terminal | `via` | CLI |
@@ -67,7 +67,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | a full account whose work another one took over (owner, ORCH-4912) | in the top line only: "anna is full until today 22:19 and comes back by itself" | `status.full` | a warning box |
 | Home warning when several stopped | <n> things stopped working · See what to fix | - | <n> problems |
 | the place a key is typed in | Key entry | - | Safe key entry, Vault |
-| the percent of a subscription's 5 hours, week or model week at which it takes no new helper (owner, ORCH-4914); set in one place, Change rules on the Usage page | Stop ("Stops at 90%", "90% (default)", "No stop", "Stop reached", "Full until <time>" when all of it is used) | `orch usage limit <account> 90%`, `orch usage stops` | Limit, Switches at, At its stop, Its own limit (for a subscription) |
+| the percent of a subscription's 5 hours, week or model week at which it takes no new helper (owner, ORCH-4914); set in one place, Change rules on the Usage page | Stop ("Stops at 90%", "90% (default)", "No stop", "Stop reached until <time>", "Full until <time>" when all of it is used) | `orch usage limit <account> 90%`, `orch usage stops` | Limit, Switches at, At its stop, Its own limit (for a subscription) |
 | the most dollars an API credit or helper tool may spend | Limit ("Limit $100 a month", "No limit") | `orch usage limit <account> '$100'` | Stop |
 | private network | private network (VPN) | - | NetBird (any product name) |
 | the card for a ticket's result to look at (owner, 26 Nov, ORCH-2178) | Test results | `test_results` | Check result |

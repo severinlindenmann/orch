@@ -3,6 +3,7 @@ pub mod admin;
 pub mod api;
 pub mod appenv;
 pub mod apps;
+pub mod backup;
 pub mod bigfiles;
 pub mod card;
 pub mod cli;
@@ -90,6 +91,8 @@ pub struct Inner {
     /// key for private-app capability paths (`/a/<name>/~<cap>/`)
     pub app_key: [u8; 32],
     pub sleep: SleepState,
+    /// apps the operator keeps awake or backs up (ORCH-5269)
+    pub care: backup::Care,
     /// Tests only: the DNS answers `domains` gets instead of asking the system's resolvers (a name not in
     /// the table has no entry). None in a running server.
     pub dns_fixed: Mutex<Option<domains::FixedDns>>,
@@ -160,6 +163,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         cards: Default::default(),
         app_key,
         sleep: SleepState::new(),
+        care: Default::default(),
         dns_fixed: Mutex::new(None),
         s3,
         s3_nudge: tokio::sync::Notify::new(),
@@ -338,9 +342,27 @@ pub fn admin_router(st: State) -> Router {
 pub fn start_background(st: State) {
     let s = st.clone();
     tokio::spawn(async move {
+        apps::finish_deletes(&s).await;
         // a workspace delete cut off by the restart is finished first, so its apps are not started again
         sweep::purge_orphans(&s).await;
-        apps::resume_all(&s).await
+        apps::resume_all(&s).await;
+        // apps that must stay awake start now, and again whenever they end by themselves
+        loop {
+            apps::keep_awake(&s).await;
+            tokio::time::sleep(std::time::Duration::from_secs(
+                s.cfg.sleep_sweep_secs.max(1),
+            ))
+            .await;
+        }
+    });
+    let s = st.clone();
+    tokio::spawn(async move {
+        backup::clean_start(&s);
+        loop {
+            // a while after the start: the server and its apps come up first
+            tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+            backup::tick(&s).await;
+        }
     });
     if st.cfg.idle_secs > 0 {
         let s = st.clone();

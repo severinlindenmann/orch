@@ -209,6 +209,31 @@ def todo() -> str:
     return "\n".join(lines) or "(none)"
 
 
+# ORCH-5420: docs/wording.md says Replace (never Rotate), Try again (never Retry) and Confirm (never Approve).
+# Quoted text only: a string of lowercase key characters (a test id, an address, an activity kind) is not on screen.
+OLD_ACTION = re.compile(r"\bRotat(?:e|ed|ing)\b|\b[Rr]etry(?:ing)?\b|\bApprove publishing\b|\byour approval\b")
+QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
+
+
+def old_action_words(text: str) -> list[str]:
+    strings = (m.group()[1:-1] for m in QUOTED.finditer(text))
+    # a test id with a value in it ("sorted-retry-\\(id)") is a key too
+    return [s for s in strings if not KEYLIKE.fullmatch(re.sub(r"\\\([^)]*\)", "", s)) and OLD_ACTION.search(s)]
+
+
+def test_relay_feeds_and_phone_say_replace_try_again_and_confirm():
+    assert old_action_words("button('Rotate link') toast('Retry requested') Button(\"Retry\")") == ["Rotate link", "Retry requested", "Retry"]
+    assert old_action_words("'/push/retry' 'rotated' \"receipt-retry\" 'Try again'") == []
+    portal = (ROOT / "relay/web/portal.html").read_text(encoding="utf-8")
+    # the page about signatures themselves keeps its words
+    feeds = portal[portal.index("// ---------- subscribers ----------") :]
+    found = {"relay/web/portal.html": old_action_words(feeds)}
+    for p in sorted((ROOT / "mobile/OrchMobile").rglob("*.swift")):
+        code = "\n".join(line for line in p.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("//"))
+        found[p.relative_to(ROOT).as_posix()] = old_action_words(code)
+    assert {f: w for f, w in found.items() if w} == {}
+
+
 if __name__ == "__main__":
     if "--write-allowlist" in sys.argv:
         ALLOWLIST.write_text(json.dumps({r: dict(c) for r, c in hits().items()}, indent=1, sort_keys=True) + "\n")

@@ -75,7 +75,10 @@ def ask(
     name: str | None = None,
     known: list[dict] | None = None,
     at: datetime | None = None,
+    probe: bool = False,
 ) -> dict:
+    """`probe` (routing.settle): only tell whether the kind has room; nothing is written down, and numbers that
+    cannot be read are no room."""
     at = at or datetime.now(UTC)
     if kind not in store.KINDS:
         raise store.Refused(
@@ -100,7 +103,7 @@ def ask(
     allowed = [
         a
         for a in accounts
-        if (a["on"] or (spends and a["type"] == "api-key"))
+        if ((a["on"] and not a.get("removed")) or (spends and a["type"] == "api-key"))
         and (not a["rule"].get("for") or kind in a["rule"]["for"])
     ]
     if provider is not None:
@@ -108,7 +111,7 @@ def ask(
     if name is not None:
         allowed = [a for a in allowed if name in store.credit_names(a)]
     if not allowed:
-        if not spends:
+        if not spends and not probe:
             routing._room_again(root, kind, at, "ask")
         return {"go": True}  # nothing set for this kind of work: do as today
 
@@ -128,8 +131,9 @@ def ask(
             continue
         if a["type"] == "subscription":
             if found is None:
+                found = switching.last_found(root, at) if probe else None  # the look read it just now
                 try:
-                    found = cswap.read()
+                    found = found if found is not None else cswap.read()
                 except cswap.ReaderError:
                     found = None
                 found = found if found is not None else []
@@ -140,6 +144,9 @@ def ask(
                 reasons.append(routing._empty_words(a))
                 wakes.append(said)
                 continue
+            if f is None and probe:
+                reasons.append(a["label"])
+                continue
             if f is None:
                 return _go(
                     root, kind, a, provider, at, accounts, doc["together"], spends
@@ -149,6 +156,8 @@ def ask(
             near = switching.live_left(memory, at)
             c = switching.judge(a, f, pace, float(switching.config(root)["ahead_minutes"]), left=near)
             if c.good or (c.under and f.active):
+                if probe:
+                    return {"go": True}
                 return _go(root, kind, a, provider, at, accounts, doc["together"], spends, name)
             if c.left:
                 spare = spare or a
@@ -164,6 +173,8 @@ def ask(
                 continue
             room, why, nxt = routing._credit_room(a, at, accounts, doc["together"], root)
             if room:
+                if probe:
+                    return {"go": True}
                 return _go(root, kind, a, provider, at, accounts, doc["together"], spends, name)
             reasons.append(why)
             if nxt:
@@ -172,14 +183,14 @@ def ask(
     if spare:
         return _go(root, kind, spare, provider, at, accounts, doc["together"], spends, name)
     if not reasons:
-        if not spends:
+        if not spends and not probe:
             routing._room_again(root, kind, at, "ask")
         return {"go": True}
     until = min(wakes) if wakes else None
     why = reasons[0] if stop_first else f"No room for {word}: {reasons[0]}."
     if until:
         why += f" Waits until {routing._words_time(until, when.zone(root))}."
-    if not spends:  # the whole kind of work has no room: show it like a held helper start
+    if not spends and not probe:  # the whole kind of work has no room: show it like a held helper start
         ticket = os.environ.get("ORCH_TICKET") or ""
         routing._hold(
             root, kind, {"ticket": ticket if ticket.startswith("t_") else None}, why, until, at, "ask"
