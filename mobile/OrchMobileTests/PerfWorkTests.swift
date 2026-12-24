@@ -288,15 +288,21 @@ final class PerfWorkTests: XCTestCase {
         return fold
     }
 
+    private func mainCPU() -> Double {
+        var t = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+        return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1e6
+    }
+    private func mainMsNow(_ name: String, since c0: Double) -> Double {
+        let ms = mainCPU() - c0
+        print("PERF3300 \(name) main_cpu_ms=\(Int(ms.rounded()))")
+        return ms
+    }
+
     /// CPU time of the main thread for one moment, in ms (waiting is not in it).
     private func mainMs(_ name: String, _ body: () async throws -> Void) async rethrows -> Double {
-        func cpu() -> Double {
-            var t = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
-            return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1e6
-        }
-        let c0 = cpu(), t0 = ContinuousClock.now
+        let c0 = mainCPU(), t0 = ContinuousClock.now
         try await body()
-        let ms = cpu() - c0, d = ContinuousClock.now - t0
+        let ms = mainCPU() - c0, d = ContinuousClock.now - t0
         print("PERF3300 \(name) main_cpu_ms=\(Int(ms.rounded())) wall_ms=\(Int(d / .milliseconds(1)))")
         return ms
     }
@@ -311,10 +317,20 @@ final class PerfWorkTests: XCTestCase {
         LocalSnapshotStore.flush(at: url)
         print("PERF3300 file_kb=\(((try? Data(contentsOf: url))?.count ?? 0) / 1024)")
 
+        // The start now waits for a read off the main thread, and meanwhile the app that hosts the tests may still be drawing
+        // its own first screens there: begin when the main thread is quiet, so only this start is measured.
+        var idle = 0.0
+        for _ in 0..<60 {
+            idle = try await mainMs("idle_500_ms") { try await Task.sleep(for: .milliseconds(500)) }
+            if idle < 10 { break }
+        }
+        XCTAssertLessThan(idle, 10, "the main thread never got quiet: the numbers below hold other work too")
         var kept: AppModel?
         let start = await mainMs("start") {
+            let cpu0 = mainCPU()
             kept = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
                             speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            _ = mainMsNow("start_before_the_first_picture", since: cpu0)
             await kept!.restored()
         }
         let again = try XCTUnwrap(kept)
@@ -333,7 +349,7 @@ final class PerfWorkTests: XCTestCase {
         XCTAssertEqual(again.v2.tickets.count, 200, "the 100 open tickets and the newest 100 finished ones")
         XCTAssertEqual(again.v2.old?.count, 3100, "a line of every other one, for search and open")
         // CPU time of the main thread, about three times what the CI Macs needed (numbers in the pull request)
-        XCTAssertLessThan(start, 400); XCTAssertLessThan(first, 400); XCTAssertLessThan(one, 400)
+        XCTAssertLessThan(start, 400, "start"); XCTAssertLessThan(first, 400, "first list"); XCTAssertLessThan(one, 400, "one message")
     }
 
     // MARK: the logger's own rules (no device needed)

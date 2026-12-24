@@ -3,7 +3,7 @@ import XCTest
 
 /// ORCH-5789: the phone lets go of finished tickets nobody needs, and nothing the person needs goes with them.
 final class ForgetOldTests: XCTestCase {
-    private let ws = "ws_old000001"
+    private let ws = "ws_old0000001"
     private let now = Date()
     private func at(_ daysAgo: Double) -> String { V2.now(now.addingTimeInterval(-daysAgo * 86_400)) }
     private func key(_ t: String) -> String { ws + "|" + t }
@@ -126,18 +126,18 @@ final class ForgetOldTests: XCTestCase {
         let m = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir.appendingPathComponent("outbox"),
                          speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
         await m.restored()
-        var f = busy(); f.apply(page("t_old1", "done", 30)); f.forgetOld(now: now); m.setV2(f)
+        var f = busy(); f.apply(page("t_old0001", "done", 30)); f.forgetOld(now: now); m.setV2(f)
         StubProtocol.seen = []
-        XCTAssertEqual(m.ticket(ws, "t_old1")?.displayTitle, "Title of t_old1")
-        let open = Task { await m.loadTicket(workspace: ws, ticket: "t_old1", wait: .seconds(20)) }
+        XCTAssertEqual(m.ticket(ws, "t_old0001")?.displayTitle, "Title of t_old0001")
+        let open = Task { await m.loadTicket(workspace: ws, ticket: "t_old0001", wait: .seconds(20)) }
         let end = Date().addingTimeInterval(10)
         while !StubProtocol.seen.contains(where: { $0.url?.path == "/v1/phone/send" }), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertNotNil(m.v2.tickets[key("t_old1")])
-        XCTAssertEqual(m.ticketLoadWords(workspace: ws, ticket: "t_old1"), "Loading…")
-        var g = m.v2; g.apply(page("t_old1", "done", 30)); m.setV2(g)   // the same revision the phone had before
+        XCTAssertNotNil(m.v2.tickets[key("t_old0001")])
+        XCTAssertEqual(m.ticketLoadWords(workspace: ws, ticket: "t_old0001"), "Loading…")
+        var g = m.v2; g.apply(page("t_old0001", "done", 30)); m.setV2(g)   // the same revision the phone had before
         await open.value
-        XCTAssertNil(m.ticketLoadWords(workspace: ws, ticket: "t_old1"))
+        XCTAssertNil(m.ticketLoadWords(workspace: ws, ticket: "t_old0001"))
         g = m.v2; g.forgetOld(now: now)
-        XCTAssertNotNil(g.tickets[key("t_old1")], "it stays for the coming days")
+        XCTAssertNotNil(g.tickets[key("t_old0001")], "it stays for the coming days")
     }
 }
