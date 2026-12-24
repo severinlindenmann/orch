@@ -2,8 +2,8 @@
 
 **The work needs a bigger model**
 
-orch starts every ticket on Sonnet. It picks Opus itself only when the kind of work is a draft or design, the
-ticket holds several tickets, or its plan has 8 or more open tasks; the ticket shows in one line why. Once your
+orch starts every ticket on Sonnet. It picks Opus itself only when the kind of work is a draft or design or
+its plan has 8 or more open tasks; the ticket shows in one line why. Once your
 tasks are written, judge the plan yourself: when the work itself is design, security or several parts, or you
 failed twice at the same problem, move the ticket up (a word in the text is no reason); one history line says why:
 
