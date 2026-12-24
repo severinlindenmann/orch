@@ -244,6 +244,8 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
         if not inbox_drop.is_own(item):
             r["outside"] = True  # never started by itself from Backlog (dispatcher.refill)
         tickets.add_history(tk, BY, note, VIA, chat=True)
+        if item.get("source") == "workspace":  # ORCH-5543: as inbox_drop.put
+            inbox_drop.several(tk, r, {item.get("from")})
         wrote.append(True)
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)

@@ -999,6 +999,32 @@ def _ideas_sorted(q: dict, note) -> tuple[dict, object]:
     return {w: [x for x, got in zip(ideas, word, strict=True) if got == w] for w in IDEAS_SORT}, rest
 
 
+def _line_picks(q: dict, note) -> tuple[dict, object]:
+    """ORCH-4983: a card whose lines have their own answers (`idea_words`): the note's
+    {"picks": {"1": "Drop"}}, line numbers from 1 with the very words the person pressed. Anything else is
+    refused, also Keep, Later and No from a page that is older than these answers: a click never does
+    something it did not say. A line not named stays unanswered; no line at all is no answer.
+    Returns ({"1": "Move it up"}, the note without "picks")."""
+    if isinstance(note, str) and note.strip():
+        try:
+            note = json.loads(note)
+        except ValueError as e:
+            raise BadVerdict("A note must be JSON.") from e
+    got = note.get("picks") if isinstance(note, dict) else None
+    if isinstance(note, dict) and "ideas" in note:
+        raise BadVerdict("This page is older than the card. Reload it, then answer again.")
+    if not isinstance(got, dict) or not got:
+        raise BadVerdict("Answer at least one line, then save.")
+    words = q["idea_words"]
+    for n, w in got.items():
+        if not (isinstance(n, str) and n.isascii() and n.isdigit() and 1 <= int(n) <= len(words)):
+            raise BadVerdict(f"Line numbers go from 1 to {len(words)}.")
+        if w not in words[int(n) - 1]:
+            raise BadVerdict(f"Line {n} has no such answer. Its answers: {', '.join(words[int(n) - 1])}.")
+    picks = {str(int(n)): w for n, w in sorted(got.items(), key=lambda x: int(x[0]))}
+    return picks, {k: v for k, v in note.items() if k != "picks"}
+
+
 def ideas_summary(sorted_: dict) -> str:
     """One plain line for the helper: "Keep: A; B. No: C. Later: D." (empty parts left out)."""
     names = {"keep": "Keep", "no": "No", "later": "Later"}
@@ -1011,6 +1037,12 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
     if verdict == "ok" and isinstance(q.get("ideas"), list) and "card" not in q:
         if picked is not None:
             raise BadVerdict("An ideas question has no options to pick: sort the ideas.")
+        if isinstance(q.get("idea_words"), list):
+            picks, note = _line_picks(q, note)
+            d = _bare("approve", None, [], _note_bv(note))
+            d["picks"] = picks
+            d["summary"] = _clip("; ".join(f"{n} {w}" for n, w in picks.items()), 400) + "."
+            return d
         sorted_, note = _ideas_sorted(q, note)
         d = _bare("approve", None, [], _note_bv(note))
         d["ideas"], d["summary"] = sorted_, ideas_summary(sorted_)
@@ -1831,9 +1863,14 @@ def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
     """A yes on "Mark step cN as won't do?" (asked with --check cN) marks that step won't do, as the orch
     skill says. The answer is saved first; a step that cannot be marked (already done, a busy file) is said in
     the history, never silently dropped."""
-    cid, picked = q.get("check"), d.get("picked")
-    if not (cid and d.get("action") == "use" and isinstance(picked, str) and tickets._wont_do_yes(q, picked)):
+    picked = d.get("picked")
+    if not (d.get("action") == "use" and isinstance(picked, str) and tickets._wont_do_yes(q, picked)):
         return
+    for cid in tickets.checks_of(q):
+        _mark_one_wont_do(root, tid, cid, by)
+
+
+def _mark_one_wont_do(root: Path, tid: str, cid: str, by: str) -> None:
     step = next((c for c in tickets.load(root, tid).get("checklist") or [] if c.get("id") == cid), None)
     if step is not None and step.get("wont_do"):  # tickets.answer marked it: no second mark, no false alarm
         return
@@ -2372,6 +2409,11 @@ def stack(root: Path) -> list[dict]:
                     card = _with_plan(card, q, t, (every or {}).get(t["id"], []))
                 task = tasks.get(q.get("check"))
                 about = _clip(task[1], ABOUT_MAX) if task and isinstance(task[1], str) else ""
+                if (
+                    about and len(cids := tickets.checks_of(q)) > 1
+                ):  # one card for several steps: name them all
+                    names = [tasks[c][1] for c in cids if c in tasks and isinstance(tasks[c][1], str)]
+                    about = _clip("; ".join(names), ABOUT_MAX)
                 # ORCH-2183: the quoted words; out of date asks again (no suggested answer, no one tap)
                 said = cardcontext.shown(root, raw.get(t["id"], t), q) if "said" in q else None
                 again = bool(said and said.get("stale"))
@@ -2418,6 +2460,8 @@ def stack(root: Path) -> list[dict]:
                             if isinstance(q.get("ideas"), list)
                             else {}
                         ),
+                        # ORCH-4983: each line's own answers (triage's card)
+                        **({"idea_words": q["idea_words"]} if isinstance(q.get("idea_words"), list) else {}),
                         **({"left_from": q["left_from"]} if isinstance(q.get("left_from"), str) else {}),
                         # ORCH-3205: pictures of the card the phone did not get (the phone secret check)
                         **(

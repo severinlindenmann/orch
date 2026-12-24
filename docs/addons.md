@@ -25,7 +25,7 @@ publish and relay are built into orch (no separate package) but are also off unt
 | publish (built in) | Share a file or a small app by private link ([publish.md](publish.md)) |
 | relay (built in) | Messages and tasks between workspaces and phones ([relay.md](relay.md)) |
 
-`orch init --recommended` turns on the dashboard, Focus and automation. `orch addon list` shows what each add-on does. The built-in clients appear there only after you turn them on.
+`orch init --recommended` turns on five: dashboard, focus, automation, lessons and monitor. `orch addon list` shows what each add-on does. The built-in clients appear there only after you turn them on.
 
 ## Turn on and off
 
@@ -116,6 +116,17 @@ $ orch lessons rm <id>
 
 A secret in the text is refused. When the lessons are over 3 KB, helpers see only the newest; the helper merges or
 removes old ones itself. Files: `.orch/addons/lessons/` (gitignored).
+
+## Monitor
+
+Watches the computer orch runs on: processor, memory, disks and the programs helpers start. Rules say what counts as too
+much and what happens then; a small program checks, never an AI. Full guide: [monitor.md](monitor.md).
+
+```sh
+$ orch addon add monitor --yes
+$ orch monitor now
+$ orch monitor rules
+```
 
 ## Files (preview)
 
