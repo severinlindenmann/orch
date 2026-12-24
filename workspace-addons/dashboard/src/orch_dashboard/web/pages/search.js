@@ -42,8 +42,8 @@ function searchWorking(sessions, counts) {
 
 // One Needs you row of the palette: an open question opens its ticket, a result to check opens the Review that holds
 // its card: the main one, or its Space's own (ORCH-5456; space = the Space id, '' outside Spaces).
-function searchNeedRow(i, n, t, key, space) {
-  const text = typeof clean === 'function' ? clean : v => String(v == null ? '' : v).trim();  // the page's clean (app.js)
+// text: the page's clean (app.js), handed in: a typeof test of it here would cost the page a script file.
+function searchNeedRow(i, n, t, key, space, text = v => String(v == null ? '' : v).trim()) {
   const q = i.question ? (Array.isArray(t.questions) ? t.questions : []).find(x => x && x.id === i.question) : null, title = text(t.title) || 'Ticket';
   const label = q ? text(q.text) || title : i.stopped ? title + ': the work stopped' : i.start ? title + ': the helper could not start' : title + ' is ready to check';
   const check = !q && !i.stopped && !i.start;
@@ -62,7 +62,7 @@ if (typeof module === 'object' && module.exports) {
         : (typeof needsToday === 'function' ? needsToday().askedItems : []);
       return items.map((i, n) => {
         const t = ticketOf(i.ticket);
-        return t ? searchNeedRow(i, n, t, key(t), typeof itemSpace === 'function' ? itemSpace(i) : '') : null;
+        return t ? searchNeedRow(i, n, t, key(t), typeof itemSpace === 'function' ? itemSpace(i) : '', clean) : null;
       }).filter(Boolean);
     }
     function helpers() {

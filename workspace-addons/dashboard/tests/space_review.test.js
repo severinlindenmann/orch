@@ -154,7 +154,7 @@ test('ORCH-5456 search: a result to check in a Space opens that Space\'s Review,
   const q = searchNeedRow({ticket:fly.id, question:'q1'}, 1, fly, 'PER-166', TRIP.id);
   assert.deepEqual([q.kind, q.href, q.label, q.id], ['question', '#ticket/t_fly001', 'Flights to book now', 'need-1']);
   // the palette asks the page which Space an item is in (pages/home.js itemSpace)
-  assert.match(read('pages/search.js'), /searchNeedRow\(i, n, t, key\(t\), typeof itemSpace === 'function' \? itemSpace\(i\) : ''\)/);
+  assert.match(read('pages/search.js'), /searchNeedRow\(i, n, t, key\(t\), typeof itemSpace === 'function' \? itemSpace\(i\) : '', clean\)/);
 });
 
 test('ORCH-5456 a Space\'s Review: a click on its ticket link remembers the scroll place like the main Review', () => {
