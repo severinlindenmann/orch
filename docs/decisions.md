@@ -40,6 +40,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
   person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
   release shows.
+- 2026-12-22 (ORCH-4963, owner picked A; built in ORCH-4983): **Triage tidies the ticket list by fixed rules every
+  night, without a helper.** Three rules act by themselves with a line and Undo, none closes or drops a ticket; the four
+  cases that need a person come as one card. A helper looks at tickets only when a person asks. The word stays Triage.
 - 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
   cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
   Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.

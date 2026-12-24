@@ -312,17 +312,46 @@ def _ledger_path(root: Path) -> Path:
     return _keys_path(root).with_name("shares.json")
 
 
+class _Held(Refused):
+    """A file this computer keeps for publish is there but can't be read right now."""
+
+
+HELD_WAITS = (0.05, 0.2, 0.5)  # a virus scanner or a sync program lets go within moments
+
+
+def _read_to_change(path: Path) -> dict:
+    """The JSON file a write is about to change (read, change, write back). net.read_json gives an empty
+    answer for a file that another program holds (antivirus, OneDrive, a Windows sharing violation), and the
+    write would then save over everything in it (ORCH-5514). Here a held file is tried again a few times and
+    then refused, so no write ever follows a failed read. A missing or broken file is empty, as before."""
+    import time
+
+    for wait in (*HELD_WAITS, None):
+        try:
+            d = net.read_json_for_write(path, {})
+            return d if isinstance(d, dict) else {}
+        except OSError:
+            if wait is None:
+                raise _Held(
+                    f"Another program is using {path.name} right now, so nothing was changed. "
+                    "Try again in a moment."
+                ) from None
+            time.sleep(wait)
+    return {}  # never reached
+
+
 def _now_iso() -> str:
     import datetime as dt
 
     return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _ledger(root: Path) -> dict:
+def _ledger(root: Path, to_change: bool = False) -> dict:
     """What this workspace shared, kept on this computer next to the keys: {"synced_at", "files": {id: {name,
     note, ticket, shared_at, expires_at, size}}}. It is what the Publish page lists when publish can't be
-    reached. No key and no secret in it; a missing or odd file reads as empty."""
-    d = net.read_json(_ledger_path(root), {})
+    reached. No key and no secret in it; a missing or odd file reads as empty. `to_change`: the caller writes
+    it back, so a file that can't be read right now is refused (_read_to_change)."""
+    d = _read_to_change(_ledger_path(root)) if to_change else net.read_json(_ledger_path(root), {})
     files = d.get("files") if isinstance(d, dict) else None
     apps = d.get("apps") if isinstance(d, dict) else None
     return {
@@ -336,7 +365,7 @@ def _ledger(root: Path) -> dict:
 
 
 def _remember(root: Path, ident: str, **fields) -> None:
-    led = _ledger(root)
+    led = _ledger(root, to_change=True)
     row = {**led["files"].get(ident, {}), **{k: v for k, v in fields.items() if v is not None}}
     if led["files"].get(ident) != row:
         led["files"][ident] = row
@@ -344,7 +373,7 @@ def _remember(root: Path, ident: str, **fields) -> None:
 
 
 def _forget(root: Path, ident: str) -> None:
-    led = _ledger(root)
+    led = _ledger(root, to_change=True)
     if led["files"].pop(ident, None) is not None:
         net.write_json(_ledger_path(root), led, True)
 
@@ -364,11 +393,12 @@ def _pin_kind(ident: str) -> str:
     raise Refused("Give a shared file's id (f_...) or an app's name. See them with: orch publish list")
 
 
-def pins(root: Path) -> list[dict]:
+def pins(root: Path, to_change: bool = False) -> list[dict]:
     """What the person pinned on the Publish page, oldest first so rows never jump: [{"kind", "id", "at"}].
     Kept on this computer next to the share record, no server call: pinning works while publish is down. A pin
-    of something that ended stays until it is unpinned or deleted here; the page simply does not show it."""
-    d = net.read_json(_pins_path(root), {})
+    of something that ended stays until it is unpinned or deleted here; the page simply does not show it.
+    `to_change`: the caller writes the list back (_read_to_change)."""
+    d = _read_to_change(_pins_path(root)) if to_change else net.read_json(_pins_path(root), {})
     rows = d.get("pins") if isinstance(d, dict) else None
     out, seen = [], set()
     for p in rows if isinstance(rows, list) else []:
@@ -393,7 +423,7 @@ MAX_PINS = 200  # pins of shares that ended stay (the person unpins them); this 
 def pin(root: Path, ident: str, on: bool = True) -> dict:
     """Pin (or unpin) a shared file by id or an app by name. Both are safe to repeat."""
     kind = _pin_kind(ident)
-    rows = pins(root)
+    rows = pins(root, to_change=True)
     was = any(p["kind"] == kind and p["id"] == ident for p in rows)
     if on and not was:
         if len(rows) >= MAX_PINS:
@@ -434,12 +464,13 @@ def _remember_app(root: Path, app: dict) -> None:
     if not isinstance(app, dict) or not NAME_RE.match(str(app.get("name", ""))):
         return
     try:
-        raw = net.read_json(_ledger_path(root), {})
-        raw = raw if isinstance(raw, dict) else {}  # every other key of the list stays as it is
+        raw = _read_to_change(_ledger_path(root))  # every other key of the list stays as it is
         row = {k: app[k] for k in APP_KEEP if k in app}
-        raw["apps"] = [a for a in _ledger(root)["apps"] if a.get("name") != row["name"]] + [row]
+        raw["apps"] = [a for a in _ledger(root, to_change=True)["apps"] if a.get("name") != row["name"]] + [
+            row
+        ]
         net.write_json(_ledger_path(root), raw, True)
-    except (OSError, ValueError, TypeError):
+    except (_Held, OSError, ValueError, TypeError):
         pass
 
 
@@ -447,7 +478,10 @@ def _sync_ledger(root: Path, files: list, apps: list | None = None) -> None:
     """The server's list is the truth: the record follows it (new files in, stopped or ended files out)."""
     import datetime as dt
 
-    led, names = _ledger(root), net.read_json(_names_path(root), {})
+    try:
+        led, names = _ledger(root, to_change=True), _read_to_change(_names_path(root))
+    except _Held:
+        return  # the record can't be read right now: it stays as it is and follows on the next list
     rows = {}
     for f in files:
         if not isinstance(f, dict) or not re.fullmatch(r"f_[a-z0-9]+", str(f.get("id"))):
@@ -757,6 +791,54 @@ def check(root: Path, path: Path) -> dict:
     return {"ok": True, "kind": kind, **shown}
 
 
+def _must_be_free(root: Path, *paths) -> None:
+    """Refuses now when one of the files a share writes afterwards can't be read: nothing is uploaded yet."""
+    for p in paths:
+        _read_to_change(p(root))
+
+
+def _keep(path: Path, ident: str, value: str) -> None:
+    d = _read_to_change(path)
+    if d.get(ident) != value:
+        d[ident] = value
+        net.write_json(path, d, True)
+
+
+def _drop(path: Path, ident: str) -> None:
+    """After a delete the server confirmed. Best effort: a left-over entry of a file that is gone harms
+    nothing, a file saved over an unread one does."""
+    try:
+        d = _read_to_change(path)
+    except _Held:
+        return
+    if d.pop(ident, None) is not None:
+        net.write_json(path, d, True)
+
+
+def _save_token(root: Path, name: str, res: dict) -> dict:
+    """After the server made or dropped an app's private link: keep that on this computer, and give the saved
+    links. The change is done by now, so a file that is held never fails the call: a new link that can't be
+    saved is still given, with a line that says so."""
+    new = res.get("view_token")
+    try:
+        tokens = _read_to_change(_tokens_path(root))
+    except _Held:
+        if not new:
+            return net.read_json(_tokens_path(root), {})
+        print(
+            f"The change was made, but the private link of {name} could not be saved: another program is "
+            "using view-tokens.json. Keep the link shown here.",
+            file=sys.stderr,
+        )
+        return {name: new}
+    if new:
+        tokens[name] = new
+        net.write_json(_tokens_path(root), tokens, True)
+    elif res.get("auth") is False and tokens.pop(name, None) is not None:
+        net.write_json(_tokens_path(root), tokens, True)
+    return tokens
+
+
 def share_file(
     root: Path,
     path: Path,
@@ -791,7 +873,7 @@ def share_file(
         _file_id(replace)
         if days is not None or permanent:
             raise Refused("A replaced file keeps its expiry. Use orch publish extend to change it.")
-        k = net.read_json(_keys_path(root), {}).get(replace)
+        k = _read_to_change(_keys_path(root)).get(replace)
         if not k:
             raise Refused(
                 f"Can't replace {replace}: its key is only kept on the computer that shared it. "
@@ -801,8 +883,9 @@ def share_file(
     shown: dict = {}
     content, mime = _file_content(root, path, shown)
     name = path.resolve().name if path.is_dir() else path.name
+    _must_be_free(root, _keys_path, _names_path, _ledger_path)  # before anything is uploaded
     if preview is None and replace:  # what was chosen for this link stays: off, the first page, a mosaic
-        preview = _ledger(root)["files"].get(replace, {}).get("preview")
+        preview = _ledger(root, to_change=True)["files"].get(replace, {}).get("preview")
         if preview == "off" and said:  # a text was asked for: on again
             preview = "on"
     keep = preview or "on"
@@ -819,24 +902,36 @@ def share_file(
         blob = Sealed(content, name, mime, note=note)
         res = _api(root, "POST", "/v1/files" + (f"?{q}&" if q else "?") + f"size={len(content)}", blob)
     k = b64u(blob.key)
-    keys = net.read_json(_keys_path(root), {})
-    keys[res["id"]] = k
-    net.write_json(_keys_path(root), keys, True)
-    names = net.read_json(_names_path(root), {})
-    names[res["id"]] = name
-    net.write_json(_names_path(root), names, True)
-    # the record the Publish page lists (note and ticket stay on this computer; a replaced file keeps its own)
-    _remember(
-        root,
-        res["id"],
-        name=name,
-        size=res.get("size", len(content)),
-        expires_at=res.get("expires_at"),
-        note=note,
-        ticket=tid,
-        **({} if replace else {"shared_at": _now_iso()}),
-        preview=keep,
-    )
+    try:
+        _keep(_keys_path(root), res["id"], k)
+    except _Held as e:
+        if not replace:  # a replaced link keeps its key, which is the one already saved
+            # a link nobody can open again is worse than no link: the upload is taken back
+            try:
+                _api(root, "DELETE", f"/v1/files/{res['id']}")
+            except Refused:
+                raise Refused(
+                    f"{e} The file was uploaded as {res['id']}, but its key could not be saved: "
+                    f"stop it with orch publish delete {res['id']} and share the file again."
+                ) from None
+            raise Refused(f"{e} Nothing was shared.") from None
+    try:  # the key is saved and the link works: the name and the record never fail the share
+        _keep(_names_path(root), res["id"], name)
+        # the record the Publish page lists (note and ticket stay on this computer; a replaced file keeps
+        # its own)
+        _remember(
+            root,
+            res["id"],
+            name=name,
+            size=res.get("size", len(content)),
+            expires_at=res.get("expires_at"),
+            note=note,
+            ticket=tid,
+            **({} if replace else {"shared_at": _now_iso()}),
+            preview=keep,
+        )
+    except _Held:
+        pass
     res["link"] = f"{res['url']}#k={k}"
     res["name"] = name
     if path.is_dir():
@@ -898,22 +993,24 @@ def share_raw(
         raise Refused("The file is empty.")
     macheld.refuse_if_held(root, content, path.name)
     name = unicodedata.normalize("NFC", path.name)
+    _must_be_free(root, _names_path, _ledger_path)  # before anything is uploaded
     q = urllib.parse.urlencode({"name": name, "hours": hours})
     # the server answers after it stored the whole file: more time than a small call
     res = _api(root, "POST", f"/v1/files/raw?{q}", content, timeout=600)
-    names = net.read_json(_names_path(root), {})
-    names[res["id"]] = name
-    net.write_json(_names_path(root), names, True)
-    _remember(
-        root,
-        res["id"],
-        name=name,
-        size=res.get("size", len(content)),
-        expires_at=res.get("expires_at"),
-        ticket=tid,
-        shared_at=_now_iso(),
-        raw=True,
-    )
+    try:  # the link works without them (no key): the name and the record never fail the share
+        _keep(_names_path(root), res["id"], name)
+        _remember(
+            root,
+            res["id"],
+            name=name,
+            size=res.get("size", len(content)),
+            expires_at=res.get("expires_at"),
+            ticket=tid,
+            shared_at=_now_iso(),
+            raw=True,
+        )
+    except _Held:
+        pass
     res["name"], res["link"] = name, res["url"]
     return res
 
@@ -1433,13 +1530,12 @@ def _groups(rows: list, down: bool, as_of) -> list:
 def delete(root: Path, ident: str) -> str:
     if ident.startswith("f_"):
         _api(root, "DELETE", f"/v1/files/{ident}")
-        keys = net.read_json(_keys_path(root), {})
-        if keys.pop(ident, None) is not None:
-            net.write_json(_keys_path(root), keys, True)
-        names = net.read_json(_names_path(root), {})
-        if names.pop(ident, None) is not None:
-            net.write_json(_names_path(root), names, True)
-        _forget(root, ident)
+        _drop(_keys_path(root), ident)
+        _drop(_names_path(root), ident)
+        try:
+            _forget(root, ident)
+        except _Held:
+            pass  # the next list takes it out of the record
         _unpin_gone(root, "file", ident)
         return "file"
     _app_name(ident)
@@ -1450,7 +1546,10 @@ def delete(root: Path, ident: str) -> str:
 
 def _unpin_gone(root: Path, kind: str, ident: str) -> None:
     """A delete the server confirmed is the one time a pin goes by itself."""
-    rows = pins(root)
+    try:
+        rows = pins(root, to_change=True)
+    except _Held:
+        return  # the pin of something that is gone stays; the page does not show it
     keep = [p for p in rows if not (p["kind"] == kind and p["id"] == ident)]
     if len(keep) != len(rows):
         net.write_json(_pins_path(root), {"pins": keep}, True)
@@ -1499,6 +1598,7 @@ def app_settings(
         raise Refused(
             "Say what to change: --public/--private, --auth/--no-auth, --days/--permanent or --new-token."
         )
+    _must_be_free(root, _tokens_path)  # before the server makes a link that could not be saved
     try:
         res = _api(root, "PATCH", f"/v1/apps/{name}?{'&'.join(q)}")
     except Refused as e:
@@ -1507,14 +1607,11 @@ def app_settings(
                 "Your publish server can't change app settings yet. Ask your admin to update it."
             ) from None
         raise
-    tokens = net.read_json(_tokens_path(root), {})
-    if res.get("view_token"):
-        tokens[name] = res["view_token"]
-        net.write_json(_tokens_path(root), tokens, True)
-    elif res.get("auth") is False and tokens.pop(name, None) is not None:
-        net.write_json(_tokens_path(root), tokens, True)
-    res.pop("view_token", None)
+    _save_token(root, name, res)
+    new = res.pop("view_token", None)
     _app_links(root, [res])
+    if new and res.get("url") and not res.get("stable_url"):  # also when it could not be saved
+        res["link"] = f"{res['url']}/?token={new}"
     res["link"] = res.get("link") or res.get("url")
     return res
 
@@ -1875,6 +1972,7 @@ def deploy(
             raise Refused(
                 f"The app's name changed from {name} to {m['name']} while waiting. Deploy it again."
             )
+        _must_be_free(root, _tokens_path)  # before the server makes a link that could not be saved
         res = _api(
             root,
             "PUT",
@@ -1884,10 +1982,7 @@ def deploy(
     needs_link = auth if auth is not None else manifest_auth(m)
     res.setdefault("reach", reach or m.get("reach", "public"))
     res["auth"] = needs_link
-    tokens = net.read_json(_tokens_path(root), {})
-    if res.get("view_token"):
-        tokens[m["name"]] = res["view_token"]
-        net.write_json(_tokens_path(root), tokens, True)
+    tokens = _save_token(root, m["name"], {**res, "auth": None})  # a deploy never forgets a saved link
     _remember_app(root, {**res, "name": res.get("name") or m["name"]})
     if not needs_link:
         res["link"] = res.get("stable_url") or res["url"]

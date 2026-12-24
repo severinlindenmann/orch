@@ -286,6 +286,13 @@ async function queueDo(op, args, said, undo) {
   queueLoad(true);
   return r;
 }
+// A start from a row's menu (ORCH-5518): one notice, and Take over when another session holds the ticket (pages/start.js).
+async function queueStart(args, said) {
+  const tell = r => { window.orch.toast(r.ok ? said : r.text || 'That did not work. Try again.', r.ok ? 'ok' : 'error'); queueLoad(true); return r.ok ? r : null; };
+  const r = await startDirect(args, tell);
+  if (r.told) { queueLoad(true); return null; }
+  return tell(r);
+}
 const qRev = id => ticketOf(id)?.revision ?? queueFind(qUi.data || {}, id)?.revision;
 const qPatch = (id, data) => actRetry('ticket.patch', () => ({ticket:id, data, if_revision:qRev(id)}), () => !!ticketOf(id));
 const qPrio = (id, p) => actRetry('ticket.edit', () => ({ticket:id, priority:p, if_revision:qRev(id)}), () => !!ticketOf(id));
@@ -321,7 +328,8 @@ function queueHow() {
     h('p', {className:'muted'}, 'How many helpers: Helpers at once, fewer while the week’s budget goes too fast, and never more than the helper limit. Your own Start always goes, up to the helper limit.')));
   window.orch.open(sheet);
 }
-// Change what it waits for: nothing (it waits in line), or a ticket that runs or waits, and whether that one must be in Review or Done
+// Change what it waits for: nothing (it waits in line), or a ticket that runs or waits, and whether that one must be in Review or Done.
+// Only the wait shown here changes (ORCH-5474): it keeps its workspace, and the ticket keeps its other waits (a.more).
 function queueWait(id) {
   const d = qUi.data || {}, x = queueFind(d, id); if (!x) return;
   const a = qArr(d.after).find(y => y.id === id) || null, no = new Set([id, ...qBelow(d, id)]);
@@ -340,11 +348,17 @@ function queueWait(id) {
   body.addEventListener('click', async e => {
     const b = e.target.closest('[data-wait-to],[data-wait-event]'); if (!b || b.disabled) return;
     window.orch.close(sheet);
-    if (b.dataset.waitEvent) { const ev = b.dataset.waitEvent; if (a.event !== ev) await queueDo('ticket.wait', {ticket:id, on:a.on_key || a.on, event:ev}, qQuote(x) + ' now starts when the other ticket ' + (ev === 'done' ? 'is Done.' : 'is in Review.')); return; }
+    const old = a ? {on:a.on_key || a.on, ...(a.workspace ? {workspace:a.workspace} : {})} : null, also = a && a.more ? {also:true} : {};
+    if (b.dataset.waitEvent) { const ev = b.dataset.waitEvent; if (a.event !== ev) await queueDo('ticket.wait', {ticket:id, ...old, event:ev, ...also}, qQuote(x) + ' now starts when the other ticket ' + (ev === 'done' ? 'is Done.' : 'is in Review.')); return; }
     const to = b.dataset.waitTo;
     if (!to) { if (a) await queueDo('ticket.wait', {ticket:id, clear:true}, qQuote(x) + ' no longer waits. It is in To do.'); return; }
-    const target = can.find(c => (c.key || c.id) === to);
-    await queueDo('ticket.wait', {ticket:id, on:to, event:a ? a.event : 'review'}, qQuote(x) + ' now starts after ' + qQuote(target) + '.');
+    const target = can.find(c => (c.key || c.id) === to), said = qQuote(x) + ' now starts after ' + qQuote(target) + '.';
+    if (a && a.on && target && target.id === a.on) return;  // the one it waits for already
+    if (!also.also) { await queueDo('ticket.wait', {ticket:id, on:to, event:a ? a.event : 'review'}, said); return; }
+    // it has other waits: the new one is added first, then only the old one goes, so the others stay
+    const r = await act('ticket.wait', {ticket:id, on:to, event:a.event, also:true});
+    if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); queueLoad(true); return; }
+    await queueDo('ticket.wait', {ticket:id, clear:true, ...old}, said);
   });
   window.orch.open(sheet);
 }
@@ -359,17 +373,17 @@ async function queueWaitAgain(id, back) {
 }
 async function queueRowAct(act0, id, arg) {
   const d = qUi.data || {}, x = queueFind(d, id) || {id};
-  if (act0 === 'start' || act0 === 'resume') return queueDo('run.start', {ticket:id}, qQuote(x) + ' started.');
+  if (act0 === 'start' || act0 === 'resume') return queueStart({ticket:id}, qQuote(x) + ' started.');
   if (act0 === 'first') {
     if (x.source === 'line') { const was = x.priority; const r = await qPrio(id, 'high'); if (r.ok) window.orch.toast(qQuote(x) + ' is first in line: it starts when a helper is free.', 'ok', () => { qPrio(id, was).then(() => queueLoad(true)); }); else window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); }
-    return queueDo('run.start', {ticket:id, priority:'high'}, qQuote(x) + ' is first in line. Every helper is busy: it starts when one is free.');
+    return queueStart({ticket:id, priority:'high'}, qQuote(x) + ' is first in line. Every helper is busy: it starts when one is free.');
   }
   if (act0 === 'prio') { const was = x.priority; if (was === arg) return; const r = await qPrio(id, arg);
     if (!r.ok) { window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); }
     window.orch.toast(qQuote(x) + ' is ' + arg + ' priority now.', 'ok', () => { qPrio(id, was).then(() => queueLoad(true)); }); return queueLoad(true); }
   if (act0 === 'nowait') return queueDo('ticket.wait', {ticket:id, clear:true}, qQuote(x) + ' no longer waits. It is in To do and starts in line.');
   if (act0 === 'nowait-start') { const r = await act('ticket.wait', {ticket:id, clear:true}); if (!r.ok) { window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); }
-    return queueDo('run.start', {ticket:id}, qQuote(x) + ' no longer waits and starts now.'); }
+    return queueStart({ticket:id}, qQuote(x) + ' no longer waits and starts now.'); }
   if (act0 === 'todo') {
     const r = await qPatch(id, {status:'ready'});
     if (r.ok) window.orch.toast(qQuote(ticketOf(id) || x) + ' is in To do now. What waits for it starts after it.', 'ok', () => { qPatch(id, {status:'open'}).then(() => queueLoad(true)); });

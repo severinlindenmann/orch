@@ -7,7 +7,8 @@ the same ticket gets stuck again later). Sent only while the relay add-on is on 
 this workspace; otherwise nothing is sent and nothing is remembered. It carries the ticket's display key and
 the row's reason in plain words, never the ticket title, a command or a file. What was sent:
 .orch/secrets/stuck-alerts.json, {row id: {since, id, at}}; a row that is gone is forgotten, so the next time
-that ticket gets stuck the phone hears again. `sync` runs on every relay inbox pull (relay.sync_phone_views).
+that ticket gets stuck the phone hears again. In quiet hours (orch.notify) the texts wait.
+`sync` runs on every relay inbox pull (relay.sync_phone_views).
 """
 
 from __future__ import annotations
@@ -78,7 +79,7 @@ def _candidates(root: Path) -> dict[str, dict]:
 def sync(root: Path, now: datetime | None = None) -> list[str]:
     """Send the stuck tickets the phone has not heard about. Nothing at all while the relay add-on is off or
     no phone is paired. Returns the sent message ids."""
-    from orch import addons, history, phone_view, relay, stuck  # relay calls this: keep it lazy
+    from orch import addons, history, notify, phone_view, relay, stuck  # relay calls this: keep it lazy
 
     if "relay" not in addons.active(root) or not phone_view._paired(root):
         return []
@@ -95,6 +96,8 @@ def sync(root: Path, now: datetime | None = None) -> list[str]:
         sent.pop(k)
     if gone:
         net.write_json(path, sent, private=True)
+    if notify.may_send(root, "other", now) != notify.SEND:
+        return []  # ORCH-5451: quiet hours: nothing is remembered, so what is still stuck after goes out then
     ids = []
     for r in due(rows, sent)[:PER_PASS]:
         body = {"text": text(r, keys[r["ticket"]])}
