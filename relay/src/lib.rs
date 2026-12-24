@@ -2,6 +2,7 @@ pub mod admin;
 pub mod api;
 pub mod auth;
 pub mod cli;
+pub mod connect;
 pub mod crypto;
 pub mod error;
 pub mod fanout;
@@ -192,9 +193,11 @@ pub fn spawn_purge(app: state::AppState) {
                 let _ = feed::purge(&c);
                 signin::purge(&c, at);
                 places::purge(&c, at);
-                let gone = mac::purge(&c, at);
+                let dir = mac::blob_dir(&a);
+                let mut gone = mac::purge(&c, at);
+                gone.extend(mac::stray_files(&c, &dir, at));
                 for id in gone {
-                    let _ = std::fs::remove_file(mac::blob_dir(&a).join(id));
+                    let _ = std::fs::remove_file(dir.join(id));
                 }
             })
             .await;

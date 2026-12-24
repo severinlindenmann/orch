@@ -35,6 +35,13 @@ ACT_VERBS = (
     "restored",
     "undo-address",
     "keep-address",
+    # the encrypted copy's card (safecopy.py); copy-code only through the dashboard's own route
+    "copy-places",
+    "copy-on",
+    "copy-off",
+    "copy-now",
+    "copy-code",
+    "copy-written",
 )
 
 
@@ -90,19 +97,45 @@ def copy_line(c):
     return line
 
 
+def copy_soon(root):
+    """The background loop looks now: True when it runs."""
+    from . import loop, service
+
+    service.set_idle(root, False)
+    if service.running_pid(root) is None:
+        return service.ensure_running(root) is not None
+    loop.wake_up(root)
+    return True
+
+
+def copy_on(root, folder):
+    """(status, does the background loop run and make the first copy?)"""
+    from . import safecopy
+
+    result = safecopy.turn_on(root, folder)
+    safecopy.ask_now(root)  # also when the same folder was chosen again: a fresh copy, at once
+    return result, copy_soon(root)
+
+
+def copy_off(root):
+    from . import loop, safecopy, service
+
+    result = safecopy.turn_off(root)
+    if (DEFAULTS | read(root, "settings"))["mode"] == "off":
+        service.set_idle(root, True)
+        if service.running_pid(root):
+            loop.wake_up(root)  # nothing left to do: it ends
+    return result
+
+
 def _copy(root, args):
     """`orch sync copy ...`: (result for --json, the line a person reads)."""
     import getpass
 
-    from . import loop, safecopy, service
+    from . import safecopy
 
     if args.what == "on":
-        result = safecopy.turn_on(root, args.folder)
-        service.set_idle(root, False)
-        if running := service.running_pid(root) is not None:
-            loop.wake_up(root)
-        else:
-            running = service.ensure_running(root) is not None
+        result, running = copy_on(root, args.folder)
         first = (
             "The first copy is made in the background."
             if running
@@ -110,16 +143,17 @@ def _copy(root, args):
         )
         return result, f"{first}\n{copy_line(result)}"
     if args.what == "off":
-        result = safecopy.turn_off(root)
-        if (DEFAULTS | read(root, "settings"))["mode"] == "off":
-            service.set_idle(root, True)
-            if service.running_pid(root):
-                loop.wake_up(root)  # nothing left to do: it ends
-        return result, "The encrypted copy is off. What was copied stays in its folder."
+        return copy_off(root), "The encrypted copy is off. What was copied stays in its folder."
     if args.what == "now":
         result = safecopy.run(root)
         return result, copy_line(result)
     if args.what == "code":
+        from orch import tickets
+
+        if tickets.agent_tool():
+            raise repo.Refused(
+                "The recovery code is for the person only. Ask them to open Settings, Backup and press Show code."
+            )
         if not sys.stdout.isatty():  # never into a log, a chat or a file
             raise repo.Refused(
                 "The recovery code is only shown in a terminal. Run it there yourself: orch sync copy code"
@@ -142,9 +176,35 @@ def _copy(root, args):
             text += f" Damaged or not possible here: {', '.join(r['failed'][:5])}" + (
                 f" and {len(r['failed']) - 5} more." if len(r["failed"]) > 5 else "."
             )
-        return r, text + " See them: orch ticket list"
+        if r["starter_removed"]:
+            text += " The unused starter task made way for them."
+        return r, f"{text}\n{set_again(root, r)}\nSee them: orch ticket list"
     result = safecopy.status(root)
     return result, copy_line(result)
+
+
+def set_again(root, r):
+    """What a restore can't bring back, said after it (ORCH-5202)."""
+    from orch import config
+
+    lines = [
+        "Set again on this computer (the copy does not hold them):",
+        "- settings: your AI tool, the workspace name, the add-ons and their choices",
+    ]
+    if r["code"] and r["code"] != config.workspace_code(root):
+        lines.append(
+            f"- the ticket code, so new tickets go on as {r['code']}: orch config set workspace.code {r['code']}"
+        )
+    lines += [
+        "- logins and keys",
+        "- the encrypted copy: orch sync copy on <folder>. It gets a new recovery code, write that one down.",
+        "Spaces and your private notes are not in the copy either.",
+    ]
+    if r["synced"]:
+        lines.append(
+            'History: this workspace was synced before. Lines orch can\'t prove are your own stay "not verified here".'
+        )
+    return "\n".join(lines)
 
 
 def status_line(s):
@@ -436,6 +496,22 @@ def apply_set(
     return settings, notice
 
 
+def now_text(root, settings, result):
+    """`orch sync now` for a person: one plain sentence for how the pass ended, then the next step."""
+    from .pause import verified_pause
+
+    error = result.get("last_error")
+    if result.get("woken"):
+        return "Sync runs now in the background.\nNext: orch sync status"
+    if error:
+        return f"Not synced: {problems.status_line(error) or error}\nNext: orch sync status"
+    if verified_pause(root, result):
+        return "Not synced: sync is paused and needs you.\nNext: orch needs"
+    if settings["mode"] == "off":
+        return "Sync is off here: nothing was synced.\nNext: orch sync set --mode local"
+    return "Synced.\nNext: orch sync status"
+
+
 def status_result(root, settings):
     """`orch sync status --json`: the settings with the loop's and the last step's facts."""
     from . import loop, safecopy, service
@@ -449,6 +525,7 @@ def status_result(root, settings):
         **settings,
         "interval": loop.minutes(settings),
         "running": bool(pid),
+        "pid": pid,  # the verified loop: the update restarts a service only when its own status names it (ORCH-5340)
         "remote_allowed": remote_allowed(),
         **{k: state.get(k) for k in ("last_ok", "ahead", "behind")},
         "last_try": info.get("last_try"),
@@ -661,19 +738,19 @@ def main(argv=None):
                         result = read(root, "state")
                         if info.get("last_error"):  # the pass itself failed (the loop's own catch-all)
                             result["last_error"] = info["last_error"]
-                        print(json.dumps(result) if args.json else str(result))
+                        print(json.dumps(result) if args.json else now_text(root, settings, result))
                         return 2 if result.get("last_error") else 0
                     time.sleep(NOW_POLL)
                 if service.running_pid(root):
                     result = {"woken": True}
-                    print(json.dumps(result) if args.json else "Sync runs now in the background.")
+                    print(json.dumps(result) if args.json else now_text(root, settings, result))
                     return 0
             loop.note(root, last_try=loop.iso(time.time()))
             result = run_once(root, "manual")
-            # status shows the loop's own error first: an old one must not outlive this pass (its error, if any,
-            # is in state.json now)
-            loop.note(root, last_error=None)
-            print(json.dumps(result) if args.json else str(result))
+            # status shows the loop's own error first: an old one must not outlive this pass. Its own error is in
+            # state.json now, or (a pass that could not save its state) noted here
+            loop.note(root, last_error=loop.unsaved_error(root, result))
+            print(json.dumps(result) if args.json else now_text(root, settings, result))
             return 2 if result.get("last_error") else 0
         elif args.cmd == "look-again":  # ORCH-3868: drop a pause (or a fixed storage problem) and check again
             from .act import look_again

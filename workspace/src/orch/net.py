@@ -5,9 +5,11 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import http.client
 import io
 import json
 import os
+import selectors
 import socket
 import ssl
 import sys
@@ -79,7 +81,63 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # the 3xx comes back as an HTTPError: an answer, never followed
 
 
+class _EarlyAnswer:
+    """A server that refuses a big upload (no room left, too big) answers and hangs up while the body is still
+    being sent. Its answer is read then, not "can't be reached" said (ORCH-5204)."""
+
+    _cut = False
+
+    def send(self, data):
+        if self._cut:
+            return
+        try:
+            super().send(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ssl.SSLEOFError):
+            if not self.sock or not self._sent:
+                raise
+            self._cut = True
+        self._sent = True
+
+    _sent = False  # the head went out: only then can there be an answer
+
+
+STEP = 64 * 1024
+
+
+class _EarlyHTTP(_EarlyAnswer, http.client.HTTPConnection):
+    def send(self, data):
+        # Windows drops an answer nobody read yet when the server hangs up: look for it every 64 KB
+        # (a whole piece, 1 MB, is long enough to miss it). Not over TLS: bytes arrive there anyway.
+        if not self._sent:
+            return super().send(data)
+        view = memoryview(data)
+        with selectors.DefaultSelector() as s:
+            s.register(self.sock, selectors.EVENT_READ)
+            for at in range(0, len(view), STEP):
+                self._cut = self._cut or bool(s.select(0))
+                if self._cut:
+                    return
+                super().send(view[at : at + STEP])
+
+
+class _EarlyHTTPS(_EarlyAnswer, http.client.HTTPSConnection):
+    pass
+
+
+class _BigHTTP(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_EarlyHTTP, req)
+
+
+class _BigHTTPS(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_EarlyHTTPS, req, context=self._context)
+
+
 def _open(req, timeout, redirects: bool):
+    if hasattr(req.data, "size"):  # a body sent piece by piece (publish.Sealed): never redirected
+        opener = urllib.request.build_opener(_NoRedirect, _BigHTTP, _BigHTTPS(context=_tls()))
+        return opener.open(req, timeout=timeout)
     if redirects:
         return urllib.request.urlopen(req, timeout=timeout, context=_tls())
     opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=_tls()))
@@ -149,6 +207,12 @@ def call(
     if isinstance(body, dict):
         data = json.dumps(body).encode("utf-8")
         hdrs.setdefault("Content-Type", "application/json")
+    elif hasattr(
+        body, "size"
+    ):  # sent piece by piece: the time limit counts per piece, not for the whole body
+        data = body
+        hdrs.setdefault("Content-Type", "application/octet-stream")
+        hdrs["Content-Length"] = str(body.size)
     elif body is not None:
         data = body
         hdrs.setdefault("Content-Type", "application/octet-stream")
@@ -351,17 +415,23 @@ def auth_headers(cfg: dict) -> dict:
     return _with_version({"X-Orch-Workspace": cfg["workspace"], "Authorization": f"Bearer {cfg['token']}"})
 
 
+def ensure_init(root: Path) -> None:
+    from orch import harness
+    from orch import init as init_mod
+
+    sk = root / ".agents" / "skills" / "orch"
+    if not (harness.is_link(sk) or sk.is_dir()):  # a link is not traversed (WinError 448, #438)
+        init_mod.init(root)
+
+
 def connect_service(root: Path, name: str, skill: str, url: str, workspace: str, token: str, prefix: str):
     """Shared part of `orch publish|relay connect`: init if needed, check token, save."""
-    from orch import harness, look, skillrender, skills
-    from orch import init as init_mod
+    from orch import look, skillrender, skills
 
     url = clean_url(url)
     if not token.startswith(prefix):
         raise Refused(f"That token does not look right (it starts with {prefix}).")
-    sk = root / ".agents" / "skills" / "orch"
-    if not (harness.is_link(sk) or sk.is_dir()):  # a link is not traversed (WinError 448, #438)
-        init_mod.init(root)
+    ensure_init(root)
     hdrs = _with_version({"X-Orch-Workspace": workspace, "Authorization": f"Bearer {token}"})
     _, who = call_json("GET", url + "/v1/whoami", hdrs, timeout=30)
     write_json(secrets_dir(root) / f"{name}.json", {"url": url, "workspace": workspace, "token": token}, True)

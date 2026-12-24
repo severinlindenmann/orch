@@ -29,6 +29,11 @@ computers.seal_ms
 computers.sign_key
 computers.signed_in_at
 computers.ticked
+connect_codes.expires_at
+connect_codes.hash
+connect_codes.moves
+connect_codes.used_hash
+connect_codes.workspace
 creds.name
 creds.value
 fan_chats.at
@@ -422,6 +427,7 @@ signin_flows.id
 signin_flows.nonce
 signin_flows.person
 signin_flows.return_to
+signin_flows.site
 signin_flows.state
 signin_flows.step
 signin_flows.workspace
@@ -446,10 +452,12 @@ skills.head
 skills.name
 skills.version
 sub_deliveries.at
+sub_deliveries.fails
 sub_deliveries.n
 sub_deliveries.ok
 sub_deliveries.seq
 sub_deliveries.status
+sub_deliveries.stopped
 sub_deliveries.sub
 sub_deliveries.via
 sub_deliveries.what
@@ -516,6 +524,7 @@ webhooks.verify
 webhooks.workspace
 workspaces.color
 workspaces.created_at
+workspaces.dashboard_more
 workspaces.dashboard_url
 workspaces.description
 workspaces.description_by

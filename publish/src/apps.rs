@@ -220,7 +220,7 @@ fn extract(bytes: &[u8], dir: &FsPath) -> ApiResult<PathBuf> {
             return Err(ApiError::invalid("The bundle has an unsafe path."));
         }
     }
-    if std::env::var("ORCH_PUBLISH_SANDBOX").is_ok_and(|v| v == "systemd" || v == "container") {
+    if crate::runner::sandboxed() || container_mode() {
         crate::runner::prep_perms(dir);
     }
     if dir.join("app.toml").is_file() {
@@ -422,7 +422,12 @@ async fn start_and_check(
     } else {
         None
     };
+    let ops = db::app_ops(&st.db.lock().unwrap(), name).unwrap_or_default();
     let mut spec = Spec {
+        limits: crate::runner::Limits {
+            memory_mb: ops.memory_mb,
+            cpu_milli: ops.cpu_milli,
+        },
         stack: m.stack.clone(),
         image,
         dir: dir.to_path_buf(),
@@ -845,6 +850,9 @@ async fn deploy_inner(
             }
         }
     }
+    // an app the operator keeps awake or backs up does not expire (ORCH-5269)
+    let expires_at =
+        db::get_app(&st.db.lock().unwrap(), name)?.map_or(expires_at, |a| a.expires_at);
     // files of older versions in S3 go; the new version's big files move in the background (ORCH-4026)
     let _ = db::s3_drop(&st.db.lock().unwrap(), "app", name, Some(&row.code_dir));
     crate::bigfiles::nudge(st);
@@ -981,6 +989,7 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
         "domain": crate::domains::of_app(st, &a.name, &a.workspace),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     });
+    v["ops"] = crate::backup::ops_json(st, &a.name, &a.workspace);
     // what is on the publish disk and what is in S3, only while big files go to S3 (ORCH-4026)
     if let Some(s) = crate::bigfiles::app_storage(st, a) {
         v["storage"] = s;
@@ -1033,7 +1042,7 @@ pub async fn env_change(
 }
 
 /// (re)starts the stored version of an app. Caller holds app_lock.
-async fn start_existing(st: &State, a: &AppRow) -> &'static str {
+pub(crate) async fn start_existing(st: &State, a: &AppRow) -> &'static str {
     st.runner.stop(&a.name).await;
     st.sleep.sleeping.lock().unwrap().remove(&a.name);
     st.sleep.cooldown.lock().unwrap().remove(&a.name);
@@ -1095,11 +1104,27 @@ pub async fn restart(st: &State, name: &str, owner: Option<&str>) -> ApiResult<V
     Ok(json!({"name": name, "status": status}))
 }
 
+/// Ends the app's process, awake or asleep. Caller holds app_lock and writes the row.
+pub(crate) async fn halt(st: &State, name: &str) {
+    st.runner.stop(name).await;
+    st.sleep.sleeping.lock().unwrap().remove(name);
+}
+
+/// The lock of one app's wake (see `wake`), taken before `app_lock`: no start on a request while it is held.
+pub(crate) fn wake_lock(st: &State, name: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    st.sleep
+        .wake
+        .lock()
+        .unwrap()
+        .entry(name.to_string())
+        .or_default()
+        .clone()
+}
+
 pub async fn stop(st: &State, name: &str, owner: Option<&str>) -> ApiResult<Value> {
     let _g = st.app_lock.lock().await;
     let mut a = locked_app(st, name, owner)?;
-    st.runner.stop(name).await;
-    st.sleep.sleeping.lock().unwrap().remove(name);
+    halt(st, name).await;
     a.status = "stopped".into();
     db::put_app(&st.db.lock().unwrap(), &a, &util::now())?;
     Ok(json!({"name": name, "status": "stopped"}))
@@ -1120,6 +1145,8 @@ pub async fn remove(st: &State, name: &str) {
     st.sleep.activity.lock().unwrap().remove(name);
     st.sleep.cooldown.lock().unwrap().remove(name);
     st.sleep.wake.lock().unwrap().remove(name);
+    st.care.starts.lock().unwrap().remove(name);
+    st.care.ended.lock().unwrap().remove(name);
     if container_mode() {
         crate::runner::remove_images(name, None).await;
     }
@@ -1222,6 +1249,11 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
         let c = st.db.lock().unwrap();
         db::put_app(&c, &row, &util::now())?;
         db::delete_domain_of(&c, &a.name)?;
+        // its backups go with the app (ORCH-5269); those of an earlier owner of the name do not
+        c.execute(
+            "UPDATE app_backups SET workspace=?3 WHERE app=?1 AND workspace=?2",
+            [&a.name, &a.workspace, &dest.id],
+        )?;
     }
     tracing::info!(app = %a.name, from = %a.workspace, to = %dest.id, "app moved to another workspace (admin)");
     Ok(out)
@@ -2256,10 +2288,16 @@ pub async fn sleep_sweep(st: &State) {
     if st.cfg.idle_secs == 0 {
         return;
     }
-    let apps = db::all_apps(&st.db.lock().unwrap()).unwrap_or_default();
+    let (apps, awake) = {
+        let c = st.db.lock().unwrap();
+        (
+            db::all_apps(&c).unwrap_or_default(),
+            db::ops_apps(&c, "awake").unwrap_or_default(),
+        )
+    };
     for a in apps
         .into_iter()
-        .filter(|a| a.status == "running" && a.stack != "static")
+        .filter(|a| a.status == "running" && a.stack != "static" && !awake.contains(&a.name))
     {
         let taken;
         let due = |st: &State| -> bool {
@@ -2295,6 +2333,70 @@ pub async fn sleep_sweep(st: &State) {
             st.runner.stop_taken(p).await;
         }
         tracing::info!("app {} sleeps (idle)", a.name);
+    }
+}
+
+/// Seconds before the next start of an app that keeps ending: 30, 60, 120 ... at most 10 minutes.
+fn start_pause(tries: u32) -> Duration {
+    Duration::from_secs(if tries == 0 {
+        0
+    } else {
+        (30u64 << (tries - 1).min(5)).min(600)
+    })
+}
+
+/// Apps the operator keeps awake (ORCH-5269): starts each one that should run and does not (server start, asleep
+/// when the setting came, ended by itself), with growing pauses while it keeps ending.
+pub async fn keep_awake(st: &State) {
+    let names = db::ops_apps(&st.db.lock().unwrap(), "awake").unwrap_or_default();
+    for name in names {
+        let next = st.care.starts.lock().unwrap().get(&name).copied();
+        if st.runner.is_alive(&name) {
+            // ten good minutes: the next end starts at the short pause again
+            if next.is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(600)) {
+                st.care.starts.lock().unwrap().remove(&name);
+            }
+            continue;
+        }
+        if next.is_some_and(|(n, t)| t.elapsed() < start_pause(n)) {
+            continue;
+        }
+        {
+            let _g = st.app_lock.lock().await;
+            // again under the lock: stopped, deleted, or being started by someone else
+            let row = db::get_app(&st.db.lock().unwrap(), &name);
+            if !matches!(row, Ok(Some(r)) if r.status == "running" && r.stack != "static")
+                || st.runner.is_alive(&name)
+            {
+                continue;
+            }
+            if let Some(why) = st.runner.exit_code(&name) {
+                tracing::warn!(app = %name, "an app that must stay awake ended by itself ({why}), starting it again");
+                let why = if why == "exit code 137" {
+                    "stopped by force, often because its memory was full".to_string()
+                } else {
+                    why
+                };
+                st.care
+                    .ended
+                    .lock()
+                    .unwrap()
+                    .insert(name.clone(), (util::now(), why));
+            }
+            // the start is a wake: it holds the global lock only for moments
+            st.sleep.sleeping.lock().unwrap().insert(name.clone());
+            st.sleep.cooldown.lock().unwrap().remove(&name);
+            let mut g = st.care.starts.lock().unwrap();
+            let e = g.entry(name.clone()).or_insert((0, Instant::now()));
+            *e = (e.0.saturating_add(1), Instant::now());
+        }
+        if wake(st, &name).await.is_err() {
+            // shown as failed, not as asleep; the next look tries again
+            let _g = st.app_lock.lock().await;
+            if !st.runner.is_alive(&name) {
+                st.sleep.sleeping.lock().unwrap().remove(&name);
+            }
+        }
     }
 }
 
@@ -2372,14 +2474,7 @@ impl Drop for Reserved {
 /// Starts a sleeping app for a request. One wake per app at a time (others wait for it), at most 4 wakes at once.
 /// The global app_lock is only taken briefly (re-check before, commit after), never during the start.
 async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
-    let lock = st
-        .sleep
-        .wake
-        .lock()
-        .unwrap()
-        .entry(name.to_string())
-        .or_default()
-        .clone();
+    let lock = wake_lock(st, name);
     let _w = lock.lock().await;
     let t0 = Instant::now();
     // a failed wake is not retried for 30 s

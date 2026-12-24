@@ -26,8 +26,9 @@ use axum::{Json, Router};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-/// A hand-over id works this long after the sign-in (the longest a dashboard's relay session lives).
-pub const HANDOVER_SECS: i64 = 30 * 86400;
+/// A hand-over id works this long after the sign-in: the longest a dashboard session lives while it is used
+/// (`CAP_DAYS` in workspace/src/orch/dashlogin.py; keep both the same, ORCH-5435).
+pub const HANDOVER_SECS: i64 = 180 * 86400;
 /// The local port a workspace may send (`X-Orch-Local-Port`).
 pub const PORT_MIN: i64 = 1024;
 pub const PORT_MAX: i64 = 65535;

@@ -2,7 +2,8 @@
 
 Python files (the CLI and the add-ons print what they hold) count every string literal except docstrings and
 lowercase keys, flags and patterns kept for data compatibility (`"proof"`, `"--proof-target"`, `"a|b|proof"`).
-"proof" is also caught in lowercase ("No proof yet"); the screen word is Evidence.
+"proof", "agent", "approval" and "stuck" are also caught in lowercase ("No proof yet"), and "phone link" (Relay) in any
+case, also as a whole string of its own (ORCH-4857).
 
 Today's hits are listed in wording_allowlist.json (file -> word -> count), so the test is green now and every new hit fails.
 `python brand/tests/test_wording.py` prints the todo list (all current hits) for the lanes that own those files.
@@ -39,7 +40,9 @@ WORD = re.compile(
 )
 # lowercase never-words that are only ever the screen word in a sentence; a key-like neighbour (proof-chip,
 # task_proof, proof.js) is code, not text
-LOWER = re.compile(r"(?<![A-Za-z_.-])(proofs?|agents?)(?![A-Za-z_:-]|\.\w)")
+LOWER = re.compile(r"(?<![A-Za-z_.=-])(proofs?|agents?|approvals?|stuck)(?![A-Za-z_:-]|\.\w)")
+# the relay add-on is Relay on screen (ORCH-2166); two words, so any case is text and never a key
+PHONE_LINK = re.compile(r"(?<![A-Za-z-])phone links?(?![A-Za-z])", re.IGNORECASE)
 # a string with no space made of lowercase key characters is a data key, flag, class or pattern, not text
 KEYLIKE = re.compile(r"[a-z0-9_.:/|\\-]*")
 
@@ -121,7 +124,7 @@ def never_words(text: str) -> list[str]:
     """The never-words in one piece of shown text (a string's content, quotes allowed around it)."""
     if KEYLIKE.fullmatch(text.strip("\"'`")):
         return []
-    return WORD.findall(text) + LOWER.findall(text)
+    return WORD.findall(text) + LOWER.findall(text) + [w.lower() for w in PHONE_LINK.findall(text)]
 
 
 def py_strings(source: str) -> list[str]:
@@ -206,6 +209,31 @@ def todo() -> str:
     return "\n".join(lines) or "(none)"
 
 
+# ORCH-5420: docs/wording.md says Replace (never Rotate), Try again (never Retry) and Confirm (never Approve).
+# Quoted text only: a string of lowercase key characters (a test id, an address, an activity kind) is not on screen.
+OLD_ACTION = re.compile(r"\bRotat(?:e|ed|ing)\b|\b[Rr]etry(?:ing)?\b|\bApprove publishing\b|\byour approval\b")
+QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
+
+
+def old_action_words(text: str) -> list[str]:
+    strings = (m.group()[1:-1] for m in QUOTED.finditer(text))
+    # a test id with a value in it ("sorted-retry-\\(id)") is a key too
+    return [s for s in strings if not KEYLIKE.fullmatch(re.sub(r"\\\([^)]*\)", "", s)) and OLD_ACTION.search(s)]
+
+
+def test_relay_feeds_and_phone_say_replace_try_again_and_confirm():
+    assert old_action_words("button('Rotate link') toast('Retry requested') Button(\"Retry\")") == ["Rotate link", "Retry requested", "Retry"]
+    assert old_action_words("'/push/retry' 'rotated' \"receipt-retry\" 'Try again'") == []
+    portal = (ROOT / "relay/web/portal.html").read_text(encoding="utf-8")
+    # the page about signatures themselves keeps its words
+    feeds = portal[portal.index("// ---------- subscribers ----------") :]
+    found = {"relay/web/portal.html": old_action_words(feeds)}
+    for p in sorted((ROOT / "mobile/OrchMobile").rglob("*.swift")):
+        code = "\n".join(line for line in p.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("//"))
+        found[p.relative_to(ROOT).as_posix()] = old_action_words(code)
+    assert {f: w for f, w in found.items() if w} == {}
+
+
 if __name__ == "__main__":
     if "--write-allowlist" in sys.argv:
         ALLOWLIST.write_text(json.dumps({r: dict(c) for r, c in hits().items()}, indent=1, sort_keys=True) + "\n")
@@ -236,6 +264,16 @@ def test_confirm_words_replace_the_old_ones():
 def test_agent_is_a_never_word_the_screen_word_is_helper():
     assert never_words("Starts agent runs") == ["agent"] and never_words("Your Agent proposes") == ["Agent"]
     assert never_words("Starts helper runs") == [] and never_words("agent:claude") == []
+
+
+def test_phone_link_approval_and_stuck_are_caught_in_sentences():
+    """ORCH-4857: the screen words are Relay, your OK and Blocked."""
+    assert never_words("Live on phone link") == ["phone link"] == never_words("'phone link'") == never_words("Phone link")
+    assert never_words("Waiting for approval") == ["approval"] and never_words("' approval'") == ["approval"]
+    assert never_words("ORCH-12 is stuck. ") == ["stuck"]
+    assert never_words("Live on Relay, waiting for your OK, ORCH-12 is blocked. your own-phone links") == []
+    # keys, addresses and states kept for the files are code, not text
+    assert never_words("waiting_approval") == never_words("stuck") == never_words("#tickets?view=stuck") == []
 
 
 def test_addon_texts_are_word_checked():

@@ -31,6 +31,11 @@ is almost full, choose **Start a fresh chat**; the helper can read the chat you 
 Passwords: a password or key that a helper made is not written in the chat text. You get a card with **Copy** and
 **Show** instead.
 
+What you or a helper write in a chat or a question is saved as written: orch does not check it for passwords, so a
+link or a key in a message never stops it. On the way to a phone a password in it is shown as `[hidden]`, and a
+ticket made from such a chat leaves that line out. Ticket texts, evidence, files, sends to other workspaces and
+publish are still checked, and `orch ask` still refuses a question that asks a person for a password.
+
 With a connected relay, your paired phones get the chat too. Without one, it stays on this computer.
 
 ## What the Chat helper may do
@@ -117,7 +122,11 @@ Texts, files, mail and calls that reach the workspace are listed here with the t
 | `orch chat daily --post` | write yesterday's card in Chat, once (the automation add-on does this) | Both | no |
 
 Guessing is off until a person turns it on with `orch config set workflow.sort suggest`. A guess costs a small model call, with at most 200 items or 1 USD a day.
-Nothing moves by itself unless a person also lists a source in `workflow.sort_on`. The points command does nothing
+Nothing moves by itself unless a person also turns a source on: Settings > Inbox, `orch inbox sort <source>... on|off
+[--sure 80]`, or `workflow.sort_on`. Any source can be turned on at once. For mail, website forms (webhook) and tool
+items the rule is "Only a clear booking code": an item goes to a ticket by itself only when a code of 6 or more
+capital letters and digits stands on exactly one open ticket; a ticket key, a plain number or the model's guess stays
+a proposal. Turning on a source from outside says once that a sender can be faked. The points command does nothing
 while guessing is off.
 
 The file for `points` looks like `{"id", "title", "transcript": [{"who", "at", "text"}], "link"}` (`link` is optional).

@@ -1,3 +1,11 @@
+app_backups.app
+app_backups.created_at
+app_backups.id
+app_backups.local
+app_backups.note
+app_backups.s3
+app_backups.size
+app_backups.workspace
 app_domains.added_at
 app_domains.app
 app_domains.checked_at
@@ -7,6 +15,14 @@ app_domains.proof_checked_at
 app_domains.proof_misses
 app_domains.verified_at
 app_domains.workspace
+app_ops.app
+app_ops.awake
+app_ops.backup
+app_ops.backup_error
+app_ops.backup_since
+app_ops.backup_tried
+app_ops.cpu_milli
+app_ops.memory_mb
 apps.about
 apps.cap_nonce
 apps.code_dir
@@ -26,6 +42,7 @@ apps.workspace
 files.created_at
 files.expires_at
 files.id
+files.raw_name
 files.size
 files.stored
 files.workspace

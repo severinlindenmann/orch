@@ -1406,7 +1406,7 @@ final class AppModel {
         settings = TapRules.applied(patch, to: settings)
         do { settings = try await client.updateSettings(patch); message = nil; tapProblem = nil }
         catch {
-            settings = before
+            settings = TapRules.takenBack(patch, from: settings, to: before)
             tapFailed(error, TapRules.settingNotSaved) { [weak self] in await self?.updateSettings(patch) }
         }
     }
@@ -1805,6 +1805,19 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)
         held = [:]; notValid = [:]; verdicts.clear(); credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
         pairedWorkspaces = []; lastUpdated = nil; message = nil; transportDown = false; tab = .chats; phase = .onboarding
+        forgetWaiting()
+    }
+
+    /// What waited or was asked under the old pairing: Inbox actions in their undo window (they were still sent when it
+    /// ended, and showed again over the next pairing's Inbox), "asked a moment ago" (the next pairing did not ask a
+    /// ticket for its page, a workspace for its Inbox, or let an Add be tried), a tap's Try again, and which ticket was
+    /// open last.
+    private func forgetWaiting() {
+        for t in inboxTimers.values { t.cancel() }
+        inboxTimers = [:]; inboxPending = []; inboxLoadAsked = [:]
+        ticketLoads = [:]; ticketLoadAsked = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil
+        UserDefaults.standard.removeObject(forKey: Self.shareLastOpenKey)
+        UserDefaults.standard.removeObject(forKey: NewTopicRules.lastWorkspaceKey)
     }
 
     /// A plain line under the list for a failed v2 send (ORCH-2600), announced like every other error.

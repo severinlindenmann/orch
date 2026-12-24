@@ -95,7 +95,7 @@ pub async fn sweep(st: &State) {
 const LEFTOVER_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// ORCH-5032: removes what a restart mid-work left behind, which nothing else finds: version folders of a deploy
-/// that never switched (up to 500 MB each) and uploads with no row. Only at start, before any request is taken,
+/// that never switched (up to 500 MB each) and stored files with no row (`.part` uploads: `files::remove_parts`). Only at start, before any request is taken,
 /// so no deploy or upload runs. It deletes only what the database clearly does not name:
 /// - nothing at all when the database has no workspace (a new or lost one, while the folders are still there);
 /// - nothing of an app whose row names a folder that is not there (an older database, or a moved apps folder).
@@ -132,7 +132,7 @@ pub async fn leftovers_at_start(st: &State, now: std::time::SystemTime) -> (usiz
             .ok()
             .and_then(|m| now.duration_since(m).ok())
             .is_some_and(|age| age > LEFTOVER_AFTER);
-        // `f_<id>` is a stored file, `f_<id>.<random>.tmp` a replace that did not finish
+        // `f_<id>` is a stored file, `f_<id>.<random>.tmp` what an older version's cut-off replace left
         if !meta.is_file() || !name.starts_with("f_") || !old {
             continue;
         }
