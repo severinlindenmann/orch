@@ -347,7 +347,8 @@ def _person_owner(t: dict) -> bool:
 
 def _held_by_person(root: Path, tid: str) -> bool:
     with contextlib.suppress(Exception):
-        return runs_live._held_path(root, tid).exists()
+        mark = runs_live._held_mark(root, tid)  # a stop no run followed, or one that still holds input
+        return mark is not None and (mark.get("ran") is not True or bool(mark.get("ids")))
     return False
 
 
