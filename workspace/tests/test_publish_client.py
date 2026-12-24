@@ -1290,6 +1290,22 @@ def test_app_deploy_with_a_secret_inside_goes_up(proj, run, pub):
     assert pub.apps
 
 
+def test_app_deploy_names_the_files_it_left_out_and_the_next_step(proj, run, pub):
+    """ORCH-5479: an app went up without its secrets.py and nothing said so."""
+    connect(run, pub)
+    app = make_app(proj)
+    (app / "secrets.py").write_text("X = 1\n")
+    code, out, err = run("publish", "app", str(app))
+    assert code == 0, (out, err)
+    assert "secrets.py" not in tarfile.open(fileobj=io.BytesIO(pub.apps["weekly-report"]["tar"])).getnames()
+    assert "Left out (look like secrets): secrets.py" in out
+    assert "rename it" in out and "orch publish env set weekly-report NAME" in out
+    assert json.loads(run("publish", "app", str(app), "--json")[1])["skipped"] == ["secrets.py"]
+    (app / "secrets.py").unlink()
+    code, out, _ = run("publish", "app", str(app))
+    assert code == 0 and "Left out" not in out
+
+
 def test_replace_with_a_secret_inside_goes_through(proj, run, pub):
     connect(run, pub)
     (proj / "a.txt").write_text("fine")

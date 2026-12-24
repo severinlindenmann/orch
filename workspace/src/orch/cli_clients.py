@@ -788,7 +788,13 @@ def _run_publish(args, root: Path, out) -> None:
             args,
             r,
             "Secret check passed. Nothing was uploaded."
-            + (f"\nLeft out (look like secrets): {', '.join(r['skipped'])}" if r.get("skipped") else ""),
+            + (
+                publish.app_left_out(r.get("skipped") or [], r["name"])
+                if r["kind"] == "app"
+                else f"\nLeft out (look like secrets): {', '.join(r['skipped'])}"
+                if r.get("skipped")
+                else ""
+            ),
         )
     elif sub == "file" and args.raw:
         _run_raw(args, root, out)
@@ -854,7 +860,7 @@ def _run_publish(args, root: Path, out) -> None:
             args,
             r,
             f"Deployed {r['name']} ({word}, {publish.describe(r)}), {_exp(r['expires_at'])}. "
-            f"Open this link:\n{r['link']}{note}",
+            f"Open this link:\n{r['link']}{note}{publish.app_left_out(r.get('skipped') or [], r['name'])}",
         )
     elif sub == "new":
         r = templates.create(args.stack, args.store, Path(args.folder), lang=args.lang)
