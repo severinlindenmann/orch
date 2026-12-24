@@ -675,17 +675,22 @@ def _check(root: Path, st: dict, m: dict, env, keys: dict[str, list[bytes]], now
     return s
 
 
+LATE = "expired"  # _try_hint: the listed key signed it, but its hour is over
+
+
 def _try_hint(root: Path, st: dict, m: dict, env, peer: str, now_ms: int, me: str) -> str | None:
-    """A key not accepted: does it verify with the key the relay lists for `peer`? Returns the held reason, or
-    None (then it is refused)."""
+    """A key not accepted: does it verify with the key the relay lists for `peer`? Returns the held reason,
+    LATE (then it is refused as expired), or None (then it is refused as an unknown key)."""
     hint = _hint_key(root, peer)
     if hint is None:
         return None
+    c = st["contacts"].get(peer) or {}
     try:
         _check(root, st, m, env, {peer: [hint]}, now_ms, me)
-    except msgsig.SigError:
-        return None
-    c = st["contacts"].get(peer) or {}
+    except msgsig.SigError as e:
+        # a first contact signed with the listed key, only too late: refused as late like an accepted
+        # sender's, so the sender hears Not started (ORCH-5606); never for a changed key or a withdrawn contact
+        return LATE if e.code == "expired" and not c.get("keys") and not c.get("withdrawn") else None
     if c.get("withdrawn"):
         return "withdrawn"
     # ORCH-2154 (owner): every key change reads Changed, like the phone. The workspace cannot tell a change
@@ -960,6 +965,8 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
             if e.code != "unknown_key":
                 return _refuse(st, m, e.code, newer=e.newer)
             why = _try_hint(root, st, m, env, frm, now_ms, me)
+            if why == LATE:
+                return _refuse(st, m, "expired")
             if why is None and hold_unlisted:
                 return Verdict("held", NOT_LISTED, m, frm)
             if why is None:
@@ -1141,6 +1148,8 @@ def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
         else:
             f.unlink(missing_ok=True)
             notes.append({"id": x["id"], "result": v.kind, "why": v.code})
+            if only is not None and v.kind == "refused" and v.code == "expired":
+                notes[-1]["message"] = m  # the refresh tells its sender Not started (relay._after_release)
     return notes
 
 
