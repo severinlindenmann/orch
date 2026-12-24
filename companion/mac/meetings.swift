@@ -147,6 +147,13 @@ func writePrivate(_ dir: URL, _ name: String, _ data: Data) -> Bool {
     return rename(tmp.path, dir.appendingPathComponent(name).path) == 0
 }
 
+/// A name was found: transcript.md goes, so it is written again with it. One that is on a ticket or was sent stays as
+/// it is; a delivery that failed (delivery-problem.json) is neither (ORCH-5521).
+func dropUnnamedTranscript(_ dir: URL) {
+    for gone in ["delivered.json", "sent.json"] where readObject(dir.appendingPathComponent(gone), max: 4096) != nil { return }
+    try? FileManager.default.removeItem(at: dir.appendingPathComponent("transcript.md"))
+}
+
 final class Meetings {
     let home: URL
     var names: () -> [String: String] = { [:] }  // wanted id -> workspace name
@@ -190,9 +197,8 @@ final class Meetings {
                 // The calendar is looked at once per recording; a transcript not on a ticket yet is written again
                 // with the meeting's name and people.
                 if let secs = info["seconds"] as? Double, secs > 0,
-                   self.calendar?.look(dir, start: started, seconds: secs) == true,
-                   done == nil, (readObject(dir.appendingPathComponent("sent.json"), max: 4096)) == nil {
-                    try? FileManager.default.removeItem(at: dir.appendingPathComponent("transcript.md"))
+                   self.calendar?.look(dir, start: started, seconds: secs) == true {
+                    dropUnnamedTranscript(dir)
                 }
                 let named = readMeetingName(dir)
                 let sent = readObject(dir.appendingPathComponent("sent.json"), max: 4096)
@@ -500,6 +506,17 @@ func meetingsSelftest() -> Int {
     }
     if peopleWords(["A", "B", "C", "D", "E", "F"]) != "A, B, C, D and 2 more" || peopleWords([]) != nil {
         failed += 1; print("FAIL people line")
+    }
+    for (record, kept) in [("delivery-problem.json", false), ("delivered.json", true), ("sent.json", true)] {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("meet-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        _ = writePrivate(dir, "transcript.md", Data("# Teams call\n".utf8))
+        _ = writePrivate(dir, record, Data(#"{"v":1}"#.utf8))
+        dropUnnamedTranscript(dir)
+        if FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.md").path) != kept {
+            failed += 1; print("FAIL a name found with \(record) there: the transcript is \(kept ? "kept" : "written again")")
+        }
+        try? FileManager.default.removeItem(at: dir)
     }
     if transcriptMarkdown(["state": "waiting", "lines": []]) != nil { failed += 1; print("FAIL only a done transcript") }
     if clockOf(3725) != "1:02:05" { failed += 1; print("FAIL clock") }

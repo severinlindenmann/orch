@@ -413,7 +413,7 @@ def connect_code(root: Path, url: str, code: str) -> tuple[dict, str]:
     return done
 
 
-# Speech to text through the relay's one Deepgram key (relay-api.md: POST /v1/transcribe, workspace auth).
+# Speech to text through the relay's own service (relay-api.md: POST /v1/transcribe, workspace auth).
 # The key never comes here; the relay answers {text, language, duration}. Used by the dashboard's message box
 # (ORCH-696). Safari records audio/mp4, which the relay takes as audio/m4a.
 TRANSCRIBE_TYPES = {
