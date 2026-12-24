@@ -8,7 +8,7 @@ accepted by the owner on 7 Dec 2026; build plan ORCH-3383 to ORCH-3386). This co
 | Relay keys, the relay card, the code | ORCH-3383 | 1-4 (this version) |
 | Invite, hello, accept, codes match, pause, remove, block | ORCH-3384 | 5-8 |
 | Calls between partners (RFC 9421), sealed items, texts | ORCH-3385 | 9 |
-| Links between workspaces, the `fed` field | ORCH-3386 | later |
+| Links between workspaces | ORCH-3386 | 10 |
 
 Vectors: `vectors/relay-partners-v1.json` (section 9: its `fed` part), written by `scripts/gen_relay_partners_vectors.py` (expected results by
 hand, not by any implementation). Replayed by the relay (`relay/tests/partners_vectors.rs`) and by
@@ -203,6 +203,11 @@ notes only rise (`max(now, last + 1)`), so two clicks in one millisecond still a
 relay's answer only a short code (`a-z` and `_`, at most 40) is kept, never its free text. A state note is checked like an accept and must be **newer** than the last note from that
 partner (`409 stale` otherwise), so a replayed or reordered note changes nothing.
 
+A note or accept that did not arrive is **sent again** about every 10 minutes, for 7 days after the click
+(ORCH-3728, ORCH-5026), each time with a new time and signature: after no connection, no answer, `408`, `429`, any
+`5xx`, `401 clock`, or `409 wrong_state` (a pause that came before our accept). The accept goes first. Only the
+newest of pause and resume is sent again. Any other answer is final. The receiver needs nothing new for this.
+
 The block list keeps the key's hash for good: Remove, a new invite, either side inviting the other, or accepting
 their invite never lift it. A relay with a blocked key can connect again only with **new keys** (a new code),
 compared again on a call.
@@ -255,8 +260,8 @@ A text goes from a workspace of ours to a workspace of the partner in one **item
 **signed** by our relay (HTTP Message Signatures, RFC 9421, one fixed profile), the item is **sealed** to the
 partner's box key (HPKE, RFC 9180), and the answer is signed by the partner and bound to the call. TLS is never
 the trust: a proxy that ends TLS can neither read an item nor fake a call or an answer. Not in this part: files,
-questions, tasks, pull mode, receipts; which workspaces may talk (links) and the workspace signature inside the
-item are ORCH-3386, which also hands received texts to workspaces. Items arrive in **no particular order**
+questions, tasks, pull mode, receipts; which workspaces may talk (links), the workspace signature inside the
+item and how a text reaches its workspace are section 10. Items arrive in **no particular order**
 (batches, retries); `reply_to` names the item answered.
 
 ### 9.1 The signed call
@@ -331,7 +336,8 @@ are not signed (a stranger gets no signature from us). An answer that is not sig
   partner, another id or another box key.
 - The opened item is compact JSON read strictly (no duplicate keys), at most 64 KiB, exactly:
   `{"v":1,"type":"text","id","from":"ws_…@rl_…","to":"ws_…@rl_…","created_ms","reply_to":null|"fx_…","envelope":{…}}`.
-  `envelope` is the sending workspace's own signed message (`msgsig.md`), kept unchanged; ORCH-3386 checks it.
+  `envelope` is the sending workspace's own signed message (`msgsig.md`), kept unchanged and checked by 10.4.
+  `reply_to` is always `null` today: the message inside names what it answers.
 - Who sent an item is known per call (the relay signature); the workspace signature inside is what proves it
   later. Neither relay admin is kept out: each reads its own side (owner's choice C2).
 
@@ -346,12 +352,12 @@ are not signed (a stranger gets no signature from us). An answer that is not sig
 | `busy` | the inbox is full (10 000 items or 100 MB for this partner, 500 MB for all) | send again later |
 | `refused` + `error` | `bad_seal` (does not open), `bad_item`, `wrong_address` (from is not the partner's relay or to not ours), `type_not_allowed` (only `text` here), `too_old` (more than 7 days old or 5 minutes ahead) | final, log `refused` |
 
-Received items are kept 90 days, sealed at rest with the master key (AAD `fed_inbox|<relay id>|<item id>`).
+A stored item is an ordinary message of the receiving workspace (10.4), sealed at rest and kept like every other
+message. `busy` counts what the workspaces have not read yet.
 
 ### 9.5 Push and retries
 
-A text is sealed and stored in our outbox when it is queued (refused while the partner is not connected or
-paused). The pusher sends up to 50 items or 1 MiB per call, at once and then every 30 seconds for what is due,
+A text is sealed and stored in our outbox when it is queued (refused unless its link is live, 10.2). The pusher sends up to 50 items or 1 MiB per call, at once and then every 30 seconds for what is due,
 partners side by side, at most 40 calls per partner and round.
 
 | What came back | Then |
@@ -363,18 +369,128 @@ partners side by side, at most 40 calls per partner and round.
 
 Our own pause holds the outbox; texts for a partner that is removed or blocked are dropped (log `dropped`).
 **Try again now**: `POST /admin/api/partners/<id>/retry` (`orch-relay admin partners retry <id>`) makes every
-waiting text of that partner due now, and every given-up one younger than 7 days (older ones would be refused
-as `too_old`).
+waiting text of that partner due now. Given-up texts stay given up: their sender was told (10.5).
 
 ### 9.6 What the admin sees and the log
 
 `GET /admin/api/partners/<id>` adds `items`: `outbox_waiting`, `outbox_gave_up`, `inbox_items`. The partner log
 (section 8) gets one line per item on each side: time, partner, direction, `text`, from, to, size, result
-(`delivered`, `duplicate`, `refused`, `busy`, `gave_up`, `dropped`) and why; a failed call one line `deliver`.
+(`delivered`, `duplicate`, `refused`, `busy`, `gave_up`, `dropped`, `stopped`) and why; a failed call one line `deliver`.
 Of the items of one call that are not delivered, the first 5 get a line each and the rest one line together, so a
 partner cannot push other lines out of the log. Never the content. The CSV columns are `time,partner,direction,what,from,to,size,result,why`.
 
 ### 9.7 Storage
 
 `fed_nonces` (key hash, nonce; 15 minutes), `fed_seen` (relay id, item id, ciphertext hash; 14 days),
-`fed_inbox` (received items, sealed; 90 days), `fed_outbox` (sealed wire items with tries and next time).
+`fed_inbox` (one line per received item, never its text; 90 days), `fed_outbox` (sealed wire items with tries and next time).
+
+## 10. Links between workspaces: `/fed/v1/link` (ORCH-3386)
+
+A **link** joins one workspace of ours and one of the partner's. It passes plain texts, per direction, only while
+**both** admins have that direction on. Each relay keeps two halves: our admin's choice and the newest choice the
+other relay signed. What passes is the smaller of both, and each relay decides with its own row only.
+
+Workspaces keep their real ids across relays, so the bytes a workspace signs (`msgsig.md`) name the real sender and
+receiver and travel unchanged; no message format changes for a partner.
+
+### 10.1 The link statement
+
+`POST /fed/v1/link` `{"link": <base64url of the bytes>, "sig"}`, signed and checked as every statement of section 6
+(purpose `relay-link`, clock 5 minutes, pinned key, behind the gate of 6.3), compact JSON with exactly:
+
+`{"v":1,"type":"relay-link","conn_id","from_relay","to_relay","link_id","ver","ws","ws_name","ws_key","peer_ws","send","recv","created_ms"}`
+
+| Field | Rule |
+|---|---|
+| `link_id` | `fl_` + 20 of `a-z0-9`, made by the relay that offers the link |
+| `ver` | whole number 1 … 2^53 - 1 and not above `created_ms`; every new choice has a higher one: max(now in ms, last + 1) |
+| `ws`, `ws_name`, `ws_key` | the **sender's** workspace, its name (rules of a workspace name) and its registered Ed25519 public key (base64url). All three `""` = a no to an offer; then `send` and `recv` are `""` |
+| `peer_ws` | the **receiver's** workspace, `""` while the sender does not know it (an offer) |
+| `send`, `recv` | what the sender's admin lets its own workspace send and receive: `"text"` or `""`. Both `""` = off |
+
+The first statement for a new `link_id` is an **offer**: `peer_ws` is `""`. The other admin answers it by picking a
+workspace of theirs. The workspaces and keys of a link never change; a workspace with a new key needs a new link.
+
+| Answer | When |
+|---|---|
+| `200 {"ok":true}` | taken, or the same statement again (`created_ms` is not compared) |
+| `422 bad_field` | a field does not follow its rule |
+| `409 wrong_state` | the partner is not connected yet |
+| `409 stale` | `ver` is lower than the newest one taken, or equal with other content |
+| `409 fixed` | another workspace or key than the link has, or `peer_ws` is not our workspace of this link |
+| `409 unknown_link` | the first statement names a `peer_ws`, or no `ws` |
+| `409 too_many` | 100 links of this partner, or 20 offers without an answer |
+| `409 id_taken` | on an answered link: `ws` is the id of a workspace here, or answered for under another partner |
+| `409 pair_linked` | these two workspaces already have another link that is on |
+
+An offer never reserves a workspace id; only an answered link does. A choice the partner did not take is sent again
+with every retry of partner notes (section 7) until it is taken; `bad_field`, `stale`, `fixed`, `unknown_link`,
+`too_many`, `id_taken` and `pair_linked` are final and shown to the admin. Offers nobody answered end after 14 days.
+
+### 10.2 When a link is live
+
+Out (our workspace sends): partner `active`, neither side paused, our `send`, their `recv`, the partner took our
+newest choice, our workspace exists, is linked to the relay and still has the key of the link.
+In: partner `active`, neither side paused, our `recv`, their `send`, our workspace exists and is linked to the relay.
+
+Off counts **at once** on the side that switched it off: it takes and sends nothing more, also while the other side
+does not know yet. A call that was already sent may still arrive.
+
+### 10.3 Sending
+
+`POST /v1/messages` with `to` = the partner workspace's id. The relay takes a signed `text` without files whose body
+has only `text`, `via`, `update` (without `title`), `general`, `day`, `by`: what the sender's ticket is about never
+goes to a partner. The signed message does name the sender's ticket by its id and short key (`ticket`, `key`), so an
+answer finds its way back; a workspace continues a ticket a partner names only when it wrote to that partner's
+workspace about it, or got it from there. Everything else is `403 not_allowed`, also a link that is not live (with
+why, in plain words). A workspace without a link gets the same `404` as for any id it
+cannot reach. The message row and the outbox row are one database step.
+
+While a link that both admins switched on exists, the partner's workspace is an entry of `workspaces.json` with the
+name `<partner> · <workspace>`, `can_send` and `accepts_from` for texts only, `signing_key` = the key of the link and
+`partner` `{name, relay_id}`.
+
+Waiting texts are looked at again before every push: they are **stopped** when our side is off, the link is gone, our
+workspace has a new key or the partner was removed; they **wait** (6 days at most) during a pause or while the
+partner's side is off.
+
+### 10.4 Receiving
+
+After an item opened (9.3), in the same database step, first refusal wins:
+
+| Step | Refusal of the item |
+|---|---|
+| a link of this partner joins exactly these two workspaces and is live inwards | `no_link` (one answer for unknown, off and one-sided) |
+| the envelope verifies with the key **pinned on the link** (purpose `msg`), and `from` is the sender of the item | the code of `msgsig.md` |
+| the signed `to` is the receiver of the item | `wrong_address` |
+| signed at most 7 days ago and at most 5 minutes ahead | `too_old` |
+| a plain text as in 10.3 that follows `message.schema.json` | `not_allowed` |
+| the message id was not stored with other signed bytes | `replayed`; the same bytes = `duplicate` |
+| at most 500 texts in 24 hours on this link and 2000 of this partner | `busy` |
+
+It is then stored as a normal `orch.msg/1` message built **from the signed bytes** and read through the inbox. The
+receiving workspace treats it as outside data like any other workspace's text, and says that it is another company.
+
+A partner's relay vouches for its own workspaces: it chooses `ws_key`. A hostile partner relay can therefore speak as
+any workspace **of its own**, never as one of ours or of another partner.
+
+### 10.5 Not delivered
+
+A text that ends without being delivered (refused, given up, stopped, partner removed) is told to its sender with a
+relay-made message: `type` `control`, `from` `admin`, `reply_to` = the message id, body
+`{"control":"partner_failed","why":<code>}`. `why` is `gave_up`, `link_off`, `partner_removed`, `unreadable` or the
+refusal code of 10.4 or 9.4. The outbox keeps the ended text until that message is written, in one database step, so a
+restart neither loses nor doubles it. A text whose call was under way when it ended may still have arrived.
+
+### 10.6 Admin
+
+`GET /admin/api/partners` adds `offers` per partner (links that wait for our answer).
+`GET /admin/api/partners/<id>` adds `links`: `{id, mine, ours, theirs, send, receive, their_send, their_receive,
+passes_out, passes_in, state, refused, linked_before}`. `state` is `offer`, `declined`, `refused`, `off`,
+`key_changed`, `waiting_them`, `off_them`, `live`, `waiting` or `nothing_passes`. `linked_before` = this workspace id
+was linked under another partner with another key before.
+`POST …/links` `{workspace, send, receive}` shares a workspace; `POST …/links/<link>` `{workspace?, send, receive}`
+answers an offer, changes what passes, or switches off (both false; for an offer that is a no). Both answer with the
+link and `told` (did their relay take it). Each choice gets a line in the partner log.
+
+Storage: `fed_links` (partner, link id, both halves, the newest choice taken by the partner).

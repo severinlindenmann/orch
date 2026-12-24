@@ -133,8 +133,8 @@ def passes_by_itself(root: Path) -> bool:
 
     line = [tid for tid, _ in runs_live.waiting_line(root)]
     return bool(
-        (line and all(runs_live._start_held_by(root, tid) for tid in line))
-        or limitstop.held_words(root)
+        (line and all(runs_live._start_held_by(root, tid) or runs_live._line_limit(root, tid) for tid in line))
+        or (limitstop.picks_account(root) and limitstop.held_words(root))  # else each ticket's own (ORCH-4784)
         or dispatcher.budget_hold(root)
         or runs_live._load_words()
         or procs.helpers_busy(root) is not None

@@ -2,6 +2,7 @@ import contextlib
 import json
 import os
 import time
+from datetime import UTC, datetime
 
 from conftest import T, add_ticket, calls, runs_started
 
@@ -132,14 +133,14 @@ def test_cron_busy_sets_last_run_no_pile_up(ws):
     assert tk(ws, "t_rec00002")["ext"]["automation"]["last_run"] == "2026-11-04T08:00:00Z"
 
 
-def test_fast_fail_asks_and_is_not_retried(ws):
+def test_fast_fail_asks_nothing_and_is_not_retried_at_once(ws):
     add_ticket(ws, "t_fail0001", waiting_on={"kind": "time", "until": "2026-11-04T08:00:00Z"})
     s = Scheduler(ws)
     assert s.tick(T(8)) == ["t_fail0001"]
     end_run(ws, "t_fail0001", age=2)  # ended after 2 s, wrote nothing on the ticket
     s.tick(T(8, 1))
-    (q,) = tk(ws, "t_fail0001")["questions"]
-    assert q["kind"] == "automation:failure" and "10 seconds" in q["text"]
+    t = tk(ws, "t_fail0001")
+    assert not t["questions"] and "10 seconds" in t["history"][-1]["text"]  # ORCH-4722: tried again by itself
     s.tick(T(8, 2))
     assert runs_started(ws) == ["t_fail0001"]  # not retried
     row = json.loads((ws / ".orch/addons/automation/runs.jsonl").read_text().splitlines()[0])
@@ -439,7 +440,7 @@ def test_own_history_entries_do_not_hide_a_fast_fail(ws):
     s.tick(T(8))
     end_run(ws, "t_fail0003", age=2)
     s.tick(T(8, 1))
-    assert len(tk(ws, "t_fail0003")["questions"]) == 1
+    assert load_state(ws)["t_fail0003"]["retry_start"]["n"] == 1
 
 
 def test_agent_note_makes_a_quick_run_fine(ws):
@@ -820,6 +821,60 @@ def test_with_sync_on_an_unknown_ticket_is_refused_but_the_chat_ticket_is_not(ws
     assert orchcli.run_start(ws, "t_chat0001", "hi")["result"] == "started"
 
 
+# -- the watchdog (core setting workflow.watchdog, ORCH-4655) ------------------------------------------------------
+
+
+def watchdog_calls(ws):
+    return [c["args"] for c in calls(ws) if c["args"][:2] == ["doctor", "watchdog"]]
+
+
+def watchdog_on(ws):
+    (ws / ".orch" / "config.toml").write_text("[workflow]\nwatchdog = true\n")
+
+
+def test_the_watchdog_runs_only_with_the_setting_and_on_its_own_clock(ws):
+    s = Scheduler(ws)
+    s.cfg = load_config(ws)
+    s.watchdog(T(8))
+    assert watchdog_calls(ws) == []
+    watchdog_on(ws)
+    s.cfg = load_config(ws)
+    s.watchdog(T(8))
+    s.watchdog(T(8, 9))
+    assert len(watchdog_calls(ws)) == 1
+    s.watchdog(T(8, 10))
+    assert len(watchdog_calls(ws)) == 2
+
+
+def test_a_pass_that_crashes_is_told_to_the_watchdog(ws, monkeypatch):
+    watchdog_on(ws)
+    s = Scheduler(ws)
+
+    def boom(now):
+        s.cfg = load_config(ws)
+        raise ValueError("bad  state")
+
+    monkeypatch.setattr(s, "tick", boom)
+    s.run_forever(once=True)
+    assert watchdog_calls(ws)[0][2] == "--crashed=the automation round: ValueError: bad state"
+
+
+def test_a_crash_is_kept_until_core_took_it(ws, monkeypatch):
+    from orch_automation import orchcli
+
+    watchdog_on(ws)
+    s = Scheduler(ws)
+    s.cfg = load_config(ws)
+    answers = [None, {"skipped": "busy"}, {"problems": []}]
+    monkeypatch.setattr(orchcli, "call", lambda *a, **k: answers.pop(0))
+    s.note_crash("start-after waits", ValueError("x"))
+    s.watchdog(T(8))
+    s.watchdog(T(8, 10))
+    assert s.crashed
+    s.watchdog(T(8, 20))
+    assert s.crashed == {}
+
+
 # -- problem reports become tickets (core setting diag.report_tickets, ORCH-103) --------------------------------
 
 
@@ -963,6 +1018,27 @@ def test_limit_stop_waits_until_reset_then_starts_once(ws):
     ]  # once, even with the note still there
 
 
+def test_each_stopped_ticket_waits_for_its_own_account(ws):
+    """ORCH-4784: the Codex ticket waited for the weekly reset of Claude. Core is asked first: it may start a
+    ticket on another account at once."""
+    for tid in ("t_lim005", "t_lim006"):
+        add_ticket(ws, tid, status="active")
+        (ws / f"ended-{tid}").write_text("")
+    _limit_note(ws, [], T(10))
+    holds = {"claude|": {"until": T(20).timestamp()}, "codex|": {"until": T(10).timestamp()}}
+    noted = {"t_lim005": {"at": 0, "source": "claude|"}, "t_lim006": {"at": 0, "source": "codex|"}}
+    (ws / ".orch" / "run" / "limit-stop.json").write_text(json.dumps({"holds": holds, "tickets": noted}))
+    s = Scheduler(ws)
+    s.tick(T(9))
+    assert tk(ws, "t_lim005")["waiting_on"]["until"] == "2026-11-04T20:02:00Z"
+    assert tk(ws, "t_lim006")["waiting_on"]["until"] == "2026-11-04T10:02:00Z"
+    assert len(_wakes_calls(ws)) == 1
+    s.tick(T(9, 1))
+    assert len(_wakes_calls(ws)) == 1  # not on every pass
+    s.tick(T(9, 11))
+    assert len(_wakes_calls(ws)) == 2
+
+
 def test_limit_stop_untouched_while_paused_or_running_or_finished(ws):
     add_ticket(ws, "t_lim002", status="active")
     add_ticket(ws, "t_lim003", status="active")
@@ -1038,55 +1114,21 @@ def test_a_pass_that_cannot_have_its_turn_starts_nothing_and_says_so(ws, capsys,
     assert runs_started(ws) == ["t_wake2722"]
 
 
-# -- the watchdog (core setting workflow.watchdog, ORCH-4655) ------------------------------------------------------
+def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkeypatch):
+    """ORCH-4845: with no wait due and also while paused, nobody opening the chat."""
+    from orch import chatkeys
 
-
-def watchdog_calls(ws):
-    return [c["args"] for c in calls(ws) if c["args"][:2] == ["doctor", "watchdog"]]
-
-
-def watchdog_on(ws):
-    (ws / ".orch" / "config.toml").write_text("[workflow]\nwatchdog = true\n")
-
-
-def test_the_watchdog_runs_only_with_the_setting_and_on_its_own_clock(ws):
+    store = tmp_path / "chat-keys"  # never the key store of this computer
+    store.mkdir(mode=0o700)
+    monkeypatch.setattr(chatkeys, "_dir", lambda root, create: store)
+    pw = "not-a-real-password-4845"
+    ref = chatkeys.keep(ws, "Test login", pw, until="2099-01-01T18:00")["id"]
+    kept = chatkeys.keep(ws, "Test key", pw + "-2", "key")["id"]
     s = Scheduler(ws)
-    s.cfg = load_config(ws)
-    s.watchdog(T(8))
-    assert watchdog_calls(ws) == []
-    watchdog_on(ws)
-    s.cfg = load_config(ws)
-    s.watchdog(T(8))
-    s.watchdog(T(8, 9))
-    assert len(watchdog_calls(ws)) == 1
-    s.watchdog(T(8, 10))
-    assert len(watchdog_calls(ws)) == 2
-
-
-def test_a_pass_that_crashes_is_told_to_the_watchdog(ws, monkeypatch):
-    watchdog_on(ws)
-    s = Scheduler(ws)
-
-    def boom(now):
-        s.cfg = load_config(ws)
-        raise ValueError("bad  state")
-
-    monkeypatch.setattr(s, "tick", boom)
-    s.run_forever(once=True)
-    assert watchdog_calls(ws)[0][2] == "--crashed=the automation round: ValueError: bad state"
-
-
-def test_a_crash_is_kept_until_core_took_it(ws, monkeypatch):
-    from orch_automation import orchcli
-
-    watchdog_on(ws)
-    s = Scheduler(ws)
-    s.cfg = load_config(ws)
-    answers = [None, {"skipped": "busy"}, {"problems": []}]
-    monkeypatch.setattr(orchcli, "call", lambda *a, **k: answers.pop(0))
-    s.note_crash("start-after waits", ValueError("x"))
-    s.watchdog(T(8))
-    s.watchdog(T(8, 10))
-    assert s.crashed
-    s.watchdog(T(8, 20))
-    assert s.crashed == {}
+    s.tick(T(8))
+    assert pw in (store / f"{ref}.json").read_text()
+    (ws / ".orch/run").mkdir(parents=True, exist_ok=True)
+    (ws / ".orch/run/paused.json").write_text(json.dumps({"by": "human:x", "at": "2026-11-04T08:00:00Z"}))
+    s.tick(datetime(2099, 1, 2, tzinfo=UTC))
+    assert pw not in (store / f"{ref}.json").read_text()
+    assert pw in (store / f"{kept}.json").read_text()

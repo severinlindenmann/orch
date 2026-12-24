@@ -108,6 +108,7 @@ the watchdog is on and nothing runs it. Nothing runs while `orch pause` is on. S
 | `cli.command` | span of one command: `command`, `sub` (a plain second word) |
 | `dashboard.request` | `method`, `path` (no query string) |
 | `dashboard.answer` | `method`, `path`, `status`, `ms`: the answer to every `/api/act` (also a refusal before any op runs) and to every other request answered 400 or higher (`lvl` `info` then, else `debug`) |
+| `term.open` | one line per opened terminal screen (`GET /api/term/stream`): `state` (`screen`: the first screen went out; `none`, `oneshot`, `notmux`: why there is none; `ended`: the session ended before its first screen; `busy`: too many pages watch; `gone`: the page left first), `find_ms` (finding the session), `ms` (until that answer went out); `ticket` is the event field. `lvl` `debug` for a screen within 2 s, else `info` |
 | `ticket.op_applied` | `actor`, `op`, `status_from`, `status_to`, `revision_from`, `revision_to`, `written` |
 | `ticket.op_refused` | `actor`, `op`, `guard` (`closed_ticket`, `conflict`, or the refusal's class), `status`, `expected_revision`, `actual_revision` |
 | `relay.send_failed` | `what`, `reason` (the exception class), `why` (its message, cut at 300, key values hidden) |
@@ -154,6 +155,11 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
 - `query [--ticket T] [--run R] [--ev 'ticket.*'] [--lvl warn] [--around HH:MM --window 2m] [--since 2h] [--limit N]
   [--page TOKEN]`: the debug log plus the activity record (ids, kind and time only), oldest first, at most 500 per page;
   `next` is the token for the following page. A record that could not be read fully says so in `unavailable`.
+- `refusals [--days 30] [--limit 10] [--json]`: how often each command was refused (exit 2), the most common first,
+  added up over every workspace of this computer. Every refused command adds one line to `refusals.jsonl` in the orch
+  home: `{at, ws, cmd, text}`, `ws` a short hash of the workspace folder (never its name), `text` only the words of orch's own program, every value
+  (a title, a name, a path, a number) as `…`; `null` when an add-on's own program refused (`cmd` is then the add-on alone). About 1 MB, then one older
+  file. Off with `diag.enabled off`. It never leaves the computer.
 - Checks (`orch/diag_checks/<name>.py`, `{name, verdict: problem|ok|cannot_check, fact, evidence[]}`):
   `run_gone_ticket_working`, `dead_lock_holder` (pid AND process start time), `no_heartbeat` ("progress unknown", never
   "hung"; a working run quiet over 30 min, a live session at its prompt or on a dialog is left out),

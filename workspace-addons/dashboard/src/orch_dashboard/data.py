@@ -17,7 +17,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor as _Executor
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from . import look, mobile, people, phone_delivery
 
@@ -817,7 +817,19 @@ def _done_entry(history: list) -> int | None:
 PAGE_ONLY = ("refs", "art")
 # asked_at and answered_at place the question and its answer in a session's chat (ORCH-1658: without them the live
 # layer said "No messages yet" for a session whose question was answered)
-ANSWER_KEEP = {"id", "text", "answer", "answered_by", "via", "at", "asked_at", "answered_at", "kind", "check"}
+ANSWER_KEEP = {
+    "id",
+    "text",
+    "answer",
+    "answered_by",
+    "via",
+    "device",
+    "at",
+    "asked_at",
+    "answered_at",
+    "kind",
+    "check",
+}
 
 
 def _answered_row(q: dict) -> dict:
@@ -1050,6 +1062,7 @@ def load_counts(
     logins: dict | None = None,
     services: list | None = None,
     line: dict | None = None,
+    signins: list | None = None,
 ) -> dict | None:
     """ORCH-476: the core's one count of everything a page shows (needs you, working, stuck, step x of y,
     won't do), over the same tickets and runs the page draws. None with an older core: the page counts as before.
@@ -1071,7 +1084,7 @@ def load_counts(
     if isinstance(needs, list) and hasattr(core, "stopped_rows"):
         kw["stopped"] = needs
     if hasattr(core, "blocked"):  # ORCH-3401: what Home draws as blocked rows (a snapshot has no logins)
-        kw["logins"], kw["services"] = logins, services
+        kw["logins"], kw["services"], kw["signins"] = logins, services, signins
     if (line or {}).get("stands"):
         kw["line"] = line["stands"]
     try:
@@ -2290,15 +2303,16 @@ def _prepare_cost(root: Path) -> str:
         return ""
 
 
-def _usage_stops(root: Path, orch_bin: str | None, rows) -> dict | None:
-    """ORCH-4397: Settings > Your helper, Subscriptions: where each subscription stops taking new helpers, per window
-    and per model (`orch usage stops`), only while the Usage add-on is on; None when it is off or cannot say."""
-    on = any(
-        isinstance(r, dict) and r.get("name") == "usage" and r.get("active") is True
-        for r in _addon_rows(rows)
-    )
-    d = run_orch(orch_bin, ["usage", "stops", "--json"], root, timeout=10.0) if on else None
-    return d if isinstance(d, dict) and isinstance(d.get("accounts"), list) else None
+def _setup_check(root: Path) -> dict | None:
+    """ORCH-4729: the last setup check (`orch doctor workspace`), for Settings > Your helper. A page load never
+    waits for it: an old one is looked at again in the background."""
+    try:
+        from orch import setupcheck
+
+        setupcheck.soon(root)
+        return setupcheck.last(root)
+    except Exception:  # noqa: BLE001 - an older orch: no card
+        return None
 
 
 def load_settings(root: Path, orch_bin: str | None) -> dict:
@@ -2338,7 +2352,18 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             and re.fullmatch(r"[0-9a-f]{64}", str(x.get("key")))
         ],
     }
-    keep = ("name", "label", "adapter", "found", "version", "can", "status", "chosen", "models")
+    keep = (
+        "name",
+        "label",
+        "adapter",
+        "found",
+        "version",
+        "can",
+        "status",
+        "chosen",
+        "models",
+        "install_url",
+    )
     perm = f_perm.result()
     perm = perm.get("workspace.permissions") if isinstance(perm, dict) else None
     from orch.config import (
@@ -2394,7 +2419,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
-        "usage_stops": _usage_stops(root, orch_bin, rows),  # ORCH-4397: Your helper, Subscriptions
+        "setup_check": _setup_check(root),  # ORCH-4729: Your helper, Setup check
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",
         "ws_description": workspace_description(root) or "",
@@ -2989,6 +3014,7 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         logins=state.get("logins"),
         services=state.get("services"),
         line=state.get("start_line"),
+        signins=state.get("signins"),
     )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
     if isinstance(state.get("ticket_counts"), dict) and not hidden:  # the per-status totals too (ORCH-3709)
         out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], before, t)
@@ -3084,6 +3110,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     settings = f_settings.result() if f_settings else None
     logins = load_logins(root) if with_settings else None
     line = start_line(root) if with_settings else None
+    signins = load_signins(root) if with_settings else []
     state = {
         "workspace": root.name,
         "who": actor_name(root),
@@ -3124,6 +3151,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
             logins=logins,
             services=services,
             line=line,
+            signins=signins,
         ),
         # Sessions without a ticket (ORCH-364): empty helper, chat helper, plain terminal, Manager; live page only
         "sessions": shape_sessions(sessions, runs),
@@ -3141,6 +3169,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "dashboard_started": int(_STARTED) if with_settings else None,
         # Home and Settings > Helper: what helpers need (tool logins, connections, keys); live page only
         "logins": logins,
+        # ORCH-4619: services whose sign-in ran out while a helper used them, and who waits; live page only
+        "signins": signins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
         "start_line": line,
     }
@@ -3168,6 +3198,16 @@ def _with_own_needs(look_: dict | None, needs) -> dict | None:
         for w in look_["workspaces"]
     ]
     return {**look_, "workspaces": rows}
+
+
+def load_signins(root: Path) -> list[dict]:
+    """The services whose sign-in ran out while a helper used them (mcpwaits.rows): names, tickets and times."""
+    try:
+        from orch import mcpwaits
+
+        return mcpwaits.rows(root)
+    except Exception:  # noqa: BLE001 - an older orch, or a broken list: nothing to show
+        return []
 
 
 def load_logins(root: Path) -> dict | None:
@@ -3205,7 +3245,7 @@ def load_logins(root: Path) -> dict | None:
         sign_in = r.get("sign_in")
         if isinstance(sign_in, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._:=/@,'\"+-]{0,119}", sign_in):
             row["sign_in"] = sign_in
-        # #1549: a workspace check file that waits for the person: what it runs and the content hash Approve sends
+        # #1549: a workspace check file that waits for the person: what it runs and the content hash Allow sends
         if r.get("approve") in ("new", "changed", "broken"):
             row["approve"] = r["approve"]
             runs, short = r.get("runs"), r.get("hash")
@@ -3266,6 +3306,13 @@ def publish_connected(root: Path, orch_bin: str | None) -> bool:
         return False
     who = run_orch(orch_bin, ["publish", "whoami", "--json"], root)
     return isinstance(who, dict) and isinstance(who.get("id"), str) and bool(who["id"]) and "error" not in who
+
+
+def publish_limit_mb(root: Path) -> int | None:
+    """The biggest file the sharing server takes, as it said when it was last asked (publish_connected asks it)."""
+    saved = _load(root / ".orch" / "secrets" / "publish.json")
+    mb = saved.get("max_file_mb") if isinstance(saved, dict) else None
+    return mb if type(mb) is int and mb > 0 else None
 
 
 def load_app_env(root: Path, orch_bin: str | None, name) -> dict:
@@ -3336,6 +3383,8 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
         last = _LINKS_LAST.get(str(root))
         return {**last, "unreachable": True} if last else {"links": [], "apps": [], "unreachable": True}
     out = _links_from(root, raw)
+    if mb := publish_limit_mb(root):  # for the Share a file window
+        out["max_file_mb"] = mb
     _LINKS_LAST[str(root)] = {"links": out["links"], "apps": out["apps"]}
     return out
 
@@ -3384,6 +3433,9 @@ def _links_from(root: Path, raw: dict) -> dict:
             and re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+/[!-~]*", url.split("#", 1)[0])
         )
         link = url.split("#", 1)[0] + "#k=" + key if ok else None
+        name = f.get("name")
+        if f.get("raw") is True and base and isinstance(name, str) and name:  # no key (ORCH-5069)
+            link = f"{base}/d/{f['id']}/{quote(name, safe='')}"
         links.append(
             {
                 "id": f["id"],
