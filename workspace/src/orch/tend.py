@@ -40,6 +40,12 @@
 - ORCH-4845: a password or key kept for a Chat card whose time is over leaves the key store (chatkeys.settle),
   also while automation is paused.
 
+- ORCH-5709: a started ticket whose helper is gone with tasks open, that asks and waits for nothing
+  (stuck.gone: the helper ended by itself, ended with an error or was killed), is continued once by itself,
+  in the full pass and in the background pass (wakes). It is continued again only after the helper finished
+  a task since; else its row in `orch needs` is for a person. Never a ticket orch may not start by itself
+  (dispatcher.why_not), one a person stopped, or one that stopped more than CONTINUE_WITHIN ago.
+
 Every action is a line in the ticket's history. Nothing else happens while automation is paused
 (`orch pause`). No daemon: a repeating script runs the pass. A session with input still waiting to go in, a
 running command (a CI watcher, a test run), helpers of its own still running in the background, a question on
@@ -105,6 +111,11 @@ WATCHER_STOP_MINUTES = 10
 TOOL_GIT_STOP_MINUTES = 20
 # ORCH-4787: others wait in line for a free place: a finished ticket's session quiet this long makes room
 ROOM_SECONDS = 2 * 60
+# ORCH-5709: a helper that is gone with tasks open is continued by itself only this long after it stopped
+# (older work is a person's to pick up again: its row in `orch needs`) ...
+CONTINUE_WITHIN = 24 * 3600
+# ... and its row waits this long for that automatic Continue (the background pass looks once a minute)
+ROW_WAIT = 90
 
 
 def _state_path(root: Path) -> Path:
@@ -230,6 +241,89 @@ def _early(rec: dict, since: str | None) -> bool:
     """The run went idle within EARLY_TURN_SECONDS of its start: its first turn ended before any real work."""
     start, idle = _ts(rec.get("started_at")), _ts(since)
     return start is not None and idle is not None and 0 <= idle - start <= EARLY_TURN_SECONDS
+
+
+def _finished(t: dict) -> int:
+    tasks = [c for c in t.get("checklist") or [] if isinstance(c, dict)]
+    return sum(1 for c in tasks if c.get("done") or c.get("wont_do"))
+
+
+def continues(root: Path, t: dict, state: dict, now: float) -> bool:
+    """ORCH-5709: orch may continue this ticket (stuck.gone says its helper is gone with tasks open) by
+    itself now: it stopped less than CONTINUE_WITHIN ago, automation is not paused, orch may start it by
+    itself (dispatcher.why_not: no person holds it, it was put where it is on this computer) and it was
+    not continued already with no task finished since (state: tend.json). A ticket still marked Working
+    (its helper was killed) is first made To do by the pass, so it counts as one that will be."""
+    seen = state.get(f"gone:{t['id']}")
+    if isinstance(seen, dict):
+        done = seen.get("done")
+        if not isinstance(done, int) or _finished(t) <= done:
+            return False
+    stopped = _ts(t.get("updated_at"))
+    if stopped is None or now - stopped > CONTINUE_WITHIN or brake.paused(root) is not None:
+        return False
+    return t.get("status") == "active" or dispatcher.why_not(root, t, set()) is None
+
+
+def read_state(root: Path) -> dict:
+    """What the watcher remembers (tend.json), for a reader that asks `continues`."""
+    return _read_state(root)
+
+
+def _gones(root: Path, now: float, state: dict) -> list[dict]:
+    """ORCH-5709: the started tickets whose helper is gone with tasks open (stuck.gone): one still marked
+    Working (its helper was killed) is made To do ("settle"), one in To do that orch may continue by itself
+    is continued ("continue"). Only tickets in To do or Working are read."""
+    from orch import ticketindex
+
+    out = []
+    limited = limitstop.read(root).get("tickets") or {}
+    for r in ticketindex.rows(root):
+        if r.get("status") not in ("ready", "active") or r.get("hidden") or not r.get("started"):
+            continue  # only a ticket a helper started on has its file read, once a minute
+        try:
+            t = tickets.load(root, r["id"])
+        except Exception:  # noqa: BLE001, S112 - a broken ticket is never acted on
+            continue
+        if stuck.gone(root, t, now, limited) is None:
+            continue
+        row = {"ticket": t["id"], "key": _key(t), "t": t}
+        if t["status"] == "active":
+            out.append({**row, "action": "settle"})
+        elif continues(root, t, state, now):
+            out.append({**row, "action": "continue"})
+    return out
+
+
+def _continue(root: Path, row: dict, state: dict, now: float) -> str:
+    """Act on one row of _gones; returns the history line ("" when the move wrote its own)."""
+    tid = row["ticket"]
+    if row["action"] == "settle":
+        runs.settle(root, tid, BY, ignore_input=True)
+        return ""
+    try:  # read again: a person may have stopped, started or moved it since the pass listed it
+        t = tickets.load(root, tid)
+    except Exception:  # noqa: BLE001
+        return ""
+    if stuck.gone(root, t, now) is None or not continues(root, t, state, now):
+        return ""
+    state[f"gone:{tid}"] = {"done": _finished(t), "at": _iso(now)}
+    _write_state(root, state)  # before the start: a pass that dies here never starts it a second time
+    try:
+        r = runs.start(root, tid, runs_live.AUTOMATION_BY)
+        how = f"run {r['run']}"
+    except runs.Busy:
+        how = "it waits in line for a free slot"
+    except Exception as e:  # noqa: BLE001 - the reason goes into the history; its row is for a person now
+        return f"The helper stopped with tasks open and orch could not continue it by itself: {e}"
+    return f"Continued it once by itself: the helper had stopped with tasks open ({how})."
+
+
+def _forget_gones(root: Path, state: dict) -> None:
+    """A ticket that is finished or gone needs no memory of its automatic Continue."""
+    for k in [k for k in state if k.startswith("gone:")]:
+        if runs_live._status(root, k.partition(":")[2]) in (None, *FINISHED):
+            state.pop(k)
 
 
 def _open_steps(t: dict) -> bool:
@@ -490,7 +584,7 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
     out += _resumes(root, now)
     if held_all or any(r["action"] == "limit" for r in out):
         return out  # nothing is woken while the limit holds
-    return out + _wakes(root)
+    return out + _wakes(root) + _gones(root, now, state)
 
 
 def _resumes(root: Path, now: float) -> list[dict]:
@@ -537,7 +631,7 @@ def _wakes(root: Path) -> list[dict]:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
             continue
         ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
-        if not ws or runs.read(root, t["id"]):
+        if not ws or runs.held(root, t["id"]):  # the record of a killed helper is no run (ORCH-5501)
             continue
         # ORCH-5175: only a wait set on this computer starts a helper here; one that came through sync says
         # so once on the ticket and waits for a person
@@ -661,11 +755,20 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
     held = limitstop.active(root, now) is not None  # nothing is woken while the limit holds
     done = []
     with _lock(root, 30.0):
+        state = _read_state(root)
         # ORCH-4784: also the tickets that stopped on a limit and may go on, now or on another account
-        for row in _resumes(root, now) + ([] if held else _wakes(root)):
+        # ORCH-5709: and the started tickets whose helper is gone with tasks open
+        for row in _resumes(root, now) + ([] if held else _wakes(root) + _gones(root, now, state)):
             public = {k: row[k] for k in ("ticket", "key", "action") if k in row}
             if dry_run:
                 done.append({**public, "done": False})
+                continue
+            if row["action"] in ("settle", "continue"):
+                line = _continue(root, row, state, now)
+                if line:
+                    with contextlib.suppress(Exception):
+                        tickets.log(root, row["ticket"], line, BY)
+                done.append({**public, "done": True, "text": line})
                 continue
             if row["action"] == "unlimit":
                 limitstop.forget(root, [row["ticket"]])
@@ -681,6 +784,9 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                 with contextlib.suppress(Exception):
                     tickets.log(root, row["ticket"], line, BY)
             done.append({**public, "done": True, "text": line})
+        if not dry_run:
+            _forget_gones(root, state)
+            _write_state(root, state)
         if (
             not dry_run and not held
         ):  # ORCH-4502: tickets waiting for a free helper of their space start once there is room
@@ -975,6 +1081,11 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             continue
         elif action == "forget":
             state.pop(tid, None)
+        elif action in ("settle", "continue"):
+            line = _continue(root, row, state, now)
+            if not line:
+                done.append({**public, "done": True, "text": ""})
+                continue
         elif action == "kids":
             if tickets.kids_finished(root, tid):  # its last sub-ticket was finished while it was set Waiting
                 done.append({**public, "done": True, "text": tickets.KIDS_DONE})
@@ -1007,8 +1118,11 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             done.append({**public, "done": True, "text": line})
     # tickets whose state is about a run that no longer exists: keep a restart time, drop the rest
     live_runs = {r["ticket"]: r["run"] for r in runs_live.records(root)}
+    _forget_gones(root, state)
     for tid in list(state):
         s = state[tid]
+        if tid.startswith("gone:"):
+            continue
         if tid.startswith(("carry:", "own:", "git:")):
             if live_runs.get(tid.partition(":")[2]) != s.get("run"):
                 state.pop(tid)
@@ -1169,6 +1283,8 @@ WORDS = {
     "stop_git": "a hung git step stopped",
     "stop_watcher": "its git file watcher ended (over 10 min)",
     "stop_tool_git": "a hung git step of its own tool stopped (over 20 min)",
+    "settle": "back in To do (its helper is gone)",
+    "continue": "continued (its helper had stopped with tasks open)",
 }
 
 

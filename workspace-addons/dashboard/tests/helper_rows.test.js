@@ -76,6 +76,28 @@ test('idle helper: Remind sends one fixed message; with no live helper it starts
   assert.deepEqual(gone.calls.map(x => x[0]), ['run.send', 'run.start']);
 });
 
+// ORCH-5709: a started ticket whose helper is gone with tasks open (it ended by itself, with an error, or was killed)
+const GONE = {id:'core:gone:' + TID, source:'core', kind:'helper:gone', ticket:TID, title:'Invoice export', tone:'needs-you', since:'2026-11-16T10:00:00Z',
+  text:'The helper stopped before the work was finished. Continue goes on where it left off. 2 tasks open.', cli:'orch run start DM-1'};
+test('helper gone with tasks open: one row that counts, and Continue starts the helper in one click', async () => {
+  const {c, calls} = context();
+  const row = c.stoppedRow(GONE);
+  assert.match(text(row), /stopped before the work was finished/);
+  assert.match(text(row), /Invoice export/);
+  assert.equal(row.attrs['data-stopped'], 'helper:gone'); assert.equal(row.attrs['data-counts'], '1');
+  assert.equal(vm.runInContext('isHelperRow', c)(GONE), true);
+  assert.deepEqual(buttons(row).map(text), ['Continue']);
+  // the one Start button (pages/start.js), as the "could not start" row uses it: its menu, sign-in and Starting… words
+  assert.equal(all(row, x => x.attrs && x.attrs['data-start-host'] === TID).length, 1);
+  // a row whose ticket the page does not hold yet: a plain Continue that sends the one start
+  const bare = c.stoppedRow({...GONE, id:'core:gone:t_zzzzzz', ticket:'t_zzzzzz'});
+  assert.deepEqual(buttons(bare).map(text), ['Continue']);
+  await click(buttons(bare)[0]);
+  assert.deepEqual(calls.map(x => x[0]), ['run.start'], 'one start; nobody is there to remind');
+  assert.equal(calls[0][1].ticket, 't_zzzzzz');
+  assert.equal(buttons(context({snapshot:true}).c.stoppedRow(GONE)).length, 0, 'a shared copy has no button');
+});
+
 test('the Review card still finds the words and the fresh start it shares with Home', async () => {
   const {c, calls} = context({runs:{[TID]:{running:true}}, results:{'run.stop':{ok:false, text:'Could not stop it.'}}});
   assert.match(vm.runInContext('MERGE_ASK', c), /passed its checks but is still open/);
