@@ -1,4 +1,4 @@
-"""ORCH-5278: a long message from another workspace was cut on its ticket with no sign, and its end was lost.
+"""ORCH-5278: a long message from another workspace was cut on its ticket without a word and its end was lost.
 
 Now the ticket's line and the question say that they are shortened and name the file on the ticket that holds
 the whole message; the helper is told the same path. A short message stays exactly as it was.
