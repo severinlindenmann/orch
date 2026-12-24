@@ -472,12 +472,12 @@ async fn the_owner_overrides_with_a_higher_rev_and_nothing_moves_back() {
     .await;
     assert_eq!(s, 409, "{v}");
     assert_eq!(v["settled"]["value"], "expired");
-    // only the item's owner writes its state
+    // only the item's owner writes its state; for a workspace that never had the item it does not exist (ORCH-4843)
     let b = t.add_ws("Other").await;
     let mut st = owner_state(&b, &q, "answered", 9);
     st["chat"] = "c_otherchat0000001".into();
     let (s, v) = post(&t, &b, &st).await;
-    assert_eq!(s, 403, "{v}");
+    assert_eq!(s, 404, "{v}");
 }
 
 #[tokio::test]
@@ -1021,6 +1021,52 @@ async fn the_live_stream_resumes_after_last_event_id() {
     assert!(ended.is_ok(), "the stream ends when the device is cut");
 }
 
+/// ORCH-4939: an old-format message is no feed item, but the open stream says at once that something came; not for a
+/// workspace that is not on the device's list, nor for a new-format item (that one is the event itself).
+#[tokio::test]
+async fn the_live_stream_says_when_an_old_format_message_came() {
+    let t = start().await;
+    let a = t.add_ws("Orch Dev").await;
+    let other = t.add_ws("Board room").await;
+    let browser = device(&t, &[&a], "browser", Some(2)).await;
+    let old = |w: &Ws, n: i64| {
+        json!({"schema": "orch.msg/1", "id": format!("m_{n:016}"), "from": w.id, "to": "phones", "type": "text",
+            "created_at": "2026-12-22T09:00:00Z", "body": {"text": "Hello"}})
+    };
+    assert_eq!(post(&t, &a, &old(&a, 1)).await.0, 201); // before the stream: the page has read it
+    let r = t
+        .http
+        .get(format!("{}/v1/feed/live", t.base))
+        .header("X-Orch-Phone", &browser.id)
+        .header("Authorization", format!("Bearer {}", browser.token))
+        .header("Origin", "https://relay.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let mut s = r.bytes_stream();
+    let mut buf = String::new();
+    assert_eq!(post(&t, &other, &old(&other, 2)).await.0, 201);
+    let one = note(&a, 1);
+    post(&t, &a, &one).await;
+    // the first event is the new-format item: nothing was said about the two before it
+    assert_eq!(
+        next_event(&mut s, &mut buf).await["message"]["id"],
+        one["id"]
+    );
+    assert_eq!(post(&t, &a, &old(&a, 3)).await.0, 201);
+    let block = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !buf.contains("\n\n") {
+            buf.push_str(&String::from_utf8_lossy(&s.next().await.unwrap().unwrap()));
+        }
+        buf.clone()
+    })
+    .await
+    .expect("said within 2 s");
+    assert!(block.contains("event: changed"), "{block}");
+    assert!(!block.contains("id:"), "the cursor stays: {block}");
+}
+
 #[test]
 fn the_schema_change_runs_twice_without_harm() {
     let dir = tempfile::tempdir().unwrap();
@@ -1484,7 +1530,13 @@ async fn files_of_a_v2_message_reach_its_receivers_and_a_phones_upload_stays() {
     );
     {
         let c = t.app.db.lock().unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 25 * 3600).unwrap();
+        orch_relay::store::purge(
+            &c,
+            &t.app.key,
+            t.dir.path(),
+            orch_relay::util::now() + 25 * 3600,
+        )
+        .unwrap();
     }
     assert_eq!(
         raw_status(&t, ("X-Orch-Workspace", &b.id, &b.token), &wpath).await,

@@ -6,7 +6,6 @@ import argparse
 import contextlib
 import json
 import os
-import re
 import signal
 import sys
 from datetime import UTC, datetime
@@ -137,7 +136,10 @@ def repeat(
     by: str | None = None,
     script: str | list[str] | None = None,
     when_changed: str | None = None,
+    plan_only: bool = False,
 ) -> dict:
+    """plan_only (Save in the repeat window, which sends only the plan): what the repeat runs stays as it is, a
+    group of scripts and a ticket for each run included. The command line says all of a repeat each time."""
     want = tid.strip().upper()  # the ticket id, or its key (DM1-12, any case)
     t = next(
         (x for x in orchcli.tickets(root) if x["id"] == tid or str(x.get("key") or "").upper() == want), None
@@ -149,9 +151,6 @@ def repeat(
         return _off(root, t, tid, script, by)
     if not phrase:
         raise Refused(f"Say when. For example: {plain.EXAMPLES}.")
-    daily = re.fullmatch(r"every day at ([0-9]{1,2})(?::([0-9]{2}))?", phrase.strip().lower())
-    if daily:
-        phrase = f"daily {int(daily[1]):02d}:{daily[2] or '00'}"
     zone_name = tz or plain.new_repeat_zone(root)
     try:
         plan = plain.Plan(cron=phrase) if valid(phrase) else plain.parse(phrase, zone_name)
@@ -171,7 +170,7 @@ def repeat(
         changes["next_run"] = fmt(nxt)
     if each_run and not plain.daily_or_slower(plan.cron):
         raise Refused('Each run as its own ticket needs a repeat daily or slower, like "daily 07:30".')
-    remove = [] if each_run else ["each_run"]
+    remove = [] if each_run or (plan_only and plain.daily_or_slower(plan.cron)) else ["each_run"]
     group = _group(root, script, zone_name, agent, each_run, plan.cron) if isinstance(script, list) else None
     if group is not None:
         if len(group) == 1 and next(iter(group.values())) == plan.cron:
@@ -180,7 +179,7 @@ def repeat(
             changes["group"] = group
             remove.append("script")
             script = None
-    if group is None or "group" not in changes:
+    if (group is None or "group" not in changes) and not plan_only:
         remove.append("group")
     if when_changed is not None:
         from .loop import CHANGE_RE, change_mark
@@ -344,7 +343,15 @@ def main(argv: list[str] | None = None) -> int:
     scs.add_parser("list", parents=[common], help="the scripts on this computer")
     sw = scs.add_parser("allow", parents=[common], help="a person allows a script on this computer")
     sw.add_argument("name")
-    sw.add_argument("--key", required=True, help="the key orch automation script list shows")
+    # --expect, not --key: a line with "--key <value>" reads as a secret everywhere orch checks for one, so it
+    # could not go on a card (ORCH-4459). --key still works for a line somebody copied before.
+    sw.add_argument(
+        "--expect", "--key", dest="key", metavar="HASH", required=True, help="the hash script list shows"
+    )
+    sw.add_argument(
+        "--runs", metavar="COMMAND", help="what it runs, as shown: refused when it is something else"
+    )
+    sw.add_argument("--by", help="who allows it (a run card passes the person)")
     sr = scs.add_parser("remove", parents=[common], help="remove a script")
     sr.add_argument("name")
     sx = scs.add_parser(
@@ -480,7 +487,7 @@ def _run(args, root: Path) -> int:
             pid = service.start(root)
         except RuntimeError as e:
             raise Refused(str(e)) from None
-        out({"running": True, "pid": pid}, f"Scheduler running (pid {pid}).")
+        out({"running": True, "pid": pid}, f"Automation is running (pid {pid}).")
     elif args.cmd == "stop":
         try:
             res = service.stop(root)
@@ -490,11 +497,11 @@ def _run(args, root: Path) -> int:
         if res in ("stopped", "not running"):
             out(
                 {"stopped": res == "stopped"},
-                "Scheduler stopped." if res == "stopped" else "Scheduler was not running.",
+                "Automation stopped." if res == "stopped" else "Automation was not running.",
             )
         else:
             note = (
-                "A file in .orch/run/automation/ names a process that is not this scheduler; nothing was stopped."
+                "A file in .orch/run/automation/ names a process that is not this automation; nothing was stopped."
                 if res == "not verified"
                 else res
             )
@@ -627,10 +634,7 @@ def _script(args, root: Path, out) -> int:
             f'"every 15 minutes" --script {args.name}'
         )
         if not ok:
-            text += (
-                f"\nIt runs only after a person allows it: orch automation script allow {args.name} "
-                f"--key {scripts.key(root, args.name, cmd)}"
-            )
+            text += f"\nIt runs only after a person allows it: {scripts.allow_line(root, args.name, cmd)}"
         out({"script": args.name, "command": cmd, "allowed": ok}, text)
     elif args.script_cmd == "list":
         rows = []
@@ -646,7 +650,7 @@ def _script(args, root: Path, out) -> int:
                 + (
                     ""
                     if r["allowed"]
-                    else f"\n  not allowed yet: orch automation script allow {r['script']} --key {r['key']}"
+                    else f"\n  not allowed yet: {scripts.allow_line(root, r['script'], r['command'])}"
                 )
                 for r in rows
             )
@@ -654,9 +658,12 @@ def _script(args, root: Path, out) -> int:
         )
     elif args.script_cmd == "allow":
         try:
-            scripts.allow(root, args.name, args.key)
+            scripts.allow(root, args.name, args.key, args.by, runs=args.runs)
         except scripts.ScriptError as e:
             raise Refused(str(e)) from None
+        from . import fixcheck
+
+        fixcheck.settle_allowed(root, args.name)
         out({"script": args.name, "allowed": True}, f"Script {args.name} allowed on this computer.")
     elif args.script_cmd == "remove":
         try:
@@ -814,7 +821,7 @@ def _role_cmd(args, root: Path, out) -> int:
         ]
         out({"ticket": tid, "runs": rl, "totals": tot, "schedule": _role_schedule(root, t)}, "\n".join(lines))
         return 0
-    run = args.run if args.run is not None else roles.current(root, tid)
+    run = roles.named(root, tid, args.run)
     if not isinstance(run, int) or run < 1:
         raise Refused("This ticket has no run yet. Say which one with --run.")
     title = " ".join(str(args.title).split())[:200]
@@ -852,7 +859,7 @@ def _role_cmd(args, root: Path, out) -> int:
 
 
 def _role_schedule(root: Path, t: dict) -> dict:
-    """The Schedule tab in words: how it repeats, the next three times (none while paused), quick check, time limit."""
+    """The Repeats tab in words: how it repeats, the next three times (none while paused), quick check, time limit."""
     from .loop import script_of, time_limit
 
     sched = (t.get("ext") or {}).get("automation") or {}

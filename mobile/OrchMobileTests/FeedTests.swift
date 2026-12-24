@@ -11,11 +11,11 @@ final class FeedTests: XCTestCase {
     override func setUp() async throws {
         Keychain.delete(); dir = FileManager.default.temporaryDirectory.appendingPathComponent("feed-" + UUID().uuidString)
         savedKeyStore = PhoneKey.store; PhoneKey.store = .memory()
-        for k in ["chatRead", "v2ReadSent", "v2ClientIds", "v2KeptCommands"] { UserDefaults.standard.removeObject(forKey: k) }
+        for k in ["chatRead", "v2ReadSent", "v2ClientIds", "v2Choices", "v2KeptCommands"] { UserDefaults.standard.removeObject(forKey: k) }
     }
     override func tearDown() async throws {
         Keychain.delete(); try? FileManager.default.removeItem(at: dir); PhoneKey.store = savedKeyStore
-        for k in ["chatRead", "v2ReadSent", "v2ClientIds", "v2KeptCommands"] { UserDefaults.standard.removeObject(forKey: k) }
+        for k in ["chatRead", "v2ReadSent", "v2ClientIds", "v2Choices", "v2KeptCommands"] { UserDefaults.standard.removeObject(forKey: k) }
     }
     @MainActor private func paired(feed: Bool) async throws -> (AppModel, MockRelay) {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
@@ -414,6 +414,43 @@ final class FeedTests: XCTestCase {
         await mock.ownerState(of: MockV2.requestId, from: MockRelay.pilatus, value: "answered", where_: "workspace")
         await m.refresh()
         XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[MockV2.requestId])), "Answered in the workspace")
+    }
+
+    /// ORCH-5612: the relay took the first tap but its reply was lost. The second tap of the same choice sends the very
+    /// same message (id, time, grant, client_id), so the relay gives the first result again (§3.1) and the phone says
+    /// it is done, never "somewhere else".
+    @MainActor
+    func testARetryAfterALostReplyIsTheSameMessage() async throws {
+        let (m, mock) = try await paired(feed: true)
+        await m.refresh()
+        func bare(_ body: JSONValue) -> JSONValue { var o = body.object ?? [:]; o["envelope"] = nil; return .object(o) }
+
+        let req = try XCTUnwrap(m.v2.requests[MockV2.requestId])
+        await mock.loseNextFeedReply()
+        await m.answerRequest(req, option: req.options[0])
+        XCTAssertEqual(m.announcement, "No connection. Try again in a moment.")
+        XCTAssertEqual(m.v2Failed[MockV2.requestId], req.options[0].id, "Not sent, with Try again")
+        await m.answerRequest(req, option: req.options[0])
+        XCTAssertEqual(m.announcement, "Answered. \(m.senderName(req.owner)) is told.")
+        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[MockV2.requestId])), "Answered on the phone · from the relay")
+
+        let card = try XCTUnwrap(m.v2.commands[MockV2.commandId])
+        await mock.loseNextFeedReply()
+        await m.decide(card, choice: "always", scope: .workspace)
+        XCTAssertEqual(m.announcement, "No connection. Try again in a moment.")
+        XCTAssertEqual(m.v2Choices.count, 1, "the message is kept for the retry")
+        let saved = try JSONDecoder().decode([String: JSONValue].self, from: try XCTUnwrap(UserDefaults.standard.data(forKey: "v2Choices")))
+        XCTAssertEqual(saved, m.v2Choices, "also after a restart")
+        await m.decide(card, choice: "always", scope: .workspace)
+        XCTAssertEqual(m.announcement, "Allowed. \(m.senderName(card.target)) is told.")
+        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.commands[MockV2.commandId])), "Allowed on the phone · from the relay")
+
+        let sent = await mock.feedSent.map(bare)
+        XCTAssertEqual(sent.map { $0["subtype"]?.string }, ["answer", "answer", "decision", "decision"])
+        XCTAssertEqual(sent[0].canonical, sent[1].canonical, "the answer again, byte for byte")
+        XCTAssertEqual(sent[2].canonical, sent[3].canonical, "the decision again, byte for byte")
+        XCTAssertNotNil(sent[2]["decision"]?["grant"]?["id"]?.string, "with the same grant")
+        XCTAssertTrue(m.v2Choices.isEmpty, "nothing kept once the relay gave its word")
     }
 
     @MainActor

@@ -18,9 +18,6 @@ on:
         description: "the Linux parts (off only on a push to develop that a green queue group proved: only the Windows parts run then, ORCH-1107)"
         type: boolean
         default: true
-      checks:
-        type: string
-        default: '"ubuntu-latest"'
 env:
   # Tests a person set aside on a "Broken test" ticket (ORCH-455, the pull-requests add-on writes the variable):
   # every pytest run still runs them and shows them, as an expected failure (.github/pytest/orch_aside.py).
@@ -48,7 +45,6 @@ jobs:
           WINDOWS: ${{ inputs.windows }}
           MAC_RUNS_ON: ${{ inputs.mac_runs_on }}
           LINUX: ${{ inputs.linux }}
-          CHECKS: ${{ inputs.checks }}
         run: |
           python3 - <<'PY2'
           import json, os
@@ -63,7 +59,6 @@ jobs:
           # instead of 5 parts on GitHub's machines (ORCH-1125)
           mac_runs_on = json.loads(os.environ.get("MAC_RUNS_ON") or '"macos-latest"')
           own_mac = mac_runs_on != "macos-latest"
-          linux_runs_on = json.loads(os.environ.get("CHECKS") or '"ubuntu-latest"')
           if os.environ["FULL"] == "true":
               parts["macos-latest"] = 1 if own_mac else 5
           if os.environ["WINDOWS"] == "true":
@@ -71,12 +66,10 @@ jobs:
           LIMIT = {"windows-latest": 20}  # minutes per part; 15 elsewhere (the Time used step reads it too)
           if own_mac:
               LIMIT["macos-latest"] = 45  # the one macOS part on this Mac's own runner
-          if linux_runs_on != "ubuntu-latest":
-              LIMIT["ubuntu-latest"] = 30  # two workers per shard on the shared ARM host
           rows = [
               {
                   "os": o, "part": k, "parts": n, "known_red": o in KNOWN_RED,
-                  "runs_on": {"macos-latest": mac_runs_on, "ubuntu-latest": linux_runs_on}.get(o, o),
+                  "runs_on": mac_runs_on if o == "macos-latest" else o,
                   "workers": "6" if (o == "macos-latest" and own_mac) else "auto",
                   "limit": LIMIT.get(o, 15),
               }
