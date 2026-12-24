@@ -69,6 +69,7 @@ KEYS = (
     "workflow.sort_sure",
     "workflow.release_merge",
     "workflow.decision_first",
+    "workflow.chat_lines",
     "workflow.prepare_on_save",
     "workflow.prepare_daily_limit",
     "workflow.dispatcher",
@@ -503,6 +504,7 @@ def _config_rest(args, root: Path) -> None:
             "workflow.sort_sure": lambda: config.sort_sure_text(config.sort_sure_all(root)),
             "workflow.release_merge": lambda: config.release_merge_on(root),
             "workflow.decision_first": lambda: config.decision_first_on(root),
+            "workflow.chat_lines": lambda: config.chat_lines_on(root),
             "workflow.prepare_on_save": lambda: config.prepare_on_save_on(root),
             "workflow.prepare_daily_limit": lambda: config.prepare_daily_limit(root),
             "workflow.dispatcher": lambda: config.dispatcher_on(root),
@@ -969,6 +971,20 @@ def _config_rest(args, root: Path) -> None:
             {"workflow.decision_first": value},
             "Saved: Review cards show "
             + ("You decide, If you wait and What matters first." if value else "as before."),
+        )
+    elif args.sub == "set" and args.key == "workflow.chat_lines":
+        if args.value not in ("on", "off"):
+            raise Refused("Choose on or off.")
+        value = config.set_chat_lines(root, args.value == "on")
+        _out(
+            args,
+            {"workflow.chat_lines": value},
+            "Saved: a line a person types to you from another workspace's Chat "
+            + (
+                "stays a chat line: no ticket, no card, no helper. Move makes a ticket."
+                if value
+                else "is a new request with a Work on it card, as before."
+            ),
         )
     elif args.sub == "set" and args.key == "workflow.release_merge":
         if args.value not in ("on", "off"):

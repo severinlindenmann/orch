@@ -854,6 +854,132 @@ def flow_h(e):
     return "phone command -> Allow this phone card -> Always on the phone -> worked, states on the phone; next one with no question; Take back from the phone; then asks again; No"
 
 
+def _real(n: Net, ws: str) -> set[str]:
+    """The ids of the tickets of `ws` a person sees (never the hidden Chat ticket)."""
+    return {t["id"] for t in n.tickets(ws) if not t.get("general")}
+
+
+def _request_cards(n: Net, ws: str) -> list[str]:
+    return [t["title"] for t in n.tickets(ws) for q in t.get("questions") or []
+            if q.get("kind") == "relay:request" and q.get("answer") is None]
+
+
+def _picked(n: Net, ws: str) -> dict:
+    p = n.e.ws(ws) / ".orch/run/relay/pickups.json"
+    return json.loads(p.read_text()) if p.is_file() else {}
+
+
+@scenario("MSG-CHAT", local_only=True)
+def flow_chat(e):
+    """ORCH-5124: a chat between two workspaces stays a chat (Personal and Fernscout).
+    1. For everyone: the answer to a text sent for no ticket lands in the asking side's Chat, as the answer, and
+       makes no new request ticket and no Work on it card there: a text Personal's person typed in Chat, and one
+       its helper sent with `orch relay send --no-ticket`.
+    2. With `workflow.chat_lines` on: a line a person types stays a chat line on the other side (no ticket, no
+       card, no helper, Move under it), in both directions; and while one ticket there waits for an answer from
+       that workspace, the typed line lands on that ticket and its helper gets it."""
+    n = net(e)
+    i = n.ids
+
+    # 1a. Personal's person types in Chat; Fernscout works on it (the old way: the switch is off) and answers
+    before = _real(n, P)
+    q1 = e.orchj(P, "chat", "send", i[F], "CHAT1 The plant scan shows no ferns since Monday.", by="human:e2e")
+    check(q1.get("state") == "delivered" and q1.get("relay_id"), f"the typed text did not go out: {q1}")
+    n.tick(F)
+    asked = _work_on_it(n, F)
+    check(asked["title"].startswith("From Personal: CHAT1"), f"off: a typed line is a request as before: {asked['title']}")
+    n.tick(F)
+    n.tick(P)
+    th = n.thread(P, F)
+    back = [m for m in th if m.get("reply_to") == q1["relay_id"] and "CHAT1" in str(m.get("text"))]
+    check(len(back) == 1 and str(back[0]["text"]).startswith("Answer from Fernscout"),
+          f"the answer is not in Personal's conversation as the answer: {[(m.get('reply_to'), m.get('text')) for m in th]}")
+    check(_real(n, P) == before, f"the answer made a ticket at Personal: {[t['title'] for t in n.tickets(P)]}")
+    check(not _request_cards(n, P), f"the answer made a New request card at Personal: {_request_cards(n, P)}")
+    check(back[0]["id"] not in _picked(n, P), "the answer to what the person typed was given to a helper")
+    check((back[0].get("sorted") or {}).get("where") == {"kind": "chat"},
+          f"the answer has no Move line in Personal's conversation: {back[0].get('sorted')}")
+
+    # 1b. the same from `orch relay send` with no ticket (a helper asked): the answer goes to the Chat helper
+    q2 = e.orchj(P, "relay", "send", i[F], "CHAT2 The moss count is 14 this week.", "--no-ticket", by="agent:e2e")["id"]
+    n.tick(F)
+    _work_on_it(n, F)
+    n.tick(F)
+    n.tick(P)
+    th = n.thread(P, F)
+    back = [m for m in th if m.get("reply_to") == q2 and "CHAT2" in str(m.get("text"))]
+    check(len(back) == 1, f"the answer to the helper's text is not in Personal's conversation: {[m.get('text') for m in th]}")
+    check(_real(n, P) == before and not _request_cards(n, P),
+          f"the answer to a text sent with --no-ticket made a ticket or a card at Personal: {_request_cards(n, P)}")
+    rec = _picked(n, P).get(back[0]["id"]) or {}
+    check(rec.get("general") is True, f"the answer to the helper's text was not picked up in Chat: {rec}")
+
+    # 2. chat lines on, on both sides
+    for ws in (P, F):
+        e.orch(ws, "config", "set", "workflow.chat_lines", "on", by="human:e2e")
+    try:
+        at_f, runs_f = _real(n, F), len(n.log(F, "prompt"))
+        l3 = e.orchj(P, "chat", "send", i[F], "CHAT3 The moss photos are in the shared folder now.", by="human:e2e")
+        n.tick(F)
+        row = [m for m in n.thread(F, P) if m["id"] == l3["relay_id"]]
+        check(len(row) == 1 and "CHAT3" in row[0]["text"], f"the typed line is not in Fernscout's conversation: {row}")
+        check(_real(n, F) == at_f and not _request_cards(n, F),
+              f"a typed line made a ticket or a card at Fernscout: {_request_cards(n, F)}")
+        check(l3["relay_id"] not in _picked(n, F) and len(n.log(F, "prompt")) == runs_f,
+              "a typed line started a helper at Fernscout")
+        check((row[0].get("sorted") or {}).get("where") == {"kind": "chat"}, f"the chat line has no Move: {row[0].get('sorted')}")
+
+        # the reply Fernscout's person types (no reply link) is a chat line at Personal
+        at_p, runs_p = _real(n, P), len(n.log(P, "prompt"))
+        l4 = e.orchj(F, "chat", "send", i[P], "CHAT4 Got them, they look good.", by="human:e2e")
+        n.tick(P)
+        row = [m for m in n.thread(P, F) if m["id"] == l4["relay_id"]]
+        check(len(row) == 1 and "CHAT4" in row[0]["text"], f"the typed reply is not in Personal's conversation: {row}")
+        check(_real(n, P) == at_p and not _request_cards(n, P) and len(n.log(P, "prompt")) == runs_p,
+              f"a typed reply made a ticket, a card or a helper run at Personal: {_request_cards(n, P)}")
+        mine = [m for m in n.thread(F, P) if m.get("relay_id") == l4["relay_id"] or m["id"] == l4["id"]]
+        check(mine and mine[0].get("state") == "delivered", f"Fernscout does not see its line as delivered: {mine}")
+
+        # Move: Personal's person makes a ticket of the chat line when it is work
+        moved = e.orchj(P, "chat", "move", l4["relay_id"], "new", "--title", "CHAT4 look at the photos", by="human:e2e")
+        check(moved.get("changed") and moved["to"]["kind"] == "ticket", f"Move made no ticket of the chat line: {moved}")
+        check(not _request_cards(n, P), "the ticket the person made by Move asks Work on it")
+
+        # the ticket that waits takes the typed answer: Fernscout's helper asks from a ticket, Personal's person
+        # answers by typing in Chat
+        # Fernscout's person closes the two requests its helper answered: an open ticket whose last text to
+        # Personal asks for something would wait for an answer too, and two waiting tickets are a guess
+        for t in n.tickets(F):
+            if t["title"].startswith(("From Personal: CHAT1", "From Personal: CHAT2")) and t["status"] not in ("done", "dropped"):
+                e.person(F, "ticket", "status", t["id"], "done")
+        f2 = e.orchj(F, "ticket", "new", "CHAT: which plants to scan first")["id"]
+        e.orchj(F, "relay", "send", i[P], "CHAT5 Which plants do you want scanned first?", "--ticket", f2, by="agent:e2e")
+        n.tick(P)  # a helper's text for no ticket of Personal: a request there, as before
+        check(len(_request_cards(n, P)) == 1, f"a helper's text is no request any more: {_request_cards(n, P)}")
+        at_f = _real(n, F)
+        l6 = e.orchj(P, "chat", "send", i[F], "CHAT6 The ferns first.", by="human:e2e")
+        n.tick(F)
+        check(any("CHAT6 The ferns first." in h for h in _hist(n.ticket(F, f2))),
+              f"the typed answer did not reach the ticket that waits ({f2}): {_hist(n.ticket(F, f2))[-3:]}")
+        check(_real(n, F) == at_f and not _request_cards(n, F),
+              f"the typed answer made a ticket or a card at Fernscout: {_request_cards(n, F)}")
+        check(any(f2 in ln and "CHAT6" in ln for ln in n.log(F, "prompt")), f"the helper of {f2} did not get the typed answer")
+        rec = _picked(n, F).get(l6["relay_id"]) or {}
+        check(rec.get("ticket") == f2 and rec.get("rule") == "waiting", f"where the typed answer went: {rec}")
+    finally:
+        for ws in (P, F):
+            e.orch(ws, "config", "set", "workflow.chat_lines", "off", by="human:e2e", ok=False)
+        # Personal's person says No to the one request that is left, so no card waits for a later flow
+        for t in n.tickets(P):
+            for q in t.get("questions") or []:
+                if q.get("kind") == "relay:request" and q.get("answer") is None:
+                    e.person(P, "answer", t["id"], q["id"], "No, just answer them", ok=False)
+        n.tick(P)
+    return ("the answer to a text with no ticket (typed in Chat, and relay send --no-ticket) is in Chat with no ticket "
+            "and no card; with chat lines on a typed line stays a chat line both ways, Move makes a ticket, and the "
+            "typed answer reaches the one ticket that waits")
+
+
 @scenario("MSG-SIM", local_only=True)
 def sim(e):
     """The harness of the phone run in the iOS Simulator (W2WPhoneE2ETests, the w2w-phone workflow; never a

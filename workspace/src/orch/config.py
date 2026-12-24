@@ -1035,6 +1035,21 @@ def set_decision_first(root: Path, value: bool) -> bool:
     return value
 
 
+def chat_lines_on(root: Path | None) -> bool:
+    """[workflow] chat_lines (default OFF, ORCH-5124; the owner decides the default): a line a person types
+    to this workspace from another workspace's Chat, for no ticket, stays a chat line here (no ticket, no
+    card, no helper; Move makes a ticket), and reaches the one open ticket here that waits on that workspace
+    when there is exactly one. Off: it is a new request with a Work on it card, as before."""
+    if root is None:
+        return False
+    return file_switch(root, "workflow", "chat_lines", False) is True
+
+
+def set_chat_lines(root: Path, value: bool) -> bool:
+    set_key(root, "workflow", "chat_lines", value)
+    return value
+
+
 def prepare_on_save_on(root: Path | None) -> bool:
     """[workflow] prepare_on_save (default ON, owner 19 Nov, ORCH-741): Save without starting prepares the
     ticket with a helper (ORCH-738). Off: a saved ticket stays as the person wrote it until Start."""

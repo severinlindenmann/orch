@@ -185,7 +185,9 @@ def record_sent(root: Path, msg: dict) -> None:
         with contextlib.suppress(
             Exception
         ):  # who wrote it: a helper's long text is shown short, a person's as written
-            entry["by"] = "helper" if tickets.current_actor().startswith("agent:") else "person"
+            # ORCH-5124: as the text itself says (body.via); the caller's own label only when it says nothing
+            said = wrote(body) or ("helper" if tickets.current_actor().startswith("agent:") else "person")
+            entry["by"] = said
     if (
         msg["type"] == "text"
         and str(msg["to"]).startswith("ws_")
