@@ -4359,7 +4359,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .source-row .source-more{grid-column:2/-1;display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);color:var(--text-muted);font-size:var(--fs-meta)}
 .source-row .source-more .ic{width:14px;height:14px}
 .source-row .source-more .progress{width:56px}
-@container (max-width:480px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}.source-row .source-level{flex-wrap:wrap}}
+@container (max-width:640px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}.source-row .source-level{flex-wrap:wrap}}
 /* Pulse (ORCH-4232, owner picked C2 on ORCH-3984, 15 Dec): one trace per ticket like the lines of a heart monitor.
    .pulse-row = label | trace | numbers. In the trace (.pulse-tr, UI.pulseTrace) a spike is a helper's step, a small dot
    above it a file written, the thin line under it (.pulse-base) the ticket's state over time, a mark a line that
@@ -4381,8 +4381,8 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .pulse-k .pill{font-size:var(--fs-meta);line-height:16px;padding:0 var(--s2) 0 var(--s1)}
 .pulse-t{color:var(--text-muted);font-size:var(--fs-meta);line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pulse-ax{position:relative;height:var(--s6);container-type:inline-size}
-@container (max-width:240px){.pulse-tick:nth-child(even){display:none}}
-@container (max-width:160px){.pulse-tick:not(:first-child){display:none}}
+@container (max-width:240px){.pulse-tick:nth-child(even),.pulse-tick:nth-child(n+4){display:none}}
+@container (max-width:200px){.pulse-tick:not(:first-child){display:none}}
 .pulse-tick{position:absolute;left:var(--x);top:var(--s2);transform:translateX(-50%);font-size:var(--fs-meta);line-height:16px;color:var(--text-faint);font-variant-numeric:tabular-nums;white-space:nowrap}
 .pulse-now{position:absolute;right:0;top:var(--s2);padding:0 var(--s1);border-radius:var(--s1);background:var(--brand-soft);color:var(--brand-strong);font-size:var(--fs-meta);line-height:16px}
 .pulse-tr{position:relative;min-width:0;cursor:pointer}
@@ -5169,11 +5169,9 @@ a.plan-ask:hover{text-decoration:underline}
 .wh-more-row{padding:var(--s1) var(--s4) 0}
 .wh-none{margin:0;padding:var(--s3) var(--s4) var(--s1)}
 /* narrow by its own width, so a tablet or a half window beside the menu gets it too (ORCH-5421) */
-@container (max-width:760px){.wh-head{grid-template-columns:minmax(0,1fr)}.wh-acts{justify-content:flex-start}}
-@media (max-width:720px){
-  .wh-tools-r{flex-basis:100%;flex-wrap:wrap}
-  .wh-order{flex:1}
-  .wh-tools-r>.input{flex-basis:100%}
+@container (max-width:760px){
+  .wh-head{grid-template-columns:minmax(0,1fr)}
+  .wh-acts{justify-content:flex-start}
   /* a call row of the list is two lines: what happened, then the time and the result */
   .wh-list .rlog-item>summary{grid-template-columns:var(--s4) auto minmax(0,1fr) var(--s4)}
   .wh-list .rlog-item>summary>.rlog-what{grid-column:2/4;grid-row:1}
@@ -5181,6 +5179,11 @@ a.plan-ask:hover{text-decoration:underline}
   .wh-list .rlog-item>summary>.badge{grid-column:3;grid-row:2}
   .wh-list .rlog-item>summary>.chev{grid-column:4;grid-row:1}
   .wh-list .rlog-item>summary>.rlog-who{display:none}
+}
+@media (max-width:720px){
+  .wh-tools-r{flex-basis:100%;flex-wrap:wrap}
+  .wh-order{flex:1}
+  .wh-tools-r>.input{flex-basis:100%}
 }
 /* Code check (ORCH-4453, owner pick A): a short code shown here to type elsewhere, and a field for the code that
    comes back, side by side; stacked on a phone. .code-show.is-spent = the code is used up. .list-group-h names a
