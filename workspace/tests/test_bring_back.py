@@ -427,7 +427,7 @@ def test_no_session_plain_refusal(done_copy, monkeypatch):
     root, tid, copy = done_copy
     monkeypatch.setattr(runs_live, "session_exists", lambda *a: False)
     before = project_hashes(root)
-    with pytest.raises(Refused, match="start the agent again"):
+    with pytest.raises(Refused, match="start the helper again"):
         worktrees.ask_update(root, tid)
     assert project_hashes(root) == before
 
@@ -754,7 +754,7 @@ def test_reviewed_tip_cannot_move(done_copy, monkeypatch, mode):
     head = git(root, "rev-parse", "HEAD")
     result = worktrees.bring_back(root, tid)
     assert result["state"] == "waiting"
-    assert "need your approval" in result["reason"]
+    assert "need your OK" in result["reason"]
     assert project_hashes(root) == before
     assert git(root, "rev-parse", "HEAD") == head
     assert copy.exists()
@@ -799,7 +799,7 @@ def test_unresolved_copy_never_saved(done_copy, monkeypatch):
     before = project_hashes(root)
     result = finish(root, tid)
     assert result["state"] == "waiting"
-    assert result["reason"] == "The agent has not finished resolving a conflict"
+    assert result["reason"] == "The helper has not finished resolving a conflict"
     assert project_hashes(root) == before
     assert copy.exists()
 
@@ -2016,7 +2016,7 @@ def test_b13f_agent_in_the_folder_spelled_through_a_link(done_copy, monkeypatch,
     monkeypatch.setattr(runs, "workdir_for", lambda *a: alias)
     before = project_hashes(root)
     result = finish(root, tid)
-    assert result["reason"] == "an agent is still working in your folder"
+    assert result["reason"] == "a helper is still working in your folder"
     assert project_hashes(root) == before
 
 
@@ -3222,7 +3222,7 @@ def test_copy_approve_with_an_idle_helper_in_the_folder_names_it_and_the_next_st
     done_copy, run, monkeypatch
 ):
     """ORCH-2298: an idle helper of ANOTHER ticket sits in the project folder. `orch copy approve` printed
-    only 'an agent is still working in your folder' with exit 0; then, after orch had brought the work back
+    only 'a helper is still working in your folder' with exit 0; then, after orch had brought the work back
     by itself, a second try ended in a git error although the work was there."""
     from orch import needs, runs
 

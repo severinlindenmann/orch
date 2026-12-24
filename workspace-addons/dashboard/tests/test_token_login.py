@@ -491,15 +491,15 @@ OWNER_ACTS = {
 }
 
 
-def _relay_signin(monkeypatch, right):
+def _relay_signin(monkeypatch, right, door="relay", person="rp_sev01"):
     """A relay sign-in record as orch.dashlogin keeps it (door relay, the right the relay gave); the record lookup
     is stood in for (the test home holds no sign-in keys). Returns (cookie, page key)."""
     from orch import personid
 
     rec = {
         "sid": "s_relay1",
-        "door": "relay",
-        "person": "rp_sev01",
+        "door": door,
+        "person": person,
         "name": "Sev",
         "right": right,
         "expires": int(time.time()) + 3600,
@@ -597,3 +597,116 @@ def test_run_op_lets_the_owner_sign_in_through_only_with_the_owner_mark(tmp_path
                 actions.run_op(tmp_path, pagesession.SELF, op, args, session=True)
     finally:
         actions.REQUEST_PERSON.reset(tok)
+
+
+def test_opening_a_file_is_noted_by_a_post_of_a_signed_in_browser_only(live):
+    """ORCH-4981: a read request (a link preview, a prefetch) never counts as opened."""
+    root, start, _ = live
+    port = start()
+    s = legacy(root, "Anna")
+    art = root / ".orch" / "tickets" / "t_role01" / "artifacts"
+    art.mkdir(parents=True)
+    (art / "log.txt").write_text("x")
+    noted = root / ".orch" / "addons" / "dashboard" / "file-opens.json"
+    path = "/api/file-opened?t=t_role01&k=artifacts&n=log.txt"
+    assert req(port, "GET", path, cookie=s["cookie"])[0] == 404 and not noted.exists()
+    assert req(port, "POST", path)[0] == 403
+    assert req(port, "POST", path, host=f"127.0.0.1:{port}", https=False)[0] == 403  # this computer too
+    assert req(port, "POST", path, cookie=s["cookie"], origin=False)[0] == 403 and not noted.exists()
+    assert req(port, "POST", path, cookie=s["cookie"])[0] == 204  # as the viewer sends it: the cookie alone
+    assert "log.txt" in json.loads(noted.read_text())["files"]["t_role01"]
+    assert req(port, "POST", path.replace("log.txt", "none.txt"), cookie=s["cookie"])[0] == 404
+
+
+def test_two_people_are_two_callers_of_the_click_memory(live, monkeypatch):
+    """ORCH-4981: a click id of one person tells another person nothing; the same person signed in again is one."""
+    from orch_dashboard import server as server_mod
+
+    root, start, _ = live
+    port = start()
+    anna, ben, again = legacy(root, "Anna"), legacy(root, "Ben"), legacy(root, "Anna")
+    ran = []
+
+    def run_op(*a, **k):
+        ran.append(a)
+        return 200, "ok", None
+
+    monkeypatch.setattr(server_mod.actions, "run_op", run_op)
+    act_id = "click-0123456789"
+
+    def click(who):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        h = {"Host": GATEWAY, "Origin": f"https://{GATEWAY}", "Content-Type": "application/json",
+             "Cookie": who["cookie"], "X-Orch-Page": who["page"], "X-Orch-Act-Id": act_id}  # fmt: skip
+        c.request("POST", "/api/act", json.dumps(ACT), h)
+        r = c.getresponse()
+        r.read()
+        return r.status
+
+    def state(who):
+        path = f"/api/act/status?id={act_id}"
+        return json.loads(req(port, "GET", path, cookie=who["cookie"], page=who["page"])[2])["state"]
+
+    assert click(anna) == 200 and len(ran) == 1
+    assert state(anna) == "done" and state(again) == "done" and state(ben) == "unknown"
+    assert click(ben) == 400 and len(ran) == 1
+    assert click(again) == 200 and len(ran) == 1  # the first result, nothing run twice
+
+
+# ---- ORCH-4978: a click without the page key never runs as the computer's own person ----
+
+KEYLESS_ACTS = {
+    "ticket.new": {"title": "Spring campaign"},
+    "ticket.paste": {"text": "Spring campaign"},
+    "ticket.attach": {"ticket": "t_abc123", "files": [{"name": "a.md", "text": "x"}]},
+    "ticket.edit": {"ticket": "t_abc123", "title": "Spring campaign"},
+    "ticket.field": {"ticket": "t_abc123", "addon": "factory", "field": "size", "value": "S"},
+    "ticket.patch": {"ticket": "t_abc123", "data": {"status": "done"}, "if_revision": 1},
+    "log": {"ticket": "t_abc123", "text": "I accept this"},
+    "check.add": {"ticket": "t_abc123", "text": "One more step"},
+    "ref.add": {"ticket": "t_abc123", "target": "https://example.org/1"},
+    "ref.rm": {"ticket": "t_abc123", "n": 1},
+    "config.agent.test": {"name": "claude"},
+}
+
+
+def _other_signin(door, root, monkeypatch):
+    """(cookie, page key, the name orch records) of a browser signed in as somebody who is not the owner."""
+    if door == "token":
+        s = legacy(root, "Anna")
+        return s["cookie"], s["page"], "human:Anna"
+    if door == "relay":
+        return *_relay_signin(monkeypatch, "member"), "human:relay.rp_sev01"
+    cookie, page = _relay_signin(monkeypatch, "member", door="password", person="p_0a1b2c3d4e5f")
+    from orch import signin
+
+    monkeypatch.setattr(signin, "person", lambda root, pid: {"name": "Anna", "owner": False})
+    return cookie, page, "human:pw.p_0a1b2c3d4e5f"
+
+
+@pytest.mark.parametrize("door", ["password", "relay", "token"])
+@pytest.mark.parametrize("op", sorted(KEYLESS_ACTS))
+def test_another_persons_click_without_the_page_key_is_refused(live, monkeypatch, op, door):
+    root, start, calls = live
+    people.add(root, "Severin")
+    people.choose(root, "Severin")  # the computer's own person: who a click without a person would run as
+    port = start()
+    cookie, page, who = _other_signin(door, root, monkeypatch)
+    calls.clear()
+    body = {"op": op, "args": KEYLESS_ACTS[op]}
+    # testing a helper tool is the owner's alone since ORCH-4980: anybody else is told so, with the key or without
+    owner_only = op == "config.agent.test"
+    said = "Only the owner " if owner_only else "Sign in to "
+    for key in (None, "x" * 43):
+        st, _, text = req(port, "POST", "/api/act", body, cookie=cookie, page=key)
+        assert st == 403 and text.decode().startswith(said), (op, key, st, text)
+    assert not calls
+    st, _, text = req(port, "POST", "/api/act", body, cookie=cookie, page=page)
+    if owner_only:
+        assert st == 403 and text.decode().startswith(said) and not calls, (op, st, text)
+        return
+    assert st != 403, (op, st, text)
+    ran = [argv for argv in calls if any(str(a).startswith("human:") for a in argv)]
+    assert not any("human:Severin" in argv for argv in calls)
+    # ticket.field stops earlier here (its add-on is not on in this workspace)
+    assert op == "ticket.field" or (ran and all(who in argv for argv in ran)), (op, calls)

@@ -84,12 +84,23 @@ function permissionsCard(settings) {
 // ORCH-3274: Allowed without asking (the words the owner picked, 6 Dec): the scripts a helper may run here without asking
 // (orch run allowed), each with when it was last used and Remove. Only the person adds one (after Run once, its line in
 // the chat) or removes one; GET /api/allowed reads the list for the sign-in link's session only.
-const allowedUi = {rows:null, loading:false, busy:new Set()};
+const allowedUi = {rows:null, loading:false, failed:false, at:0, busy:new Set()};
+// A read of Settings that failed is asked again by itself at most once a minute (every answer draws the page, and every
+// drawing asks); Try again asks at once (ORCH-4856).
+const SETTINGS_ASK_MS = 60000;
+const settingsAskedJustNow = ui => Date.now() - ui.at < SETTINGS_ASK_MS;
+function settingsLoadFailed(key, text, again, busy = false) {
+  const b = button('Try again', 'outline sm', again);
+  b.dataset.key = key + '-retry';
+  b.disabled = busy;
+  return h('div', {className:'card-row', role:'alert', 'data-key':key + '-failed'}, settingsText('p', {className:'meta grow'}, text), b);
+}
 function allowedLoad(force = false) {
-  if (snapshot || typeof fetch !== 'function' || allowedUi.loading || (allowedUi.rows && !force)) return;
-  allowedUi.loading = true;
-  fetch('/api/allowed', {cache:'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(d => {
-    allowedUi.rows = Array.isArray(d?.allowed) ? d.allowed : [];
+  if (snapshot || typeof fetch !== 'function' || allowedUi.loading || (!force && (allowedUi.rows || settingsAskedJustNow(allowedUi)))) return;
+  allowedUi.loading = true; allowedUi.at = Date.now();
+  fetch('/api/allowed', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+    allowedUi.failed = !Array.isArray(d?.allowed);
+    allowedUi.rows = allowedUi.failed ? null : d.allowed;  // not read: the page says so, never "None yet"
     allowedUi.loading = false;
     if (route().kind === 'settings') render();
   });
@@ -100,7 +111,8 @@ function allowedCard() {
   const rows = allowedUi.rows || [];
   const day = at => Number.isFinite(Date.parse(at || '')) ? new Date(at).toLocaleDateString('en-GB', {day:'numeric', month:'short'}) : '';
   const used = r => r.last_used ? 'Last used ' + (typeof age === 'function' ? age(r.last_used) : String(r.last_used).slice(0, 10)) : 'Not used yet';
-  const body = !allowedUi.rows ? [settingsText('p', {className:'card-row meta'}, 'Loading\u2026')]
+  const body = allowedUi.failed ? [settingsLoadFailed('settings-allowed', 'The list of allowed commands could not be loaded.', () => { allowedUi.failed = false; allowedLoad(true); render(); })]
+    : !allowedUi.rows ? [settingsText('p', {className:'card-row meta'}, 'Loading\u2026')]
     : !rows.length ? [settingsText('p', {className:'card-row meta', 'data-key':'settings-allowed-empty'}, 'None yet. After you Run once a script from a helper\u2019s card, its line in the chat offers Allow without asking next time.')]
     : rows.map(r => h('div', {className:'card-row', 'data-key':'settings-allowed-' + r.id},
         h('div', {className:'grow'}, settingsText('code', {className:'run-code'}, String(r.command || '')), settingsText('p', {className:'meta'}, used(r) + (day(r.added) ? ' \u00b7 allowed on ' + day(r.added) : ''))),
@@ -123,80 +135,14 @@ if (typeof document === 'object' && typeof document.addEventListener === 'functi
 // What helpers need (ORCH-45, drawn and chosen on ORCH-43): every tool login, connection and key a helper needs here,
 // with whether it works, when it runs out and how many tickets it stops. The buttons are Home's (loginAction): Renew
 // from the renew step when it is there, else Check again / Try again. Never checked yet or nothing set: no card.
-// ---- Subscriptions (ORCH-4397, owner picked draft D): where each subscription stops taking new helpers, one row per
-// window (5 hours, week) and per model week the account switcher reports; a field saved when it is left, empty = no
-// stop, or for the 5 hours the default Usage then applies (r.default_stop, ORCH-4848), shown in the empty field.
-// The Usage add-on keeps the rule and its history (`orch usage act limit|stop`); without it nothing shows here.
-const settingsStopSaved = new Set();
-function stopResetWords(iso) {
-  const ms = iso ? new Date(iso) - Date.now() : NaN;
-  if (!(ms > 0)) return iso ? 'resets soon' : '';
-  if (ms < 864e5) { const m = Math.round(ms / 6e4), hh = Math.floor(m / 60); return 'resets in ' + (hh ? hh + ' h ' : '') + (m % 60) + ' min'; }
-  return 'resets ' + (window.UI?.stamp ? window.UI.stamp(iso) : iso);
-}
-function stopBar(used, stop) {
-  const u = typeof used === 'number' ? used : 0;
-  const bar = h('span', {className:'stop-bar' + (stop == null ? ' is-none' : u >= stop ? ' is-at' : u >= stop - 2 ? ' is-near' : ''), 'aria-hidden':'true'},
-    h('span', {className:'stop-bar-fill'}), h('span', {className:'stop-bar-line'}));
-  bar.style.setProperty('--used', String(Math.max(0, Math.min(100, u))));
-  if (stop != null) bar.style.setProperty('--stop', String(stop));
-  return bar;
-}
-const stopDefault = r => r.stop == null && r.default_stop != null;  // no stop of its own: the default one applies
-async function stopSave(a, r, input) {
-  const raw = input.value.trim(), v = raw === '' ? null : Math.round(Number(raw)), what = r.model || r.window;
-  if (v != null && !(v >= 1 && v <= 100)) { input.setAttribute('aria-invalid', 'true'); window.orch.toast('A stop is a percent from 1 to 100, or empty for ' + (r.default_stop != null ? 'the default, ' + r.default_stop + '%.' : 'no stop.'), 'error'); return; }
-  input.removeAttribute('aria-invalid');
-  if (v === r.stop || (v == null && r.stop == null)) return;
-  const key = 'stop-' + a.id + '-' + what;
-  const res = await settingsSend('addon.act', {addon:'usage', verb:r.model ? 'stop' : 'limit', target:a.id + ':' + what + ':' + (v == null ? 'none' : String(v))}, key);
-  if (!res.ok) { input.value = r.stop == null ? '' : String(r.stop); return; }
-  r.stop = v;
-  settingsStopSaved.add(key);
-  render();
-}
-function stopRow(a, r) {
-  const what = r.model || r.window, key = 'stop-' + a.id + '-' + what, used = typeof r.used === 'number' ? r.used : null;
-  const stop = stopDefault(r) ? r.default_stop : r.stop;
-  const name = r.model ? r.label : r.window === '5h' ? '5 hours' : 'Week';
-  const reset = stopResetWords(r.resets_at);
-  const input = h('input', {className:'input usage-num', type:'number', min:'1', max:'100', inputmode:'numeric', placeholder:r.default_stop != null ? String(r.default_stop) : 'No stop',
-    value:r.stop == null ? '' : String(r.stop), 'aria-label':a.label + ': stop at, percent of ' + (r.model ? name + ' helpers' : name) + (r.default_stop != null ? ', empty means the default, ' + r.default_stop + '%' : ''),
-    'data-key':'settings-' + key, disabled:snapshot || settingsBusy.has(key)});
-  input.addEventListener('input', () => { settingsStopSaved.delete(key); input.removeAttribute('aria-invalid'); });
-  input.addEventListener('change', () => stopSave(a, r, input));
-  return h('div', {className:'stop-row', 'data-key':'settings-stop-row'},
-    h('div', {className:'stop-row-l'}, h('strong', {}, name), h('span', {className:'meta'}, (r.model ? 'this week' + (reset ? ' · ' : '') : '') + reset)),
-    h('div', {className:'stop-row-m'}, stopBar(used, stop),
-      h('span', {className:'meta'}, used == null ? 'not read yet' : [h('strong', {}, Math.round(used) + '%'), ' used now']),
-      used != null && stop != null && used >= stop ? h('span', {className:'meta stop-past'}, (used > stop ? 'Past' : 'At') + ' its stop: helpers already working finish. New helpers go to the next one' + (stopDefault(r) ? ' that has room.' : '.')) : null),
-    h('div', {className:'stop-box'}, h('label', {className:'row'}, h('span', {}, 'Stop at'), input, h('span', {}, '%'), stopDefault(r) ? h('span', {className:'meta'}, 'default') : null),
-      settingsStopSaved.has(key) ? h('span', {className:'badge done stop-saved', role:'status'}, '✓ Saved') : null));
-}
-const STOP_STATE = {'in-use':['In use now', 'pill done'], full:['Full', 'pill needs'], limit:['At its stop', 'pill needs'], off:['Off', 'pill'], missing:['Not found', 'pill needs']};
+// Where each subscription stops is set in one place, Change rules on the Usage page (owner, ORCH-4914): here a link.
 function subscriptionStops(settings) {
-  const d = settings?.usage_stops, list = array(d?.accounts);
-  const subs = list.filter(a => a.type === 'subscription' && array(a.rows).length);
-  if (!subs.length) return null;
-  const money = v => '$' + (Math.round((Number(v) || 0) * 100) / 100).toFixed(2);
-  const card = (a, i) => {
-    const st = STOP_STATE[a.state];
-    const head = h('header', {className:'card-h'}, list.length > 1 ? h('span', {className:'badge'}, String(i + 1)) : null, h('h3', {}, a.label),
-      h('span', {className:'meta'}, a.type === 'subscription' ? 'Subscription' : a.type === 'api-key' ? 'API credit' : 'Helper tool'), h('span', {className:'grow'}), st ? h('span', {className:st[1]}, st[0]) : null);
-    if (a.type === 'subscription') return h('section', {className:'card', 'aria-label':a.label, 'data-key':'settings-stops-' + a.id}, head, array(a.rows).map(r => stopRow(a, r)));
-    const lim = array(a.limits)[0];
-    return h('section', {className:'card', 'aria-label':a.label}, head, h('div', {className:'card-row'},
-      h('p', {className:'meta grow'}, (a.spent_month != null ? money(a.spent_month) + ' this month. ' : '') + 'Used when the subscriptions are at a stop' + (lim && lim.unit === '$' ? '. It stops at its limit of ' + money(lim.value) + ' a ' + String(lim.period).replace('5h', '5 hours') + '.' : '.')),
-      h('a', {className:'btn ghost sm', href:'#addon/usage'}, 'Open Usage')));
-  };
-  const models = [...new Set(subs.flatMap(a => array(a.rows).filter(r => r.model).map(r => r.label)))];
-  const byDefault = subs.flatMap(a => a.rows).find(r => r.default_stop != null);
+  if (snapshot || !array(settings?.addons).some(a => a.name === 'usage' && a.active)) return null;
   return h('div', {className:'stack', id:'subscriptions', 'data-key':'settings-section-stops'},
     h('h2', {className:'set-sub'}, 'Subscriptions'),
-    h('p', {className:'meta'}, 'A helper starts on the first one in your order that has room. Set where each one stops taking new helpers. ' + (byDefault ? 'An empty 5 hours field means the default, ' + byDefault.default_stop + '%. Any other empty field means no stop.' : 'Leave a field empty for no stop.') + ' It is saved when you leave the field.'),
-    models.length ? h('p', {className:'meta'}, models.join(' and ') + ' rows: only ' + models.join(' and ') + ' helpers stop there. Other models keep starting.') : null,
-    list.map(card),
-    h('p', {className:'meta'}, 'Which subscription each helper started on today, and why: ', h('a', {href:'#addon/usage'}, 'Usage')));
+    h('div', {className:'card'}, h('div', {className:'card-row'},
+      h('p', {className:'meta grow'}, 'Which one helpers use first, and where each one stops taking new helpers, is set on the Usage page with Change rules.'),
+      h('a', {className:'btn outline sm', href:'#addon/usage', 'data-key':'settings-stops-link'}, 'Open Usage'))));
 }
 function helperNeedsCard() {
   const D = window.DashHelpers, items = D.needItems(snapshot ? null : state.logins);
@@ -215,10 +161,24 @@ function helperNeedsCard() {
     h('header', {className:'card-h row between'}, h('h3', {}, 'What helpers need'), when ? settingsText('span', {className:'meta', 'data-key':'settings-needs-when'}, 'Checked ' + when) : null),
     rows);
 }
+// Setup check (ORCH-4729, `orch doctor workspace`): is this workspace ready for its helpers, one row per part that is
+// on. To look at only: nothing here holds work, asks or notifies. Not looked at yet: no card.
+function setupCheckCard(settings) {
+  const d = settings?.setup_check, list = array(d?.rows);
+  if (snapshot || !list.length) return null;
+  const when = typeof age === 'function' ? age(d.checked_at) : '';
+  const rows = list.map(r => h('div', {className:'setting-row', 'data-key':'settings-setup-' + r.id},
+    h('div', {className:'row-label'}, settingsText('span', {}, r.label)),
+    h('div', {className:'row-value'}, settingsText('p', {}, r.fact), r.next ? settingsText('p', {className:'meta'}, r.next) : null),
+    h('div', {className:'row-action'}, r.ok === null ? null : h('span', {className:'badge ' + (r.ok ? 'done' : 'needs')}, r.ok ? 'Ready' : 'To do'))));
+  return h('section', {className:'card', id:'setup-check', 'data-key':'settings-setup-check'},
+    h('header', {className:'card-h row between'}, h('h3', {}, 'Setup check'), when ? settingsText('span', {className:'meta'}, 'Checked ' + when) : null),
+    rows);
+}
 // Share with team: off by default; on writes one short entry into the team's AGENTS.md (the orch files stay local).
 // Helpers at once (ORCH-16): no limit by default; a number makes the next helper wait in line until one is
 // finished. Saved on change, like the copies cap (a select, no typed words).
-const LIVE_MAX_CHOICES = [2, 3, 4, 5, 6, 7, 8, 9, 10];
+const LIVE_MAX_CHOICES = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 function helpersAtOnceCard(settings) {
   const want = settingsPending.has('live') ? settingsPending.get('live') : settings.live_max;
   const n = LIVE_MAX_CHOICES.includes(want) ? want : null;
@@ -689,8 +649,10 @@ async function syncLoad() {
   if (!syncPageOpen()) return;  // the page was left: it loads again when Settings or the Sync page opens
   if (syncTurnedOff()) return;  // Sync was turned off: no status read (it would be refused); it loads again once it is on
   syncUi.loading = true;
+  const clicks = copyUi.clicks;
   try {
     const result = await syncRead();
+    if (clicks !== copyUi.clicks && result.answer && syncUi.card?.copy) result.answer.copy = syncUi.card.copy;
     syncUi.failed = !(result.answer && typeof result.answer.shown === 'string');
     if (!syncUi.failed) {
       syncUi.card = result.answer;
@@ -700,7 +662,8 @@ async function syncLoad() {
     }
   } finally {
     syncUi.loading = false;
-    syncUi.timer = setTimeout(syncLoad, 15000);  // before render: a render never starts a second load
+    // before render: a render never starts a second load; sooner while the encrypted copy is being made
+    syncUi.timer = setTimeout(syncLoad, syncUi.card?.copy?.shown === 'copying' ? 3000 : 15000);
     render();
   }
 }
@@ -755,6 +718,8 @@ function syncPlaceWords(card) {
 function syncInfoLine(card, withLink = true) {
   if (!card) return null;
   const link = withLink && !snapshot ? h('a', {className:'btn ghost sm', href:addonSettingsPlace(SYNC), 'data-key':'sync-settings-link'}, 'Backup settings →') : null;
+  // ORCH-5201: the encrypted copy runs on its own, also while the other copy is off
+  if (card.mode === 'off' && card.copy?.on) return !withLink ? null : h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Encrypted copy in ' + (card.copy.place || 'your folder') + ', last time ' + (syncWhen(card.copy.last_ok) || 'not yet') + '.'), link);
   // ORCH-3746 (UX audit 10 Dec): off is the master page-empty card with one button, not a quiet line beside the
   // page's own Settings button.
   // In Backup settings (withLink false) the choice sits right below, so the plain line stays there.
@@ -806,14 +771,14 @@ function syncPageNeeds(card) {
 // The add-on is off: what the card knew is dropped, the 15 s status look stops (ORCH-960), and turning it on again
 // offers "On this computer only" in the review line (wasOff).
 function syncWentOff() {
-  syncUi.wasOff = true; syncUi.card = null; syncUi.draft = null;
+  syncUi.wasOff = true; syncUi.card = null; syncUi.draft = null; copyUi.choose = null; copyUi.error = '';
   clearTimeout(syncUi.timer); syncUi.timer = null;
 }
 function syncCard(settings) {
   const addon = array(settings.addons).find(a => a.name === SYNC);
   if (!addon || snapshot) return null;
   // aria-busy until the setting is read: orch shot waits for it instead of picturing the placeholder (ORCH-2021)
-  const wrap = (body, busy = false) => h('div', {className:'stack sync-wrap', 'data-key':'settings-sync'}, h('div', {className:'card sync-card', id:'sync-card', 'aria-busy':busy ? 'true' : 'false'}, body));
+  const wrap = (body, busy = false) => h('div', {className:'stack sync-wrap', 'data-key':'settings-sync'}, addon.active ? copyCard() : null, h('div', {className:'card sync-card', id:'sync-card', 'aria-busy':busy ? 'true' : 'false'}, body));
   if (!addon.active) {
     syncWentOff();
     return wrap(h('div', {className:'card-row'}, h('span', {className:'grow sync-lbl'}, 'Keep a copy of my tickets'),
@@ -889,6 +854,141 @@ function syncCard(settings) {
     h('fieldset', {className:'sync-where', 'aria-labelledby':'sync-where-title'}, radios),
     unread,
     remoteBox, review, details], !card);
+}
+// The encrypted copy (ORCH-5201; mockup settings/addon-detail-backup.html?copy=...): a card above "Where to keep a copy",
+// drawn from the `copy` part of the add-on's status. choose = the open folder choice; the recovery code is fetched for
+// one open dialog only and never enters page state (POST /api/copy-code, the owner's own session).
+// clicks = how many clicks were sent: a status read that began before the last one is old and is dropped
+const copyUi = {choose:null, places:null, example:'', busy:false, error:'', clicks:0};
+const COPY_STATUS = {copied:['ok', 'Copied'], copying:['live', 'Copying…'], problem:['you', 'Not copied, see below'], never:['', 'Not copied yet']};
+const copyPlaceName = p => p.kind === 'disk' ? 'Disk “' + p.name + '”' : p.name;
+const copyPlaceSays = p => p.kind === 'disk' ? 'Only copied while the disk is connected.' : p.name === 'iCloud Drive' ? 'Also reaches your other Apple devices.' : 'Also reaches your other computers.';
+const copyFolder = () => (copyUi.choose?.pick === 'other' ? copyUi.choose.path : copyUi.choose?.pick || '').trim();
+function copyButton(label, cls, key, run, off = false) {
+  const b = button(label, cls, run);
+  b.dataset.key = key; b.disabled = copyUi.busy || off;
+  return b;
+}
+async function copyChoose() {
+  copyUi.choose = {pick:'', path:''}; copyUi.places = null; copyUi.error = ''; render();
+  const result = await syncAct('copy-places', SYNC);
+  copyUi.places = array(result.answer?.places);
+  copyUi.example = String(result.answer?.example || '');
+  if (!result.ok) copyUi.error = result.text || 'That did not work. Try again.';
+  render();
+}
+async function copySend(verb, target) {
+  if (copyUi.busy) return null;
+  copyUi.busy = true; copyUi.error = ''; copyUi.clicks++; render();
+  const result = await syncAct(verb, target);
+  copyUi.busy = false; copyUi.clicks++;
+  if (result.ok && result.answer?.copy && syncUi.card) syncUi.card.copy = result.answer.copy;
+  return result;
+}
+async function copyTurnOn() {
+  const folder = copyFolder();
+  if (!folder) return;
+  const result = await copySend('copy-on', folder);
+  if (!result) return;
+  if (!result.ok) { copyUi.error = result.text || 'That did not work. Try again.'; render(); return; }
+  copyUi.choose = null; render();
+  if (syncUi.card?.copy && !syncUi.card.copy.code_seen) await copyShowCode();
+  await syncLoad();
+}
+async function copyClick(verb, done = '') {
+  const result = await copySend(verb, SYNC);
+  if (!result) return;
+  if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
+  else if (done) window.orch.toast(done, 'ok');
+  render();
+  await syncLoad();
+}
+async function copyCode() {
+  try {
+    const r = await fetch('/api/copy-code', {method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'}, body:'{}'});
+    if (!r.ok) return {ok:false, text:window.DashHelpers.answerText(r.status, await r.text()).slice(0, 200)};
+    const j = await r.json();
+    return typeof j?.value === 'string' ? {ok:true, value:j.value} : {ok:false, text:'That did not work. Try again.'};
+  } catch { return {ok:false, text:'The dashboard did not answer. Try again.'}; }
+}
+async function copyShowCode() {
+  if (copyUi.busy) return;
+  copyUi.busy = true; render();
+  const got = await copyCode();
+  copyUi.busy = false; render();
+  if (!got.ok) { window.orch.toast(got.text, 'error'); return; }
+  const known = !!syncUi.card?.copy?.code_seen;
+  const {d, actions} = dialog('Your recovery code', 'dialog dialog-fit ui-bottom-close', 'settings-other');
+  const say = h('p', {className:'meta', role:'status', 'data-key':'copy-code-say'}, '');
+  const copy = button('Copy code', 'outline', async () => { say.textContent = await window.UI.copyText(got.value) ? 'Copied.' : 'Could not copy. Select the code and copy it.'; });
+  copy.autofocus = true;
+  d.append(h('div', {className:'dialog-body stack'},
+    h('p', {}, 'Write it down or save it in your password manager, not only on this computer.'),
+    h('p', {className:'code-show', 'data-key':'copy-code-value'}, got.value),
+    h('p', {className:'meta'}, 'If this computer is lost, only this code opens the copy. orch can’t make it again.'), say), actions);
+  const leave = actions.firstChild;
+  if (leave) leave.textContent = known ? 'Done' : 'Later';  // not 'Close': the kit takes a button of that name out
+  actions.append(copy);
+  if (!known) {
+    const wrote = button('I wrote it down', 'primary', async () => { await window.orch.close(d); await copyClick('copy-written'); });
+    wrote.dataset.key = 'copy-written';
+    actions.append(wrote);
+  }
+  window.orch.open(d);
+}
+function copyChooseBody(copy) {
+  const c = copyUi.choose, places = array(copyUi.places);
+  const row = (value, name, says, key) => {
+    const radio = h('input', {type:'radio', name:'copy-place', value, 'data-copy-place':value, 'data-key':key, disabled:copyUi.busy});
+    radio.checked = c.pick === value;
+    radio.addEventListener('change', () => { copyUi.choose = {...copyUi.choose, pick:value}; copyUi.error = ''; render(); });
+    return h('label', {className:'card-row radio-row', 'data-key':key + '-row'}, radio, h('span', {className:'radio-text'}, h('span', {}, name), h('span', {className:'meta'}, says)));
+  };
+  const path = h('input', {type:'text', className:'input mono', id:'copy-path', 'data-key':'copy-path', 'data-settings-field':'copy-path', value:c.path, placeholder:copyUi.example, spellcheck:'false', autocomplete:'off', disabled:copyUi.busy});
+  path.addEventListener('input', () => { copyUi.choose = {...copyUi.choose, path:path.value}; copyUi.error = ''; render(); });
+  return [
+    copyUi.places ? h('fieldset', {className:'sync-where', 'aria-label':'Folder for the encrypted copy'},
+      places.map((p, i) => row(p.folder, copyPlaceName(p), copyPlaceSays(p), 'copy-place-' + i)),
+      row('other', 'Another folder', 'You type where it is' + (copyUi.example ? ', for example ' + copyUi.example : '') + '.', 'copy-place-other'))
+      : h('p', {className:'meta sync-unread', role:'status', 'data-key':'copy-looking'}, 'Looking for your cloud drives and disks…'),
+    c.pick === 'other' ? h('div', {className:'sync-sub', 'data-key':'copy-other'}, h('div', {className:'sync-field'}, h('label', {className:'meta', for:'copy-path'}, 'Folder'), h('div', {className:'sync-field-line'}, path),
+      h('span', {className:'meta'}, 'The folder must exist already and not be inside this workspace.'))) : null,
+    copyUi.error ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-error'}, h('p', {}, copyUi.error)) : null,
+    h('div', {className:'sync-review', role:'group', 'aria-label':copy.on ? 'Change the folder' : 'Turn on the encrypted copy', 'data-key':'copy-review'},
+      h('p', {}, 'The first copy starts now, then once a day. Settings, passwords and keys stay out. '
+        + (copy.code_seen ? 'Your recovery code stays the same.' : 'You see your recovery code next: have a pen or your password manager ready.')),
+      h('div', {className:'row'}, copyButton('Cancel', 'quiet', 'copy-cancel', () => { copyUi.choose = null; copyUi.error = ''; render(); }),
+        copyButton(copy.on ? 'Use this folder' : 'Turn on', 'primary', 'copy-turn-on', copyTurnOn, !copyFolder())))];
+}
+function copyOnBody(copy) {
+  const row = (key, title, says, action) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, h('h3', {}, title), h('p', {className:'meta'}, says)), action || null);
+  const copying = copy.shown === 'copying', problem = copy.shown === 'problem';
+  const show = () => copyButton('Show code', 'outline sm', 'copy-code-show', copyShowCode);
+  const days = Math.floor((now() - new Date(copy.last_ok)) / 864e5);
+  const last = copy.last_ok ? capitalise(time(copy.last_ok)) + (problem && days > 1 ? ', ' + days + ' days ago' : '') + ' · ' + Number(copy.files || 0).toLocaleString('en-US') + (copy.files === 1 ? ' file' : ' files') + ' · ' + syncSize(copy.bytes) + '. The last 14 days stay.' : '';
+  const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link.' : '';
+  return [
+    problem ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-problem'}, h('p', {}, String(copy.problem || 'The copy was not made. Try again.')),
+      h('div', {className:'row'}, copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
+    copy.code_seen ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
+    copy.last_ok ? row('copy-last', 'Last good copy', last + left, copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now')))
+      : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
+    row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
+    copy.code_seen ? row('copy-code', 'Recovery code', 'You said you wrote it down.', show()) : null,
+    row('copy-not', 'Not in the copy', 'Settings, passwords and keys. On a new computer you set these up again.'),
+    row('copy-off', 'Stop the daily copy', 'What was copied stays in its folder, and your code still opens it.',
+      copyButton('Turn off', 'outline sm', 'copy-turn-off', () => copyClick('copy-off', 'The encrypted copy is off. What was copied stays in its folder.')))];
+}
+function copyCard() {
+  const copy = syncUi.card?.copy;
+  if (!copy || snapshot) return null;
+  const [dot, words] = COPY_STATUS[copy.shown] || COPY_STATUS.never;
+  const status = copy.on ? h('span', {className:'sync-status' + (copy.shown === 'problem' ? ' you' : ''), role:'status', 'data-key':'copy-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), words + (copy.shown === 'copied' ? ' ' + time(copy.last_ok) : '')) : null;
+  const body = copyUi.choose ? copyChooseBody(copy) : copy.on ? copyOnBody(copy)
+    : h('div', {className:'card-row set-item', 'data-key':'copy-what'}, h('div', {className:'grow'}, h('h3', {}, 'Keep a copy outside this computer'),
+      h('p', {className:'meta'}, 'Once a day, your tickets with their files, evidence and chats go into a folder you choose. Only your recovery code opens them.')),
+      copyButton('Choose a folder', 'outline sm', 'copy-choose', copyChoose));
+  return h('div', {className:'card sync-card', id:'copy-card', 'data-key':'settings-copy'}, h('header', {className:'card-h', 'data-key':'copy-head'}, h('h3', {}, 'Encrypted copy'), status), body);
 }
 async function syncSave() {
   const s = syncNow();
@@ -1027,7 +1127,7 @@ function phonePanel(phoneAddon, settings) {
   return h('div', {className:'stack', 'data-key':'settings-phone'}, relay, pair, allowed, own,
     h('div', {className:'row'}, h('a', {className:'btn outline sm', href:'#addon/' + encodeURIComponent(phoneAddon.name), 'data-key':'phone-open-messages'}, 'Open Relay →')));
 }
-// Not connected: the line from the phone link's admin page is pasted here and Connect runs it (ORCH-1693).
+// Not connected: the line from the relay's admin page is pasted here and Connect runs it (ORCH-1693).
 const relayUi = {line:'', busy:false, error:''};
 function relayPaste() {
   const input = h('textarea', {rows:4, className:'input', 'data-key':'phone-relay-line', 'aria-label':'Text from your admin', placeholder:'Paste the whole text here. It starts with “Connect this workspace…”', autocomplete:'off', spellcheck:'false', disabled:relayUi.busy});
@@ -1194,7 +1294,7 @@ function settingsPage() {
     panel('people', [...peoplePanel(settings), terminalTypingCard(settings), shareCard(settings)]),
     panel('agent', [h('p', {className:'meta'}, 'Pick the helper tool to use. It is saved right away.'), h('div', {className:'stack'}, h('div', {className:'agent-cards', role:'radiogroup', 'aria-label':'Helper tool'}, agents),
       snapshot ? null : h('div', {className:'agent-foot', 'data-key':'settings-add-slot'}, h('button', {type:'button', className:'btn ghost sm', 'data-key':'settings-add-agent', 'data-action':'agent-add'}, '+ Add your own helper'))),
-      helperNeedsCard(), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
+      helperNeedsCard(), setupCheckCard(settings), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
       subscriptionStops(settings),
       typeof modelKindsCard === 'function' ? modelKindsCard(settings) : null,
       namedSection('prepare', 'New tickets', prepareCard(settings)),
@@ -1601,6 +1701,14 @@ const addonViews = Object.create(null), addonBusy = new Set();
 // ORCH-3614: the page of a long list the add-on keeps (list `page`), per add-on; the view of page k is asked for alone
 const addonPageAt = Object.create(null);
 const addonPageOf = view => { const b = (view?.blocks || []).find(x => x && x.type === 'list' && x.page && Number.isInteger(x.page.at)); return b ? b.page.at : 1; };
+// ORCH-5505: how many pages of an add-on's long list a shared copy holds (1 to n, no hole); null on the live dashboard
+function copyPagesHeld(id) {
+  if (!snapshot) return null;
+  const later = state.view_pages?.[id] || {};
+  let n = 1;
+  while (later[n + 1]) n++;
+  return n;
+}
 let addonTimer, activeAddon = null;
 // The label comes from the add-on's own manifest; `panel` is a capability the manifest declares (repeats | links | phone).
 const panelOf = id => addons().find(a => a.name === id)?.dashboard?.panel || null;
@@ -1959,7 +2067,9 @@ function paintAddon(id) {
   const blocks = template.querySelector('#addon-blocks');
   if (blocks) {
     if (linkNeedsConnect(id)) blocks.append(linkPaste(id));   // not connected yet: the paste box is the page (RP2)
-    else blocks.append(OrchBlocks.render(addonViews[id].view.blocks, {addonUrl, self:id, links:isPublish(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
+    else if (ownPageOf(id)) blocks.append(...ownPageNodes(id));   // its own design, in a closed frame (pages/addon-own.js)
+    else blocks.append(...ownFailedNodes(id), OrchBlocks.render(addonViews[id].view.blocks, {layout:addonViews[id].view.layout, addonUrl, self:id, links:isPublish(id), pagesHeld:copyPagesHeld(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
+    if (addonViews[id].view.accent || addonViews[id].view.layout) blocks.dataset.accent = addonViews[id].view.accent || 'mint';
     if (!blocks.childNodes.length) blocks.append(window.UI?.pageEmpty ? window.UI.pageEmpty({title:'Nothing here yet', text:'It fills in as work happens. Nothing to do for you.'}) : stateNote('Nothing here yet', 'It fills in as work happens.'));
     blocks.querySelectorAll('.blk:not(.blk-above)').forEach(n => n.classList.add('card'));
     // Block text is supplied by add-ons; keep internal keys out of visible copy.
@@ -1991,6 +2101,7 @@ function paintAddon(id) {
   if (slot) { slot.replaceChildren(...addonHeaderNodes(id)); bindAddonControls(slot); }
   addonStatusLine(main.querySelector('[data-key="heading"]'), id);
   bindAddonControls(host);
+  ownFrames(host, id);
   host.querySelectorAll('[data-action="retry-addon"]').forEach(n => { n.disabled = false; });
   window.scrollTo(...scroll);
 }
@@ -2019,7 +2130,10 @@ async function loadAddon(id, manual = false) {
   const retry = main.querySelector('[data-action="retry-addon"]');
   if (manual && retry) { retry.disabled = true; retry.textContent = 'Trying…'; }
   try {
-    if (snapshot) addonViews[id] = state.views?.[id] || {state:'error', message:'This shared copy has no view.'};
+    if (snapshot) {  // ORCH-5505: a copy asks nobody: the clicked page of a long list comes from the copy, page 1 otherwise
+      addonViews[id] = (addonPageAt[id] > 1 && state.view_pages?.[id]?.[addonPageAt[id]]) || state.views?.[id] || {state:'error', message:'This shared copy has no view.'};
+      addonPageAt[id] = addonPageOf(addonViews[id].view);
+    }
     else {
       const page = addonPageAt[id] > 1 ? addonPageAt[id] : 1;
       const res = await fetch('/api/addon/' + encodeURIComponent(id) + (page > 1 ? '?page=' + page : ''), {cache:'no-store'});
@@ -2057,7 +2171,7 @@ function startAddon(id) {
 // the add-on of the open tab, so a view can never address another add-on.
 // One add-on action runs at a time: a click during another one waits its turn, its button busy meanwhile (ORCH-1806).
 const addonTurn = () => new Promise(done => { const look = () => locks.has('addon-act') ? setTimeout(look, 150) : done(); look(); });
-async function addonAct(control) {
+async function addonAct(control, still) {
   const id = shownAddon();
   if (!id || control.disabled) return;
   if (locks.has('addon-act')) {
@@ -2068,6 +2182,7 @@ async function addonAct(control) {
   }
   if (control.dataset.review) return addonReview(id, control);
   const send = async () => {
+    if (still && !still()) { window.orch.toast('This changed while the question was open. Nothing was done.', 'error'); return; }
     locks.add('addon-act'); control.disabled = true;
     const result = await act('addon.act', {addon:id, verb:control.dataset.verb, target:control.dataset.target});
     locks.delete('addon-act'); if (control.isConnected) control.disabled = false;
@@ -2077,7 +2192,7 @@ async function addonAct(control) {
       actions.append(button('Open Helper settings', 'primary', async () => { await window.orch.close(d); location.hash = '#settings/helper'; }));
       d.append(actions); window.orch.open(d);
     } else if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
-    else if (control.closest('.blk-split')) {   // list and panel: say what happened, in the add-on's own words
+    else if (control.closest('.blk-split,.vb-board') || control.dataset.say) {   // list and panel: say what happened, in the add-on's own words
       const said = result.state?.act_answer?.addon === id ? result.state.act_answer.answer?.next : null;
       if (typeof said === 'string' && said) window.orch.toast(clean(said.split(/(?<=\.)\s/)[0]).slice(0, 160), 'ok');   // the first sentence: no path, no command
     }
@@ -2416,7 +2531,7 @@ function promptDialog(control) {
   window.orch.open(d);
   input.focus();
 }
-let sharedLinks = null, sharedLinksDown = false, sharedApps = null;
+let sharedLinks = null, sharedLinksDown = false, sharedApps = null, sharedMaxMb = 100;
 async function loadSharedLinks() {
   try {
     const res = await fetch('/api/links', {cache:'no-store'});
@@ -2425,6 +2540,7 @@ async function loadSharedLinks() {
     sharedLinks = Array.isArray(data.links) ? data.links : null;
     sharedApps = Array.isArray(data.apps) ? data.apps : null;
     sharedLinksDown = data.unreachable === true;
+    if (data.max_file_mb > 0) sharedMaxMb = data.max_file_mb;
   } catch (_) { sharedLinks = null; sharedApps = null; sharedLinksDown = false; }
 }
 // A published app (ORCH-2465): Copy link gives its link (with the private link's key when it needs one, read from
@@ -2453,15 +2569,16 @@ function appSettings(app) {
   const {d, actions} = dialog(app.name, 'dialog app-settings');
   const sleeping = app.status === 'running' && app.awake === false;
   const state = app.status == null ? 'State unknown right now' : sleeping ? 'Sleeping, starts on the next visit' : {running:'Running', stopped:'Stopped', failed:'Failed'}[app.status] || 'Not running';
-  const ends = app.expires_at ? 'Ends ' + new Date(app.expires_at).toLocaleString([], {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : 'Kept until you delete it';
+  const until = app.expires_at ? new Date(app.expires_at).toLocaleString([], {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+  const ends = until ? 'Ends ' + until : 'Kept until you delete it';
   const list = h('dl', {className:'facts'}, ...[['State', state], ['End', ends]].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
   const opt = (value, label) => h('option', {value}, label);
   const reach = h('select', {className:'input', 'aria-label':'Who can reach it', 'data-key':'app-reach'},
     opt('public', 'Anyone on the internet'), opt('private', 'Only your private network'));
   const auth = h('select', {className:'input', 'aria-label':'Link', 'data-key':'app-auth'},
-    opt('1', 'Needs its private link'), opt('0', 'Opens without a key'));
+    opt('1', 'Needs its private link'), opt('0', 'Opens without the private link'));
   const keep = h('select', {className:'input', 'aria-label':'Keep it', 'data-key':'app-keep'},
-    opt('', app.expires_at ? 'As now (' + ends.toLowerCase() + ')' : 'Until you delete it'),
+    opt('', app.expires_at ? 'As now (ends ' + until + ')' : 'Until you delete it'),
     ...(app.expires_at ? [opt('permanent', 'Until you delete it')] : []),
     opt('7', 'For 7 days from today'), opt('30', 'For 30 days from today'), opt('90', 'For 90 days from today'));
   reach.value = app.reach === 'private' ? 'private' : 'public'; auth.value = app.auth ? '1' : '0'; keep.value = '';
@@ -2723,7 +2840,31 @@ function appVariables(app, d, down) {
     h('div', {className:'form-fields'}, h('label', {className:'field'}, 'Name', nameIn), h('label', {className:'field'}, 'Value', valueIn), h('div', {className:'row'}, add)),
     failed);
 }
-const SHARE_MAX = 3 * 1024 * 1024;  // the same limit as the server (actions.share_file)
+const SHARE_PIECE = 3 * 1024 * 1024;  // one piece of a file (actions.SHARE_PIECE)
+const KEEP_DAYS = [7, 30, 90];
+// "Keep it": the same three choices when a link is made and when it is extended (ORCH-5077).
+const keepSelect = (tail = '', days = 7) => { const s = h('select', {className:'input', 'aria-label':'Keep it', 'data-key':'link-keep'}, ...KEEP_DAYS.map(n => h('option', {value:String(n)}, 'For ' + n + ' days' + tail))); s.value = String(days); return s; };
+// Hands a picked file to the dashboard piece by piece. Gives {ok, upload} or {ok:false, text}; `open` false = the window
+// was closed: the pieces already sent are removed.
+async function shareUpload(file, open, progress) {
+  const upload = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
+  let sent = false;
+  const drop = async text => { if (sent) await act('link.upload', {upload, drop:true}); return {ok:false, text}; };
+  if (!file.size) return {ok:false, text:'That file is empty. Pick a file with something in it.'};
+  for (let at = 0; at < file.size; at += SHARE_PIECE) {
+    if (!open()) return drop('');
+    let data = '';
+    try {
+      const bytes = new Uint8Array(await file.slice(at, at + SHARE_PIECE).arrayBuffer());
+      for (let i = 0; i < bytes.length; i += 32768) data += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    } catch (_) { return drop('That file could not be read. Pick it again.'); }
+    sent = true;
+    const out = await act('link.upload', {upload, at, size:file.size, data:btoa(data)});
+    if (!out.ok) return drop(out.text || 'That did not work. Try again.');
+    progress(Math.min(100, Math.floor((at + SHARE_PIECE) / file.size * 100)));
+  }
+  return open() ? {ok:true, upload} : drop('');
+}
 // "Share a file": pick a file here (or start from a ticket file: `start` = {name, url}); the dashboard hands it to the
 // sharing server (encrypted on this computer). The dialog stays open on success and shows the new link, copied once.
 // The link is rebuilt from the list row (it holds the key), never sent back by the server in the answer.
@@ -2731,26 +2872,27 @@ function shareDialog(start = null) {
   if (snapshot) return;
   const {d, actions} = dialog('Share a file', 'dialog share-dialog');
   const picker = start ? null : h('input', {type:'file', className:'input', id:'share-file', 'aria-label':'File'});
+  const keep = keepSelect();
+  const words = h('input', {type:'text', className:'input', maxLength:280, placeholder:'A line for the person who opens it (optional)', 'aria-label':'Note', 'data-key':'link-note'});
+  const fields = [picker, keep, words].filter(Boolean);
   const note = h('p', {className:'meta', role:'status'});
   const result = h('div', {className:'stack', hidden:true});
+  const free = () => { create.disabled = false; fields.forEach(x => { x.disabled = false; }); };
   const create = button('Create link', 'primary', async () => {
     if (create.disabled) return;
     let file = picker ? picker.files[0] : null;
     if (!start && !file) { note.textContent = 'Choose a file first.'; return; }
-    create.disabled = true; note.textContent = 'Uploading…';
+    create.disabled = true; fields.forEach(x => { x.disabled = true; }); note.textContent = 'Uploading…';
     if (start) {
       try { const res = await fetch(start.url, {cache:'no-store'}); if (!res.ok) throw new Error('read'); file = new File([await res.blob()], start.name); }
-      catch (_) { note.textContent = 'That file could not be read. Pick it again.'; create.disabled = false; return; }
+      catch (_) { note.textContent = 'That file could not be read. Pick it again.'; free(); return; }
     }
-    if (file.size > SHARE_MAX) { note.textContent = 'That file is over 3 MB.'; create.disabled = false; return; }
-    let data = '';
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      for (let i = 0; i < bytes.length; i += 32768) data += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    } catch (_) { note.textContent = 'That file could not be read. Pick it again.'; create.disabled = false; return; }
+    const days = Number(keep.value);
+    const up = await shareUpload(file, () => d.isConnected && d.open, done => { note.textContent = done < 100 ? 'Uploading… ' + done + ' %' : 'Creating the link…'; });
+    if (!up.ok) { note.textContent = up.text; free(); return; }
     const before = new Set((sharedLinks || []).map(l => String(l.id)));
-    const out = await act('link.share', {name:file.name, data:btoa(data), days:7});
-    create.disabled = false;
+    const out = await act('link.share', {name:file.name, upload:up.upload, days, note:words.value.trim()}, {long:true}); // a big file on a slow line takes longer than some browsers wait
+    free();
     if (!out.ok) { note.textContent = out.text || 'That did not work. Try again.'; return; }
     await loadSharedLinks();
     if (shownAddon()) await loadAddon(shownAddon());
@@ -2760,16 +2902,42 @@ function shareDialog(start = null) {
     const box = h('input', {className:'input', type:'text', readOnly:true, value:row.link, 'aria-label':'Link'});
     box.addEventListener('focusin', () => box.select());
     const again = button('Copy', 'outline sm', async () => { if (await window.UI.copyText(row.link)) { note.textContent = 'Copied'; } else { box.focus(); box.select(); note.textContent = 'Press Ctrl+C (Cmd+C on a Mac) to copy.'; } });
-    result.replaceChildren(h('p', {className:'muted'}, 'Your link is ready. It works for 7 days.'), h('div', {className:'row'}, box, again));
+    result.replaceChildren(h('p', {className:'muted'}, 'Your link is ready. It works for ' + days + ' days.'), h('div', {className:'row'}, box, again));
     result.hidden = false;
-    if (picker) picker.closest('label').hidden = true;
+    fields.forEach(x => { x.closest('label').hidden = true; });
     intro.hidden = true; create.hidden = true;
+    actions.firstChild.textContent = 'Close';  // nothing is left to cancel
     note.textContent = copied ? 'Copied' : 'Press Ctrl+C (Cmd+C on a Mac) to copy.';
     if (!copied) { box.focus(); box.select(); }
   });
   actions.append(create);
-  const intro = h('p', {className:'muted'}, start ? 'Share ' + start.name + ' by private link. It works for 7 days; you can extend it or stop sharing any time.' : 'Choose a file to share by private link. It works for 7 days; you can extend it or stop sharing any time.');
-  d.append(intro, ...(picker ? [h('label', {className:'field'}, 'File', picker)] : []), result, note, actions);
+  const intro = h('p', {className:'muted'}, (start ? 'Share ' + start.name + ' by private link.' : 'Choose a file to share by private link, up to ' + sharedMaxMb + ' MB.') + ' You can extend it or stop sharing any time.');
+  d.append(intro, ...(picker ? [h('label', {className:'field'}, 'File', picker)] : []), h('label', {className:'field'}, 'Keep it', keep), h('label', {className:'field'}, 'Note', words), result, note, actions);
+  window.orch.open(d);
+}
+// Extend a link: the same Keep it choices, counted from today. The sharing server never makes a link end sooner, so a
+// choice that ends before the link does now says so instead of "extended".
+function extendDialog(link) {
+  const {d, actions} = dialog('Extend ' + link.name, 'dialog share-dialog');
+  const day = iso => new Date(iso).toLocaleDateString([], {day:'numeric', month:'short', year:'numeric'});
+  const left = link.expires_at ? (new Date(link.expires_at) - Date.now()) / 86400000 : Infinity;
+  const keep = keepSelect(' from today', KEEP_DAYS.find(n => n > left + 1) || 90);
+  const note = h('p', {className:'meta', role:'status'});
+  const save = button('Extend', 'primary', async () => {
+    const days = Number(keep.value);
+    if (save.disabled) return;
+    if (days <= left) { note.textContent = 'The link already lasts longer than that. Choose more days.'; return; }
+    save.disabled = keep.disabled = true;
+    const out = await act('link.extend', {id:link.id, days});
+    if (!out.ok) { save.disabled = keep.disabled = false; note.textContent = out.text || 'That did not work. Try again.'; return; }
+    await loadSharedLinks();
+    if (shownAddon()) await loadAddon(shownAddon());
+    const now = sharedLinks?.find(l => l.id === link.id)?.expires_at;
+    window.orch.toast('Link extended.' + (now ? ' It ends on ' + day(now) + '.' : ''), 'ok');
+    await window.orch.close(d);
+  });
+  actions.append(save);
+  d.append(h('p', {className:'muted'}, 'The link stays the same.' + (link.expires_at ? ' It ends on ' + day(link.expires_at) + ' now.' : ' It has no end date.')), h('label', {className:'field'}, 'Keep it', keep), note, actions);
   window.orch.open(d);
 }
 async function sharedLinkAction(control) {
@@ -2787,11 +2955,12 @@ async function sharedLinkAction(control) {
     window.open(link.link, '_blank', 'noopener,noreferrer');
     return;
   }
-  const stop = control.dataset.native === 'link-stop', unshow = control.dataset.native === 'link-unpreview';
+  if (control.dataset.native === 'link-extend') { extendDialog(link); return; }
+  const stop = control.dataset.native === 'link-stop';
   const send = async () => {
     control.disabled = true;
-    const result = stop ? await act('link.stop', {id:link.id}) : unshow ? await act('link.unpreview', {id:link.id}) : await act('link.extend', {id:link.id, days:7});
-    window.orch.toast(result.ok ? (stop ? 'Sharing stopped.' : unshow ? 'Preview removed. Chats that already showed it may keep it.' : 'Link extended.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+    const result = stop ? await act('link.stop', {id:link.id}) : await act('link.unpreview', {id:link.id});
+    window.orch.toast(result.ok ? (stop ? 'Sharing stopped.' : 'Preview removed. Chats that already showed it may keep it.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
     await loadSharedLinks();
     await loadAddon(shownAddon());
     control.disabled = false;
@@ -2840,7 +3009,7 @@ function bindAddonControls(host) {
 // Sign out everywhere. The list comes from GET /session/list (no secrets); a sign-out posts /session/end.
 const signinUi = {data:null, loading:false, at:0, failed:false};
 function signinLoad(force) {
-  if (signinUi.loading || (!force && signinUi.data && Date.now() - signinUi.at < 60000)) return;
+  if (signinUi.loading || (!force && settingsAskedJustNow(signinUi))) return;
   signinUi.loading = true; signinUi.at = Date.now();
   fetch('/session/list', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
     signinUi.loading = false;
@@ -2891,8 +3060,7 @@ function signinPanel() {
       h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Signed-in devices'), everywhere),
       h('div', {className:'card'},
         !data && !signinUi.failed ? h('div', {className:'card-row'}, h('div', {className:'grow'}, aboutLoading('Loading the signed-in devices\u2026', 2, 'signin-loading')))
-          : !data ? h('div', {className:'card-row'}, settingsText('p', {className:'meta grow', 'data-key':'signin-failed'}, 'The signed-in devices could not be loaded.'),
-            (() => { const b = button('Try again', 'outline sm', () => signinLoad(true)); b.dataset.key = 'signin-retry'; return b; })())
+          : !data ? settingsLoadFailed('signin', 'The signed-in devices could not be loaded.', () => { signinUi.failed = false; signinLoad(true); if (pwUi.failed) pwLoad(true); render(); })
           : rows.length ? rows.map(signinRow)
           : h('div', {className:'card-row'}, settingsText('p', {className:'meta', 'data-key':'signin-empty'}, 'No device is signed in.')))),
     passwordCard(),
@@ -2904,12 +3072,14 @@ function signinPanel() {
 // authenticator; a person who manages people also invites, resets and removes, and sees the recent sign-in activity. A
 // change asks for a fresh code when the sign-in is older than 10 minutes (step-up). Links and codes live only in
 // the open dialog: never in page state, storage or diagnostics.
-const pwUi = {data:null, loading:false, at:0};
+const pwUi = {data:null, loading:false, at:0, failed:false};
 function pwLoad(force) {
-  if (pwUi.loading || (!force && pwUi.data && Date.now() - pwUi.at < 60000)) return;
+  if (pwUi.loading || (!force && settingsAskedJustNow(pwUi))) return;
   pwUi.loading = true; pwUi.at = Date.now();
   fetch('/signin/people', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
-    pwUi.loading = false; pwUi.data = data; render();
+    pwUi.loading = false; pwUi.failed = !data;
+    if (data) pwUi.data = data;
+    render();
   });
 }
 // POST a change; a 401 asks for the authenticator code once (step-up), then sends again with it
@@ -3034,6 +3204,9 @@ function passwordCard() {
   if (snapshot) return null;
   if (settingsTab === 'signin') pwLoad();
   const data = pwUi.data, me = data?.me, people = array(data?.people);
+  // not read: say so, once (when the devices above did not load either, their Try again asks for both)
+  if (!data && pwUi.failed && signinUi.data) return h('section', {className:'stack', 'data-key':'pw-signin'}, h('h2', {className:'set-sub'}, 'Password sign-in'),
+    h('div', {className:'card'}, settingsLoadFailed('pw', 'The people who sign in with a password could not be loaded.', () => { pwLoad(true); render(); }, pwUi.loading)));
   if (!data || (!me && !people.length)) return null;  // nobody signs in with a password here: nothing to show
   const mine = me ? h('div', {className:'card-row', 'data-key':'pw-me'},
     h('div', {className:'grow'}, settingsText('p', {}, 'You sign in as ' + me.name + ' with password and code.'),

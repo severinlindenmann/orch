@@ -45,8 +45,9 @@ instead of leaving the queue.
 Your pull request changes what the release keeper sends to a security review (servers, sign-in, secrets, ways
 in from outside): add it the same way. It keeps its place in line and goes into no group until
 `orch review security` recorded ok (or the owner said release anyway) for the very commit it would merge; the line
-says "waits for its security review" and why. The keeper starts the review by itself at its next pass. A new push
-needs a new ok.
+says "waits for its security review" and why. The queue starts the review within a
+minute. A new push needs a new ok. A pull request built on another open one that still waits for its review or has a
+finding waits with it ("contains commits of #n"): get #n through, or take its commits out.
 
 Your pull request changes CI (`.github/`) or the merge queue itself: add it the same way. It runs alone in its own
 queue group and counts only once that run is green. A change to a CI workflow file (`.github/workflows/`) is only
