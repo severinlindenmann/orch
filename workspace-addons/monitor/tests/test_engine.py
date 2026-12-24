@@ -337,6 +337,28 @@ def test_a_clean_that_leaves_the_cache_big_runs_once_not_on_every_look(env, fake
     assert fake_clean["clean"] == 2
 
 
+def test_a_cache_too_big_to_walk_still_fires_its_rule(env, fake_clean, monkeypatch):
+    """The whole way: folders on the disk, Monitor's own measure, the built-in 'over 5 GB for 1 hour' (ORCH-5342)."""
+    cat = loop.catalogue
+    base = Path(os.environ["HOME"]) / ".cache" / "uv" / "archive-v0"  # the guard's private home
+    for i in range(300):
+        d = base / f"p{i}" / "lib"
+        d.mkdir(parents=True)
+        (d / "a.bin").write_bytes(b"x" * 50)
+    monkeypatch.setattr(cat, "GB", 1000)  # the cache is 15 "GB"
+    monkeypatch.setattr(cat, "SIZE_MAX_ENTRIES", 60)  # one look sees a small part: under 5
+    monkeypatch.setattr(cat, "_walked", {})
+    monkeypatch.setattr(cat, "_tool", lambda e: "/bin/uv" if e == "uv-cache" else None)
+    env["mem"].folders_at = 0.0
+    for i in range(6):
+        tick(env, T0 + i * loop.FOLDERS_EVERY_S)
+        env["mem"].folders_at = min(env["mem"].folders_at, T0 + i * loop.FOLDERS_EVERY_S)
+    assert env["mem"].folders["uv-cache"]["size_gb"] > 5
+    log = [json.loads(x) for x in (store.base(env["root"]) / "actions.jsonl").read_text().splitlines()]
+    fired = [x for x in log if x.get("rule") == "b-uv-cache"]
+    assert fired and all(x["try"] for x in fired)  # it fired; a try run only says what it would do
+
+
 def test_a_try_run_clean_looks_for_candidates_only_when_it_fires(env, fake_clean):
     _clean_rule(env["root"], state="trying")
     for i in range(12):

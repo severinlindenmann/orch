@@ -622,7 +622,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
+    "You choose how many, up to 20, in Settings, Limits or on the Queue tab. Helpers can only lower the number.",
     "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
+    "Automatic work also waits in line while the helper tool is missing or not signed in, and goes on by itself after that. What you start yourself is not held back.",
     "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings.",
     "Helpers take turns on a shared browser, mailbox or app deploy. A turn ends by itself, and you never wait for one."
    ],
@@ -2423,8 +2425,8 @@ window.DOCS_SAMPLE = {
       "the live page of one ticket"
      ],
      [
-      "orch focus status",
-      "is it running, and where?"
+      "orch focus setup",
+      "is everything Focus needs here?"
      ]
     ],
     "live": [

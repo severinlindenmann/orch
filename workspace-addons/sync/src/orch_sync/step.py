@@ -921,6 +921,9 @@ def apply(root, old, new, state, merges=None):
     repo.git(root, "update-index", "--refresh", allowed_codes=(0, 1))
 
 
+BUSY = "Sync is already running"  # another pass holds the step lock: not a problem of this one
+
+
 @contextlib.contextmanager
 def step_lock(root):
     p = repo.safe(root, "run/sync/step.lock")
@@ -929,7 +932,7 @@ def step_lock(root):
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
             if not _lock_stale(p):
-                raise repo.Refused("Sync is already running") from None
+                raise repo.Refused(BUSY) from None
             p.unlink(missing_ok=True)
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:

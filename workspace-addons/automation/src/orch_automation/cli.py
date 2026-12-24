@@ -487,7 +487,7 @@ def _run(args, root: Path) -> int:
             pid = service.start(root)
         except RuntimeError as e:
             raise Refused(str(e)) from None
-        out({"running": True, "pid": pid}, f"Scheduler running (pid {pid}).")
+        out({"running": True, "pid": pid}, f"Automation is running (pid {pid}).")
     elif args.cmd == "stop":
         try:
             res = service.stop(root)
@@ -497,11 +497,11 @@ def _run(args, root: Path) -> int:
         if res in ("stopped", "not running"):
             out(
                 {"stopped": res == "stopped"},
-                "Scheduler stopped." if res == "stopped" else "Scheduler was not running.",
+                "Automation stopped." if res == "stopped" else "Automation was not running.",
             )
         else:
             note = (
-                "A file in .orch/run/automation/ names a process that is not this scheduler; nothing was stopped."
+                "A file in .orch/run/automation/ names a process that is not this automation; nothing was stopped."
                 if res == "not verified"
                 else res
             )
