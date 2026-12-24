@@ -133,14 +133,14 @@ def test_cron_busy_sets_last_run_no_pile_up(ws):
     assert tk(ws, "t_rec00002")["ext"]["automation"]["last_run"] == "2026-11-04T08:00:00Z"
 
 
-def test_fast_fail_asks_and_is_not_retried(ws):
+def test_fast_fail_asks_nothing_and_is_not_retried_at_once(ws):
     add_ticket(ws, "t_fail0001", waiting_on={"kind": "time", "until": "2026-11-04T08:00:00Z"})
     s = Scheduler(ws)
     assert s.tick(T(8)) == ["t_fail0001"]
     end_run(ws, "t_fail0001", age=2)  # ended after 2 s, wrote nothing on the ticket
     s.tick(T(8, 1))
-    (q,) = tk(ws, "t_fail0001")["questions"]
-    assert q["kind"] == "automation:failure" and "10 seconds" in q["text"]
+    t = tk(ws, "t_fail0001")
+    assert not t["questions"] and "10 seconds" in t["history"][-1]["text"]  # ORCH-4722: tried again by itself
     s.tick(T(8, 2))
     assert runs_started(ws) == ["t_fail0001"]  # not retried
     row = json.loads((ws / ".orch/addons/automation/runs.jsonl").read_text().splitlines()[0])
@@ -440,7 +440,7 @@ def test_own_history_entries_do_not_hide_a_fast_fail(ws):
     s.tick(T(8))
     end_run(ws, "t_fail0003", age=2)
     s.tick(T(8, 1))
-    assert len(tk(ws, "t_fail0003")["questions"]) == 1
+    assert load_state(ws)["t_fail0003"]["retry_start"]["n"] == 1
 
 
 def test_agent_note_makes_a_quick_run_fine(ws):
@@ -917,6 +917,25 @@ def test_loop_looks_at_skill_review_dates_once_an_hour_without_an_agent(ws):
     s.tick(T(11, 0))
     assert len([c for c in calls(ws) if c["args"][:2] == ["skill", "review-due"]]) == 2
     assert runs_started(ws) == []
+
+
+def test_loop_asks_core_for_the_nightly_triage_once_an_hour_and_not_while_paused(ws):
+    """ORCH-4983: core tidies the ticket list by rule once a night and decides when; the loop only asks."""
+    s = Scheduler(ws)
+
+    def asked():
+        return [c for c in calls(ws) if c["args"][:2] == ["triage", "--nightly"]]
+
+    s.tick(T(10, 0))
+    s.tick(T(10, 30))
+    assert len(asked()) == 1 and asked()[0]["by"] is None
+    (ws / ".orch" / "run").mkdir(parents=True, exist_ok=True)
+    (ws / ".orch" / "run" / "paused.json").write_text("{}")
+    s.tick(T(11, 30))
+    assert len(asked()) == 1
+    (ws / ".orch" / "run" / "paused.json").unlink()
+    s.tick(T(11, 31))
+    assert len(asked()) == 2 and runs_started(ws) == []
 
 
 def test_failed_wake_start_is_retried_a_few_times_then_left(ws):

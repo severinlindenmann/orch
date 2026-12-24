@@ -2272,7 +2272,8 @@ def _question_task(root: Path, ticket: dict, q: dict) -> dict:
     item = next((c for c in items if isinstance(c, dict) and c.get("id") == cid), None)
     if not isinstance(cid, str) or not re.fullmatch(r"c[0-9]{1,4}", cid) or item is None:
         return {}
-    about = _phone_line(root, item.get("text") or "")
+    many = [c.get("text") or "" for c in items if isinstance(c, dict) and c.get("id") in tickets.checks_of(q)]
+    about = _phone_line(root, "; ".join(many))  # one card for several steps names them all (ORCH-4722)
     return {"task": cid, "about": about} if about else {}
 
 
@@ -2826,6 +2827,15 @@ def _phone_by(phone: dict, frm: str) -> str:
         return actor
     name = personid.not_an_id(re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64])
     return f"human:{name or frm}"
+
+
+def _device_name(root: Path, msg: dict) -> str | None:
+    """The name of the paired phone a message came from (ORCH-4722: "answered on Viki iPhone"), cleaned as
+    everywhere; None for anything that is not a paired phone or has no name of its own."""
+    frm = str(msg.get("from", ""))
+    phone = _paired_phone(root, frm) if frm.startswith("ph_") else None
+    name = " ".join(re.sub(r"[^\w.@ '-]", " ", str((phone or {}).get("name") or "")).split())[:64]
+    return personid.not_an_id(name) or None
 
 
 def _clean_note(v):
@@ -3386,9 +3396,10 @@ def _apply_answer(root: Path, msg: dict, final: bool = False) -> tuple[str, str 
             return f"refused: {e}", None
         if who is not None and action == "allow":
             people.remember_answer(root, str(asked["ticket"]), str(asked["question_id"]), who[1])
-        with people.acting(who):
+        with people.acting(who), tickets.answered_on(_device_name(root, msg)):
             return _apply_answer_checked(root, msg, final)
-    return _apply_answer_checked(root, msg, final)
+    with tickets.answered_on(_device_name(root, msg)):
+        return _apply_answer_checked(root, msg, final)
 
 
 def _real_option(root: Path, asked: dict, answer: str) -> str:
@@ -7162,6 +7173,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         line = f"Message from {who}: {said}"
     if why := landed_why(rule):
         line += f" (landed {'in Chat' if general else 'here'}: {why})"  # ORCH-3932
+    from orch import inbox_drop
 
     def op(t):
         r = t.setdefault("ext", {}).setdefault("relay", {})
@@ -7173,6 +7185,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
             _next_ask(r, msg)
         _keep_line(r, got)
         tickets.add_history(t, by, line, "relay")
+        inbox_drop.several(t, r, {frm})  # ORCH-5543: moved or landed here from a workspace it does not answer
         if t.get("status") == "done":  # Review/Done: the other workspace has more on it
             t["status"] = "open"
             tickets.add_history(t, by, f"Opened again by a message from {who}", "relay")
@@ -7511,6 +7524,8 @@ def apply_request_answers(root: Path) -> list[str]:
         q = next((x for x in t.get("questions") or [] if x.get("id") == r["hold"]), None)
         if t.get("status") in ("done", "dropped"):
             decided[r["id"]] = ("drop", "the ticket was closed")
+        elif r["id"] in (((t.get("ext") or {}).get("relay") or {}).get("left") or []):
+            decided[r["id"]] = ("drop", "the person moved it")  # ORCH-5582
         elif q is None or q.get("taken_back"):
             decided[r["id"]] = ("drop", "its question is gone")
         elif q.get("answer") is None:

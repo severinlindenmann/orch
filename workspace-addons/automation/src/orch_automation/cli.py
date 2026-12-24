@@ -661,6 +661,9 @@ def _script(args, root: Path, out) -> int:
             scripts.allow(root, args.name, args.key, args.by, runs=args.runs)
         except scripts.ScriptError as e:
             raise Refused(str(e)) from None
+        from . import fixcheck
+
+        fixcheck.settle_allowed(root, args.name)
         out({"script": args.name, "allowed": True}, f"Script {args.name} allowed on this computer.")
     elif args.script_cmd == "remove":
         try:

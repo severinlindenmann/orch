@@ -158,9 +158,9 @@ def test_w043_a_start_refused_by_the_pause_asks_nothing(ws):
         "t_p0000001", "Automation is paused in this workspace. Turn it back on with: orch resume."
     )
     assert [c for c in calls(ws) if c["args"][:1] == ["ask"]] == []
-    Scheduler(ws).fail("t_p0000001", "the helper stopped within 10 seconds without doing anything")
+    Scheduler(ws).fail("t_p0000001", "No helper is set yet. A person picks one in Settings")
     assert [c["args"][2] for c in calls(ws) if c["args"][:1] == ["ask"]] == [
-        "The helper could not start: the helper stopped within 10 seconds without doing anything."
+        "The helper could not start: No helper is set yet. A person picks one in Settings."
     ]
 
 
@@ -233,12 +233,12 @@ def test_orch4353_a_held_repeat_starts_after_the_lift_and_a_closed_ticket_does_n
     assert s.tick(T(9, 1)) == [] and runs_started(ws).count("t_wake0001") == 1  # only the held attempt
 
 
-def test_orch4353_other_failures_still_ask_also_on_a_held_ticket(ws):
+def test_orch4353_a_failure_that_needs_a_person_still_asks_also_on_a_held_ticket(ws):
     hold = {"kind": "external", "ref": "Monitor: busy", "hold": "monitor"}
     add_ticket(ws, "t_h0000001", status="waiting", waiting_on=hold)
-    Scheduler(ws).fail("t_h0000001", "This ticket already ran 20 times on its own today")
+    Scheduler(ws).fail("t_h0000001", "Not started on altyca: the credit is empty")
     assert [c["args"][2] for c in _asks(ws)] == [
-        "The helper could not start: This ticket already ran 20 times on its own today."
+        "The helper could not start: Not started on altyca: the credit is empty."
     ]
 
 

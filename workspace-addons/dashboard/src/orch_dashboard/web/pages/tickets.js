@@ -1573,7 +1573,69 @@ function triageCounts() {
   return n;
 }
 const triageTotal = n => [...triagePicked].reduce((sum, id) => sum + (n[id] || 0), 0);
-const triageTitle = total => total ? 'Triage · ' + (total === 1 ? '1 ticket' : total + ' tickets') : 'Pick a lane with tickets';
+const triageTitle = total => total ? (total === 1 ? '1 ticket' : total + ' tickets') + ' for a helper' : 'Pick a lane with tickets';
+// ORCH-4983: orch tidies the list by fixed rules (orch triage, core triagerules.py): the menu shows the numbers before
+// the click (/api/triage, read when it opens), Triage now does it, Undo takes it back. A helper only where a person asks.
+// [rule, words for several, words for one, what happens to several, to one]; the last four go on the card
+const TRIAGE_ROWS = [['merge_left', 'built, only the merge is left', 'built, only the merge is left', 'wait for their pull request', 'waits for its pull request'],
+  ['steps_done', 'have every step ticked but are still open', 'has every step ticked but is still open', 'go to Review', 'goes to Review'],
+  ['wait_passed', 'waited for a day that has passed', 'waited for a day that has passed', 'go back to To do', 'goes back to To do'],
+  ['waits_backlog', 'wait for a ticket in Backlog', 'waits for a ticket in Backlog'], ['parent_closed', 'belong to a ticket that is closed', 'belongs to a ticket that is closed'],
+  ['look_alike', 'have titles that look alike', 'looks like another ticket'], ['stale', 'had no change for two weeks', 'had no change for two weeks']];
+// Where a line of the card is: on the open card, on the one after it, or on both.
+function triageWhere(look, id) {
+  if (!look.card) return 'one card for you';
+  const on = look.on_card?.[id] || 0, later = look.counts[id] - on;
+  return !on ? 'on a later card' : later > 0 ? on + ' on your card, ' + later + ' on a later one' : 'on your card';
+}
+let triageLook = null, triageState = '', triageBusyRule = '';  // the last answer · '' | loading | error · the click under way: run | undo
+let triageBody = null;  // one element for every redraw of the page, made with the first menu
+function drawTriage() {
+  triageBody ||= h('div', {className:'stack', 'data-key':'triage-rules'});
+  const look = triageLook, off = !!triageBusyRule;
+  const btn = (label, key, op, cls) => {
+    const b = button(triageBusyRule === op ? 'Working…' : label, cls, () => triageDo(op));
+    b.setAttribute('data-key', key); b.setAttribute('data-keep-open', ''); b.disabled = off;
+    if (triageBusyRule === op) b.setAttribute('aria-busy', 'true');
+    return b;
+  };
+  if (!look) {
+    if (triageState !== 'error') return triageBody.replaceChildren?.(h('p', {className:'meta', role:'status'}, 'Looking at the tickets…'));
+    const again = button('Try again', 'outline sm', loadTriage); again.setAttribute('data-keep-open', '');
+    return triageBody.replaceChildren?.(h('p', {role:'alert'}, 'orch could not look at the tickets.'), again);
+  }
+  const rows = TRIAGE_ROWS.filter(([id]) => look.counts[id]), acts = TRIAGE_ROWS.slice(0, 3).some(([id]) => look.counts[id]);
+  const asks = !look.card && TRIAGE_ROWS.slice(3).some(([id]) => look.counts[id]);
+  triageBody.replaceChildren?.(...[
+    h('div', {className:'row between'}, h('strong', {'data-key':'triage-count'}, rows.length ? 'Triage · ' + look.tickets + ' of ' + look.open + ' tickets' : 'Nothing to triage'),
+      acts || asks ? btn('Triage now', 'triage-run', 'run', 'outline sm') : null),
+    rows.length ? h('p', {className:'meta'}, 'orch does this by rule, with a line on each ticket and Undo. No helper, no cost.')
+      : h('p', {className:'meta'}, 'Every ticket is where it belongs.'),
+    ...rows.map(([id, many, one, then, thenOne]) => h('div', {'data-key':'triage-row-' + id}, h('strong', {}, String(look.counts[id])), ' ' + (look.counts[id] === 1 ? one : many),
+      h('p', {className:'meta'}, (look.counts[id] === 1 ? thenOne : then) || triageWhere(look, id)))),
+    look.card ? h('a', {className:'btn outline sm', href:'#review', 'data-key':'triage-card'}, 'Answer the card on Review') : null,
+    look.last?.tickets?.length ? btn(look.last.tickets.length === 1 ? 'Undo the last triage (1 ticket)' : 'Undo the last triage (' + look.last.tickets.length + ' tickets)', 'triage-undo', 'undo', 'ghost sm') : null,
+  ].filter(Boolean));
+}
+async function loadTriage() {
+  triageState = 'loading'; drawTriage();
+  try {
+    const res = await fetch('/api/triage', {cache:'no-store'});
+    if (!res.ok) throw new Error(String(res.status));
+    triageLook = await res.json(); triageState = '';
+  } catch (_) { triageLook = null; triageState = 'error'; }
+  drawTriage();
+}
+async function triageDo(op) {
+  if (triageBusyRule || (typeof changeUnavailable === 'function' && changeUnavailable())) return;
+  triageBusyRule = op; drawTriage();
+  let result;
+  try { result = op === 'undo' ? await act('triage.undo', {}) : await act('triage.run', {}); } finally { triageBusyRule = ''; }
+  await loadTriage();
+  if (!result.ok) return window.orch.toast(changeError(result), 'error');
+  const did = result.state?.triage || {}, n = op === 'undo' ? did.undone : did.moved, count = n === 1 ? '1 ticket' : (n || 0) + ' tickets';
+  window.orch.toast(op === 'undo' ? count + ' put back' : [n ? count + ' moved' : 'No ticket moved', did.kept ? did.kept + ' left alone' : '', did.asked ? 'one card for you on Review' : ''].filter(Boolean).join(', '), 'ok');
+}
 function triageButton() {
   const n = triageCounts();
   if (snapshot || !tickets().length) return null;
@@ -1591,11 +1653,17 @@ function triageButton() {
   });
   // Owner pick 17 Nov (draft B): count and Start triage on one line, lanes in two columns, one short line under.
   // Starting a helper is never a one-click accident (UX D2/M1): the menu says what happens, then Start triage.
-  return h('details', {className:'menu', 'data-key':'triage'}, h('summary', {className:'btn outline sm'}, iconEl('spark'), 'Triage'),
-    h('div', {className:'menu-pop menu-pop-wide', role:'dialog', 'aria-label':'Triage'},
-      h('div', {className:'row between'}, title, start),
-      h('div', {className:'grid-2', role:'group', 'aria-label':'Lanes to go through'}, boxes),
-      h('p', {className:'meta'}, 'A helper updates, groups and closes them. Each change gets a line.')));
+  // ORCH-4983: the rules come first; the helper stays one fold below, for when a person wants judgement.
+  drawTriage();
+  const menu = h('details', {className:'menu menu-layer', 'data-key':'triage'}, h('summary', {className:'btn outline sm'}, iconEl('spark'), 'Triage'),
+    h('div', {className:'menu-pop menu-pop-wide', role:'dialog', 'aria-label':'Triage'}, triageBody,
+      h('details', {'data-key':'triage-helper'}, h('summary', {}, 'Ask a helper to look at them'),
+        h('div', {className:'stack'},
+          h('div', {className:'row between'}, title, start),
+          h('div', {className:'grid-2', role:'group', 'aria-label':'Lanes to go through'}, boxes),
+          h('p', {className:'meta'}, 'A helper updates, groups and closes them. Each change gets a line.')))));
+  menu.addEventListener('toggle', () => { if (menu.open && !triageBusyRule && triageState !== 'loading') loadTriage(); });
+  return menu;
 }
 function triageStart() {
   const node = button('Start triage', 'outline sm', startTriage);
