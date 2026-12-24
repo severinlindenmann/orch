@@ -158,8 +158,20 @@ def begin(root: Path, tid: str, at: str | None = None, limit: int | None = None)
         done.append({"run": prev["run"]})
     n = max([x["run"] for x in done] + [int(st.get("run_count") or 0)]) + 1
     cur = {"run": n, "at": at or fmt(datetime.now(UTC)), **({"limit": limit} if limit else {})}
-    update_state(root, tid, run_count=n, current_run=cur)
+    update_state(root, tid, run_count=n, current_run=cur, lined_run=None)
     return n
+
+
+def wait_in_line(root: Path, tid: str, n: int, limit: int | None = None) -> None:
+    """Core put the start of run `n` in line and starts it by itself later: keep its number and time limit."""
+    update_state(root, tid, lined_run={"run": n, "limit": limit})
+
+
+def begin_lined(root: Path, tid: str, at: str | None = None, run: int | None = None) -> None:
+    """The run that waited in line works now. With `run`: only when the helper names that run."""
+    lined = (load_state(root).get(tid) or {}).get("lined_run") or {}
+    if lined.get("run") and (run is None or run == lined["run"]):
+        begin(root, tid, at, lined.get("limit"))
 
 
 def current(root: Path, tid: str) -> int | None:
@@ -179,6 +191,7 @@ def named(root: Path, tid: str, run: int | None) -> int | None:
     never begins with this helper. With no stored start (ORCH-3555) the named number stands."""
     if run is None:
         return current(root, tid)
+    begin_lined(root, tid, run=run)  # its result came before the loop saw it start
     going = ((load_state(root).get(tid) or {}).get("current_run") or {}).get("run")
     return going if isinstance(going, int) and run > going else run
 

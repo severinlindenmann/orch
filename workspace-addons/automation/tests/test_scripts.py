@@ -4,8 +4,8 @@ import json
 import re
 import sys
 import time
-from pathlib import Path
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from conftest import T, add_ticket, calls, runs_started
