@@ -734,6 +734,9 @@ async function runOne(ctx, srv, c, o) {
   }
   if (o.out) await withTimeout(page.screenshot({ path: path.join(o.out, c.file.replace(/\.cjs$/, '.png')) }), 30000, 'the picture').catch(() => {});
   await withTimeout(page.close(), 30000, 'closing the page').catch(() => {});
+  // The context goes on to the next click-through of the lane. A route left on it (s-home-start-here stops every
+  // address but the dashboard's) stopped the browser's way back in s-server-signin, in every first try.
+  await withTimeout(ctx.unrouteAll({ behavior: 'ignoreErrors' }), 30000, 'taking the routes off').catch(() => {});
   problems.push(...new Set(rec.errors));
   const did = new Set([...rec.ops.filter(x => ok(x.status) || rec.refusedOk.has(x.op)).map(x => x.op), ...rec.pages]);
   const claimedNotDone = (c.covers || []).filter(k => !did.has(k));
@@ -915,6 +918,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { args, runEnv, browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, runOne, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });

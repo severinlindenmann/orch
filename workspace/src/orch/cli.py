@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import json
 import os
 import re
@@ -172,9 +173,17 @@ def _out(args, data, text: str) -> None:
         else:
             print(json.dumps(data, indent=2, ensure_ascii=False))
         sys.stdout.flush()
-    except (BrokenPipeError, OSError):  # the reader is gone: nobody wants the output; end quietly (ORCH-2927)
+    except OSError as e:
+        if not _reader_left(e):  # a full disk behind `> file`: the output is lost, main says so (ORCH-5641)
+            raise
+        # the reader is gone: nobody wants the output; end quietly (ORCH-2927)
         with contextlib.suppress(OSError, ValueError):
             sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+
+
+def _reader_left(e: OSError) -> bool:
+    """A closed pipe behind stdout. Windows shows it as an invalid argument or handle, not a broken pipe."""
+    return isinstance(e, BrokenPipeError) or (os.name == "nt" and e.errno in (errno.EINVAL, errno.EBADF))
 
 
 def _tid(t: dict) -> str:
@@ -2297,7 +2306,7 @@ def run(args: argparse.Namespace) -> None:
         t = tickets.set_kind(root, args.id, args.name, by())
         _out(args, t, f"Kind: {tickets.KINDS[tickets.kind(t)]}")
     elif cmd == "ticket" and sub == "model" and args.name == "up":
-        from orch import modelpick
+        from orch import modelpick, runs
         from orch import runs_live as _live
 
         tid = tickets.resolve(root, args.id)
@@ -2309,6 +2318,7 @@ def run(args: argparse.Namespace) -> None:
             )
         t, moved = tickets.move_up(root, tid, args.why or "", by())
         live = _live.switch_model(root, t["id"], "opus", by()) if moved else False
+        step = moved and not live and bool((runs.read(root, t["id"]) or {}).get("model_switch"))
         _out(
             args,
             t,
@@ -2318,6 +2328,9 @@ def run(args: argparse.Namespace) -> None:
             + (
                 "Finish this reply now: orch switches this conversation to Opus and you go on from there."
                 if live
+                # ORCH-5710: a one-step run: "the next start" read as the end of the helper's part
+                else "End this reply now: orch starts the next turn on Opus by itself and you go on there."
+                if step
                 else "The next start runs on Opus."
             ),
         )
@@ -3260,18 +3273,34 @@ def _quiet_stdout() -> None:
         os.close(fd)
 
 
+def _last_flush(unsaid: bool) -> bool:
+    """Flush stdout while a reader that left can still be met quietly. True: the output of a command that has
+    not said so itself did not fit on a full disk (`orch ... > file`), which is said here (ORCH-5641)."""
+    try:
+        if sys.stdout is not None:
+            sys.stdout.flush()
+    except (OSError, ValueError) as e:
+        _quiet_stdout()
+        if unsaid and (full := disk_full(e)):
+            print(f"Refused: {full}", file=sys.stderr)
+            return True
+    return False
+
+
 def main(argv: list[str] | None = None, watchdog=None) -> int:
     try:
-        return _main(argv, watchdog)
+        code = _main(argv, watchdog)
     except BrokenPipeError:
         _quiet_stdout()
-        return 0  # the command ran; only its output was not wanted past the first lines
-    finally:  # also after SystemExit (--help): flush here, while a reader that left can still be met quietly
-        try:
-            if sys.stdout is not None:
-                sys.stdout.flush()
-        except (BrokenPipeError, OSError, ValueError):
-            _quiet_stdout()
+        code = 0  # the command ran; only its output was not wanted past the first lines
+    except SystemExit as e:  # --help, --version
+        if _last_flush(e.code != 2):
+            return 2
+        raise
+    except BaseException:
+        _last_flush(False)
+        raise
+    return 2 if _last_flush(code != 2) else code  # 2: a refusal, already said
 
 
 def _main(argv: list[str] | None, watchdog) -> int:
@@ -3309,7 +3338,11 @@ def _main(argv: list[str] | None, watchdog) -> int:
             print(f"Next: {hint}", file=sys.stderr)
         if want_json:
             more = {"hint": hint} if hint else {}
-            print(json.dumps({"error": said, **more, **getattr(e, "extra", {})}, ensure_ascii=False))
+            try:
+                print(json.dumps({"error": said, **more, **getattr(e, "extra", {})}, ensure_ascii=False))
+            except OSError as lost:  # stdout sits on the full disk itself: stderr has said it (ORCH-5641)
+                if not disk_full(lost):
+                    raise
         return 2
 
     try:

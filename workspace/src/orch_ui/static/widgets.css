@@ -391,7 +391,8 @@ dialog.sheet .sheet-h{display:flex;justify-content:space-between;align-items:cen
 .decision{display:grid;gap:var(--s3);padding:20px;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
 .decision-h{display:flex;align-items:flex-start;gap:var(--s3);flex-wrap:wrap}
 .decision-h h3{margin:0;font-size:16px;line-height:24px;flex:1;min-width:200px}
-.decision-verdict{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:13px;line-height:20px;font-weight:600;white-space:nowrap}
+/* a long answer ("Use <a whole sentence>") wraps inside its row instead of pushing the page sideways; 12px is the full pill on one line */
+.decision-verdict{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;padding:2px 10px;border-radius:12px;font-size:13px;line-height:20px;font-weight:600;overflow-wrap:anywhere}
 .decision-verdict.ok{background:var(--brand-soft);color:var(--brand)}.decision-verdict.no{background:var(--danger-soft);color:var(--danger)}.decision-verdict.talk{background:var(--warning-soft);color:var(--warning)}
 .decision-by{font-size:13px;line-height:18px;color:var(--text-muted)}
 /* Tiles about twice the old 172x108 (owner 17 Nov: 50-100 percent bigger, no zoom step); a click or Enter opens one large (.review-viewer) */
@@ -1368,15 +1369,32 @@ button.live-pt:hover{color:var(--brand)}
 .live-chat{display:flex;flex:1 1 0;flex-direction:column;gap:var(--s3);min-height:var(--s8);overflow:auto;overscroll-behavior:contain}
 .live-chat>*{flex:none}
 .live-chat-msg{display:grid;gap:var(--s1);max-width:min(100%,var(--reading-width))}
-.live-chat-msg p{margin:0;padding:var(--s2) var(--s3);border-radius:var(--radius);background:var(--surface-2);overflow-wrap:anywhere;white-space:pre-line}
+.live-chat-msg p{margin:0;overflow-wrap:anywhere;white-space:pre-line}
 .live-cmd{display:flex;gap:var(--s2);align-items:center;justify-content:space-between;padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
 .live-cmd code{font-family:var(--font-mono);min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:normal;word-break:normal;overflow-x:auto}
 .live-cmd .live-run{flex:none}
 .live-cmd .live-run .menu-pop{position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:176px}
 .live-cmd .live-run .menu-pop .btn{width:100%;justify-content:flex-start}
-.live-chat-msg[data-w=y]{align-self:flex-end;justify-items:end}
+/* the chat comes along (ORCH-4701): the line under the panel's head says what the chat does and offers the other chats */
+.chat-along{position:relative;display:flex;flex:none;flex-wrap:wrap;gap:var(--s1);align-items:center;padding:var(--s1) var(--s2) var(--s1) var(--s3);border-bottom:1px solid var(--border);background:var(--surface-2)}
+.chat-along-say{flex:1 1 12ch;min-width:0}
+.chat-along-pop{top:calc(100% + var(--s1));right:var(--s2);bottom:auto;width:min(360px,calc(100% - var(--s4)));max-height:60vh;overflow-y:auto}
+.chat-waits{color:var(--warning)}
+.chat-filter{flex-wrap:wrap}
+.chat-list>.chat-filter{display:flex;flex:none;align-self:stretch;margin:0 var(--s2) var(--s2)}
+.chat-list>.chat-filter>.btn{flex:1 1 auto;padding-inline:var(--s1)}
+/* ORCH-4701, one chat everywhere (draft C): your words are a bubble at the right, the helper's are plain text at the left */
+.live-chat-msg[data-w=y]{align-self:flex-end;justify-items:end;max-width:min(85%,var(--reading-width))}
+.live-chat-msg[data-w=y] p{padding:var(--s2) var(--s3);border-radius:var(--radius);background:var(--brand-soft)}
+.live-chat>.day-line{flex:none}
+/* a ticket's chat inside a page (the Chat page, Review's panel; pages/onechat.js): the conversation scrolls, what waits
+   and the message box stay under it */
+.live-pb.one-chat{flex:1 1 auto;min-height:0;overflow:hidden;padding:var(--s3) var(--s4)}
+.one-chat-foot{display:grid;flex:none;gap:var(--s1);min-width:0}
+.one-chat-foot>p{margin:0}
+.chat-main>.one-chat>*{width:100%;max-width:880px;margin-inline:auto}
+.review-ticket-b>.one-chat{min-height:min(60vh,520px);padding:0}
 .msg-head{display:flex;align-items:center;gap:var(--s1)}
-.live-chat-msg[data-w=y] p{background:var(--brand-soft)}
 .live-ev{margin:0;overflow-wrap:anywhere}
 /* ORCH-3272: a stopped helper's chat: the quiet stopped line with Fresh start, a "!" command with its output, and a
    suggested command from before the stop (greyed, no Run in terminal) */
@@ -2488,7 +2506,7 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .review-viewer-head a[hidden]{display:none}
 @container (max-width:560px){
  .swipe-card .swipe-preview{height:auto}
- .swipe-card .swipe-preview>.swipe-opts:not(.plain){grid-template-columns:1fr;grid-auto-rows:auto}
+ .swipe-card .swipe-preview>.swipe-opts:not(.plain){grid-template-columns:minmax(0,1fr);grid-auto-rows:auto}  /* minmax(0): a page option (16:10 frame) never makes the row wider than the card */
  .swipe-card .swipe-opts:not(.big) .opt-thumb[data-type=page]{width:60%}
  .swipe-actions{display:flex;bottom:0;gap:var(--s2)}
  .swipe-actions .swipe-act{flex:1 1 0;min-width:0;padding:0 var(--s2)}
@@ -2713,9 +2731,6 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .review-ticket-tabs{flex:0 1 auto;flex-wrap:nowrap;margin-right:auto}
 .review-ticket-tabs .btn,.review-ticket-h>.btn{white-space:nowrap;text-decoration:none}
 .review-ticket[data-tab=chat] .review-ticket-b,.review-ticket[data-tab=helper] .review-ticket-b{display:flex;flex-direction:column;min-height:0}
-.review-panel-chat{display:flex;flex-direction:column;gap:var(--s3);flex:1 1 auto;min-height:0}
-.review-panel-log{display:flex;flex-direction:column;gap:var(--s3);flex:1 1 auto;min-height:0}
-.review-panel-box{position:sticky;bottom:0;padding-top:var(--s2);background:var(--surface)}
 .review-panel-term{display:flex;flex-direction:column;flex:1 1 auto;min-height:calc(var(--s9) * 5)}
 @media (max-width:720px){.swipe-acts-row>.swipe-later kbd{display:none}}/* a phone has no keys: Later keeps the answers' row */
 @media (max-width:720px){.swipe-pair-answers{flex:1 1 auto;margin-left:0}.swipe-pair-acts{flex-wrap:wrap-reverse}}/* a phone side: Later beside the answers, under them only when there is no room */
