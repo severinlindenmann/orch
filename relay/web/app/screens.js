@@ -240,8 +240,8 @@
       h += `<section class="x-sec" aria-labelledby="rs-h"><h2 id="rs-h" class="x-h2">Results</h2><div class="result-grid">${files.slice(0, 12).map((a, i) => resultCard(a, t, i)).join('')}</div>${v.files_total > files.length ? `<p class="meta">${v.files_total - files.length} more on the computer.</p>` : ''}</section>`;
     }
     // open cards stand at the top; once settled they are lines of the ticket chat
-    const chat = lines(t, t.ws).filter((x) => !(x.k === 'v2' && isCard(x.m) && cardOpen(x.m)));
-    for (const x of Array.isArray(v.history_tail) ? v.history_tail : []) if (x.chat) chat.push({ k: x.role === 'person' ? 'me' : 'helper', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), delivered: true });
+    const sent = lines(t, t.ws), chat = sent.filter((x) => !(x.k === 'v2' && isCard(x.m) && cardOpen(x.m)));
+    for (const x of R.newChatLines(v.history_tail, sent)) chat.push({ k: x.role === 'person' ? 'me' : 'helper', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), delivered: true });
     chat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${chat.length ? linesHtml(chat) : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;

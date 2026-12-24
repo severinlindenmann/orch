@@ -14,6 +14,33 @@ for (const c of V.cases) {
   });
 }
 
+// ORCH-6719: a message sent over the relay is also a chat line of the ticket, with the same id
+test('newChatLines: a message the page shows already is not added a second time', () => {
+  const shown = [{ id: 'm_aaaaaaaaaaaaaaaa', k: 'me', text: 'Use the blue one' }, { id: 'm_bbbbbbbbbbbbbbbb', k: 'helper', text: 'Done, it is blue' }];
+  const tail = [
+    { chat: true, role: 'person', id: 'm_aaaaaaaaaaaaaaaa', text: 'Use the blue one' },
+    { chat: true, role: 'agent', id: 'm_bbbbbbbbbbbbbbbb', text: 'Done, it is blue' },
+    { chat: true, role: 'person', id: 'm_cccccccccccccccc', text: 'Use the blue one' }, // written on the computer: a message of its own
+    { chat: true, role: 'person', text: 'Use the blue one' }, // an old line without an id
+    { chat: true, role: 'agent', text: 'Use the blue one' }, // the same words from the other side
+    { role: 'agent', text: 'Moved to Review' }, // no chat line
+  ];
+  assert.deepStrictEqual(R.newChatLines(tail, shown), [tail[2], tail[4]]);
+  assert.deepStrictEqual(R.newChatLines(undefined, shown), []);
+});
+
+test('the ticket page asks newChatLines before it adds the chat lines', () => {
+  const src = require('node:fs').readFileSync(path.join(__dirname, 'screens.js'), 'utf8');
+  const from = src.indexOf('  function ticketPane('), body = src.slice(from, src.indexOf('\n  function ', from + 10));
+  const V0 = { answeredQ: {}, answered: {} }, D0 = { questions: [] }, w = { id: 'ws_a', name: 'Print desk' };
+  const said = [{ id: 'm_aaaaaaaaaaaaaaaa', k: 'me', at: '2026-12-24T08:00:00Z', text: 'Use the blue one' }];
+  const deps = { V: V0, D: D0, R, status: () => 'working', isReviewQ: () => false, isCard: () => false, cardOpen: () => false, v2Of: () => [], lines: () => said,
+    linesHtml: (l) => l.map((x) => '[' + x.text + ']').join(''), esc: String, ic: () => '', badge: () => '', teamStrip: () => '', composerHtml: () => '' };
+  const ticketPane = new Function(...Object.keys(deps), body + '\n  return ticketPane;')(...Object.values(deps));
+  const html = ticketPane({ ws: 'ws_a', ticket: 't_1', title: 'Quote', view: { history_tail: [{ chat: true, role: 'person', id: said[0].id, at: said[0].at, text: said[0].text }] } }, w);
+  assert.strictEqual(html.split('[Use the blue one]').length - 1, 1);
+});
+
 // ORCH-4249: Your workspaces (placeRows)
 test('placeRows: state, needs, local link, pins and the summary line', () => {
   const pins = [{ kind: 'app', title: 'Bookings', url: 'https://pub.example/a/x' }, { kind: 'evil', title: 'x', url: 'javascript:alert(1)' }];

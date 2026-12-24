@@ -88,6 +88,15 @@
     return (w.length === 1 ? w[0].slice(0, 1) : w[0].slice(0, 1) + w[1].slice(0, 1)).toUpperCase();
   }
 
+  // The ticket's chat lines from its snapshot (history_tail) that are not on the page yet, as the phone app's
+  // chatLines: a message that went over the relay is a chat line with the same id and shows once. An older line has
+  // no id: left out when the same side already shows the same words. shown: the page's lines [{id, k, text}].
+  function newChatLines(tail, shown) {
+    const ids = new Set(shown.map((x) => x.id));
+    const side = (x) => (x.role === 'person' ? 'me' : 'helper');
+    return (Array.isArray(tail) ? tail : []).filter((x) => x.chat && !(x.id ? ids.has(x.id) : shown.some((y) => y.k === side(x) && y.text === x.text)));
+  }
+
   // ---- step 4 (ORCH-4143): groups, team chat, the Start tab, comment pins, location, read aloud ----
 
   // A group's receive rules, the parts a browser can check (the phone app's GroupStore.accept): the sender is a
@@ -366,7 +375,7 @@
     return out;
   }
 
-  const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
+  const api = { newChatLines, linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };
