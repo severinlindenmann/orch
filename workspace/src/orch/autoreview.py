@@ -66,7 +66,7 @@ WENT_OUT = re.compile(
 
 AUTO_POINTS_LINE = "Auto Reviewer, point by point ({kind}): "
 AUTO_ACCEPTED_LINE = "Accepted for you by the Auto Reviewer: "
-AUTO_SENT_BACK_LINE = "Sent back by the Auto Reviewer: "
+AUTO_SENT_BACK_LINE = tickets.AUTO_SENT_BACK_LINE
 AUTO_LEFT_LINE = "Left for you by the Auto Reviewer: "
 AUTO_ANSWERED_LINE = "Answered for you in Away mode: "
 UNDONE_LINE = "Undone by you: "
@@ -517,6 +517,17 @@ def undo(root: Path, tid: str, by: str, question: str | None = None) -> dict:
     if not by.startswith("human:") or tickets.agent_tool():
         raise Refused("Only a person can undo what the Reviewer did.")
     if question:
+        q = next((x for x in tickets.load(root, tid)["questions"] if x["id"] == question), None)
+        if q is not None and isinstance(q.get("itself"), dict):  # ORCH-4904: what orch did by itself
+            q = tickets.take_back_itself(root, tid, question, by)
+            key = tickets.load(root, tid).get("key") or tid
+            return {
+                "ticket": tid,
+                "key": key,
+                "undone": "itself",
+                "question": question,
+                "answer": q["answer"],
+            }
         t = tickets.undo_reviewer_answer(root, tid, question, by)
         with _quiet():
             runs.pending_add(

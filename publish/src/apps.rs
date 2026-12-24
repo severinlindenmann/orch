@@ -128,7 +128,7 @@ fn step_dir(st: &State, name: &str, vroot: &FsPath) -> PathBuf {
 }
 
 /// Deletes a folder; in container mode the app's uid gets its rights back first.
-async fn rm_tree(p: &FsPath) {
+pub(crate) async fn rm_tree(p: &FsPath) {
     // a link planted by app code is only unlinked, never followed; folders outside our roots are skipped
     if std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
         let _ = std::fs::remove_file(p);
@@ -171,7 +171,7 @@ fn extract(bytes: &[u8], dir: &FsPath) -> ApiResult<PathBuf> {
             return Err(ApiError::invalid("The bundle has an unsafe path."));
         }
     }
-    if std::env::var("ORCH_PUBLISH_SANDBOX").is_ok_and(|v| v == "systemd" || v == "container") {
+    if crate::runner::sandboxed() || container_mode() {
         crate::runner::prep_perms(dir);
     }
     if dir.join("app.toml").is_file() {
@@ -255,6 +255,30 @@ impl Drop for NameLock {
         }
     }
 }
+
+/// ORCH-4841: in the systemd sandbox apps share the server's own network, so an app can open every other app's
+/// port without its link. That mode therefore runs the apps of one workspace only. `true` = `workspace` may not
+/// get the apps right, because another workspace has it, still has apps, or has a deploy running (its build
+/// steps go on after the right was turned off).
+pub fn apps_taken(st: &State, c: &rusqlite::Connection, workspace: &str) -> ApiResult<bool> {
+    Ok(crate::runner::sandboxed()
+        && (db::app_workspaces(c)?.iter().any(|id| id != workspace)
+            || st.deploys.lock().unwrap().iter().any(|id| id != workspace)))
+}
+
+/// The same rule where app code starts, for a server that already has several such workspaces (from an older
+/// version or another sandbox mode): only the first of `app_workspaces` runs apps.
+fn one_workspace(c: &rusqlite::Connection, workspace: &str) -> ApiResult<()> {
+    if crate::runner::sandboxed()
+        && db::app_workspaces(c)?
+            .first()
+            .is_some_and(|id| id != workspace)
+    {
+        return Err(ApiError::forbidden(ONE_WORKSPACE));
+    }
+    Ok(())
+}
+const ONE_WORKSPACE: &str = "This server runs apps for one workspace only, and another workspace has them. Ask the person who runs the server.";
 
 /// The workspace's app count (ORCH-4008): a new app name past `workspace_max_apps` is refused. Checked
 /// before the bundle is read and again in the deploy under the app lock.
@@ -349,7 +373,12 @@ async fn start_and_check(
     } else {
         None
     };
+    let ops = db::app_ops(&st.db.lock().unwrap(), name).unwrap_or_default();
     let mut spec = Spec {
+        limits: crate::runner::Limits {
+            memory_mb: ops.memory_mb,
+            cpu_milli: ops.cpu_milli,
+        },
         stack: m.stack.clone(),
         image,
         dir: dir.to_path_buf(),
@@ -490,6 +519,7 @@ async fn deploy_now(
         if existing.as_ref().is_some_and(|e| e.workspace != w.id) {
             return Err(ApiError::conflict("This app name is already taken."));
         }
+        one_workspace(&st.db.lock().unwrap(), &w.id)?;
         if existing.is_none() {
             app_quota(st, w, name)?;
             // a new app never inherits the variables of an older app with the same name (fail closed)
@@ -689,6 +719,8 @@ async fn deploy_inner(
         // the workspace was deleted meanwhile (ORCH-3794): no app row for a workspace that is gone
         return Err(ApiError::unauthorized());
     }
+    // again: the apps right may have gone to another workspace while this deploy ran
+    one_workspace(&st.db.lock().unwrap(), &w.id)?;
     let same = match (existing, current.as_ref()) {
         (None, None) => true,
         (Some(e), Some(c)) => c.workspace == w.id && c.code_dir == e.code_dir,
@@ -769,6 +801,9 @@ async fn deploy_inner(
             }
         }
     }
+    // an app the operator keeps awake or backs up does not expire (ORCH-5269)
+    let expires_at =
+        db::get_app(&st.db.lock().unwrap(), name)?.map_or(expires_at, |a| a.expires_at);
     // files of older versions in S3 go; the new version's big files move in the background (ORCH-4026)
     let _ = db::s3_drop(&st.db.lock().unwrap(), "app", name, Some(&row.code_dir));
     crate::bigfiles::nudge(st);
@@ -905,6 +940,7 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
         "domain": crate::domains::of_app(st, &a.name, &a.workspace),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     });
+    v["ops"] = crate::backup::ops_json(st, &a.name, &a.workspace);
     // what is on the publish disk and what is in S3, only while big files go to S3 (ORCH-4026)
     if let Some(s) = crate::bigfiles::app_storage(st, a) {
         v["storage"] = s;
@@ -949,51 +985,73 @@ pub async fn env_change(
     crate::appenv::save(&st.cfg, name, &v)
         .map_err(|_| ApiError::internal("The variables could not be saved."))?;
     let status = if a.status == "running" {
-        start_existing(st, &a).await
+        start_existing(st, &a).await.map_err(|e| ApiError {
+            message: "The variables are saved, but the app still runs with the old ones. Restart the app in a few minutes.".into(),
+            ..e
+        })?
     } else {
         "stopped"
     };
     Ok(json!({"name": name, "vars": crate::appenv::names(&v), "status": status}))
 }
 
-/// (re)starts the stored version of an app. Caller holds app_lock.
-async fn start_existing(st: &State, a: &AppRow) -> &'static str {
+/// (re)starts the stored version of an app. Caller holds app_lock. The row is saved before anything is stopped
+/// or started (ORCH-5028): when that fails, the app stays as it was and the caller hears it.
+pub(crate) async fn start_existing(st: &State, a: &AppRow) -> ApiResult<&'static str> {
+    let docker_off = a.stack == "docker" && !crate::runner::docker_apps_enabled();
+    let dir = PathBuf::from(&a.code_dir);
+    let mut row = a.clone();
+    row.status = "running".into();
+    row.updated_at = util::now();
+    // read before the row is saved: an app the sandbox may not run for this workspace gets no new port
+    let allowed = if a.stack == "static" || docker_off {
+        Ok(())
+    } else {
+        one_workspace(&st.db.lock().unwrap(), &a.workspace)
+    };
+    let start = if a.stack == "static" || docker_off || allowed.is_err() {
+        None
+    } else {
+        match (parse_manifest(&dir), choose_port(st)) {
+            (Ok(m), Ok(port)) => {
+                row.port = port;
+                Some((m, port))
+            }
+            _ => None,
+        }
+    };
+    let put = db::put_app(&st.db.lock().unwrap(), &row, &util::now());
+    put.map_err(|e| {
+        ApiError::not_saved(
+            e,
+            "The restart could not be saved, so the app is as it was. Try again in a few minutes.",
+        )
+    })?;
     st.runner.stop(&a.name).await;
     st.sleep.sleeping.lock().unwrap().remove(&a.name);
     st.sleep.cooldown.lock().unwrap().remove(&a.name);
     touch(st, &a.name);
-    if a.stack == "docker" && !crate::runner::docker_apps_enabled() {
+    if docker_off {
         // keep the reason where the owner looks: the app's log
         let _ = std::fs::write(
             st.cfg.log_path(&a.name),
             "This server doesn't run apps with their own Dockerfile.\n",
         );
-        let mut row = a.clone();
-        row.status = "running".into();
-        let _ = db::put_app(&st.db.lock().unwrap(), &row, &util::now());
-        return "failed";
+        return Ok("failed");
     }
-    let mut row = a.clone();
-    row.status = "running".into();
-    if a.stack != "static" {
-        let dir = PathBuf::from(&a.code_dir);
-        let ok = match (parse_manifest(&dir), choose_port(st)) {
-            (Ok(m), Ok(port)) => {
-                row.port = port;
-                start_and_check(st, &a.name, &a.name, &dir, &m, port, 150)
-                    .await
-                    .is_ok()
-            }
-            _ => false,
-        };
-        if !ok {
-            let _ = db::put_app(&st.db.lock().unwrap(), &row, &util::now());
-            return "failed";
-        }
+    if a.stack == "static" {
+        return Ok("running");
     }
-    row.updated_at = util::now();
-    let _ = db::put_app(&st.db.lock().unwrap(), &row, &util::now());
-    "running"
+    if let Err(e) = allowed {
+        tracing::warn!(app = %a.name, workspace = %a.workspace, "app not started: the systemd sandbox runs apps for one workspace only");
+        let _ = std::fs::write(st.cfg.log_path(&a.name), format!("{}\n", e.message));
+        return Ok("failed");
+    }
+    let Some((m, port)) = start else {
+        return Ok("failed");
+    };
+    let started = start_and_check(st, &a.name, &a.name, &dir, &m, port, 150).await;
+    Ok(if started.is_ok() { "running" } else { "failed" })
 }
 
 /// The app under the lock, and (for a workspace's own call) still owned by it: a move or a delete may have
@@ -1008,50 +1066,139 @@ fn locked_app(st: &State, name: &str, owner: Option<&str>) -> ApiResult<AppRow> 
 pub async fn restart(st: &State, name: &str, owner: Option<&str>) -> ApiResult<Value> {
     let _g = st.app_lock.lock().await;
     let a = locked_app(st, name, owner)?;
-    let status = start_existing(st, &a).await;
+    let status = start_existing(st, &a).await?;
     Ok(json!({"name": name, "status": status}))
+}
+
+/// Ends the app's process, awake or asleep. Caller holds app_lock and writes the row.
+pub(crate) async fn halt(st: &State, name: &str) {
+    st.runner.stop(name).await;
+    st.sleep.sleeping.lock().unwrap().remove(name);
+}
+
+/// The lock of one app's wake (see `wake`), taken before `app_lock`: no start on a request while it is held.
+pub(crate) fn wake_lock(st: &State, name: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    st.sleep
+        .wake
+        .lock()
+        .unwrap()
+        .entry(name.to_string())
+        .or_default()
+        .clone()
 }
 
 pub async fn stop(st: &State, name: &str, owner: Option<&str>) -> ApiResult<Value> {
     let _g = st.app_lock.lock().await;
     let mut a = locked_app(st, name, owner)?;
-    st.runner.stop(name).await;
-    st.sleep.sleeping.lock().unwrap().remove(name);
     a.status = "stopped".into();
-    db::put_app(&st.db.lock().unwrap(), &a, &util::now())?;
+    let put = db::put_app(&st.db.lock().unwrap(), &a, &util::now());
+    put.map_err(|e| {
+        ApiError::not_saved(
+            e,
+            "The app could not be stopped and still runs. Try again in a few minutes.",
+        )
+    })?;
+    halt(st, name).await;
     Ok(json!({"name": name, "status": "stopped"}))
 }
 
-/// Stops and deletes an app with its code and data. Caller holds app_lock.
-pub async fn remove(st: &State, name: &str) {
+/// The folder of an app being deleted: `.gone-<app name>-<random>` in the apps folder.
+const GONE: &str = ".gone-";
+
+/// Finishes deletes a crash cut off (ORCH-5028): the folder set aside goes when the app's row is gone too, and goes
+/// back when the row is still there without a folder. Runs at start and in the hourly sweep.
+pub async fn finish_deletes(st: &State) {
+    let _g = st.app_lock.lock().await;
+    let Ok(rd) = std::fs::read_dir(&st.cfg.apps_dir) else {
+        return tracing::error!("the apps folder cannot be read");
+    };
+    for e in rd.flatten() {
+        let file = e.file_name().to_string_lossy().into_owned();
+        let Some((name, _)) = file.strip_prefix(GONE).and_then(|r| r.rsplit_once('-')) else {
+            continue;
+        };
+        let row = db::get_app(&st.db.lock().unwrap(), name);
+        let Some(row) = db::read_or_log("the app of a deleted folder", row) else {
+            return;
+        };
+        let root = st.cfg.app_root(name);
+        if row.is_some() && !root.exists() {
+            if let Err(e) = std::fs::rename(e.path(), &root) {
+                tracing::error!(app = %name, "the app's folder could not be put back: {e}");
+            }
+        } else {
+            rm_tree(&e.path()).await;
+        }
+    }
+}
+
+/// Stops and deletes an app with its code and data. Caller holds app_lock. When the delete cannot be saved, the app
+/// stays as it was, running and with its files, and the caller hears it (ORCH-5028).
+pub async fn remove(st: &State, name: &str) -> ApiResult<()> {
     // the name feeds a path: only the plain charset (routes also look the app up first)
     if name.is_empty()
         || !name
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
-        return;
+        return Ok(());
+    }
+    // the row, its files in S3 and the names of its folder and variables go in one step (the big-files mover
+    // checks the row under the same lock). Folder and variables are set aside before the row is gone: the next app
+    // of this name, maybe another workspace's, never finds them, whatever fails after this.
+    let root = st.cfg.app_root(name);
+    let aside = st
+        .cfg
+        .apps_dir
+        .join(format!("{GONE}{name}-{}", util::rand_id(8)));
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut delete = || -> ApiResult<usize> {
+        let c = st.db.lock().unwrap();
+        let tx = c.unchecked_transaction()?;
+        db::delete_app(&tx, name)?;
+        let queued = db::s3_drop(&tx, "app", name, None)?;
+        match std::fs::rename(&root, &aside) {
+            Ok(()) => moved.push((root.clone(), aside.clone())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        moved.extend(crate::appenv::set_aside(&st.cfg, name)?);
+        tx.commit()?;
+        Ok(queued)
+    };
+    let deleted = delete();
+    let queued = deleted.map_err(|e| {
+        for (from, to) in &moved {
+            if let Err(e) = std::fs::rename(to, from) {
+                tracing::error!(app = %name, "{} could not be put back to {}: {e}", to.display(), from.display());
+            }
+        }
+        ApiError {
+            message: "The app could not be deleted and is still there. Try again in a few minutes."
+                .into(),
+            ..e
+        }
+    })?;
+    for (_, to) in moved.iter().filter(|(from, _)| *from != root) {
+        let _ = std::fs::remove_file(to);
     }
     st.runner.stop(name).await;
     st.sleep.sleeping.lock().unwrap().remove(name);
     st.sleep.activity.lock().unwrap().remove(name);
     st.sleep.cooldown.lock().unwrap().remove(name);
     st.sleep.wake.lock().unwrap().remove(name);
+    st.care.starts.lock().unwrap().remove(name);
+    st.care.ended.lock().unwrap().remove(name);
     if container_mode() {
         crate::runner::remove_images(name, None).await;
     }
-    rm_tree(&st.cfg.app_root(name)).await;
+    rm_tree(&aside).await;
     let _ = std::fs::remove_file(st.cfg.log_path(name));
     let _ = crate::appenv::remove(&st.cfg, name);
-    // the row and its files in S3 go in one step (the big-files mover checks the row under the same lock)
-    let queued = {
-        let c = st.db.lock().unwrap();
-        let _ = db::delete_app(&c, name);
-        db::s3_drop(&c, "app", name, None).unwrap_or(0)
-    };
     if queued > 0 {
         crate::bigfiles::nudge(st);
     }
+    Ok(())
 }
 
 /// Hands an app to another workspace (admin only, ORCH-2844). Its name, code, data and variables stay where
@@ -1082,6 +1229,10 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
         return Err(ApiError::forbidden(
             "That workspace may not have apps. Give it the apps right first.",
         ));
+    }
+    // a moved app is not restarted: refuse here what a start would refuse
+    if a.stack != "static" {
+        one_workspace(&st.db.lock().unwrap(), &dest.id)?;
     }
     // the same rule as a deploy: an app open to everyone on the internet needs the public right
     if a.reach != "private" && a.public && !dest.rights.public {
@@ -1135,6 +1286,11 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
         let c = st.db.lock().unwrap();
         db::put_app(&c, &row, &util::now())?;
         db::delete_domain_of(&c, &a.name)?;
+        // its backups go with the app (ORCH-5269); those of an earlier owner of the name do not
+        c.execute(
+            "UPDATE app_backups SET workspace=?3 WHERE app=?1 AND workspace=?2",
+            [&a.name, &a.workspace, &dest.id],
+        )?;
     }
     tracing::info!(app = %a.name, from = %a.workspace, to = %dest.id, "app moved to another workspace (admin)");
     Ok(out)
@@ -1144,14 +1300,19 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
 /// apps that are not in the database (this instance only).
 pub async fn startup_sweep(st: &State) {
     if container_mode() {
-        let apps = db::all_apps(&st.db.lock().unwrap()).unwrap_or_default();
+        let apps = db::all_apps(&st.db.lock().unwrap());
+        // not read is not "no apps": then nothing is removed
+        let Some(apps) = db::read_or_log("the apps at start", apps) else {
+            return;
+        };
         let known = apps.iter().map(|a| a.name.clone()).collect();
         crate::runner::sweep_containers(&known).await;
     }
 }
 
 pub async fn resume_all(st: &State) {
-    let apps = db::all_apps(&st.db.lock().unwrap()).unwrap_or_default();
+    let apps = db::all_apps(&st.db.lock().unwrap());
+    let apps = db::read_or_log("the apps to start again", apps).unwrap_or_default();
     for a in apps
         .into_iter()
         .filter(|a| a.status == "running" && a.stack != "static")
@@ -1162,7 +1323,9 @@ pub async fn resume_all(st: &State) {
             continue;
         }
         let _g = st.app_lock.lock().await;
-        start_existing(st, &a).await;
+        if let Err(e) = start_existing(st, &a).await {
+            tracing::error!(app = %a.name, "app not started again: {}", e.message);
+        }
     }
 }
 
@@ -1419,7 +1582,7 @@ async fn handle(st: State, name: String, rest: String, mut req: Request) -> Resp
         }
         r
     } else {
-        handle_inner(st, name, rest, req).await
+        handle_inner(st, name, req).await
     };
     let h = resp.headers_mut();
     if public && (origin_null || preflight) {
@@ -1478,7 +1641,7 @@ fn split_cap(rest: &str) -> Option<(&str, &str)> {
     Some(r.split_once('/').unwrap_or((r, "")))
 }
 
-async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Response {
+async fn handle_inner(st: State, name: String, req: Request) -> Response {
     let app = match visible(
         db::get_app(&st.db.lock().unwrap(), &name).ok().flatten(),
         &req,
@@ -1495,10 +1658,18 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
         }
     };
     let query = req.uri().query().unwrap_or("").to_string();
+    // ORCH-4802: the path after /a/<name>/ as the browser sent it, not the router's decoded one: the app and a
+    // redirect get `%20`, `%3F`, `%23`, `%2F` and `%C3%A9` unchanged, as on an app's own host
+    let mut rest = req
+        .uri()
+        .path()
+        .splitn(4, '/')
+        .nth(3)
+        .unwrap_or("")
+        .to_string();
     // private apps: peel off a `~<cap>/` prefix; the backend and file lookup see the inner path
     let mut cap_ok = false;
     let mut had_cap = false;
-    let mut rest = rest;
     if capped(&app) {
         if let Some((cap, inner)) = split_cap(&rest) {
             cap_ok = app_cap(&st, &app).is_some_and(|k| util::ct_eq(cap, &k));
@@ -1649,7 +1820,10 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
         return paused_page();
     }
     if app.stack == "static" {
-        return serve_static(&st, &app, &rest, range_of(&req)).await;
+        let Some(path) = percent_decode(&rest) else {
+            return text(404, "Not found.");
+        };
+        return serve_static(&st, &app, &path, range_of(&req)).await;
     }
     proxy(&st, &app, &rest, &query, req, false).await
 }
@@ -2158,10 +2332,20 @@ pub async fn sleep_sweep(st: &State) {
     if st.cfg.idle_secs == 0 {
         return;
     }
-    let apps = db::all_apps(&st.db.lock().unwrap()).unwrap_or_default();
+    let (apps, awake) = {
+        let c = st.db.lock().unwrap();
+        (db::all_apps(&c), db::ops_apps(&c, "awake"))
+    };
+    // not knowing which apps stay awake, none is put to sleep
+    let (Some(apps), Some(awake)) = (
+        db::read_or_log("the apps that may sleep", apps),
+        db::read_or_log("the apps that stay awake", awake),
+    ) else {
+        return;
+    };
     for a in apps
         .into_iter()
-        .filter(|a| a.status == "running" && a.stack != "static")
+        .filter(|a| a.status == "running" && a.stack != "static" && !awake.contains(&a.name))
     {
         let taken;
         let due = |st: &State| -> bool {
@@ -2197,6 +2381,70 @@ pub async fn sleep_sweep(st: &State) {
             st.runner.stop_taken(p).await;
         }
         tracing::info!("app {} sleeps (idle)", a.name);
+    }
+}
+
+/// Seconds before the next start of an app that keeps ending: 30, 60, 120 ... at most 10 minutes.
+fn start_pause(tries: u32) -> Duration {
+    Duration::from_secs(if tries == 0 {
+        0
+    } else {
+        (30u64 << (tries - 1).min(5)).min(600)
+    })
+}
+
+/// Apps the operator keeps awake (ORCH-5269): starts each one that should run and does not (server start, asleep
+/// when the setting came, ended by itself), with growing pauses while it keeps ending.
+pub async fn keep_awake(st: &State) {
+    let names = db::ops_apps(&st.db.lock().unwrap(), "awake").unwrap_or_default();
+    for name in names {
+        let next = st.care.starts.lock().unwrap().get(&name).copied();
+        if st.runner.is_alive(&name) {
+            // ten good minutes: the next end starts at the short pause again
+            if next.is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(600)) {
+                st.care.starts.lock().unwrap().remove(&name);
+            }
+            continue;
+        }
+        if next.is_some_and(|(n, t)| t.elapsed() < start_pause(n)) {
+            continue;
+        }
+        {
+            let _g = st.app_lock.lock().await;
+            // again under the lock: stopped, deleted, or being started by someone else
+            let row = db::get_app(&st.db.lock().unwrap(), &name);
+            if !matches!(row, Ok(Some(r)) if r.status == "running" && r.stack != "static")
+                || st.runner.is_alive(&name)
+            {
+                continue;
+            }
+            if let Some(why) = st.runner.exit_code(&name) {
+                tracing::warn!(app = %name, "an app that must stay awake ended by itself ({why}), starting it again");
+                let why = if why == "exit code 137" {
+                    "stopped by force, often because its memory was full".to_string()
+                } else {
+                    why
+                };
+                st.care
+                    .ended
+                    .lock()
+                    .unwrap()
+                    .insert(name.clone(), (util::now(), why));
+            }
+            // the start is a wake: it holds the global lock only for moments
+            st.sleep.sleeping.lock().unwrap().insert(name.clone());
+            st.sleep.cooldown.lock().unwrap().remove(&name);
+            let mut g = st.care.starts.lock().unwrap();
+            let e = g.entry(name.clone()).or_insert((0, Instant::now()));
+            *e = (e.0.saturating_add(1), Instant::now());
+        }
+        if wake(st, &name).await.is_err() {
+            // shown as failed, not as asleep; the next look tries again
+            let _g = st.app_lock.lock().await;
+            if !st.runner.is_alive(&name) {
+                st.sleep.sleeping.lock().unwrap().remove(&name);
+            }
+        }
     }
 }
 
@@ -2274,14 +2522,7 @@ impl Drop for Reserved {
 /// Starts a sleeping app for a request. One wake per app at a time (others wait for it), at most 4 wakes at once.
 /// The global app_lock is only taken briefly (re-check before, commit after), never during the start.
 async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
-    let lock = st
-        .sleep
-        .wake
-        .lock()
-        .unwrap()
-        .entry(name.to_string())
-        .or_default()
-        .clone();
+    let lock = wake_lock(st, name);
     let _w = lock.lock().await;
     let t0 = Instant::now();
     // a failed wake is not retried for 30 s
@@ -2392,8 +2633,16 @@ fn wake_fail(st: &State, name: &str, why: String) -> Box<Response> {
     wake_503()
 }
 
+/// A file's ending in lower case: `Photo.JPG` is a picture like `photo.jpg`.
+fn ext_of(p: &FsPath) -> String {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
 pub(crate) fn content_type(p: &FsPath) -> &'static str {
-    match p.extension().and_then(|e| e.to_str()).unwrap_or("") {
+    match ext_of(p).as_str() {
         "html" | "htm" | "md" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
@@ -2433,6 +2682,12 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
     if p.is_dir() {
         let h = p.join("index.html");
         p = if h.is_file() { h } else { p.join("index.md") };
+        // a folder opened without its slash: send the browser to the slash, or the page's own
+        // relative links (look.css, the next page) point one folder too high
+        if let (Some(last), false, true) = (parts.last(), rest.ends_with('/'), p.is_file()) {
+            let to = format!("{}/", crate::s3::uri_encode(last, true));
+            return (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, to)]).into_response();
+        }
     }
     if p == root.join("app.toml") {
         return text(404, "Not found.");
@@ -2454,14 +2709,15 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
         }
         return text(404, "Not found.");
     }
-    if p.extension().is_some_and(|e| e == "md") {
+    let ext = ext_of(&p);
+    if ext == "md" {
         let Ok(bytes) = std::fs::read(&p) else {
             return text(404, "Not found.");
         };
         let html = crate::web::markdown_page(&app.name, &String::from_utf8_lossy(&bytes));
         return ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response();
     }
-    if p.extension().is_some_and(|e| e == "html" || e == "htm") {
+    if ext == "html" || ext == "htm" {
         // small pages: add a default <title> / lang when missing (13B); big ones stream as-is
         if std::fs::metadata(&p).is_ok_and(|m| m.len() <= 4 << 20) {
             let Ok(bytes) = std::fs::read(&p) else {
@@ -2484,7 +2740,9 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
     let Ok(len) = file.metadata().await.map(|m| m.len()) else {
         return text(404, "Not found.");
     };
-    crate::ranges::file_response(file, len, range.as_deref(), content_type(&p)).await
+    // the same table as for a file the mover put in S3: sound and video play from the disk too
+    let kind = crate::bigfiles::media_type(&p);
+    crate::ranges::file_response(file, len, range.as_deref(), kind).await
 }
 
 #[cfg(test)]

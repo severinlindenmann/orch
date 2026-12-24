@@ -270,6 +270,12 @@ def load_webhooks(root: Path, orch_bin: str | None, fresh: bool = False) -> dict
     return d
 
 
+def forget_webhooks() -> None:
+    """After a write (Turn off): every page's next read asks again, not only the page that clicked (it sends
+    `fresh`); another open page was given the kept list with the deleted webhook for up to a minute."""
+    _WEBHOOKS.clear()
+
+
 def _webhook_off(a):
     """Turn off on the Webhooks page: `orch relay webhook delete <id>` (the address is deleted at once)."""
     _actions()._only(a, ("id",))
@@ -283,6 +289,16 @@ MOBILE_STDIN_OPS = {
     "relay.connect": _relay_connect,
     "relay.web_app": _web_app,
 }
+
+
+# ORCH-4980: talking to phones and connected workspaces is work on tickets; the connection itself, who is trusted and
+# the webhooks are the owner's (actions.EVERYONE_OPS).
+EVERYONE_MOBILE_OPS = frozenset(
+    {
+        *("message.send", "relay.reply", "relay.topic"),
+        *("group.say", "group.share", "group.add", "group.remove"),
+    }
+)
 
 
 MOBILE_OPS = {

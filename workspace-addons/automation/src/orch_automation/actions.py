@@ -121,9 +121,11 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
         # window names; only a new repeat takes the default zone
         t = next((x for x in orchcli.tickets(root) if x["id"] == target), None)
         sched = ((t or {}).get("ext") or {}).get("automation") or {}
-        tz = repeat_zone(root, sched) if sched.get("recurring") is True and sched.get("cron") else None
-        try:
-            return {**repeat(root, target, value, False, by=by, tz=tz), "text": "Repeat saved."}
+        repeats = sched.get("recurring") is True and bool(sched.get("cron"))
+        tz = repeat_zone(root, sched) if repeats else None
+        try:  # the window sends only the plan: what a repeat runs (its scripts, a ticket for each run) stays
+            saved = repeat(root, target, value, False, by=by, tz=tz, plan_only=repeats)
+            return {**saved, "text": "Repeat saved."}
         except Refused as e:
             raise Bad(str(e)) from None
     t = next((x for x in orchcli.tickets(root) if x["id"] == target), None)
@@ -166,6 +168,9 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
             scripts.allow(root, name, value, by)
         except scripts.ScriptError as e:
             raise Bad(str(e)) from None
+        from . import fixcheck
+
+        fixcheck.settle_allowed(root, name)
         return {"ticket": target, "script": name, "allowed": True, "text": "Script allowed."}
     if verb == "limit":  # ORCH-827 Schedule: "Stops after N minutes" or no limit
         from .loop import TIME_LIMITS
@@ -194,7 +199,8 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
         back = sched.get("when_changed") or sched.get("when_changed_off")
         if not back:
             raise Bad(
-                "There is nothing to check yet. A helper sets what to watch with orch automation repeat --when-changed."
+                "There is nothing to check yet. A helper sets what to watch with: "
+                f'orch automation repeat {t.get("key") or target} "<when>" --when-changed <folder>@<branch>'
             )
         ok = orchcli.set_ext(root, t, remove=("when_changed_off",), by=by, when_changed=back)
         return _saved(ok, target, "Quick check on: a run with nothing new is skipped and costs nothing.")

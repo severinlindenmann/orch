@@ -124,8 +124,12 @@ pub const UNREADABLE: &str =
 /// The app-variable key: read from its file, made (32 random bytes, 0600, never over an existing file) when
 /// there is none. A key file that others than the server may read is refused (fail closed).
 pub fn key(cfg: &Config) -> Result<Key, String> {
-    let p = &cfg.env_key_file;
-    let bad = |why: &str| format!("app variable key {}: {why}", p.display());
+    key_file(&cfg.env_key_file, "app variable key")
+}
+
+/// A 32-byte key in its own file, made when there is none (`what` names it in an error).
+pub fn key_file(p: &Path, what: &str) -> Result<Key, String> {
+    let bad = |why: &str| format!("{what} {}: {why}", p.display());
     match read_key(p) {
         Ok(k) => return Ok(k),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(bad(&e.to_string())),
@@ -410,6 +414,20 @@ pub fn remove(cfg: &Config, app: &str) -> std::io::Result<()> {
     match std::fs::remove_file(p) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
+    }
+}
+
+/// Takes an app's variables out of the way while the delete of the app is being saved: (where they were, where they
+/// are now). A server start removes what a crash leaves under the second name (`remove_env_files`).
+pub fn set_aside(cfg: &Config, app: &str) -> std::io::Result<Option<(PathBuf, PathBuf)>> {
+    let Some(p) = file(cfg, app) else {
+        return Ok(None);
+    };
+    let aside = p.with_extension(format!("json.tmp-{}", crate::util::rand_id(8)));
+    match std::fs::rename(&p, &aside) {
+        Ok(()) => Ok(Some((p, aside))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 

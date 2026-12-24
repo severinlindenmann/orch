@@ -318,6 +318,19 @@ test('Prepare waiting for the helper sign-in (ORCH-3774): one plain line, no Sta
   assert.ok(!nodes(s).some(n => n.attrs.className === 'spinner'));
   assert.equal(text(sentenceOf(c.detail({...base, status:'open', prepare:{state:'waiting', at:'x', why}}))), 'In line to be prepared. Start still works.', 'only the sign-in flag changes the line');
 });
+test('ORCH-4886: the sign-in is said once: under the greyed Start with its Sign in, not in the line under the title too', () => {
+  const codex = {name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, renew:true};
+  const c = ctx({state:{runs:{}, logins:{items:[codex]}, settings:{agents:[{name:'codex', label:'Codex', found:true, chosen:true}]}}, signInAction:(item, key) => h('button', {'data-key':key}, 'Sign in')});
+  const why = 'Waits for the sign-in: Codex is not signed in yet';
+  for (const patch of [{status:'open', prepare:{state:'waiting', at:'x', signin:true, why}},
+    {status:'waiting', sessions:[{id:'s'}], waiting_on:{kind:'external', ref:why, signin:true}}]) {
+    const tree = c.detail({...base, ...patch}), strip = text(nodes(tree).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')));
+    assert.equal(sentenceOf(tree), undefined, patch.status);
+    assert.equal(strip.match(/not signed in yet/g).length, 1, strip);
+    assert.match(strip, /Your helper is not signed in yet\. Helpers start no new work until you sign in\.Sign in/);
+  }
+  assert.ok(sentenceOf(c.detail({...base, status:'waiting', waiting_on:{kind:'external', ref:'the supplier'}})), 'another wait keeps its line');
+});
 test('What I found: folded line with counts, sources with web links only, Could not open in sight with one action', () => {
   const c = ctx();
   const found = {sources:[{name:'MKT-214 Spring newsletter', link:'https://acme.example/browse/MKT-214', opened:true, lines:'One mail with the garden range.'},
