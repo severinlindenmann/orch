@@ -1605,7 +1605,9 @@ const QUESTION_LINE = /^(?:Asked|Answered) (q\d+)\b/, RESULT_LINE = /^Added file
 // their file as a file to open. Before, only Activity had it, in the log's words. The line is core's
 // ("Message|File from <name>: ..."); what it says about where it landed is for Activity, not for a person reading along.
 const PEER_LINE = /^(Message|File) from ([^:]{1,100}): ([\s\S]*)$/, PEER_LANDED = /\s*\(landed (?:here|in Chat): [^()]*\)$/;
-const PEER_KEPT = /\s*\(on this ticket as (.+?)\)$/, PEER_OFF = /\s*\(the file is not on this ticket: [^()]*\)$/, HANDED_LINE = /^Handed to (.+)$/;
+const PEER_KEPT = /\s*\(on this ticket as (.+?)\)$/, PEER_OFF = /\s*\(the file is not on this ticket: [^()]*\)$/;
+// a task handed to another workspace: core's line for it, written by the sending side itself (never a helper's own note)
+const HANDED_LINE = /^Handed to (.+)$/, HANDED_VIA = /^relay$/, handedLine = e => HANDED_VIA.test(String(e?.via || '')) && HANDED_LINE.exec(String(e.text || '').trim());
 function convPeer(e, present) {
   const m = /^agent:relay from ws_/.test(String(e?.by || '')) && PEER_LINE.exec(String(e.text || '').trim());
   if (!m) return null;
@@ -1621,7 +1623,7 @@ function convPeer(e, present) {
 }
 function convStoryLine(e) {
   const text = String(e?.text || '').trim();
-  if (e?.via === 'relay' && HANDED_LINE.test(text)) return true;  // ORCH-5126: a task handed to another workspace
+  if (handedLine(e)) return true;  // ORCH-5126: a task handed to another workspace
   if (e?.chat_message === true && text) return true;  // #1782: what the helper (or a person) said on the ticket
   if (/^(Created\b|Check c\d+ done\b|Marked c\d+ as won't do|Reopened c\d+|Sent back\b|Summary\b)/.test(text)) return true;
   const status = /^(?:Patched status \(status|Status) \w+ -> (\w+)/.exec(text);
@@ -1875,7 +1877,7 @@ function requestFiles(t, files = []) {
 }
 // "lume · <tool> started" reads as a sentence: "lume started the helper (<tool>)"
 const overviewSentence = (e, view, t) => view.sentence ? clean(view.sentence)
-  : e.via === 'relay' && HANDED_LINE.test(String(e.text || '').trim()) ? (ticketActor(e.by, e.person, t) || 'Someone') + ' handed a task to ' + clean(HANDED_LINE.exec(String(e.text).trim())[1])
+  : handedLine(e) ? (ticketActor(e.by, e.person, t) || 'Someone') + ' handed a task to ' + clean(handedLine(e)[1])
   : (m => m && isPerson(e) ? (ticketActor(e.by, e.person) || 'Someone') + ' started the helper (' + clean(m[1]) + ')' : null)(/^(\S+) started$/.exec(String(e.text || '').trim()))
   || [ticketActor(e.by, e.person, t), clean(view.line)].filter(Boolean).join(' · ');
 const overviewPhone = via => via === 'phone' ? h('span', {className:'tag'}, 'Phone') : null;

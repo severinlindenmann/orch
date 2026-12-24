@@ -1,5 +1,5 @@
 """ORCH-5126: the file another workspace sent in a conversation is saved with one click on its chip in Chat.
-The route asks core's one fetch (relay.received_file, the one behind `orch relay download`) and always answers
+The route asks core's one fetch (relay.received_file, the one behind `orch relay download`, through mobile.py) and always answers
 with a download: the file is data from outside and is never shown or run on the page."""
 
 from __future__ import annotations

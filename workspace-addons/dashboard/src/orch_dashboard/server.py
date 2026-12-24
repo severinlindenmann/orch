@@ -3152,19 +3152,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
 
     def _chat_peer_file(self, mid: str):
-        """ORCH-5126: the file a workspace sent with a message of a conversation, for the chip in Chat. It is
-        fetched from the relay and checked against the message by core's one fetch (the one behind `orch relay
-        download`), and it is always a download, never shown or run on the page: it is data from outside."""
-        try:
-            from orch import relay
-            from orch.errors import Refused
-        except ImportError:
-            return self._send(404, b"not found", "text/plain")
-        try:
-            name, raw = relay.received_file(self.root, mid)
-        except (Refused, OSError, ValueError, KeyError):
-            gone = "This file can no longer be fetched from the relay. Ask the workspace to send it again."
+        """ORCH-5126: the file another workspace sent with a message of a conversation, for the chip in Chat.
+        Always a download, never shown or run on the page: it is data from outside."""
+        from .mobile import peer_file
+
+        got = peer_file(self.root, mid)
+        if got is None:
+            gone = "This file can no longer be fetched. Ask the workspace to send it again."
             return self._send(404, gone.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
+        name, raw = got
         hdr = {
             "Content-Disposition": ticketfiles.download_disposition(name),
             "X-Content-Type-Options": "nosniff",
