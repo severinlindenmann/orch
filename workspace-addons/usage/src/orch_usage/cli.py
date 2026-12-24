@@ -424,6 +424,8 @@ def _ender(root: Path):
 def gather(root: Path, recent: bool = False) -> dict:
     """Sync what the readers see, let ended rules fall back, and return accounts with their use. recent: take the
     Usage loop's last look when it is fresh (Settings, ORCH-4397), so no switcher runs while a page loads."""
+    from . import computer
+
     warnings: list[str] = []
     found = switching.last_found(root, _now()) if recent else None
     try:
@@ -455,6 +457,8 @@ def gather(root: Path, recent: bool = False) -> dict:
             f = by_key.get(src.get("key"))
             if f:
                 row["active"] = f.active
+                if f.disabled:
+                    row["held_out"] = True  # turned off in the account switcher: it takes no work (ORCH-4918)
                 use = {name: asdict(w) for name, w in f.windows.items()}
                 row["model_use"] = {m: asdict(w) for m, w in f.models.items()}  # ORCH-4397: per model week
                 row["fetched_at"] = f.fetched_at
@@ -489,7 +493,7 @@ def gather(root: Path, recent: bool = False) -> dict:
     starts = routing.next_start(
         root, found, at
     )  # ORCH-4911: one account per helper: where the next one starts
-    warn = near.taking_work(out, starts)
+    warn = near.look(out, root, starts, computer.work_moves(root), at)
     mem = switching._read(switching.memory_path(root))  # what the loop's last look found (ORCH-620)
     kept = [w for w in mem.get("alerts") or [] if isinstance(w, str)]
     if found is None:  # ORCH-4917: without the numbers nobody knows that every account is at its limit
@@ -499,10 +503,13 @@ def gather(root: Path, recent: bool = False) -> dict:
         "accounts": out,
         "together": together,
         "switcher": cswap.command() is not None,
-        "warnings": warnings,
+        # the line below says the same with the time: never two warnings for one thing (ORCH-4918)
+        "warnings": [
+            w for w in warnings if not (warn and warn.all_full and w == switching.ALL_AT_LIMIT_ALERT)
+        ],
         # one line when an account is past 80% of a limit, with the fix; the Usage page shows the same words
-        "near": near.warning(warn, root),
-        "near_fix": near.button(warn, root),
+        "near": near.line(warn),
+        "near_fix": warn.button if warn else None,
         "starts": starts,
         "prepare": prepare_use(root),
     }
@@ -810,6 +817,15 @@ def run(args) -> int:
             raise Refused("The start question was not a JSON object.")
         print(json.dumps(routing.decide(root, req), ensure_ascii=False))
         return 0
+    if cmd == "start-began":  # the core: a start it asked about has begun (before-start.schema.json)
+        try:
+            msg = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            raise Refused("The message was not JSON.") from None
+        if not isinstance(msg, dict):
+            raise Refused("The message was not a JSON object.")
+        print(json.dumps({"noted": routing.began(root, msg)}))
+        return 0
     if cmd == "ask":  # a credit skill or a helper's own subagent, before it spends (asking.py)
         from . import asking
 
@@ -912,7 +928,7 @@ def run(args) -> int:
         elif cmd == "order":
             if not re.fullmatch(r"\d+", args.place.strip()):
                 raise Refused(f"'{args.place}' is not a place. Write a number such as 1 or 2.")
-            store.set_order(accounts, a, rows, who, int(args.place), end)
+            store.set_order(accounts, a, rows, who, int(args.place), end, tz)
         elif cmd == "model":
             word = args.model.strip().lower()
             store.set_model(a, rows, who, None if word in store.ANY else word, end)
@@ -933,7 +949,7 @@ def run(args) -> int:
             ):  # an API credit or helper tool itself ends (asking refuses it then)
                 store.set_credit_end(a, rows, who, ends)
             else:
-                store.set_end(a, rows, who, ends, when.words(ends, tz) if ends else "")
+                store.set_end(a, rows, who, ends, when.words(ends, tz) if ends else "", tz)
         elif cmd == "restore":
             store.restore_account(a, rows, who)
         else:
@@ -958,7 +974,7 @@ def run(args) -> int:
     credit_end = cmd == "end" and result["type"] in store.MONEY_TYPES
     rule_cmd = cmd in ("limit", "period", "end", "for", "model", "order")
     if changed and rule_cmd and not credit_end and result["rule"].get("ends"):
-        nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result)}."
+        nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result, tz)}."
     if cmd == "order" and changed and result["type"] == "subscription" and not result["rule"].get("ends"):
         from . import evenpace
 
@@ -1574,6 +1590,7 @@ def main(argv=None) -> int:
     p("list", "The accounts, how far each is used, and where each one stops")
     p("needs", "What needs a person now: a warning, an account at its stop, a kind of work with no room")
     p("before-start", "The core's question before a helper starts (JSON on stdin): tool, model or wait")
+    p("start-began", "The core says a start it asked about has begun (JSON on stdin)")
     s = p("ask", "A credit skill or a helper's subagent asks before it spends: go or wait")
     s.add_argument("kind", help="the kind of work: lead, code, reviews, builds, scripts or helpers")
     s.add_argument("--provider", help="anthropic or openai")

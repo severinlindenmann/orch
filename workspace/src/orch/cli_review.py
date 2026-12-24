@@ -12,6 +12,7 @@ import re
 import sys
 import tempfile
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -579,12 +580,7 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
         card["ok_label"] = "Merge"  # the button says what the click does (review.merge_url checks it)
         card.setdefault(
             "why",
-            (
-                "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
-                "this exact version and merges it with your own GitHub login."
-                if wf
-                else "Your click merges it on GitHub with your own GitHub login."
-            )
+            MERGE_WHY[bool(wf)]
             + (
                 " When you allowed it in Settings, it merges by itself once every check is green."
                 if getattr(args, "release", False)
@@ -640,6 +636,22 @@ def _with_workflow(pv: dict, wf: dict | None) -> dict:
     return pv
 
 
+# why a Merge card is asked, by "it changes a CI workflow" (ORCH-305)
+MERGE_WHY = {
+    False: "Your click merges it on GitHub with your own GitHub login.",
+    True: "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
+    "this exact version and merges it with your own GitHub login.",
+}
+WORKFLOW_LINK = "Workflow changes"
+
+
+def merge_links(links: list[dict] | None, url: str, wf: dict | None) -> list[dict] | None:
+    """The card's links, with the diff itself when the pull request changes a CI workflow (ORCH-305)."""
+    if not wf or len(links or []) >= LINKS_MAX:
+        return links
+    return [*(links or []), {"label": WORKFLOW_LINK, "url": url + "/files"}]
+
+
 def merge_preview(root: Path, url: str, head: str, info: dict | None, wf: dict | None = None) -> dict:
     """A merge card's box (ORCH-183, owner 17 Nov, after a design challenge): the checks as a status line,
     "What goes out · N changes" with one row per pull request (GitHub's title first, its ticket key and
@@ -691,8 +703,9 @@ def has_card_flags(args) -> bool:
     return any(getattr(args, k, None) is not None for k in CARD_KINDS)
 
 
-def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
-    """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it."""
+def ask_card(args, root: Path, tid: str, by: str, *, from_ticket: str | None = None) -> tuple[dict, dict]:
+    """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it.
+    from_ticket (ORCH-2509, ORCH-5659): the ticket of the helper run that asks, as for a plain question."""
     if not args.then and getattr(args, "run", None) is None:
         raise Refused(
             "A card needs --then: what happens after the answer.",
@@ -710,8 +723,7 @@ def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
             args.open = args.ci_shots
     card, options, suggest, _title = _guard(build_card, root, args, tid)
     links = _guard(links_of, getattr(args, "ref", None) or [])
-    if getattr(args, "merge_workflow", None) and len(links or []) < LINKS_MAX:  # ORCH-305: the diff itself
-        links = [*(links or []), {"label": "Workflow changes", "url": args.open + "/files"}]
+    links = merge_links(links, args.open, getattr(args, "merge_workflow", None))
     card, shown = _guard(review.prepare_card, root, tid, card)
     action = None
     if getattr(args, "merge", False):
@@ -736,6 +748,7 @@ def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
         facts=getattr(args, "fact", None),
         due=getattr(args, "due", None),
         said=getattr(args, "said", None),
+        from_ticket=from_ticket,
     )
 
 
@@ -795,6 +808,7 @@ def _answered(root: Path, limit: int | None = None) -> list[dict]:
                     "key": q["id"],
                     "by": q.get("answered_by"),
                     "via": q.get("via"),
+                    **({"device": q["device"]} if q.get("device") else {}),
                     "at": q.get("at"),
                     "card": q.get("card") or {},
                     "shown": q.get("shown"),
@@ -816,6 +830,10 @@ def _week(args, root: Path) -> None:
     )
 
 
+def _set_name(card: dict) -> str:
+    return " ".join(str(card.get("group") or "").split())
+
+
 def _list(args, root: Path) -> None:
     if getattr(args, "week", False):
         return _week(args, root)
@@ -835,14 +853,17 @@ def _list(args, root: Path) -> None:
     # ORCH-4412: a Space's questions wait in that Space's Review; the plain list is the main Review
     want = getattr(args, "space", None)
     in_spaces: dict[str, int] = {}
+    needs_you = None if group or args.json else _needs_you(root)  # counted once for both parts below
     if want and want != "all":
         sid = spaces.resolve(root, want)["id"]
         cards = [c for c in cards if c.get("space") == sid]
     elif not want and not args.json:  # --json stays every card (the dashboard sorts them by their space)
         cards = [c for c in cards if not c.get("space")]
         if not group:  # each Space's number as its Review tab says it, what has no card too
-            in_spaces = _space_numbers(root)
+            in_spaces = dict(needs_you.get("spaces") or {})
     n = len(cards)
+    # ORCH-5058: the set a helper named (orch ask --group), said beside its cards when two or more of it wait
+    sets = Counter(_set_name(c).lower() for c in cards)
     lines, lane = [], None
     for c in cards:  # grouped as on the Review page (ORCH-5059): Work waits, Look at the result, Can wait
         ck, waits = c.get("card_kind") or {}, c.get("waits") or {}
@@ -850,6 +871,7 @@ def _list(args, root: Path) -> None:
             lane = waits.get("group")
             lines.append(waits.get("name") or cardkinds.LANES.get(ck.get("lane"), ""))
         name = ck.get("name") or c["kind"]
+        of = _set_name(c)
         holds = f"  ({waits['holds']})" if waits.get("holds") else ""
         same = (
             sum((x.get("joint") or {}).get("key") == c["joint"]["key"] for x in cards) if "joint" in c else 0
@@ -857,14 +879,15 @@ def _list(args, root: Path) -> None:
         joint = f"  (1 of {same} with the same words)" if same > 1 else ""  # ORCH-5197: one card on the page
         lines.append(
             f"  {c['ticket_key'] or c['ticket']}  {c['key']}  [{name}]  {c['card'].get('title', '')}"
-            f"{holds}{joint}"
+            + (f"  (set: {of})" if of and sets[of.lower()] > 1 else "")
+            + f"{holds}{joint}"
         )
     where = f" in {attention.GROUPS[group]}" if group else ""
     # ORCH-3569: the Review page lists everything the one needs-you number counts; what has no card (a
     # helper that could not start, work that stopped) is its "Also waiting for you" part, so the list says
     # it too. Text only: --json stays the dashboard's read of the cards (reads.review_cards, no count
     # pass); `orch counts --json` has the number's items
-    also = [] if group or args.json else _also_waiting(root, cards, want)
+    also = [] if group or args.json else _also_waiting(root, cards, needs_you.get("items") or [], want)
     n += len(also)
     if also:
         lines.append("Also waiting for you")
@@ -887,13 +910,14 @@ ALSO_WORDS = {
 }
 
 
-def _space_numbers(root: Path) -> dict[str, int]:
-    """{space id: n}: what waits in each Space's own Review (counts.needs_you spaces); {} unreadable."""
+def _needs_you(root: Path) -> dict:
+    """The needs-you number with its items and what waits in each Space's own Review (counts.now: the same
+    count as the Review badge); {} unreadable: the cards alone, never a failed list."""
     from orch import counts
 
     try:
-        return dict(counts.now(root)["needs_you"].get("spaces") or {})
-    except Exception:  # noqa: BLE001 - the list without its Space lines, never a failed list
+        return counts.now(root)["needs_you"]
+    except Exception:  # noqa: BLE001 - as above
         return {}
 
 
@@ -909,16 +933,10 @@ def _space_lines(root: Path, per: dict[str, int]) -> list[str]:
     return out
 
 
-def _also_waiting(root: Path, cards: list[dict], space: str | None = None) -> list[dict]:
-    """The items of the needs-you number (counts.now, the same count as the Review badge) whose ticket has no
-    card: [{ticket, ticket_key, ticket_title, what, text}], what = start, stopped, result or question.
+def _also_waiting(root: Path, cards: list[dict], items: list[dict], space: str | None = None) -> list[dict]:
+    """The items of the needs-you number (_needs_you) whose ticket has no card:
+    [{ticket, ticket_key, ticket_title, what, text}], what = start, stopped, result or question.
     space (ORCH-4412): None = the items outside Spaces, 'all' = every item, else only that Space's."""
-    from orch import counts
-
-    try:
-        items = counts.now(root)["needs_you"]["items"]
-    except Exception:  # noqa: BLE001 - the cards alone, never a failed list
-        return []
     if space != "all":
         sid = spaces.resolve(root, space)["id"] if space else None
         items = [i for i in items if i.get("space") == sid]
@@ -1039,8 +1057,8 @@ def _run(args, root: Path) -> None:
 
         with contextlib.suppress(Refused, KeyError):
             q = next(x for x in tickets.load(root, t["id"])["questions"] if x["id"] == args.key)
-            entry = {"id": args.key, "answer": q.get("answer"), "decision": q.get("decision")}
-            runs_live.pass_answer(root, t["id"], entry, who, wait=False)
+            # ORCH-5659: the stored question itself; it names the ticket whose helper asked (from_ticket)
+            runs_live.pass_answer(root, t["id"], q, who, wait=False)
     words = res.get("error") or res["output"][-300:]
     _out(args, res, ("Ran it: " if res["ok"] else "It did not work: ") + words)
     if not res["ok"]:

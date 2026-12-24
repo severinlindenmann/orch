@@ -1665,6 +1665,7 @@ async function settingsSend(op, args, key, run) {
   if (!result.ok) window.orch.toast(result.text, 'error');
   else if (op === 'addon.set') window.orch.toast(args.on ? 'Turned on.' : 'Turned off.', 'ok');
   render();
+  addonCatchUp();
   return result;
 }
 // The review step: the control opens the panel and the keyboard moves into it; Cancel or Escape closes it and the
@@ -1701,6 +1702,14 @@ const addonViews = Object.create(null), addonBusy = new Set();
 // ORCH-3614: the page of a long list the add-on keeps (list `page`), per add-on; the view of page k is asked for alone
 const addonPageAt = Object.create(null);
 const addonPageOf = view => { const b = (view?.blocks || []).find(x => x && x.type === 'list' && x.page && Number.isInteger(x.page.at)); return b ? b.page.at : 1; };
+// ORCH-5505: how many pages of an add-on's long list a shared copy holds (1 to n, no hole); null on the live dashboard
+function copyPagesHeld(id) {
+  if (!snapshot) return null;
+  const later = state.view_pages?.[id] || {};
+  let n = 1;
+  while (later[n + 1]) n++;
+  return n;
+}
 let addonTimer, activeAddon = null;
 // The label comes from the add-on's own manifest; `panel` is a capability the manifest declares (repeats | links | phone).
 const panelOf = id => addons().find(a => a.name === id)?.dashboard?.panel || null;
@@ -1708,14 +1717,21 @@ const addonLabel = a => a?.dashboard?.label || a?.label || a?.name || 'Add-on';
 // A page served by the add-on's background service: while that service is stopped the page shows why and a Start
 // button (addon.start, like Start now in the catalogue) instead of the proxy's bare "not found".
 function pageStopped(r) {
-  const svc = array(state?.services).filter(s => s && s.addon === r.id);
-  if (snapshot || !svc.length || svc.some(s => s.running === true)) return null;
-  const a = addons().find(a => a.name === r.id), label = addonLabel(a);
-  const fresh = svc.every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran here: nothing stopped
+  const notice = stoppedNotice(r.id);
+  if (!notice) return null;
+  const a = addons().find(a => a.name === r.id);
   // D5 (26 Nov): the page keeps its name; one notice under it says what happened, what still works, one green button.
-  return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(r.id)}),
-    pageNotice({what:label + (fresh ? ' is not started yet.' : ' has stopped.'), still:fresh ? 'Your tickets and everything else work without it.' : 'Its work waits. Your tickets and everything else still work.', dataKey:'page-stopped',
-      action:h('button', {type:'button', className:'btn primary sm', 'data-action':'start', 'data-key':'page-start'}, 'Start ' + label)}));
+  return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(r.id)}), notice);
+}
+// The same notice on a page drawn from a view, above what it last knew (ORCH-5049). `view`: like Home, one that is off
+// on purpose (idle) has not stopped.
+function stoppedNotice(id, view = false) {
+  const svc = array(state?.services).filter(s => s && s.addon === id);
+  if (snapshot || !svc.length || svc.some(s => s.running === true || (view && s.idle))) return null;
+  const label = addonLabel(addons().find(a => a.name === id));
+  const fresh = svc.every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran here: nothing stopped
+  return pageNotice({what:label + (fresh ? ' is not started yet.' : ' has stopped.'), still:fresh ? 'Your tickets and everything else work without it.' : 'Its work waits. Your tickets and everything else still work.', dataKey:'page-stopped',
+    action:h('button', {type:'button', className:'btn primary sm', 'data-action':'start', 'data-name':id, 'data-key':'page-start'}, 'Start ' + label)});
 }
 // D5 (26 Nov): the one notice, from the master (UI.pageNotice): what happened, what still works, one button.
 function pageNotice({what, still = '', action = null, tone = 'attn', dataKey = null}) {
@@ -2002,7 +2018,9 @@ function addonBody(a, res) {
   // ORCH-3772: late is the calm word in the top bar (click: try again); the page keeps what it shows and does not move.
   slowNote('page:' + location.hash, res.state === 'stale' && !snapshot ? {word:addonLabel(a) + ' is slow', title:'What you see is from ' + time(res.as_of) + '.' + (res.message ? ' ' + clean(res.message) : ''),
     again:() => loadAddon(a.name, true)} : null);
-  return fragment(res.state === 'stale' ? null : addonNotice(res.view), h('div', {id:'addon-blocks'}));
+  // One notice: while its background work has stopped that is the one, unless the view offers its own Start.
+  const stopped = res.view.button?.action?.op === 'addon.start' && res.state !== 'stale' ? null : stoppedNotice(a.name, true);
+  return fragment(stopped || (res.state === 'stale' ? null : addonNotice(res.view)), h('div', {id:'addon-blocks'}));
 }
 // D5: a warning notice without a button of its own takes the heading's link (to a page of the dashboard) as its one
 // green button, so what to do sits with what happened (Relay: "Connect Relay").
@@ -2040,7 +2058,7 @@ function addonNotice(view) {
   if (split) return h('p', {className:'status-line'}, h('span', {className:'badge done'}, '● ' + clean(split[1])), h('span', {}, clean(split[2])));
   const op = b?.action?.op;
   if (snapshot || (op !== 'addon.start' && op !== 'addon.refresh')) return view.notice_tone === 'bad' || ['warn', 'needs-you'].includes(view.notice_tone) ? pageNotice({tone:view.notice_tone === 'bad' ? 'error' : 'attn', ...noticeParts(view.notice)}) : h('p', {className:tone}, clean(view.notice));
-  return pageNotice({tone:view.notice_tone === 'bad' ? 'error' : 'attn', ...noticeParts(view.notice), action:h('button', {type:'button', className:'btn primary sm', 'data-action':op === 'addon.start' ? 'start' : 'retry-addon'}, clean(b.label))});
+  return pageNotice({tone:view.notice_tone === 'bad' ? 'error' : 'attn', ...noticeParts(view.notice), action:h('button', {type:'button', className:'btn primary sm', 'data-action':op === 'addon.start' ? 'start' : 'retry-addon', ...(op === 'addon.start' ? {'data-name':shownAddon()} : {})}, clean(b.label))});
 }
 let pendingRepeat = null;  // {addon, tid, title, plan, removing, savedAt}: the repeat being saved or removed, shown as a row
 // The cells of that row: "DEM-9 · Weekly report · Saving…" first, the new plan in the second cell (one line when one cell).
@@ -2055,11 +2073,14 @@ function paintAddon(id) {
   if (!host || host.dataset.name !== id || !a) return;
   const scroll = [window.scrollX, window.scrollY];
   addonRoomWas = OrchBlocks.roomNarrow();
+  addonStoppedWas = !!stoppedNotice(id, true);
   const template = addonBody(a, addonViews[id]);
   const blocks = template.querySelector('#addon-blocks');
   if (blocks) {
     if (linkNeedsConnect(id)) blocks.append(linkPaste(id));   // not connected yet: the paste box is the page (RP2)
-    else blocks.append(OrchBlocks.render(addonViews[id].view.blocks, {addonUrl, self:id, links:isPublish(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
+    else if (ownPageOf(id)) blocks.append(...ownPageNodes(id));   // its own design, in a closed frame (pages/addon-own.js)
+    else blocks.append(...ownFailedNodes(id), OrchBlocks.render(addonViews[id].view.blocks, {layout:addonViews[id].view.layout, addonUrl, self:id, links:isPublish(id), pagesHeld:copyPagesHeld(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
+    if (addonViews[id].view.accent || addonViews[id].view.layout) blocks.dataset.accent = addonViews[id].view.accent || 'mint';
     if (!blocks.childNodes.length) blocks.append(window.UI?.pageEmpty ? window.UI.pageEmpty({title:'Nothing here yet', text:'It fills in as work happens. Nothing to do for you.'}) : stateNote('Nothing here yet', 'It fills in as work happens.'));
     blocks.querySelectorAll('.blk:not(.blk-above)').forEach(n => n.classList.add('card'));
     // Block text is supplied by add-ons; keep internal keys out of visible copy.
@@ -2091,13 +2112,14 @@ function paintAddon(id) {
   if (slot) { slot.replaceChildren(...addonHeaderNodes(id)); bindAddonControls(slot); }
   addonStatusLine(main.querySelector('[data-key="heading"]'), id);
   bindAddonControls(host);
+  ownFrames(host, id);
   host.querySelectorAll('[data-action="retry-addon"]').forEach(n => { n.disabled = false; });
   window.scrollTo(...scroll);
 }
 // W-051, O-25 (owner 28 Nov): an add-on's rows have a two-line form for a page area under 900 px (blocks.js). When the
 // room crosses that line (the right panel opens, closes or the window changes) the page on screen is drawn again from
 // the view it already has: no request, at most one paint per crossing.
-let addonRoomWas = null;
+let addonRoomWas = null, addonStoppedWas = false;  // addonStoppedWas: the page was painted with its background work stopped
 function addonRoomChanged() {
   const narrow = OrchBlocks.roomNarrow();
   if (narrow === addonRoomWas) return;
@@ -2110,16 +2132,27 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('resize', addonRoomChanged);
 }
 const addonAgain = new Set();
+const addonSkipped = new Set();  // loads held back while an add-on was being turned on or off
+// ORCH-5049: that change is done, so the page on screen asks now, not at its next 15 s turn (it showed loading bars until then).
+function addonCatchUp() {
+  if (!addonSkipped.size || addonChanging()) return;
+  const id = shownAddon(), held = addonSkipped.has(id);
+  addonSkipped.clear();
+  if (held && !addonBusy.has(id)) loadAddon(id);
+}
 async function loadAddon(id, manual = false) {
   if (addonBusy.has(id)) { addonAgain.add(id); return; }  // a load is under way: it may predate this change, so one more follows it
-  if (addonChanging()) return;
+  if (addonChanging()) { addonSkipped.add(id); return; }
   if (!snapshot && state && !addons().some(a => a.name === id)) return;  // turned off or removed: nothing to ask
   addonBusy.add(id);
   const asked = Date.now();  // a load asked after a repeat was stored has it: the waiting row can go (ORCH-1006)
   const retry = main.querySelector('[data-action="retry-addon"]');
   if (manual && retry) { retry.disabled = true; retry.textContent = 'Trying…'; }
   try {
-    if (snapshot) addonViews[id] = state.views?.[id] || {state:'error', message:'This shared copy has no view.'};
+    if (snapshot) {  // ORCH-5505: a copy asks nobody: the clicked page of a long list comes from the copy, page 1 otherwise
+      addonViews[id] = (addonPageAt[id] > 1 && state.view_pages?.[id]?.[addonPageAt[id]]) || state.views?.[id] || {state:'error', message:'This shared copy has no view.'};
+      addonPageAt[id] = addonPageOf(addonViews[id].view);
+    }
     else {
       const page = addonPageAt[id] > 1 ? addonPageAt[id] : 1;
       const res = await fetch('/api/addon/' + encodeURIComponent(id) + (page > 1 ? '?page=' + page : ''), {cache:'no-store'});
@@ -2145,6 +2178,17 @@ async function warmAddonView(id) {
   if (snapshot || addonViews[id] || addonBusy.has(id) || !warmable(id)) return;
   await loadAddon(id);
 }
+// ORCH-5049: Turn on is answered, but the page still waits some seconds for a restart that often never comes: the page
+// on screen reads its view once meanwhile. A restart that cuts it off is no error; addonCatchUp asks after the wait.
+async function addonPeek(id) {
+  if (snapshot || shownAddon() !== id) return;
+  try {
+    const res = await fetch('/api/addon/' + encodeURIComponent(id), {cache:'no-store'}), got = res.ok ? await res.json() : null;
+    if (!got?.view || got.state === 'error' || !addonChanging()) return;
+    addonViews[id] = got;
+    if (shownAddon() === id) paintAddon(id);
+  } catch (_) { /* restarting: asked again after it */ }
+}
 function startAddon(id) {
   clearInterval(addonTimer);
   activeAddon = id;
@@ -2157,7 +2201,7 @@ function startAddon(id) {
 // the add-on of the open tab, so a view can never address another add-on.
 // One add-on action runs at a time: a click during another one waits its turn, its button busy meanwhile (ORCH-1806).
 const addonTurn = () => new Promise(done => { const look = () => locks.has('addon-act') ? setTimeout(look, 150) : done(); look(); });
-async function addonAct(control) {
+async function addonAct(control, still) {
   const id = shownAddon();
   if (!id || control.disabled) return;
   if (locks.has('addon-act')) {
@@ -2168,6 +2212,7 @@ async function addonAct(control) {
   }
   if (control.dataset.review) return addonReview(id, control);
   const send = async () => {
+    if (still && !still()) { window.orch.toast('This changed while the question was open. Nothing was done.', 'error'); return; }
     locks.add('addon-act'); control.disabled = true;
     const result = await act('addon.act', {addon:id, verb:control.dataset.verb, target:control.dataset.target});
     locks.delete('addon-act'); if (control.isConnected) control.disabled = false;
@@ -2177,7 +2222,7 @@ async function addonAct(control) {
       actions.append(button('Open Helper settings', 'primary', async () => { await window.orch.close(d); location.hash = '#settings/helper'; }));
       d.append(actions); window.orch.open(d);
     } else if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
-    else if (control.closest('.blk-split')) {   // list and panel: say what happened, in the add-on's own words
+    else if (control.closest('.blk-split,.vb-board') || control.dataset.say) {   // list and panel: say what happened, in the add-on's own words
       const said = result.state?.act_answer?.addon === id ? result.state.act_answer.answer?.next : null;
       if (typeof said === 'string' && said) window.orch.toast(clean(said.split(/(?<=\.)\s/)[0]).slice(0, 160), 'ok');   // the first sentence: no path, no command
     }
@@ -2773,7 +2818,8 @@ function appVariables(app, d, down) {
     const label = add.textContent; add.textContent = 'Saving…';
     const result = await act('app.env.set', {name:app.name, var:name, value});
     busy = false; add.textContent = label;
-    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); check(); return; }
+    // a refusal changed nothing; a saved value the app did not start with (ORCH-5610) is in the list: read it again
+    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); await load(); return; }
     nameIn.value = ''; valueIn.value = '';
     const running = app.status === 'running';
     window.orch.toast('Saved ' + name + '. ' + (running ? app.name + ' restarted and uses it now.' : 'It applies when ' + app.name + ' starts.'), 'ok');

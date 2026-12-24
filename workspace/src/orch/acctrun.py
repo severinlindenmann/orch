@@ -13,6 +13,7 @@ Only labels, numbers and the stable id are kept: never an address, a key or a lo
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -136,6 +137,53 @@ def wrap(argv: list[str], sub: dict | None, name: str, root: Path | None = None)
     if r is None:
         return argv
     return [r["program"], *_fill(r["run"], subs[0]["slot"]), *argv[1:]]
+
+
+def _own_folders(name: str, sub: dict | None, root: Path | None) -> list[Path]:
+    """The tool folders the switcher keeps for this account alone (the runner's `profile`: the places under
+    the home folder and the folder name with {slot}); [] when nothing is declared or none is there yet."""
+    subs = clean([sub]) if sub else []
+    r = runner(name, root) if subs else None
+    p = (r or {}).get("profile")
+    if not isinstance(p, dict):
+        return []
+    home = Path(os.environ.get("HOME") or Path.home())
+    pattern = str(p.get("name") or "").replace("{slot}", str(subs[0]["slot"]))
+    out: list[Path] = []
+    for h in p.get("homes") or []:
+        try:
+            out += sorted(d for d in (home / str(h)).glob(pattern) if d.is_dir())
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def own_folders(name: str, sub: dict | None, root: Path | None = None) -> list[Path]:
+    """The tool folders a run on the subscription `sub` reads instead of the usual one ([] without one)."""
+    return _own_folders(name, sub, root)
+
+
+def transcript_exists(
+    name: str, sub: dict | None, sid: str, root: Path, folder: Path | None = None
+) -> bool | None:
+    """adapters.transcript_exists for a run on the subscription `sub` (None: the computer's login).
+
+    The switcher gives each account its own tool folder. A conversation held on another login is in it only
+    while the switcher shares the history, and it leaves that out while another session uses the account
+    (ORCH-5417: the resume found nothing there and ended at once; after two such starts orch gave up). So
+    when the account has a history of its own, only that one counts. No folder or no history there yet: the
+    switcher links the usual one at the start, so the usual check holds."""
+    own: list[Path] = []
+    t: dict = {}
+    if sub:
+        with contextlib.suppress(Exception):  # never fails a start: the usual check then
+            t = (adapters.load(name, root).get("session") or {}).get("transcript") or {}
+            if t.get("dir_env") and t.get("path"):
+                own = [d for d in _own_folders(name, sub, root) if (d / t["path"][0]).is_dir()]
+    if not own:
+        return adapters.transcript_exists(name, sid, root, folder=folder)
+    files = (adapters.transcript_path(name, sid, root, {t["dir_env"]: str(d)}, folder) for d in own)
+    return any(f is not None and f.is_file() for f in files)
 
 
 def start_line(sub: dict) -> str:

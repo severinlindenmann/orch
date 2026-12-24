@@ -41,7 +41,7 @@ MAX_SESSIONS = 50
 # most CAP_DAYS from its sign-in, then the person signs in again. A use renews it at most every
 # TOUCH_EVERY seconds (one write, not one per request).
 IDLE_DAYS = 30
-CAP_DAYS = 180
+CAP_DAYS = 180  # the relay's hand-over lasts as long: HANDOVER_SECS in relay/src/places.rs
 TOUCH_EVERY = 600
 DOORS = (
     "link",

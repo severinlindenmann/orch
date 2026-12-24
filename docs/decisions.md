@@ -6,6 +6,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5290, owner pick A on q1): **a test instance has its own personal skills folder.** A dev or
   test install with `ORCH_HOME_STRICT` and `ORCH_HOME` under `<account home>/.orch-test` shows and changes the agent
   tools' personal files of its own `HOME` there, never the account's. Every other start keeps the account's home.
+- 2026-12-22 (ORCH-4728, owner approved the plan card): **lessons lead to fixes.** A run gets the lessons that fit its
+  ticket instead of the newest 3 KB; repeats merge; a lesson names where it belongs. This changes "local only" of 15 Nov
+  for one kind: lessons about orch, and refusals repeated 5 times on 3 tickets (orch's own words only), go out as
+  problem reports, only from a workspace that already shares them. Suggested changes wait on the Lessons page alone: no
+  question, no card on Review, Home or the phone.
 - 2026-12-22 (ORCH-4980, owner pick on q1): **a person who signs in to the dashboard under their own name works on
   tickets; the owner runs the computer.** Everything that runs a command or changes helpers, add-ons, relay, publish,
   updates and settings is owner only. One rule with one list of what everyone may do, not rights per action (R4.1).
@@ -40,6 +45,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
   person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
   release shows.
+- 2026-12-22 (ORCH-4963, owner picked A; built in ORCH-4983): **Triage tidies the ticket list by fixed rules every
+  night, without a helper.** Three rules act by themselves with a line and Undo, none closes or drops a ticket; the four
+  cases that need a person come as one card. A helper looks at tickets only when a person asks. The word stays Triage.
 - 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
   cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
   Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.
@@ -65,7 +73,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
-  only the program's own words; nothing leaves the computer.
+  only the program's own words; nothing leaves the computer (since ORCH-4728 a repeated one is reported, see above).
 - 2026-12-12 (ORCH-4021, owner): **orch publish no longer scans what is inside shared files for secrets** (R5.2
   changed): every compressed video and some pictures were refused. The shared name, every path inside and the
   `--note` are still scanned, and secret-looking files (dot files, keys, `credentials*.json`) stay left out of a

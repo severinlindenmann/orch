@@ -60,6 +60,8 @@ pub const UPLOADS_PER_SENDER: usize = 2;
 pub const UPLOAD_SECS: u64 = 300;
 /// Sign-in starts per client address per hour.
 pub const SIGNINS_PER_HOUR: i64 = 10;
+/// Open Mac sign-ins in all; a full list drops one (`signin::make_room`).
+pub const FLOWS_OPEN: i64 = 500;
 /// A sign-in flow of a Mac lives this long (as every flow).
 const LIVE_STREAMS: u32 = 2;
 
@@ -230,7 +232,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "mac_seal TEXT",
         "mac_seal_ms INTEGER",
     ] {
-        let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+        crate::store::add_column(c, "workspaces", col)?;
     }
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS computers(id TEXT PRIMARY KEY, person TEXT NOT NULL, gen INTEGER NOT NULL,
@@ -636,11 +638,17 @@ async fn signin_start(
         ));
     }
     crate::signin::fail(&c, &k);
+    crate::signin::make_room(&c, MAC_FLOW, FLOWS_OPEN, t)?;
+    c.execute(
+        "DELETE FROM computer_flows WHERE flow NOT IN (SELECT id FROM signin_flows)",
+        [],
+    )?;
     let id = rand_id("sf_", 24);
     c.execute(
-        "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![id, MAC_FLOW, state, rand_token("", 24), challenge, CALLBACK, t, t + crate::signin::FLOW_SECS],
+        "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,site)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![id, MAC_FLOW, state, rand_token("", 24), challenge, CALLBACK, t, t + crate::signin::FLOW_SECS,
+            addr_site(&addr)],
     )?;
     c.execute(
         "INSERT INTO computer_flows(flow,name,sign_key,created_at) VALUES(?1,?2,?3,?4)",
@@ -1644,6 +1652,8 @@ async fn ws_results(
         tokio::select! {
             _ = &mut notified => {}
             _ = tokio::time::sleep_until(until) => {}
+            // the relay stops: nothing yet, ask again after the restart
+            _ = app.stopping() => return Ok(Json(json!({"items": []}))),
             _ = tokio::time::sleep(Duration::from_secs(5)) => {}
         }
     }
@@ -1767,6 +1777,7 @@ async fn live(
         app: app.clone(),
         key,
     };
+    let stopping = app.stopping();
     let body = futures_util::stream::unfold(
         (
             start,
@@ -1838,6 +1849,7 @@ async fn live(
             }
         },
     )
+    .take_until(stopping)
     .map(move |e| {
         let _open = &slot;
         Ok::<_, Infallible>(e)

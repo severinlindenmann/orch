@@ -407,7 +407,9 @@ def _xlsx(zf, sheet: int) -> dict:
             continue
         cells: list[str] = []
         for c in row.iter(ns + "c"):
-            idx = _col(c.get("r") or "A1")
+            # `r` is optional: a cell without it is the next one of its row (it was read as A1, so a workbook
+            # from a writer that leaves it out showed its first column only)
+            idx = _col(c.get("r")) if c.get("r") else len(cells)
             if idx >= PREVIEW_COLS:  # a crafted reference (XFD1, ZZZZZZ1) must not grow anything
                 width = PREVIEW_COLS
                 continue

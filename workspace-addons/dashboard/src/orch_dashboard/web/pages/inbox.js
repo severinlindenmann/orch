@@ -105,9 +105,17 @@ function inboxItemMeta(it) {
 const inboxFileUrl = (it, f, download) => '/api/inbox/file/' + encodeURIComponent(it.id) + '/' + encodeURIComponent(f.name) + (download ? '?download=1' : '');
 
 // ---- what is shown
+// one drop can sit on several tickets: a card per ticket, so its line and Take back are about that ticket only.
+// `drop` is the drop's own id (what inboxDo marks busy); `batch` names the card
+function inboxByTicket(g) {
+  const by = new Map();
+  for (const it of g.items) { const id = it.ticket?.id || ''; by.set(id, [...(by.get(id) || []), it]); }
+  return by.size < 2 ? [g] : [...by].map(([id, items]) => ({...g, drop:g.batch, batch:g.batch + '-' + id, items}));
+}
 function inboxGroups(view) {
   const d = inboxUi.data.get(inboxServerView(view));
   let groups = inboxArr(d?.groups).map(g => ({...g, items:inboxArr(g.items)}));
+  if (view === 'mine') groups = groups.flatMap(inboxByTicket);
   const q = inboxUi.q.trim().toLowerCase();
   if (q) groups = groups.filter(g => [inboxGroupTitle(g), inboxFrom(g)[0], ...g.items.flatMap(it => [it.summary, it.text, ...inboxArr(it.files).map(f => f.name)])].join(' ').toLowerCase().includes(q));
   return groups;
@@ -188,7 +196,7 @@ function inboxPutToday() {
 }
 
 function inboxCard(g, view) {
-  const wide = g.items.length > 1, picked = inboxPickedOf(g), [from, fromIcon] = inboxFrom(g), busy = inboxUi.busy.has(g.batch);
+  const wide = g.items.length > 1, picked = inboxPickedOf(g), [from, fromIcon] = inboxFrom(g), busy = inboxUi.busy.has(g.drop || g.batch);
   const head = h('div', {className:'drop-head'},
     h('div', {className:'drop-title'}, h('h2', {}, inboxGroupTitle(g)),
       h('span', {className:'drop-from'}, clean(time(g.came_at)), ' · ', fromIcon ? iconEl(fromIcon) : null, from)),
