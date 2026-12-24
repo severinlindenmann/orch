@@ -550,7 +550,7 @@ window.DOCS_SAMPLE = {
        "then": "Smaller model"
       },
       {
-       "if": "A draft or design, several tickets in one, or 8 or more open tasks",
+       "if": "A draft or design, or 8 or more open tasks",
        "then": "Big model"
       }
      ]
