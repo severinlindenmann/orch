@@ -308,11 +308,12 @@ function ticketGroupOf(t) {
   if (ticketWaitsOnly(t)) return 'blocked';
   const lane = ticketColumn(t);
   if (!['ready', 'active', 'review'].includes(lane)) return lane;
-  if (lane !== 'review' && atWork(t)) return 'active';
+  if (lane !== 'review' && hasHelper(t)) return 'active';
   const f = shown(t).status === t.status ? t.stands || {} : {};  // a move just made: the core has not looked yet
-  if (f.built && !(lane === 'ready' && array(state?.start_line?.waiting).includes(t.id))) return 'built';  // in line for a helper: a person asked for more work
+  if (f.built && !array(state?.start_line?.by_hand).includes(t.id)) return 'built';  // in line for a helper: a person asked for more work
   return f.trouble ? 'trouble' : lane;
 }
+const hasHelper = t => !!window.DashHelpers.helperState(state?.runs?.[t.id], t);  // alive, also while it waits or is idle: as the Queue tab counts it
 const atWork = t => ['working', 'starting'].includes(window.DashHelpers.helperState(state?.runs?.[t.id], t)?.state);
 // A result the merge queue holds asks nothing of the person now (the core leaves it out of the one Needs you number).
 const mergeHolds = t => { const ids = countedNeeds(); return !!t.stands?.built && !!ids && !ids.has(t.id); };
@@ -350,10 +351,11 @@ function groupParts(group) {
 }
 // A line starts folded, except one with a wait that cannot end; the person's own click then stays. A search opens all.
 const partClicks = new Map();
-const partKey = p => savedView() + '|' + p.id;  // each view has its own folds; the Built chip shows its tickets at once
-const partFolded = p => String(ticketSearch).trim() ? searchFolds.has(p.id) : partClicks.has(partKey(p)) ? partClicks.get(partKey(p)) : savedView() === 'built' ? false : !p.note || !p.warn;
+const partKey = p => savedView() + '|' + p.id;  // each view has its own folds. A chip shows its tickets at once; Waiting is for its lines
+const partFolded = p => String(ticketSearch).trim() ? searchFolds.has(p.id) : partClicks.has(partKey(p)) ? partClicks.get(partKey(p)) : savedView() && savedView() !== 'waiting' ? false : !p.note || !p.warn;
+const partShut = new Map();  // as drawn last: the page keeps a button with the click of its first draw (O-13), so a click reads this
 function togglePart(p) {
-  if (!String(ticketSearch).trim()) partClicks.set(partKey(p), !partFolded(p));
+  if (!String(ticketSearch).trim()) partClicks.set(partKey(p), !partShut.get(p.id));
   else if (!searchFolds.delete(p.id)) searchFolds.add(p.id);
   render();
 }
@@ -483,8 +485,8 @@ function viewCounts() {
   if (String(ticketSearch).trim()) return {};
   const who = typeof state?.who === 'string' ? state.who : '';
   const list = topOnly(spaceOnly(shelfTickets(filterTickets(ticketParents(tickets()), '', ticketMine, who, ticketPerson, '', ticketGroup))));
-  const out = {'':list.filter(t => !FINISHED.includes(shown(t).status)).length};
-  for (const [id] of TICKET_VIEWS) if (id && id !== 'done-week') out[id] = list.filter(t => inView(t, id)).length;
+  const out = {'':list.filter(t => !FINISHED.includes(shown(t).status)).length}, rows = list.filter(t => !t.release);  // a release is a heading, not a row
+  for (const [id] of TICKET_VIEWS) if (id && id !== 'done-week') out[id] = (id === 'needs-you' ? list : rows).filter(t => inView(t, id)).length;
   return out;
 }
 function viewChips() {
@@ -1242,6 +1244,7 @@ const searchMore = () => searchServed() && hits.next != null ? () => searchPage(
 // One line inside a group (ORCH-4985): its name, its number, a few words, and its tickets under it when it is open.
 function partRows(p, cols) {
   const shut = partFolded(p), out = [];
+  partShut.set(p.id, shut);
   const toggle = h('button', {type:'button', className:'part-toggle', 'aria-expanded':String(!shut), 'data-key':'part-toggle-' + p.id}, h('span', {'aria-hidden':'true'}, shut ? '› ' : '⌄ '), p.label + ' ', h('span', {className:'meta'}, String(p.tickets.length)),
     p.note ? h('span', {className:'group-note' + (p.warn ? ' is-warn' : '')}, '· ' + p.note) : null);
   toggle.addEventListener('click', () => togglePart(p));
@@ -1450,9 +1453,10 @@ function phoneList(visible, always = false) {
     const sec = window.UI.shortGroup({key:'short-' + status, title:isRel ? group.title + ' · ' + releaseCount(group) : group.title, icon:isRel ? (group.finished ? 'done' : 'todo') : SHORT_ICON[status], count:total, folded,
       note:isRel ? '' : groupNote(group), onToggle:() => toggleGroup(status), rows:shortRows(cut),
       parts:folded || !parts ? null : parts.map(p => {
-        const list = window.DashHelpers.treeRows(p.tickets).filter(row => row.depth <= 1), shut = partFolded(p), some = phoneMore.has(p.id) ? list : list.slice(0, PHONE_ROWS);
+        const list = window.DashHelpers.treeRows(p.tickets).filter(row => row.depth <= 1), shut = partFolded(p), some = list.slice(0, phoneMore.has(p.id) ? capOf('phone-' + p.id) : PHONE_ROWS);
+        partShut.set(p.id, shut);
         return {key:'short-' + p.id, label:p.label, count:p.tickets.length, note:p.note, warn:p.warn, folded:shut, onToggle:() => togglePart(p), rows:shut ? [] : shortRows(some, p.id),
-          more:!shut && some.length < list.length ? {label:(list.length - some.length) + ' more', onClick:() => { phoneMore.add(p.id); render(); }} : null};
+          more:!shut && some.length < list.length ? {label:(list.length - some.length) + ' more', onClick:() => { if (phoneMore.has(p.id)) rowsCap.set('phone-' + p.id, capOf('phone-' + p.id) + ROWS_STEP); phoneMore.add(p.id); render(); }} : null};
       }),
       more:!parts && !all && (cut.length < shownRows.length || fetchMore) ? {label:Math.max(shownRows.length - cut.length, total - cut.length) + ' more', onClick:() => { phoneMore.add(status); render(); }} : null});
     // ORCH-2627: a phone title wraps to two lines (widgets.css clamps it there, with …); the full title stays in the tooltip

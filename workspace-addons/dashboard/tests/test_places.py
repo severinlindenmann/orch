@@ -57,3 +57,29 @@ def test_the_numbers_are_the_queue_tabs():
     busy = {x["id"] for x in q["waits"] if x["reason"] == "computer"}
     assert busy == {t["id"] for t in tickets if standing.facts(t).get("waits") == "computer"}
     assert q["backlog"] == sum(p == "open" for p in places.values())
+
+
+PULL = [{"kind": "github-pr", "url": "https://github.com/o/r/pull/7", "status": "draft"}]
+
+
+def test_a_built_ticket_a_person_sent_back_is_not_built_and_orch_s_own_start_is():
+    t = _row({"id": "t_a", "status": "ready", "refs": PULL})
+    assert standing.place(t) == "built" and standing.place(t, asked=True) == "ready"
+    f = {"id": "t_a", "key": "X-1", "title": "T", "status": "ready", "built": True}
+    for by_hand, n in ((False, 1), (True, 0)):
+        line = [{"id": "t_a", "priority": "normal", "by_hand": by_hand}]
+        assert len(queueview.build({"now": 1.0, "settings": {}, "tickets": [f], "line": line})["built"]) == n
+
+
+def test_a_built_result_with_an_open_question_needs_the_person_on_both():
+    t = _row({"id": "t_a", "status": "review", "refs": PULL, "questions": [{"id": "q1", "text": "?"}]})
+    assert standing.place(t) == "needs"
+    row = {"id": "t_a", "key": "X-1", "title": "T", "status": "review", "built": True, "question": "?"}
+    assert queueview.build({"now": 1.0, "settings": {}, "tickets": [row]})["built"] == []
+
+
+def test_a_question_counts_again_once_the_ticket_it_waited_for_is_finished():
+    wait = {"kind": "ticket", "ref": "X-9", "on": "done"}
+    t = {"id": "t_a", "status": "waiting", "waiting_on": wait, "questions": [{"id": "q1", "text": "?"}]}
+    assert standing.place(t, status_of=lambda ref: "active") == "waiting"
+    assert standing.place(t, status_of=lambda ref: "done") == "needs"

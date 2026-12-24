@@ -43,6 +43,8 @@ def ticket_rows(
         for t in ts:
             if quiet := tickets.quiet_since(t):
                 t["quiet_since"] = quiet
+            if stands := standing.facts(t):
+                t["stands"] = stands
         ts.sort(key=lambda t: tuple(tickets.STATUS_WORDS).index(t["status"]))
         return ts
     everything = ticketindex.rows(root)  # which tickets and their children: the index, not every file

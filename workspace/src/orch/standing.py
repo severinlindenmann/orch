@@ -103,10 +103,12 @@ def facts(ticket: dict) -> dict:
     return out
 
 
-def place(row: dict, busy: bool = False) -> str | None:
+def place(row: dict, busy: bool = False, asked: bool = False, status_of=None) -> str | None:
     """The one place (a key of PLACES) of an open ticket, None for a finished one. row: a ticket with `stands`
-    (facts) on it; busy: a helper works on it now. The Tickets page draws the same places (placeOf in
-    tickets.js); tests/places.json holds the cases both must give."""
+    (facts) on it; busy: a helper is alive on it; asked: a person's own start of it waits in line (more work,
+    so not built); status_of: parked.lookup of all rows (a wait on a finished ticket is over). The Tickets
+    page draws the same places (ticketGroupOf in tickets.js); the dashboard's tests/places.json holds the
+    cases both must give."""
     status = row.get("status")
     if status in ("done", "dropped") or status not in ("open", "ready", "active", "waiting", "review"):
         return None
@@ -117,12 +119,14 @@ def place(row: dict, busy: bool = False) -> str | None:
     if n or (status == "waiting" and w.get("start") is True):
         from orch import parked
 
-        if status != "waiting" or not parked.why(row):  # a parked question asks nothing now
+        if status != "waiting" or not parked.why(
+            row, status_of=status_of
+        ):  # a parked question asks nothing now
             return "needs"
     if busy and status in ("ready", "active"):  # one in Review shows its result, also while its helper ends
         return "active"
     f = row.get("stands") or {}
-    if f.get("built"):
+    if f.get("built") and not asked:
         return "built"
     if f.get("trouble"):
         return "trouble"

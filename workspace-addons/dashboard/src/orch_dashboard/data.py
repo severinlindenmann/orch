@@ -734,7 +734,7 @@ def load_tickets(root: Path, orch_bin: str | None = None) -> tuple[list[dict], i
     uses load_live_tickets."""
     tickets, skipped, rows = _shape_items(root, orch_bin, _raw_list(root, orch_bin))
     _add_parts(tickets, _parts(rows))
-    return tickets, skipped
+    return with_dead_ends(tickets), skipped
 
 
 def load_live_tickets(root: Path, orch_bin: str | None = None) -> tuple[list[dict], int, dict]:
@@ -3329,11 +3329,17 @@ def _build() -> str | None:
 
 
 def start_line(root: Path) -> dict | None:
-    """{"waiting": [ticket ids], "why": plain reason or None, "limit": n or None}, or None when nothing waits."""
+    """{"waiting": [ticket ids], "why": plain reason or None, "limit": n or None, "by_hand": [the ids a person
+    asked for], only when there are any}, or None when nothing waits."""
     try:
         from orch import runs_live
 
-        return runs_live.line_status(root)
+        line = runs_live.line_status(root)
+        # ORCH-4985: a built ticket a person sent back is not "built"
+        ids = line["waiting"] if line and hasattr(runs_live, "by_hand") else []
+        if mine := [i for i in ids if runs_live.by_hand(root, i)]:
+            line = {**line, "by_hand": mine}
+        return line
     except Exception:  # noqa: BLE001 - an older orch or an unreadable line: Home simply shows no line
         return None
 

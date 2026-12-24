@@ -132,3 +132,30 @@ test('a move just made is drawn by its new status until the core has looked', ()
   c.shown = t => ({...t, status:'active'});
   assert.equal(c.ticketGroupOf(LIST[1]), 'active');
 });
+test('a chip shows its tickets: only Waiting keeps its folded lines', () => {
+  const look = {...HELD, counts:{needs_you:{tickets:['3']}}}, quiet = [...LIST.slice(0, 9), {...LIST[9], quiet_week:true}];
+  let c = ctx(LIST, look, '#tickets?view=needs-you');
+  assert.ok(byKey(c.ticketTable(c.filteredTickets()), 'tree-3'));
+  c = ctx(quiet, HELD, '#tickets?view=quiet');
+  assert.ok(byKey(c.ticketTable(c.filteredTickets()), 'tree-10'));
+  c = ctx(LIST, HELD, '#tickets?view=waiting');
+  assert.ok(!byKey(c.ticketTable(c.filteredTickets()), 'tree-10'));
+});
+test('Built, as the Queue tab counts it: not with a helper on it, not when a person sent it back, also when orch put it in line', () => {
+  const at = state => ctx(LIST, {...HELD, ...state}).ticketGroupOf(LIST[1]);
+  assert.equal(at({start_line:{waiting:['2'], by_hand:[]}}), 'built');
+  assert.equal(at({start_line:{waiting:['2'], by_hand:['2']}}), 'ready');
+  assert.equal(at({runs:{2:{running:true, helper:{state:'idle'}}}}), 'active');
+});
+test('a release is a heading, not one of the tickets a chip counts', () => {
+  const c = ctx([...LIST, T('12', 'ready', {release:true})], HELD);
+  assert.equal(chips(c).todo, 'Not started 2');
+});
+test('a click on a kept button folds what is open now, also after its warning came or went', () => {
+  const c = ctx(LIST, HELD), first = byKey(c.ticketTable(c.filteredTickets()), 'part-toggle-wait:ticket');
+  delete LIST[8].held_by;  // the wait can end now: the next draw folds the line, the page keeps the first button
+  assert.ok(!byKey(c.ticketTable(c.filteredTickets()), 'tree-9'));
+  first.listeners.click();
+  assert.ok(byKey(c.ticketTable(c.filteredTickets()), 'tree-9'));
+  LIST[8].held_by = {id:'7', key:'X-7', title:'T 7'};
+});
