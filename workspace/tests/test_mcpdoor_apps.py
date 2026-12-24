@@ -272,8 +272,8 @@ def test_two_session_ids_in_one_request_are_refused(opened, got):
         ("Content-Length", "100"),
     ):
         c.putheader(k, v)
-    # The body stays away: the door refuses on the headers and closes, and on Windows a close with an unread body
-    # can throw its answer away (WinError 10053).
+    # The body stays away: the door refuses on the headers and closes, and on Windows a close with an unread
+    # body can throw its answer away (WinError 10053).
     c.endheaders()
     assert c.getresponse().status == 400 and got("tools/call") == []
     c.close()
