@@ -441,6 +441,8 @@ def _relay_send_line(d, args) -> str:
 def _relay_status(d, args) -> str:
     if not isinstance(d, dict) or not d.get("configured"):
         return RELAY_HOW
+    if d.get("refused"):  # ORCH-5547: later does not help
+        return "carry on here; with a new code from your admin: orch relay connect <address> --code"
     if d.get("reachable") is False:
         return "carry on; check again later: orch relay status"
     return _relay_send_line(d, args)

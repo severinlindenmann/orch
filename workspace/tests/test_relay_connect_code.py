@@ -129,3 +129,18 @@ def test_invite_needs_one_place(proj, run, adm):
         code, _, err = run("relay", "invite", "Remote", *more, "--admin-url", adm.url)
         assert code == 2 and "--folder" in err and "--code" in err
     assert adm.made == []
+
+
+def test_orch_5547_a_replaced_computer_is_told_the_relay_refuses_it(proj, run, rel, monkeypatch):
+    assert use(run, monkeypatch, rel.url)[0] == 0
+    assert "Connected to" in run("relay", "status")[1]
+    rel.token = "orn_" + "Z" * 43  # another computer used a connect code: this one's token is no longer good
+    code, out, _ = run("relay", "status")
+    assert code == 0 and "does not accept this computer's sign-in any more" in out
+    assert "Can't reach" not in out and "go out by themselves" not in out
+    assert "check again later" not in out and "orch relay connect <address> --code" in out
+    st = json.loads(run("relay", "status", "--json")[1])
+    assert st["reachable"] is False and st["refused"] is True
+    rel.stop()  # no answer at all: waiting does help
+    out = run("relay", "status")[1]
+    assert "Can't reach" in out and "sign-in" not in out

@@ -1310,10 +1310,18 @@ def _run_relay(args, root: Path, out) -> None:
                 )
             except (Refused, OSError, TimeoutError) as e:
                 st["reachable"], st["error"] = False, str(e)
-                text = (
-                    f"Can't reach {_host(st['url'])} right now. "
-                    "Messages wait here and go out by themselves. Local work is not affected."
-                )
+                if getattr(e, "status", None) == 401:  # it answered: waiting does not help (ORCH-5547)
+                    st["refused"] = True
+                    text = (
+                        f"{_host(st['url'])} does not accept this computer's sign-in any more. The "
+                        "workspace may have moved to another computer. To use it here, ask your relay admin "
+                        "for a new connect code. Local work is not affected."
+                    )
+                else:
+                    text = (
+                        f"Can't reach {_host(st['url'])} right now. "
+                        "Messages wait here and go out by themselves. Local work is not affected."
+                    )
         fp = _own_fingerprint(root)
         if fp:
             st["fingerprint"] = fp
