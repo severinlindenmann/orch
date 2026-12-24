@@ -133,6 +133,81 @@ def test_back_to_inbox_undoes_a_put_and_the_item_can_go_again(proj):
     assert len(again["put"]) == 2, "taken back items can be put on the same ticket again"
 
 
+def _files(proj, tid):
+    return {f["name"]: (proj / f["path"]).read_bytes() for f in tickets.artifacts_list(proj, tid)}
+
+
+def _drop_on(proj, tid, *files):
+    d = inbox_drop.drop(proj, list(files), by=ME)
+    inbox_drop.put(proj, [d["batch"]], tid, how="person", by=ME, to_closed=True)
+    return d["batch"]
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_undo_takes_the_files_off_and_adding_again_gives_one_copy(proj, closed):
+    """ORCH-5453: also on a closed ticket, which stays closed."""
+    tid = tickets.create(proj, "Kitchen", ME)["id"]
+    if closed:
+        tickets.set_status(proj, tid, "dropped", ME)
+    batch = _drop_on(proj, tid, ("a.txt", b"one"), ("b.txt", b"two"))
+    assert set(_files(proj, tid)) == {"a.txt", "b.txt"}
+    r = inbox_drop.back_to_inbox(proj, [batch], by=ME)
+    assert _files(proj, tid) == {} and r["files_kept"] == []
+    inbox_drop.delete(proj, [batch], by=ME)  # the ticket page's Undo does both
+    _drop_on(proj, tid, ("a.txt", b"one"), ("b.txt", b"two"))
+    assert set(_files(proj, tid)) == {"a.txt", "b.txt"}
+    assert (tickets.load(proj, tid)["status"] == "dropped") is closed
+
+
+def test_undo_leaves_a_file_that_was_there_before(proj):
+    tid = tickets.create(proj, "Kitchen", ME)["id"]
+    tickets.attach(proj, tid, "a.txt", b"one", ME)  # the same name and the same bytes
+    batch = _drop_on(proj, tid, ("a.txt", b"one"))
+    assert set(_files(proj, tid)) == {"a.txt", "a (2).txt"}
+    inbox_drop.back_to_inbox(proj, [batch], by=ME)
+    assert _files(proj, tid) == {"a.txt": b"one"}
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        {"checklist": [{"text": "Read a.txt"}]},
+        {"checklist": [{"text": "x", "evidence": [{"type": "file", "source": "artifacts/a.txt"}]}]},
+        {"questions": [{"text": "Which?", "card": {"files": [{"ref": "artifacts/a.txt"}]}}]},
+        {"summary": "The numbers are in A.TXT."},
+        {"note": "See artifacts/a.txt"},
+    ],
+)
+def test_a_file_the_work_names_is_in_use(use):
+    assert tickets.names_file(use, "a.txt")
+
+
+def test_other_names_and_the_request_do_not_use_the_file():
+    other = {
+        "title": "Read a.txt",
+        "note": "a.txt comes later",
+        "history": [{"text": "Attached a.txt"}],
+        "summary": "data.txt, a.txt.bak and a (2).txt are done",
+    }
+    assert not tickets.names_file(other, "a.txt")
+    assert tickets.names_file({"refs": [{"url": "artifacts/my%20plan.txt"}]}, "my plan.txt")
+
+
+def test_undo_keeps_a_file_used_as_evidence_or_changed_since(proj):
+    tid = tickets.create(proj, "Kitchen", ME)["id"]
+    batch = _drop_on(proj, tid, ("a.txt", b"one"), ("b.txt", b"two"), ("c.txt", b"three"))
+    tickets.artifacts_path(proj, tid).joinpath("b.txt").write_bytes(b"two, edited")
+
+    def use(tk):
+        tk["summary"] = "The offer is in a.txt."
+
+    tickets.apply_op(proj, tid, use, by=ME)
+    r = inbox_drop.back_to_inbox(proj, [batch], by=ME)
+    assert _files(proj, tid) == {"a.txt": b"one", "b.txt": b"two, edited"}
+    assert sorted(r["files_kept"]) == ["a.txt", "b.txt"]
+    assert "Still on the ticket" in tickets.load(proj, tid)["history"][-1]["text"]
+
+
 def test_only_a_person_takes_back_and_only_what_is_on_a_ticket(proj):
     d = inbox_drop.drop(proj, text="waiting", by=ME)
     with pytest.raises(Refused, match="is on a ticket|not on a ticket"):

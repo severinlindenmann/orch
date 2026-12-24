@@ -496,7 +496,10 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 - **List lines:** `reason: "drop"` (waits in the Inbox), `ticket: null`, `type: "drop"`, `batch`, `files: [{name, size,
   mime, sha256}]`, `secret`? (true: a secret was found; it is hidden in the words, a file is never shown inline). Then
   `place` lines: on a ticket (`put`, `guess`, `named`, `new`), `deleted` (the bin) or `expired`, or `drop` again
-  (restored). Delete, restore and expiry never count as a verdict on a guess.
+  (restored). Delete, restore and expiry never count as a verdict on a guess. A line that put files on a ticket has
+  `attached`? (ORCH-5453: the names they got there, e.g. `["a (2).txt"]`). `orch inbox back` takes exactly those off
+  the ticket again, also a closed one, except a file that a task, a card or the result names by now, or that was
+  changed since (`files_kept`); a line without `attached` leaves the ticket's files alone.
 - **Sources:** own ways in `computer` (a person or helper at this computer) and `phone`; outside ways in `tool`
   (`--from <name>`), `mail`, `webhook`, `workspace`. Limits per sender and day, checked before anything is kept:
   own 1000 items / 5 GB, outside 100 items / 250 MB ("The Inbox is full ...").

@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import urllib.parse
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -7940,6 +7941,58 @@ def _attach_write(
         close()
     shown = "/".join((*sub, final))
     return {"name": shown, "size": len(data), "path": _art_rel(tid, shown)}
+
+
+_WORK_FIELDS = ("checklist", "questions", "summary", "outcome", "plan", "found", "refs")
+
+
+def names_file(ticket: dict, name: str) -> bool:
+    """ORCH-5453: does the ticket's work name this file of its artifacts folder: a task or its evidence, a card
+    (question), the summary, the outcome, the plan, what was found, a link? Anywhere else (its note, its
+    description) only the path artifacts/<name> counts: a request that says "read a.txt" does not use the
+    copy. History lines say what happened, not what is in use."""
+    plain = lambda s: unicodedata.normalize("NFC", s).casefold()  # noqa: E731
+    end = re.escape(plain(name)) + r"(?![\w-]|\.\w)"
+    named, by_path = re.compile(r"(?<![\w-])" + end), re.compile(r"artifacts/" + end)
+
+    def hit(value, rx) -> bool:
+        if isinstance(value, dict):
+            return any(hit(v, rx) for v in value.values())
+        if isinstance(value, list):
+            return any(hit(v, rx) for v in value)
+        return isinstance(value, str) and any(
+            rx.search(plain(s)) for s in (value, urllib.parse.unquote(value))
+        )
+
+    return any(hit(v, named if k in _WORK_FIELDS else by_path) for k, v in ticket.items() if k != "history")
+
+
+def remove_attached(root: Path, ticket: dict, name: str, same: list[bytes]) -> bool:
+    """ORCH-5453: take a file `attach` kept off the ticket again (Undo of a drop). Called inside a write
+    (apply_op), so nothing can start to use it meanwhile. True when it is gone; False when it stays: the
+    ticket's work names it, or it is no longer the file that was attached (`same`: its bytes)."""
+    from orch import safefile
+
+    tid = ticket["id"]
+    if "/" in name or "\\" in name or names_file(ticket, name):
+        return False
+    folder = artifacts_path(root, tid)
+    if not os.path.lexists(folder / name):
+        return True
+    try:
+        if safefile.read_ticket_file(root, tid, "artifacts", name, ATTACH_MAX) not in same:
+            return False
+        if hasattr(os, "O_DIRECTORY") and os.unlink in os.supports_dir_fd:
+            dfd = _open_artifacts_fd(root, tid)
+            try:
+                os.unlink(name, dir_fd=dfd)
+            finally:
+                os.close(dfd)
+        else:  # Windows: no handles on folders; the folders are checked one by one
+            (_artifacts_dir_raw(root, tid) / name).unlink()
+    except (OSError, Refused, safefile.TooLarge):
+        return False
+    return True
 
 
 def _nofollow_link() -> dict:
