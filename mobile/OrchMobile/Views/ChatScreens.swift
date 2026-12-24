@@ -671,7 +671,7 @@ struct ConversationView: View {
            PublishLink(keyed) != nil {
             keyless.url = keyed; found = keyless
         }
-        guard let item = found else { return }
+        guard let item = found ?? MessageLinks.sharedPage(id) else { return }
         if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
     }
     /// General today, once earlier days exist: "Today · fresh start"; a tap says what the helper forgets.
@@ -721,7 +721,7 @@ struct ConversationView: View {
         if let card = item.command {
             CommandCardView(card: card, here: card.target == resolved.workspace).disabled(historyDay != nil)
         } else if let card = item.request {
-            RequestCardView(card: card).disabled(historyDay != nil)
+            RequestCardView(card: card, onOpenArtifact: openArtifact, attachments: ticket?.view?.attachments ?? []).disabled(historyDay != nil)
         } else if let question = item.question, question.isMakeTicket {
             MakeTicketCard(question: question, answer: item.answer).disabled(historyDay != nil)
         } else if item.kind == .question && historyDay == nil {

@@ -495,7 +495,7 @@ struct MessageBubble: View {
                             Text("\(feedback.pins.count) comments").foregroundStyle(mine ? Theme.mineStamp : Theme.muted)
                         }.themeFont(15)
                     }
-                    if !chips.isEmpty { chipRow }
+                    if !chips.isEmpty { MessageChipRow(text: item.text, workspace: conversationId.workspace, attachments: attachments) }
                     if footerStamp {
                         if mine {
                             ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard,
@@ -552,30 +552,6 @@ struct MessageBubble: View {
                     .presentationBackground(Theme.bg)
             }
     }
-    /// Ticket keys and pull request numbers in the footer (message standard §9: on the phone they sit in the footer only).
-    private var chipRow: some View {
-        HStack(spacing: 6) {
-            ForEach(chips, id: \.self) { chip in
-                switch chip {
-                case .ticket(let key):
-                    chipLabel(key, symbol: "number").accessibilityIdentifier("chip-\(key)")
-                case .opensDirectly:
-                    chipLabel("Opens without sign-in", symbol: "key.fill", tint: Theme.brand).accessibilityIdentifier("chip-opens-directly")
-                        .accessibilityHint("Only your own phones get the whole link")
-                case .pullRequest(let n):
-                    if let url = MessageChips.pullRequestURL(n, in: item.text) {
-                        Link(destination: url) { chipLabel("PR \(n)", symbol: "arrow.triangle.branch") }.accessibilityIdentifier("chip-pr-\(n)")
-                    } else {
-                        chipLabel("PR \(n)", symbol: "arrow.triangle.branch").accessibilityIdentifier("chip-pr-\(n)")
-                    }
-                }
-            }
-        }
-    }
-    private func chipLabel(_ text: String, symbol: String, tint: Color = Theme.muted) -> some View {
-        Label(text, systemImage: symbol).labelStyle(.titleAndIcon).themeFont(12, .semibold).foregroundStyle(tint)
-            .padding(.horizontal, 8).padding(.vertical, 4).background(Theme.surface3, in: Capsule())
-    }
     /// The message text alone (the time is placed beside it, never padded into it); a mentioned file opens in the viewer.
     private var textView: some View {
         Group {
@@ -583,7 +559,7 @@ struct MessageBubble: View {
             else { messageText.themeFont(17).fixedSize(horizontal: false, vertical: true) }
         }.textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
+                guard let id = MessageLinks.viewerId(url) else { return .systemAction }
                 onOpenArtifact(id)
                 return .handled
             })

@@ -6,10 +6,14 @@ import SwiftUI
 /// "Answered in the workspace", "No longer needed".
 struct RequestCardView: View {
     let card: RequestCard
+    var onOpenArtifact: (String) -> Void = { _ in }
+    /// Files and links of the card's ticket: a file named in the question opens, a pull request number finds its address.
+    var attachments: [TicketSnapshot.Attachment] = []
     @Environment(AppModel.self) private var model
 
     private var pending: String? { model.v2Pending[card.id] }
     private var label: String? { V2Words.label(card) }
+    private var words: String { card.title + "\n" + card.details }
 
     /// The option this phone chose (on its way, taken, or not sent); nil when it was answered elsewhere or not yet.
     private var chosen: RequestCard.Option? {
@@ -24,11 +28,13 @@ struct RequestCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(verbatim: card.title).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
+            Text(MarkdownBlocks.inline(card.title, attachments: attachments)).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("request-title")
             if !card.details.isEmpty {
-                Text(verbatim: card.details).themeFont(15).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+                MarkdownView(text: card.details, size: 15, attachments: attachments).foregroundStyle(Theme.text)
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("request-details")
             }
+            if !MessageChips.find(words).isEmpty { MessageChipRow(text: words, workspace: card.owner, attachments: attachments) }
             if let chosen, let receipt {
                 answerLine(chosen, receipt)
             }
@@ -43,6 +49,12 @@ struct RequestCardView: View {
                 buttons
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            // ORCH-5778: an address, a shared page or a file named in a question opens from the card, as in a message
+            .environment(\.openURL, OpenURLAction { url in
+                guard let id = MessageLinks.viewerId(url) else { return .systemAction }
+                onOpenArtifact(id)
+                return .handled
+            })
             .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)
                 .stroke(card.isOpen && chosen == nil ? Theme.warn.opacity(0.35) : Theme.border))

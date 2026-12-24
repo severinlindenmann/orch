@@ -58,3 +58,10 @@ def test_an_address_longer_than_the_short_line_leaves_a_word_there(proj):
     text = "https://example.com/" + "a" * 400
     m = _sent(proj, "text", {"text": text})
     assert m["summary"] == "link…" and m["details"] == text
+
+
+def test_the_phone_app_replays_the_same_cases():
+    root = Path(__file__).resolve().parents[2]
+    name = "message-links-v1.json"
+    copy = root / "mobile" / "OrchMobileTests" / "Fixtures" / name
+    assert copy.read_bytes() == (root / "contracts" / "vectors" / name).read_bytes()
