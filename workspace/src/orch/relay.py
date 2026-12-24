@@ -7903,7 +7903,9 @@ def _ticket_for(root: Path, msg: dict) -> str:
             tickets.apply_op(root, tid, lambda tk: tickets.add_history(tk, by, line, "relay"), by=by)
         # a New chat an Always let in has no card that shows the sender's first text: it opens the chat
         # (ORCH-5606). Outside text is data: cleaned and cut like the card's
-        said = clean_untrusted(str(b.get("text") or ""), 600) if v2 and commands.is_open_chat(root, msg) else ""
+        said = (
+            clean_untrusted(str(b.get("text") or ""), 600) if v2 and commands.is_open_chat(root, msg) else ""
+        )
         if said:
             tickets.apply_op(
                 root, tid, lambda tk: tickets.add_history(tk, by, said, "relay", chat=True), by=by
@@ -8169,7 +8171,7 @@ def _applied_version(root: Path):
 def _after_release(root: Path, notes: list[dict]) -> None:
     """What a refresh let in or refused of the messages that waited for the relay's list (ORCH-5606). They
     are acked already, so this is their only chance: a released one is journaled (`orch relay inbox --since`
-    and every watcher hear of it), a late delegate or start is answered Not started. Never fails the refresh."""
+    and every watcher hear of it), a late delegate or start is answered Not started. Never fails a refresh."""
     try:
         d = root / ".orch" / "inbox"
         let_in = []
@@ -8202,15 +8204,16 @@ def refresh(root: Path) -> str:
         if stage.exists():
             shutil.rmtree(stage)
         removed = skills.removed_shared(root)
+        notes: list[dict] = []
         before = {
             p.get("id"): p.get("name") for p in _read_dir(root).get("phones") or [] if isinstance(p, dict)
         }
         try:
             names = _stage(stage, snap, skipped, removed)
-            notes = _commit(root, stage, snap, names, skipped)
+            _commit(root, stage, snap, names, skipped, notes)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
-    _after_release(root, notes)
+            _after_release(root, notes)  # also when a later step of the refresh failed: they are let in
     gone_line = _drop_for_gone_phones(root, snap, before)
     _keep_policy(root, snap.get("policy"))
     from orch import onesend
@@ -8429,9 +8432,10 @@ def _admin_keys(root: Path, cred: dict, skipped: list[str]) -> None:
 _OLD_SKILL = ".orch-old"
 
 
-def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list[str]) -> list[dict]:
-    """Returns msgtrust.keep_listed's notes: what became of the messages that waited for this list."""
-    notes: list[dict] = []
+def _commit(
+    root: Path, stage: Path, snap: dict, names: list[str], skipped: list[str], notes: list[dict]
+) -> None:
+    """notes: gets msgtrust.keep_listed's notes, what became of the messages that waited for this list."""
     agents = root / ".agents" / "skills"
     for n in names:  # refuse before changing anything
         dest = agents / n
@@ -8458,7 +8462,7 @@ def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list
     if pairs:  # first contact pins only this copy, never the file in the workspace folder (ORCH-2349)
         from orch import msgtrust
 
-        notes = msgtrust.keep_listed(root, snap["workspaces"])
+        notes += msgtrust.keep_listed(root, snap["workspaces"])
     gone = skills.removed_shared(root)  # read again: a person may have removed one while this refresh ran
     names[:] = [n for n in names if n not in gone]
     for n in names:

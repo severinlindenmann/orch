@@ -688,8 +688,8 @@ def _try_hint(root: Path, st: dict, m: dict, env, peer: str, now_ms: int, me: st
     try:
         _check(root, st, m, env, {peer: [hint]}, now_ms, me)
     except msgsig.SigError as e:
-        # a first contact signed with the listed key, only too late: refused as late like an accepted
-        # sender's, so the sender hears Not started (ORCH-5606); never for a changed key or a withdrawn contact
+        # a first contact made with the listed key, only too late: refused as late like an accepted
+        # sender's, so the sender hears Not started (ORCH-5606); never for a changed key or a withdrawn one
         return LATE if e.code == "expired" and not c.get("keys") and not c.get("withdrawn") else None
     if c.get("withdrawn"):
         return "withdrawn"

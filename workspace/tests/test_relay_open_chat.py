@@ -289,10 +289,11 @@ def test_an_open_chat_cut_off_after_its_start_is_failed_on_the_next_pull(
         calls.append(1)
         raise OSError("No space left on device")
 
+    real = chat_groups.add_member
     monkeypatch.setattr(chat_groups, "add_member", full_disk)
     _pull(proj, rel, cmd)
     assert _rec(proj, cmd)["state"] == "started" and calls == [1]
-    monkeypatch.undo()
+    monkeypatch.setattr(chat_groups, "add_member", real)
     _pull(proj, rel)
     rec = _rec(proj, cmd)
     assert rec["state"] == "failed" and rec["reason"] == commands.INTERRUPTED, rec
@@ -309,7 +310,8 @@ def test_the_first_text_of_a_new_chat_under_an_always_is_on_its_ticket(proj, run
     _given(proj, PHONE, "workspace")
     cmd = command("m_cmdopen00000021a", sub="open_chat", title="Plan the trip", task="Where do we go in May?")
     _pull(proj, rel, cmd)
-    assert relay._allow_ticket(proj, cmd["id"]) is None and _rec(proj, cmd)["state"] == "finished"
+    assert _rec(proj, cmd)["state"] == "finished"
     t = tickets.load(proj, relay._ticket_by_message(proj, cmd["id"]))
+    assert not t.get("questions")  # the Always let it in: no card
     said = [h for h in t["history"] if h["text"] == "Where do we go in May?"]
-    assert len(said) == 1 and said[0].get("chat") is True, t["history"]
+    assert len(said) == 1 and said[0]["chat_message"] is True, t["history"]

@@ -1445,10 +1445,11 @@ def test_a_message_let_in_by_a_refresh_outside_a_pull_reaches_inbox_since(ws, ru
     rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(NEWBIE, SEED_NEWBIE, "kunde-b"))
     m = signed_msg(SEED_NEWBIE, frm=NEWBIE, body={"text": "test 2"})
     rel.inbox.append(m)
+    real = relay.refresh
     monkeypatch.setattr(relay, "refresh", away)
     inbox(run)
     assert m["id"] in rel.acked and m["id"] not in handled_ids(ws)
-    monkeypatch.undo()
+    monkeypatch.setattr(relay, "refresh", real)
     assert run("relay", "refresh")[0] == 0
     assert m["id"] in handled_ids(ws) and msgtrust.held(ws) == []
     assert m["id"] in _arrived_ids(ws)
