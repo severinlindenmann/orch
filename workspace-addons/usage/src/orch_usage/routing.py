@@ -36,7 +36,8 @@
 10. Only API keys (ORCH-4314, `[usage] only_keys = true` in .orch/config.toml, `orch usage only-keys on`): this
    workspace's helpers never start on a subscription or on a helper tool's own sign-in. Only accounts that start
    on a key in this workspace's key store (`keyname` or `gateway`) are in the choice; when none has room the start
-   waits (it never goes on as usual).
+   waits (it never goes on as usual). The manifest names the switch (`before_start_required`), so the core also
+   waits when this answer does not come (a crash, over the time limit; ORCH-5454).
 
 Only labels, numbers and times: never a key or login.
 """

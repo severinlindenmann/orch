@@ -18,6 +18,9 @@ from orch import saferead
 from orch.errors import Refused
 
 SKIP_TOP = {".git", ".venv", "node_modules", ".pytest_cache", ".ruff_cache", "build", "dist"}
+# files the file manager writes by itself when a person only opens the folder (Finder, Windows Explorer):
+# never part of what was allowed, and never in the copy that runs (ORCH-5455)
+SKIP_FILES = {".ds_store", "desktop.ini", "thumbs.db"}
 MAX_FILES = 2000
 MAX_FILE = 5 * 1024 * 1024
 MAX_TOTAL = 25 * 1024 * 1024
@@ -48,6 +51,8 @@ def read_tree(folder: Path) -> dict[str, bytes]:
             if stat.S_ISDIR(mode):
                 walk(Path(e.path), r)
             elif stat.S_ISREG(mode):
+                if e.name.lower() in SKIP_FILES:  # only an ordinary file: a folder or link so named counts
+                    continue
                 if len(files) >= MAX_FILES:
                     raise Refused("This add-on folder has too many files to check.")
                 data = saferead.read_private(base, "/".join(r), MAX_FILE)

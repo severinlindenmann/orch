@@ -1000,6 +1000,8 @@ class Scheduler:
         started += self.queued_input(now, skip=started)
         state = load_state(self.root)
         rows = read_tickets(self.root)
+        if fixcheck.settle_allowed(self.root, rows=rows):  # ORCH-5424: a card that only waited for the allow
+            rows = read_tickets(self.root)
         for t in rows:
             try:
                 self.tick_ticket(t, now, state, started)
