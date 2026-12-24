@@ -99,9 +99,16 @@ def ids(root: Path, now: str | None = None) -> set[str]:
     return {r["id"] for r in rows if why(r, now, status_of)}
 
 
-def without(tickets: list[dict], now: str | None = None) -> list[dict]:
-    """These tickets minus the parked ones (a wait on a ticket is looked up among them)."""
-    status_of, now = lookup(tickets), now or _now()
+def without(tickets: list[dict], now: str | None = None, root: Path | None = None) -> list[dict]:
+    """These tickets minus the parked ones. A wait on a ticket is looked up among them, and with `root` in
+    the ticket index too (ORCH-5657: a list of the tickets that may need a person holds no finished ticket,
+    so the wait on one never ended); a ticket in the list counts as given."""
+    known: list[dict] = []
+    if root is not None:
+        from orch import ticketindex
+
+        known = ticketindex.rows(root)
+    status_of, now = lookup([*known, *tickets]), now or _now()
     return [t for t in tickets if not why(t, now, status_of)]
 
 
