@@ -41,15 +41,16 @@ def core(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(addons, "reexec", reexec)
 
-    def leave_here(root, name, m):  # the add-on's leave step in this process, so it sees the fake driver
+    def leave_here(root, name, m, *more):  # the add-on's leave step in this process, so it sees the fake driver
         import contextlib
         import io
 
         from orch_services.cli import main as services
 
+        assert addons.consented(root, name)  # an add-on that is off is never run
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            code = services(["--dir", str(root), "leave", "--json"])
+            code = services(["--dir", str(root), "leave", *more, "--json"])
         return code, buf.getvalue()
 
     monkeypatch.setattr(addons, "_run_leave", leave_here)
@@ -151,4 +152,80 @@ def test_orch_uninstall_refuses_with_the_next_step_when_a_service_cannot_be_remo
     # nothing else changed: the add-on is still on and the service is still there
     assert (proj / ".agents/skills/orch-services/SKILL.md").is_file()
     assert fake.entries["web"]["running"]
+    assert (proj / ".orch/addons/services/services/web.json").is_file()
+
+
+def test_orch_uninstall_names_a_service_left_by_the_addon_that_was_turned_off_before(
+    core, fake, monkeypatch, capsys
+):
+    """ORCH-5502: `orch addon remove services` drops the consent, and an add-on that is off is never run, so
+    `orch uninstall` did not ask it: exit 0, the service still installed and starting at sign-in, not a word.
+    Now turning it off names what stays, and the uninstall refuses with that name and the one next step, before
+    anything changed. Turned on again, the uninstall takes the service away as before."""
+    proj, run = core
+    assert run("init")[0] == 0
+    code, _out, err = run("addon", "add", str(ADDON), "--yes")
+    assert code == 0, err
+    from orch_services.cli import main as services
+
+    monkeypatch.setenv("ORCH_ROOT", str(proj))
+    assert (
+        services(
+            ["add", "Walk stays", "--id", "walkstay", "--auto", "--start", "--json", "--", sys.executable]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    monkeypatch.delenv("ORCH_ROOT")
+    entry = fake.entry_path(fake.entries["walkstay"]["spec"])
+
+    code, out, err = run("addon", "remove", "services")
+    assert code == 0, err
+    assert "Walk stays" in out and "orch addon add services" in out
+    assert fake.entries["walkstay"]["running"] and entry.is_file()  # turning it off never stops a service
+    assert ("uninstall", "walkstay") not in fake.calls
+
+    code, out, err = run("uninstall")
+    assert code == 2, out
+    assert "Walk stays" in err and "orch addon add services" in err and "orch uninstall again" in err
+    assert (proj / ".orch/harness").is_dir()  # nothing else changed
+    assert fake.entries["walkstay"]["running"] and entry.is_file()
+
+    code, _out, err = run("addon", "add", str(ADDON), "--yes")  # the one next step
+    assert code == 0, err
+    code, out, err = run("uninstall")
+    assert code == 0, err
+    assert "walkstay" not in fake.entries and not entry.exists()
+    assert "Walk stays" in out and "uv tool uninstall" in out
+
+
+def test_turning_the_addon_off_with_no_service_left_says_nothing_and_the_uninstall_goes_through(core, fake):
+    proj, run = core
+    assert run("init")[0] == 0
+    code, _out, err = run("addon", "add", str(ADDON), "--yes")
+    assert code == 0, err
+    code, out, err = run("addon", "remove", "services", "--json")
+    assert code == 0, err
+    assert "left" not in json.loads(out)
+    assert not (proj / ".orch/run/addons-left.json").exists()
+    code, _out, err = run("uninstall")
+    assert code == 0, err
+
+
+def test_purge_is_refused_while_a_service_is_left_on_this_computer(core, fake, monkeypatch, capsys):
+    """--purge deletes the service records, the only thing that lets orch remove the service later."""
+    proj, run = core
+    assert run("init")[0] == 0
+    code, _out, err = run("addon", "add", str(ADDON), "--yes")
+    assert code == 0, err
+    from orch_services.cli import main as services
+
+    monkeypatch.setenv("ORCH_ROOT", str(proj))
+    assert services(["add", "Web", "--id", "web", "--auto", "--start", "--json", "--", sys.executable]) == 0
+    capsys.readouterr()
+    monkeypatch.delenv("ORCH_ROOT")
+    code, _out, err = run("addon", "remove", "services", "--purge")
+    assert code == 2
+    assert "Web" in err and "orch addon remove services" in err
+    assert (proj / ".agents/skills/orch-services/SKILL.md").is_file()  # still on
     assert (proj / ".orch/addons/services/services/web.json").is_file()

@@ -69,7 +69,7 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
 | `auto <id> on \| off` | `{"service": row, "next"}` |
 | `important <id> on \| off` | `{"service": row, "next"}`; only the record changes (the job keeps running). On the page, Stop on a job marked important asks once first (ORCH-641) |
 | `remove <id>` | `{"removed": id, "next"}`: stops it, removes the platform entry and the record, keeps the log |
-| `leave` | `{"removed": [names], "next"}`, run by `orch uninstall` first (manifest `leave = true`): stops and removes every service orch made here (platform entry, Windows keeper, program and record; logs stay); adopted jobs are left as they are. One it cannot remove, or a record it cannot read: exit 2 with the `remove` line, and the uninstall stops before anything else changed (ORCH-3664) |
+| `leave` | `{"removed": [names], "next"}`, run by `orch uninstall` first (manifest `leave = true`): stops and removes every service orch made here (platform entry, Windows keeper, program and record; logs stay); adopted jobs are left as they are. One it cannot remove, or a record it cannot read: exit 2 with the `remove` line, and the uninstall stops before anything else changed (ORCH-3664). `leave --look` changes nothing: `{"left": [names], "next"}`, every service `leave` would remove (ORCH-5502) |
 | `log <id> [--lines N]` (default 20, max 1000) | `{"id", "lines": [...]}`; every line goes through the core secret scan, a hit shows `••••••` in place of the value (the whole line when the value cannot be told apart); one-time sign-in codes (after a code word: `Dein Code: …`, `PIN …`) and sign-in link tokens (`?signin=`, `token=`, `#k=`, random path pieces, also in a link without its scheme; any 32+ random word), which the core scan lets pass, show `••••••` too (ORCH-4160). The same masking feeds `view` and the start-failure notice |
 | `found` | `{"found": [item]}`; item = `id` (`launchd:<label>` \| `systemd:<unit>`; plain programs are no items), `name`, `running`, `since`, `what` (one plain line), `how` (`kind`, `label`/`unit`, `path`, `pid`?), `command` (secret scan hits as `••••••`), `auto`. Nothing found = `[]` and one plain sentence; `others`? = number of plain programs running in the workspace folder (shown as one line "N other programs run here", only when > 0); Windows: `[]` and `"note"`. Reads only |
 | `adopt <found-id> [--name X] [--id SLUG] [--ticket ID]` | `{"service": row, "next"}`: Manage with orch (see below) |
@@ -166,7 +166,10 @@ log: `.orch/addons/services/checker.log` (service names and counts only).
 ## Turning it off
 `orch addon remove services` removes the skill and AGENTS block and the command; tickets and the core keep working.
 Records and logs stay (unless `--purge`), and services already handed to the computer keep running: remove them
-first (`orch services remove <id>`) if they should stop.
+first (`orch services remove <id>`) if they should stop. The command names every service that stays, with
+`orch addon add services` as the way back, and `--purge` is refused while one is left (its record is what lets orch
+remove it). `orch uninstall` never runs an add-on that is off: it refuses with those names and the same next step
+(ORCH-5502).
 `orch uninstall` does that for every service by itself (`leave`), so nothing of orch keeps running or starts again
 at the next sign-in, and `uv tool uninstall` can remove orch's folder (a running Windows keeper holds it).
 
