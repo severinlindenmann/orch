@@ -666,6 +666,69 @@ def test_a_report_shared_more_than_a_day_ago_does_not_hold_lines_back(proj, run,
     assert "Sent before" not in srv.problems[1]["summary"]
 
 
+def _archive(srv, i) -> dict[str, bytes]:
+    with tarfile.open(fileobj=io.BytesIO(srv.blobs[srv.problems[i]["blob_id"]]), mode="r:") as t:
+        return {m.name.split("/", 1)[1]: t.extractfile(m).read() for m in t}
+
+
+def _shared_ago(made, hours):
+    at = time.time() - hours * 3600
+    os.utime(Path(made["path"]) / relay_problems.SHARED, (at, at))
+
+
+def test_a_line_an_earlier_report_left_out_is_not_counted_as_sent_by_it(proj, run, srv):
+    """ORCH-5638: A sends the line; B (23 hours later) leaves it out and names A; C comes when A is older
+    than a day. B's folder still holds the line, its archive does not: C must not point to B for it."""
+    a, b, c = make(proj), make(proj), make(proj)
+    _same_logs(a, b, c)
+    line = b'{"ev":"a"}\n'
+    assert run("relay", "problem", "share", a["ref"])[0] == 0
+    _shared_ago(a, 23)
+    assert run("relay", "problem", "share", b["ref"])[0] == 0
+    assert "logs/cli.jsonl" not in _archive(srv, 1) and a["ref"] in srv.problems[1]["summary"]
+    kept = json.loads((Path(b["path"]) / relay_problems.SHARED).read_text())
+    assert kept["left"] == {"logs/cli.jsonl": [[1, 2]], "record/r1.jsonl": [[1, 1]]}  # lines in the file here
+    _shared_ago(a, 25)
+    _shared_ago(b, 2)
+    assert run("relay", "problem", "share", c["ref"])[0] == 0
+    got = _archive(srv, 2)
+    assert line in got["logs/cli.jsonl"] and got["record/r1.jsonl"] == b'{"kind":"x"}\n'
+    assert "Sent before" not in srv.problems[2]["summary"]
+
+
+def test_a_later_report_names_the_report_that_sent_each_line(proj, run, srv):
+    """ORCH-5638: B sent only its new line. C leaves that one out and names B, and names A (still inside
+    the day) for the lines A sent, never B for them."""
+    a, b = make(proj), make(proj)
+    _same_logs(a, b, new=b'{"ev":"c"}\n')
+    assert run("relay", "problem", "share", a["ref"])[0] == 0
+    assert run("relay", "problem", "share", b["ref"])[0] == 0
+    # the same report again: its archive on the relay is still the first one, so the note stays
+    assert run("relay", "problem", "share", b["ref"])[0] == 0 and len(srv.problems) == 2
+    assert json.loads((Path(b["path"]) / relay_problems.SHARED).read_text())["left"]["logs/cli.jsonl"] == [[1, 2]]
+    c = make(proj)
+    _same_logs(c, new=b'{"ev":"c"}\n{"ev":"d"}\n')
+    files, note = relay_problems.payload(Path(c["path"]))
+    assert dict((r, d) for r, d, _ in files)["logs/cli.jsonl"] == b'{"ev":"d"}\n'
+    pa, pb = srv.problems[0]["id"], srv.problems[1]["id"]
+    assert f"{a['ref']} (problem {pa})" in note and f"{b['ref']} (problem {pb})" in note
+    _shared_ago(a, 25)  # A is out of the day: only the line B really sent is still held back
+    files, note = relay_problems.payload(Path(c["path"]))
+    assert dict((r, d) for r, d, _ in files)["logs/cli.jsonl"] == b'{"ev":"a"}\n{"ev":"b"}\n{"ev":"d"}\n'
+    assert a["ref"] not in note and "1 log lines in 1 files" in note
+
+
+def test_a_note_of_left_out_lines_that_cannot_be_read_sends_the_lines_again(proj, run, srv):
+    a, b = make(proj), make(proj)
+    _same_logs(a, b)
+    assert run("relay", "problem", "share", a["ref"])[0] == 0
+    f = Path(a["path"]) / relay_problems.SHARED
+    f.write_text(json.dumps(json.loads(f.read_text()) | {"left": {"logs/cli.jsonl": "all"}}))
+    files, _ = relay_problems.payload(Path(b["path"]))
+    got = dict((r, d) for r, d, _ in files)
+    assert got["logs/cli.jsonl"].count(b"\n") == 2 and "record/r1.jsonl" not in got
+
+
 # ---------------------------------------------------------------- pictures nobody looked at (ORCH-3013)
 
 # A screenshot whose pixels show a live key: the bytes hold no text the secret check can read.

@@ -249,13 +249,14 @@ def _no_code_places(root: Path, doc):
 
 
 SENT_WITHIN = 86400  # reports shared from here in this window count as "sent before" (the relay's day)
+LEFT = "left"  # in shared.json: the log lines this report did not send (sent before), see _left
 SENT_AGAIN = ("logs/", "record/")  # line files orch wrote; a line sent before is not sent again (ORCH-2915)
 
 
-def _earlier(folder: Path) -> list[tuple[Path, str]]:
-    """(folder, problem id) of the reports shared from here in the last day, newest first: never this report,
-    never a fetched one. A report that was shared before itself sends again exactly what it would send
-    without them (its retry is the same send)."""
+def _earlier(folder: Path) -> list[tuple[Path, str, dict]]:
+    """(folder, problem id, the lines it left out) of the reports shared from here in the last day, newest
+    first: never this report, never a fetched one. A report that was shared before itself sends again
+    exactly what it would send without them (its retry is the same send)."""
     if (folder / SHARED).exists():
         return []
     out = []
@@ -269,17 +270,55 @@ def _earlier(folder: Path) -> list[tuple[Path, str]]:
             continue
         got = net.read_json(f, None)
         if time.time() - at <= SENT_WITHIN and isinstance(got, dict) and PID.fullmatch(str(got.get("id"))):
-            out.append((at, d, got["id"]))
-    return [(d, pid) for _, d, pid in sorted(out, key=lambda x: x[0], reverse=True)]
+            left = got.get(LEFT)
+            out.append((at, d, got["id"], left if isinstance(left, dict) else {}))
+    return [(d, pid, left) for _, d, pid, left in sorted(out, key=lambda x: x[0], reverse=True)]
 
 
-def _lines(path: Path) -> set[bytes]:
+def _lines(path: Path) -> list[bytes]:
     try:
         if path.is_symlink() or not path.is_file():
-            return set()
-        return set(path.read_bytes().splitlines())
+            return []
+        return path.read_bytes().splitlines()
     except OSError:
+        return []
+
+
+def _sent_lines(path: Path, left) -> set[bytes]:
+    """The lines of this file an earlier report really sent: its file here without the lines that report
+    left out itself (`left`, as _left wrote it). The folder here keeps every line, the archive did not
+    (ORCH-5638). A note that cannot be read counts the whole file as not sent: its lines travel again."""
+    lines = _lines(path)
+    if left is None:
+        return set(lines)
+    try:
+        gone = {i for a, b in left for i in range(int(a), int(b) + 1)}
+    except (TypeError, ValueError):
         return set()
+    return {line for i, line in enumerate(lines, 1) if i not in gone}
+
+
+def _left(folder: Path, files: list[tuple[str, bytes, int]]) -> dict[str, list[list[int]]]:
+    """Which lines of this report's log files did not travel in `files`: {path: [[first, last], ...]},
+    line numbers in the file here, counted from 1. Kept in shared.json, so a later report compares its
+    lines with what this one sent, not with what its folder holds."""
+    sent = {rel: set(data.splitlines()) for rel, data, _ in files}
+    out = {}
+    for p in _members(folder):
+        rel = p.relative_to(folder).as_posix()
+        if not (rel.startswith(SENT_AGAIN) and rel.endswith(".jsonl")):
+            continue
+        spans: list[list[int]] = []
+        for i, line in enumerate(_lines(p), 1):
+            if line in sent.get(rel, ()):
+                continue
+            if spans and spans[-1][1] == i - 1:
+                spans[-1][1] = i
+            else:
+                spans.append([i, i])
+        if spans:
+            out[rel] = spans
+    return out
 
 
 def _sent_before(n: int, files: int, used: list[tuple[str, str]]) -> str:
@@ -295,14 +334,15 @@ def payload(folder: Path, without_content: bool = False) -> tuple[list[tuple[str
     ("" when nothing was left out). Many reports made in a row carry the same log lines (each takes the
     last hours): a line of logs/ or record/ that a report shared from here in the last day already holds in
     the same file is left out, and a file with nothing new is not sent at all. SUMMARY.md says which
-    reports hold them."""
+    reports hold them. "Holds" means that report sent the line: a line it left out itself is not counted
+    (ORCH-5638), so the note never names a report without the line."""
     earlier = _earlier(folder)
     out, left, files, used = [], 0, 0, []
     for p in _members(folder, without_content):
         rel = p.relative_to(folder).as_posix()
         data, mtime = p.read_bytes(), int(p.stat().st_mtime)
         if earlier and rel.startswith(SENT_AGAIN) and rel.endswith(".jsonl"):
-            sent = [(d, pid, _lines(d.joinpath(*rel.split("/")))) for d, pid in earlier]
+            sent = [(d, pid, _sent_lines(d.joinpath(*rel.split("/")), left.get(rel))) for d, pid, left in earlier]
             keep = []
             for line in data.splitlines(keepends=True):
                 hit = next((x for x in sent if line.rstrip(b"\r\n") in x[2]), None)
@@ -419,7 +459,12 @@ def share(root: Path, ref: str, without_content: bool = False, looked: bool = Fa
     if not PID.fullmatch(str(pid)):
         raise Refused("The relay did not confirm the report. Try again.")
     host = net.load_service(root, "relay")["url"].split("://", 1)[-1].split("/", 1)[0]
-    net.write_json(folder / SHARED, {"id": pid, "to": host, "files": n, "size": len(data)}, private=True)
+    # The same report again changes nothing on the relay: its archive there is still the first one, so
+    # the note of what that one left out stays.
+    was = net.read_json(folder / SHARED, None)
+    left = was.get(LEFT) if isinstance(was, dict) and was.get("id") == pid else _left(folder, files)
+    done = {"id": pid, "to": host, "files": n, "size": len(data)} | ({LEFT: left} if left else {})
+    net.write_json(folder / SHARED, done, private=True)
     return {"id": pid, "ref": ref, "files": n, "size": len(data), "to": host, "stayed": stay}
 
 
