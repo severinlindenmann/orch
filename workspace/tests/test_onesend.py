@@ -1017,7 +1017,7 @@ def _deliver(run, conn, *msgs):  # noqa: F811
     assert code == 0, err
 
 
-def _owner_states(conn, of):  # noqa: F811
+def _round_states(conn, of):  # noqa: F811
     return [
         (m["state"]["value"], m["state"].get("where"), m["state"].get("reason"))
         for m in conn.sent
@@ -1044,7 +1044,7 @@ def test_accept_on_a_review_round_from_a_device_moves_the_ticket_on(proj, run, c
     _deliver(run, conn, _relay_state(req["id"], "answered", 2), _tap(key, req, "accept"))
     t = tickets.load(proj, tid)
     assert t["status"] == "done", t["status"]  # as the v1 review answer does (test_phone_review)
-    assert _owner_states(conn, req["id"]) == [("answered", "phone", None)]
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
 
 
 def test_changes_with_the_persons_words_sends_the_ticket_back_with_them(proj, run, conn, new_ticket):  # noqa: F811
@@ -1054,7 +1054,7 @@ def test_changes_with_the_persons_words_sends_the_ticket_back_with_them(proj, ru
     t = tickets.load(proj, tid)
     assert t["status"] != "review", t["status"]
     assert words in json.dumps(t), "the person's words are not on the ticket"
-    assert _owner_states(conn, req["id"]) == [("answered", "phone", None)]
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
 
 
 def test_a_bare_changes_sends_nothing_back_and_is_not_called_answered(proj, run, conn, new_ticket):  # noqa: F811
@@ -1062,7 +1062,7 @@ def test_a_bare_changes_sends_nothing_back_and_is_not_called_answered(proj, run,
     tid, req, key = _review_round(proj, run, conn, new_ticket)
     _deliver(run, conn, _relay_state(req["id"], "answered", 2), _tap(key, req, "changes"))
     assert tickets.load(proj, tid)["status"] == "review"
-    assert [s[0] for s in _owner_states(conn, req["id"])] == ["expired"]
+    assert [s[0] for s in _round_states(conn, req["id"])] == ["expired"]
 
 
 def test_an_option_that_is_not_of_the_round_is_refused(proj, run, conn, new_ticket):  # noqa: F811
@@ -1088,7 +1088,7 @@ def test_make_on_a_ticket_proposal_from_a_device_makes_the_ticket(proj, run, con
     _deliver(run, conn, _tap(key, req, "make"))
     made = [t for t in tickets.list_all(proj) if t["id"] not in before]
     assert [t["title"] for t in made] == ["Book the hall"]
-    assert _owner_states(conn, req["id"]) == [("answered", "phone", None)]
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
 
 
 def test_not_now_on_a_ticket_proposal_is_an_answer_and_makes_nothing(proj, run, conn):  # noqa: F811
@@ -1096,7 +1096,7 @@ def test_not_now_on_a_ticket_proposal_is_an_answer_and_makes_nothing(proj, run, 
     before = len(tickets.list_all(proj))
     _deliver(run, conn, _tap(key, req, "not_now"))
     assert len(tickets.list_all(proj)) == before
-    assert _owner_states(conn, req["id"]) == [("answered", "phone", None)]
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
 
 
 @pytest.mark.parametrize("option", ["accept", "changes"])
@@ -1118,9 +1118,9 @@ def test_an_agent_session_never_applies_a_person_only_answer(proj, run, conn, ne
     monkeypatch.setenv("CLAUDECODE", "1")
     _deliver(run, conn, _tap(key, req, "accept"), _tap(key, preq, "make"))
     assert tickets.load(proj, tid)["status"] == "review" and len(tickets.list_all(proj)) == before
-    assert not _owner_states(conn, req["id"]) and not _owner_states(conn, preq["id"])
+    assert not _round_states(conn, req["id"]) and not _round_states(conn, preq["id"])
     monkeypatch.delenv("CLAUDECODE")
     assert run("relay", "inbox", "--json")[0] == 0  # the workspace's own pull: both are used now
     assert tickets.load(proj, tid)["status"] == "done" and len(tickets.list_all(proj)) == before + 1
-    assert _owner_states(conn, req["id"]) == [("answered", "phone", None)]
-    assert _owner_states(conn, preq["id"]) == [("answered", "phone", None)]
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+    assert _round_states(conn, preq["id"]) == [("answered", "phone", None)]
