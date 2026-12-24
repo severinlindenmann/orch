@@ -2,7 +2,7 @@ import json
 import re
 
 from orch_dashboard import cli
-from orch_dashboard.snapshot import publish_snapshot, render_snapshot, write_snapshot
+from orch_dashboard.snapshot import _shown, publish_snapshot, render_snapshot, write_snapshot
 
 
 def test_snapshot_single_file(ws):
@@ -159,3 +159,12 @@ def test_snapshot_preserves_project_and_local_reference_text(ws):
     # the live page's links come with the whole ticket (ORCH-522: live rows carry none)
     live = read_ticket(ws, None, "t_weekly01")["refs"]
     assert [r["path"] for r in live] == ["docs/notes.md", "/outside/private.txt"]
+
+
+def test_a_copy_carries_no_data_of_an_own_page():
+    """ORCH-4744: an own page never opens in a copy, so its data stays here; the ready blocks go along."""
+    view = {"data": {"pin": "HIDDEN"}, "own_page": "page.html", "notice": "n",
+            "blocks": [{"type": "own", "file": "piece.html"}, {"type": "headline", "title": "Fine"}]}  # fmt: skip
+    got = _shown({"state": "ok", "view": view})
+    assert got["view"] == {"notice": "n", "blocks": [{"type": "headline", "title": "Fine"}]}
+    assert _shown({"state": "error", "view": None}) == {"state": "error", "view": None}

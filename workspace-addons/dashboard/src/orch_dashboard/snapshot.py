@@ -48,8 +48,18 @@ def _later_pages(puller: ViewPuller, name: str, first: dict) -> dict[str, dict]:
         at = [b["page"]["at"] for b in (got.get("view") or {}).get("blocks", []) if b.get("page")]
         if got["state"] != "ok" or at[:1] != [k]:  # the list got shorter meanwhile, or the page failed
             break
-        pages[str(k)] = got
+        pages[str(k)] = _shown(got)
     return pages
+
+
+def _shown(pulled: dict) -> dict:
+    """An own page or piece never opens in a copy (ORCH-4744), so its data, which nobody would see, stays here."""
+    v = pulled.get("view")
+    if not isinstance(v, dict):
+        return pulled
+    view = {k: x for k, x in v.items() if k not in ("data", "own_page")}
+    view["blocks"] = [b for b in v["blocks"] if b["type"] != "own"]
+    return {**pulled, "view": view}
 
 
 def render_snapshot(root: Path, with_addons: bool = False, orch_bin: str | None = None) -> str:
@@ -58,7 +68,9 @@ def render_snapshot(root: Path, with_addons: bool = False, orch_bin: str | None 
     state = load_state(root, orch_bin=orch_bin, with_addons=with_addons)
     if with_addons:  # the user asked: add-on tabs go along, each with its pulled view
         puller = ViewPuller(root, orch_bin)
-        state["views"] = {a["name"]: puller.pull(a["name"]) for a in state["addons"] if a["dashboard"]}
+        state["views"] = {
+            a["name"]: _shown(puller.pull(a["name"])) for a in state["addons"] if a["dashboard"]
+        }
         later = {name: _later_pages(puller, name, first) for name, first in state["views"].items()}
         if any(later.values()):
             state["view_pages"] = {name: pages for name, pages in later.items() if pages}
