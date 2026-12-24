@@ -299,7 +299,7 @@ struct OwnVoiceBubble: View {
             .onDisappear { player.stop() }
             .accessibilityAction(named: "Reply") { onReply?() }
             .accessibilityActions {
-                if case .failed? = item.receipt { Button("Retry") { onRetry() }; Button("Discard") { onDiscard() } }
+                if case .failed? = item.receipt { Button("Try again") { onRetry() }; Button("Discard") { onDiscard() } }
             }
     }
 

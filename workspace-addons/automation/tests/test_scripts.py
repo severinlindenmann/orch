@@ -4,6 +4,7 @@ import json
 import re
 import sys
 import time
+from pathlib import Path
 from datetime import timedelta
 
 import pytest
@@ -13,6 +14,8 @@ from orch_automation import actions, cli, scripts
 from orch_automation.cron import fmt
 from orch_automation.loop import Scheduler, record_last_run
 from orch_automation.runner import load_state
+
+REAL_AN_AGENT = scripts.an_agent
 
 
 @pytest.fixture(autouse=True)
@@ -383,6 +386,41 @@ def test_cli_agent_add_shows_the_key_and_a_person_allows(ws, agent, monkeypatch,
     monkeypatch.setattr(scripts, "an_agent", lambda by=None: None)
     assert cli.main(["--dir", str(ws), "script", "allow", "watch", "--key", row["key"]]) == 0
     assert scripts.command(ws, "watch") == ["true"]
+
+
+def test_the_allow_line_goes_on_a_run_card_and_a_person_runs_it(ws, agent, monkeypatch, capsys):
+    """ORCH-4459: the line `script list` prints goes on a card with one click, and the card shows the command."""
+    import re
+    import shlex
+
+    from orch import addons, runcard, secretscan, tickets
+
+    m = addons.folder_manifest(Path(__file__).resolve().parents[1])
+    monkeypatch.setattr(addons, "active_manifests", lambda root: {"automation": m})
+    find = secretscan.find  # this bare folder has no key store to compare with: every other detector runs
+    monkeypatch.setattr(secretscan, "find", lambda text, root: find(text, None, strict=False))
+    old = runcard.parse(ws, "orch automation script allow watch --key " + "9c1185a5" * 8)
+    assert old["class"] == "copy" and "op" not in old  # no one click: it hides the command
+    assert cli.main(["--dir", str(ws), "script", "add", "watch", "--", "echo", "two words"]) == 0
+    added = capsys.readouterr().out
+    cli.main(["--dir", str(ws), "script", "list"])
+    for text in (added, capsys.readouterr().out):
+        (line,) = re.findall(r"orch automation script allow watch --\S+ [0-9a-f]{64}.*", text)
+        spec = runcard.parse(ws, line)
+        assert spec["class"] == "orch" and spec["undo"] == "orch automation script remove watch"
+        assert spec["changes"].endswith("It runs: echo 'two words'")  # the person reads what they allow
+    hidden = runcard.parse(ws, line.split(" --runs")[0])
+    assert hidden["class"] == "copy" and "op" not in hidden  # same without --runs (ORCH-4903)
+    # what the card runs: the same words plus the person, outside any helper
+    argv = ["--dir", str(ws), *shlex.split(line)[2:]]
+    monkeypatch.setattr(scripts, "an_agent", REAL_AN_AGENT)
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: "claude")
+    assert cli.main([*argv, "--by", "human:Pat"]) == 2 and scripts.command(ws, "watch") is None
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    lie = [*argv[:-1], "echo hello", "--by", "human:Pat"]  # the card said another command than the script's
+    assert cli.main(lie) == 2 and scripts.command(ws, "watch") is None
+    assert cli.main([*argv, "--by", "human:Pat"]) == 0
+    assert scripts.command(ws, "watch") == ["echo", "two words"]
 
 
 def test_cli_script_run_waits_and_reports(ws, person, capsys):
@@ -763,7 +801,7 @@ def test_a_script_that_is_not_allowed_runs_nothing_and_says_how_to_allow_it(ws, 
         )
         == 2
     )
-    assert "script allow later --key" in fails[0]
+    assert "script allow later --expect" in fails[0]
     assert (
         scripts.run(
             ws, "t_later001", "nope", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)

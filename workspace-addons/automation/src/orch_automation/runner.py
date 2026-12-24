@@ -22,7 +22,7 @@ def sdir(root: Path) -> Path:
     for p in (root / ".orch", root / ".orch" / "addons", d):
         if p.is_symlink():
             raise RuntimeError(
-                f"{p} is a symbolic link; the scheduler does not use it. Remove it and try again."
+                f"{p} is a symbolic link; automation does not use it. Remove it and try again."
             )
     d.mkdir(parents=True, exist_ok=True)
     gi = d / ".gitignore"

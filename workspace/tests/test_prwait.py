@@ -958,3 +958,41 @@ def test_live_look_ends_the_wait_once_the_run_finished(monkeypatch):
     src.gh_json = lambda *args: answers.get(args[1])
     checks, open_runs = src.look()
     assert open_runs == "" and checks[0]["bucket"] == "pass" and src.last == checks
+
+
+def _seen_then_lost(lost_polls, last):
+    """A queue group whose checks run for 20 minutes, then GitHub answers `lost_polls` looks with nothing."""
+    going = [_c("build", "PENDING"), _c("lint", "SUCCESS")]
+    polls = [going] * 20 + [[]] * lost_polls + [[_c("build", last), _c("lint", "SUCCESS")]]
+    return prwait.Replay({"repo": "acme/app", "isDraft": False, "required": [], "polls": polls})
+
+
+def test_one_empty_answer_after_the_checks_were_seen_is_not_no_checks():
+    """ORCH-4786: group #5734 showed 73 checks for 22 minutes; one failed read closed it as "no checks after
+    1413s", because that long after the start any empty answer counted as none."""
+    v = prwait.wait(_seen_then_lost(3, "SUCCESS"), queue=True)
+    assert v.green, v.why
+    v = prwait.wait(_seen_then_lost(3, "FAILURE"))
+    assert not v.green and not v.unknown and "build FAILURE" in v.why
+
+
+def test_checks_that_never_come_back_end_at_the_time_limit_as_unknown():
+    src = _seen_then_lost(500, "SUCCESS")
+    v = prwait.wait(src)
+    assert not v.green and v.unknown and "did not list the checks at the last look" in v.why
+    assert any("just now; looking again" in text for _, text in src.said)
+
+
+def test_a_failed_read_of_the_checks_is_told_apart_from_no_checks(monkeypatch):
+    monkeypatch.setattr(prwait.shutil, "which", lambda name: "/usr/bin/gh")
+    src = prwait.Live("https://github.com/acme/app/pull/1")
+    monkeypatch.setattr(src, "view", lambda: None)
+    for out, err, unread in (
+        ("", "HTTP 502: Bad Gateway", True),
+        ("<html>", "", True),
+        ("", "no checks reported on the 'x' branch", False),
+        ("[]", "", False),
+    ):
+        got = subprocess.CompletedProcess([], 1, out, err)
+        monkeypatch.setattr(prwait, "_run", lambda argv, timeout=30, got=got: got)
+        assert src.look()[0] == [] and src.unread is unread
