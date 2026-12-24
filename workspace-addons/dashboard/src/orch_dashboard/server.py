@@ -3286,9 +3286,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             actions.REQUEST_OWNER.set(True)  # the owner's own sign-in (ORCH-4350): run_op does not refuse it
         if body.get("op") in actions.OWNER_ONLY_OPS and (self._frame is not None or not launch):
             return self._send(403, actions.WEB_APP_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
-        if body.get("op") == "addon.link" and (self._frame is not None or not launch):
-            # outside code that runs as the owner: the sign-in link's session only (ORCH-4320)
-            return self._send(403, actions.ADDON_LINK_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
+        if body.get("op") == "addon.link":
+            # outside code that runs as the owner: the sign-in link's session only (ORCH-4320); one made in this
+            # workspace: any sign-in of the owner (ORCH-5304); never a page's pass
+            top = self._frame is None
+            why = actions.addon_link_refusal(
+                body.get("args"), link=top and launch, owner=top and self._owner_session()
+            )
+            if why:
+                return self._send(403, why.encode(), "text/plain; charset=utf-8")
         if self._other_person() and not actions.everyone_may(body.get("op"), body.get("args"), self.root):
             why = actions.owner_only_why(body.get("op"))  # ORCH-4980
             return self._send(403, why.encode(), "text/plain; charset=utf-8")

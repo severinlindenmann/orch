@@ -7,7 +7,20 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, batch, computer, gateway, onebox, routing, share, spread, store, switching, when
+from . import (
+    apikey,
+    batch,
+    computer,
+    gateway,
+    onebox,
+    routing,
+    share,
+    signedin,
+    spread,
+    store,
+    switching,
+    when,
+)
 from .store import PERIOD_WORDS
 
 HISTORY_DAYS = 30
@@ -174,13 +187,18 @@ def starts_line(accounts: list[dict], starts: dict) -> dict:
     return {**line, "text": text}
 
 
-def status_line(accounts: list[dict], starts: dict | None = None) -> dict | None:
+def status_line(
+    accounts: list[dict], starts: dict | None = None, signed_in: dict | None = None
+) -> dict | None:
     """The one plain line at the top of the page (ORCH-640): the account in use, what is left and when it resets.
 
     `text` is the sentence without the time; `resets_at` is the time the page writes after it (UI.stamp, R7.5).
     `tone`: ok, attn (little left, full, over its limit) or none (no account in use).
     Always a line, so the page opens with it (ORCH-3740): with no subscription it says what is missing."""
     subs = [a for a in accounts if a["type"] == "subscription"]
+    if not subs and signed_in:  # ORCH-4729: the helper tool's own sign-in, shown only
+        text = f"Helpers run on the account {signed_in['label']} is signed in to"
+        return {"tone": "none", "account": None, "text": text, "resets_at": None}
     if not subs:
         text = NO_SUBSCRIPTION if accounts else NO_ACCOUNT
         return {"tone": "none", "account": None, "text": text, "resets_at": None}
@@ -517,6 +535,7 @@ def build(data: dict, root: Path) -> dict:
             acc["state"] = "limit" if acc["full_until"] is None else "full"
     fc = _forecast(root, data)  # ORCH-3065: how long each kind of work lasts at today's pace
     subs = [a for a in accounts if a["type"] == "subscription"]
+    tool = signedin.row(root, data["accounts"])
     owner = computer.view(root, computer.shared_dir(root))
     starts = data.get(
         "starts"
@@ -548,7 +567,7 @@ def build(data: dict, root: Path) -> dict:
             for k, h in sorted(routing.held(root).items(), key=lambda kv: store.KINDS.index(kv[0]))
         ],
         "accounts": accounts,
-        "status": status_line(accounts, shown),
+        "status": status_line(accounts, shown, tool),
         "removed": removed,
         "spread": spread.build(root, accounts),
         # one money limit over every account of a provider (one row per provider with a money account)
@@ -575,6 +594,7 @@ def build(data: dict, root: Path) -> dict:
         "share": share.view(root, data["accounts"]) if share.APPLIED else None,
         # ORCH-4398: a ChatGPT plan and GitHub Copilot shown only (never a start's account), and the ones that can be turned on
         "others": others_view(data.get("others") or [], root),
+        "signed_in": tool,  # ORCH-4729: no switcher, but the tool is signed in
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
     # ORCH-4912: at most one box above the accounts; a full account whose work moved on is said in the top line only
