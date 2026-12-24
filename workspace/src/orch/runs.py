@@ -867,7 +867,7 @@ def claim(
     record. prepare: a prepare-only run (ORCH-738): the ticket stays in Backlog, marked Preparing.
     lead: the space whose lead helper holds the ticket (ORCH-4226, a hand claim): the same lock and the same
     one-run-per-ticket rule as every other claim; see lead_renew, lead_release and stale_hand_claim."""
-    from orch import service_guard
+    from orch import runs_live, service_guard
 
     service_guard.work(root)  # ORCH-5296: never for a helper run of another workspace
     ticket = tickets.load(root, tid)
@@ -935,6 +935,7 @@ def claim(
         if any(not i.get("delivered_at") for i in _pending_read(root, tid)):
             rec["pending"] = True
         _write(root, rec)
+        runs_live.note_ran(root, tid)
     runhooks.fire("run_start", root=root, tid=tid, run=rec["run"], by=by)
     if ticket.get("status") in FINISHED:  # ORCH-4721: work on a finished ticket starts fresh
         with contextlib.suppress(Exception):
