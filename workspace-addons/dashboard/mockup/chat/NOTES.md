@@ -208,3 +208,16 @@ sample data, no scripts; the looks are in the master, `components.css` "ORCH-458
   the cost so far, Details; near full the warning with Start a fresh chat.
 
 The numbers come from the helper tool's own conversation file (no meter without one); costs are list prices.
+
+## The app of a connected server (ORCH-4673, 24 Dec)
+
+Draft D of ORCH-4672 as the product draws it (markup of the running dashboard on sample data; the looks are in the
+master, `components.css` "ORCH-4673", gallery entry `#chat-app`). `chat-app-sample.html` stands for the server's page.
+
+- `chat-app-allow.html`: the allow card in the answer: every address in full, a wide one marked, Show once, Always for
+  this server, Not now.
+- `chat-app.html`, `chat-app-larger.html`: the app in the answer; larger beside the chat (whole screen on a phone).
+- `chat-app-link.html`, `chat-app-change.html`: orch's own window before an app opens a link or changes something.
+- `chat-app-stopped.html`: a new address asks again; one quiet line for an app that was stopped.
+
+Apps in Chat on the Skills page: `../skills/skills.html`, tab Connected services.

@@ -51,13 +51,13 @@ APP = "<!doctype html><title>Weather</title><script>parent.postMessage({jsonrpc:
     ],
 )
 def test_domain_takes_only_plain_https_host_names(entry, want):
-    assert mcpapps.domain(entry) == want
+    assert core.domain(entry) == want
 
 
 def test_domains_caps_and_drops():
     many = [f"https://h{i}.example.org" for i in range(20)] + ["https://h1.example.org", "nope"]
-    taken, dropped = mcpapps.domains(many)
-    assert len(taken) == mcpapps.MAX_DOMAINS and len(set(taken)) == len(taken)
+    taken, dropped = core.domains(many)
+    assert len(taken) == core.MAX_DOMAINS and len(set(taken)) == len(taken)
     assert "nope" in dropped and "https://h19.example.org" in dropped
 
 
@@ -164,6 +164,37 @@ def test_a_chromium_without_the_connection_list_gets_no_app(agent, ok):
     assert mcpapps.frame_request_ok({"user-agent": agent}) is ok
 
 
+@pytest.mark.parametrize(
+    "agent,ok",
+    [
+        ("Mozilla/5.0 AppleWebKit/537.36 Chrome/151.0.0.0 Safari/537.36", False),
+        ("Mozilla/5.0 AppleWebKit/537.36 Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0", True),
+        ("Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15", False),
+        ("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 CriOS/156.0 Mobile/15E148 Safari/604.1", False),
+        ("Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0", False),
+        ("", False),
+    ],
+)
+def test_chat_shows_apps_only_in_a_browser_that_was_tried(tmp_path, agent, ok):
+    assert mcpapps.browser_ok({"user-agent": agent}) is ok
+    code, doc = mcpapps.answer(tmp_path, "t_chat01", "0" * 20 + "-" + "a" * 8, {"user-agent": agent})
+    assert (code, doc["why"]) == ((403, "gone") if ok else (403, "browser"))
+
+
+def test_the_choice_needs_the_person_and_names_one_app(tmp_path, monkeypatch):
+    got = []
+    monkeypatch.setattr(core, "choose", lambda root, *a: got.append(a))
+    monkeypatch.setattr(actions, "actor", lambda root: "human:anna")
+    args = {"ticket": "t_chat01", "id": "x", "choice": "always"}
+    run = lambda a, session=True: actions.run_op(tmp_path, None, "mcp-app.choose", a, session=session)
+    with pytest.raises(actions.NeedsPerson):
+        run(args, session=False)
+    assert run(args) == (200, "", None) and got == [("t_chat01", "x", "always", "human:anna")]
+    for bad in ({**args, "ticket": "../x"}, {**args, "by": "human:other"}, "text"):
+        with pytest.raises(actions.BadRequest):
+            run(bad)
+
+
 class Person:
     revoked = False
 
@@ -198,13 +229,20 @@ def test_route_serves_the_page_sandboxed_only_to_a_frame(tmp_path):
     sha = core.keep(tmp_path, "weather", APP)
     srv, base = _serve(tmp_path)
     try:
-        frame = {"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin", "Host": base[7:]}
+        frame = {
+            "Sec-Fetch-Dest": "iframe",
+            "Sec-Fetch-Site": "same-origin",
+            "Host": base[7:],
+            "User-Agent": "Chrome/156.0.0.0",
+        }
         code, hdr, body = _get(f"{base}/api/mcp-app/{sha}", frame)
         assert code == 200 and body.decode() == mcpapps.OPENING + APP
         assert hdr["Content-Security-Policy"].startswith("sandbox allow-scripts;")
         assert hdr["Referrer-Policy"] == "no-referrer" and hdr["Cache-Control"] == "no-store"
         assert hdr["Cross-Origin-Resource-Policy"] == "same-origin"
         assert hdr["Connection-Allowlist"] == "()"
+        safari = {**frame, "User-Agent": "Version/26.0 Safari/605.1.15"}
+        assert _get(f"{base}/api/mcp-app/{sha}", safari)[0] == 403
         tab = {"Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "none", "Host": base[7:]}
         assert _get(f"{base}/api/mcp-app/{sha}", tab)[0] == 403
         inside = {"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "cross-site", "Host": base[7:]}

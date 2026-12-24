@@ -126,8 +126,8 @@ async function caServerCall(app, method, name, args, yes) {
 // Start one app in `box`. app: {id, server, tool, title, input, result}. hooks (all optional):
 // ctx() -> {theme, width, locale, timeZone}; confirmLink(link) -> Promise<bool>; suggest(text, app);
 // server(app, method, name, args, yes) -> Promise<{result}|{ask}> (caServerCall; none = no calls);
-// confirmTool({tool, title, arguments}, app) -> Promise<bool>, for exactly these arguments; onSize(px); onStop(why). Without a confirm hook the answer is no.
-// Returns {frame, stop(why), context()} or null when CA_LIVE frames already run.
+// confirmTool({tool, title, arguments}, app) -> Promise<bool>, for exactly these arguments; onReady(); onSize(px); onStop(why). Without a confirm hook the answer is no.
+// Returns {frame, stop(why), context(), fill(on)} (fill: the frame takes the height of its place, not the app's) or null when CA_LIVE frames already run.
 function caMount(box, app, hooks) {
   if (!caCanMount() || !app || !/^[0-9a-f]{64}$/.test(app.id || '')) return null;
   const hk = hooks || {};
@@ -135,13 +135,12 @@ function caMount(box, app, hooks) {
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('allow', '');
   frame.setAttribute('referrerpolicy', 'no-referrer');
-  frame.setAttribute('loading', 'lazy');
   frame.title = app.title || ('App from ' + (app.server || 'a connected server'));
   frame.className = 'chat-app-frame';
   frame.style.height = CA_MIN_H + 'px';
   frame.src = '/api/mcp-app/' + app.id;
   const budget = caBudget();
-  let started = false, ready = false, stopped = false, closing = false, asking = false, seq = 0, sizeAsk = null;
+  let started = false, ready = false, stopped = false, filled = false, high = CA_MIN_H, closing = false, asking = false, seq = 0, sizeAsk = null;
   const waiting = new Map();
   const send = msg => { if (!stopped && frame.contentWindow) frame.contentWindow.postMessage(msg, '*'); };
   const answer = (id, result) => send({jsonrpc: '2.0', id, result});
@@ -165,7 +164,8 @@ function caMount(box, app, hooks) {
     if (!got || !got.result) throw new Error('The server did not answer.');
     return got.result;
   }
-  const live = {frame, stop, context: () => { if (ready) send({jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: caContext(ctx())}); }};
+  const fill = on => { filled = !!on; frame.style.height = filled ? '' : high + 'px'; live.context(); };
+  const live = {frame, stop, fill, context: () => { if (ready) send({jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: caContext(ctx())}); }};
 
   function onMessage(ev) {
     if (stopped || ev.source !== frame.contentWindow || ev.origin !== 'null') return;
@@ -215,12 +215,13 @@ function caMount(box, app, hooks) {
       send({jsonrpc: '2.0', method: 'ui/notifications/tool-input', params: {arguments: app.input || {}}});
       if (app.result && app.result.cancelled) send({jsonrpc: '2.0', method: 'ui/notifications/tool-cancelled', params: {reason: 'The call did not finish'}});
       else if (app.result) send({jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: app.result});
+      if (hk.onReady) hk.onReady();
     } else if (m.method === 'ui/notifications/size-changed') {
       const h = caHeight(m.params.height);
       if (h == null) return;
       if (sizeAsk == null) {
         const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : f => setTimeout(f, 16);
-        raf(() => { const px = sizeAsk; sizeAsk = null; if (stopped || px == null) return; frame.style.height = px + 'px'; if (hk.onSize) hk.onSize(px); });
+        raf(() => { const px = sizeAsk; sizeAsk = null; if (stopped || px == null) return; high = px; if (!filled) frame.style.height = px + 'px'; if (hk.onSize) hk.onSize(px); });
       }
       sizeAsk = h;
     }
@@ -228,7 +229,8 @@ function caMount(box, app, hooks) {
   }
 
   function stop(why) {
-    if (stopped || (closing && why !== 'busy')) return;
+    const now = why === 'busy' || why === 'now';  // no goodbye: it is too busy, or its place is gone
+    if (stopped || (closing && !now)) return;
     closing = true;
     const id = 'teardown-' + (++seq);
     const done = () => {
@@ -238,7 +240,7 @@ function caMount(box, app, hooks) {
       frame.remove();
       if (hk.onStop) hk.onStop(why || 'closed');
     };
-    if (ready && why !== 'busy') {
+    if (ready && !now) {
       waiting.set(id, done);
       send({jsonrpc: '2.0', id, method: 'ui/resource-teardown', params: {}});
       setTimeout(done, 500);

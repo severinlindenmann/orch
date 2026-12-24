@@ -217,3 +217,201 @@ def test_the_log_starts_over_when_it_is_full(tmp_path, app, monkeypatch):
         mcpapps.call(tmp_path, app, "tools/call", "refresh", via=_via([]), now=i)
     assert (tmp_path / ".orch" / "local" / "mcp-calls.1.jsonl").is_file()
     assert 1 <= len(_log(tmp_path)) < 8
+
+
+# ------------------------------------------------------------- the person's yes and the chat (ORCH-4673)
+
+MAPS, CDN, WIDE = "https://maps.example.org", "https://cdn.example.org", "https://*.example.net"
+SHOW = {"name": "show", "title": "Show the weather"}
+ANNA = "human:anna"
+
+
+def _ui(*connect):
+    return {"csp": {"connectDomains": list(connect)}}
+
+
+@pytest.fixture
+def talk(tmp_path, monkeypatch):
+    """talk(page's ui) -> the id of a new answer with an app, in this workspace's chat."""
+    from orch import chatlist, tickets
+
+    (tmp_path / ".orch").mkdir()
+    tid = "t_chat01"
+    monkeypatch.setattr(mcplist, "handed", lambda root: {"weather": {"label": "The weather"}})
+    where = {"source": "workspace", "where": "https://weather.example"}
+    monkeypatch.setattr("orch.mcpsignin.target", lambda root, name: dict(where))
+    monkeypatch.setattr(tickets, "general_id", lambda root: tid)
+    said = []
+    monkeypatch.setattr(chatlist, "_all", lambda root: said)
+
+    class Talk:
+        root, ticket, at, messages = tmp_path, tid, where, said
+
+        def __call__(self, ui=None, when="2026-12-24T10:00:00Z", at=None, **kw):
+            app = mcpapps.keep(tmp_path, "weather", PAGE, ui or {}, TOOLS, at=at or dict(where))
+            mcpapps.answer(
+                tmp_path,
+                tid,
+                "r1",
+                "weather",
+                SHOW,
+                app=app,
+                args={"city": "Bern"},
+                result={"content": []},
+                when=when,
+                **kw,
+            )
+            return mcpapps.answers(tmp_path, tid)[-1]["id"]
+
+        def look(self, aid):
+            msgs = [{"id": "m_1", "by": "helper", "at": "2026-12-24T10:00:09Z", "text": "Here"}]
+            said[:] = msgs
+            got = {a["id"]: a for a in mcpapps.attach(tmp_path, msgs)[0].get("apps", [])}
+            return got[aid]
+
+    return Talk()
+
+
+def test_an_app_asks_first_and_gets_nothing_before_the_yes(talk):
+    a = talk(_ui(MAPS, WIDE))
+    row = talk.look(a)
+    assert (row["state"], row["again"], row["label"], row["title"]) == (
+        "ask",
+        False,
+        "The weather",
+        "Show the weather",
+    )
+    assert row["addresses"] == [{"name": WIDE, "new": False}, {"name": MAPS, "new": False}]
+    assert "input" not in row and "result" not in row
+    with pytest.raises(mcpapps.Refused):
+        mcpapps.shown(talk.root, talk.ticket, a)
+    for by in ("agent:claude", "", None):
+        for what in mcpapps.CHOICES:
+            with pytest.raises(mcpapps.Refused, match="Only a person"):
+                mcpapps.choose(talk.root, talk.ticket, a, what, by)
+        with pytest.raises(mcpapps.Refused, match="Only a person"):
+            mcpapps.allow_server(talk.root, "weather", True, by)
+    assert talk.look(a)["state"] == "ask"
+
+
+def test_show_once_is_for_one_answer(talk):
+    a, b = talk(), talk()
+    mcpapps.choose(talk.root, talk.ticket, a, "once", ANNA)
+    assert (talk.look(a)["state"], talk.look(b)["state"]) == ("show", "ask")
+    got = mcpapps.shown(talk.root, talk.ticket, a)
+    assert (
+        got["input"] == {"city": "Bern"} and got["result"] == {"content": []} and got["server"] == "weather"
+    )
+
+
+def test_not_now_and_show_it(talk):
+    a = talk()
+    mcpapps.choose(talk.root, talk.ticket, a, "no", ANNA)
+    assert talk.look(a)["state"] == "no"
+    mcpapps.choose(talk.root, talk.ticket, a, "ask", ANNA)
+    assert talk.look(a)["state"] == "ask"
+    mcpapps.choose(talk.root, talk.ticket, a, "no", ANNA)
+    mcpapps.choose(talk.root, talk.ticket, talk(), "always", ANNA)
+    assert talk.look(a)["state"] == "no"  # a yes for the server does not undo a no said to this one
+    mcpapps.choose(talk.root, talk.ticket, a, "ask", ANNA)
+    assert talk.look(a)["state"] == "show"
+    for bad in ("yes", None, 1):
+        with pytest.raises(mcpapps.Refused):
+            mcpapps.choose(talk.root, talk.ticket, a, bad, ANNA)
+
+
+def test_always_counts_for_the_addresses_seen_and_a_new_one_asks_again(talk):
+    a = talk(_ui(MAPS))
+    mcpapps.choose(talk.root, talk.ticket, a, "always", ANNA)
+    assert talk.look(talk(_ui(MAPS)))["state"] == talk.look(talk())["state"] == "show"
+    more = talk(_ui(MAPS, CDN))
+    row = talk.look(more)
+    assert (row["state"], row["again"]) == ("ask", True)
+    assert row["addresses"] == [{"name": CDN, "new": True}, {"name": MAPS, "new": False}]
+    with pytest.raises(mcpapps.Refused):
+        mcpapps.shown(talk.root, talk.ticket, more)
+    mcpapps.choose(talk.root, talk.ticket, more, "always", ANNA)
+    assert talk.look(more)["state"] == talk.look(a)["state"] == "show"  # the earlier yes still counts
+    wide = talk(_ui("https://*.example.org"))
+    assert talk.look(wide)["state"] == "ask"  # a wide name is a new address, also over ones that count
+
+
+def test_a_yes_is_for_the_server_at_its_address(talk, monkeypatch):
+    mcpapps.choose(talk.root, talk.ticket, talk(), "always", ANNA)
+    other = {"source": "workspace", "where": "https://other.example"}
+    monkeypatch.setattr("orch.mcpsignin.target", lambda root, name: dict(other))
+    assert mcpapps.servers(talk.root) == {}
+    a = talk(at=other)
+    row = talk.look(a)
+    assert (row["state"], row["again"]) == ("ask", False)
+    monkeypatch.setattr("orch.mcpsignin.target", lambda root, name: dict(talk.at))
+    with pytest.raises(mcpapps.Refused, match="not connected"):
+        mcpapps.choose(talk.root, talk.ticket, a, "always", ANNA)
+
+
+def test_the_switch_for_a_server(talk):
+    a = talk(_ui(MAPS))
+    row = mcpapps.servers(talk.root)["weather"]
+    assert (row["on"], row["addresses"]) == (False, [MAPS])
+    talk(_ui(CDN))  # a new address after the person looked
+    with pytest.raises(mcpapps.Refused, match="another address"):
+        mcpapps.allow_server(talk.root, "weather", True, ANNA, row["code"])
+    row = mcpapps.servers(talk.root)["weather"]
+    assert mcpapps.allow_server(talk.root, "weather", True, ANNA, row["code"]) is True
+    assert mcpapps.allow_server(talk.root, "weather", True, ANNA, row["code"]) is False
+    assert mcpapps.servers(talk.root)["weather"]["on"] and talk.look(a)["state"] == "show"
+    assert mcpapps.allow_server(talk.root, "weather", False, ANNA) is True
+    assert talk.look(a)["state"] == "ask"
+    with pytest.raises(mcpapps.Refused, match="has not offered"):
+        mcpapps.allow_server(talk.root, "nobody", True, ANNA)
+
+
+def test_a_damaged_file_is_no_yes(talk):
+    a = talk()
+    mcpapps.choose(talk.root, talk.ticket, a, "always", ANNA)
+    (talk.root / ".orch" / "local" / "mcp-app-servers.json").write_text("{", encoding="utf-8")
+    assert talk.look(a)["state"] == "ask"
+
+
+def test_an_answer_with_a_problem_or_a_changed_page_says_so(talk):
+    a = talk()
+    mcpapps.choose(talk.root, talk.ticket, a, "once", ANNA)
+    for f in (talk.root / ".orch" / "local" / "mcp-apps").glob("*.json"):
+        f.write_text("{}", encoding="utf-8")
+    assert talk.look(a)["state"] == "page"
+    for aid in (a, "../../x", None):
+        with pytest.raises(mcpapps.Refused):
+            mcpapps.shown(talk.root, talk.ticket, aid)
+    mcpapps.answer(talk.root, talk.ticket, "r1", "weather", SHOW, app="", when="2026-12-24T10:00:00Z")
+    assert talk.look(mcpapps.answers(talk.root, talk.ticket)[-1]["id"])["state"] == "page"
+
+
+def test_an_app_stands_on_the_answer_written_from_it(talk):
+    m = lambda i, by, s: {"id": f"m_{i}", "by": by, "at": f"2026-12-24T10:00:{s:02}Z", "text": "x"}
+    talk.messages[:] = [
+        m(1, "you", 0),
+        m(2, "helper", 10),
+        m(3, "you", 20),
+        m(4, "you", 25),
+        m(5, "helper", 30),
+    ]
+    first, same, later, none = (talk(when=f"2026-12-24T10:00:{s:02}Z") for s in (5, 10, 22, 40))
+    got = {x["id"]: [a["id"] for a in x.get("apps", [])] for x in mcpapps.attach(talk.root, talk.messages)}
+    assert got == {"m_1": [], "m_2": [first, same], "m_3": [], "m_4": [], "m_5": [later]}
+    assert none not in sum(got.values(), [])  # the helper has not answered yet
+    assert mcpapps.attach(talk.root, talk.messages[4:])[0]["apps"][0]["id"] == later  # one chat, read alone
+
+
+def test_the_log_never_holds_text_an_app_chose(tmp_path, app):
+    for method, name in (
+        ("tools/call", "my secret note"),
+        ("resources/read", "ui://weather/my secret note"),
+        ("x", "my secret note"),
+    ):
+        try:
+            mcpapps.call(tmp_path, app, method, name, via=lambda *a: {"contents": []})
+        except mcpapps.Refused:
+            pass
+    text = (tmp_path / ".orch" / "local" / "mcp-calls.jsonl").read_text(encoding="utf-8")
+    assert "secret" not in text
+    assert all(x["tool"] == "" and len(x["name_sha256"]) == 64 for x in _log(tmp_path))

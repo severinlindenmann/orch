@@ -176,6 +176,22 @@
     'aria-label': (it.sign_in === 'again' ? 'Sign in again to ' : 'Sign in to ') + plain(it.name), onclick: e => { e.stopPropagation(); before?.(); signIn(it); }});
   const stateCell = it => (it.sign_in ? h('div', {className: 'row'}, badge(it), signInButton(it))
     : needs(it) ? h('div', {className: 'row'}, badge(it), fixButton(it)) : null);
+  // ORCH-4673 Apps in Chat: a service whose answers brought a small app has its own switch (without asking / asks first).
+  // The addresses its app names stand in the row, in full; the code says which ones the person looked at.
+  const appNames = it => it.apps.addresses.map(x => x.replace(/^https:\/\//, '')).map(x => (x.startsWith('*.') ? x + ' (every address under it)' : x));
+  const appLine = it => (!it.apps ? null : h('div', {className: 'meta', 'data-app-reach': '', text: it.apps.addresses.length ? 'Its app can reach ' + appNames(it).join(', ') : 'Its app can reach no address outside'}));
+  function appCell(it) {
+    if (!it.apps) return h('td', {className: 'app-cell'}, h('span', {className: 'meta'}, 'No apps', h('span', {className: 'app-word', text: ' in Chat'})));
+    const s = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Show apps from ' + plain(it.name) + ' in Chat without asking'});
+    s.checked = it.apps.on;
+    s.addEventListener('click', () => turnApps(it, s.checked, s));
+    return h('td', {className: 'app-cell', onclick: e => e.stopPropagation()}, h('label', {className: 'app-sw'}, s,
+      h('span', {className: 'meta'}, h('span', {className: 'app-word', text: 'Apps in Chat: '}), it.apps.on ? 'Without asking' : 'Asks first')));
+  }
+  function turnApps(it, on, control) {
+    return change(on ? 'apps-on' : 'apps-off', 'apps:' + it.server + ':' + it.apps.code,
+      () => say(on ? 'Apps from ' + plain(it.name) + ' show in Chat without asking.' : 'Chat asks before it shows an app from ' + plain(it.name) + '.'), control);
+  }
   const from = it => it.from || WHERE[it.where] || '';
   // ORCH-4114: a shared skill that arrived or got a newer version since the person's last OK on the Home note
   const freshTag = it => (it.fresh ? [' ', h('span', {className: 'badge info', title: it.fresh === 'new' ? 'Your admin added it since you last looked' : 'Your admin changed it since you last looked',
@@ -277,21 +293,23 @@
     // column's head goes as well, so "Name" stands over the names.
     const controls = new Map(list.map(it => [it, control(it)])), anyControl = list.some(it => controls.get(it));
     const wide = it => (controls.get(it) ? null : '2');
+    const apps = tab === 'services' && items(tab).some(it => it.apps);  // no service with an app: no column
     drawnForm = formNow();
     return h('div', {id: 'list', className: 'table-wrap'}, h('table', {className: 'data-table switch-table'},
       h('caption', {className: 'sr-only', text: TABS.find(t => t[0] === tab)[1]}),
       h('thead', {}, h('tr', {}, h('th', anyControl ? {scope: 'col'} : {}, anyControl ? h('span', {className: 'sr-only', text: 'On'}) : null),
         h('th', {scope: 'col', colspan: anyControl ? null : '2', text: 'Name'}),
-        cols ? h('th', {scope: 'col', text: 'From'}) : null, state ? h('th', {scope: 'col', text: 'State'}) : null)),
+        cols ? h('th', {scope: 'col', text: 'From'}) : null, apps ? h('th', {scope: 'col', text: 'Apps in Chat'}) : null, state ? h('th', {scope: 'col', text: 'State'}) : null)),
       h('tbody', {}, list.map(it => h('tr', {tabindex: '0', 'aria-label': plain(it.name), onclick: () => open(it), onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(it); }},
         h('td', {}, controls.get(it)),
         narrow ? h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), freshTag(it),
           from(it) ? h('div', {className: 'meta', 'data-from': '', text: from(it)}) : null,
           h('div', {className: 'meta', title: line(it), text: twoLines(line(it))}),
-          reachLine(it), it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null)
+          reachLine(it), appLine(it), it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null)
           : h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), freshTag(it), h('div', {className: 'meta truncate', text: line(it)}),
-            reachLine(it), it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null),  // wraps: its hint is never cut  // in the name cell: From is hidden on a phone
+            reachLine(it), appLine(it), it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null),  // wraps: its hint is never cut  // in the name cell: From is hidden on a phone
         cols ? h('td', {className: 'nowrap', 'aria-hidden': narrow ? 'true' : null, text: from(it)}) : null,
+        apps ? appCell(it) : null,
         state ? h('td', {className: narrow ? 'nowrap' : null}, stateCell(it)) : null)))));
   }
   // ORCH-4407: a server of the workspace's or the admin's list names the helper tools that get it, in the row too
@@ -330,7 +348,7 @@
         h('p', {className: 'meta', text: it.scope + '.'})) : null)
         : it.removed ? null : [h('p', {className: 'eyebrow', text: 'What helpers see'}), sees],
       facts([['File', it.file], ['Words', it.words ? String(it.words) : ''], ['Sign-in', it.signin],
-        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Blocked tools', it.blocked], ['Counts for', it.kind === 'service' ? it.scope : ''],
+        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Blocked tools', it.blocked], ['Apps in Chat', it.apps ? (it.apps.on ? 'Without asking' : 'Asks first') : ''], ['Counts for', it.kind === 'service' ? it.scope : ''],
         ...tools.map(([t, s]) => [t, s === 'on' ? 'Sees it' : 'Off here']),
         ...FIELDS.map(([k, label]) => [label, k === 'status' ? (STATUS[f[k]] || f[k]) : k === 'platforms' && f[k] ? f[k].split(',').map(x => PLATFORM[x.trim()] || x.trim()).join(', ') : f[k]]),
         ...Object.entries(f).filter(([k]) => !FIELDS.some(x => x[0] === k))]),
@@ -518,7 +536,8 @@
     } catch (_) { /* the view still draws; only the address does not follow */ }
     // an empty tab says this in its empty state instead, so the sentence and the button are never there twice
     const intro = tab === 'services' && items(tab).length ? h('div', {className: 'row'},
-      h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use. Sign in once here and every helper uses it. Ask the helper to add one, or run orch mcp add in your terminal.' + checked()}),
+      h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use. Sign in once here and every helper uses it. Ask the helper to add one, or run orch mcp add in your terminal.' + checked()
+        + (items(tab).some(it => it.apps) ? ' Some can show a small app in a Chat answer. On: it shows without asking, until it wants a new address. Off: Chat asks you first.' : '')}),
       h('a', {className: 'btn outline sm', href: ASK.href, target: ASK.target, text: ASK.label})) : null;
     $('loaded').replaceChildren(...[drawTabs(), intro, drawTools(), drawList()].filter(Boolean));
   }

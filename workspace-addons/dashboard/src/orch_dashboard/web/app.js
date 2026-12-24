@@ -478,6 +478,7 @@ function holdsPlace(node) {
   if (node.nodeType !== 1 || typeof document !== 'object') return false;
   const at = document.activeElement;
   if (at && at !== document.body && node.contains(at)) return true;
+  if (node.querySelector('iframe.chat-app-frame')) return true;  // a frame that is moved loads again: the app in it would start over (ORCH-4673)
   try { return node.matches(':popover-open') || !!node.querySelector(':popover-open'); } catch (_) { return false; }  // a browser without popovers
 }
 function reconcile(target, source) {
