@@ -5951,6 +5951,9 @@ def ask(
         if preparing and ticket["status"] == "open":  # Prepare's one question: the ticket stays in Backlog
             add_history(ticket, by, f"Asked {q['id']}")
             return q
+        kept = waits_of(ticket)
+        if kept and "waits" not in ticket:  # ORCH-5473: the one wait it had stays next to the question
+            ticket["waits"] = kept
         ticket["status"] = "waiting"
         ticket["waiting_on"] = {"kind": "question", "ref": q["id"]}
         add_history(ticket, by, f"Asked {q['id']}, waiting")
@@ -6185,6 +6188,26 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
                 ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
+                _keep_waits_after_question(ticket, qid)
+
+
+def _keep_waits_after_question(ticket: dict, qid: str) -> None:
+    """ORCH-5473: the settled question woke the ticket like any one of its waits (wake_wait): the other
+    waits stay, said in the history, and count again when the run ends. A start-when question was about
+    its own wait on the other ticket: that one ends with the answer, as it always did."""
+    q = next((x for x in ticket.get("questions") or [] if x.get("id") == qid), None)
+    act = q.get("action") if isinstance(q, dict) and isinstance(q.get("action"), dict) else {}
+    sw = act.get("start_when") if isinstance(act.get("start_when"), dict) else None
+    left = [
+        w
+        for w in waits_of(ticket)
+        if not (sw and w.get("kind") == "ticket" and str(w.get("ref") or "") == str(sw.get("ref") or ""))
+    ]
+    if not left:
+        ticket.pop("waits", None)
+        return
+    ticket["waits"], ticket[AFTER_RUN] = left, True
+    add_history(ticket, SYSTEM, f"{qid} is settled; it still waits {'; '.join(wait_words(w) for w in left)}")
 
 
 def _start_when_again(ticket: dict, q: dict) -> str | None:
