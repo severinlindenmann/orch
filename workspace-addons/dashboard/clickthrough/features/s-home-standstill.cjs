@@ -18,7 +18,7 @@ module.exports = {
       'root, tid = Path(sys.argv[1]), sys.argv[2]\n' +
       // a usage limit holds every start orch makes by itself, never a person's: the line stands until the click
       'limitstop.note(root, tid, {"until": time.time() + 7200})\n' +
-      'runs_live._queue_for_slot(root, tid, "human:walk", "Start when a place is free.")\n' +
+      'runs_live._queue_for_slot(root, tid, "agent:walk", "Start when a place is free.")\n' +
       'items = runs._pending_read(root, tid)\n' +
       'for i in items: i["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 6000))\n' +
       'with runs.locked(root, tid): runs._pending_write(root, tid, items)\n' +
@@ -32,7 +32,7 @@ module.exports = {
     const blocked = page.locator('[data-key="blocked"]'), row = blocked.locator('[data-key="line-stands"]');
     await row.waitFor({ timeout: 15000 });
     const said = await row.innerText();
-    must(/No helper has started for 1 h 4\d min\./.test(said) && /\d+ tickets? waits? in line · orch says: the (usage limit is reached|computer is )/.test(said), 'the row does not say how long and how many: ' + said);
+    must(/No helper has started for 1 h 4\d min\./.test(said) && /\d+ tickets? waits? in line · (\d+ of \d+ places (is|are) free · )?orch says: the (usage limit is reached|computer is )/.test(said), 'the row does not say how long and how many: ' + said);
     must(await page.locator('[data-key="start-line"]').count() === 0, 'the line banner shows beside its row');
     const n = (await blocked.locator('[data-key="blocked-count"]').innerText()).trim();
     must((await page.locator('main').innerText()).includes(`${n} blocked`), 'the heading does not count the Blocked now card: ' + n);

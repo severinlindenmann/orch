@@ -177,8 +177,6 @@ def test_a_line_an_add_on_holds_passes_by_itself(proj, new_ticket, monkeypatch):
 
 def test_a_line_whose_accounts_are_used_up_passes_by_itself(proj, new_ticket, monkeypatch):
     """ORCH-4784: each ticket waits for the limit of its own account; one on another account should start."""
-    monkeypatch.setattr("orch.limitstop.held_words", lambda root, src=None: "the usage limit is reached")
-    monkeypatch.setattr("orch.limitstop.picks_account", lambda root: False)
     monkeypatch.setattr("orch.dispatcher.budget_hold", lambda root: None)
     monkeypatch.setattr(runs_live, "_load_words", lambda: None)
     monkeypatch.setattr("orch.procs.helpers_busy", lambda root: None)
@@ -189,6 +187,3 @@ def test_a_line_whose_accounts_are_used_up_passes_by_itself(proj, new_ticket, mo
     assert standstill.passes_by_itself(proj)
     _queue(proj, other, ago=HOUR)
     assert not standstill.passes_by_itself(proj)
-    # an add-on that picks the account goes past a used-up one by itself
-    monkeypatch.setattr("orch.limitstop.picks_account", lambda root: True)
-    assert standstill.passes_by_itself(proj)

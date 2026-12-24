@@ -126,16 +126,14 @@ def now_standing(root: Path) -> dict | None:
 
 
 def passes_by_itself(root: Path) -> bool:
-    """The line waits for something one more helper cannot fix or would make worse: a usage limit, a busy
-    computer or an add-on that holds every start in it (ORCH-4807). Home still says it; the watchdog starts
-    nobody on it."""
-    from orch import dispatcher, limitstop, procs, runs_live
+    """The line waits for something one more helper cannot fix or would make worse: the usage limit of each
+    ticket in it (ORCH-4784), a busy computer or an add-on that holds every start in it (ORCH-4807). Home
+    still says it; the watchdog starts nobody on it."""
+    from orch import dispatcher, procs, runs_live
 
     line = [tid for tid, _ in runs_live.waiting_line(root)]
     return bool(
         (line and all(runs_live._start_held_by(root, t) or runs_live._line_limit(root, t) for t in line))
-        # an add-on that picks the account: any reached limit; else each ticket's own above (ORCH-4784)
-        or (limitstop.picks_account(root) and limitstop.held_words(root))
         or dispatcher.budget_hold(root)
         or runs_live._load_words()
         or procs.helpers_busy(root) is not None
