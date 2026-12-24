@@ -350,3 +350,57 @@ def test_moving_an_item_off_an_ordinary_ticket_touches_no_question(proj, run, re
     assert code == 0 and "made only for it" not in out
     t = tickets.load(proj, row["ticket"])
     assert t["status"] == "waiting" and t["questions"][0]["answer"] is None
+
+
+def test_a_question_from_another_ticket_of_theirs_gets_its_own_card(proj, run, rel):
+    """ORCH-5735: the person said Work on it (not Always) for a request from their ticket one, and the helper
+    here answered it, so this ticket has written to them. A new question from their ticket TWO is not the
+    answer this ticket waits for: it is a new request with its own card, and no helper starts before the
+    person's OK."""
+    connect(run, rel)
+    _request(rel, "m_stry000000000001", "Story question (desk)", ticket="t_story01")
+    run("relay", "inbox")
+    first = relay.pickups(proj)[0]["ticket"]
+    t = tickets.load(proj, first)
+    tickets.answer(proj, first, t["questions"][0]["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    for r in relay.pickups(proj, waiting=True):
+        relay.pickup_started(proj, r["id"], "r_test0001")
+    sent = run("relay", "send", PEER, "It is 42", "--ticket", first, "--reply-to", "m_stry000000000001")
+    assert sent[0] == 0, sent
+
+    _request(rel, "m_stry000000000002", "Story question (phone)", ticket="t_story02")
+    out = run("relay", "inbox")[1]
+    assert "waiting for your OK" in out and "added to" not in out
+    row = next(r for r in relay.pickups(proj) if r["id"] == "m_stry000000000002")
+    assert row["ticket"] != first and row.get("new") and row.get("hold")
+    assert relay.pickups(proj, waiting=True) == [], "no helper before the person's OK"
+    made = tickets.load(proj, row["ticket"])
+    assert [q["kind"] for q in made["questions"]] == ["relay:request"]
+    assert made["ext"]["relay"]["peer_ticket"] == "t_story02"
+    assert runs.undelivered(proj, first) == [], "nothing new for the first ticket's helper"
+
+    _request(rel, "m_stry000000000003", "One more on the first", ticket="t_story01")
+    assert "added to" in run("relay", "inbox")[1]
+    assert relay.pickups(proj)[-1]["ticket"] == first, "their first ticket still reaches its own"
+
+
+def test_the_waiting_ticket_takes_only_the_ticket_of_theirs_that_answered_it(proj, run, rel, new_ticket):
+    """ORCH-5735 with ORCH-1762: we asked from a ticket and their answer came tagged with their own ticket,
+    with no reply link: it lands on the one ticket waiting on them, as before. A later message from another
+    ticket of theirs is a new request; one from the ticket that answered still lands here."""
+    connect(run, rel)
+    tid = new_ticket("Ask for the numbers")
+    assert run("relay", "send", PEER, "Send the numbers", "--ticket", tid)[0] == 0
+    _request(rel, "m_stry000000000011", "Here they are", ticket="t_theirs01")
+    assert "added to" in run("relay", "inbox")[1]
+    assert relay.pickups(proj)[-1]["ticket"] == tid
+
+    _request(rel, "m_stry000000000012", "Something else: can you check X", ticket="t_theirs02")
+    assert "waiting for your OK" in run("relay", "inbox")[1]
+    row = relay.pickups(proj)[-1]
+    assert row["id"] == "m_stry000000000012" and row["ticket"] != tid and row.get("hold")
+
+    _request(rel, "m_stry000000000013", "A correction to the numbers", ticket="t_theirs01")
+    assert "added to" in run("relay", "inbox")[1]
+    assert relay.pickups(proj)[-1]["ticket"] == tid
