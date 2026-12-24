@@ -207,9 +207,13 @@ def addon(root: Path, cmd: str, argv: list[str]) -> list[list[str]]:
     for line in lines or [[]]:
         command(root, cmd, line[0] if line else None)
     reads = _reads(cmd) if os.environ.get("ORCH_RUN") else None
-    if reads is not None and not all(any(line[: len(r)] == r for r in reads) for line in lines):
-        if run_from_elsewhere(root):
-            raise Refused(OTHER_WORKSPACE)
+    if reads is None:
+        return lines
+    # no word at all is the add-on's default command (it may serve): only its help counts as a read
+    head = argv[: argv.index("--")] if "--" in argv else argv
+    shows = all(any(line[: len(r)] == r for r in reads) for line in lines) if lines else bool({"-h", "--help"} & set(head))
+    if not shows and run_from_elsewhere(root):
+        raise Refused(OTHER_WORKSPACE)
     return lines
 
 

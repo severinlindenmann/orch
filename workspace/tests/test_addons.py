@@ -1854,6 +1854,8 @@ def test_an_option_in_front_does_not_skip_the_start_and_people_checks(proj, monk
         assert addons.dispatch(proj, "x", [*front, "start"]) == 0
         with pytest.raises(Refused, match="Only a person"):
             addons.dispatch(proj, "x", [*front, "act", "on", "--by", "agent:a"])
+    with pytest.raises(Refused, match="Only a person"):
+        addons.dispatch(proj, "x", ["act", "--json", "on", "--by", "agent:a"])
     assert ran == [["--dir", ".", "start"], ["orch_x", "--dir=.", "start"]]
 
 

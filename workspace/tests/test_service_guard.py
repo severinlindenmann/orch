@@ -510,6 +510,9 @@ ADDON_CHANGES = [
     lambda w: ["script", "allow", "x"],
     lambda w: ["script", "--json", "list"],  # not as the add-on names it: refused, never guessed
     lambda w: ["set", "--mode", "off"],
+    lambda w: [],  # no word: the add-on's default command, which may serve
+    lambda w: ["--json"],
+    lambda w: ["--", "--help"],
 ]
 ADDON_READS = [
     lambda w: ["list"],
@@ -547,11 +550,23 @@ def test_run_of_another_workspace_may_still_read_an_addon_here(two, repeats, arg
     assert repeats == [argv(two)]
 
 
-@pytest.mark.parametrize("argv", [a for a in ADDON_CHANGES if a(SimpleNamespace(b="", ticket_b=""))[-1] != "stop"])
+@pytest.mark.parametrize("argv", [a for a in ADDON_CHANGES if a(SimpleNamespace(b="", ticket_b=""))[-1:] != ["stop"]])
 def test_addon_commands_from_a_run_of_the_workspace_itself_still_work(two, repeats, argv, monkeypatch):
     w = SimpleNamespace(b=two.a, ticket_b=two.ticket_a)  # the same lines, in A where the run belongs
     assert cli.main(["repeats", *argv(w)]) == 0
     assert repeats == [["detached"] if "start" in argv(w) else argv(w)]
+
+
+@pytest.mark.parametrize("front", [["--di"], ["--di="], ["--dir"], ["--dir="]])
+def test_run_cannot_reach_another_workspace_through_the_addons_own_folder_option(
+    two, repeats, front, monkeypatch, capsys
+):
+    """From A, with nothing in the environment pointing at B: the add-on would use the folder it is given."""
+    for where in (two.b, two.b / ".orch"):
+        dir_ = [front[0] + str(where)] if front[0].endswith("=") else [front[0], str(where)]
+        assert cli.main(["repeats", *dir_, "repeat", two.ticket_b, "every day at 9"]) == 2
+        assert "belongs to another workspace" in capsys.readouterr().err
+    assert repeats == []
 
 
 def test_addon_without_read_commands_is_as_before(two, repeats, monkeypatch):
