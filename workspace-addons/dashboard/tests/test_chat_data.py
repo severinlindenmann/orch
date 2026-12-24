@@ -442,3 +442,18 @@ def test_inbox_list_and_files_are_read_only_and_previews_are_safe(ws, orch, monk
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_line_from_another_workspace_changes_the_state(tmp_path):
+    """ORCH-5724: a chat line makes no ticket and no card (ORCH-5124): the mark is what tells an open page to look."""
+    from orch_dashboard.data import _dm_mark
+
+    assert _dm_mark(tmp_path) == ""  # no conversation yet
+    dm = tmp_path / ".orch" / "chat" / "dm"
+    dm.mkdir(parents=True)
+    (dm / "ws_abcdefghij.json").write_text('{"messages": []}')
+    (dm / "ws_abcdefghij.json.lock").write_text("")
+    first = _dm_mark(tmp_path)
+    assert first and first == _dm_mark(tmp_path)
+    (dm / "ws_abcdefghij.json").write_text('{"messages": [{"id": "m_1"}]}')
+    assert _dm_mark(tmp_path) != first
