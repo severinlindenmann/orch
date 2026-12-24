@@ -8,7 +8,6 @@ import os
 import signal
 import sys
 import time
-import webbrowser
 from pathlib import Path
 
 from . import index, service
@@ -50,13 +49,35 @@ def _serve(args, root: Path) -> int:
     return 0
 
 
+def _dashboard_page(root: Path) -> str:
+    """The Files page in the dashboard: it is behind the sign-in, so the page's own address shows no files."""
+    from orch import pagelaunch
+
+    base, why = pagelaunch.dashboard_url(root, "Files")
+    if base is None:
+        raise RuntimeError(why)
+    return f"{base}/#addon/files"
+
+
+def _open_browser(root: Path, url: str) -> None:
+    from orch import pagelaunch, term
+
+    # a person at a terminal is signed in by the one-time token; anyone else gets the dashboard's own sign-in
+    pagelaunch.open_browser(
+        pagelaunch.launch_url(root, "dashboard", url) if term.is_terminal(sys.stdout) else url
+    )
+
+
 def _manage(args, root: Path) -> int:
     if args.cmd in ("start", "open"):
+        page = (
+            _dashboard_page(root) if args.cmd == "open" else None
+        )  # no dashboard: said before anything starts
         cur = service.start(root)
-        url = service.url(cur["port"])
+        url = page or service.url(cur["port"])
         data, message = {"running": True, "pid": cur["pid"], "url": url}, url
         if args.cmd == "open" and not args.no_open:
-            webbrowser.open(url)
+            _open_browser(root, url)
     elif args.cmd == "stop":
         result = service.stop(root)
         data, message = {"stopped": result == "stopped", "note": result}, f"Files: {result}."
@@ -69,7 +90,11 @@ def _manage(args, root: Path) -> int:
     print(json.dumps(data) if args.json else message)
     if not args.json:
         if data.get("url"):
-            print(f"Next: browse the files at {data['url']}")
+            print(
+                f"Next: browse the files at {data['url']}"
+                if args.cmd == "open"
+                else "Next: browse the files with orch files open"
+            )
         else:
             print("Next: open Files with orch files open")
     return 1 if args.cmd == "status" and not data["running"] else 0

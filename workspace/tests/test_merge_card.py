@@ -1051,3 +1051,132 @@ def test_an_unread_checks_list_merges_only_when_github_has_no_required_checks(mo
     with pytest.raises(ghmerge.MergeFailed, match="Required status check"):
         ghmerge.merge(PR, HEAD)
     assert gh.state == "OPEN"
+
+
+# ------------------------------------------------- ORCH-4722: a new commit makes the open card outdated
+
+NEW = "b" * 40
+GREEN = [{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+
+def _moved(gh, rollup, state="OPEN", files=()):
+    gh.head, gh.rollup, gh.state, gh.files = NEW, rollup, state, list(files)
+    gh.summary = {"title": "Release 27", "baseRefName": "main", "headRefOid": NEW, "commits": [],
+                  "statusCheckRollup": rollup}  # fmt: skip
+
+
+def _look(root, now=10_000.0):
+    from orch import stuck
+
+    stuck.look(root, tickets.list_all(root), now=now)
+    return tickets.load(root, FakeGh.tid)
+
+
+def _open(t):
+    return [q for q in t["questions"] if q["answer"] is None]
+
+
+def test_a_new_green_commit_replaces_the_open_merge_card(tk, run, gh):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    _moved(gh, [{"name": "ci", "status": "IN_PROGRESS"}])
+    assert [q["id"] for q in _open(_look(root))] == ["q1"]  # its checks still run: one new card, later
+    _moved(gh, GREEN)
+    t = _look(root, 20_000.0)
+    (q,) = _open(t)
+    assert q["id"] == "q2" and q["action"] == {"merge": PR, "head": NEW} and review.merge_url(q) == PR
+    assert q["text"] == t["questions"][0]["text"] and NEW[:7] in q["card"]["preview"]["foot"]
+    assert "new commit" in t["questions"][0]["taken_back"]["reason"]
+    assert t["status"] == "waiting" and t["waiting_on"]["ref"] == "q2"
+    assert len(_look(root, 30_000.0)["questions"]) == 2 and gh.merges == []  # once, and nothing merged
+
+
+@pytest.mark.parametrize(
+    "how", ["release", "same", "answer lost", "files unread", "too many files", "merged"]
+)
+def test_a_merge_card_that_must_stay_is_left_alone(tk, run, gh, how):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid, *(["--release"] if how == "release" else []))[0] == 0
+    _moved(gh, GREEN, "MERGED" if how == "merged" else "OPEN")
+    if how == "same":
+        gh.head = HEAD
+    if how == "answer lost":
+        gh.summary = None
+    if how == "files unread":  # else the new card would lack the warning about a CI workflow
+        gh.files = None
+    if how == "too many files":  # GitHub cuts the list at 300: a workflow may be behind it
+        gh.files = [
+            {"filename": ".github/workflows/ci.yml"},
+            *({"filename": f"docs/{n}.md"} for n in range(299)),
+        ]
+    assert [q["id"] for q in _open(_look(root))] == ["q1"]
+
+
+def test_the_new_card_says_nothing_the_helper_said_about_the_old_commit(tk, run, gh, monkeypatch):
+    root, tid = tk
+    FakeGh.tid = tid
+    said = (
+        "--fact",
+        "Two fixes",
+        "--suggest",
+        "ok",
+        "--if-wait",
+        "It waits",
+        "--due",
+        "2099-01-01T08:00:00Z",
+        "--why",
+        "It only fixes the export",
+    )
+    assert _ask(run, tid, *said)[0] == 0
+    _moved(gh, GREEN)
+    with monkeypatch.context() as m:
+        m.setattr(tickets, "now", lambda: "2099-02-01T08:00:00Z")
+        (q,) = _open(_look(root))
+    assert q["id"] == "q2" and "due" not in q  # a passed deadline is not asked for again
+    assert (q["if_wait"], q["card"]["then"]) == ("It waits", "Release 27 goes to main.")
+    assert q["recommended"] is None and len(q["facts"]) == 1 and "New commits" in q["facts"][0]
+    assert q["card"]["why"].startswith("Your click merges it")  # orch's own reason (ORCH-4792)
+
+
+def test_the_new_card_warns_about_a_workflow_the_new_commit_changes(tk, run, gh):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    patch = "@@ -1 +1 @@\n-old\n+new"
+    file = {"filename": ".github/workflows/ci.yml", "status": "modified", "additions": 1, "deletions": 1}
+    _moved(gh, GREEN, files=[{**file, "patch": patch}])
+    (q,) = _open(_look(root))
+    assert "CI workflow" in q["card"]["why"] and [x["label"] for x in q["links"]] == ["Workflow changes"]
+    assert "ci.yml" in json.dumps(q["card"]["preview"]["rows"])
+
+
+def test_a_renewal_that_fails_or_comes_too_late_changes_nothing(tk, run, gh, monkeypatch):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    q = mergecards.open_cards([tickets.load(root, tid)])[0][1]
+    _moved(gh, GREEN)
+
+    def stops(*a, **kw):
+        raise OSError("the disk is full")
+
+    with monkeypatch.context() as m:
+        m.setattr(tickets, "add_history", stops)
+        assert [x["id"] for x in _open(_look(root))] == ["q1"]
+    tickets.take_back(root, tid, "q1", "Not needed", "agent:x")  # settled after the look read it
+    seen = {"state": "OPEN", "green": True, "head": NEW}
+    assert mergecards.renew(root, tid, q, PR, seen) is False and _open(tickets.load(root, tid)) == []
+
+
+def test_needs_looks_at_the_pull_request_of_an_open_merge_card(tk, run, gh, monkeypatch):
+    from orch import stuck
+
+    root, tid = tk
+    assert _ask(run, tid)[0] == 0
+    looks = []
+    monkeypatch.setattr(stuck, "_spawn_look", looks.append)
+    assert stuck._unmerged_rows(root, tickets.list_all(root), 10_000.0) == [] and looks == [root]

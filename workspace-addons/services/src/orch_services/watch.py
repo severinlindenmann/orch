@@ -197,6 +197,95 @@ def owns_port(pid: int | None, port: int) -> bool | None:
     return False
 
 
+def program_name(pid: int) -> str | None:
+    """The program of a process as ps names it (its file name only), or None when it cannot be read."""
+    try:
+        cp = subprocess.run(
+            ["ps", "-o", "comm=", "-p", str(int(pid))],
+            capture_output=True,
+            text=True,
+            timeout=OWNER_TIMEOUT,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    line = cp.stdout.strip().splitlines()[0].strip() if cp.returncode == 0 and cp.stdout.strip() else ""
+    name = " ".join(line.replace("\\", "/").rsplit("/", 1)[-1].replace("<", "‹").replace(">", "›").split())
+    return name[:60] or None
+
+
+def port_holder(port: int) -> dict | None:
+    """The program that listens on the port now: {"pid", "name"} (both None when it belongs to another account
+    and cannot be read), or None when nothing answers there or this computer cannot say (Windows, no lsof).
+    Asked only for a service that does not hold its own port (ORCH-5305)."""
+    if not port_answers(port):
+        return None
+    found = listeners(port)
+    if found is None:
+        return None
+    if not found:
+        return {"pid": None, "name": None}
+    pid = min(found)
+    return {"pid": pid, "name": program_name(pid)}
+
+
+def _ancestors(pid: int, tree: dict[int, int]) -> set[int]:
+    out = {pid}
+    for _ in range(64):  # walk up to the root; a loop in the table cannot hang
+        pid = tree.get(pid, 0)
+        if pid <= 1:
+            break
+        out.add(pid)
+    return out
+
+
+def holder_service(root: Path, drv, rec: dict, pid: int | None) -> str | None:
+    """The other service of this workspace whose process (or one it started) is `pid`, as "<name> (<id>)"."""
+    if not pid:
+        return None
+    from . import cli  # the shared helpers of the service commands (cli imports this module)
+
+    tree = parents() or {}
+    chain = _ancestors(pid, tree)
+    try:
+        wid = cli._workspace_id(root)
+    except Refused:
+        return None
+    recs, _ = store.load_all(root)
+    for r in recs:
+        if r.get("id") == rec["id"]:
+            continue
+        try:
+            st = drv.status(cli._spec(root, r, wid, strict=False))
+        except Refused:
+            continue
+        if st and st.running and st.pid in chain:
+            return f"{r['name']} ({r['id']})"
+    return None
+
+
+def taken_text(holder: dict, what: str = "its port") -> str:
+    """One sentence part: who holds the service's port."""
+    port = f"{what} {holder.get('port')}"
+    if holder.get("service"):
+        return f"The service {holder['service']} holds {port}"
+    who = (
+        f"{holder['name']}, process {holder['pid']}" if holder.get("name") else f"process {holder.get('pid')}"
+    )
+    return f"Another program holds {port}" + (f" ({who})" if holder.get("pid") else "")
+
+
+def _held(rec: dict, w: dict) -> dict | None:
+    """The holder the last check found, while the service still has that port."""
+    t = w.get("holder")
+    return t if isinstance(t, dict) and t.get("port") == rec.get("port") and rec.get("port") else None
+
+
+def _taken_health(h: dict, holder: dict) -> dict:
+    return {"ok": False, "how": h["how"], "taken": holder, "text": taken_text(holder)}
+
+
 def just_started(root: Path, sid: str) -> bool:
     """True within START_GRACE seconds of the last start or restart through orch."""
     since = store.last_change(root, sid)
@@ -236,16 +325,18 @@ def missing_folder(root: Path, rec: dict) -> str | None:
     return None
 
 
-def down_reason(root: Path, rec: dict, st: drivers.Status | None) -> dict | None:
+def down_reason(root: Path, rec: dict, st: drivers.Status | None, held: bool = False) -> dict | None:
     """Why a service that should run is down for good and will not come back by itself: {"why", "text"}, else
     None. A job that is not loaded, or whose folder is gone, is shown once as stopped with the reason, never
-    counted as failing once per pass (ORCH-3659)."""
+    counted as failing once per pass (ORCH-3659). `held`: orch stopped it because its folder was gone and nothing
+    started it since. systemd and Windows never say `loaded`, so without this the job counted as failing once its
+    folder was back."""
     if st is None or st.running:
         return None
     gone = missing_folder(root, rec)
     if gone:
         return {"why": "folder", "text": f"Its folder {gone} is missing"}
-    if st.loaded is False and not st.starting:
+    if (st.loaded is False or held) and not st.starting:
         return {"why": "not_loaded", "text": NOT_LOADED_TEXT}
     return None
 
@@ -327,7 +418,7 @@ def _watch(state: dict) -> dict:
 
 
 # what a check pass decides itself, never a start through orch
-PASS_KEYS = ("checked_at", "question", "ask_refused", "owner")
+PASS_KEYS = ("checked_at", "question", "ask_refused", "owner", "holder")
 
 
 def _gen(state: dict) -> int:
@@ -395,11 +486,16 @@ def row_extra(root: Path, rec: dict, st: drivers.Status | None) -> dict:
     state = read_state(root, rec["id"])
     w = _watch(state)
     wanted = state.get("running") if isinstance(state.get("running"), bool) else bool(st and st.running)
-    down = down_reason(root, rec, st) if wanted else None
+    down = down_reason(root, rec, st, w.get("held") is True) if wanted else None
     age = _stamp_age(w.get("checked_at")) if w.get("checked_at") else None
     stale = age is not None and age > STALE
     owner = _owner_seen(rec, st, w, stale or age is None)
     h = health(rec, st, wanted, just_started(root, rec["id"]), w.get("ended") is True, down, owner)
+    taken = (
+        _held(rec, w) if wanted and not down and not stale and not h["ok"] and not h.get("starting") else None
+    )
+    if taken:
+        h = _taken_health(h, taken)
     failing = w["failing"] and wanted and not down
     n = len([t for t in w["events"] if t > clock() - WINDOW]) if failing and not stale else 0
     if n and not h["ok"]:
@@ -415,13 +511,18 @@ def row_extra(root: Path, rec: dict, st: drivers.Status | None) -> dict:
     q = w["question"]
     if failing and q and q.get("open"):
         suggested = q.get("suggested") if q.get("suggested") in OPTIONS else "Restart"
+        if taken:  # a restart cannot get the port back
+            suggested = "Look into it"
         if stale:
             count = "It was failing at the last check and orch has not checked it since."
         elif n:
             count = f"It failed {_times(n)} in the last 10 minutes."
         else:
             count = ""
-        text = " ".join(x for x in (affected_text(depends_of(rec)), count, f"Suggested: {suggested}.") if x)
+        held = f"{taken_text(taken)}, so Restart cannot help." if taken else ""
+        text = " ".join(
+            x for x in (affected_text(depends_of(rec)), count, held, f"Suggested: {suggested}.") if x
+        )
         out["question"] = {
             "ticket": q.get("ticket"),
             "id": q["id"],
@@ -459,9 +560,16 @@ def shown_name(root: Path, rec: dict) -> str:
     return f"{rec['name']} ({rec['id']})" if twin else rec["name"]
 
 
-def question_text(name: str, n: int, depends: list[str] | None = None) -> str:
+def question_text(
+    name: str, n: int, depends: list[str] | None = None, taken: dict | None = None, share: bool = False
+) -> str:
+    held = ""
+    if taken:  # ORCH-5305: say who holds the port; a restart can never work then
+        held = f" {taken_text(taken)}, so Restart cannot help."
+        if share:
+            held += " Sharing the folder again moves it to a free port (orch services share)."
     return (
-        f"{_title(name)}: it failed {_times(n)} in the last 10 minutes. {affected_text(depends or [])}"
+        f"{_title(name)}: it failed {_times(n)} in the last 10 minutes.{held} {affected_text(depends or [])}"
         " Restart, Stop or Look into it?"
     )
 
@@ -686,6 +794,7 @@ def note_own_start(root: Path, drv, spec) -> None:
     def change(d: dict) -> None:
         w = _watch(d)
         w["runs"] = runs
+        w.pop("held", None)  # started again: from here a stop of its own counts
         d["watch"] = w
         store.bump(d)
 
@@ -707,12 +816,21 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
     runs = _runs(drv, spec)
     ended = wanted and _ended_cleanly(drv, spec, st, runs, w.get("runs"))
     w["ended"] = ended  # the list says the same as this check (row_extra)
-    down = down_reason(root, rec, st) if wanted else None
+    down = down_reason(root, rec, st, w.get("held") is True) if wanted else None
     seen: dict = {}
     h = health(rec, st, wanted, just_started(root, sid), ended, down, ASK, seen)
     w.pop("owner", None)
     if "own" in seen and st and st.pid:  # the page reuses this answer until the next check
         w["owner"] = {"pid": st.pid, "port": rec.get("port"), "own": seen["own"]}
+    w.pop("holder", None)
+    alive = bool(st and st.running)
+    if rec.get("port") and wanted and not down and not ended and (seen.get("own") is False or not alive):
+        # ORCH-5305: its port is another program's (it cannot start, or the other one answers): name it
+        held = port_holder(rec["port"])
+        if held:
+            held.update(port=rec["port"], service=holder_service(root, drv, rec, held["pid"]))
+            w["holder"] = held  # the page shows this until the next check
+            h = _taken_health(h, held)
     if not wanted:  # stopped by the person: nothing to watch; an open question is no longer needed
         if w["question"] and w["question"].get("open"):
             _take_back(root, w, f"{rec['name']} was stopped.")
@@ -720,6 +838,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
             failing=False, events=[], healthy_since=None, question=None, recovered=None, ask_refused=None
         )
         w.pop("down", None)
+        w.pop("held", None)
         w["runs"] = _runs(drv, spec)
         _save_watch(root, sid, w, base)
         return {"id": sid, "name": rec["name"], "health": h, "failing": False, "did": did}
@@ -731,6 +850,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
         if first and down["why"] == "folder" and st is not None and st.loaded is not False:
             try:  # launchd would start it again and again: take it off the computer's list, the record stays
                 drv.stop(spec)
+                w["held"] = True  # until it runs again or is started through orch
                 did = did or f"Stopped {rec['name']}: {h['text'][:1].lower()}{h['text'][1:]}."
             except Refused as e:  # not kept as said: the next pass tries to stop it again
                 stopped = False
@@ -745,6 +865,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
         _save_watch(root, sid, w, base)
         return {"id": sid, "name": rec["name"], "health": h, "failing": False, "did": did, "unhealthy": False}
     w.pop("down", None)
+    w.pop("held", None)
 
     events = [t for t in w["events"] if t > now - WINDOW]
     new = 0
@@ -771,6 +892,11 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
         did = did or f"{rec['name']} runs fine again."
 
     _save_watch(root, sid, w, base)  # the counts are kept even when asking is refused below
+    q, held = w["question"], _held(rec, w)
+    if w["failing"] and held and q and q.get("open") and q.get("suggested") == "Restart":
+        # asked before the other program took the port: Restart cannot help now, so ask again
+        _take_back(root, w, f"{rec['name']}: {taken_text(held)}, so Restart cannot help.")
+        w["question"] = None
     if w["failing"] and w["question"] is None and not _ask_paused(w, now):
         try:
             asked = _ask(root, rec, w, now)
@@ -801,14 +927,15 @@ def _ask(root: Path, rec: dict, w: dict, now: float) -> str:
     ticket = _ticket_for(root, rec)
     n = len([t for t in w["events"] if t > now - WINDOW])
     shown = shown_name(root, rec)
-    suggested = "Look into it" if n >= MANY else "Restart"
+    taken = _held(rec, w)
+    suggested = "Look into it" if n >= MANY or taken else "Restart"
     qid = _open_asked(root, ticket, shown)  # asked before, but that pass ended before it saved the id
     if qid is None:
         q = orch(
             root,
             "ask",
             ticket,
-            question_text(shown, max(n, LIMIT), depends_of(rec)),
+            question_text(shown, max(n, LIMIT), depends_of(rec), taken, isinstance(rec.get("share"), dict)),
             *(x for o in OPTIONS for x in ("--option", o)),
             "--recommend",
             suggested,

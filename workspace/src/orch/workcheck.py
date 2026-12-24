@@ -515,9 +515,16 @@ def hook_main(argv: list[str] | None = None, watchdog: threading.Timer | None = 
 
 
 def run(root: Path, as_json: bool) -> None:
-    """`orch work-check [--json]`: the line when there is something to say, else nothing (JSON: always)."""
+    """`orch work-check [--json]`: the line when there is something to say, else nothing (JSON: always).
+    Once a week also the old facts in the rules of this workspace (orch.workrules)."""
+    from orch import workrules
+
     res = check(root)
     if as_json:
         print(json.dumps({"remind": res["remind"], "files": res["files"], "line": res["line"] or None}))
-    elif res["remind"]:
+        return
+    if res["remind"]:
         print(res["line"])
+    old = workrules.weekly(root)  # ORCH-4724: once a week, the workspace's rules nobody checked for 4 weeks
+    if old:
+        print(old)

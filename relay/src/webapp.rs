@@ -60,7 +60,8 @@ const SIG_KEEP: i64 = 2 * PROOF_SKEW + 60;
 pub const QUEUED_MAX: i64 = 24 * 3600;
 /// The one write that may wait in the outbox.
 pub const QUEUED_PATH: &str = "/v1/phone/send";
-/// Sign-in starts per client address in `START_WINDOW` (ORCH-3867 F2), and open app flows in all.
+/// Sign-in starts per client address in `START_WINDOW` (ORCH-3867 F2), and open app flows in all
+/// (a full list drops one, `signin::make_room`).
 pub const STARTS_PER_ADDR: i64 = 20;
 pub const START_WINDOW: i64 = 600;
 pub const APP_FLOWS_OPEN: i64 = 500;
@@ -79,12 +80,12 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         "web_app_veto INTEGER NOT NULL DEFAULT 0",
         "web_app_veto_at INTEGER",
     ] {
-        let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+        crate::store::add_column(c, "workspaces", col)?;
     }
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN grant_ws TEXT", []);
+    crate::store::add_column(c, "phones", "grant_ws TEXT")?;
     // ORCH-4142: the browser's notification address (Web Push), sealed with the master key
-    let _ = c.execute("ALTER TABLE phones ADD COLUMN web_push TEXT", []);
-    let _ = c.execute("ALTER TABLE signin_flows ADD COLUMN app_bind TEXT", []);
+    crate::store::add_column(c, "phones", "web_push TEXT")?;
+    crate::store::add_column(c, "signin_flows", "app_bind TEXT")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS web_sigs(hash TEXT PRIMARY KEY, at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, device TEXT NOT NULL, person TEXT NOT NULL,
@@ -104,7 +105,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             WHERE kind IN ('web','phone') AND person_id IS NOT NULL AND token_hash IS NOT NULL;",
     )?;
     // ORCH-4249: the continue cookie's hash (only on a session that is not on a shared computer)
-    let _ = c.execute("ALTER TABLE web_sessions ADD COLUMN cont_hash TEXT", []);
+    crate::store::add_column(c, "web_sessions", "cont_hash TEXT")?;
     c.execute(
         "CREATE INDEX IF NOT EXISTS web_sessions_cont ON web_sessions(cont_hash)",
         [],
@@ -1180,17 +1181,13 @@ async fn start(
     let t = now();
     si::purge(&c, t);
     let k = format!("appstart:{}", si::addr_key(&addr));
-    let open: i64 = c.query_row(
-        "SELECT COUNT(*) FROM signin_flows WHERE workspace=?1 AND step!='done' AND expires_at>?2",
-        params![APP_FLOW, t],
-        |r| r.get(0),
-    )?;
-    if si::failures(&c, &k, START_WINDOW) >= STARTS_PER_ADDR || open >= APP_FLOWS_OPEN {
+    if si::failures(&c, &k, START_WINDOW) >= STARTS_PER_ADDR {
         return Err(limited(
             "Too many sign-ins started from this network. Wait a few minutes, then try again.",
         ));
     }
     si::fail(&c, &k);
+    si::make_room(&c, APP_FLOW, APP_FLOWS_OPEN, t)?;
     let id = rand_id("sf_", 24);
     let bind = rand_token("", 32);
     let return_to = format!(
@@ -1198,10 +1195,10 @@ async fn start(
         app.cfg.public_url.trim_end_matches('/')
     );
     c.execute(
-        "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,app_bind)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,app_bind,site)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![id, APP_FLOW, state, rand_token("", 24), challenge, return_to, t, t + si::FLOW_SECS,
-            token_hash(&bind)],
+            token_hash(&bind), addr_site(&addr)],
     )?;
     let set = format!(
         "{FLOW_COOKIE}={bind}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={}",
