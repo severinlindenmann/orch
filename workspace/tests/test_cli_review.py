@@ -1026,6 +1026,22 @@ def test_the_review_list_counts_once(tk, run, monkeypatch):
     assert len(calls) == 1  # the dashboard's read never counts
 
 
+def test_the_result_cards_share_one_look_at_the_ticket_files(tk, run, monkeypatch):
+    """Every result card asked for its sub-tickets twice and each question looked at every ticket file: half
+    the time of orch review list with 23 results and 2,000 tickets."""
+    from orch import review, ticketindex
+
+    root, tid = tk
+    run("ticket", "status", tid, "review", "--by", "agent:x")
+    looks = []
+    look = ticketindex._look
+    monkeypatch.setattr(ticketindex, "_look", lambda root: looks.append(1) or look(root))
+    assert [c["kind"] for c in review.stack(root)] == ["check"]
+    assert len(looks) == 1
+    looks.clear()
+    assert len(review.stack.__wrapped__(root)) == 1 and len(looks) > 1  # without it: one look per question
+
+
 def test_a_carded_ticket_is_not_also_waiting(tk, run):
     root, tid = tk
     _draft(run, tid)

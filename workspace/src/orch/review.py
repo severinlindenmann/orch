@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, tickets
+from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -2305,6 +2305,7 @@ def _path_title_card(root: Path, tid: str, q: dict, card: dict) -> dict:
     return {**card, "title": cli_review.plain_title(q.get("text"), card["title"]), "preview": pv}
 
 
+@ticketindex.reuse()  # each result card asks for its sub-tickets: one look at the ticket files for all
 def stack(root: Path) -> list[dict]:
     """Everything waiting for a person's swipe: card questions, plain open questions (as options cards) and
     tickets in Review (as Check cards), grouped by ticket (the round whose oldest card waited longest first),
