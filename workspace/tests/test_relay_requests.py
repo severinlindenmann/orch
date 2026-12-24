@@ -321,6 +321,7 @@ def test_a_follow_up_moved_while_the_list_is_busy_never_starts(proj, run, rel, m
     made, q = _two_on_one_card(proj, run, rel, first, second)
     with monkeypatch.context() as m:
         m.setattr(inbox_chat, "_others_wait", lambda *a: None)
+        m.setattr(relay, "pickups", lambda *a, **k: [])  # ORCH-5583: the list cannot be read either
         run("chat", "move", second, "chat")
     if then_the_request:
         run("chat", "move", first, "chat")

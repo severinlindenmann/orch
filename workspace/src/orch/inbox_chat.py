@@ -283,9 +283,8 @@ def _close_request(root: Path, old: dict, mid: str, to_words: str, by: str, held
     if found is None:  # the request's own card closes, as before; never a Yes that starts the moved item
         found = (0, False) if own else None
     if found is None:  # not let go now: the ticket remembers it left, and the next pass drops its hold
-        from orch import relay
-
-        if any(r["id"] == mid and r.get("hold") == q["id"] for r in relay.pickups(root)):
+        # ORCH-5583: asked of the ticket, not of the list that may be unreadable; an extra mark only drops
+        if mid in (((old.get("ext") or {}).get("relay") or {}).get("messages") or []):
 
             def note(tk):
                 r = tk.setdefault("ext", {}).setdefault("relay", {})
