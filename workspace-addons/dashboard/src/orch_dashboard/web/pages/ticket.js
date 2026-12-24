@@ -2347,7 +2347,7 @@ function ticketStripModel(t, run, fresh) {
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
   // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
-  if (s.word === 'Waiting' && !s.helper) return m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.');
+  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v))) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
@@ -2364,7 +2364,7 @@ function ticketStripModel(t, run, fresh) {
     const said = {waiting:'In line to be prepared. Start still works.', preparing:'Preparing: reading the links and filling in the ticket.',
       prepared:'Prepared' + (prep.at ? ' ' + time(prep.at) : '') + '.' + (noTool ? '' : ' Press ' + ticketStartWord(t) + ' to begin.'), not_prepared:'Not prepared yet. Start still works.'}[prep.state];
     // ORCH-3774: Save while the helper is signed out starts nothing; the one line says what it waits for
-    if (prep.state === 'waiting' && prep.signin === true && typeof prep.why === 'string' && prep.why) return {...m(clean(prep.why).replace(/[.]?$/, '.')), prepare:prep.state};
+    if (prep.state === 'waiting' && prep.signin === true && typeof prep.why === 'string' && prep.why) return {...m(clean(prep.why).replace(/[.]?$/, '.')), prepare:prep.state, signin:true};
     return {...m(said), prepare:prep.state};
   }
   if (run?.running || run?.state === 'maybe-stale') {
@@ -2878,11 +2878,12 @@ function ticketFocusTalk(tid, i) {
 // menu that holds every other ticket action (Move to, Copy link, Make a copy, Add a sub-ticket, Repeat…). No "⋯".
 function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
   const m = ticketStripModel(t, run, fresh), main = [], kidsDone = !questions(t).length && !run?.running ? ticketKidsAllDone(t) : null;
-  if (kidsDone) { m.sentence = (kidsDone.length === 1 ? 'Its sub-ticket is done.' : 'All ' + kidsDone.length + ' sub-tickets are done.') + ' Mark it Done when nothing else is left.'; delete m.prepare; }
+  if (kidsDone) { m.sentence = (kidsDone.length === 1 ? 'Its sub-ticket is done.' : 'All ' + kidsDone.length + ' sub-tickets are done.') + ' Mark it Done when nothing else is left.'; delete m.prepare; delete m.signin; }
   const quiet = t.quiet_since ? window.DashHelpers.quietWords(t.quiet_since, now()) : '';  // G2
   if (quiet) m.sentence = (/^(Updated |No helper is working on it)/.test(m.sentence || '') || !m.sentence ? '' : m.sentence + ' ') + quiet + '.';  // one line: Quiet since replaces Updated (and the no-helper line, ORCH-415)
   if (ticketHelperLive(t, run)) return ticketWorkingStrip(t, run, m, quiet, menu, tabs);
-  let filled = false, cost = null;
+  // ORCH-4886: a start greyed by the sign-in says so with its Sign in; the line under the title does not say it again
+  let filled = false, cost = null, signInSaid = false;
   if (!snapshot) {
     // Reopen puts it back in To do (ORCH-235): Working is only shown while a helper runs
     // ORCH-2140: Looks good / Send back sit under the Result card (W4) and a question is answered in its card (W3),
@@ -2909,7 +2910,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
         // Open in Live (which then is outlined)
         const plain = main.length > 0, next = !plain && !questions(t).length && !window.DashHelpers.helperStartReason?.(state?.logins);
         const start = ticketStartPick(t, next);
-        if (start) { main.push(start); if (!plain) cost = ticketStartCost(t); if (next) filled = true; }
+        if (start) { main.push(start); signInSaid = m.signin === true && !quiet && !!window.DashHelpers.helperStartReason?.(state?.logins); if (!plain) cost = ticketStartCost(t); if (next) filled = true; }
       }
     }
   }
@@ -2922,7 +2923,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
       h('div', {className:'grow ticket-strip-text'}, ticketBack(),
         h('div', {className:'t-meta strip-kicker', 'data-key':'ticket-state-line'}, head),
         h('h1', {className:'t-title title-clamp'}, inlineField(t, 'title')),
-        h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
+        signInSaid ? null : h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
         ticketBar(t, run, main, menu, filled), ticketDropPlace(t))),
     tabs);
 }

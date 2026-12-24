@@ -582,6 +582,28 @@ def _external_note(drv, spec) -> str | None:
     return note
 
 
+def _share_port_note(root: Path, rec: dict) -> str | None:
+    """services add: the command names a port of the range folders are shared on, but the service was given no
+    --port, so orch does not know the port is in use (ORCH-5305: a share then lost its port to such a service)."""
+    if rec.get("port") is not None:
+        return None
+    from . import share
+
+    try:
+        ports = set(share.settings(root)["ports"])
+    except Refused:  # sharing is not set up here: no range to compare with
+        return None
+    named = {int(n) for a in rec["command"] for n in re.findall(r"(?<![\w.])\d{4,5}(?![\w.])", a)}
+    hit = sorted(named & ports)
+    if not hit:
+        return None
+    return (
+        f"Its command names port {hit[0]}, one of the ports orch shares folders on (share_ports), but it was added "
+        f"without --port, so orch cannot see that it uses the port. Add it again with --port {hit[0]}: "
+        f"orch services remove {rec['id']}, then the same orch services add with --port {hit[0]}."
+    )
+
+
 def cmd_add(args, root: Path) -> int:
     sid = store.check_id(args.id)
     if store.exists(root, sid):
@@ -643,7 +665,8 @@ def cmd_add(args, root: Path) -> int:
         nxt = f"Added {rec['name']}. Start it: orch services start {sid}"
     if old_log is not None:
         nxt += f"\nIt starts with an empty log; the log of the earlier service {sid} was moved to {_shown_log(root, old_log)}."
-    return _emit_kept(args, drv, {"service": row, "next": nxt}, nxt, _external_note(drv, spec))
+    note = " ".join(x for x in (_external_note(drv, spec), _share_port_note(root, rec)) if x) or None
+    return _emit_kept(args, drv, {"service": row, "next": nxt}, nxt, note)
 
 
 def _emit_kept(args, drv, data: dict, text: str, note: str | None = None) -> int:
