@@ -55,6 +55,19 @@ def test_an_opendocument_text_keeps_all_its_words():
     ]
 
 
+def test_an_opendocument_field_in_a_sentence_keeps_its_words():
+    dc = 'xmlns:dc="http://purl.org/dc/elements/1.1/"'
+    data = zipped(
+        {
+            "content.xml": f"<office:document-content {ODT} {dc}><office:body><office:text>"
+            "<text:p>Due <text:date>1 May</text:date> at the <text:bookmark-ref>office</text:bookmark-ref>"
+            "<office:annotation><dc:date>2026-01-01</dc:date></office:annotation>.</text:p>"
+            "</office:text></office:body></office:document-content>"
+        }
+    )
+    assert extract.office_text(data, "odt") == "Due 1 May at the office."
+
+
 # 2 ---- names with ß, or with accents outside the Latin letters, were never found
 def test_names_in_any_script_are_found_by_their_own_words(tmp_path):
     files = ["Straße.txt", "район.txt", "がっこう.txt", "한국어.txt", "Ελλάδα.txt", "Müller.txt"]

@@ -195,9 +195,9 @@ def _parse(data: bytes):
     return ET.fromstring(data)
 
 
-_HOLDS_TEXT = frozenset(
-    {"p", "h", "span", "a"}
-)  # OpenDocument: the parts of a paragraph whose own text shows
+# OpenDocument: every element of this namespace holds words that show (styled text, links, fields such as a date);
+# others inside a paragraph (a comment's author and day, a picture's data) do not
+_ODF_TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 
 
 def _xml_texts(data: bytes, tag: str | None, para: str | tuple[str, ...]) -> list[str]:
@@ -228,9 +228,12 @@ def _xml_texts(data: bytes, tag: str | None, para: str | tuple[str, ...]) -> lis
         if name in paras:
             cur = []
             out.append(cur)
+        holds = (
+            tag is None and str(node.tag).startswith(_ODF_TEXT) and name != "note-citation"
+        )  # a footnote's number would stick to the word before it
         if cur is not None:
             if tag is None:
-                if name in _HOLDS_TEXT and node.text:
+                if holds and node.text:
                     cur.append(node.text)
                 elif name in ("line-break", "tab", "s"):
                     cur.append({"line-break": "\n", "tab": "\t"}.get(name, " "))
@@ -241,7 +244,7 @@ def _xml_texts(data: bytes, tag: str | None, para: str | tuple[str, ...]) -> lis
             elif name == "tab" and parent == "r":  # a tab typed in the text, not a tab stop of the ruler
                 cur.append("\t")
         for child in reversed(node):
-            if tag is None and name in _HOLDS_TEXT and child.tail:
+            if holds and child.tail:
                 todo.append((child.tail, cur, name))
             todo.append((child, cur, name))
     return [t for t in ("".join(p) for p in out) if t.strip()]
