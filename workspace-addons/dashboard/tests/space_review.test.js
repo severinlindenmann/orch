@@ -116,6 +116,7 @@ test('the router: a #review link to a Space card opens it in that Space\'s Revie
 function ctxWith(files, over = {}, more = {}) {
   const c = ctx(over);
   Object.assign(c, {route:() => ({kind:'pulse'}), setInterval:() => 0, clearInterval(){}, Date, ...more});
+  c.window.addEventListener = () => {};
   for (const f of files) vm.runInContext(read(f), c);
   return c;
 }

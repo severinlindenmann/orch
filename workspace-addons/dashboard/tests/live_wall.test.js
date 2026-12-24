@@ -51,7 +51,7 @@ test('the summary line reads right: "1 needs you", "3 need you", "Nobody needs y
   assert.equal(wall.liveWallSummary(many, 1)[0].text, '3 need you');
   // the needs list behind it is read once per page state (summary and bands share it): at 10,000 tickets a second read per paint cost a third of the page time
   assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/orch_dashboard/web/pages/livewall.js'), 'utf8'),
-    /m\.state === st && m\.tickets === st\.tickets && m\.needs === st\.needs && m\.counts === st\.counts && m\.runs === st\.runs\) return m\.list;/);
+    /m\.state === st && m\.tickets === st\.tickets && m\.needs === st\.needs && m\.counts === st\.counts && m\.runs === st\.runs && m\.spaces === st\.spaces\) return m\.list;/);
   // ORCH-2149: the one number over fewer tiles (two things on one ticket) names both; equal numbers stay as they are
   assert.equal(wall.liveWallSummary(many, 5, 4)[0].text, '5 need you on 4 tickets');
   assert.equal(wall.liveWallSummary(many, 2, 1)[0].text, '3 need you on 1 ticket');
