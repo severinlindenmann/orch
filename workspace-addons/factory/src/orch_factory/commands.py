@@ -326,7 +326,7 @@ def listing(root):
     """Every order; one that cannot be read is listed with its problem instead of hiding the others."""
     store = Store(root)
     result = []
-    for t in orchcli.tickets(root):
+    for t in orchcli.own_tickets(root):
         if factory_ext(t).get("role") != "order":
             continue
         try:

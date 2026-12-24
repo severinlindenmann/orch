@@ -176,7 +176,7 @@ def decide(root, order, qid, answer, why):
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
         entry = next((e for e in authority.entries(store, ticket) if e["q"]["id"] == qid), None)
         if entry is None or entry["row"]["kind"] != "factory:stop":
             raise Refused("That is not a stop Factory asked you about.", "not_allowed")
