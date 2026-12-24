@@ -136,7 +136,8 @@ def note_text(body: dict, limit: int) -> str:
 def wrote(body) -> str | None:
     """ORCH-2458: who wrote a text another workspace sent, as it says itself (body.via, relay-api.md "Who
     wrote a text"): "person" or "helper"; None when it does not say (an older sender). A display hint only:
-    it decides whether Chat folds a long text, nothing else."""
+    it decides whether Chat folds a long text, and whether a text for no ticket stays a chat line (ORCH-5124).
+    Never a right."""
     via = body.get("via") if isinstance(body, dict) else None
     if via == "helper":
         return "helper"
@@ -156,6 +157,18 @@ def _sent_path(root: Path, log: tuple = SENT_LOG) -> Path | None:
 def _logs_lock(root: Path):
     """One writer at a time for the sent and not-sent logs: each is rewritten whole (ORCH-5122)."""
     return tickets._locked(root, "relay-sent")
+
+
+def _asks(text) -> bool:
+    """The words hold a question mark (one inside a web address does not count)."""
+    return re.search(r"[?？؟]", re.sub(r"https?://\S*[^\s?？؟.,;:!)\]>\"']", "", str(text or ""))) is not None
+
+
+def _after_theirs(root: Path, msg: dict) -> bool:
+    """That workspace wrote to us on this ticket already, or `msg` replies to a message of theirs."""
+    return bool(msg.get("reply_to")) or any(
+        p.get("from") == msg["to"] and p["ticket"] == msg["ticket"] for p in relay.pickups(root)
+    )
 
 
 def record_sent(root: Path, msg: dict) -> None:
@@ -181,9 +194,11 @@ def record_sent(root: Path, msg: dict) -> None:
         and "ticket" in entry
         and not {"update", "group"} & set(body)
         and not thanks.only_thanks(body.get("text"))  # ORCH-4720: nobody answers a thank-you
+        and (_asks(body.get("text")) or not _after_theirs(root, msg))
     ):
         # ORCH-2348: a text or file of ours to one workspace about a ticket: an answer is looked for (and the
         # person asked when none comes). Never a group copy or a status note, and no line from before this.
+        # ORCH-5079: nor a thank-you: after a message of theirs only one that asks something is watched.
         entry["watch"] = True
     if msg["type"] == "text" and str(msg["to"]).startswith("ws_") and not {"update", "group"} & set(body):
         # O-19 step 1 (owner, 28 Nov): the words as they were written. Chat shows a short line of a long
@@ -194,7 +209,9 @@ def record_sent(root: Path, msg: dict) -> None:
         with contextlib.suppress(
             Exception
         ):  # who wrote it: a helper's long text is shown short, a person's as written
-            entry["by"] = "helper" if tickets.current_actor().startswith("agent:") else "person"
+            # ORCH-5124: as the text itself says (body.via); the caller's own label only when it says nothing
+            said = wrote(body) or ("helper" if tickets.current_actor().startswith("agent:") else "person")
+            entry["by"] = said
     if (
         msg["type"] == "text"
         and str(msg["to"]).startswith("ws_")

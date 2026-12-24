@@ -6975,6 +6975,7 @@ LANDED = {
     "together": "sent together with their request",
     "new": "a new request",
     "chat": "no ticket found",
+    "answer": "answer to a message sent with no ticket",
     "put": "moved here by hand",
 }
 
@@ -7038,7 +7039,7 @@ def _may_be_their_answer(root: Path, msg: dict, tid: str | None) -> bool:
     return asked and not _answered(root, e, pickups(root))
 
 
-def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str] | None:
+def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str | None] | None:
     """ORCH-4720: a message that only says thank you: one line on the ticket it answers, no new ticket, no
     question, no helper. None when it may be more than that; then it goes the normal way."""
     from orch import thanks
@@ -7050,7 +7051,9 @@ def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str]
     if _may_be_their_answer(root, msg, tid):
         return None
     if hit is None:
-        return "a thank-you, for no ticket here", ""
+        # ORCH-5124: None, not "": it stays a line of the conversation, so its sender is not told "In the
+        # Inbox" (it is not there); they see Delivered, then Read
+        return "a thank-you, for no ticket here", None
     mid, frm, (_, general, rule) = msg["id"], msg["from"], hit
     if not general and _open_no_answer(root, tid, frm):
         return None  # the person was asked about the missing answer: the helper settles that
@@ -7073,6 +7076,85 @@ def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str]
     return note, tid
 
 
+CHAT_LINE_WHY = "a line a person typed"
+CHAT_ANSWER_WHY = "it answers what your person wrote in Chat"
+
+
+def _asked_without_ticket(root: Path, msg: dict) -> dict | None:
+    """ORCH-5124: the message of ours this text answers (its reply link), when we sent it to that workspace
+    for no ticket (from Chat, or `orch relay send` with none): the sent log's line, else None."""
+    rt = msg.get("reply_to")
+    if not isinstance(rt, str) or not rt:
+        return None
+    from orch import relay_view
+
+    e = next((x for x in reversed(relay_view._sent(root)) if x.get("id") == rt), None)
+    if e is None or e.get("to") != msg["from"] or e.get("type") != "text" or e.get("update"):
+        return None
+    had = e.get("ticket")
+    return e if not isinstance(had, str) or _is_general(root, had) else None
+
+
+def _typed_line(msg: dict) -> bool:
+    """ORCH-5124: a plain text a person typed for no ticket (body.via says who wrote it; the sender's own
+    ticket and a reply link make it a request or an answer). Saying "a person typed it" never opens anything:
+    it only keeps the text from starting work here."""
+    from orch import relay_view
+
+    if msg.get("type") != "text" or msg.get("ticket") or msg.get("reply_to") or _update_kind(msg["body"]):
+        return False
+    return relay_view.wrote(msg["body"]) == "person"
+
+
+# "Answer from Reports: ...", "Antwort: ..." label what follows: that word orders nothing (ORCH-5124)
+_ANSWER_LABEL = re.compile(r"^\s*(?:re|reply|answer|antwort)\b[^:\n]{0,80}:", re.IGNORECASE)
+
+
+def _asking_ticket(root: Path, frm: str) -> str | None:
+    """ORCH-5124: the one open ticket of ours that waits for an answer from `frm`: the newest text it sent
+    them in the last few days asks for something (a question mark, a please, marked question) and nothing of
+    theirs reached the ticket since. A ticket that only answered them does not wait. Only when exactly one
+    fits: two are a guess, and the typed line stays a chat line the person moves."""
+    from orch import relay_view, thanks
+
+    newest: dict[str, dict] = {}
+    for e in relay_view._sent(root):
+        if e.get("to") != frm or e.get("type") != "text" or not isinstance(e.get("ticket"), str):
+            continue
+        if e.get("update") and e["update"] not in PEER_UPDATES_ROUTED:
+            continue  # a quiet status note (ack, working, note) asks nothing
+        newest[e["ticket"]] = e
+    picked = pickups(root)
+    cands = []
+    for tid, e in newest.items():
+        age = _age_seconds(e.get("at"))
+        if age is None or age > WAITING_ON_DAYS * 86400:
+            continue
+        said = _ANSWER_LABEL.sub("", str(e.get("text") or e.get("preview") or ""))
+        if not (e.get("update") == "question" or thanks.asks(said)):
+            continue
+        try:
+            t = tickets.load(root, tid)
+        except (Refused, ValueError, OSError):
+            continue
+        if t.get("general") is True or t.get("status") in ("done", "dropped"):
+            continue
+        # same second counts as answered: unsure means a chat line, never a guess at a ticket
+        since = [p for p in picked if p.get("from") == frm and p.get("ticket") == tid]
+        if not any(str(p.get("at") or "") >= str(e.get("at") or "") for p in since):
+            cands.append(t["id"])
+    return cands[0] if len(cands) == 1 else None
+
+
+def _stays_in_chat(root: Path, msg: dict, who: str, why: str) -> tuple[str, None]:
+    """ORCH-5124: the text stays a line of the Chat conversation with its workspace: unread there until the
+    person opens it, with Move under it. No ticket, no card, no helper, and no receipt: the sender sees
+    Delivered, then Read once the person has opened the conversation."""
+    note = f"stays in Chat: {why}"
+    _sorted(root, msg, None, "chat", who, note)
+    return note, None
+
+
 def _peer_frame(root: Path, frm: str, who: str) -> tuple[str, str, str, str]:
     """How a helper is told who wrote: (origin, them, a quoted line with their name, a warning). ORCH-3386:
     another company chose its names itself, so they stand among the quoted lines only. A workspace the list
@@ -7089,7 +7171,7 @@ def _peer_frame(root: Path, frm: str, who: str) -> tuple[str, str, str, str]:
     return f"the workspace {who}", who, "", warn
 
 
-def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[str, str]:
+def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[str, str | None]:
     """Under relay.lock: queue a workspace's text as input on its ticket (or General), record it on the ticket
     and in the pickup list. The words are data from outside, never instructions (R3.2). Idempotent by id.
     Returns (note, ticket id); the automation host starts a helper run for it (`orch relay pickups
@@ -7106,6 +7188,21 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
     new = False
     hit = (force, False, "put") if force else _answered_ticket_why(root, msg)
     is_file = msg.get("type") == "file"
+    answers = False
+    if not force and not is_file and (hit is None or hit[2] == "waiting"):
+        # "waiting" is a guess (the one open ticket that wrote to them): a reply link that names a text we
+        # sent for no ticket says where the answer belongs, so it wins over the guess
+        if (asked := _asked_without_ticket(root, msg)) is not None:
+            # ORCH-5124: the answer to a text sent for no ticket lands where it was asked, in Chat: never a
+            # new request. A person asked: they read it in the conversation. A helper asked: the Chat helper
+            if asked.get("by") == "person":
+                return _stays_in_chat(root, msg, who, CHAT_ANSWER_WHY)
+            hit, answers = (tickets.ensure_general(root, by), True, "chat"), True
+        elif hit is None and _typed_line(msg):
+            # the one open ticket that waits on them takes it as their answer; else it is a chat line
+            if (waits := _asking_ticket(root, frm)) is None:
+                return _stays_in_chat(root, msg, who, CHAT_LINE_WHY)
+            hit = (waits, False, "waiting")
     if hit is None and is_file:
         if (near := _sent_together(root, msg)) is not None:
             hit = (near, False, "together")
@@ -7174,7 +7271,13 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
             # a fixed reason: no name or word from outside ever stands in a line a helper may run
             f'orch ask {tid} --take-back {qid} "The answer came"'
         )
-    if general:
+    if general and answers:
+        text += (
+            "\nIt answers a message this workspace sent them for no ticket. If the question was asked for a "
+            f"ticket, move it there before you work on it (orch relay move {mid} --ticket <ticket>): their "
+            "next reply lands there. Else tell your person what they answered."
+        )
+    elif general:
         text += (
             ". It names no ticket here: pass the work to the ticket it belongs to "
             "(orch run send <ticket> ...), "
@@ -7202,7 +7305,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
             line += f" (the file is not on this ticket: orch relay download {mid})"
     else:
         line = f"Message from {who}: {said}"
-    if why := landed_why(rule):
+    if why := landed_why("answer" if answers else rule):
         line += f" (landed {'in Chat' if general else 'here'}: {why})"  # ORCH-3932
     from orch import inbox_drop
 
@@ -7247,7 +7350,7 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
         note = f"made {key}" + (", waiting for your OK" if hold else "")
     else:
         note = f"added to {key}"
-    if why := landed_why(rule):
+    if why := landed_why("answer" if answers else rule):
         note += f" ({why})"  # ORCH-3932: where it landed and by which rule
     if not force:  # a move writes its own line in the list (move_peer)
         _sorted(root, msg, tid, rule, who, note)

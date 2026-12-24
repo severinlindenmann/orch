@@ -1067,7 +1067,7 @@ new MutationObserver(() => {
 
 // Workspace DMs are a separate layer, so group/Chat changes can merge independently.
 const chatDm = {contacts:[], threads:new Map(), pending:new Map(), loading:false, loaded:false, picker:null, error:false, lastFetch:-Infinity, timer:null,
-  lastPeek:-Infinity, peeking:false, quiet:false, want:null};
+  lastPeek:-Infinity, peeking:false, quiet:false, want:null, watch:null};
 // How often an open workspace thread looks for new texts (relay delivery is ~1 s; R8.3 wants the screen within 2 s).
 const CHAT_DM_POLL = 2000;
 const chatDmId = id => typeof id === 'string' && /^ws_[a-z0-9]{10}$/.test(id);
@@ -1105,7 +1105,16 @@ function chatDmUnread(c) {
   if (seen !== undefined && (!chatCount(c.unread) || c.last_at !== seen)) chatDmReadNow.delete(c.ws);
   return chatDmReadNow.has(c.ws) ? 0 : chatCount(c.unread);
 }
-const chatDmUnreadAll = () => { chatDmPeek(); return chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0); };
+const chatDmCount = () => chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0);
+const chatDmUnreadAll = () => { chatDmPeek(); const n = chatDmCount(); chatDmWatch(n); return n; };
+// ORCH-5723: a number that shows is looked at again every 5 s, so a conversation read on another open page or device
+// loses its number here too, without a click (it stayed for good on a page that had nothing else to draw). One timer,
+// only while a number shows: with none left it ends by itself and the look is the one a minute below again.
+const CHAT_DM_WATCH = 5000;
+function chatDmWatch(n) {
+  if (!n || chatDm.watch || snapshot || typeof setTimeout !== 'function') return;
+  chatDm.watch = setTimeout(() => { chatDm.watch = null; if (chatDmCount()) { chatDmPeek(true); chatDmWatch(1); } }, CHAT_DM_WATCH);
+}
 async function chatDmMarkRead(ws) {
   const c = chatDmContact(ws);
   if (snapshot || !c || !chatCount(c.unread) || chatDmReadNow.get(ws) === c.last_at) return;  // nothing new, or sent: no write
@@ -1115,10 +1124,10 @@ async function chatDmMarkRead(ws) {
 // The menu's Chat number away from the Chat page: one quiet look at the contacts, at most once a minute, never while
 // a look runs, the tab is hidden or nothing is connected (an empty answer ends the looks until Chat is opened).
 const CHAT_DM_PEEK = 60000;
-function chatDmPeek() {
+function chatDmPeek(now = false) {
   if (snapshot || chatDm.peeking || chatDm.quiet || typeof fetch !== 'function' || (typeof document === 'object' && document.hidden)) return;
   if (typeof route === 'function' && route().kind === 'chat') return;  // the Chat page reads the contacts itself
-  if (Date.now() - chatDm.lastPeek < CHAT_DM_PEEK) return;
+  if (!now && Date.now() - chatDm.lastPeek < CHAT_DM_PEEK) return;
   chatDm.lastPeek = Date.now(); chatDm.peeking = true;
   const before = chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0);
   fetch('/api/chat/contacts').then(r => r.ok ? r.json() : null).then(list => {
@@ -1342,11 +1351,11 @@ function chatDmAnswers(ws, m, byId) {
   return h('p', {className:'msg-state chat-answers', 'data-key':'message-' + m.id + '-answers'},
     h('a', {href:'#chat/' + ws + '/' + (ours.relay_id || ours.id)}, 'Answers your message' + (words ? ': ' + clean(words.length > 60 ? words.slice(0, 59) + '…' : words) : '')));
 }
-// ORCH-5122: a warning under a message can be a sentence ("Not sent: <why>"): it wraps beside its dot, not under it.
 function chatDmLine(m, prev, c, title, last, byId) {
   const who = chatDmWho(m, title), before = prev ? chatDmWho(prev, title) : null, at = m.shown_at || m.at, key = 'message-' + m.id;
   const grouped = before && before.name === who.name && Math.abs((Date.parse(at) || 0) - (Date.parse(prev.shown_at || prev.at) || 0)) < CHAT_GROUP_MS;
   const typed = m.by === 'you', status = m.status && typeof m.status.label === 'string' ? m.status : null, warn = status?.tone === 'warn';
+  // ORCH-5122: a warning under a message can be a sentence ("Not sent: <why>"): it wraps beside its dot, not under it.
   const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, 'Not sent. Check the connection.', chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
     : typed && m.state !== 'delivered' ? h('p', {className:'msg-state chat-delivery'}, 'Sending…')
     : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, warn ? h('span', {className:'grow'}, clean(status.label)) : clean(status.label),

@@ -436,3 +436,41 @@ test('ORCH-3017: our message shows Read, then Answered with a link to the reply;
   assert.match(view, /message-m_them000000000001-answers/);
   assert.doesNotMatch(view, /message-m_them000000000002-answers/);  // a reply to something unknown says nothing
 });
+test('ORCH-5723: a Chat number that shows is looked at again every 5 s, so a read on another page takes it away here', async () => {
+  const c = context(), looks = [], timers = [];
+  let now = 1000000, renders = 0, unread = 1;
+  c.Date = {now:() => now, parse:Date.parse};
+  c.route = () => ({kind:'home'});
+  c.document.hidden = false;
+  c.render = () => { renders += 1; };
+  c.setTimeout = (fn, ms) => { timers.push({fn, ms}); return timers.length; };
+  c.fetch = async url => { looks.push(url); return {ok:true, json:async () => [{ws:WS, name:'Home', unread, last_at:'2026-11-28T10:00:00Z'}]}; };
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  vm.runInContext("chatUi.open = 'chat'; Object.assign(chatDm.contacts[0], {unread:1, last_at:'2026-11-28T10:00:00Z'})", c);
+  assert.equal(c.chatBadge().children[0], 1); await settle();   // the menu is drawn: the look of the minute, and the watch
+  assert.equal(looks.length, 1);
+  assert.deepEqual(timers.map(t => t.ms), [5000], 'one timer while the number shows');
+  c.chatBadge(); c.chatBadge(); await settle();
+  assert.equal(timers.length, 1, 'drawing the menu again starts no second timer');
+  unread = 0;                                                    // the conversation was read on another page
+  now += 5000; timers[0].fn(); await settle();
+  assert.equal(looks.length, 2, 'the watch looks although the last look was under a minute ago');
+  assert.equal(renders, 1, 'the menu is drawn again');
+  assert.equal(c.chatBadge(), null, 'and the number is gone');
+  assert.equal(timers.length, 2, 'the timer set before the answer came is still to run');
+  now += 5000; timers[1].fn(); await settle();
+  assert.equal(looks.length, 2, 'no number: it looks no more');
+  assert.equal(timers.length, 2, 'and the watch has ended');
+  c.chatBadge(); await settle();
+  assert.equal(looks.length, 2, 'the look is the one a minute again');
+});
+test('ORCH-5723: no number, no watch', async () => {
+  const c = context(), timers = [];
+  c.route = () => ({kind:'home'});
+  c.document.hidden = false;
+  c.setTimeout = (fn, ms) => { timers.push(ms); return 1; };
+  vm.runInContext("chatUi.open = 'chat'", c);
+  assert.equal(c.chatBadge(), null);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.deepEqual(timers.filter(ms => ms === 5000), []);
+});
