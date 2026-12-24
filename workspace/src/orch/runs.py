@@ -3262,18 +3262,31 @@ def _prepared_by(root: Path, tid: str, run: str) -> bool:
     )
 
 
-def _prepare_end(root: Path, tid: str, run: str, rc: int, by: str) -> None:
+def _prepare_spent(root: Path, tid: str) -> float:
+    """What the ticket's conversations cost so far (dollars at list price); 0 when unknown. A prepare run
+    reads it before its first turn, so its end can tell its own cost from that of earlier runs."""
+    with contextlib.suppress(Exception):
+        from orch import usage
+
+        return float(usage.spend(root, [tickets.load(root, tid)]).get(tid, {}).get("cost") or 0)
+    return 0.0
+
+
+def _prepare_end(root: Path, tid: str, run: str, rc: int, by: str, spent: float = 0.0) -> None:
     """The prepare run ended: Prepared when the ticket is filled (description, done-when, estimate), else Not
-    prepared yet with the reason. Its conversation stays recorded on the ticket for Start (wrap did that)."""
+    prepared yet with the reason. Its conversation stays recorded on the ticket for Start (wrap did that).
+    `spent`: what the ticket's conversations had cost when this run began (_prepare_spent)."""
     with contextlib.suppress(Exception):
         t = tickets.load(root, tid)
         filled = bool(t.get("description") and t.get("done_when") and t.get("estimate"))
         if rc == 0 and filled:
             tickets.set_prepare(root, tid, "prepared", by, run=run)
             with contextlib.suppress(Exception):  # what it cost, for the line next to the switch (ORCH-3411)
-                from orch import prepare, usage
+                from orch import prepare
 
-                prepare.record_cost(root, usage.spend(root, [t]).get(tid, {}).get("cost"))
+                # this run alone: a ticket is prepared again after a failed run and after an answer to its
+                # question, and the earlier runs were counted then (ORCH-5520)
+                prepare.record_cost(root, _prepare_spent(root, tid) - spent)
         else:
             why = (
                 "the helper stopped with an error"
@@ -3651,6 +3664,7 @@ def _wrap(
     if not rec or rec["run"] != run:
         return 1
     set_process(root, tid, run, os.getpid())
+    spent = _prepare_spent(root, tid) if rec.get("prepare") else 0.0  # before its first turn (ORCH-5520)
     os.environ.pop("ORCH_ADDON", None)  # this wrapper's own lines are the run's, not an add-on's
     with contextlib.suppress(Exception):
         tickets.run_started(root, tid, run, name)
@@ -3786,7 +3800,7 @@ def _wrap(
             with contextlib.suppress(Exception):
                 crashstop.clear(root, tid)
         if rec.get("prepare"):  # marked before the claim goes, so a Start right after sees how it ended
-            _prepare_end(root, tid, run, rc, f"agent:{name}")
+            _prepare_end(root, tid, run, rc, f"agent:{name}", spent)
             starter = _start_pressed(root, tid) if rc == 0 else None
             # a person pressed Start meanwhile and Prepare ended well: the same conversation goes on into the
             # work. Anything else (an error, not Working) leaves the Start queued for a normal start.
