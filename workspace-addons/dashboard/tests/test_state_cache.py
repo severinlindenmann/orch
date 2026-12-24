@@ -655,6 +655,27 @@ def test_a_copy_kept_before_an_add_on_was_added_or_removed_is_never_served(ws):
     assert state_cache.read_saved(ws)["state"]["rev"] == "new"
 
 
+def test_a_copy_built_before_an_add_on_was_added_is_never_served(ws, monkeypatch):
+    """`orch addon add dashboard` starts the dashboard, and `orch addon add automation` comes while its first build
+    runs or before the copy is written: the copy has the old tabs, so it carries the add-ons of its build (e2e A8)."""
+    on = ws / ".orch" / "addons.json"
+    on.write_text(json.dumps({"active": {"dashboard": {}}}), encoding="utf-8")
+
+    def build(root, **k):
+        on.write_text(json.dumps({"active": {"dashboard": {}, "automation": {}}}), encoding="utf-8")
+        return {"tickets": [], "rev": "old", "addons": []}
+
+    monkeypatch.setattr(state_cache, "load_state", build)
+    cache = state_cache.StateCache(ws, "orch")
+    cache.get(request=False)
+    until = time.monotonic() + 5
+    while cache.saving and time.monotonic() < until:
+        time.sleep(0.01)
+    assert state_cache._saved_path(ws).is_file()
+    assert state_cache.read_saved(ws) is None
+    cache.close()
+
+
 def test_without_a_kept_copy_the_first_page_waits_for_the_warm_build(ws, monkeypatch):
     release, began = _held_build(monkeypatch, ws)
     cache = state_cache.StateCache(ws, "orch")
@@ -681,7 +702,9 @@ def test_the_copy_is_kept_at_most_once_a_minute_and_never_looks_like_a_change(ws
     from orch_dashboard import events
 
     writes = []
-    monkeypatch.setattr(state_cache, "write_saved", lambda root, state: writes.append(state["rev"]))
+    monkeypatch.setattr(
+        state_cache, "write_saved", lambda root, state, addons=None: writes.append(state["rev"])
+    )
     cache = state_cache.StateCache(ws, "orch")
     state = load_state(ws)
     cache._store(state, "a", began=time.monotonic())

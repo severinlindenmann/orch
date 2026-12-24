@@ -118,9 +118,16 @@ def read_saved(root: Path) -> dict | None:
     return {"state": doc["state"], "at": float(at)}
 
 
-def write_saved(root: Path, state: dict) -> None:
-    """Keep this copy for the next start (atomic: a new file in the same folder, then renamed over the old)."""
-    doc = {"code": _code_mark(), "addons": _addons_mark(root), "at": time.time(), "state": state}
+def write_saved(root: Path, state: dict, addons: list | None = None) -> None:
+    """Keep this copy for the next start (atomic: a new file in the same folder, then renamed over the old).
+    addons: _addons_mark from before the copy was built (None: now). An add-on added since then is not in the
+    copy, so the next start must see that it is old."""
+    doc = {
+        "code": _code_mark(),
+        "addons": _addons_mark(root) if addons is None else addons,
+        "at": time.time(),
+        "state": state,
+    }
     body = gzip.compress(json.dumps(doc).encode(), 1)
     path = _saved_path(root)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".last-state-", suffix=".tmp")  # not .json (see SAVED)
@@ -236,6 +243,7 @@ class StateCache:
     def _build(self):
         tickets: dict = {}
         sig = self._files_look(tickets)  # before the read: a change during the build makes the copy stale
+        addons = _addons_mark(self.root)  # before the read too: see write_saved
         began = time.monotonic()
         state = load_state(self.root, orch_bin=self.orch_bin, with_settings=True)
         self.took = time.monotonic() - began
@@ -243,7 +251,7 @@ class StateCache:
             self.looks[sig] = tickets  # the ticket files this build saw (see _tickets_same)
             while len(self.looks) > 4:
                 self.looks.pop(next(iter(self.looks)))
-        return state, sig, began
+        return state, sig, began, addons
 
     def _tickets_same(self, tickets: dict) -> bool:
         """(with the lock held) No ticket file and no run record changed since the stored copy's build: what
@@ -256,7 +264,7 @@ class StateCache:
         """How old the copy may get with a watcher and no change: SAFETY_AGE, longer after a costly build."""
         return max(SAFETY_AGE, SAFETY_COST * self.took)
 
-    def _store(self, state, sig, began=None, gen=None):
+    def _store(self, state, sig, began=None, addons=None, gen=None):
         with self.lock:
             if gen is not None and gen != self.gen:
                 return
@@ -269,7 +277,7 @@ class StateCache:
             gen = self.gen
             self.stored.notify_all()
         if began is not None:
-            self._save_soon(state)
+            self._save_soon(state, addons)
         if self.revisions is not None and hasattr(self.revisions, "publish"):
             self.revisions.publish(f"s{gen}-{sig or ''}")  # the pages fetch now, and get this copy
 
@@ -296,7 +304,7 @@ class StateCache:
                 self.saved = None  # stored or failed: a later request builds (or serves) this run's own copy
                 self.looking = False
 
-    def _save_soon(self, state):
+    def _save_soon(self, state, addons=None):
         """Keep a full build for the next start: the first at once, then at most every SAVE_EVERY seconds. Written by
         one thread at a time, never by the request that stored the copy; a newer copy waits for the next build."""
         if self.orch_bin is None:  # a snapshot or a test harness without orch: nothing to keep
@@ -309,7 +317,7 @@ class StateCache:
 
         def write():
             try:
-                write_saved(self.root, state)
+                write_saved(self.root, state, addons)
             except Exception:  # noqa: BLE001, S110 - a copy not kept only means the next first page waits
                 pass
             finally:
