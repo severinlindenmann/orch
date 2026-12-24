@@ -2,26 +2,31 @@
 
 An active add-on's `needs --json` row (contracts/needs.schema.json) with `"phone": true` goes to `phones` as
 one plain `text` message the first time its id is seen; the id carries the time the row started, so a row that
-cleared and came back is a new message. Read from the add-on's last saved answer (needs.py's cache, which Home
+cleared and came back is a new message, and a row that was only missing for a moment and is back with the same
+id is the same message (ORCH-5595). Read from the add-on's last saved answer (needs.py's cache, which Home
 and every `orch needs` keep fresh): an inbox pull never waits for an add-on; a saved answer older than
 needs.STALE_AFTER starts one background refresh for the next pull and is not sent from (it may be old).
 
 Sent only while the relay add-on is on and a phone is paired with this workspace; otherwise nothing is sent
 and nothing is remembered. The text is the row's title and text in plain words (never a command, a ticket
 title or a file). What was sent: .orch/secrets/needs-alerts.json, {row id: {id, at}}; a row gone from a fresh
-answer is forgotten. `sync` runs on every relay inbox pull (relay.sync_phone_views).
+answer gets `gone` (the time it was first missing) and is forgotten FORGET_AFTER later. `sync` runs on every relay inbox pull (relay.sync_phone_views).
 """
 
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import net, notify
 
 TEXT_MAX = 500
 PER_PASS = 3  # at most this many new texts per inbox pull
+# ORCH-5595: a sent row missing from a fresh answer is remembered this long. An add-on may leave a row out for
+# one answer and bring it back with the same id (Usage: one look that cannot read the numbers); forgetting it at
+# once sent the same text twice. A row that really starts anew has a new id, so this only bounds the file.
+FORGET_AFTER = timedelta(hours=24)
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -67,6 +72,32 @@ def rows(root: Path) -> tuple[list[dict], set[str]]:
     return out, fresh
 
 
+def _forget(sent: dict, live: set[str], fresh: set[str], now: datetime) -> bool:
+    """Mark what is gone from a fresh answer and drop it FORGET_AFTER later; back with the same id it is the same
+    row, so the phone does not hear it again. True when `sent` changed."""
+    changed = False
+    for k, v in list(sent.items()):
+        if not isinstance(v, dict):
+            sent.pop(k)
+        elif k in live:
+            if v.pop("gone", None) is None:
+                continue
+        elif k.split(":", 1)[0] not in fresh:
+            continue  # its add-on gave no fresh answer: nothing is known about the row
+        elif not isinstance(v.get("gone"), str):
+            v["gone"] = now.strftime(_TIME)
+        else:
+            try:
+                since = datetime.strptime(v["gone"], _TIME).replace(tzinfo=UTC)
+            except ValueError:
+                since = None
+            if since is not None and now - since < FORGET_AFTER:
+                continue
+            sent.pop(k)
+        changed = True
+    return changed
+
+
 def sync(root: Path, now: datetime | None = None) -> list[str]:
     """Send the marked rows the phone has not heard about. Nothing at all while the relay add-on is off or no
     phone is paired. Returns the sent message ids."""
@@ -80,11 +111,7 @@ def sync(root: Path, now: datetime | None = None) -> list[str]:
     sent = net.read_json(path, {})
     sent = sent if isinstance(sent, dict) else {}
     live = {r["id"] for r in found}
-    # gone from a fresh answer: when it comes back (a new id), the phone hears again
-    gone = [k for k in sent if k not in live and k.split(":", 1)[0] in fresh]
-    for k in gone:
-        sent.pop(k)
-    if gone:
+    if _forget(sent, live, fresh, now):
         net.write_json(path, sent, private=True)
     # ORCH-4150: a row kept off while its switch was off goes out once the switch is on again (still live)
     for k in [k for k, v in sent.items() if isinstance(v, dict) and v.get("held") == notify.SKIP]:
