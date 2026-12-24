@@ -7,9 +7,9 @@ import json
 
 import pytest
 
-from orch_monitor import act, cli, owned, rules, store, trycard
+from orch_monitor import act, cli, owned, rules, store, trycard, words
 
-from .test_engine import T0, P, make_env, tick
+from .test_engine import T0, P, make_env, smp, tick
 
 
 @pytest.fixture
@@ -160,6 +160,65 @@ def test_a_wider_rule_tries_then_asks_once_and_only_the_persons_yes_turns_it_on(
     tick(env, t + 60, procs=procs)
     assert store.find_rule(root, r["id"])["state"] == "trying"
     assert any("only the person turns on a wider rule" in a[2] for a in env["notices"] if a[0] == "log")
+
+
+def _dry_runs(env, capsys, monkeypatch, rule_id, procs, n=3):
+    """`orch monitor dry-run <id>` n times on a faked look at the computer; the last answer."""
+    from orch_monitor import loop, sample
+
+    monkeypatch.setattr(sample, "take", lambda: smp(T0, procs=procs))
+    monkeypatch.setattr(loop, "measure_folders", lambda *a, **k: env["mem"].folders)
+    for _ in range(n):
+        assert cli.main(["dry-run", rule_id, "--json"]) == 0
+    return json.loads(capsys.readouterr().out.strip().split("\n}\n")[-1])["dry_run"]
+
+
+def test_the_card_after_dry_runs_names_the_same_programs_as_a_try_run_of_the_loop(env, capsys, monkeypatch):
+    """ORCH-5537: a dry run counts as a try run but noted only the number of groups it looked at, so after three the
+    person's card said "1 program: programs" for a rule that would stop several Simulators."""
+    root, tid = env["root"], env["tid"]
+    r = add(capsys, "--any-ticket", "--pick", "all", "--keep", "0")
+    procs = sims(env)
+    out = _dry_runs(env, capsys, monkeypatch, r["id"], procs)
+    n = sum(len(x["would"]["stop"]) for x in out if x["hit"])
+    assert n > 1
+    dry = store.state(root)["rules"][r["id"]]["last_try"]
+    assert dry["dry_run"] and dry["count"] == n and dry["names"] == ["Simulator"] and dry["memory_gb"] > 0
+    tick(env, T0 + 60, procs=procs)  # three try runs are enough: the loop's next look puts the card on the ticket
+    qs = _questions(root, tid)
+    assert len(qs) == 1
+    line = f"{n} programs: Simulator ({words.gb(dry['memory_gb'])})"
+    assert line in " ".join([qs[0]["text"], *(qs[0].get("facts") or [])]), qs[0]
+    ten_minutes(env, procs, T0 + 120)  # the loop's own try run notes the same facts
+    by_loop = store.state(root)["rules"][r["id"]]["last_try"]
+    assert "dry_run" not in by_loop
+    assert {k: by_loop[k] for k in ("names", "count", "memory_gb")} == {k: dry[k] for k in ("names", "count", "memory_gb")}
+
+
+def test_a_dry_run_of_a_clean_rule_notes_the_folders_and_their_size(env, capsys, monkeypatch):
+    from types import SimpleNamespace
+
+    from orch_monitor import catalogue
+
+    assert cli.main(["rule", "add", "--watch", "folders:pytest-temp", "--when", "count>0", "--then", "clean",
+                     "--any-ticket", "--json"]) == 0  # fmt: skip
+    r = json.loads(capsys.readouterr().out)
+    assert r["state"] == "trying"
+    env["mem"].folders["pytest-temp"] = {"size_gb": 3.0, "count": 2, "can_go_gb": 3.0, "measured_at": T0}
+    cands = [SimpleNamespace(path=f"/tmp/pytest-{i}", size_bytes=int(1.5 * catalogue.GB)) for i in (1, 2)]
+    monkeypatch.setattr(catalogue, "find", lambda *a, **k: cands)
+    _dry_runs(env, capsys, monkeypatch, r["id"], [], n=1)
+    last = store.state(env["root"])["rules"][r["id"]]["last_try"]
+    assert (last["count"], last["gb"], last["entry"]) == (2, 3.0, "pytest-temp")
+    assert trycard._would(r, last)[0].startswith("2 folders of ") and trycard._would(r, last)[0].endswith("(3 GB)")
+
+
+def test_a_dry_run_that_would_stop_nothing_is_no_try_run(env, capsys, monkeypatch):
+    """As in the loop: the rule's level is met, but everything it would stop is kept (--keep): no try run counted."""
+    r = add(capsys, "--any-ticket", "--keep", "50")
+    out = _dry_runs(env, capsys, monkeypatch, r["id"], sims(env), n=1)
+    assert any(x["hit"] for x in out)
+    assert "tries" not in store.state(env["root"])["rules"].get(r["id"], {})
 
 
 def test_the_persons_yes_on_the_card_turns_the_rule_on(env, capsys):
