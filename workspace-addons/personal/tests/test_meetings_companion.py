@@ -466,7 +466,9 @@ def test_the_name_handed_over_is_the_one_looked_for(cli, ws, monkeypatch, compan
         assert name[39] == " " and len(handed) == 40 and handed.endswith(" ")
         # the way in's self-check renews the file with no name: the one kept stays as it was
         way = ws / ".orch" / "addons" / "personal" / "ways" / "companion"
-        subprocess.run([sys.executable, str(way / "check.py")], cwd=way, check=False, capture_output=True, timeout=30)
+        subprocess.run(
+            [sys.executable, str(way / "check.py")], cwd=way, check=False, capture_output=True, timeout=30
+        )
         assert json.loads((companion_home / "wanted" / f"{wid(ws)}.json").read_text())["name"] == handed
 
 
