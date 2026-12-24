@@ -20,9 +20,9 @@ BY_ORCH = "orch"
 # its text decides: "security" in a rule of the note or "part of a bigger plan" put 9 of 10 tickets on Opus.
 # Opus needs a fact of the plan: its kind of work is a draft or design, or many tasks are open. An epic is no
 # such fact (ORCH-5545): its helper only sets its tickets going, each of them gets its own helper and its own
-# pick (runs._epic_plan, ORCH-4721). What a program cannot see (security, a hard design, parts that hang together) the helper
-# judges once its plan is written (start_line) and moves the ticket up; so does orch after two
-# failures (tickets.move_up).
+# pick (runs._epic_plan, ORCH-4721). What a program cannot see (security, a hard design, parts that hang
+# together) the helper judges once its plan is written (start_line) and moves the ticket up; so does orch
+# after two failures (tickets.move_up).
 # PARTS open tasks are several parts: 7 of 10 tickets have 4 or fewer tasks, 1 in 12 has 8 or more.
 PARTS = 8
 SMALL_FIRST = "every ticket starts small; it moves up when the work turns hard"
@@ -74,7 +74,7 @@ def open_tasks(ticket: dict) -> int:
 def start_line(ticket: dict, rules: dict | None = None) -> str | None:
     """What a helper that starts on orch's small pick is told: judge your own plan, then move up or go on.
     None on Opus or Fable, for a person's choice or their rule for this kind of work (theirs stays), for
-    orch's own routine tickets, and for an epic (its helper writes no plan: it only sets its tickets going)."""
+    orch's own routine tickets, and for an epic (its helper writes no plan: it only sets tickets going)."""
     m = chosen(ticket)
     if ticket.get(HINT) == "small" or ticket.get("epic") is True or kind_of(ticket) in (rules or {}):
         return None

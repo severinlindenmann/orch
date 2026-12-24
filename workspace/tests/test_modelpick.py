@@ -44,7 +44,7 @@ _DRAFT = {"name": "draft", "by": "agent:x"}
         _t("Fix the label", checklist=_steps(modelpick.PARTS - 1)),
         _t("Fix the label", checklist=_steps(2, done=9, declined=3)),  # only open tasks count
         _t("Fix the label", epic=False),
-        # ORCH-5545: an epic's helper only sets its tickets going (each has its own helper), so it starts small
+        # ORCH-5545: an epic's helper only sets tickets going (each has its own helper), so it starts small
         _t("Fix the label", epic=True),
     ],
 )
