@@ -317,7 +317,7 @@ test('ORCH-5724: a number from other workspaces and a new answer show together, 
   away(c, 'home', '#home');
   vm.runInContext("chatDm.contacts = [{ws:'ws_abcdefghij', name:'Kitchen', unread:2, last_at:'2026-12-20T10:00:00Z'}]", Object.getPrototypeOf(c));
   const mark = c.chatBadge();
-  assert.equal(mark.attrs['aria-label'], 'New answer, 2 unread');
+  assert.equal(mark.attrs['aria-label'], '2 unread, New answer');
   assert.equal(nodes(mark, n => n.attrs?.className === 'chat-hist-dot').length, 1);
   assert.equal(nodes(mark, n => n.attrs?.className === 'count')[0].textContent, '2');
 });

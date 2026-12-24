@@ -464,7 +464,7 @@ chatBadge = function () {
   const count = hcBadgeWithoutAnswers();
   if (!chatNewAnswer()) return count;
   const dot = h('span', {className:'chat-hist-dot', role:'img', 'aria-label':'New answer'});
-  return count ? h('span', {className:'nav-marks', 'aria-label':'New answer, ' + count.textContent + ' unread'}, dot, count) : dot;
+  return count ? h('span', {className:'nav-marks', 'aria-label':count.textContent + ' unread, New answer'}, dot, count) : dot;
 };
 
 // ---------------------------------------------------------------- what the person does
