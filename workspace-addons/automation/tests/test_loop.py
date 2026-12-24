@@ -2,6 +2,7 @@ import contextlib
 import json
 import os
 import time
+from datetime import UTC, datetime
 
 from conftest import T, add_ticket, calls, runs_started
 
@@ -62,6 +63,17 @@ def test_busy_ticket_is_pending_not_second_agent(ws):
     assert s.tick(T(8)) == []  # no new run was started
     assert tk(ws, "t_wake003")["waiting_on"] is None  # the wait is over; the running agent has it
     assert s.watch == {} and s.tick(T(8, 5)) == []
+
+
+def test_a_woken_start_an_add_on_holds_keeps_its_new_wait_and_asks_nobody(ws):
+    """ORCH-4807: core put it in line; the ticket keeps saying why it waits and is not shown as Working."""
+    add_ticket(
+        ws, "t_wake005", status="waiting", waiting_on={"kind": "time", "until": "2026-11-04T08:00:00Z"}
+    )
+    (ws / "lined-t_wake005").write_text("")
+    assert Scheduler(ws).tick(T(8)) == []
+    t = tk(ws, "t_wake005")
+    assert t["status"] == "waiting" and t["waiting_on"]["hold"] == "monitor" and not t.get("questions")
 
 
 def test_done_ticket_not_woken(ws):
@@ -952,6 +964,27 @@ def test_limit_stop_waits_until_reset_then_starts_once(ws):
     ]  # once, even with the note still there
 
 
+def test_each_stopped_ticket_waits_for_its_own_account(ws):
+    """ORCH-4784: the Codex ticket waited for the weekly reset of Claude. Core is asked first: it may start a
+    ticket on another account at once."""
+    for tid in ("t_lim005", "t_lim006"):
+        add_ticket(ws, tid, status="active")
+        (ws / f"ended-{tid}").write_text("")
+    _limit_note(ws, [], T(10))
+    holds = {"claude|": {"until": T(20).timestamp()}, "codex|": {"until": T(10).timestamp()}}
+    noted = {"t_lim005": {"at": 0, "source": "claude|"}, "t_lim006": {"at": 0, "source": "codex|"}}
+    (ws / ".orch" / "run" / "limit-stop.json").write_text(json.dumps({"holds": holds, "tickets": noted}))
+    s = Scheduler(ws)
+    s.tick(T(9))
+    assert tk(ws, "t_lim005")["waiting_on"]["until"] == "2026-11-04T20:02:00Z"
+    assert tk(ws, "t_lim006")["waiting_on"]["until"] == "2026-11-04T10:02:00Z"
+    assert len(_wakes_calls(ws)) == 1
+    s.tick(T(9, 1))
+    assert len(_wakes_calls(ws)) == 1  # not on every pass
+    s.tick(T(9, 11))
+    assert len(_wakes_calls(ws)) == 2
+
+
 def test_limit_stop_untouched_while_paused_or_running_or_finished(ws):
     add_ticket(ws, "t_lim002", status="active")
     add_ticket(ws, "t_lim003", status="active")
@@ -1025,3 +1058,23 @@ def test_a_pass_that_cannot_have_its_turn_starts_nothing_and_says_so(ws, capsys,
         assert len(waits) == 2 and runs_started(ws) == [] and capsys.readouterr().out == ""
     Scheduler(ws).run_forever(once=True)  # the lock ended with its holder: the next pass starts the helper
     assert runs_started(ws) == ["t_wake2722"]
+
+
+def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkeypatch):
+    """ORCH-4845: with no wait due and also while paused, nobody opening the chat."""
+    from orch import chatkeys
+
+    store = tmp_path / "chat-keys"  # never the key store of this computer
+    store.mkdir(mode=0o700)
+    monkeypatch.setattr(chatkeys, "_dir", lambda root, create: store)
+    pw = "not-a-real-password-4845"
+    ref = chatkeys.keep(ws, "Test login", pw, until="2099-01-01T18:00")["id"]
+    kept = chatkeys.keep(ws, "Test key", pw + "-2", "key")["id"]
+    s = Scheduler(ws)
+    s.tick(T(8))
+    assert pw in (store / f"{ref}.json").read_text()
+    (ws / ".orch/run").mkdir(parents=True, exist_ok=True)
+    (ws / ".orch/run/paused.json").write_text(json.dumps({"by": "human:x", "at": "2026-11-04T08:00:00Z"}))
+    s.tick(datetime(2099, 1, 2, tzinfo=UTC))
+    assert pw not in (store / f"{ref}.json").read_text()
+    assert pw in (store / f"{kept}.json").read_text()

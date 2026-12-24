@@ -423,7 +423,8 @@ def test_cli_lists_tools(proj, run, monkeypatch):
     )
     code, out, _ = run("tools")
     assert code == 0
-    assert out.strip() == "Acme CLI (acme) 1.0.0, newer: 1.1.0. Update with Homebrew: orch tools update acme"
+    line = "Acme CLI (acme) 1.0.0, newer: 1.1.0. Update with Homebrew: orch tools update acme"
+    assert out.splitlines()[0] == line  # then the list's Next line (R2.7), see test_cli_third_round.py
     code, out, _ = run("tools", "list", "--json")
     assert json.loads(out)["updates"] == 1
 

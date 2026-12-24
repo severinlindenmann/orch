@@ -258,3 +258,38 @@ def test_undo_is_refused_once_the_ticket_started_and_secrets_stay_off_the_ticket
     with pytest.raises(Refused, match="started already"):
         chatlist.unmake(proj, one["chat"], by=ME)
     assert chatlist.chats(proj)[0]["made"]["id"] == made["id"]
+
+
+def _shown(proj):
+    return [c["id"] for c in chatlist.chats(proj)]
+
+
+def test_messages_after_a_delete_go_to_a_chat_the_list_shows(proj, run):
+    """ORCH-4845: a phone text, the helper's answer and orch's own line never land in a deleted chat."""
+    old = _say(run, "Old talk", "--new")["chat"]
+    cid = _say(run, "Plan the summer party", "--new")["chat"]
+    chatlist.delete(proj, cid, by=ME)
+    late = _answer(proj, "An answer to the deleted chat", reply_to=cid)  # the helper was still at work
+    phone = chat.record(proj, relay.new_id(), "you", "phone", "hello from the phone")
+    answer = _answer(proj, "Hello back", reply_to=phone["id"])
+    line = chat.record(proj, relay.new_id(), "orch", "orch", "The daily card")
+    fresh = late["chat"]
+    assert fresh not in (cid, old)  # one new chat, not the older talk about something else
+    assert [m["chat"] for m in (phone, answer, line)] == [fresh] * 3
+    assert _shown(proj) == [fresh, old]
+    assert [m["id"] for m in chatlist.messages(proj, fresh)["messages"]] == [
+        m["id"] for m in (late, phone, answer, line)
+    ]
+    assert _answer(proj, "And one more", reply_to=cid)["chat"] == fresh  # the same new chat every time
+
+
+def test_a_second_delete_starts_a_new_chat_and_undo_gets_its_messages_again(proj, run):
+    cid = _say(run, "First", "--new")["chat"]
+    chatlist.delete(proj, cid, by=ME)
+    two = chat.record(proj, relay.new_id(), "you", "phone", "two")["chat"]
+    chatlist.delete(proj, two, by=ME)
+    three = _answer(proj, "late", reply_to=cid)["chat"]
+    assert three not in (cid, two) and _shown(proj) == [three]
+    chatlist.delete(proj, cid, undo=True, by=ME)
+    assert _answer(proj, "back", reply_to=cid)["chat"] == cid
+    assert set(_shown(proj)) == {cid, three}

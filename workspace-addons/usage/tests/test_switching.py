@@ -9,7 +9,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from conftest import jrun, switcher_data
 
-from orch_usage import service, store, switching
+from orch_usage import cli as usage_cli
+from orch_usage import evenpace, page, service, store, switching
 from orch_usage.readers import SubscriptionUse
 
 T0 = datetime(2026, 11, 16, 18, 0, 0, tzinfo=UTC)
@@ -18,6 +19,12 @@ T0 = datetime(2026, 11, 16, 18, 0, 0, tzinfo=UTC)
 @pytest.fixture(autouse=True)
 def never_the_real_switcher(tmp_path, monkeypatch):
     monkeypatch.setenv("ORCH_USAGE_SWITCHER", str(tmp_path / "no-switcher-here"))
+
+
+@pytest.fixture(autouse=True)
+def the_order_is_the_persons(monkeypatch):
+    """These tests are about limits and switching in a set order; the order by itself: test_pace_order.py."""
+    monkeypatch.setattr(evenpace, "is_on", lambda root: False)
 
 
 def seed(cli):
@@ -57,7 +64,7 @@ def test_switching_is_off_until_turned_on_and_only_says_what_it_would_do(cli, sw
     assert [(h["what"], h["before"], h["after"]) for h in rows] == [
         ("would switch to TEAMCO", "first", "TEAMCO")
     ]
-    assert "5 hours 97% of 95%" in rows[0]["why"]
+    assert "5 hours 97%, stops at 95%" in rows[0]["why"]
 
 
 def test_without_the_switcher_it_shows_and_warns_only(cli, ws):
@@ -172,17 +179,101 @@ def test_an_account_left_early_is_not_taken_back_until_its_use_drops(cli, switch
     assert [h["after"] for h in usage_rows(ws)] == ["TEAMCO", "first"]
 
 
-def test_when_the_work_slows_down_the_first_account_is_taken_back(cli, switcher, ws):
+def leave_first_early(cli, switcher, ws):
+    """first works from 80 to 90 % of its 5 hours (stop 95) and is left at 300 s; TEAMCO reports no 5 hours."""
     seed(cli)
     jrun(cli, "switching", "on", "--by", "human:owner")
     switcher.use(first=(80.0, 50.0))
     switching.look(ws, at(0))
     switcher.use(first=(90.0, 50.0))
-    assert switching.look(ws, at(300))["did"] == "switched"
-    for s in range(330, 630, 30):  # TEAMCO's use stays flat for five minutes: the work slowed down
-        switching.look(ws, at(s))
-    assert switcher.active() == 3
-    assert switching.look(ws, at(630))["did"] == "switched" and switcher.active() == 1
+    assert switching.look(ws, at(300))["did"] == "switched" and switcher.active() == 3
+
+
+def helper_start(ws, t):
+    from orch_usage import routing
+
+    r = {"ticket": "t_aaaaaa", "ext": {}, "agent": "main-tool", "agents": ["main-tool"], "chosen": {}}
+    return routing.decide(ws, r, at=t)
+
+
+@pytest.mark.parametrize("starts", [False, True], ids=["loop-alone", "with-helper-starts"])
+@pytest.mark.parametrize("window", [True, False], ids=["other-has-5-hours", "other-has-only-a-week"])
+def test_an_account_left_near_its_stop_is_taken_back_when_its_window_starts_again(
+    cli, switcher, ws, window, starts, monkeypatch
+):
+    """ORCH-4830: 22 Dec, the login went back 30 minutes later with nothing changed, by a helper start."""
+    leave_first_early(cli, switcher, ws)
+    if not window:
+        real = switching.cswap.read
+
+        def only_a_week(*a, **kw):
+            found = real(*a, **kw)
+            for f in found:
+                if f.label == "TEAMCO":
+                    f.windows.pop("5h", None)
+            return found
+
+        monkeypatch.setattr(switching.cswap, "read", only_a_week)
+    for s in range(330, 300 + 45 * 60, 30):  # its use stays flat, long after the pace is forgotten
+        assert switching.look(ws, at(s))["did"] == "stay", s
+        if starts and s % 300 == 0:
+            assert helper_start(ws, at(s + 5))["account"] == "TEAMCO", s
+    assert switcher.changes() == ["enable 3", "switch 3"]
+    switcher.use(first=(0.0, 51.0))  # first's 5 hours started again
+    switcher.reset_5h(1, "2026-11-17T04:00:00+00:00")
+    switching.look(ws, at(3030))
+    if starts:  # the loop keeps the account a start just ran on (ORCH-3841); the next start goes by the order
+        assert helper_start(ws, at(3035))["account"] == "first"
+    assert switcher.active() == 1
+
+
+@pytest.mark.parametrize("how", ["time passed", "use dropped", "new stop"])
+def test_what_frees_an_account_left_near_its_stop(how):
+    from orch_usage.readers import Window
+
+    a = _acc("main", 1)
+    a["rule"]["limits"] = [{"value": 95, "unit": "%", "period": "5h"}]
+    reset = "2026-11-16T20:00:00+00:00"
+
+    def use(pct, active):
+        w = {"5h": Window(pct, reset)}
+        return SubscriptionUse(key=a["source"]["key"], label="main", slot=1, active=active, windows=w)
+
+    memory = {}
+    switching.note_left(memory, switching.judge(a, use(90.0, True), {"5h": 1.0}, 10), T0)
+
+    def back(pct=90.0, t=T0):
+        return switching.judge(a, use(pct, False), {}, 10, left=switching.live_left(memory, t))
+
+    kept = back(91.0)  # a helper still at work there: more use, not less
+    assert kept.under and kept.left and not kept.good and "left near its stop" in kept.why
+    if how == "time passed":
+        assert back(t=T0 + timedelta(hours=2)).good
+    elif how == "use dropped":
+        assert back(3.0).good
+    else:
+        a["rule"]["limits"][0]["value"] = 100
+        assert back().good
+
+
+def test_an_account_left_near_its_stop_still_takes_a_start_when_no_other_has_room(cli, switcher, ws):
+    from orch_usage import asking
+
+    leave_first_early(cli, switcher, ws)
+    t = at(300 + 40 * 60)
+    switcher.use(first=(90.0, 50.0), second=(93.0, 40.0), third=(95.0, 50.0))
+    assert asking.ask(ws, "helpers", at=t) == {"go": True, "account": "first"}
+    assert helper_start(ws, t)["account"] == "first" and switcher.active() == 1
+
+
+def test_after_the_loops_own_switch_the_kept_look_names_the_new_account(cli, switcher, ws):
+    """ORCH-4830: a helper start seconds later read the old account as in use and switched a second time."""
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    assert switching.look(ws, at(0))["did"] == "switched"
+    assert [f.label for f in switching.last_found(ws, at(5)) if f.active] == ["TEAMCO"]
+    assert helper_start(ws, at(5))["account"] == "TEAMCO"
+    assert switcher.changes() == ["enable 3", "switch 3"]
 
 
 def test_weekly_limit_counts_too_and_an_account_turned_off_is_skipped(cli, switcher, ws):
@@ -228,7 +319,7 @@ def test_every_account_at_its_limit_reaches_the_person_once_as_one_row(cli, swit
     (row,) = [r for r in switching.needs_rows(ws, at(150)) if r["id"] == first[0]]
     assert row["source"] == "usage" and row["ticket"] is None and row["tone"] == "bad"
     # the title is not said again in the text, and the hint has no brackets inside brackets
-    assert not row["text"].lower().startswith("every account is at or near")
+    assert not row["text"].lower().startswith("every account is full")
     assert "(" not in row["cli"]
     assert (
         row["actions"][0]["verb"] == "seen" and row["actions"][0]["target"] == f"all-at-limit:{row['since']}"
@@ -374,6 +465,131 @@ def test_a_failed_switch_and_a_full_house_show_in_list_and_status(cli, switcher,
     assert any("Could not switch to TEAMCO" in w for w in out["warnings"])
 
 
+LIMIT_WORDS = ("every account is full", "Every account is full")
+
+
+def _says_full(text) -> bool:
+    return any(w in (text if isinstance(text, str) else json.dumps(text)) for w in LIMIT_WORDS)
+
+
+def test_a_failed_switch_never_says_that_every_account_is_full(cli, switcher, ws):
+    """ORCH-4917: first is over its limit, the two others have room, but no switch works."""
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    switcher.use(first=(100.0, 50.0), second=(5.0, 20.0), third=(42.0, 61.0))
+    switcher.failing()
+    r = switching.look(ws, at(0))
+    assert r["did"] == "switch failed" and r["failed"] == ["TEAMCO", "second"]
+    r = switching.look(ws, at(30))  # both are left out now: still not "every account is at its limit"
+    assert r["did"] == "waiting to try again" and r["all_at_limit"] is False
+    assert usage_cli._look_text(r) == "Waiting to try TEAMCO and second again."
+    memory = switching._read(switching.memory_path(ws))
+    assert (
+        memory["all_at_limit"] is False and memory["last"]["why"] == "could not switch to TEAMCO and second"
+    )
+    assert page.build(usage_cli.gather(ws), ws).get("all_at_limit", False) is False
+    check = "Check that the account switcher works and that TEAMCO and second are still signed in."
+    for cmd in ("status", "list"):
+        _, out, _ = cli(cmd)
+        assert "Warning: Could not switch to TEAMCO" in out and check in out and not _says_full(out)
+    rows = usage_rows(ws)
+    assert [h["what"] for h in rows] == ["could not switch to TEAMCO", "could not switch to second"]
+    assert rows[0]["why"] == (
+        "first: 5 hours 100%, stops at 95%. Check that the account switcher works and that TEAMCO is still signed in."
+    )
+    assert not _says_full(rows) and not _says_full(switching.needs_rows(ws, at(30)))
+
+
+def test_a_failed_switch_while_the_account_in_use_still_has_room(cli, switcher, ws):
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    accounts = store.load(ws)["accounts"]
+    found = switching.cswap.read()
+    ids = {a["label"]: a["id"] for a in accounts}
+    active = next(f for f in found if f.active)
+    active.windows["5h"].pct = 94.0  # under its 95 %, but the pace reaches it
+    ch = switching.choose(accounts, found, {"5h": 1.0}, 10, frozenset({ids["TEAMCO"], ids["second"]}))
+    assert ch.target is ch.active and ch.all_at_limit is False
+    assert ch.why == "could not switch to TEAMCO and second; staying"
+
+
+def test_a_full_house_is_still_said_after_a_failed_switch(cli, switcher, ws):
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    switcher.failing()
+    switching.look(ws, at(0))
+    switcher.use(first=(97.0, 80.0), second=(93.0, 40.0), third=(95.0, 50.0))
+    assert switching.look(ws, at(30))["all_at_limit"] is True
+    assert switching._read(switching.memory_path(ws))["all_at_limit"] is True
+    assert _warn_ids(ws, 30) != []
+
+
+def test_numbers_that_cannot_be_read_end_the_full_warning(cli, switcher, ws, monkeypatch):
+    """ORCH-4917: the warning of an older look is no fact any more once the switcher's answer cannot be read."""
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    switcher.use(first=(97.0, 80.0), second=(93.0, 40.0), third=(95.0, 50.0))
+    switching.look(ws, at(0))
+    assert _says_full(cli("status")[1]) and _warn_ids(ws, 0)
+    read = switching.cswap.read
+
+    def broken(*a, **k):
+        raise switching.cswap.ReaderError("The account switcher's answer could not be read.")
+
+    monkeypatch.setattr(switching.cswap, "read", broken)
+    assert not _says_full(cli("list")[1])  # also before the loop looks again
+    assert switching.look(ws, at(30))["did"] == "nothing"
+    status = cli("status")[1]
+    assert not _says_full(status) and "nothing (The account switcher's answer could not be read.)" in status
+    model = page.build(usage_cli.gather(ws), ws)
+    assert not model.get("all_at_limit") and not _says_full([model["status"], model["warnings"]])
+    assert _warn_ids(ws, 30) == []
+    monkeypatch.setattr(switching.cswap, "read", read)
+    switching.look(ws, at(60))  # read again and still full: the same warning, not a second history line
+    assert _warn_ids(ws, 60) == [f"usage:all-at-limit:{switching._iso(at(0))}"]
+    assert len([h for h in usage_rows(ws) if h["what"].startswith("warning")]) == 1
+    assert "nothing" not in cli("status")[1]
+
+
+def test_no_account_yet_is_not_a_full_house(cli, switcher, ws):
+    """ORCH-5289: a new workspace knows no account; nothing is full, so Home and the history say nothing."""
+    ch = switching.choose([], [], {}, 10)
+    assert ch.target is None and ch.all_at_limit is False
+    switcher.no_accounts()
+    r = switching.look(ws, at(0))
+    assert r["did"] == "stay" and r["all_at_limit"] is False
+    assert _warn_ids(ws, 0) == [] and usage_rows(ws) == []
+    for words in ("list", "status"):
+        assert not _says_full(cli(words)[1])
+    out = cli("run", "--once")[1]
+    assert "No account is in use." in out and "None" not in out and not _says_full(out)
+
+
+def test_a_full_warning_goes_when_no_account_is_left(cli, switcher, ws):
+    """ORCH-5289: a warning an older look left ends at the next look; accounts that are full are still said."""
+    seed(cli)
+    switcher.use(first=(97.0, 80.0), second=(93.0, 40.0), third=(95.0, 50.0))
+    assert switching.look(ws, at(0))["all_at_limit"] is True and _warn_ids(ws, 0)
+    switcher.no_accounts()
+    switching.look(ws, at(30))
+    assert _warn_ids(ws, 30) == [] and not _says_full(cli("list")[1])
+
+
+def test_a_could_not_switch_line_goes_once_the_account_is_in_use(cli, switcher, ws):
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    switcher.failing()
+    switching.look(ws, at(0))
+    assert "Could not switch to TEAMCO" in cli("status")[1]
+    switcher.use(active=3)  # the person switched by hand
+    switching.look(ws, at(30))
+    out = cli("status")[1]
+    assert "Could not switch to TEAMCO" not in out and "that TEAMCO" not in out
+    assert store.find(store.load(ws)["accounts"], "TEAMCO")["id"] not in (
+        switching._read(switching.memory_path(ws)).get("failed") or {}
+    )
+
+
 def test_a_second_switcher_is_noted_tried_once_more_then_usage_stops_and_asks(cli, switcher, ws):
     """ORCH-591 / ORCH-612: another program switched back after every Usage switch (12 switches in 20 minutes).
     Usage writes the outside switch, switches away once more, then stops and asks once which rule should win."""
@@ -411,11 +627,11 @@ def test_answer_usage_wins_switches_again_and_asks_again_only_after_a_new_fight(
         switcher.use(active=1)
         switching.look(ws, at(120 * n))
     assert switching.held(ws)
-    code, out = jrun(cli, "act", "switching", "on", "--by", "human:owner")  # the button "Usage's limits win"
+    code, out = jrun(cli, "act", "switching", "on", "--by", "human:owner")  # the button "Usage's rules win"
     assert code == 0 and out["changed"] is True
     assert switching.needs_rows(ws) == []
     assert switching.look(ws, at(400))["did"] == "switched"
-    assert "switching again: Usage's limits win" in [h["what"] for h in store.history(ws)]
+    assert "switching again: Usage's rules win" in [h["what"] for h in store.history(ws)]
     switcher.use(active=1)  # the other program still runs: one more try, then ask again
     assert switching.look(ws, at(500))["did"] == "switched"
     switcher.use(active=1)
@@ -645,7 +861,7 @@ def test_an_account_with_only_a_weekly_limit_switches_early_at_90_percent_of_its
     other = SubscriptionUse(key="k_lindenmann", label="lindenmann", slot=2,
                             windows={"5h": Window(10.0), "week": Window(20.0)})  # fmt: skip
     c = switching.judge(accs[0], first, {}, 10)
-    assert c.under and not c.good and c.why == "5 hours 91%, switches early at 90%"
+    assert c.under and not c.good and c.why == "5 hours 91%, stops at 90%"
     ch = switching.choose(accs, [first, other], {}, 10)
     assert ch.target.account["label"] == "lindenmann" and not ch.all_at_limit
     # alone it is kept: past the early switch is not full

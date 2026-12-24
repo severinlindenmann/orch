@@ -13,16 +13,19 @@ import struct
 import sys
 import tarfile
 import tomllib
+import unicodedata
+import urllib.parse
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from orch import locks, macheld, net, secretscan, term
 from orch.errors import Refused
 
 MAGIC = b"OPF1"
-MAX_FILE = 100 * 1024 * 1024
+MAX_FILE = 100 * 1024 * 1024  # until the publish server said its own limit (file_limit)
 MAX_APP = 100 * 1024 * 1024
 NAME_RE = re.compile(r"^[a-z0-9-]{2,40}$")  # existing apps (stop, remove, ...)
 # a NEW app name also starts and ends with a letter or digit (it becomes part of a container image name)
@@ -49,6 +52,40 @@ def b64u_decode(text: str) -> bytes:
 NOTE_MAX = 280
 
 
+class Sealed:
+    """The OPF1 blob of `content`, encrypted piece by piece while it is sent, so a big file is in memory once,
+    not four times (ORCH-5204). It can be read again from the start (a retry): one key and IV over the same
+    bytes give the same blob. `net.call` sends it like any body that has `size`."""
+
+    PIECE = 1024 * 1024
+
+    def __init__(
+        self,
+        content: bytes,
+        name: str,
+        mime: str,
+        key: bytes | None = None,
+        iv: bytes | None = None,
+        note: str | None = None,
+    ):
+        self.content, self.key, self.iv = content, key or os.urandom(32), iv or os.urandom(12)
+        head = {"name": name, "type": mime, "size": len(content)}
+        if note:
+            head["note"] = note
+        header = json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
+        self.head = struct.pack(">I", len(header)) + header
+        self.size = len(MAGIC) + len(self.iv) + len(self.head) + len(content) + 16
+
+    def __iter__(self):
+        enc = Cipher(algorithms.AES(self.key), modes.GCM(self.iv)).encryptor()
+        enc.authenticate_additional_data(MAGIC)
+        yield MAGIC + self.iv + enc.update(self.head)
+        view = memoryview(self.content)
+        for at in range(0, len(view), self.PIECE):
+            yield enc.update(view[at : at + self.PIECE])
+        yield enc.finalize() + enc.tag
+
+
 def encrypt(
     content: bytes,
     name: str,
@@ -59,14 +96,8 @@ def encrypt(
 ):
     """Returns (blob, key). plaintext = u32 BE header length | header JSON | file bytes.
     `note` (optional, crypto.md) travels inside the ciphertext; the server never sees it."""
-    key = key or os.urandom(32)
-    iv = iv or os.urandom(12)
-    head = {"name": name, "type": mime, "size": len(content)}
-    if note:
-        head["note"] = note
-    header = json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
-    plain = struct.pack(">I", len(header)) + header + content
-    return MAGIC + iv + AESGCM(key).encrypt(iv, plain, MAGIC), key
+    sealed = Sealed(content, name, mime, key, iv, note)
+    return b"".join(sealed), sealed.key
 
 
 def decrypt(blob: bytes, key: bytes) -> tuple[dict, bytes]:
@@ -221,6 +252,34 @@ def whoami(root: Path) -> dict:
     skillrender.remember_rights(root, who)  # the skill lists what this workspace may share
     skillrender.refresh_skills(root)
     return who
+
+
+def file_limit(root: Path | None, size: int = 0) -> int:
+    """The biggest file, in bytes, the publish server takes: what it last said (max_file_mb of whoami). Asked
+    again only when `size` is over that, so a limit the server's owner raised counts at once (ORCH-5077)."""
+
+    def known() -> int:
+        cfg = net.read_json(net.secrets_dir(root) / "publish.json", {})
+        mb = cfg.get("max_file_mb") if isinstance(cfg, dict) else None
+        return mb * 1024 * 1024 if type(mb) is int and mb > 0 else MAX_FILE
+
+    if root is None:
+        return MAX_FILE
+    limit = known()
+    if size > limit:
+        try:
+            whoami(root)
+        except Refused:  # not connected or not reachable: what is known counts
+            return limit
+        limit = known()
+    return limit
+
+
+def _refuse_too_big(root: Path | None, size: int, what: str) -> None:
+    limit = file_limit(root, size)
+    if size > limit:
+        mb = limit // (1024 * 1024)
+        raise Refused(f"The {what} is bigger than {mb} MB, the server's limit. Share a smaller one.")
 
 
 def profile(root: Path, description: str | None, tags: list[str] | None) -> dict:
@@ -399,6 +458,7 @@ def _sync_ledger(root: Path, files: list, apps: list | None = None) -> None:
             "name": names.get(f["id"]) or f.get("name") or old.get("name"),
             "size": f.get("size", old.get("size")),
             "expires_at": f.get("expires_at"),
+            **({"raw": True} if f.get("raw") else {}),
         }
     last = led["synced_at"]
     try:
@@ -440,7 +500,7 @@ def local_files(root: Path) -> list:
             continue
         f = {"id": ident, "name": names.get(ident) or row.get("name"), "size": row.get("size", 0)}
         f["expires_at"] = row.get("expires_at")
-        for k in ("note", "ticket", "shared_at"):
+        for k in ("note", "ticket", "shared_at", "raw"):
             if row.get(k):
                 f[k] = row[k]
         if ident in keys:
@@ -617,8 +677,7 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
         raise Refused("The folder needs at least one .html page to be shared.")
     if len(files) > 2000:
         raise Refused("The folder has more than 2000 files.")
-    if sum(p.stat().st_size for _, p in files) > MAX_FILE:
-        raise Refused("The folder is bigger than 100 MB.")
+    _refuse_too_big(root, sum(p.stat().st_size for _, p in files), "folder")
     # ORCH-4021 (owner, R5.2): what is inside the files is not scanned; the names were, above
     datas = [p.read_bytes() for _, p in files]
     macheld.refuse_any(root, [(r, d) for (r, _), d in zip(files, datas, strict=True)])  # mac.md §2.1
@@ -669,13 +728,11 @@ def _file_content(root: Path, path: Path, shown: dict) -> tuple[bytes, str]:
     """Prepare the same bytes for checking and sharing (the name is scanned, the contents not: ORCH-4021)."""
     if path.is_dir():
         content, mime = bundle(path, shown, root), BUNDLE_TYPE
-        if len(content) > MAX_FILE:
-            raise Refused("The folder is bigger than 100 MB.")
+        _refuse_too_big(root, len(content), "folder")
     elif not path.is_file():
         raise Refused("No file or folder found. Give an existing path to check or share.")
-    elif path.stat().st_size > MAX_FILE:
-        raise Refused("The file is bigger than 100 MB.")
     else:
+        _refuse_too_big(root, path.stat().st_size, "file")
         content = path.read_bytes()
         scan_names(root, [], path.name)  # the name only: contents are not scanned (ORCH-4021, R5.2)
         macheld.refuse_if_held(root, content, path.name)  # mac.md §2.1: a file from This Mac never leaves
@@ -755,13 +812,13 @@ def share_file(
         preview = "on"
     if replace:
         # same key, so the link keeps working; a fresh random IV for the new content
-        blob, key = encrypt(content, name, mime, key=key, note=note)
+        blob = Sealed(content, name, mime, key=key, note=note)
         res = _api(root, "PUT", f"/v1/files/{replace}?size={len(content)}", blob)
     else:
         q = _life(days, permanent)
-        blob, key = encrypt(content, name, mime, note=note)
+        blob = Sealed(content, name, mime, note=note)
         res = _api(root, "POST", "/v1/files" + (f"?{q}&" if q else "?") + f"size={len(content)}", blob)
-    k = b64u(key)
+    k = b64u(blob.key)
     keys = net.read_json(_keys_path(root), {})
     keys[res["id"]] = k
     net.write_json(_keys_path(root), keys, True)
@@ -790,6 +847,74 @@ def share_file(
     else:
         mode = preview if preview in linkpreview.MODES else None
         res["preview"] = linkpreview.send(root, _cfg(root), res["id"], path, content, mode, said)
+    return res
+
+
+RAW_HOURS = 168  # a plain link lives 7 days at most
+RAW_WORDS = "Not encrypted: anyone with the link can download it, and the publish server can read it."
+
+
+def plain_url(base: str, ident: str, name: str) -> str:
+    """The address of a plain download link: it ends in the file's name (contracts/publish-api.md)."""
+    return f"{base.rstrip('/')}/d/{ident}/{urllib.parse.quote(name, safe='')}"
+
+
+def share_raw(
+    root: Path, path: Path, hours: int | None, ticket: str | None = None, yes: bool = False
+) -> dict:
+    """ORCH-5069: one file as it is, not encrypted, behind a plain link a program can fetch (a print shop).
+    Needs the right `raw` from the publish admin and `yes`: the person agreed to share
+    this very file openly."""
+    hours = 24 if hours is None else hours
+    if not 1 <= hours <= RAW_HOURS:
+        raise Refused(f"--hours must be between 1 and {RAW_HOURS}.")
+    if path.is_dir():
+        raise Refused("A plain link holds one file, not a folder. Share the files one by one.")
+    if not path.is_file():
+        raise Refused("No file found. Give the path of an existing file to share.")
+    tid = _ticket_of(root, ticket, path)
+    # the same checks as for an encrypted file: the name, files that are never shared, files from This Mac
+    scan_names(root, [], path.name)
+    if why := _left_out_why(root, path):
+        raise Refused(left_out_words(why))
+    if not yes:
+        raise Refused(
+            f"Nothing was shared. {path.name} would get a plain link for {hours} hours. "
+            f"{RAW_WORDS} Ask the person first, with the name of every file, then run it again with --yes."
+        )
+    who = _api(root, "GET", "/v1/whoami")
+    cap = who.get("raw_max_mb") if isinstance(who, dict) else None
+    if not isinstance(cap, int):
+        raise Refused("This publish server can't make plain links yet. Its admin has to update it first.")
+    if not (who.get("rights") or {}).get("raw"):
+        raise Refused(
+            "Plain links are off for this workspace. The publish admin can turn on "
+            "“Plain download links” for it."
+        )
+    if path.stat().st_size > cap * 1024 * 1024:
+        raise Refused(f"The file is bigger than {cap} MB.")
+    content = path.read_bytes()
+    if not content:
+        raise Refused("The file is empty.")
+    macheld.refuse_if_held(root, content, path.name)
+    name = unicodedata.normalize("NFC", path.name)
+    q = urllib.parse.urlencode({"name": name, "hours": hours})
+    # the server answers after it stored the whole file: more time than a small call
+    res = _api(root, "POST", f"/v1/files/raw?{q}", content, timeout=600)
+    names = net.read_json(_names_path(root), {})
+    names[res["id"]] = name
+    net.write_json(_names_path(root), names, True)
+    _remember(
+        root,
+        res["id"],
+        name=name,
+        size=res.get("size", len(content)),
+        expires_at=res.get("expires_at"),
+        ticket=tid,
+        shared_at=_now_iso(),
+        raw=True,
+    )
+    res["name"], res["link"] = name, res["url"]
     return res
 
 
@@ -1008,7 +1133,14 @@ def view(root: Path) -> dict:
             else (f"Shared {net.when(f['shared_at'])}, an older copy" if older else "No note")
         )
         pinned = ("file", f["id"]) in marks
-        detail = [{"label": "Note", "value": f"“{note}”" if note else "No note"}]
+        plain = f.get("raw") is True
+        if plain and not note:
+            about = "Plain link"
+        detail = (
+            [{"label": "Who can open it", "value": "Anyone with the link, not encrypted"}]
+            if plain
+            else [{"label": "Note", "value": f"“{note}”" if note else "No note"}]
+        )
         if ticket:
             detail.append({"label": "Ticket", "value": ticket})
         if f.get("shared_at"):
@@ -1030,7 +1162,14 @@ def view(root: Path) -> dict:
                     "detail": detail,
                     "actions": [
                         {"label": "Copy link", "action": {"op": "link.copy", "args": {"id": f["id"]}}},
-                        {"label": "Extend", "action": {"op": "link.extend", "args": {"id": f["id"]}}},
+                        # the end of a plain link is fixed (ORCH-5069)
+                        *(
+                            []
+                            if plain
+                            else [
+                                {"label": "Extend", "action": {"op": "link.extend", "args": {"id": f["id"]}}}
+                            ]
+                        ),
                         _pin_action("link", "id", f["id"], pinned),
                         *([_preview_action(f["id"])] if f.get("preview") else []),
                         {
