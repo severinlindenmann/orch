@@ -3,8 +3,9 @@ tool, model and account to use, or whether the start should wait (contracts/befo
 
 The core names no add-on. Without such an add-on nothing is called and a start is exactly as before. An
 add-on that does not answer in time, fails or answers something else leaves the start as it is, with one
-note. A person's own choice (the tool given for this start, a model a person set on the ticket) is never
-changed by an answer.
+note; while the setting its manifest names (`before_start_required`) is on, no answer means wait instead
+(ORCH-5454). A person's own choice (the tool given for this start, a model a person set on the ticket) is
+never changed by an answer.
 """
 
 from __future__ import annotations
@@ -15,9 +16,10 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
-from orch import addons, history, tickets
+from orch import addons, config, history, tickets
 
 TIMEOUT = 15.0  # seconds; an add-on may switch an account before it answers
 MAX_OUT = 64 * 1024
@@ -112,6 +114,24 @@ def _ask(root: Path, name: str, m: dict, req: dict) -> dict | None:
     return data
 
 
+def must_answer(root: Path, name: str, m: dict) -> bool:
+    """The add-on's own switch (`[<name>] <before_start_required> = true` in .orch/config.toml) is on: a start
+    waits when it does not answer. A file that cannot be read as TOML but names the switch counts as on, so a
+    typing mistake never lets a start through."""
+    key = m.get("before_start_required")
+    if not key:
+        return False
+    try:
+        raw = config.path(root).read_bytes()
+    except OSError:
+        return False
+    try:
+        table = tomllib.loads(raw.decode("utf-8-sig")).get(name)
+    except ValueError:  # not TOML, or not UTF-8
+        return key.encode() in raw
+    return isinstance(table, dict) and table.get(key) is True
+
+
 def ask(
     root: Path,
     tid: str,
@@ -139,6 +159,10 @@ def ask(
     for name, m in names.items():
         ans = _ask(root, name, m, req)
         if ans is None:
+            # a start on an API key already has its account: no answer never holds it (nor ends a running one)
+            if credit is None and must_answer(root, name, m):
+                why = f"{name} did not answer, and no helper starts here without its answer."
+                raise Wait(name, why, None)
             notes.append(f"{name} did not answer before the start; the helper starts as usual.")
             continue
         say = _clean(ans.get("say"), SAY_MAX)
