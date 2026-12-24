@@ -41,6 +41,13 @@ def disk_full(e: BaseException) -> Refused | None:
     error. For the edges that answer a person: the writers just raise, their temp files and locks go first."""
     if not isinstance(e, OSError):
         return None
+    if str(e.strerror or "").startswith(
+        "No usable temporary directory"
+    ):  # Python found no folder to write in
+        return Refused(
+            "orch could not write a temporary file in any folder. The disk is probably full: free some space "
+            "(empty the trash, delete large files you no longer need), then try again."
+        )
     if e.errno not in _DISK_FULL and getattr(e, "winerror", None) not in _DISK_FULL_WINDOWS:
         return None
     return Refused(
