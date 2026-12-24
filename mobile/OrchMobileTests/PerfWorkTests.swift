@@ -246,6 +246,7 @@ final class PerfWorkTests: XCTestCase {
         let restart = try await work("j_cold_start_from_snapshot") {
             let again = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
                                  speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            await again.restored()
             XCTAssertEqual(again.messages.count, m.messages.count, "every kept message is shown at once")
             XCTAssertEqual(again.questions.count, Self.questionCount, "every kept question is shown at once")
         }
@@ -311,22 +312,28 @@ final class PerfWorkTests: XCTestCase {
         print("PERF3300 file_kb=\(((try? Data(contentsOf: url))?.count ?? 0) / 1024)")
 
         var kept: AppModel?
-        _ = await mainMs("start") {
+        let start = await mainMs("start") {
             kept = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
                             speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            await kept!.restored()
         }
         let again = try XCTUnwrap(kept)
-        _ = await mainMs("first_list") { _ = again.workspaceSummaries }
+        let first = await mainMs("first_list") { _ = again.workspaceSummaries }
         let at = SharedISO.iso.string(from: Date())
         let raw = try JSONDecoder().decode(JSONValue.self, from: JSONSerialization.data(withJSONObject: [
             "schema": "orch.msg/2", "id": "m_live1", "from": wsId(0), "to": "person", "chat": V2.chatId(workspace: wsId(0), ticket: "t_feed3"),
             "created_at": at, "kind": "message", "subtype": "update", "ticket": ["id": "t_feed3", "key": "PW-3", "owner": wsId(0)],
             "summary": "One new message", "body": ["update": ["kind": "note", "title": "Note"]]] as [String: Any]))
-        _ = await mainMs("one_message") {
+        let one = await mainMs("one_message") {
             again.queueLive(PhoneItem(message: raw, workspaceName: "Perf workspace 0")); again.flushLive(); _ = again.workspaceSummaries
         }
         XCTAssertNotNil(again.v2.notes["m_live1"])
-        print("PERF3300 tickets_kept=\(again.v2.tickets.count)")
+        again.persistSnapshotNow(); LocalSnapshotStore.flush(at: url)
+        print("PERF3300 tickets_kept=\(again.v2.tickets.count) lines=\(again.v2.old?.count ?? 0) file_kb=\(((try? Data(contentsOf: url))?.count ?? 0) / 1024)")
+        XCTAssertEqual(again.v2.tickets.count, 200, "the 100 open tickets and the newest 100 finished ones")
+        XCTAssertEqual(again.v2.old?.count, 3100, "a line of every other one, for search and open")
+        // CPU time of the main thread, about three times what the CI Macs needed (numbers in the pull request)
+        XCTAssertLessThan(start, 400); XCTAssertLessThan(first, 400); XCTAssertLessThan(one, 400)
     }
 
     // MARK: the logger's own rules (no device needed)

@@ -296,7 +296,8 @@ struct GroupTaskView: View {
     let group: PhoneGroup
     var body: some View {
         let name = group.name(of: task.ws)
-        let target = GroupRoomRules.openTarget(task: task, workspaces: model.workspaces, tickets: model.tickets, updates: model.updates)
+        let target = GroupRoomRules.openTarget(task: task, workspaces: model.workspaces,
+                                               tickets: task.ticket.flatMap { model.ticket(task.ws, $0) }.map { [$0] } ?? [], updates: model.updates)
         VStack(alignment: .leading, spacing: 10) {
             HStack { GroupMemberBadge(group: group, ws: task.ws, size: 32); group.memberText(task.ws, prefix: "Task for ").themeFont(13).foregroundStyle(Theme.muted) }
             if let heading = GroupRoomRules.taskHeading(target: target) {

@@ -44,6 +44,7 @@ extension AppModel {
     /// One pull at a time (ORCH-4237): the refresh, a ticket opening and a decision each pulled, two pulls started
     /// from the same fold, and the later end put an older fold back (cards appeared, vanished and came back).
     private func loadItems() async {
+        await restored()   // the pull goes on from the kept cursor
         await feedFlight.run { [weak self] in await self?.loadItemsPass() }
     }
 
@@ -107,7 +108,7 @@ extension AppModel {
         }
         guard generation == dataGeneration else { return true }
         feedCursor = cursor
-        var fold = restart ? V2Fold() : v2
+        var fold = restart ? V2Fold(keepingOldOf: v2) : v2
         for m in items { fold.apply(m) }
         settle(fold)
         return true
@@ -120,7 +121,35 @@ extension AppModel {
             if let r = fold.requests[id], let v = r.state?.value, v != "open", v != "read" { setV2Pending(id, nil) }
             if let g = fold.grants[id], g.takenBackAt != nil { setV2Pending(id, nil) }
         }
-        setV2(fold)
+        setV2(tidied(fold))
+    }
+
+    /// ORCH-5789: once an hour, or after many new tickets (a feed read again), old ones go; one that something waits on
+    /// again (a new question, a text not sent yet) comes back.
+    private func tidied(_ f: V2Fold) -> V2Fold {
+        let due = f.tickets.count > feedTidied.tickets + FeedKeep.doneMax || Date().timeIntervalSince(feedTidied.at) > 3600
+        guard due || f.old != nil else { return f }
+        var f = f
+        let needed = FeedKeep.needed(questions: questions, answers: answers, messages: messages, waiting: waitingTickets)
+        for key in needed where f.old?[key] != nil { f.bringBack(key) }
+        if due { f.forgetOld(needed: needed); feedTidied = (Date(), f.tickets.count) }
+        return f
+    }
+
+    /// Tickets with something of this phone's that has not left yet.
+    var waitingTickets: Set<String> { Set(outbox.items.compactMap { o in o.ticket.map { o.workspace + "|" + $0 } }) }
+
+    /// The person opened a ticket: a forgotten one comes back at once (its page is asked for next), and a finished one
+    /// stays for the coming days.
+    func keepOpened(workspace: String, ticket: String) {
+        let key = workspace + "|" + ticket, now = Date()
+        let day = FeedKeep.iso(daysAgo: 1, now)
+        guard v2.old?[key] != nil || (v2.tickets[key].map { $0.at < day } == true && (v2.opened?[key] ?? "") < day
+                                      && self.ticket(workspace, ticket)?.status == .done) else { return }
+        var f = v2
+        f.bringBack(key)
+        f.opened = (f.opened ?? [:]).merging([key: V2.now(now)]) { $1 }
+        setV2(f)
     }
 
     /// The live stream while the app is open (relay-api.md: the phone may use push plus `/v1/feed`; the stream makes
@@ -136,6 +165,7 @@ extension AppModel {
             guard feedState == true else {
                 try? await Task.sleep(for: .seconds(10)); failures += 1; continue   // the first pull decides
             }
+            await restored()
             // ORCH-3535 (issue 4459): a pull still running sets the cursor at its end; the stream goes on from there
             // instead of reading the same rows a second time
             if feedPulling { try? await Task.sleep(for: .seconds(1)); continue }
