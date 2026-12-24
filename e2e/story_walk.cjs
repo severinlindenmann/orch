@@ -40,7 +40,8 @@ async function signIn(browser, key) {
   const ctx = await browser.newContext(PHONE ? { viewport: VIEW, isMobile: true, hasTouch: true } : { viewport: VIEW });
   const page = await ctx.newPage();
   page.on('console', m => { if (m.type() === 'error') fault(`console error in ${w.name} at ${hashOf(page)}: ${m.text().slice(0, 240)}`); });
-  page.on('pageerror', e => fault(`page error in ${w.name} at ${hashOf(page)}: ${String(e).slice(0, 240)}`));
+  // with the place in the code (the first line of the stack that names a file), so the fault says what to fix
+  page.on('pageerror', e => fault(`page error in ${w.name} at ${hashOf(page)}: ${String(e).slice(0, 240)}${where(e)}`));
   page.on('requestfinished', async r => {
     try {
       if (!r.url().endsWith('/api/act')) return;
@@ -53,6 +54,7 @@ async function signIn(browser, key) {
   await sleep(1000);
   return { page, ctx, w };
 }
+const where = e => { const m = /\(?(?:https?:\/\/[^/\s]+)?\/([^\s()]+:\d+):\d+\)?/.exec(String(e && e.stack || '')); return m ? ` (${m[1]})` : ''; };
 const hashOf = page => { try { return new URL(page.url()).hash || '#'; } catch (_) { return '?'; } };
 
 async function go(page, hash, wait = 1500) {
