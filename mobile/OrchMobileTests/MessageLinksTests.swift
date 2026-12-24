@@ -21,10 +21,14 @@ final class MessageLinksTests: XCTestCase {
 
     func testTheShortLineOfALongMessageHoldsNoCutAddress() throws {
         for c in try cases() where c.text.count > MessageFold.summaryLimit {
-            let f = try XCTUnwrap(MessageFold.fold(c.text), c.name)
-            XCTAssertEqual(links(f.summary), [], c.name)
-            XCTAssertFalse(f.summary.contains("https://"), c.name)
-            XCTAssertTrue(f.summary.hasSuffix("tell me what is missing there:…"), f.summary)
+            let short = MessageFold.firstLineSummary(c.text)
+            XCTAssertEqual(links(short), [], c.name)
+            XCTAssertFalse(short.contains("https://"), c.name)
+            XCTAssertTrue(short.hasSuffix("tell me what is missing there:…"), short)
+            // this long a message is still shown whole (320 characters); with more text it folds to that short line
+            XCTAssertNil(MessageFold.fold(c.text), c.name)
+            let longer = c.text + String(repeating: "\nMore words about it.", count: 10)
+            XCTAssertEqual(try XCTUnwrap(MessageFold.fold(longer), c.name).summary, short, c.name)
         }
         XCTAssertEqual(MessageFold.firstLineSummary("https://example.com/" + String(repeating: "a", count: 400)), "link…")
         XCTAssertEqual(MessageFold.firstLineSummary("https://example.com/a " + String(repeating: "b", count: 400)).count, 200, "cut as before")
