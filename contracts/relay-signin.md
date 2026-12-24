@@ -68,7 +68,7 @@ A person can hide a workspace from their own list. The relay keeps it per person
 - The pages send `Referrer-Policy: same-origin` (so browsers send `Origin` on the form posts, which the relay
   checks exactly), no-store, and `frame-ancestors 'none'`.
 - `GET /signin/setup` (token in the fragment): set a password (≥ 12 characters), scan the authenticator, type the
-  first code, save ten recovery codes; then optionally "Also sign in with <provider>" (`POST /signin/setup/with/<provider>`, Origin checked and the
+  first code, save ten recovery codes; The page sends `{token, mark}` to `POST /signin/setup/start` (`mark`: 16 random bytes as hex, kept in the tab): the same link and mark get the same authenticator key, any other opener another one; then optionally "Also sign in with <provider>" (`POST /signin/setup/with/<provider>`, Origin checked and the
   15-minute setup cookie needed; links `(issuer, subject)`).
 
 **What the switches cover in "Your workspaces" (ORCH-4842).** `GET /app/places` lists every right by name and
