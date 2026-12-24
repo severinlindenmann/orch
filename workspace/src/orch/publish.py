@@ -815,6 +815,30 @@ def _drop(path: Path, ident: str) -> None:
         net.write_json(path, d, True)
 
 
+def _save_token(root: Path, name: str, res: dict) -> dict:
+    """After the server made or dropped an app's private link: keep that on this computer, and give the saved
+    links. The change is done by now, so a file that is held never fails the call: a new link that can't be
+    saved is still given, with a line that says so."""
+    new = res.get("view_token")
+    try:
+        tokens = _read_to_change(_tokens_path(root))
+    except _Held:
+        if not new:
+            return net.read_json(_tokens_path(root), {})
+        print(
+            f"The change was made, but the private link of {name} could not be saved: another program is "
+            "using view-tokens.json. Keep the link shown here.",
+            file=sys.stderr,
+        )
+        return {name: new}
+    if new:
+        tokens[name] = new
+        net.write_json(_tokens_path(root), tokens, True)
+    elif res.get("auth") is False and tokens.pop(name, None) is not None:
+        net.write_json(_tokens_path(root), tokens, True)
+    return tokens
+
+
 def share_file(
     root: Path,
     path: Path,
@@ -861,7 +885,7 @@ def share_file(
     name = path.resolve().name if path.is_dir() else path.name
     _must_be_free(root, _keys_path, _names_path, _ledger_path)  # before anything is uploaded
     if preview is None and replace:  # what was chosen for this link stays: off, the first page, a mosaic
-        preview = _ledger(root)["files"].get(replace, {}).get("preview")
+        preview = _ledger(root, to_change=True)["files"].get(replace, {}).get("preview")
         if preview == "off" and said:  # a text was asked for: on again
             preview = "on"
     keep = preview or "on"
@@ -881,17 +905,16 @@ def share_file(
     try:
         _keep(_keys_path(root), res["id"], k)
     except _Held as e:
-        if replace:  # the link keeps its key, which is the one already saved
-            raise
-        # a link nobody can open again is worse than no link: the upload is taken back
-        try:
-            _api(root, "DELETE", f"/v1/files/{res['id']}")
-        except Refused:
-            raise Refused(
-                f"{e} The file was uploaded as {res['id']}, but its key could not be saved: "
-                f"stop it with orch publish delete {res['id']} and share the file again."
-            ) from None
-        raise Refused(f"{e} Nothing was shared.") from None
+        if not replace:  # a replaced link keeps its key, which is the one already saved
+            # a link nobody can open again is worse than no link: the upload is taken back
+            try:
+                _api(root, "DELETE", f"/v1/files/{res['id']}")
+            except Refused:
+                raise Refused(
+                    f"{e} The file was uploaded as {res['id']}, but its key could not be saved: "
+                    f"stop it with orch publish delete {res['id']} and share the file again."
+                ) from None
+            raise Refused(f"{e} Nothing was shared.") from None
     try:  # the key is saved and the link works: the name and the record never fail the share
         _keep(_names_path(root), res["id"], name)
         # the record the Publish page lists (note and ticket stay on this computer; a replaced file keeps
@@ -1584,14 +1607,11 @@ def app_settings(
                 "Your publish server can't change app settings yet. Ask your admin to update it."
             ) from None
         raise
-    tokens = _read_to_change(_tokens_path(root))
-    if res.get("view_token"):
-        tokens[name] = res["view_token"]
-        net.write_json(_tokens_path(root), tokens, True)
-    elif res.get("auth") is False and tokens.pop(name, None) is not None:
-        net.write_json(_tokens_path(root), tokens, True)
-    res.pop("view_token", None)
+    _save_token(root, name, res)
+    new = res.pop("view_token", None)
     _app_links(root, [res])
+    if new and res.get("url") and not res.get("stable_url"):  # also when it could not be saved
+        res["link"] = f"{res['url']}/?token={new}"
     res["link"] = res.get("link") or res.get("url")
     return res
 
@@ -1962,10 +1982,7 @@ def deploy(
     needs_link = auth if auth is not None else manifest_auth(m)
     res.setdefault("reach", reach or m.get("reach", "public"))
     res["auth"] = needs_link
-    tokens = _read_to_change(_tokens_path(root))
-    if res.get("view_token"):
-        tokens[m["name"]] = res["view_token"]
-        net.write_json(_tokens_path(root), tokens, True)
+    tokens = _save_token(root, m["name"], {**res, "auth": None})  # a deploy never forgets a saved link
     _remember_app(root, {**res, "name": res.get("name") or m["name"]})
     if not needs_link:
         res["link"] = res.get("stable_url") or res["url"]

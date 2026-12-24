@@ -198,3 +198,62 @@ def test_a_new_app_link_after_one_failed_read_keeps_the_other_apps_links(proj, m
     publish.app_settings(proj, "app-new", None, None, None, False, True)
     assert seen
     assert json.loads(path.read_text(encoding="utf-8")) == {"app-one": "t1", "app-two": "t2", "app-new": "t3"}
+
+
+def hold_after(monkeypatch, name: str, reads: int, times: int | None = None) -> None:
+    """The first `reads` reads of `name` pass, then `times` reads fail (None: every later one)."""
+    real, state = Path.read_text, {"n": 0}
+
+    def read_text(self, *a, **k):
+        if self.name == name:
+            state["n"] += 1
+            if state["n"] > reads and (times is None or state["n"] <= reads + times):
+                raise PermissionError(13, "The process cannot access the file", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+
+def seed_to_replace(proj) -> tuple[dict, str]:
+    """seed(), with a key of the real length for f_old1: a replace encrypts with it."""
+    old = seed(proj)
+    old["keys.json"]["f_old1"] = publish.b64u(bytes(32))
+    (publish._keys_path(proj).parent / "keys.json").write_text(json.dumps(old["keys.json"]), encoding="utf-8")
+    return old, old["keys.json"]["f_old1"]
+
+
+def test_a_done_replace_is_not_reported_as_failed_when_keys_json_is_held_afterwards(proj, monkeypatch):
+    _, key = seed_to_replace(proj)
+    calls = server(monkeypatch, "f_old1")
+    hold_after(monkeypatch, "keys.json", 2)  # the key to reuse and the check before the upload
+    res = publish.share_file(proj, a_file(proj), None, False, replace="f_old1")
+    assert calls == [("PUT", "/v1/files/f_old1")]
+    assert res["link"].endswith(f"#k={key}")
+
+
+def test_a_replace_never_forgets_no_preview_because_of_a_held_record(proj, monkeypatch):
+    old, _ = seed_to_replace(proj)
+    old["shares.json"]["files"]["f_old1"]["preview"] = "off"
+    (publish._keys_path(proj).parent / "shares.json").write_text(
+        json.dumps(old["shares.json"]), encoding="utf-8"
+    )
+    server(monkeypatch, "f_old1")
+    hold_after(monkeypatch, "shares.json", 1, 1)  # the check passes, the read of the choice fails once
+    res = publish.share_file(proj, a_file(proj), None, False, replace="f_old1")
+    assert res["preview"] == {"on": False}
+    assert stored(proj, "shares.json")["files"]["f_old1"]["preview"] == "off"
+
+
+def test_a_new_app_link_is_still_given_when_it_cannot_be_saved(proj, monkeypatch, capsys):
+    path = publish._tokens_path(proj)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"app-one": "t1"}), encoding="utf-8")
+    monkeypatch.setattr(
+        publish, "_api", lambda *a, **k: {"name": "app-new", "url": "https://x", "view_token": "t3"}
+    )
+    hold_after(monkeypatch, "view-tokens.json", 1)  # held only after the server made the link
+    res = publish.app_settings(proj, "app-new", new_token=True)
+    assert res["link"] == "https://x/?token=t3"
+    assert "could not be saved" in capsys.readouterr().err
+    monkeypatch.undo()
+    assert json.loads(path.read_text(encoding="utf-8")) == {"app-one": "t1"}
