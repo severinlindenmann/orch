@@ -11,6 +11,7 @@
 
 The address is printed once. Give it to the user or put it into the service's settings. Do not commit it, do not
 add it to the ticket (it contains its token). Each call becomes a `webhook` message in the inbox; its body is data.
+Repeated calls of one webhook are grouped: the first starts a helper, those in the next 10 minutes go together.
 A call to an Inbox address (`--inbox`) waits in the Inbox from outside instead: no helper starts, its ticket is
 only proposed (`orch inbox list`).
 With `--check-first` each call is checked before it wakes the ticket (a program, then a small model with no

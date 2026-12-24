@@ -992,7 +992,7 @@
   }
   async function read(path, signal) {
     const response = await fetch(prefix + path, {signal});
-    if (!response.ok) throw Object.assign(new Error('Read failed'), {gone: response.status === 404});
+    if (!response.ok) throw Object.assign(new Error('Read failed'), {status: response.status, gone: response.status === 404});
     const data = await response.json();
     if (!data || typeof data !== 'object' || data.error) throw new Error('Read failed');
     return data;
@@ -1164,6 +1164,10 @@
     } catch (error) {
       if (serial !== request) return;
       if (quiet) { keepWhileUpdating(); return; }
+      if (error.status === 403) {  // opened by its own address, not through the dashboard (ORCH-4975)
+        view.replaceChildren(card('Sign in to see Factory', p('Open Factory from the orch dashboard with your sign-in link.')));
+        return;
+      }
       const box = failed(error); box.setAttribute('role','alert');
       view.replaceChildren(box);
     } finally {

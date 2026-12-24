@@ -1,6 +1,6 @@
-"""ORCH-4618: orch's own MCP door per helper run. The helper gets an address and a run key; orch holds the
-logins, renews them during the run, blocks tools and logs calls. `_send` is a fake web server; the program
-server is a real small one."""
+"""ORCH-4618: orch's own MCP door per helper run. The helper gets an address and a run key; orch holds
+every sign-in, renews it during the run, blocks tools and logs calls. `_send` is a fake web server;
+the program server is a real small one."""
 
 import http.client
 import io

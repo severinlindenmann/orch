@@ -39,6 +39,8 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
                                   it. Ignored with the rest of `tickets/` in a git repo (personal by default); proof (`--file`) may point at them
                                   A person's pasted long text (over 1500 characters) or dropped files also land here: `note.md`, text types
                                   and pictures only, at most 25 MB each, named by orch (`orch ticket attach`), never a person's path
+                                  Files a helper made in a working copy under the same relative path are copied here when a step or run
+                                  ends and before the copy goes (`orch.copyfiles`; what was copied: `.orch/run/gathered/<id>.json`)
   secrets/                        GITIGNORED
     publish.json                  {"url": "https://publish.severin.io", "workspace": "ws_…", "token": "orp_…"}
     relay.json                    {"url": "https://relay.severin.io", "workspace": "ws_…"}: no token; the token lives only in the
@@ -63,6 +65,9 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
   outbox/<message id>.json        the exact bytes of a message being sent, kept until the relay took them. GITIGNORED
   ticket-counter.json             {"last": 12}: the highest ticket key number handed out here (Ticket keys, below). Not committed by default
   config.toml                     NOT committed by default. One config file: [workspace] agent and code, [agents.<name>] (below), and one table per add-on ([<add-on name>])
+  workspace-rules.md              NOT committed by default (names of people and accounts). ORCH-4724, made by the first `orch rules add`: headings Services,
+                                  People, Style; one `- <line> (YYYY-MM-DD)` per rule, the day = last checked (optional). Other text is kept. At most
+                                  2048 bytes of it go first in harness/AGENTS.orch.md, read again at every helper start
   addons.json                     NOT committed by default. {"active": {"<name>": {"version", "activated_at"}}}: the ONE switch for an add-on here (addon-manifest.md)
   run/                            GITIGNORED, per machine, never committed
     relay/receipts.json           ORCH-2348: {"given": {<their message>: at}, "got": {<our message>: {state:
@@ -71,13 +76,15 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     tickets/<ticket id>.json      the claim of the one agent run on that ticket (run.schema.json); <ticket id>.lock = O_EXCL lock file
     pending/<ticket id>.jsonl     input waiting for a busy run, one line each (run-pending.schema.json)
     logs/<ticket id>-<run>.log    output of a oneshot run
+    workspace-rules-<year>-W<nn>  empty: this week's list of old rules was shown (`orch work-check`); one file, past weeks are deleted
     hooks-<run>.json              tool hook settings written for one live run ({orch_hooks_file} in agent-adapter.schema.json)
-    own-lines/<ticket id>.json    only once sync is enabled: digests of the history lines, evidence and refs THIS core made for
-                                  the ticket, with this core's local1 MAC (history.md). Unreadable or wrong MAC = nothing proven
+    own-lines/<ticket id>.json    only once sync is enabled: digests of the history lines, evidence, refs, waits, open
+                                  questions and the status THIS core made for the ticket, with this core's local1 MAC
+                                  (history.md). Unreadable or wrong MAC = nothing proven
     sync/                         the sync add-on's records: every decision entry (choices, approved, ignored, checked-files,
                                   allow-delete) is a signed action record, held/* and the pause in state.json carry a local1 MAC
                                   (human-proof.md "Action records"); an entry that does not verify counts for nothing
-                                  copy.json {folder, since}, copy-state.json, copy-index.json: the encrypted copy (crypto.md
+                                  copy.json {folder, since, place}, copy-state.json, copy-index.json: the encrypted copy (crypto.md
                                   §5); its recovery code is in .orch/secrets/sync-copy.json
     resident/                     ORCH-4725: the workspace's one permanent process (orch.resident), which answers the commands
                                   the long-running add-ons ask again and again: run.lock (held as long as it lives, one per
@@ -128,8 +135,8 @@ People read a short key, e.g. `DM1-12`; the id (`t_…`) stays the identity ever
 agent = "my-agent"          # who does the work here: a built-in adapter (agents.json) or an [agents.<name>] entry
 code = "MEC"                # ticket keys MEC-1, MEC-2, … (Ticket keys, above)
 live_idle_minutes = 60      # default 60: a live session idle this long, or on a ticket Done this long, is closed (Continue resumes)
-live_max = 4                # default: no line = no limit; 2 to 10 = that many helpers at once, the next waits in line (Settings > Helper)
-auto_max = 2                # default 2 (1 to 10): helpers orch starts by itself at once; the next waits in line (below)
+live_max = 4                # default: no line = no limit; 2 to 20 = that many helpers at once, the next waits in line (Settings > Limits)
+auto_max = 3                # default 3 (1 to 20): helpers orch starts by itself at once; the next waits in line (below)
 background_max = 4          # default 4 (1 to 64): background tasks orch itself runs at once in this workspace (below)
 background_load = 1.5       # default 1.5: orch starts no background task while the 1-minute load per processor core is over this
 
@@ -156,7 +163,7 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   `orch config set workspace.background_load 1.5`.
 - **Helpers orch starts by itself** (ORCH-2502): a start no person made (a repeat, a wait that is over, a role of
   orch's own, a problem report, the dispatcher: every `orch run start` whose `--by` is not a person) passes one check
-  in core. At most `auto_max` such helpers work at once (default 2); none starts while the computer's 5-minute load per
+  in core. At most `auto_max` such helpers work at once (default 3); none starts while the computer's 5-minute load per
   processor core is over `background_load` (over at once when the 1-minute load is back under it, ORCH-4787); and one starts at a time, 30 seconds apart, so the work that became due
   during a pause or a night starts one after the other. A start that is held, also by an add-on that is asked before a
   start (addon-manifest.md, Before a helper starts), keeps one place in the line
@@ -408,7 +415,7 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   or `tickets.mark_outside()` (before the words go on a ticket). A Chat line of orch with such words (a call's card)
   has `outside: true`; a ticket made from a chat that holds one, or another workspace's words, is marked too.
   The first line of a chat that goes on from another (Start a fresh chat, or the next message after a ticket was made) has `continues: <chat id>`; the older chat counts as well.
-- **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named", "by": …}` plus the item's own
+- **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named|together", "by": …}` plus the item's own
   fields (source, from, summary, files), so the newest line still says where the item is now; the arrival stays in
   `earlier`. Reasons: `guess` "guessed from the content", `put` "put here by hand", `named` "names the ticket". A
   person's put also counts a guess right or wrong, as a move does.
@@ -480,7 +487,8 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 
 - **Items and groups:** each file is one item and the words are one more, all with one `batch` (`b_…`) per drop; a
   group's parts can still be picked one by one. The item id is a content hash (`m_` + 16 hex of source, sender and
-  content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there.
+  content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there. A person's
+  own drop of something in the bin takes it out again, in the new group (ORCH-5453).
 - **Files** are kept byte for byte, with their metadata (owner 11 Dec, ORCH-3998), in
   `.orch/inbox/files/<item>/<name>` (under the gitignored `.orch/inbox/`); the words in `.orch/inbox/drops/<item>.json`
   (`type: "drop"`, `body: {batch, text}` or `{batch, name, size, mime}`; a folder of its own, so the relay's
@@ -489,7 +497,10 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 - **List lines:** `reason: "drop"` (waits in the Inbox), `ticket: null`, `type: "drop"`, `batch`, `files: [{name, size,
   mime, sha256}]`, `secret`? (true: a secret was found; it is hidden in the words, a file is never shown inline). Then
   `place` lines: on a ticket (`put`, `guess`, `named`, `new`), `deleted` (the bin) or `expired`, or `drop` again
-  (restored). Delete, restore and expiry never count as a verdict on a guess.
+  (restored). Delete, restore and expiry never count as a verdict on a guess. A line that put files on a ticket has
+  `attached`? (ORCH-5453: the names they got there, e.g. `["a (2).txt"]`). `orch inbox back` takes exactly those off
+  the ticket again, also a closed one, except a file that a task, a card or the result names by now, or that was
+  changed since (`files_kept`); a line without `attached` leaves the ticket's files alone.
 - **Sources:** own ways in `computer` (a person or helper at this computer) and `phone`; outside ways in `tool`
   (`--from <name>`), `mail`, `webhook`, `workspace`. Limits per sender and day, checked before anything is kept:
   own 1000 items / 5 GB, outside 100 items / 250 MB ("The Inbox is full ...").
