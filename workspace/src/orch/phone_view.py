@@ -2875,10 +2875,13 @@ def sync(root: Path, now: float | None = None) -> list[str]:
     never pushed), except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless
     the agent sent one itself (remember() then already saw the new status). A ticket nobody follows yet
     that moves to Review or Done sends its result to the person's devices too (D3, ORCH-2833: always all
-    devices, no Mobile mode; the person mutes on the phone). Returns the ticket ids sent."""
-    from orch import relay
+    devices, no Mobile mode; the person mutes on the phone). In quiet hours such a result is claimed but waits
+    (ORCH-5553): the first pass after them sends it, unless the ticket left Review or Done meanwhile. Returns
+    the ticket ids sent."""
+    from orch import notify, relay
 
     now = time.time() if now is None else now
+    hush = notify.in_quiet(root)
     # every ticket's status from the index rows; read in full only the followed tickets and the ones that go
     # out (ORCH-1622: every ticket was read, minutes at 10,000)
     all_ = ticketindex.rows(root)
@@ -2922,13 +2925,16 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             with contextlib.suppress(Refused, OSError, ValueError):
                 if (whole := get(tid)) is not None and (fin := _claim_result(state, tid, "phones")):
                     due.append((tid, "phones", whole, fin, prev, None))
-        due.extend(_retry_results(state, current, {d[0] for d in due if d[3]}, get))
+        if not hush:
+            due.extend(_retry_results(state, current, {d[0] for d in due if d[3]}, get))
 
     update_state(root, claim)
     sent = []
     for tid, to, t, finished, before, claimed in due:
         shown = {"checklist": _shown_checklist(t)}
         if finished:
+            if hush:
+                continue  # its entry stays unsent: _retry_results sends it, with the same id, once allowed
             if _send_result(root, tid, to, t, finished):
                 sent.append(tid)
             continue

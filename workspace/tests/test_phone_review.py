@@ -2,6 +2,7 @@
 for changes, once, only while the ticket is in Review (contracts/vectors/review-question-v1.json)."""
 
 import json
+import time
 from pathlib import Path
 
 import jsonschema
@@ -582,6 +583,32 @@ def test_review_round_still_closes_in_quiet_hours(proj, run, new_ticket, conn, m
     tickets.set_status(proj, tid, "working", "human:t")
     phone_view.sync_reviews(proj)
     assert phone_view.load_state(proj)["reviews"][tid]["open"] is False
+
+
+def result_texts(rel):
+    texts = [m for m in rel.sent if m["type"] == "text"]
+    return [m for m in texts if (m["body"].get("update") or {}).get("kind") == "result"]
+
+
+def test_finished_text_waits_in_quiet_hours_and_goes_out_after(proj, run, new_ticket, conn, monkeypatch):
+    """ORCH-5553: "Nothing is sent then" counts for "Ready for your review" and "Done" too: each goes out
+    once, after; a ticket taken back to work before the morning sends nothing."""
+    quiet = [True]
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: quiet[0])
+    review, done, gone = new_ticket("Make the html"), new_ticket("Order pots"), new_ticket("Back to work")
+    phone_view.sync(proj)  # the status before is known
+    to_review(proj, review)
+    to_review(proj, gone)
+    tickets.set_status(proj, done, "done", "human:t")
+    assert phone_view.sync(proj) == [] and result_texts(conn) == []
+    assert phone_view.sync(proj, now=time.time() + 3600) == [] and result_texts(conn) == []  # any later pass
+    tickets.set_status(proj, gone, "working", "human:t")
+    phone_view.sync(proj)
+    quiet[0] = False
+    phone_view.update_state(proj, lambda st: [r.update(at=0) for r in st["results"].values()])  # lease over
+    assert sorted(phone_view.sync(proj)) == sorted([review, done])
+    assert sorted(m["ticket"] for m in result_texts(conn)) == sorted([review, done])
+    assert phone_view.sync(proj) == [] and len(result_texts(conn)) == 2
 
 
 def test_review_question_follows_the_questions_switch(proj, run, new_ticket, conn):
