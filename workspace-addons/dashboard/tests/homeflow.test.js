@@ -19,7 +19,9 @@ function ctx(extra = {}) {
     name:v => String(v || '').replace(/^(human|agent):/, ''), capitalise:v => v, snapshot:false, locks:new Set(), localStorage:{getItem:() => null, setItem(){}}, state:{settings:{}, runs:{}, services:[]}, setTimeout, clearTimeout,
     el:(tag, cls, t) => h(tag, {className:cls}, t), fragment:(...k) => h('fragment', {}, k), card:(key, title, suffix, kids) => h('section', {'data-key':key, className:'card'}, title, suffix, kids), emptyRow:t => h('p', {}, t),
     button:(label, cls, fn) => { const b = h('button', {className:'btn ' + cls}, label); b.onclick = fn; return b; }, heading:(t, s) => h('header', {}, t, s), href:id => '#ticket/' + id, render(){}, time:v => kit.UI.stamp(v), parse:v => new Date(v), now:() => new Date('2026-11-14T12:00:00Z'), today:() => '2026-11-14',
-    act:async (op, args) => { acts.push([op, args]); return {ok:true}; }, ...extra};
+    act:async (op, args) => { acts.push([op, args]); return {ok:true}; },
+    startDirect:async args => { acts.push(['run.start', args]); return {ok:true}; },  // pages/start.js is not loaded here: a start outside the Start button
+    ...extra};
   c.toasts = toasts; c.acts = acts;
   vm.createContext(c); vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/home.js'), c);
   vm.runInContext(read('pages/tickets.js').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); return c;

@@ -534,6 +534,10 @@ def run(root: Path, tid: str, name: str, at: str, on_fail, member: bool = False)
                 out.write(f"orch: the script could not be started: {e}\n")
                 code = 127
         history(root, tid, at, max(0, round(time.time() - t0)), code, script=name if member else None)
+        if code == 0:
+            from .loop import script_worked
+
+            script_worked(root, tid, name)
         if code != 0:
             kept = _attach_log(root, tid, name, root / rel)
             where = f" Open {kept} under the ticket's files to read what it printed." if kept else ""

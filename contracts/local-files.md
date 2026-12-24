@@ -65,6 +65,9 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
   outbox/<message id>.json        the exact bytes of a message being sent, kept until the relay took them. GITIGNORED
   ticket-counter.json             {"last": 12}: the highest ticket key number handed out here (Ticket keys, below). Not committed by default
   config.toml                     NOT committed by default. One config file: [workspace] agent and code, [agents.<name>] (below), and one table per add-on ([<add-on name>])
+  workspace-rules.md              NOT committed by default (names of people and accounts). ORCH-4724, made by the first `orch rules add`: headings Services,
+                                  People, Style; one `- <line> (YYYY-MM-DD)` per rule, the day = last checked (optional). Other text is kept. At most
+                                  2048 bytes of it go first in harness/AGENTS.orch.md, read again at every helper start
   addons.json                     NOT committed by default. {"active": {"<name>": {"version", "activated_at"}}}: the ONE switch for an add-on here (addon-manifest.md)
   run/                            GITIGNORED, per machine, never committed
     relay/receipts.json           ORCH-2348: {"given": {<their message>: at}, "got": {<our message>: {state:
@@ -73,6 +76,7 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     tickets/<ticket id>.json      the claim of the one agent run on that ticket (run.schema.json); <ticket id>.lock = O_EXCL lock file
     pending/<ticket id>.jsonl     input waiting for a busy run, one line each (run-pending.schema.json)
     logs/<ticket id>-<run>.log    output of a oneshot run
+    workspace-rules-<year>-W<nn>  empty: this week's list of old rules was shown (`orch work-check`); one file, past weeks are deleted
     hooks-<run>.json              tool hook settings written for one live run ({orch_hooks_file} in agent-adapter.schema.json)
     own-lines/<ticket id>.json    only once sync is enabled: digests of the history lines, evidence, refs, waits, open
                                   questions and the status THIS core made for the ticket, with this core's local1 MAC
@@ -483,7 +487,8 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 
 - **Items and groups:** each file is one item and the words are one more, all with one `batch` (`b_…`) per drop; a
   group's parts can still be picked one by one. The item id is a content hash (`m_` + 16 hex of source, sender and
-  content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there.
+  content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there. A person's
+  own drop of something in the bin takes it out again, in the new group (ORCH-5453).
 - **Files** are kept byte for byte, with their metadata (owner 11 Dec, ORCH-3998), in
   `.orch/inbox/files/<item>/<name>` (under the gitignored `.orch/inbox/`); the words in `.orch/inbox/drops/<item>.json`
   (`type: "drop"`, `body: {batch, text}` or `{batch, name, size, mime}`; a folder of its own, so the relay's
@@ -492,7 +497,10 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 - **List lines:** `reason: "drop"` (waits in the Inbox), `ticket: null`, `type: "drop"`, `batch`, `files: [{name, size,
   mime, sha256}]`, `secret`? (true: a secret was found; it is hidden in the words, a file is never shown inline). Then
   `place` lines: on a ticket (`put`, `guess`, `named`, `new`), `deleted` (the bin) or `expired`, or `drop` again
-  (restored). Delete, restore and expiry never count as a verdict on a guess.
+  (restored). Delete, restore and expiry never count as a verdict on a guess. A line that put files on a ticket has
+  `attached`? (ORCH-5453: the names they got there, e.g. `["a (2).txt"]`). `orch inbox back` takes exactly those off
+  the ticket again, also a closed one, except a file that a task, a card or the result names by now, or that was
+  changed since (`files_kept`); a line without `attached` leaves the ticket's files alone.
 - **Sources:** own ways in `computer` (a person or helper at this computer) and `phone`; outside ways in `tool`
   (`--from <name>`), `mail`, `webhook`, `workspace`. Limits per sender and day, checked before anything is kept:
   own 1000 items / 5 GB, outside 100 items / 250 MB ("The Inbox is full ...").

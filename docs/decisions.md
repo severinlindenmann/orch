@@ -40,6 +40,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5045, owner pick on q1): **a security finding on a pull request that is not merged says nothing to the
   person.** The merge queue keeps it out; the finding goes to the pull request's own ticket. Only a finding that holds a
   release shows.
+- 2026-12-22 (ORCH-4963, owner picked A; built in ORCH-4983): **Triage tidies the ticket list by fixed rules every
+  night, without a helper.** Three rules act by themselves with a line and Undo, none closes or drops a ticket; the four
+  cases that need a person come as one card. A helper looks at tickets only when a person asks. The word stays Triage.
 - 2026-12-20 (ORCH-4629, owner): **a publish link shows a card in chats, look C, with a preview on by default** (a small
   cropped picture or the kind of file). The preview is not encrypted; the file is, and its name and note never leave.
   Off per workspace (Settings) or per file (`--no-preview`). Before this, nothing about a file was readable without its link's key.
@@ -58,7 +61,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   person never waits for one.
 - 2026-12-23 (ORCH-4747, owner): **a whole agent session may run on the owner's spare computers.** The only secret it may
   bring is an Anthropic API key with a spend limit, never a subscription login. Push and pull requests stay on the home
-  computer.
+  computer. The sign-in part is replaced by the next line.
+- 2026-12-23 (ORCH-5245, owner answer on q1): **a session on the owner's own spare computers may use a Claude
+  subscription token.** The account's own limits bound what it spends. The owner accepts that the session's commands can
+  read it there.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
@@ -68,6 +74,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   `--note` are still scanned, and secret-looking files (dot files, keys, `credentials*.json`) stay left out of a
   folder and an app. Relay sends, evidence writes and `orch secret scan` keep the full content scan. Owner picked
   "remove completely" over "skip only media" (q1) and confirmed the R5.2 change (q2).
+- 2026-12-22 (ORCH-4724, owner): **A workspace has its own rules file**, `.orch/workspace-rules.md` (services, people,
+  style; `orch rules`). It wins over orch's general rules, the person's AGENTS.md wins over it. Old lines (4 weeks) are
+  listed once a week to a helper, never to the person. Owner picked the full version (q1).
 - 2026-12-22 (ORCH-4619, owner): **a person signs in to an MCP server in one window, right where the person is** (Skills,
   Home, the ticket, Chat; draft A). Nothing is kept before the person confirmed the account. When a sign-in runs out
   and cannot be renewed, a helper's tool call waits 5 minutes for the person, then the helper goes on without the
