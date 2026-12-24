@@ -463,8 +463,8 @@ Every pull request runs only the checks of the folders it touches.
 |---|---|---|---|
 | [`workspace/`](workspace) | The `orch` command and its skills | Python, uv | `cd workspace && uv run pytest -q -n 2 tests/<file>` |
 | [`workspace-addons/`](workspace-addons) | The add-ons (dashboard, Live, automation, ...) | Python, plain HTML/CSS/JS | `uv run pytest` in the add-on's folder; dashboard click-throughs: `node workspace-addons/dashboard/clickthrough/run.cjs --only <name>` |
-| [`relay/`](relay) | Messages, rules, webhooks, phone API | Rust | `cargo test` |
-| [`publish/`](publish) | Encrypted files and small apps | Rust | `cargo test` |
+| [`relay/`](relay) | Messages, rules, webhooks, phone API | Rust | `cargo test` (on a shared computer: [docs/relay.md](docs/relay.md#tests)) |
+| [`publish/`](publish) | Encrypted files and small apps | Rust | `cargo test` (on a shared computer: [docs/publish.md](docs/publish.md#tests)) |
 | [`mobile/`](mobile) | iPhone app | Swift | in CI |
 | [`contracts/`](contracts) | Shared formats with test vectors | JSON Schema | `uv run --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py` |
 | [`e2e/`](e2e) | End-to-end scenarios | Playwright, scripts | `e2e/run.sh A` |

@@ -1154,7 +1154,7 @@ def test_retry_live_run_keeps_stale_lock(repo):
         worktrees.retry(repo, t)
     assert lock.exists() and p.is_dir()
     runs.release(repo, t, rec["run"])
-    assert any("approval" in note for note in worktrees.retry(repo, t))
+    assert any("need your OK" in note for note in worktrees.retry(repo, t))
     assert p.exists() and not lock.exists()
     target, _, _ = worktrees.approval_target(repo, t)
     assert worktrees.approve_copy(repo, t, target)["state"] == "merged"
