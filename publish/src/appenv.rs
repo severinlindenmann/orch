@@ -124,8 +124,12 @@ pub const UNREADABLE: &str =
 /// The app-variable key: read from its file, made (32 random bytes, 0600, never over an existing file) when
 /// there is none. A key file that others than the server may read is refused (fail closed).
 pub fn key(cfg: &Config) -> Result<Key, String> {
-    let p = &cfg.env_key_file;
-    let bad = |why: &str| format!("app variable key {}: {why}", p.display());
+    key_file(&cfg.env_key_file, "app variable key")
+}
+
+/// A 32-byte key in its own file, made when there is none (`what` names it in an error).
+pub fn key_file(p: &Path, what: &str) -> Result<Key, String> {
+    let bad = |why: &str| format!("{what} {}: {why}", p.display());
     match read_key(p) {
         Ok(k) => return Ok(k),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(bad(&e.to_string())),

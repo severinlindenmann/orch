@@ -63,7 +63,11 @@
      {
       "branch": [
        {
-        "if": "Yes",
+        "if": "The helper did not start",
+        "then": "Tries again by itself, later each time; asks you only when that did not help"
+       },
+       {
+        "if": "A script failed",
         "then": "Asks you: Try again or Leave it"
        },
        {
@@ -72,7 +76,7 @@
        }
       ],
       "end": true,
-      "text": "Stopped within 10 seconds, or a script failed?",
+      "text": "Did not start, or a script failed?",
       "who": "orch"
      }
     ],
@@ -111,10 +115,29 @@
   "recommended": true,
   "requires": [],
   "run": "orch_automation",
-  "run_card": [],
+  "run_card": [
+   {
+    "args": [
+     "script",
+     "allow",
+     "{name}",
+     "--expect",
+     "{hash}",
+     "--runs",
+     "{command}"
+    ],
+    "changes": "Lets the script {name} run by itself on this computer. It runs: {command}",
+    "undo": [
+     "script",
+     "remove",
+     "{name}"
+    ]
+   }
+  ],
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-automation",
   "ticket_ext": "ext.schema.json",
   "ticket_ext_inert": false,
@@ -315,6 +338,14 @@
   "setup": [
    "setup"
   ],
+  "setup_check": [
+   {
+    "args": [
+     "setup-check"
+    ],
+    "label": "Browser"
+   }
+  ],
   "skill": "skills/orch-browse",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -415,6 +446,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-context",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -505,6 +537,14 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [
+   {
+    "args": [
+     "setup-check"
+    ],
+    "label": "Other devices"
+   }
+  ],
   "skill": "skills/orch-dashboard",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -647,6 +687,7 @@
     "label": "Factory list"
    }
   ],
+  "setup_check": [],
   "skill": "skills/orch-factory",
   "ticket_ext": "ext.schema.json",
   "ticket_ext_inert": false,
@@ -778,6 +819,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-files",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -857,8 +899,8 @@
        "the live page of one ticket"
       ],
       [
-       "orch focus status",
-       "is it running, and where?"
+       "orch focus setup",
+       "is everything Focus needs here?"
       ]
      ],
      "live": [
@@ -889,6 +931,7 @@
   "setup": [
    "setup"
   ],
+  "setup_check": [],
   "skill": "skills/orch-focus",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -999,6 +1042,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-insights",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -1112,6 +1156,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-lessons",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -1278,6 +1323,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-monitor",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -1428,6 +1474,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-personal",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -1486,7 +1533,8 @@
    {
     "good": [
      "Changes to the checks themselves, and merges you press on a card, run alone.",
-     "A pull request that fell behind is checked once on top of develop; nobody updates it by hand."
+     "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
+     "One built on another that has an open security finding waits until that one is fixed."
     ],
     "icon": "merge",
     "id": "pull-requests",
@@ -1595,6 +1643,7 @@
     "label": "Merge queue runner"
    }
   ],
+  "setup_check": [],
   "skill": "skills/orch-pull-requests",
   "ticket_ext": "ext.schema.json",
   "ticket_ext_inert": false,
@@ -1824,6 +1873,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-services",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -2042,6 +2092,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-skills",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -2056,7 +2107,28 @@
    "group": "safe",
    "until": "No copy of your tickets is kept"
   },
-  "acts": {},
+  "acts": {
+   "copy-code": {
+    "summary": "Show your recovery code",
+    "who": "people",
+    "writes": []
+   },
+   "copy-off": {
+    "summary": "Stop the encrypted copy; what was copied stays",
+    "who": "people",
+    "writes": []
+   },
+   "copy-on": {
+    "summary": "Keep an encrypted copy once a day in the folder you chose",
+    "who": "people",
+    "writes": []
+   },
+   "copy-written": {
+    "summary": "You wrote the recovery code down",
+    "who": "people",
+    "writes": []
+   }
+  },
   "agents_block": "skills/orch-sync/AGENTS-block.md",
   "background": true,
   "before_start": false,
@@ -2073,7 +2145,8 @@
   "docs_pages": [
    {
     "good": [
-     "A copy on another computer is a preview; sharing with a team is not there yet."
+     "A copy on another computer is a preview; sharing with a team is not there yet.",
+     "Encrypted copy: once a day into a folder you choose, with evidence and chats; only your recovery code opens it."
     ],
     "icon": "cloud",
     "id": "sync",
@@ -2113,6 +2186,10 @@
       [
        "orch sync now --json",
        "sync once now"
+      ],
+      [
+       "orch sync copy status",
+       "when was the last encrypted copy?"
       ]
      ],
      "files": [
@@ -2141,6 +2218,7 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [],
   "skill": "skills/orch-sync",
   "ticket_ext": "ext.schema.json",
   "ticket_ext_inert": true,
@@ -2268,24 +2346,24 @@
    "label": "Usage",
    "order": 35
   },
-  "description": "Every account the helpers spend on, its limits, its order and a history of every change.",
+  "description": "Every account the helpers spend on, where it stops, its order and a history of every change.",
   "docs": "docs.json",
   "docs_pages": [
    {
     "good": [
-     "Usage keeps only names, numbers and rules, never a login. With a share set it also picks the tool and model for each new helper.",
+     "Usage keeps only names, numbers and rules, never a login. Where a subscription stops is a percent, set with Change rules on the Usage page; an empty 5 hours field means 90%.",
      "With one account per helper the computer's login is never switched: each helper starts on the first account with room, and the page names the one the next helper starts on.",
      "A ChatGPT plan and GitHub Copilot can be shown too, read only: turn each on with Show on the page. Helpers never start on them, and when one cannot be read it says Not readable."
     ],
     "icon": "bolt",
     "id": "usage",
-    "one": "The accounts helpers spend on, their limits and order, and switching before one runs out.",
+    "one": "The accounts helpers spend on, where each one stops, their order, and switching before one runs out.",
     "related": [
      "models"
     ],
     "steps": [
      {
-      "text": "You set limits and the order",
+      "text": "You set where each one stops and the order",
       "who": "you"
      },
      {
@@ -2293,7 +2371,7 @@
       "who": "orch"
      },
      {
-      "text": "Keeps the first account that is under its limit and stays under for 10 more minutes",
+      "text": "Keeps the first account that is under its stop and stays under for 10 more minutes",
       "who": "orch"
      },
      {
@@ -2312,7 +2390,7 @@
      },
      {
       "end": true,
-      "text": "All near their limit: one warning on Home",
+      "text": "All full or near their stop: one warning on Home",
       "who": "orch"
      }
     ],
@@ -2320,7 +2398,7 @@
      "cmds": [
       [
        "orch usage list",
-       "accounts, limits and order"
+       "accounts, where each one stops, and the order"
       ],
       [
        "orch usage history",
@@ -2380,6 +2458,15 @@
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
+  "setup_check": [
+   {
+    "args": [
+     "setup-check",
+     "--json"
+    ],
+    "label": "Usage"
+   }
+  ],
   "skill": "skills/orch-usage",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,

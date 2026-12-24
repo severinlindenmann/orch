@@ -13,6 +13,22 @@ ticket_ext_inert = true
 needs = true
 background = true
 
+[acts.copy-on]
+summary = "Keep an encrypted copy once a day in the folder you chose"
+who = "people"
+
+[acts.copy-off]
+summary = "Stop the encrypted copy; what was copied stays"
+who = "people"
+
+[acts.copy-code]
+summary = "Show your recovery code"
+who = "people"
+
+[acts.copy-written]
+summary = "You wrote the recovery code down"
+who = "people"
+
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]
 group = "safe"

@@ -8,6 +8,8 @@ const path = require('node:path');
 const WEB = path.join(__dirname, '../src/orch_dashboard/web');
 const helpers = require(path.join(WEB, 'helpers.js'));
 const src = fs.readFileSync(path.join(WEB, 'pages/ticket.js'), 'utf8');
+// the page's own status word (app.js), the one its chips use
+const statusWordSrc = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8').match(/^const statusWord = .*$/m)[0];
 const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false)});
 const text = n => !n ? '' : typeof n === 'string' ? n : (n.children || []).map(text).join('');
 const nodes = n => n && typeof n === 'object' ? [n, ...(n.children || []).flatMap(nodes)] : [];
@@ -19,6 +21,7 @@ function ctx(all) {
     act:async (op, args) => { calls.push({op, args}); return {ok:true}; },
     ticketButton:(label, cls, click, attrs = {}) => { const b = h('button', {className:'btn ' + cls, ...attrs}, label); b.onclick = click; return b; }};
   vm.createContext(c);
+  vm.runInContext(statusWordSrc, c);
   vm.runInContext(src.slice(src.indexOf('const START_WHEN_WORDS'), src.indexOf('function ticketPlanFirstLine')), c);
   return {c, calls, toasts};
 }
@@ -40,6 +43,17 @@ test('the waiting ticket says after which ticket it starts, with Start now and R
   calls.length = 0; await remove.onclick();
   assert.deepEqual(calls.map(x => x.op), ['ticket.patch']);
   assert.match(toasts.at(-1)[0], /The wait is removed/);
+});
+test('ORCH-5104: another ticket that only waits is Waiting, not Needs you; an open question is Needs you', () => {
+  const line = extra => {
+    const b = {...other, status:'waiting', ...extra}, {c} = ctx([b, waiting]);
+    return text(c.ticketStartWhenCard(waiting).children[1]);
+  };
+  for (const waiting_on of [{kind:'ticket', ref:'ORCH-11', on:'review'}, {kind:'time', until:'2030-01-07T09:00:00Z'}, {kind:'external', ref:'https://github.com/acme/shop/pull/12'}])
+    assert.equal(line({waiting_on}), 'ORCH-12 is Waiting now.');
+  const questions = [{id:'q1', text:'Which price?'}];
+  assert.equal(line({waiting_on:{kind:'question', ref:'q1'}, questions}), 'ORCH-12 is Needs you now.');
+  assert.equal(line({waiting_on:{kind:'ticket', ref:'ORCH-11'}, questions}), 'ORCH-12 is Needs you now.');
 });
 test('Done as the event, and a question open (dropped other ticket): the question card speaks instead', () => {
   const {c} = ctx([other]);

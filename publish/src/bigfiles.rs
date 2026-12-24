@@ -279,7 +279,11 @@ fn candidates(st: &State) -> Vec<Candidate> {
             workspace: f.workspace.clone(),
             version: String::new(),
             rel: String::new(),
-            key: format!("{}/files/{}/{}", f.workspace, f.id, util::rand_id(8)),
+            // the id of a plain file is its whole secret: not in object names, so not in any log (ORCH-5069)
+            key: match f.raw_name {
+                Some(_) => format!("{}/plain/{}", f.workspace, util::rand_id(24)),
+                None => format!("{}/files/{}/{}", f.workspace, f.id, util::rand_id(8)),
+            },
             path: p,
             ctype: "application/octet-stream",
         });
@@ -448,8 +452,17 @@ pub async fn leftover_check(st: &State) -> Result<Value, S3Error> {
     loop {
         let (items, next) = s.list(token.as_deref()).await?;
         // not read is not "none known": then nothing is counted as a leftover
-        let known = db::s3_all_keys(&st.db.lock().unwrap())
-            .map_err(|e| S3Error::Down(format!("the known files cannot be read: {e}")))?;
+        let known = {
+            let c = st.db.lock().unwrap();
+            db::s3_all_keys(&c).and_then(|mut k| {
+                // app backups (ORCH-5269) have their own table
+                for b in db::backups(&c, None)? {
+                    k.insert(crate::backup::s3_key(&b.app, &b.id));
+                }
+                Ok(k)
+            })
+        }
+        .map_err(|e| S3Error::Down(format!("the known files cannot be read: {e}")))?;
         for it in items {
             if known.contains(&it.key) || it.last_modified.as_str() > cutoff.as_str() {
                 continue;
