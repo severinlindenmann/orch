@@ -59,12 +59,10 @@ def to_record(r: dict) -> dict | None:
     what = str(r.get("what") or "").strip()
     if not what or what.lower().startswith(SKIP):
         return None
-    label = str(r.get("label") or "Usage")
-    text = what[:1].upper() + what[1:] if label == "Usage" else f"{label}: {what}"
     who = str(r.get("who") or "")
     auto = who == store.USAGE
     out = {
-        "what": text,
+        "what": store.history_words(r),
         "by": BY if auto else (who or "agent:unknown"),
         "kind": "did" if auto else "change",
         "before": plain(r.get("before")),

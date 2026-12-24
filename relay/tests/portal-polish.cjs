@@ -17,7 +17,7 @@ w.Element.prototype.checkVisibility??=function(){return this.getClientRects().le
 w.sessionStorage.setItem('orch_admin','demo');
 w.eval(read('workspace-addons/dashboard/mockup/relay/portal-demo.js'));
 w.eval(read('relay/web/kit.js'));
-w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,versionLine,personSheet,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
+w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,phoneStatus,phoneKey,phoneSheet,newPhoneSheet,versionLine,personSheet,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
 const api=w.testPortal;
 const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));if(!api.loading&&!api.refreshing)return}throw Error('Page did not settle')};
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
@@ -385,6 +385,19 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   check('ORCH-3440 Save access sends only the workspaces kept, with their role',()=>{assert.deepEqual({...w.portalDemo.people[0].workspaces},{ws_demo_a:'member'});assert.match(toastText(),/Saved/)});
   x.close();await wait()}
  w.portalDemo.people.splice(2);w.portalDemo.people[0].workspaces={ws_demo_a:'owner',ws_demo_b:'member'};
+ // ORCH-4851: a signed-out Mac, a block whose person is gone, a phone of a person with phones and browsers off
+ {const mac={id:'ph_out',name:'Anna Mac',kind:'computer',paired:false,online:true,workspaces:[],last_seen:'2026-11-28T12:00:00Z',person:'rp_anna'};w.portalDemo.phones.push(mac);await go('phones');
+  check('ORCH-4851 a signed-out Mac says Signed out in the list and counts as offline',()=>{assert.match(d.querySelector('tr[data-list-row=ph_out]').textContent,/Signed out/);assert.equal(api.phoneStatus(mac),'Signed out');assert.equal(api.phoneKey(mac),'offline');
+   assert.equal(api.phoneStatus({kind:'phone',paired:false}),'Not set up yet');assert.equal(api.phoneKey({kind:'phone',paired:false}),'waiting');assert.ok(byText(app(),'.segmented button','Not set up yet 0'))});
+  const x=api.phoneSheet(mac);check('ORCH-4851 a signed-out Mac offers Block, not Sign out',()=>assert.deepEqual([...x.querySelectorAll('.actions button')].map(b=>b.textContent),['Block']));x.close();w.portalDemo.phones.pop();await wait()}
+ {const p=w.portalDemo.people.find(p=>p.id==='rp_anna');const pick=async()=>{const x=(api.newPhoneSheet(),dlg());await wait();const f=x.querySelector('.person-pick input');f.value='Anna';f.dispatchEvent(new w.Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,350));await wait();click([...x.querySelectorAll(".person-pick .access-hit")].find(r=>/^Anna/.test(r.textContent)).querySelector("button"));await wait();const t=x.textContent;x.close();await wait();return t};
+  const on=await pick();p.devices=false;const off=await pick();delete p.devices;
+  check('ORCH-4851 New phone code promises no reach while phones and browsers are off for the person',()=>{assert.match(on,/It reaches the workspaces Anna has a right on/);assert.match(off,/off for Anna: this phone reaches no workspace/);assert.doesNotMatch(off,/It reaches the workspaces|reaches the workspaces that person/)})}
+ await go('people');check('ORCH-4851 no Blocked Macs card while every block has its person',()=>assert.doesNotMatch(text(),/Blocked Macs/));
+ w.portalDemo.left_blocks.push({key:'02ff',name:'Old iMac of Dora',fingerprint:'3DXN',at:'2026-11-28T12:00:00Z',person:'rp_gone'});await go('people');
+ check('ORCH-4851 a blocked Mac whose person was removed is listed',()=>assert.match(app().querySelector('[data-mac-block="02ff"]').textContent,/Old iMac of Dora · Blocked/));
+ {const t0=w.orch.toast;w.orch.toast=()=>{};click(byText(app(),'[data-mac-block="02ff"] button','Unblock'));await wait();await settle();w.orch.toast=t0} // its toast would keep later ones waiting
+ check('ORCH-4851 Unblock frees it and the card goes',()=>{assert.equal(w.portalDemo.left_blocks.length,0);assert.doesNotMatch(text(),/Blocked Macs/)});
  // ORCH-3440 Who can do what: one line per direction; a switch saves at once with Undo.
  w.portalDemo.rules=[{from:'ws_demo_a',to:'ws_demo_b',text:true,files:true,delegate:false,start:false}];await go('rules');
  check('ORCH-3440 who can do what: one table line per direction with its three switches and the filters',()=>{const row=d.querySelector('tr[data-list-row="ws_demo_a ws_demo_b"]');assert.ok(row);assert.match(row.textContent,/Marketing→ Studio/);
