@@ -1173,6 +1173,14 @@ def _warm_uv_cache(args: list[str], plan: dict | None) -> None:
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def _registry_bytes() -> bytes | None:
+    """The add-on list file as it is on disk now (None: no file, or unreadable)."""
+    try:
+        return registry_path().read_bytes()
+    except OSError:
+        return None
+
+
 def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
     from orch import home as orch_home
 
@@ -1184,12 +1192,20 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
     if winfinish.updating(home()):  # another reinstall runs: refuse before the long download, not after it
         raise Refused("orch is still updating. Try again in a moment.")
     first = _tool_args(entries)
+    listed = _registry_bytes()
     _warm_uv_cache(first, plan)  # the slow download, while orch still answers (ORCH-3398)
     with contextlib.ExitStack() as stack:
         try:
             stack.enter_context(winfinish.replacing(home(), why))
         except winfinish.Busy:  # an expected refusal (another reinstall runs), not a crash
             raise Refused("orch is still updating. Try again in a moment.") from None
+        if _registry_bytes() != listed:
+            # the download ran without the marker, so another add-on command finished meanwhile; `first`
+            # no longer holds what the list names and would take its package away again (ORCH-5526)
+            raise Refused(
+                "The add-on list changed while orch was downloading, so nothing was installed. "
+                "Run the command again."
+            )
         stack.enter_context(_pinned_tool_dir(Path(sys.prefix), plan is not None))
         kept = None
         if plan is not None:  # keep the old orch: uv removes it before it installs the new one
