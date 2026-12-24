@@ -1594,8 +1594,8 @@ def find(
     # each line of the block, up to its closing quotes, is read as one closed text on the name's line and
     # reported on its own line. Blank lines and a placeholder line before the value do not end the block,
     # and there is no cap on its length: a block is read once, the scan goes on after it.
-    # A block is judged against its name, separator and quotes only (the last 80 characters of a longer
-    # name when they are a secret name too), and what follows its closing quotes on their line can open the next one.
+    # A block is judged against its name, separator and quotes only (of a name over 80 characters the end
+    # that is a secret name too, so the work per line stays small), and what follows its closing quotes on their line can open the next one.
     n, tail = 0, None
     while (code or shape) and (tail is not None or n < len(lines) - 1):
         if tail is None:
@@ -1608,14 +1608,21 @@ def find(
         o = _TRIPLE_OPEN.search(raw)
         if o is None or n in flagged or not phone_view.secret_name(o.group(1)):
             continue
-        long = len(o.group(1)) > 80 and phone_view.secret_name(o.group(1)[-80:])
-        head = raw[o.end(1) - 80 if long else o.start(1) : o.end(2)]
+        name = o.group(1)
+        if len(name) > 80:
+            name = next((p for p in (name[-80:], name[:80]) if phone_view.secret_name(p)), "")
+        head = name + raw[o.end(1) : o.end(2)]
         while n < len(lines):
             n += 1
             end = _triple_end(lines[n - 1], o.group(2))
             held = (lines[n - 1] if end < 0 else lines[n - 1][:end]).strip().rstrip("\\").strip()
             if held and n not in flagged and (n, "secret-value") not in found:
-                if line_hit(head + held + o.group(2), FENCED if n in fenced else code):
+                # no end of a long name is a secret name: every line that names no value counts
+                if (
+                    line_hit(head + held + o.group(2), FENCED if n in fenced else code)
+                    if name
+                    else not _names_a_value(held)
+                ):
                     found[(n, "secret-value")] = None
             if end >= 0:
                 tail = lines[n - 1][end + 3 :]
