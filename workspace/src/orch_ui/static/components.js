@@ -65,7 +65,7 @@ const mbItems=list=>$$(':is(a,button:not([aria-expanded])).nav-item',list).filte
 // the page cannot see into). It goes only where it covers no control, row, header, picture or words: from the foot up
 // through the lower half of the window, the first free place; with none it is left out.
 const MB_CONTROLS='a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=tab],[tabindex]:not([tabindex="-1"])';
-const MB_BUSY=MB_CONTROLS+',tr,th,thead,[role=row],[role=columnheader],[role=gridcell],li,h1,h2,h3,h4,h5,h6,img,svg,canvas,video,iframe,progress,meter,label,.nav-item';
+const MB_BUSY=MB_CONTROLS+',tr,th,thead,[role=row],[role=columnheader],[role=gridcell],li,h1,h2,h3,h4,h5,h6,img,svg,canvas,video,iframe,progress,meter,label,.nav-item,.segmented,.cmp-pane';
 let mbSeen=null;  // one paint's answers of mbFixed per element (it reads styles up the tree for every point)
 const mbFixed=e=>{const path=[];let f=null;for(;e&&e!==document.body&&e!==document.documentElement;e=e.parentElement){if(mbSeen?.has(e)){f=mbSeen.get(e);break}path.push(e);const p=getComputedStyle(e).position;if(p==='fixed'||p==='sticky'){f=e;break}}for(const x of path)mbSeen?.set(x,f);return f};
 // the window's foot: above the bars fixed at its bottom edge (read under x, the pill's middle)
@@ -76,7 +76,10 @@ const mbEnd=(root,skip)=>{let e=root;for(let d=0;d<60;d++){if(e.tagName==='IFRAM
 let mbRange=null;
 // true when the point is on something of the page: a control, row, header, picture, words, or anything fixed (a toast)
 const mbBusy=(x,y,vh)=>{const e=document.elementFromPoint(x,y);if(!e)return true;if(mbFixed(e))return true;const c=e.closest(MB_BUSY);if(c&&!(c.matches('[tabindex]:not(a,button,input,select,textarea,summary)')&&c.getBoundingClientRect().height>vh/2))return true;for(const n of e.childNodes){if(n.nodeType!==3||!n.data.trim())continue;(mbRange||=document.createRange()).selectNodeContents(n);for(const q of mbRange.getClientRects())if(x>=q.left-2&&x<=q.right+2&&y>=q.top-2&&y<=q.bottom+2)return true}return false};
-const mbFree=(l,t,w,h,vh)=>{const ys=[t+1,t+h/2,t+h-1];for(let x=l+1;;x=Math.min(x+10,l+w-1)){for(const y of ys)if(mbBusy(x,y,vh))return false;if(x>=l+w-1)return true}};
+// free with MB_ROOM px of air around the pill: flush against a tile's words or a card's Before / After / Both switch it still
+// lay on their edge and its shadow on the rest (ORCH-4885). Points at most 8 px apart, so no line of small text slips through.
+const MB_ROOM=8;
+const mbFree=(l,t,w,h,vh)=>{const x1=l+w+MB_ROOM-1,y1=t+h+MB_ROOM-1;for(let y=t-MB_ROOM+1;;y=Math.min(y+8,y1)){for(let x=l-MB_ROOM+1;;x=Math.min(x+8,x1)){if(mbBusy(x,y,vh))return false;if(x>=x1)break}if(y>=y1)return true}};
 // paints the page pill: false when it is left out
 const mbPage=(btn,root)=>{const vh=document.documentElement.clientHeight||innerHeight,se=document.scrollingElement||document.documentElement;if(se.scrollHeight-vh-se.scrollTop<8)return false;btn.style.bottom='';btn.style.visibility='hidden';mbSeen=new WeakMap();try{const r=btn.getBoundingClientRect(),foot=mbFoot((r.left+r.right)/2,vh);if(mbEnd(root,btn)-foot<24)return false;for(let t=foot-16-r.height;t>=vh/2;t-=6)if(mbFree(r.left,t,r.width,r.height,vh)){btn.style.bottom=Math.round(vh-t-r.height)+'px';return true}return false}finally{btn.style.visibility='';mbSeen=null}};
 const mbName=n=>((n.querySelector('.nav-label')||{}).textContent||n.getAttribute('aria-label')||n.textContent||'').trim();

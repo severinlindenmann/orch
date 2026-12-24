@@ -1,9 +1,11 @@
-"""`orch mcp list | add | remove | ok | signin | signout`: the workspace's one MCP server list, handed to
-every helper tool (mcplist.py, ORCH-4405), and one sign-in per server kept by orch (mcpsignin.py, mcpoauth.py,
-ORCH-4406). Servers the relay admin shared are listed too; only the admin changes those."""
+"""`orch mcp list | add | import | remove | ok | signin | signout | log`: the workspace's one MCP server
+list, for every helper tool (mcplist.py, ORCH-4405), servers moved in from a tool (mcpimport.py, ORCH-4622),
+and one sign-in per server kept by orch (mcpsignin.py, mcpoauth.py, ORCH-4406). Servers the relay admin shared
+are listed too; only the admin changes those."""
 
 from __future__ import annotations
 
+import argparse
 import getpass
 import json
 import shlex
@@ -16,6 +18,7 @@ from orch.errors import Refused
 
 STATE_WORDS = {
     "on": "helpers get it",
+    "off": "off here",
     "needs-ok": "needs a person's OK",
     "shadowed": "not used",
     "bad-name": "not used",
@@ -36,7 +39,28 @@ def add_parsers(sub, common) -> None:
     a.add_argument("name", help="lower-case letters, digits, dash and underscore")
     a.add_argument("--url", help="an https address of a server that runs elsewhere")
     a.add_argument("--label", help="a short name shown on the Skills page")
+    b = a.add_mutually_exclusive_group()
+    b.add_argument(
+        "--block",
+        action="append",
+        metavar="TOOL",
+        help="a tool of this server helpers do not get, by its exact name; repeat it or separate with commas",
+    )
+    b.add_argument("--block-none", action="store_true", help="helpers get every tool of this server again")
     a.add_argument("command", nargs="*", help="after --: the program and its arguments")
+    m = s.add_parser(
+        "import",
+        parents=[common],
+        help="the servers set up inside a helper tool; with names: move those into this workspace",
+    )
+    m.add_argument("name", nargs="*", help="the servers to move; none: only list them")
+    m.add_argument("--from", dest="from_tool", metavar="TOOL", help="take it from this tool (as listed)")
+    m.add_argument("--as", dest="rename", metavar="NAME", help="another name for it in this workspace")
+    m.add_argument(
+        "--signs-in-here",
+        action="store_true",
+        help="mark a program that opens its own browser to sign in: signs in on this computer",
+    )
     r = s.add_parser("remove", parents=[common], help="remove a workspace server")
     r.add_argument("name")
     o = s.add_parser("ok", parents=[common], help="a person's OK for a new or changed workspace server")
@@ -59,9 +83,19 @@ def add_parsers(sub, common) -> None:
     how = i.add_mutually_exclusive_group()
     how.add_argument("--start", action="store_true", help="only print the sign-in address (another device)")
     how.add_argument("--finish", action="store_true", help="paste the address the browser landed on (stdin)")
+    how.add_argument(
+        "--page", choices=("start", "status", "paste", "keep", "cancel", "work"), help=argparse.SUPPRESS
+    )
+    i.add_argument("--id", help=argparse.SUPPRESS)  # --page: which attempt (the dashboard's Sign in window)
+    i.add_argument("--another", action="store_true", help=argparse.SUPPRESS)
+    i.add_argument("--at", help=argparse.SUPPRESS)  # --page start: the origin the person's page is open at
     i.add_argument("--no-browser", action="store_true", help="print the address instead of opening a browser")
     o2 = s.add_parser("signout", parents=[common], help="forget the sign-in of a server")
     o2.add_argument("name")
+    g = s.add_parser("log", parents=[common], help="which helper used which tool of a server, newest last")
+    g.add_argument("--ticket", help="only the calls made for this ticket")
+    g.add_argument("--server", help="only the calls to this server")
+    g.add_argument("--last", type=int, default=50, help="how many calls to show (default: 50)")
 
 
 def _actor(args) -> str | None:
@@ -92,6 +126,9 @@ SIGNIN_WORDS = {
 }
 
 
+OWN_SIGNIN = "signs in on this computer"
+
+
 def _signin(root: Path, e: dict) -> str | None:
     from orch import mcpsignin
 
@@ -105,10 +142,17 @@ def _line(e: dict, raw: dict | None) -> str:
     head = f"{e['name']}  ({'admin' if e['source'] == 'admin' else 'workspace'}): {STATE_WORDS[e['state']]}"
     if e.get("signin"):
         head += f", {SIGNIN_WORDS[e['signin']]}"
+    elif e.get("own_signin"):
+        head += f", {OWN_SIGNIN}"
     tail = f" - {e['why']}" if e["why"] else ""
     where = _where(e["server"] or raw)
     ver = f"  [version {mcplist.short(e['version'])}]" if e["state"] == "needs-ok" else ""
-    return f"{head}{tail}" + (f"\n    {where}{ver}" if where else "")
+    off = _blocked_text(e.get("blocked_tools"))
+    return f"{head}{tail}" + (f"\n    {where}{ver}" if where else "") + (f"\n    {off}" if off else "")
+
+
+def _blocked_text(names: list[str] | None) -> str:
+    return f"Blocked tools: {', '.join(names)}" if names else ""
 
 
 def dispatch(args, root: Path) -> bool:
@@ -134,7 +178,17 @@ def dispatch(args, root: Path) -> bool:
         return True
     if args.sub == "add":
         cmd = list(args.command or [])
-        got = mcplist.add(root, args.name, command=cmd or None, url=args.url, label=args.label)
+        block = [t.strip() for x in args.block or [] for t in x.split(",") if t.strip()]
+        if args.block and not block:
+            raise Refused("Name the tool to block after --block, or use --block-none to block none.")
+        got = mcplist.add(
+            root,
+            args.name,
+            command=cmd or None,
+            url=args.url,
+            label=args.label,
+            block=block or ([] if args.block_none else None),
+        )
         approved = False
         if mcplist.is_person(root, _actor(args)):
             mcplist.approve(root, got["name"], _actor(args), checked=True)
@@ -144,7 +198,11 @@ def dispatch(args, root: Path) -> bool:
             if approved
             else f"Added {got['name']}. Helpers get it after a person's OK: orch mcp ok {got['name']}"
         )
-        _out(args, {**got, "ok": approved}, text)
+        off = _blocked_text(got["blocked_tools"])
+        _out(args, {**got, "ok": approved}, text + (f"\n{off}" if off else ""))
+        return True
+    if args.sub == "import":
+        _import_cmd(args, root)
         return True
     if args.sub == "remove":
         gone = mcplist.remove(root, args.name)
@@ -167,12 +225,144 @@ def dispatch(args, root: Path) -> bool:
         )
         _out(args, {"name": args.name, "signed_out": gone}, text)
         return True
+    if args.sub == "log":
+        _log(args, root)
+        return True
     if args.sub == "ok":
         got = mcplist.approve(root, args.name, _actor(args), seen=args.seen)
         text = f"OK given for {got['name']}: {_where(got['server'])}\nHelpers get it from their next start."
+        off = _blocked_text(mcplist.blocked(got["server"]))
+        text += f"\n{off}" if off else ""
         _out(args, {"name": got["name"], "version": got["version"]}, text)
         return True
     return False
+
+
+RESULT_WORDS = {"ok": "ok", "error": "error", "refused": "refused (blocked)", "no-answer": "no answer"}
+
+
+def _log(args, root: Path) -> None:
+    from orch import mcpdoor, net, tickets
+
+    tid = tickets.resolve(root, args.ticket) if args.ticket else None
+    rows = mcpdoor.read_calls(root, ticket=tid, server=args.server, last=args.last)
+    lines = [
+        f"{net.when(r.get('at'))}  {r.get('ticket')}  {r.get('server')} {r.get('tool')}: "
+        f"{RESULT_WORDS.get(r.get('result'), 'unknown')}, {r.get('ms')} ms"
+        for r in rows
+    ]
+    _out(
+        args,
+        {"calls": rows},
+        "\n".join(mcplist.CONTROL.sub("?", x) for x in lines)
+        or "No helper used an MCP server's tool here in the last 30 days.",
+    )
+
+
+# ------------------------------------------------------------------------------------ move from a tool
+
+
+def _import_cmd(args, root: Path) -> None:
+    from orch import mcpimport
+
+    known = {name: label for name, label, _ in mcpimport.tools(root)}
+    tool = (args.from_tool or "").strip().lower() or None
+    if tool and tool not in known:
+        raise Refused(f"--from takes one of: {', '.join(sorted(known))}.")
+    if args.name:
+        got = mcpimport.move(
+            root,
+            args.name,
+            tool=tool,
+            rename=args.rename,
+            own_signin=args.signs_in_here,
+            by=_actor(args),
+        )
+        _out(args, {"moved": got}, "\n".join(_moved(g) for g in got) + "\n" + _still(got))
+        return
+    if args.rename or args.signs_in_here:
+        raise Refused("Name the server too: orch mcp import <name>")
+    rows = [mcpimport.public(r) for r in mcpimport.found(root) if tool in (None, r["tool"])]
+    labels = [known[tool]] if tool else sorted(known.values())
+    text = "\n".join(_import_line(r) for r in rows)
+    if any(r["state"] == "can" for r in rows):
+        text += "\nA person moves the ones they choose: orch mcp import <name> [<name> ...]"
+    _out(args, {"servers": rows}, text or f"No MCP servers are set up inside {', '.join(labels)}.")
+
+
+def _shown(s: str | None) -> str:
+    return "".join(c for c in s or "" if c.isprintable())[:64]
+
+
+def _import_line(r: dict) -> str:
+    facts = []
+    if r["state"] == "there":
+        facts.append(
+            "the relay admin shares one of this name" if r["there"] == "admin" else "already in orch"
+        )
+    elif r["state"] == "cannot":
+        facts.append(f"cannot move: {r['why']}")
+    else:
+        facts.append("can move")
+        if r["as"] != r["name"]:
+            facts.append(f"its name here will be {r['as']}" if r["as"] else "needs a new name (--as)")
+        if r["has_key"]:
+            facts.append("its key goes to orch's key store")
+        if r["needs_key"]:
+            facts.append(f"its key ({_shown(r['needs_key'])}) is not set here")
+        if r["own_signin"]:
+            facts.append(OWN_SIGNIN)
+    if r["from_folder"] and r["state"] == "can":
+        facts.append("from a file in this folder, so it needs your OK after the move")
+    if r["off_in_tool"]:
+        facts.append(f"turned off in {r['label']}")
+    where = r["host"] or r["program"]
+    return f"{_shown(r['name'])}  ({r['label']}{', ' + where if where else ''}): {', '.join(facts)}"
+
+
+def _moved(g: dict) -> str:
+    name = g["name"]
+    out = [f"Moved {name} from {g['label']}: {_where(g['server'])}"]
+    if g["needs_ok"]:
+        why = "It is not as it was at the last OK" if g["changed"] else "It comes from a file in this folder"
+        no = ", ".join(mcplist.blocked(g["server"]) or []) or "none"
+        out.append(
+            f"{why}. Blocked tools: {no}. Is it what you want to run? "
+            f"orch mcp ok {name} --seen {g['needs_ok']}"
+        )
+    elif mcplist.blocked(g["server"]):  # as orch mcp add and ok name them
+        out.append(_blocked_text(mcplist.blocked(g["server"])))
+    if g["key"] == "waits":
+        out.append(f"Its key moves after that: orch mcp import {name}")
+    elif g["key"] == "moved":
+        out.append("Its key is in orch's key store, not in the list.")
+    elif g["key"] == "kept":
+        out.append("orch keeps the sign-in it already has for it.")
+    elif g["own_signin"]:
+        out.append(
+            f"It {OWN_SIGNIN}: it opens its own browser, and orch cannot do that for it. "
+            "If the server has an https address, add that instead: orch mcp add <name> --url <address>"
+        )
+    elif g["needs_key"]:
+        # an address: the header it reads the key from; a program: the variable
+        how = f"--env {g['needs_key']}"
+        if g["server"].get("url"):
+            how = "" if g["needs_key"].lower() == "authorization" else f"--header {_shown(g['needs_key'])}"
+        out.append(f"Its key was not set here. Give it once: orch mcp signin {name} --token {how}".rstrip())
+    elif g["server"].get("url"):
+        out.append(f"If it needs a sign-in, sign in once: orch mcp signin {name}")
+    else:
+        out.append(f"If it opens its own browser to sign in, mark it: orch mcp import {name} --signs-in-here")
+    if g["dropped"]:
+        out.append(f"Not kept: {', '.join(g['dropped'])}.")
+    return "\n    ".join(out)
+
+
+def _still(got: list[dict]) -> str:
+    tools = sorted({g["label"] for g in got})
+    return (
+        "" if any(g["needs_ok"] for g in got) else "Every helper tool gets it from its next start. "
+    ) + f"The copy in {' and '.join(tools)} still works outside orch until you remove it there."
 
 
 # ------------------------------------------------------------------------------------------ sign in
@@ -191,6 +381,15 @@ def _signin_cmd(args, root: Path) -> None:
     from orch import mcpoauth, mcpsignin
 
     name = mcplist.check_name(args.name)
+    if args.page:  # the dashboard's Sign in window (mcpweb.py): its own person check, the page's grant
+        from orch import mcpweb
+
+        got = mcpweb.dispatch(
+            root, name, args.page, args.id, _actor(args), args.another, sys.stdin.read, args.at
+        )
+        if isinstance(got, dict):
+            _out(args, got, f"{name}: {got['state']}")
+        return
     mcpsignin.require_person(root, _actor(args))
     if args.token:
         if args.start or args.finish or args.client:

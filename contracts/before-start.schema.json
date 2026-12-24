@@ -33,11 +33,39 @@
             "model": { "type": "boolean", "description": "A person set the model: an answer cannot change it." }
           }
         },
+        "tells": { "const": true, "description": "This core says when the start has begun: an answer may carry `tell` (ORCH-5433). Left out by an older core and on a request with `credit`." },
+        "empty": {
+          "type": "array", "maxItems": 20,
+          "description": "Accounts whose helper just stopped on their usage limit (ORCH-4784): do not pick one before `until`, whatever its numbers say. Left out when there is none.",
+          "items": {
+            "type": "object", "required": ["agent", "account", "until"], "additionalProperties": false,
+            "properties": {
+              "agent": { "$ref": "#/$defs/name", "description": "The helper tool that ran on it." },
+              "account": { "type": ["string", "null"], "maxLength": 64, "description": "The credit's or subscription's LABEL; null: the tool's own login on this computer." },
+              "until": { "$ref": "#/$defs/time" }
+            }
+          }
+        },
         "credit": {
           "type": "object", "required": ["account"], "additionalProperties": false,
           "description": "Only on a start on an API key: the credit it runs on. The answer may only refuse it (go false); its agent, model and account are not used and the ticket is not held.",
           "properties": { "account": { "type": "string", "maxLength": 64, "description": "The credit's LABEL. Never a key or its name." } }
         }
+      }
+    },
+    "began": {
+      "description": "stdin of `orch <name> start-began --json`, once per start that began, only for an add-on whose answer had `tell`: what the run really uses. Its output is not used.",
+      "type": "object", "required": ["schema", "ticket", "run", "agent", "tell", "account"], "additionalProperties": false,
+      "properties": {
+        "schema": { "const": "orch.start-began/1" },
+        "ticket": { "type": "string" },
+        "run": { "type": "string", "description": "The run's id." },
+        "agent": { "$ref": "#/$defs/name", "description": "The helper tool the run uses." },
+        "tell": { "type": "string", "maxLength": 100 },
+        "account": { "type": ["string", "null"], "maxLength": 64, "description": "The LABEL of the credit or subscription opened for this run; null: the tool's own login on this computer." },
+        "key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{4,64}$", "description": "With a subscription: its stable id, never an address." },
+        "why": { "type": "string", "maxLength": 200, "description": "Why the run is on another account than the first one of the answer." },
+        "retry_of": { "type": "string", "description": "The run this start tries once more, because its helper never came up." }
       }
     },
     "answer": {
@@ -51,7 +79,8 @@
             "account": { "type": "string", "maxLength": 64, "description": "The account LABEL the start uses. Never a key or login." },
             "keyname": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "description": "With account: the NAME (never the value) of a key in this workspace's key store the start runs on, like a start on an API key (keystart.py). A json key shaped like a model gateway (gateway.py) runs the tool through that gateway. The core checks it; one it cannot use leaves the start as usual, with a note. Ignored on a request with `credit`." },
             "subscriptions": { "type": "array", "minItems": 1, "maxItems": 3, "description": "With account: run only this helper on the first of these stored subscriptions the core can open (the helper tool's account_runner), in order; the computer's login is not switched. None opens: the start goes on as usual, with a note. Ignored on a request with `credit` and with `keyname`.", "items": { "type": "object", "required": ["account", "slot", "key"], "additionalProperties": false, "properties": { "account": { "type": "string", "minLength": 1, "maxLength": 64, "description": "The subscription's LABEL." }, "slot": { "type": "integer", "minimum": 1, "maximum": 999, "description": "The account switcher's number for it now." }, "key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{4,64}$", "description": "A stable id that is not an address (the number can change; this does not)." } } } },
-            "say": { "type": "string", "maxLength": 200, "description": "One plain line shown with the start." }
+            "say": { "type": "string", "maxLength": 200, "description": "One plain line shown with the start." },
+            "tell": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Only when the request has `tells`: the add-on's own id for this start. Once the helper has begun the core gives it back with `began`; a start that waits in line or is refused is never told." }
           }
         },
         {

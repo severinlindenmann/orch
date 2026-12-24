@@ -3663,6 +3663,194 @@
    "workspace_name": "orch-dev",
    "receives": [],
    "event": null
+  },
+  {
+   "name": "file link in the summary (whole on the own devices): never its key",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000sumkey1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "https://pub.example/f/AbCdEf12#k=Kk0123456789abcdefghijklmnopqrstuvwxyzABCDE is ready",
+    "details": "More below."
+   },
+   "workspace_name": "orch-dev",
+   "receives": [],
+   "event": {
+    "id": "m_0000000000sumkey1",
+    "workspace": {
+     "id": "ws_orchdev001",
+     "name": "orch-dev"
+    },
+    "message": {
+     "schema": "orch.msg/2",
+     "id": "m_0000000000sumkey1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "https://pub.example/f/AbCdEf12 is ready"
+    }
+   }
+  },
+  {
+   "name": "app link in the summary: never its view token",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000sumtok1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Board: https://pub.example/a/board/?token=apv_TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT is live"
+   },
+   "workspace_name": "orch-dev",
+   "receives": [],
+   "event": {
+    "id": "m_0000000000sumtok1",
+    "workspace": {
+     "id": "ws_orchdev001",
+     "name": "orch-dev"
+    },
+    "message": {
+     "schema": "orch.msg/2",
+     "id": "m_0000000000sumtok1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "Board: https://pub.example/a/board/ is live"
+    }
+   }
+  },
+  {
+   "name": "other spellings: an escaped key, a token outside a link, a token in a path",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000sumesc1",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "See (https://pub.example/f/AbCdEf12%2523K%253DKk0123456789abcdefghijklmnopqrstuvwxyzABCDE) or apv_TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT or https://pub.example/apv_TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT/x  now"
+   },
+   "workspace_name": "orch-dev",
+   "receives": [],
+   "event": {
+    "id": "m_0000000000sumesc1",
+    "workspace": {
+     "id": "ws_orchdev001",
+     "name": "orch-dev"
+    },
+    "message": {
+     "schema": "orch.msg/2",
+     "id": "m_0000000000sumesc1",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "See (https://pub.example/f/AbCdEf12 or link or link  now"
+    }
+   }
+  },
+  {
+   "name": "a kept link without its key (#k=…) reads as its address",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_0000000000sumkept",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Page: https://pub.example/f/AbCdEf12#k=… and https://github.com/o/r/pull/7#issue-1"
+   },
+   "workspace_name": "orch-dev",
+   "receives": [],
+   "event": {
+    "id": "m_0000000000sumkept",
+    "workspace": {
+     "id": "ws_orchdev001",
+     "name": "orch-dev"
+    },
+    "message": {
+     "schema": "orch.msg/2",
+     "id": "m_0000000000sumkept",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "message",
+     "subtype": "note",
+     "summary": "Page: https://pub.example/f/AbCdEf12 and https://github.com/o/r/pull/7#issue-1"
+    }
+   }
+  },
+  {
+   "name": "ticket status light: never a view token in the title",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_000000000000tkt2",
+    "from": "ws_orchdev001",
+    "to": "person",
+    "chat": "c_secondserver0001",
+    "created_at": "2026-12-02T09:00:00Z",
+    "kind": "state",
+    "subtype": "ticket",
+    "state": {
+     "ticket_view": {
+      "title": "Check https://pub.example/a/board/?token=apv_TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+      "status": "running",
+      "summary": "https://pub.example/f/AbCdEf12#k=Kk0123456789abcdefghijklmnopqrstuvwxyzABCDE"
+     },
+     "rev": 5,
+     "at": "2026-12-02T10:00:00Z"
+    }
+   },
+   "workspace_name": "orch-dev",
+   "receives": [
+    "updates"
+   ],
+   "event": {
+    "id": "m_000000000000tkt2",
+    "workspace": {
+     "id": "ws_orchdev001",
+     "name": "orch-dev"
+    },
+    "message": {
+     "schema": "orch.msg/2",
+     "id": "m_000000000000tkt2",
+     "from": "ws_orchdev001",
+     "to": "person",
+     "chat": "c_secondserver0001",
+     "created_at": "2026-12-02T09:00:00Z",
+     "kind": "state",
+     "subtype": "ticket",
+     "state": {
+      "ticket_view": {
+       "title": "Check https://pub.example/a/board/",
+       "status": "running"
+      },
+      "rev": 5,
+      "at": "2026-12-02T10:00:00Z"
+     }
+    }
+   }
   }
  ],
  "next_seq": [

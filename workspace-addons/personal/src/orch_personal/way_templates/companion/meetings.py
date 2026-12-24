@@ -120,9 +120,9 @@ def _call(folder, making=None):
         return None
     ended = _when(info.get("ended"))
     app = info.get("app") if isinstance(info.get("app"), str) and info["app"] else "Call"
-    row = {
+    row = {  # "In person": Record now, no call app; named as Companion names it everywhere
         "ref": folder.name,
-        "title": f"{app[:40]} call",
+        "title": "In-person meeting" if app == "In person" else f"{app[:40]} call",
         "started": info["started"][:32],
         "minutes": max(0, round((ended - started).total_seconds() / 60)) if ended else 0,
         "people": [],
