@@ -160,7 +160,7 @@ Settings ends with **Let helpers finish tickets**, off by default. Browser actio
 
 **Links** holds tickets, web addresses, project files, and artifacts. Project text and image previews use stored links and the core's safe file reader. Files outside the project say **On this computer only** and remain text. Shared snapshots keep links but do not open files or artifacts.
 
-The live dashboard listens on `/api/events` for changes, with a 20-second fallback refresh while connected and a 3-second refresh while disconnected. Shared snapshots make no requests.
+The live dashboard listens on `/api/events` for changes, with a 20-second fallback refresh while connected and a 3-second refresh while disconnected. Shared snapshots make no requests. A long list an add-on keeps in pages (Lessons) goes along with its first 20 pages when the snapshot has add-ons; the list says so when it has more.
 
 ## The helper's terminal in the page
 

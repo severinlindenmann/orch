@@ -5710,11 +5710,15 @@ def ask(
     needs_answers: str | None = None,
     from_ticket: str | None = None,
     start_when: dict | None = None,
+    idea_words: list[list[str]] | None = None,
+    triage: list[dict] | None = None,
     reuse_answer: bool = False,
     previewed: bool = False,
     instead_of: tuple[str, str, str] | None = None,
 ) -> tuple[dict, dict]:
-    """reuse_answer (ORCH-4722, only the CLI for a helper's plain question): the same question the person
+    """idea_words, triage (ORCH-4983): only from triagerules (its one card): each idea's own answers in
+    place of Keep, Later and No, the last one changes nothing; a caller's --action can never carry them.
+    reuse_answer (ORCH-4722, only the CLI for a helper's plain question): the same question the person
     answered a short while ago is not asked again; the answered question is returned (standing_answer).
     previewed (ORCH-4792, only the CLI for --preview and --scope): the phone shows more than the question
     holds. It is asked anew each time (an open one of the same helper makes room) and marked, so its answer
@@ -5778,7 +5782,9 @@ def ask(
         raise Refused(f"A --fact is one line of at most {BECAUSE_MAX} characters.")
     if kind is not None and not KIND_RE.fullmatch(kind):
         raise Refused("A question kind is plain or <add-on>:<name>, lowercase.")
-    ideas = clean_ideas(ideas, options, recommended, card) if ideas else None
+    ideas = clean_ideas(ideas, options, recommended, card, own_words=bool(idea_words)) if ideas else None
+    if idea_words and (len(idea_words) != len(ideas or []) or any(not 2 <= len(w) <= 3 for w in idea_words)):
+        raise Refused("Every line needs its own 2 or 3 answers.")
     act = None
     if action is not None:
         try:
@@ -5791,6 +5797,8 @@ def ask(
             raise Refused("Asking to add a workspace: orch relay group ask-add <ticket> <workspace>.")
         if "start_when" in act:
             raise Refused("Only the helper watcher asks about a ticket that waits on another ticket.")
+        if "triage" in act:
+            raise Refused("Only triage makes its card: orch triage.")
         if "merge" in act and card is None:  # a merge is only ever the --merge link card's
             raise Refused(
                 "A merge goes with a link card: orch ask --link TITLE --open <pull request> --merge."
@@ -5803,6 +5811,8 @@ def ask(
         start_when = dict(start_when)
         expect_wait = start_when.pop("expect", None)
         act = {**(act or {}), "start_when": start_when}
+    if triage is not None:
+        act = {**(act or {}), "triage": triage}
     cids = list(dict.fromkeys([check] if isinstance(check, str) else check or []))
     _guard_question(root, text, options, recommended, cids or None)
     # ORCH-4718 (owner, 22 Dec): a question and its answer are saved with no password check
@@ -5927,6 +5937,8 @@ def ask(
             q["from_ticket"] = from_ticket
         if ideas:  # RULE A (ORCH-2186)
             q["ideas"] = ideas
+        if idea_words:  # RULE A (ORCH-4983)
+            q["idea_words"] = [list(w) for w in idea_words]
         if card is not None:  # RULE A: only a card question carries these (old digests stay the same)
             q["card"] = card
             q["shown"] = shown
@@ -6076,7 +6088,7 @@ FACTS_MAX = 4
 IDEAS_MIN, IDEAS_MAX = 2, 12  # ORCH-2186: a list to sort, short enough to sort in one sitting
 
 
-def clean_ideas(ideas, options, recommended, card) -> list[str]:
+def clean_ideas(ideas, options, recommended, card, own_words: bool = False) -> list[str]:
     """The ideas of `orch ask --idea` (ORCH-2186): one line each, no repeats, IDEAS_MIN to IDEAS_MAX of them,
     never with --option, --recommend or a card (each idea gets its own Keep, Later or No)."""
     if options or recommended or card is not None:
@@ -6085,7 +6097,7 @@ def clean_ideas(ideas, options, recommended, card) -> list[str]:
             "each idea gets Keep, Later or No."
         )
     out = [i for i in (" ".join(str(x or "").split()) for x in ideas) if i]
-    if not IDEAS_MIN <= len(out) <= IDEAS_MAX:
+    if not (1 if own_words else IDEAS_MIN) <= len(out) <= IDEAS_MAX:
         raise Refused(f"Give {IDEAS_MIN} to {IDEAS_MAX} --idea lines, one idea each.")
     if any(len(i) > BECAUSE_MAX for i in out):
         raise Refused(f"An --idea is one line of at most {BECAUSE_MAX} characters.")
@@ -6141,6 +6153,7 @@ def question_digest(q) -> str:
         "said",
         "due",
         "ideas",
+        "idea_words",
         "checks",
     ):  # RULE A: only when present, so a question without them keeps its digest
         if q.get(k) is not None:
@@ -6531,6 +6544,8 @@ def answer(
             raise Refused(f"{qid} merges a pull request: answer it on the card (Merge or Not now).")
         if isinstance(q.get("action"), dict) and "add_workspace" in q["action"] and not person_click:
             raise Refused(f"{qid} adds a workspace to the chat: only the person answers it (Add or Not now).")
+        if isinstance(q.get("action"), dict) and "triage" in q["action"] and not person_click:
+            raise Refused(f"{qid} is the person's own pick for each ticket: only the person answers it.")
         if expected_question_digest is not None and (
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
@@ -6615,6 +6630,10 @@ def answer(
         from orch import startwhen  # ORCH-4060: Start anyway, Drop it too, Remove the wait
 
         startwhen.after_answer(root, tid, q, by)
+    if isinstance(q, dict) and isinstance(q.get("action"), dict) and "triage" in q["action"]:
+        from orch import triagerules  # ORCH-4983: the person's pick for each line of triage's card
+
+        triagerules.after_answer(root, tid, q, by)
     return res
 
 

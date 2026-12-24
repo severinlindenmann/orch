@@ -9,6 +9,25 @@ const startOpts = new Map();  // host key -> {label, continueLabel, style, align
 const startSess = new Map();  // ticket id -> {at, data}
 // The page's act() without its own "Could not start" notice: the kit says what went wrong (or nothing, for a double click).
 const startSend = (op, args) => act(op, args, {quiet:true});
+// ORCH-5518: a start that is not the Start button (a Queue menu entry, Home's Remind, a fresh restart). One notice per
+// click (quiet: the caller says how it went), and a start refused because another session holds the ticket offers
+// Take over with the Start button's words and confirm (ORCH-3412) instead of the server's terminal command: that
+// answer comes back with told:true (its notice is on screen) and the kit's words as its text. report(result) is told
+// how the start Take over sent went.
+async function startDirect(args, report) {
+  const r = await startSend('run.start', args);
+  const S = window.StartChoiceState;
+  if (r.ok || !r.held || !S) return r;
+  const text = S.heldText(r.text, r.held);
+  const confirm = () => {
+    const yes = () => { startSend('run.start', {...args, take_over:true}).then(again => report?.(again)); };
+    yes.label = 'Take over';
+    queueMicrotask(() => window.orch.toast(S.TAKE_OVER_CONFIRM, 'error', yes));  // the first notice clears itself after its button
+  };
+  confirm.label = 'Take over';
+  window.orch.toast(text, 'error', confirm);
+  return {...r, text, told:true};
+}
 // A ticket that never ran has no earlier sessions: no read for it (ORCH-3673: the Tickets list asked one per row).
 const NO_SESSIONS = Object.freeze({available:true, sessions:[]});
 function startSessions(id, ran = true) {
@@ -104,4 +123,4 @@ function startButtonIn(host, t, opts = {}) {
   if (snapshot || !t || !window.UI?.startButton) return null;
   return window.UI.startButton(host, {ticket:t.id, send:startSend, toast:(text, kind, again) => window.orch.toast(text, kind || 'ok', again), ...opts, ...startFacts(t, opts)});
 }
-if (typeof module !== 'undefined') module.exports = {startHost, startMount, startFacts};
+if (typeof module !== 'undefined') module.exports = {startHost, startMount, startFacts, startDirect};

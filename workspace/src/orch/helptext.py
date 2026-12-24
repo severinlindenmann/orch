@@ -22,7 +22,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "work-check": ("orch work-check",),
     "tokens": ("orch tokens", "orch tokens --days 7"),
     "changes": ("orch changes --since 2026-11-01", "orch changes --since v1.0"),
-    "triage": ("orch triage", "orch triage --start"),
+    "triage": ("orch triage", "orch triage --undo"),
     "update": ("orch update", "orch update --to release"),
     "start": ("orch start", "orch start --install-service"),
     "stop": ("orch stop", "orch stop --all"),
