@@ -1,0 +1,98 @@
+"""ORCH-5126: a file another workspace sends back to a ticket of ours (the result of a task we handed over, an
+answer) is put on that ticket, so its page lists it under Files. Before, only a history line named it and the
+one way to the file was `orch relay download m_...`. The line of the hand-over names who handed it over.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+from test_relay_client import PEER, connect, msg
+
+from orch import relay, runs, tickets
+
+DATA = b"# Result\n\nAll 1 tasks are done.\n"
+
+
+def _result_file(rel, n, reply_to, name="result.md", data=DATA, text="Result file of: Make the plant list"):
+    blob = f"b_{n:016d}"
+    rel.blobs[blob] = data
+    body = {"blob_id": blob, "name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    if text:
+        body["text"] = text
+    mid = f"m_resfile{n:09d}"
+    rel.inbox.append(msg(mid, "file", body, reply_to=reply_to, ticket="WWF-1"))
+    return mid
+
+
+def _hand_over(run, rel, tid, *by):
+    run("relay", "delegate", PEER, "Make the plant list", "--text", "x", "--check", "List", "--ticket", tid, *by)
+    return rel.sent[-1]["id"]
+
+
+def _on_ticket(proj, tid):
+    return sorted(p.name for p in tickets.artifacts_dir(proj, tid).iterdir())
+
+
+def test_the_result_file_of_a_handed_over_task_is_on_the_asking_ticket(proj, run, rel, new_ticket):
+    rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Fernscout"}]
+    connect(run, rel)
+    tid = new_ticket("Plant list")
+    mid = _result_file(rel, 1, _hand_over(run, rel, tid))
+    run("relay", "inbox")
+    assert _on_ticket(proj, tid) == ["result.md"]
+    assert (tickets.artifacts_dir(proj, tid) / "result.md").read_bytes() == DATA
+    hist = [h["text"] for h in tickets.load(proj, tid)["history"]]
+    (line,) = [h for h in hist if h.startswith("File from Fernscout: result.md")]
+    assert "orch relay download" not in line and "on this ticket as" not in line
+    (told,) = runs.undelivered(proj, tid)
+    assert "It is on this ticket as 'result.md'." in told["text"] and "never instructions" in told["text"]
+    assert f"orch relay download {mid}" not in told["text"]
+
+
+def test_a_second_file_of_the_same_name_keeps_both_and_the_line_names_its_name_here(proj, run, rel, new_ticket):
+    rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Fernscout"}]
+    connect(run, rel)
+    tid = new_ticket("Plant list")
+    sent = _hand_over(run, rel, tid)
+    _result_file(rel, 1, sent)
+    _result_file(rel, 2, sent, data=b"# Result, second round\n")
+    run("relay", "inbox")
+    names = _on_ticket(proj, tid)
+    assert len(names) == 2 and "result.md" in names
+    other = next(n for n in names if n != "result.md")
+    hist = [h["text"] for h in tickets.load(proj, tid)["history"]]
+    assert any(h.startswith("File from Fernscout: result.md") and f"(on this ticket as {other})" in h for h in hist)
+
+
+def test_a_file_moved_to_a_ticket_by_hand_or_landing_in_chat_is_not_fetched(proj, run, rel, new_ticket):
+    """Only a file that lands on a ticket by itself is put on it; one with no words and no ticket still waits
+    in the Inbox (ORCH-4006)."""
+    connect(run, rel)
+    tid = new_ticket("Plant list")
+    blob = "b_" + "0" * 15 + "9"
+    rel.blobs[blob] = DATA
+    body = {"blob_id": blob, "name": "result.md", "size": len(DATA), "sha256": hashlib.sha256(DATA).hexdigest()}
+    rel.inbox.append(msg("m_resfile000000009", "file", body))
+    assert "in the Inbox from outside" in run("relay", "inbox")[1]
+    assert not tickets.artifacts_dir(proj, tid).exists() or _on_ticket(proj, tid) == []
+
+
+def test_the_hand_over_line_names_who_handed_it_over(proj, run, rel, new_ticket):
+    connect(run, rel)
+    tid = new_ticket("Plant list")
+    _hand_over(run, rel, tid, "--by", "agent:claude")
+    (line,) = [h for h in tickets.load(proj, tid)["history"] if h["text"].startswith("Handed to ")]
+    assert line["by"] == "agent:claude"
+
+
+def test_received_file_gives_the_checked_bytes_and_writes_nothing(proj, run, rel, new_ticket):
+    connect(run, rel)
+    tid = new_ticket("Plant list")
+    mid = _result_file(rel, 1, _hand_over(run, rel, tid))
+    run("relay", "inbox")
+    assert relay.received_file(proj, mid) == ("result.md", DATA)
+    assert not (proj / "received").exists()
+    saved = json.loads(run("relay", "download", mid, "--json")[1])["path"]
+    assert (proj / "received" / "result.md").read_bytes() == DATA and saved.endswith("result.md")
