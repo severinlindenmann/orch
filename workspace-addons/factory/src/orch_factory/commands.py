@@ -89,14 +89,19 @@ def idea_act(root, text, by):
         )
         store.write(f"drafts/{ticket['id']}/v1.md", text.encode() + b"\n", frozen=True)
         orchcli.set_ext(root, ticket, by=by, role="order", kind="run", stage="draft", draft=1, idea_box=True)
+    signin = False
     try:  # the agent writes the first real draft; when no agent can start, the idea is still saved
-        orchcli.call(root, "run", "start", ticket["id"], write=True, by=by)
-        started = True
+        # signed out: no run that fails minutes later; core starts it after the sign-in (ORCH-4755)
+        answer = orchcli.call(root, "run", "start", ticket["id"], "--wait-signin", write=True, by=by)
+        signin = isinstance(answer, dict) and answer.get("signin") is True
+        started = not signin
     except Refused:
         started = False
     words = (
         "Idea saved. Your helper is writing the first draft."
         if started
+        else "Idea saved. Your helper is not signed in yet. It writes the first draft after you sign in."
+        if signin
         else "Idea saved. Start your helper on it to get the first draft."
     )
     return {"order": ticket["id"], "started": started, "text": words}

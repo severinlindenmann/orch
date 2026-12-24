@@ -84,7 +84,8 @@ fn plain(s: &str) -> String {
 }
 
 /// Subtitle credits and slogans Whisper learnt from TV subtitles; nobody says them in a meeting.
-/// A short segment (at most [`CREDIT_WORDS`] words) that contains all words of one entry is dropped.
+/// A short segment (at most [`CREDIT_WORDS`] words) that contains all words of one entry is dropped. Only for
+/// words nobody uses together in a real sentence; the rest is matched by its wording below.
 const CREDIT_WORDS: usize = 12;
 const ALWAYS: &[&[&str]] = &[
     &["untertitel", "zdf"],
@@ -98,16 +99,23 @@ const ALWAYS: &[&[&str]] = &[
     &["untertitel", "swr"],
     &["untertitel", "br"],
     &["sendung", "untertitelt"],
-    // ORCH-3971: the same credit worded without "Untertitel" ("ARD Text im Auftrag von Funk")
-    &["im", "auftrag", "funk"],
-    &["im", "auftrag", "des", "zdf"],
-    &["ard", "text", "im", "auftrag"],
-    &["zdf", "text", "im", "auftrag"],
-    &["subtitles", "by"],
-    &["subtitled", "by"],
     &["amara", "org"],
     &["vertraue", "und", "glaube", "göttliche", "kraft"],
 ];
+
+/// Credits whose words people also use in real sentences ("im Auftrag des ZDF", "the subtitles by Friday"):
+/// known by their wording, not by loose words (ORCH-5494). Still only in a short segment.
+/// ORCH-3971: the credit worded without "Untertitel" ("ARD Text im Auftrag von Funk"). The segment starts so.
+const CREDIT_STARTS: &[&str] = &["ard text im auftrag", "zdf text im auftrag"];
+/// The whole segment is this, with or without a year after it ("Im Auftrag des ZDF, 2020").
+const CREDIT_WHOLE: &[&str] = &[
+    "im auftrag von funk",
+    "im auftrag des zdf",
+    "im auftrag des zdf für funk",
+];
+/// "Subtitles by <name>": the segment starts so and names a known subtitle maker.
+const CREDIT_BY: &[&str] = &["subtitles by", "subtitled by"];
+const CREDIT_NAMES: &[&str] = &["amara"];
 
 /// Phrases Whisper says on silence that a person could also say: dropped only when the whole segment is the
 /// phrase AND it is the only thing the model heard in its chunk.
@@ -122,12 +130,31 @@ const ALONE: &[&str] = &[
     "applaus",
 ];
 
+/// What follows `phrase` at the start of `p`, cut at a word: "" when `p` is the phrase, None when it starts
+/// differently ("subtitles byte" does not start with "subtitles by").
+fn after<'a>(p: &'a str, phrase: &str) -> Option<&'a str> {
+    let rest = p.strip_prefix(phrase)?;
+    (rest.is_empty() || rest.starts_with(' ')).then(|| rest.trim_start())
+}
+
+fn year(s: &str) -> bool {
+    s.len() == 4 && s.chars().all(|c| c.is_ascii_digit())
+}
+
 fn always_wrong(p: &str) -> bool {
     let words: Vec<&str> = p.split(' ').collect();
-    words.len() <= CREDIT_WORDS
-        && ALWAYS
+    if words.len() > CREDIT_WORDS {
+        return false;
+    }
+    ALWAYS
+        .iter()
+        .any(|need| need.iter().all(|w| words.contains(w)))
+        || CREDIT_STARTS.iter().any(|c| after(p, c).is_some())
+        || CREDIT_WHOLE
             .iter()
-            .any(|need| need.iter().all(|w| words.contains(w)))
+            .any(|c| after(p, c).is_some_and(|rest| rest.is_empty() || year(rest)))
+        || (CREDIT_BY.iter().any(|c| after(p, c).is_some())
+            && CREDIT_NAMES.iter().any(|n| words.contains(n)))
 }
 
 /// A note in brackets or stars only ("[Musik]", "*Applaus*", "(lacht)") or no letters at all ("♪", "...").
@@ -325,6 +352,33 @@ mod tests {
             "♪ Happy birthday",
         ] {
             assert_eq!(texts(&clean_chunk(vec![seg(t)])), vec![t], "{t}");
+        }
+    }
+
+    #[test]
+    fn a_real_sentence_with_the_words_of_a_credit_stays() {
+        // ORCH-5494: a credit is known by its wording, not by loose words anywhere in the segment
+        for t in [
+            "Wir bauen das Funk-Modul im Auftrag des Kunden.",
+            "Die Studie machen wir im Auftrag des ZDF.",
+            "Im ARD Text steht der Auftrag schon drin.",
+            "Please send me the subtitles by Friday.",
+            "The subtitles by Anna are ready.",
+            "Subtitles by Friday would be great.",
+        ] {
+            assert_eq!(texts(&clean_chunk(vec![seg(t)])), vec![t], "{t}");
+        }
+        // the credits themselves still go, with or without a year
+        for t in [
+            "ARD Text im Auftrag von Funk",
+            "ZDF Text im Auftrag von funk, 2017",
+            "Im Auftrag von Funk",
+            "Im Auftrag des ZDF, 2020",
+            "Im Auftrag des ZDF für funk, 2017",
+            "Subtitles by the Amara.org community",
+            "Subtitled by the Amara community",
+        ] {
+            assert!(clean_chunk(vec![seg(t)]).is_empty(), "{t}");
         }
     }
 

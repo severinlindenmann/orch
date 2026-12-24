@@ -699,9 +699,10 @@ def test_a_pull_request_with_a_merge_card_on_any_ticket_is_never_merged_here(ws,
     gh = FakeGitHub({1: {}, 2: {}})
     r, calls = make(ws, gh, FakeGit())
     r.run()
-    # #2 is only checked, alone in its own group, and the person merges it with the card
-    assert [gh.groups[c] for c in calls] == [[1], [2]] and states(ws) == {1: "merged", 2: "out"}
-    assert gh.prs[2].get("state", "OPEN") == "OPEN" and (f"{2:040d}", gh.marks[-1][1]) == gh.marks[-1]
+    # #2 is only checked, alone in its own group (a lone one is due at the start), and the person merges it with
+    # the card
+    assert [gh.groups[c] for c in calls] == [[2], [1]] and states(ws) == {1: "merged", 2: "out"}
+    assert gh.prs[2].get("state", "OPEN") == "OPEN" and f"{2:040d}" in [m[0] for m in gh.marks]
     why = store.find(store.read(ws), url(2))["why"]
     assert "checked green in its own queue group" in why and "Merge card on DM1-7" in why
 
