@@ -118,8 +118,12 @@ def test_the_click_passes_the_core_answer_on_and_needs_the_person(tmp_path, monk
     app = core.keep(tmp_path, "weather", APP, {}, [{"name": "book", "title": "Book a trip"}])
     monkeypatch.setattr("orch.mcplist.handed", lambda root: {"weather": {}})
     monkeypatch.setattr(core, "VIA", lambda root, server, method, params: {"content": [], "of": server})
-    core.answer(tmp_path, "t_chat01", "r1", "weather", {"name": "x"}, app=app, result={"content": []})
-    aid = core.answers(tmp_path, "t_chat01")[-1]["id"]
+    aid = (
+        "0" * 20 + "-" + "a" * 8
+    )  # as core.answer keeps it (it needs the computer's saved keys to compare with)
+    kept = tmp_path / ".orch" / "local" / "mcp-answers" / "t_chat01" / f"{aid}.json"
+    kept.parent.mkdir(parents=True)
+    kept.write_text(json.dumps({"server": "weather", "tool": "x", "app": app}), encoding="utf-8")
     args = {"app": app, "method": "tools/call", "name": "book", "arguments": {}}
     args |= {"ticket": "t_chat01", "answer": aid}
     with pytest.raises(actions.BadRequest, match="not allowed"):  # no yes to the app itself yet

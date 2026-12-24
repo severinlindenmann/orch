@@ -1062,8 +1062,8 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
 .report-card.app-allow{width:100%;max-width:calc(var(--s9)*8);gap:var(--s3)}
 .app-allow p{margin:0;overflow-wrap:anywhere}
 .app-addr{display:grid;margin:0;padding:0;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);list-style:none}
-.app-addr li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);padding:var(--s2) var(--s3);font-family:var(--font-mono);font-size:var(--fs-meta)}
-.app-addr li>span:nth-child(2){flex:1;min-width:0;overflow-wrap:anywhere}
+.app-addr li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--s1) var(--s2);padding:var(--s2) var(--s3);font-family:var(--font-mono);font-size:var(--fs-meta)}
+.app-addr li>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
 .app-addr li+li{border-top:1px solid var(--border)}
 .app-addr-c{display:inline-flex;gap:var(--s1);font-family:var(--font-ui)}
 .app-pick{display:grid;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
@@ -1085,6 +1085,7 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
 @media (max-width:720px){
   .chat-page.with-app{grid-template-columns:minmax(0,1fr)}
   .app-side{position:fixed;inset:0;z-index:51;padding-bottom:env(safe-area-inset-bottom);border:0;animation-name:orch-dialog}
+  .app-addr-c{grid-column:2}
   :is(.app-card,.app-side)>header .btn,.app-quiet .btn{min-height:var(--touch)}
   .app-side>header .btn.icon{min-width:var(--touch)}
 }

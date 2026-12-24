@@ -26,6 +26,16 @@ test('caCheck: a value JSON cannot say stops the app, however small it looks', (
   }
 });
 
+test('caCheck: parts used twice or empty places cannot make the check run on', () => {
+  let x = 'a';
+  for (let i = 0; i < 60; i++) x = i % 2 ? [x, x] : {a: x, b: x};
+  const t = Date.now();
+  for (const bad of [x, new Array(4e9), 'a'.repeat(300000), {['k'.repeat(300000)]: 1}]) {
+    assert.deepEqual(m.caCheck({jsonrpc: '2.0', id: 1, method: 'ping', params: {bad}}), {kind: 'big'});
+  }
+  assert.ok(Date.now() - t < 2000);
+});
+
 test('caHeight: clamps to the card, refuses junk', () => {
   assert.equal(m.caHeight(300), 300);
   assert.equal(m.caHeight(10), m.CA_MIN_H);

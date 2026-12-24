@@ -24,11 +24,16 @@ const CA_ERR = {method: -32601, params: -32602, refused: -32000};
 
 // ---------------------------------------------------------------- plain data
 // One message from the app, checked: {kind:'request'|'note'|'answer'|'big', id?, method?, params?} or null (dropped).
-// Only what JSON can say: plain objects, lists, texts, numbers, yes/no and nothing.
-function caPlain(v, deep = 0) {
-  if (v === null || v === undefined || ['string', 'number', 'boolean'].includes(typeof v)) return true;
-  if (typeof v !== 'object' || deep > 100) return false;
-  return (Array.isArray(v) || Object.prototype.toString.call(v) === '[object Object]') && Object.values(v).every(x => caPlain(x, deep + 1));
+// Only what JSON can say (plain objects, lists, texts, numbers, yes/no and nothing), and no more of it than one message
+// may hold: every value and every character counts, so shared or empty parts cannot make the work grow.
+function caPlain(v, left = {n: CA_MAX_MSG}, deep = 0) {
+  if ((left.n -= 1) < 0 || deep > 100) return false;
+  if (typeof v === 'string') return (left.n -= v.length) >= 0;
+  if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') return true;
+  if (Array.isArray(v)) return (left.n -= v.length) >= 0 && v.every(x => caPlain(x, left, deep + 1));
+  if (typeof v !== 'object' || Object.prototype.toString.call(v) !== '[object Object]') return false;
+  for (const k of Object.keys(v)) if ((left.n -= k.length) < 0 || !caPlain(v[k], left, deep + 1)) return false;
+  return true;
 }
 function caCheck(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.jsonrpc !== '2.0') return null;
