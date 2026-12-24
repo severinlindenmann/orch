@@ -203,48 +203,39 @@ def test_an_unread_program_list_keeps_launch_records_episodes_and_alerts(env):
     assert gone["owned"] == {} and not any(k.startswith("r_sim00001|") for k in gone["episodes"])
 
 
+def _on_rule(root, rid, title, watch, when):
+    r = rules.validate(
+        {"id": rid, "title": title, "watch": watch, "when": when, "then": {"do": "tell"}, "tell": "home",
+         "made_by": "human:test"}
+    )  # fmt: skip
+    r["state"], r["allowed_by"] = "on", "human:test"
+    r["allowed_hash"] = rules.content_hash(r)
+    store.save_rule(root, r)
+
+
+def _has_alert(doc, rid):
+    return any(a["rule"] == rid for a in doc["alerts"])
+
+
 def test_an_unread_program_list_clears_no_alert_of_a_rule_on_anyones_programs(env):
-    """A rule on programs anyone started always has one target, so an unread list looked like "none run": clear."""
-    root = env["root"]
-    rule = {
-        "schema": "orch.monitor.rule/1",
-        "id": "r_any00001",
-        "title": "A program uses much memory",
-        "watch": {"programs": "Simulator", "started_by": "anyone"},
-        "when": {"metric": "memory_gb", "over": 0.5, "for": 0},
-        "then": {"do": "tell"},
-        "tell": "home",
-        "state": "on",
-        "by": "human:test",
-        "made": "2026-11-28T10:00:00Z",
-    }
-    store.save_rule(root, rules.clean(rule))
-    has = lambda doc: any(a["rule"] == "r_any00001" for a in doc["alerts"])  # noqa: E731
-    assert has(tick(env, T0, procs=[P(12, 1, "Simulator")]))
-    assert has(tick(env, T0 + 10, procs=(), procs_ok=False))
-    assert not has(tick(env, T0 + 20, procs=()))  # read, and it is gone
+    """A rule on programs anyone started always has one target, so an unread list looked like "none run": clear
+    (ORCH-5489)."""
+    watch = {"programs": "Simulator", "started_by": "anyone"}
+    _on_rule(env["root"], "r_any00001", "A Simulator runs", watch, {"metric": "count", "over": 0, "for": "0s"})
+    assert _has_alert(tick(env, T0, procs=[P(12, 1, "Simulator")]), "r_any00001")
+    assert _has_alert(tick(env, T0 + 10, procs=(), procs_ok=False), "r_any00001")
+    assert not _has_alert(tick(env, T0 + 20, procs=()), "r_any00001")  # read, and it is gone
 
 
 def test_an_unread_program_list_never_says_a_service_is_down(env, monkeypatch):
+    """A service known by its program (no port): an unread list is unknown, not down (ORCH-5489)."""
     svc = {"name": "guard", "process": "guard-program"}
     monkeypatch.setattr(loop.config, "read", lambda root: ({"every_s": 10, "services": [svc]}, []))
-    rule = {
-        "schema": "orch.monitor.rule/1",
-        "id": "r_svc00001",
-        "title": "The guard is down",
-        "watch": {"service": "guard"},
-        "when": {"metric": "down", "over": 0, "for": 0},
-        "then": {"do": "tell"},
-        "tell": "home",
-        "state": "on",
-        "by": "human:test",
-        "made": "2026-11-28T10:00:00Z",
-    }
-    store.save_rule(env["root"], rules.clean(rule))
-    has = lambda doc: any(a["rule"] == "r_svc00001" for a in doc["alerts"])  # noqa: E731
-    assert not has(tick(env, T0, procs=[P(12, 1, "guard-program")]))
-    assert not has(tick(env, T0 + 10, procs=(), procs_ok=False))
-    assert has(tick(env, T0 + 20, procs=()))  # read, and it does not run
+    when = {"metric": "down", "over": 0, "for": "0s"}
+    _on_rule(env["root"], "r_svc00001", "The guard is down", {"service": "guard"}, when)
+    assert not _has_alert(tick(env, T0, procs=[P(12, 1, "guard-program")]), "r_svc00001")
+    assert not _has_alert(tick(env, T0 + 10, procs=(), procs_ok=False), "r_svc00001")
+    assert _has_alert(tick(env, T0 + 20, procs=()), "r_svc00001")  # read, and it does not run
 
 
 def test_a_pressed_stop_with_an_unread_program_list_keeps_the_suggestion(env, monkeypatch, capsys):
