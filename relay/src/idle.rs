@@ -275,8 +275,14 @@ pub fn remove_phone(c: &Connection, pid: &str) -> rusqlite::Result<Vec<String>> 
     let old = store::phone_workspaces(c, pid);
     c.execute("DELETE FROM phones WHERE id=?1", [pid])?;
     store::forget_phone_mutes(c, pid);
+    c.execute("DELETE FROM phone_mutes WHERE phone=?1", [pid])?;
     c.execute("DELETE FROM pair_codes WHERE phone_id=?1", [pid])?;
     c.execute("DELETE FROM phone_drops WHERE phone=?1", [pid])?;
+    // ORCH-4940: the person's next browser still reads what this device could read
+    c.execute(
+        "UPDATE person_devices SET ended_at=?2 WHERE device=?1",
+        rusqlite::params![pid, now()],
+    )?;
     Ok(old)
 }
 
@@ -401,6 +407,10 @@ pub async fn sweep(app: &AppState, at: i64) -> Swept {
             }
         }
     };
+    // the hint about a removed phone or an unlinked workspace reaches a waiting inbox at once
+    if !s.removed_phones.is_empty() || !s.unlinked_workspaces.is_empty() {
+        app.notify.notify_waiters();
+    }
     for id in &s.removed_phones {
         tracing::info!("removed device {id}: no contact within the limit");
     }

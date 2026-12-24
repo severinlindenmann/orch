@@ -45,7 +45,15 @@ function tcRow(r) {
 const tcFinished = r => ['done', 'dropped'].includes(ticketOf(r.id)?.status || r.status);
 const tcListed = r => !tcFinished(r) || chatUi.open === r.id || !!chatUi.search.trim();
 const tcMoreWithoutTickets = chatMoreRows;
-chatMoreRows = () => [...tcMoreWithoutTickets(), ...tcRows().filter(tcListed).map(r => ({at:Date.parse(r.last_at) || 0, row:tcRow(r)}))];
+// ORCH-5723: the open chat always has its row. The list (`orch chat list`) holds no row for a ticket with no chat line
+// and no open question: one opened from its ticket before anything was written, or whose only question was just
+// answered in this chat. Its row is then made from the ticket and leaves again when another chat is opened.
+function tcOpenRow() {
+  const t = tcOpen();
+  if (!t || tcRows().some(r => r.id === t.id)) return [];
+  return [{id:t.id, key:t.key, title:t.title, status:t.status, last_at:t.updated_at || t.created_at || '', last:null, unread:0, open_questions:0}];
+}
+chatMoreRows = () => [...tcMoreWithoutTickets(), ...[...tcRows(), ...tcOpenRow()].filter(tcListed).map(r => ({at:Date.parse(r.last_at) || 0, row:tcRow(r)}))];
 // An open ticket chat is the current row, not your helper (chat.js marks the helper when no workspace or group is open).
 const tcListWithoutTickets = chatList;
 chatList = function () {
@@ -235,7 +243,7 @@ function tcQuestion(t, item, previous, g = null) {
 // Where a question was answered (message-standard.md §6.2): the same words on the phone and here.
 function tcAnsweredWhere(q) {
   const via = String(q?.via || '');
-  return via === 'phone' ? 'Answered on the phone' : via === 'relay' ? 'Answered in another workspace' : 'Answered in the workspace';
+  return via === 'phone' ? 'Answered on ' + (q.device ? clean(q.device) : 'the phone') : via === 'relay' ? 'Answered in another workspace' : 'Answered in the workspace';
 }
 function tcAnswer(item, previous, g = null) {
   const q = item.q;
@@ -263,6 +271,7 @@ function tcComposer(t) {
   // the one message box (option A); into a group no files (they go through the ticket page)
   const names = shared ? tcOthers(tcGroupOf(t)).map(m => '@' + clean(m.name)).filter(n => n.length > 1) : [];
   return h('div', {className:'chat-composer-area', 'data-key':'composer-' + t.id},
+    typeof serverSigninNotices === 'function' ? serverSigninNotices(t, {chat:true}) : null,
     // draft A: one row (Attach, the words, Send), not a tall box
     chatBox(t.id, {label:shared ? 'Message everyone in this chat' : 'Message your helper about this ticket', attach:!shared, max:2000, layout:'row'}),
     names.length ? chatText('p', 'meta', 'Type ' + names.join(' or ') + ' to ask that workspace\'s helper.') : null);
@@ -298,8 +307,8 @@ function tcSharedBlock(t) {
   return h('section', {'data-key':'ticket-chat-shared'}, h('h3', {className:'info-label'}, 'Media, links and files · ' + total),
     h('div', {className:'segmented info-tabs', role:'group', 'aria-label':'Media, links and files'}, ['media', 'files', 'links'].map(k =>
       h('button', {type:'button', className:'btn sm', 'aria-pressed':String(k === tab), 'data-chat-action':'info-tab', 'data-tab':k, 'data-key':'info-tab-' + k}, words[k][0]))),
-    list.length ? h('div', {className:'info-card'}, list.slice(0, 12).map(it => h('a', {className:'info-row', href:it.href || it.download || href(t.id),
-      target:it.href && /^https:/.test(it.href) ? '_blank' : null, rel:it.href && /^https:/.test(it.href) ? 'noopener noreferrer' : null, 'data-key':'shared-' + it.key},
+    list.length ? h('div', {className:'info-card'}, list.slice(0, 12).map(it => h(it.plain ? 'div' : 'a', {className:'info-row', href:it.plain ? null : it.href || it.download || href(t.id),
+      target:/^https?:/i.test(it.href || '') ? '_blank' : null, rel:/^https?:/i.test(it.href || '') ? 'noopener noreferrer' : null, 'data-key':'shared-' + it.key},
       h('span', {className:'info-tile', 'aria-hidden':'true'}, iconEl(it.type === 'link' || it.type === 'pr' ? 'link' : it.type === 'picture' ? 'image' : 'file')),
       h('span', {className:'grow'}, clean(it.title || it.name), it.meta ? chatText('span', 'meta', it.meta) : null))))
       : fromChat ? null : chatText('p', 'meta', words[tab][1]), fromChat);
@@ -400,8 +409,10 @@ chatPage = function () {
 async function tcMarkRead(id) {
   if (snapshot || !tcId(id)) return;
   const row = tcRows().find(r => r.id === id);
-  if (row && (!chatCount(row.unread) || tcReadNow.get(id) === row.last_at)) return;  // nothing new, or sent: no write
-  if (row) tcReadNow.set(id, row.last_at);
+  // no row (ORCH-5723): the ticket has no chat line and no open question, so nothing is unread and nothing is written.
+  // It used to write every time: the answer is a new state, the open chat marks on every state, about 5 writes a second
+  if (!row || !chatCount(row.unread) || tcReadNow.get(id) === row.last_at) return;  // nothing new, or sent: no write
+  tcReadNow.set(id, row.last_at);
   try { await act('chat.read', {ticket:id}, {quiet:true}); } catch { /* the count comes back on the next build */ }
 }
 function tcSelect(id) {

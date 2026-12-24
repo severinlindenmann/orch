@@ -231,12 +231,16 @@ def test_trouble_with_the_group_on_top_uses_no_try(ws, world):
 
 def test_a_lone_pull_request_first_in_line_is_never_passed_by_groups_on_top(ws, world, monkeypatch):
     """ORCH-545, 20 Nov: a pull request that runs alone was skipped by every group built on top of a running
-    one; with a group always running it waited 9.5 h. First in line, it stops the stacking and runs next."""
+    one; with a group always running it waited 9.5 h. First in line, it stops the stacking and runs next.
+    ORCH-5215: one that is due when the round starts takes that round itself, so here #3 becomes a lone one
+    (a push that changes CI) while the first group runs."""
     real = runner.Runner.lone_reason
     monkeypatch.setattr(
         runner.Runner,
         "lone_reason",
-        lambda self, v, proof: "it changes CI" if v.get("number") == 3 else real(self, v, proof),
+        lambda self, v, proof: (
+            "it changes CI" if v.get("number") == 3 and world.groups else real(self, v, proof)
+        ),
     )
     seen: dict = {}
     logs: list[str] = []

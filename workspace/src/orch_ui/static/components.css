@@ -230,10 +230,12 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 .page-heading-actions>:empty:not(.btn){display:none}
 /* One top for every page (D1, ORCH-2282): '← parent' above the name on a page inside another page; Settings first in the
    actions, the one filled button last (UI.pageTop). On a phone the buttons go under the sentence, left-aligned. */
-.page-back{display:inline-flex;align-items:center;gap:6px;min-height:24px;width:max-content;max-width:100%;margin:0 0 4px;font-size:13px;line-height:18px;color:var(--text-muted);text-decoration:none;border-radius:6px}
+.page-back{display:inline-flex;align-items:center;justify-self:start;align-self:start;gap:6px;min-width:0;min-height:24px;max-width:100%;margin:0 0 4px;font-size:13px;line-height:18px;color:var(--text-muted);text-decoration:none;border-radius:6px}
 .page-back:hover{color:var(--text)}
 .page-back:focus-visible{outline:none;box-shadow:var(--focus-ring)}
-.page-back .ic{width:14px;height:14px}
+.page-back .ic{flex:none;width:14px;height:14px}
+/* A long parent name (an order's title) ends in an ellipsis; it never makes the page wider than the screen (ORCH-5116). */
+.page-back>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .page-header p,.page-heading p{color:var(--text-muted)}
 .page-heading p{margin:0}
 .page-header p{margin-top:8px}
@@ -269,6 +271,7 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 /* an amount next to its button (Left now in $ + Set): stays short, the button on the same line at phone width */
 .input.amount{width:8em;flex:0 0 auto}
 .input::placeholder{color:var(--text-faint)}
+input.input:placeholder-shown{text-overflow:ellipsis}
 textarea.input{resize:vertical;min-height:96px}
 .input[aria-invalid=true]{border-color:var(--danger)}
 input[type=checkbox],input[type=radio]{width:16px;height:16px;accent-color:var(--brand)}
@@ -682,6 +685,7 @@ dialog.sheet{width:100%}
 /* ORCH-3902: the compact card of a Home Needs you row: the choices as small buttons at the row's end, Undo in place */
 .qcard.qcompact{padding:0;background:none;border:0;border-radius:0;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s2)}
 .qcompact .qcontrols,.qcompact .qoptions{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0}
+.qcompact .btn.primary .badge{color:inherit;border-color:currentColor;background:transparent}
 .qcompact .qstatus{font-size:var(--fs-meta);color:var(--text-muted)}
 .qcompact .qstatus.pending{padding:0;background:none}
 .qcompact .qstatus.error{color:var(--danger)}

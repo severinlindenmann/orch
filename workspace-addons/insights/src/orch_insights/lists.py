@@ -23,7 +23,7 @@ PLACES = {
     "admin": "your admin's shared items",
     "builtin": "orch's built-in skills",
     "marketplace": "the marketplace",
-    "harness": "your agent tool's settings",
+    "harness": "your helper tool's settings",
 }
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 CANT_TELL = "Can't tell yet"

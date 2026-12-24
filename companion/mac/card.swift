@@ -22,6 +22,14 @@ let cardAlways = "Always for this meeting"
 /// computer, paired over the relay with one on this Mac (owner, q7 on ORCH-1722), has the id
 /// "remote:<wanted id of the one on this Mac>:<its name>": the call is transcribed through the one on this Mac and
 /// the transcript goes on to it through the relay.
+/// Fill a pop-up with these entries, one per title. `addItems(withTitles:)` drops an earlier entry with the same
+/// title, so the positions no longer fit the list behind it: two workspaces with one name became one entry and
+/// "Only this Mac" picked the second workspace.
+func setPopUpTitles(_ pop: NSPopUpButton, _ titles: [String]) {
+    pop.removeAllItems()
+    for t in titles { pop.menu?.addItem(NSMenuItem(title: t, action: nil, keyEquivalent: "")) }
+}
+
 struct MeetingWorkspace: Equatable {
     let id: String
     let name: String
@@ -263,7 +271,7 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
 
     private func choiceBox() -> NSView {
         let forPop = NSPopUpButton(frame: .zero, pullsDown: false)
-        forPop.addItems(withTitles: workspaces.map(\.name) + [onlyThisMac])
+        setPopUpTitles(forPop, workspaces.map(\.name) + [onlyThisMac])
         let i = workspaces.firstIndex { $0.id == choice.workspace } ?? workspaces.count
         forPop.selectItem(at: i)
         forPop.target = self

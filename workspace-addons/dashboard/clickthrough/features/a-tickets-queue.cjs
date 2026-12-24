@@ -5,8 +5,8 @@
 // the line on its own). Pictures at 1280, 1920 and 390 with --out.
 module.exports = {
   name: 'Tickets: the Queue tab shows the line and its chains, changes start settings and waits',
-  covers: ['page:tickets', 'setting.set', 'prepare.set', 'ticket.edit', 'ticket.wait'],
-  async run({ page, open, reload, act, must, orchAsPerson, shot }) {
+  covers: ['page:tickets', 'setting.set', 'prepare.set', 'ticket.edit', 'ticket.wait', 'ticket.patch'],
+  async run({ page, open, reload, act, must, orchAsPerson, python, shot }) {
     const id = (...w) => { const out = orchAsPerson(...w, '--json'); try { return JSON.parse(out).id; } catch (e) { return (out.match(/t_[a-z0-9]+/) || [])[0]; } };
     const k = key => page.locator(`[data-key="${key}"]`);
     const first = id('ticket', 'new', 'Queue: write the welcome text');
@@ -69,6 +69,63 @@ module.exports = {
     await reload();
     await k('queue-chain-' + after).waitFor({ timeout: 15000 });
     must(!/Queue: check the welcome text/.test(await k('queue-chain-' + first).innerText()), 'after Don’t wait the ticket still hangs under the first one');
+
+    // ORCH-4959: the ticket another one waits for has its title when it is in Backlog, and a chain at a set time shows once
+    const parked = id('ticket', 'new', 'Queue: pick the greeting'), then = id('ticket', 'new', 'Queue: print the greeting');
+    const later = id('ticket', 'new', 'Queue: open the shop'), last = id('ticket', 'new', 'Queue: greet the first guest');
+    orchAsPerson('wait', then, '--on', 'ticket:' + parked, '--event', 'review');
+    orchAsPerson('wait', later, '--until', '2031-03-04T09:00');
+    orchAsPerson('wait', last, '--on', 'ticket:' + later, '--event', 'review');
+    await reload();
+    await k('queue-chain-' + parked).waitFor({ timeout: 15000 });
+    must(/Queue: pick the greeting[\s\S]*Queue: print the greeting/.test(await k('queue-chain-' + parked).innerText()), 'the followed ticket in Backlog has no title');
+    const named = await page.locator('.queue-body .queue-t').allInnerTexts();
+    must(!named.some(n => /^t_/.test(n)), 'the Queue tab shows an internal id: ' + named);
+    must(named.filter(n => n === 'Queue: greet the first guest').length === 1 && named.filter(n => n === 'Queue: open the shop').length === 1, 'the chain at a set time is not listed once: ' + named);
+    await shot('queue-followed', k('queue-card-after'));
+    // ORCH-4982: that chain cannot start: it says why and one click moves the ticket in Backlog to To do
+    must(/is in Backlog · 1 ticket waits for it and cannot start/.test(await k('queue-chain-' + parked).innerText()), 'the chain does not say why it cannot start');
+    await act('ticket.patch', () => k('queue-todo-' + parked).click());
+    await reload();
+    await k('queue-card-next').locator(`[data-key="queue-chain-${parked}"]`).waitFor({ timeout: 15000 });
+    must(JSON.parse(orchAsPerson('ticket', 'show', parked, '--json')).status === 'ready', 'Move to To do did not move it');
+    // a wait for something outside has its line on the Waiting card, open with Show
+    const shop = id('ticket', 'new', 'Queue: order the paper');
+    orchAsPerson('wait', shop, '--on', 'external:the shop calls back');
+    await reload();
+    await k('queue-show-other').click();
+    await k('queue-row-' + shop).waitFor({ timeout: 10000 });
+    must((await k('queue-show-other').getAttribute('aria-expanded')) === 'true', 'Show did not open the reason');
+    // long lists are short: 8 rows, then the rest with one click
+    const many = (code, ...rest) => python('import sys, json; from pathlib import Path; from orch import tickets as c; r = Path.cwd(); a = sys.argv[1:]\ndef put(i, s): c.patch(r, i, c.load(r, i)["revision"], json.dumps({"status": s}), "human:Test")\n' + code, ...rest);
+    const extra = many('for n in range(9):\n    i = c.create(r, f"Queue: page {n + 1}", by="human:Test")["id"]; put(i, "ready"); print(i)').trim().split(/\s+/);
+    await reload();
+    await k('queue-rest-line').waitFor({ timeout: 15000 });
+    must(await k('queue-card-next').locator('.queue-n').count() === 8, 'Next in line does not show 8 rows first');
+    await k('queue-rest-line').click();
+    must(await k('queue-card-next').locator('.queue-n').count() > 8, 'Show more did not show the rest');
+    await shot('queue-waiting', k('queue-card-wait'));
+    many('for i in a: put(i, "open")', then, later, last, parked, shop, ...extra);  // one process, not one each
+    // ORCH-4846: Don't start by itself, then Undo, on a ticket that waits for a time and for another ticket: both are back
+    const timed = id('ticket', 'new', 'Queue: send the welcome text');
+    orchAsPerson('wait', timed, '--on', 'ticket:' + first, '--event', 'done');
+    orchAsPerson('wait', timed, '--until', '2031-03-04T09:00', '--also');
+    const waits = () => { const t = JSON.parse(orchAsPerson('ticket', 'show', timed, '--json')); return {status:t.status, on:t.waiting_on, all:(t.waits || []).map(w => [w.kind, w.until || w.ref, w.on || ''].join(' ')).sort()}; };
+    const before = waits();
+    must(before.status === 'waiting' && before.on.kind === 'time' && before.all.length === 2, 'the ticket does not wait for both at first: ' + JSON.stringify(before));
+    await reload();
+    await k('queue-row-' + timed).waitFor({ timeout: 15000 });
+    m = await menu(timed);
+    await act('ticket.patch', () => m.getByRole('menuitem', { name: 'Don’t start by itself' }).click());
+    const undo = page.getByRole('button', { name: 'Undo' }).last();
+    await undo.waitFor({ timeout: 10000 });
+    must(waits().status === 'open', 'Don’t start by itself did not move it to Backlog');
+    await act('ticket.wait', () => undo.click());
+    must(JSON.stringify(waits()) === JSON.stringify(before), 'Undo did not put both waits back: ' + JSON.stringify(waits()));
+    await reload();
+    await k('queue-row-' + timed).waitFor({ timeout: 15000 });
+    await shot('queue-undo', k('queue-timed'));
+    orchAsPerson('ticket', 'status', timed, 'open');
     orchAsPerson('ticket', 'status', first, 'open');
     orchAsPerson('ticket', 'status', after, 'open');
   },

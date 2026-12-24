@@ -133,11 +133,14 @@ def _run(root: Path) -> int:
     while _hold_runner(root):
         ran = True
         new_code = False
+        store.set_gave_up(root, False)
         try:
             r = Runner(root, _github(), lambda repo: Git(folder, repo), log=lambda s: print(s, flush=True),
                        side=LOOK_SECS)  # fmt: skip
             r.run()
             new_code = r.new_code
+            if getattr(r, "gave_up", False):  # before the lock is free: the watcher must not start one again
+                store.set_gave_up(root, True)
         finally:
             store._drop_lock(_runner_lock(root))
         if new_code:  # this process still has the old code loaded: a new process takes over the line

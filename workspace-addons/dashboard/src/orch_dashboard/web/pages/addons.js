@@ -111,6 +111,7 @@ if (typeof module === 'object' && module.exports) {
       : h('p', {className:'meta'}, 'No add-ons installed yet.'));
     return fragment(h('div', {className:'stack', 'data-key':'addons-page'},
       heading('Add-ons', addonsSentence(n), {settings:snapshot || !state?.settings ? null : '#settings/addons'}),
+      typeof ownerAddonsNote === 'function' ? ownerAddonsNote() : null,
       typeof addonJobBanner === 'function' ? addonJobBanner() : null,
       n.total ? find : null,
       n.total ? h('p', {className:'meta', role:'status', 'data-key':'addons-none', hidden:anyShown || !addonsFind.trim()}, 'No add-on matches “' + addonsFind.trim() + '”.') : null,

@@ -447,3 +447,30 @@ async fn a_request_of_the_old_workspace_queued_behind_the_move_is_refused() {
         orch_publish::db::put_app(&c, &row, "2026-12-02T00:00:00Z").unwrap();
     }
 }
+
+/// ORCH-5603: a move is one more app for the receiving workspace, so the app limit of a deploy holds here too.
+#[tokio::test]
+async fn move_into_a_workspace_at_its_app_limit_is_refused() {
+    let t = setup_with(|c| c.workspace_max_apps = 1);
+    let a = t.workspace("Fern", all_rights()).await;
+    let b = t.workspace("Personal", all_rights()).await;
+    for (ws, name) in [(&a, "site"), (&b, "other")] {
+        let toml = format!("name = \"{name}\"\nstack = \"static\"\nabout = \"x\"\n");
+        let files = bundle(&[("app.toml", &toml), ("index.html", "x")]);
+        let r = t.api(ws, "PUT", &format!("/v1/apps/{name}"), files).await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    // the dry run says so, and the move itself changes nothing
+    for r in [preview(&t, "site", &b.0).await, mv(&t, "site", &b.0).await] {
+        assert_eq!(r.status, 507, "{}", r.text());
+        assert_eq!(r.json()["error"], "quota_exceeded");
+        assert!(r.text().contains("already has 1 apps"), "{}", r.text());
+    }
+    assert_eq!(names(&t, &a).await, ["site"]);
+    assert_eq!(names(&t, &b).await, ["other"]);
+    // with room again the same move works
+    let r = t.api(&b, "DELETE", "/v1/apps/other", vec![]).await;
+    assert_eq!(r.status, 204, "{}", r.text());
+    assert_eq!(mv(&t, "site", &b.0).await.status, 200);
+    assert_eq!(names(&t, &b).await, ["site"]);
+}
