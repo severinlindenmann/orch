@@ -64,15 +64,12 @@ def _header(folder: Path) -> dict:
 
 
 def _home(account_home: Path | None) -> Path:
-    """The person's own home (the core's real_home: right under a test or a guarded orch home too)."""
+    """The person's own home (the core's personal_home: the account's, in a test instance the test's own)."""
     if account_home:
         return Path(account_home)
-    try:
-        from orch import addons
+    from orch.home import personal_home
 
-        return Path(addons.real_home())
-    except Exception:  # noqa: BLE001
-        return Path(os.path.expanduser("~"))
+    return Path(personal_home())
 
 
 def _tools(root: Path) -> dict[str, dict]:
@@ -682,6 +679,7 @@ def _orch_list(root: Path, tools: list[str]) -> tuple[dict, dict]:
 def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
     """One sign-in state per server (kept by orch, not per tool) and the tools that get it."""
     name = e["name"]
+    by_page = bool((e.get("server") or {}).get("url"))  # a program takes a key, not a sign-in in the browser
     try:
         from orch import mcpsignin
 
@@ -690,6 +688,9 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         st = None
     if st == "signed-in":
         it["signin"], it["signin_state"] = "Signed in once with orch, for every helper tool", "connected"
+        who = mcpsignin.account(root, name)
+        if who:
+            it["signin"] = f"Signed in as {who}"
     elif st in ("again", "other-address"):
         it["signin"] = (
             "Sign in again: the address changed since the last sign-in"
@@ -698,16 +699,32 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         )
         it["signin_state"] = "needs-sign-in"
         if on:
-            look = _look(it["signin"], "Its sign-in needs renewing.", f"In your terminal: orch mcp signin {name}.")
+            fix = "Press Sign in again." if by_page else f"In your terminal: orch mcp signin {name} --token."
+            look = _look(it["signin"], "Its sign-in needs renewing.", fix)
+            if by_page:
+                it["sign_in"] = "again"
             it["problems"].append(look["detail"])
             it["looks"].append(look)
     elif e.get("own_signin"):
         it["signin"], it["signin_state"] = "Signs in on this computer", "own"
     else:
-        it["signin"] = f"No sign-in kept by orch. If it needs one, sign in once: orch mcp signin {name}"
+        it["signin"] = (
+            "Not signed in. Some services need no sign-in."
+            if by_page
+            else f"No key kept by orch. If it needs one: orch mcp signin {name} --token"
+        )
+        if by_page and on and e.get("state") == "on":
+            it["sign_in"] = "first"
+    # ORCH-5410: the tools helpers do not get, as orch mcp list names them; a person's OK covers this list
+    blocked = ", ".join(e.get("blocked_tools") or [])
+    if blocked:
+        it["blocked"] = blocked
     if e.get("state") == "needs-ok":
+        off = f"Blocked tools: {blocked}. " if blocked else ""
         look = _look(
-            "Waits for a person's OK", "Helpers get it after a person's OK.", f"In your terminal: orch mcp ok {name}."
+            "Waits for a person's OK",
+            "Helpers get it after a person's OK.",
+            f"{off}In your terminal: orch mcp ok {name}.",
         )
         it["problems"].append(look["detail"])
         it["looks"].append(look)

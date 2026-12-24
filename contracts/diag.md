@@ -108,6 +108,7 @@ the watchdog is on and nothing runs it. Nothing runs while `orch pause` is on. S
 | `cli.command` | span of one command: `command`, `sub` (a plain second word) |
 | `dashboard.request` | `method`, `path` (no query string) |
 | `dashboard.answer` | `method`, `path`, `status`, `ms`: the answer to every `/api/act` (also a refusal before any op runs) and to every other request answered 400 or higher (`lvl` `info` then, else `debug`) |
+| `term.open` | one line per opened terminal screen (`GET /api/term/stream`): `state` (`screen`: the first screen went out; `none`, `oneshot`, `notmux`: why there is none; `ended`: the session ended before its first screen; `busy`: too many pages watch; `gone`: the page left first), `find_ms` (finding the session), `ms` (until that answer went out); `ticket` is the event field. `lvl` `debug` for a screen within 2 s, else `info` |
 | `ticket.op_applied` | `actor`, `op`, `status_from`, `status_to`, `revision_from`, `revision_to`, `written` |
 | `ticket.op_refused` | `actor`, `op`, `guard` (`closed_ticket`, `conflict`, or the refusal's class), `status`, `expected_revision`, `actual_revision` |
 | `relay.send_failed` | `what`, `reason` (the exception class), `why` (its message, cut at 300, key values hidden) |

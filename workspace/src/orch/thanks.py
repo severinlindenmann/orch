@@ -1,0 +1,73 @@
+"""ORCH-4720: is a message from another workspace only a thank-you? Then it starts no helper.
+
+Strict on purpose: a real request must never be taken for a thank-you. The WHOLE text has to be made of the
+fixed phrases below and at least one of them has to be a thanks; one other word, a question mark or a link and
+the message goes to a helper as before. A program decides, no model.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+MAX = 240  # a longer text is never only a thank-you
+
+_FOR = (
+    r"(?: for (?:the|your|all the) (?:quick |fast |great |good )?"
+    r"(?:help|work|update|answer|reply|info|information|message|note|files?|feedback|support|confirmation|result))"
+    r"|(?: für (?:die|das|den|deine|eure|ihre) (?:schnelle |rasche |gute )?"
+    r"(?:hilfe|arbeit|antwort|info|information|nachricht|dateien?|rückmeldung|bestätigung|feedback|update))"
+)
+_THANKS = re.compile(
+    r"(?:ok |okay |great |perfect |super |good |and |und )?"
+    r"(?:(?:many |a lot of |big )?thanks|thank you|thx|merci|grazie(?: mille)?|mille grazie"
+    r"|danke(?: ?schön)?|(?:vielen|besten|herzlichen|lieben) dank)"
+    r"(?: a lot| so much| very much| again| all| vielmals| sehr| nochmals| beaucoup)?"
+    rf"(?:{_FOR})?"
+)
+_POLITE = re.compile(
+    r"ok|okay|great|perfect|super|understood|noted|got it"
+    r"|(?:all |well |everything )?(?:received|arrived)|(?:alles |gut )?(?:erhalten|angekommen)"
+    r"|all good|all clear|alles gut|alles klar|verstanden"
+    r"|(?:there is |it needs )?no (?:further |more )?(?:action|reply|answer|response)"
+    r" (?:is )?(?:needed|required|necessary)"
+    r"|nothing (?:else |more |further )?(?:to do|needed)|keine antwort nötig|nichts (?:weiter |mehr )?zu tun"
+    r"|have a (?:nice|good|great) (?:day|evening|weekend)|(?:best|kind) regards|cheers|bye"
+    r"|(?:liebe|viele|beste|freundliche) grüsse|schönen (?:tag|abend)"
+)
+_PARTS = re.compile(r"[.!,;:\n]+| [-–—] ")
+
+
+def only_thanks(text) -> bool:
+    """True when the text says thank you and nothing else."""
+    raw = unicodedata.normalize("NFC", str(text or ""))
+    if len(raw) > MAX or "?" in raw or "¿" in raw:
+        return False
+    raw = raw.lower().replace("ß", "ss").replace("’", "'")
+    # emoji and their joiners say nothing to act on; every other character stays and so fails the match below
+    raw = "".join(" " if unicodedata.category(c) == "So" else "" if c in "\ufe0f\u200d" else c for c in raw)
+    parts = [" ".join(p.split()) for p in _PARTS.split(raw)]
+    parts = [p for p in parts if p]
+    return any(_THANKS.fullmatch(p) for p in parts) and all(
+        _THANKS.fullmatch(p) or _POLITE.fullmatch(p) for p in parts
+    )
+
+
+_ASKS = re.compile(
+    r"\?|\b(?:please|pls|bitte|confirm|bestätig\w*|let (?:me|us) know"
+    r"|tell (?:me|us)|gib\w* bescheid|ok to|okay to)\b",
+    re.IGNORECASE,
+)
+# an order without a please: a sentence of ours that starts with what they should do
+_ORDER = re.compile(
+    r"(?:^|[.!:;\n])\s*(?:[-*]\s*)?(?:(?:now|then|also|so|and)\s+)?(?:send|give|check|reply|answer|share|review|update|make|add"
+    r"|do|run|look|read|write|use|fix|test|install|remove|delete|keep|wait|start|stop|set|put|approve|decide"
+    r"|schick\w*|send\w*|prüf\w*|mach\w*|antwort\w*|schau\w*|lies|schreib\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def asks(text) -> bool:
+    """Does a text of ours ask for something? Then "OK, thanks" may be the answer, and a helper reads it."""
+    said = str(text or "")
+    return bool(_ASKS.search(said) or _ORDER.search(said))

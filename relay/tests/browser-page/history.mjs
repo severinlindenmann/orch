@@ -58,10 +58,13 @@ async function shown(page, name) {
   await tab(page, 'chats');
   await page.locator('.x-chat', { hasText: 'Print desk' }).first().click();
   await page.locator('#b-thread').getByText('Good morning, the week plan is in.').waitFor({ timeout: 10000 });
+  await page.locator('#b-thread .msg-row.mine', { hasText: 'I read it on the train' }).waitFor({ timeout: 10000 });
   const chat = clean(await page.locator('#b-thread .msg-row').allInnerTexts());
   await shots(page, name);
   return { tickets, ticketChat, chat };
 }
+// the words count, not the gaps: innerText puts a space between two columns or not, depending on the moment
+const same = (a, b) => JSON.stringify(a).replace(/\s+/g, '') === JSON.stringify(b).replace(/\s+/g, '');
 async function signOut(page) {
   await page.locator('details.b-me summary').click();
   await page.getByRole('button', { name: 'Sign out' }).first().click();
@@ -113,11 +116,11 @@ async function write(page, text) {
   await webSignIn(page, vera);
   must((await browserOf(vera)).id !== first.id, 'signed in again: a new browser for the relay');
   const after = await shown(page, 'after');
-  must(JSON.stringify(after) === JSON.stringify(before), 'the same chat lines and tickets as before the sign-out: ' + JSON.stringify(after));
+  must(same(after, before), 'the same chat lines and tickets as before the sign-out: ' + JSON.stringify(after));
 
   const other = await open();
   await webSignIn(other, vera);
-  must(JSON.stringify(await shown(other, 'other-browser')) === JSON.stringify(before), 'and in another browser of hers');
+  must(same(await shown(other, 'other-browser'), before), 'and in another browser of hers');
 
   const pb = await open();
   await webSignIn(pb, urs);
