@@ -13,7 +13,7 @@ import jsonschema
 import pytest
 from conftest import CONTRACTS
 
-from orch import adapters, config, runs, runs_live, tickets
+from orch import adapters, config, procs, runs, runs_live, tickets
 
 TRUST_SCREEN = """ Accessing workspace:
  Quick safety check: Is this a project you created or one you trust?
@@ -250,6 +250,29 @@ def test_nothing_is_written_while_the_tool_holds_its_lock(proj, run, monkeypatch
     old = time.time() - 2 * adapters.TOOL_LOCK_OLD
     os.utime(lock, (old, old))  # left behind long ago
     assert adapters.trust_folder("claude", proj) == "set" and not lock.exists()
+
+
+def test_an_entry_that_is_there_needs_no_lock(proj, run):
+    run("init", "--yes")
+    assert adapters.trust_folder("claude", proj) == "skipped"  # no settings file yet
+    _cfg(proj).write_text("{}")
+    assert adapters.trust_folder("claude", proj) == "set"
+    _cfg(proj).with_name(".claude.json.lock").mkdir()  # the tool writes right now
+    assert adapters.trust_folder("claude", proj) == "already"
+
+
+def test_only_one_writer_takes_over_a_lock_left_behind(tmp_path):
+    f = tmp_path / ".claude.json"
+    lock = tmp_path / ".claude.json.lock"
+    lock.mkdir()
+    old = time.time() - 2 * adapters.TOOL_LOCK_OLD
+    os.utime(lock, (old, old))
+    with procs.file_lock(tmp_path / ".claude.json.orch-takeover"):  # another start is taking it over
+        with adapters.tool_lock(f, wait=0.05) as got:
+            assert not got and lock.is_dir()
+    with adapters.tool_lock(f, wait=0.05) as got:
+        assert got
+    assert not lock.exists()
 
 
 def test_a_tool_without_trust_data_is_left_alone(proj):

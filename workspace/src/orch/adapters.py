@@ -777,6 +777,15 @@ def trust_folder(
 
     if not f.is_file():
         return said
+    # most starts find the entry there: say so without taking the tool's lock
+    try:
+        node = json.loads(f.read_bytes())
+    except (OSError, ValueError):
+        return said
+    for k in keys:
+        node = node.get(k) if isinstance(node, dict) else None
+    if node is True:
+        return "already"
     with tool_lock(f) as got:
         return "set" if got and _change_json(f, mark) else said
 
@@ -790,7 +799,7 @@ def tool_lock(f: Path, wait: float | None = None):
     """One writer at a time for a file that belongs to an agent tool: the tool's own lock, a folder
     `<file>.lock` beside it, so the tool itself waits as well (ORCH-5763). Yields False when it could not be
     had within `wait` seconds (TOOL_LOCK_WAIT): then nothing may be written. A lock left behind long ago is
-    taken over the way the tool does (remove, then take it); a writer that got it first wins."""
+    taken over (_take_over)."""
     lock = f.with_name(f.name + ".lock")
     end = time.monotonic() + (TOOL_LOCK_WAIT if wait is None else wait)
     got = False
@@ -800,12 +809,9 @@ def tool_lock(f: Path, wait: float | None = None):
             got = True
             break
         except FileExistsError:
-            with contextlib.suppress(OSError):
-                if time.time() - lock.stat().st_mtime >= TOOL_LOCK_OLD:
-                    lock.rmdir()
-                    lock.mkdir()
-                    got = True
-                    break
+            if _take_over(f, lock):
+                got = True
+                break
         except OSError:  # Windows: a lock that is just being removed says "access denied" for a moment
             if os.name != "nt":
                 break
@@ -818,6 +824,20 @@ def tool_lock(f: Path, wait: float | None = None):
         if got:
             with contextlib.suppress(OSError):
                 lock.rmdir()
+
+
+def _take_over(f: Path, lock: Path) -> bool:
+    """Take a lock folder that was left behind. One orch writer at a time judges its age and replaces it:
+    two that both saw the old one would otherwise remove each other's new lock."""
+    with contextlib.suppress(OSError):
+        if time.time() - lock.stat().st_mtime < TOOL_LOCK_OLD:
+            return False
+        with procs.file_lock(f.with_name(f.name + ".orch-takeover"), wait=0) as alone:
+            if alone and time.time() - lock.stat().st_mtime >= TOOL_LOCK_OLD:
+                lock.rmdir()
+                lock.mkdir()
+                return True
+    return False
 
 
 def _change_json(f: Path, change: Callable[[dict], bool], tries: int = 3) -> bool:
