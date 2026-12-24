@@ -1139,6 +1139,8 @@ def key_refused(root: Path) -> str | None:
 def _set_key_refused(root: Path, text: str | None) -> None:
     """Bookkeeping: never fails the call it belongs to."""
     p = _key_refused_path(root)
+    if (root / ".orch").is_symlink() or p.parent.is_symlink():  # never follow a link
+        return
     with contextlib.suppress(OSError):
         if text:
             if key_refused(root) != text:

@@ -8,6 +8,11 @@
 //! After removal nothing is stored or sent for it: a removed phone has no row (every `ph_…` send is refused
 //! with its name and why, from `removed_devices`), an unlinked workspace cannot sign in and every message to
 //! it is refused.
+//!
+//! ORCH-5605: an unlinked workspace that still calls with its old access key is told so (`401 unlinked`);
+//! a browser is warned by web push and one that cannot be warned is left to its web session; a silent Mac is
+//! signed out, not removed; contact that clears a warning tells the workspaces (`note_contact`); and after a
+//! downtime every warning starts again (`after_downtime`).
 use crate::crypto::Key;
 use crate::state::AppState;
 use crate::store;
