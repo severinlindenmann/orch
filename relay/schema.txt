@@ -134,6 +134,7 @@ groups.mcp
 groups.name
 groups.skills
 groups.talk
+idle_cleared.id
 index blob_uploader
 index computers_key
 index fan_rows_ws
@@ -565,6 +566,7 @@ workspaces.tags
 workspaces.tags_by
 workspaces.token_hash
 workspaces.unlinked_at
+workspaces.unlinked_hash
 workspaces.web_app
 workspaces.web_app_at
 workspaces.web_app_by

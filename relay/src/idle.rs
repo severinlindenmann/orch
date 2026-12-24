@@ -8,6 +8,11 @@
 //! After removal nothing is stored or sent for it: a removed phone has no row (every `ph_…` send is refused
 //! with its name and why, from `removed_devices`), an unlinked workspace cannot sign in and every message to
 //! it is refused.
+//!
+//! ORCH-5605: an unlinked workspace that still calls with its old access key is told so (`401 unlinked`);
+//! a browser is warned by web push and one that cannot be warned is left to its web session; a silent Mac is
+//! signed out, not removed; contact that clears a warning tells the workspaces (`note_contact`); and after a
+//! downtime every warning starts again (`after_downtime`).
 use crate::crypto::Key;
 use crate::state::AppState;
 use crate::store;
@@ -31,7 +36,8 @@ const SETTING: &str = "idle_limits";
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS removed_devices(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
-            removed_at INTEGER NOT NULL, why TEXT NOT NULL, days INTEGER);",
+            removed_at INTEGER NOT NULL, why TEXT NOT NULL, days INTEGER);
+         CREATE TABLE IF NOT EXISTS idle_cleared(id TEXT PRIMARY KEY);",
     )
 }
 
@@ -285,18 +291,137 @@ pub fn remove_phone(c: &Connection, pid: &str) -> rusqlite::Result<Vec<String>> 
     Ok(old)
 }
 
+/// ORCH-5605: the workspace's own answer once it was unlinked, for a call that still carries the access key
+/// it had then (kept as `unlinked_hash`; anyone else gets the plain 401).
+pub fn unlinked_caller(c: &Connection, ws: &str, token: &str) -> bool {
+    c.query_row(
+        "SELECT unlinked_hash FROM workspaces WHERE id=?1 AND unlinked_at IS NOT NULL",
+        [ws],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .flatten()
+    .is_some_and(|h| !h.is_empty() && ct_eq(&h, &token_hash(token)))
+}
+
+/// ORCH-5605: contact is about to clear a warning (`table` is `phones` or `workspaces`): remember it, so the
+/// workspaces that show the warning get a refresh-hint and stop showing it (`hint_cleared`).
+pub fn note_contact(c: &Connection, table: &str, id: &str) {
+    let _ = c.execute(
+        &format!(
+            "INSERT OR IGNORE INTO idle_cleared(id) SELECT id FROM {table} WHERE id=?1 AND idle_warned_at IS NOT NULL"
+        ),
+        [id],
+    );
+}
+
+/// Send the refresh-hints `note_contact` left (the sweep and a short loop of its own call this).
+pub fn hint_cleared(c: &Connection, key: &Key) -> rusqlite::Result<usize> {
+    let ids: Vec<String> = c
+        .prepare("SELECT id FROM idle_cleared")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let mut hint: Vec<String> = vec![];
+    for id in &ids {
+        if id.starts_with("ph_") {
+            hint.extend(store::phone_workspaces(c, id));
+        } else {
+            hint.extend(store::related(c, id));
+        }
+    }
+    c.execute("DELETE FROM idle_cleared", [])?;
+    if !hint.is_empty() {
+        store::bump_and_hint(c, key, &hint)?;
+    }
+    Ok(ids.len())
+}
+
+/// A gap between two looks longer than this means the relay was down (a restart takes far less).
+pub const DOWN_SECS: i64 = 3 * SWEEP_SECS as i64;
+const LAST_LOOK: &str = "idle_last_look";
+
+/// The relay looked at `at` (kept, so the next start knows how long it was down).
+pub fn mark_look(c: &Connection, at: i64) {
+    let _ = c.execute(
+        "INSERT INTO settings(k,v) VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+        params![LAST_LOOK, at.to_string().into_bytes()],
+    );
+}
+
+/// ORCH-5605: called once when the relay starts, before its first look. After a downtime (the last look is
+/// longer ago than `DOWN_SECS`, or unknown) every warning counts from now: a warned phone or workspace could
+/// not make contact while the relay was down, so it gets the full warning time again and nothing is removed
+/// in the first second. Returns how many warnings started again.
+pub fn after_downtime(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<usize> {
+    let last: Option<i64> = c
+        .query_row("SELECT v FROM settings WHERE k=?1", [LAST_LOOK], |r| {
+            r.get::<_, Vec<u8>>(0)
+        })
+        .optional()?
+        .and_then(|b| String::from_utf8(b).ok())
+        .and_then(|s| s.parse().ok());
+    if last.is_some_and(|l| at - l <= DOWN_SECS) {
+        return Ok(0);
+    }
+    let mut hint: Vec<String> = vec![];
+    let mut n = 0;
+    for (table, more) in [("phones", ""), ("workspaces", " AND unlinked_at IS NULL")] {
+        let ids: Vec<String> = c
+            .prepare(&format!(
+                "SELECT id FROM {table} WHERE idle_warned_at IS NOT NULL AND idle_warned_at<?1{more}"
+            ))?
+            .query_map([at], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for id in ids {
+            c.execute(
+                &format!("UPDATE {table} SET idle_warned_at=?2 WHERE id=?1"),
+                params![id, at],
+            )?;
+            if table == "phones" {
+                hint.extend(store::phone_workspaces(c, &id));
+            } else {
+                hint.extend(store::related(c, &id));
+            }
+            n += 1;
+        }
+    }
+    if !hint.is_empty() {
+        store::bump_and_hint(c, key, &hint)?; // the dashboards show the new day
+    }
+    Ok(n)
+}
+
 /// What one look found: pushes to send (outside the database lock).
 #[derive(Default, Debug)]
 pub struct Swept {
     pub warned_phones: Vec<String>,
     pub removed_phones: Vec<String>,
+    /// ORCH-5605: silent Macs that were signed out (their entry stays)
+    pub ended_macs: Vec<String>,
     pub warned_workspaces: Vec<String>,
     pub unlinked_workspaces: Vec<String>,
     pub pushes: Vec<(bool, String, Value)>,
+    /// ORCH-5605: the warning for a browser that turned notifications on (device id, its sealed address, payload)
+    pub web_pushes: Vec<(String, String, Value)>,
 }
 
-/// (id, name, last contact or added, warned at, push token, sandbox, paired)
-type PhoneRow = (String, String, i64, Option<i64>, Option<String>, bool, bool);
+/// (id, name, last contact or added, warned at, push token, sandbox, paired, kind, sealed web push address)
+type PhoneRow = (
+    String,
+    String,
+    i64,
+    Option<i64>,
+    Option<String>,
+    bool,
+    bool,
+    String,
+    Option<String>,
+);
 
 /// One look at `at`: warn what is close to its limit, remove what passed it after a full warning.
 pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
@@ -308,13 +433,45 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
     let rows: Vec<PhoneRow> = c
         .prepare(
             "SELECT id,name,MAX(COALESCE(last_seen,0),created_at),idle_warned_at,apns_token,sandbox<>0,
-                token_hash IS NOT NULL FROM phones",
+                token_hash IS NOT NULL,kind,web_push FROM phones",
         )?
         .query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+            ))
         })?
         .collect::<Result<_, _>>()?;
-    for (pid, name, base, warned, apns, sandbox, paired) in rows {
+    for (pid, name, base, warned, apns, sandbox, paired, kind, web_push) in rows {
+        let apns = apns.filter(|_| paired);
+        // ORCH-5605: a browser or Mac the relay has no way to warn is never removed here.
+        // - A browser is not marked warned either (a mark from before, when nothing was sent, goes): its web
+        //   session (or the end of the old links) still ends it.
+        // - A Mac has no other end, so its access key does not outlive the limit: its workspaces show the
+        //   warning, then the Mac is signed out (`mac::end_mac`). Its entry stays, and a new sign-in on
+        //   the Mac brings the same device back; nothing has to be set up again.
+        let quiet = kind != "phone" && apns.is_none() && web_push.is_none();
+        if quiet && (kind != "computer" || !paired) {
+            if warned.is_some() {
+                note_contact(c, "phones", &pid);
+                c.execute("UPDATE phones SET idle_warned_at=NULL WHERE id=?1", [&pid])?;
+            }
+            continue;
+        }
+        if quiet && warned.is_some_and(|w| at >= until(base, Some(w), plim, at)) {
+            crate::mac::end_mac(c, &pid)?;
+            c.execute("UPDATE phones SET idle_warned_at=NULL WHERE id=?1", [&pid])?;
+            hint.extend(store::phone_workspaces(c, &pid));
+            out.ended_macs.push(pid);
+            continue;
+        }
         match warned {
             None if at >= base + plim - warn_secs(plim) => {
                 c.execute(
@@ -322,13 +479,21 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
                     params![pid, at],
                 )?;
                 let u = until(base, Some(at), plim, at);
-                if let (Some(tok), true) = (apns, paired) {
+                if let Some(tok) = apns {
                     let body = format!(
                         "No contact for a while. Open orch before {} or this phone is removed and must be paired again.",
                         fmt_day(u)
                     );
                     out.pushes.push((sandbox, tok, json!({"aps": {"alert": {"title": name, "body": body},
                         "sound": "default"}, "type": "idle_warning", "phone": pid, "idle_until": fmt_time(u)})));
+                }
+                if let Some(sub) = web_push {
+                    // the browser's worker writes the words itself (relay/web/sw.js): only the day rides
+                    out.web_pushes.push((
+                        pid.clone(),
+                        sub,
+                        json!({"type": "idle_warning", "phone": pid, "idle_until": fmt_time(u)}),
+                    ));
                 }
                 hint.extend(store::phone_workspaces(c, &pid));
                 out.warned_phones.push(pid);
@@ -362,9 +527,11 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
             }
             Some(w) if at >= until(base, Some(w), wlim, at) => {
                 // the token stops working (an empty hash never matches); history, rules and name stay, so
-                // the admin's New token links it again as it was
+                // the admin's New token links it again as it was. The old hash is kept apart only to tell
+                // this very workspace why it is refused (ORCH-5605, `unlinked_caller`).
                 c.execute(
-                    "UPDATE workspaces SET token_hash='', unlinked_at=?2, idle_warned_at=NULL WHERE id=?1",
+                    "UPDATE workspaces SET unlinked_hash=token_hash, token_hash='', unlinked_at=?2,
+                     idle_warned_at=NULL WHERE id=?1",
                     params![ws, at],
                 )?;
                 hint.extend(store::related(c, &ws).into_iter().filter(|x| x != &ws));
@@ -380,6 +547,7 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
     if !hint.is_empty() {
         store::bump_and_hint(c, key, &hint)?;
     }
+    hint_cleared(c, key)?;
     Ok(out)
 }
 
@@ -409,6 +577,9 @@ pub async fn sweep(app: &AppState, at: i64) -> Swept {
     for id in &s.removed_phones {
         tracing::info!("removed device {id}: no contact within the limit");
     }
+    for id in &s.ended_macs {
+        tracing::info!("signed out Mac {id}: no contact within the limit");
+    }
     for id in &s.unlinked_workspaces {
         tracing::info!("unlinked workspace {id}: no contact within the limit");
     }
@@ -417,14 +588,41 @@ pub async fn sweep(app: &AppState, at: i64) -> Swept {
         crate::phone::send_pushes(app, vec![(*sandbox, token.clone())], payload).await;
     }
     s.pushes = pushes;
+    for (pid, sealed, payload) in &s.web_pushes {
+        if let Some(sub) = crate::webpush::open_sub(&app.key, pid, sealed) {
+            let plain = serde_json::to_vec(payload).unwrap_or_default();
+            crate::webpush::send_all(app, vec![(pid.clone(), sub)], &plain, false).await;
+        }
+    }
     s
 }
 
 /// Look every SWEEP_SECS (one loop for the process; started once from main).
 pub fn spawn(app: AppState) {
+    // ORCH-5605: a warning that contact cleared is told to the workspaces within half a minute
+    let quick = app.clone();
     tokio::spawn(async move {
         loop {
-            sweep(&app, now()).await;
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            let c = quick.db.lock().unwrap();
+            if let Err(e) = hint_cleared(&c, &quick.key) {
+                tracing::warn!("idle hint failed: {e}");
+            }
+        }
+    });
+    tokio::spawn(async move {
+        {
+            let c = app.db.lock().unwrap();
+            match after_downtime(&c, &app.key, now()) {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("the relay was down: {n} idle warnings start again"),
+                Err(e) => tracing::warn!("idle start check failed: {e}"),
+            }
+        }
+        loop {
+            let at = now();
+            sweep(&app, at).await;
+            mark_look(&app.db.lock().unwrap(), at);
             crate::partners::retry_notes(&app).await; // ORCH-3728
             crate::fedlinks::retry(&app).await; // ORCH-3386
             tokio::time::sleep(std::time::Duration::from_secs(SWEEP_SECS)).await;
