@@ -1889,6 +1889,16 @@
    "until": "No list of what helpers get"
   },
   "acts": {
+   "apps-off": {
+    "summary": "Ask before a connected service's app shows in Chat",
+    "who": "people",
+    "writes": []
+   },
+   "apps-on": {
+    "summary": "Show a connected service's app in Chat without asking",
+    "who": "people",
+    "writes": []
+   },
    "check": {
     "summary": "Ask the helper tool which connected services need a sign-in",
     "who": "people",
@@ -1947,7 +1957,8 @@
     "good": [
      "Off never deletes a file. On removes only the lines orch wrote; a line written by hand stays.",
      "In a workspace several people share, personal skills start off for helpers. Turn on the ones you need.",
-     "No AI call: the list and the switches are a program on this computer."
+     "No AI call: the list and the switches are a program on this computer.",
+     "Apps in Chat: a connected service that can show a small app has its own switch. On: it shows without asking, until it wants a new address. Off: Chat asks you first."
     ],
     "icon": "puzzle",
     "id": "skills",
