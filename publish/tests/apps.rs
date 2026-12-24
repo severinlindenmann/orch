@@ -319,6 +319,19 @@ async fn apps_python_runs_behind_proxy() {
     let g = call(&t.public, "GET", "/a/pyapp/some/path?x=1", &[], vec![]).await;
     assert_eq!(g.status, 200);
     assert_eq!(g.text(), "hello /some/path?x=1 /a/pyapp");
+    // ORCH-4802: the app gets the path as it was sent: nothing decoded, nothing cut off
+    for sent in [
+        "my%20file",
+        "a%3Fb=1",
+        "tag%23one",
+        "a%2Fb",
+        "caf%C3%A9",
+        "50%25",
+    ] {
+        let g = call(&t.public, "GET", &format!("/a/pyapp/{sent}"), &[], vec![]).await;
+        assert_eq!(g.status, 200, "{sent}: {}", g.text());
+        assert_eq!(g.text(), format!("hello /{sent} /a/pyapp"));
+    }
     let l = t.api(&ws, "GET", "/v1/apps", vec![]).await.json();
     assert_eq!(l["items"][0]["status"], "running");
     assert_eq!(l["items"][0]["stack"], "python");
@@ -571,7 +584,7 @@ async fn apps_workspace_delete_during_deploy_and_upload_leaves_nothing() {
         )
         .await;
     assert_eq!(r.status, 204, "{}", r.text());
-    let up = orch_publish::files::upload(&t.st, &w, orch_publish_blob(), None, None);
+    let up = orch_publish::files::upload(&t.st, &w, incoming(&t.st), None, None);
     assert!(up.is_err(), "upload for a deleted workspace was stored");
     let r = dep.await.unwrap();
     assert_ne!(r.status, 200, "{}", r.text());
@@ -613,7 +626,7 @@ async fn ws_with_app_and_file(t: &T) -> ((String, String), String) {
     let w = orch_publish::db::get_workspace(&t.st.db.lock().unwrap(), &ws.0)
         .unwrap()
         .unwrap();
-    let f = orch_publish::files::upload(&t.st, &w, orch_publish_blob(), None, None).unwrap();
+    let f = orch_publish::files::upload(&t.st, &w, incoming(&t.st), None, None).unwrap();
     (ws, f["id"].as_str().unwrap().to_string())
 }
 
@@ -715,8 +728,11 @@ async fn apps_workspace_delete_finishes_when_the_client_gives_up() {
     panic!("the delete stopped halfway: {:?}", left_of(&t, &ws.0));
 }
 
-fn orch_publish_blob() -> axum::body::Bytes {
-    axum::body::Bytes::from(vector_blob())
+/// A small encrypted file that came in whole.
+fn incoming(st: &orch_publish::State) -> orch_publish::files::Incoming {
+    let part = orch_publish::files::PartFile::new(st);
+    std::fs::write(part.path(), vector_blob()).unwrap();
+    orch_publish::files::Incoming::new(part, vector_blob().len() as u64).unwrap()
 }
 
 const ECHO_APP: &str = r#"import os, json

@@ -3,7 +3,7 @@ schema = "orch.addon/1"
 orch_api = 1
 name = "usage"
 version = "0.1.0"
-description = "Every account the helpers spend on, its limits, its order and a history of every change."
+description = "Every account the helpers spend on, where it stops, its order and a history of every change."
 docs = "docs.json"                         # its pages on the Documentation page (contracts/docs-pages.md)
 run = "orch_usage"
 skill = "skills/orch-usage"
@@ -21,6 +21,11 @@ group = "safe"
 can = "See what each account spent, and set its limits"
 until = "No limits on what helpers spend"
 turn_on = "person"
+
+# Its row in the setup check (orch doctor workspace, ORCH-4729)
+[[setup_check]]
+label = "Usage"
+args = ["setup-check", "--json"]
 
 [rule_area]
 id = "spending"

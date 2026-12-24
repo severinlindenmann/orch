@@ -135,8 +135,9 @@ def _newest_rows(rows: list[dict]) -> dict[str, dict]:
 
 
 def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
-    """One pass; start(root) starts the queue runner when something was put in line. Returns {"added": [url],
-    "removed": [url], "skipped": [(url, why)]}. Refused when the tickets cannot be read (nothing is queued)."""
+    """One pass; start(root) starts the queue runner (unless one lives) when something was put in line or still
+    waits there. Returns {"added": [url], "removed": [url], "skipped": [(url, why)]}. Refused when the tickets
+    cannot be read (nothing is queued)."""
     from orch import stuck, tickets
 
     from .runner import _release_fix, admit, merge_cards, pr_key
@@ -237,7 +238,8 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
                     f"The helper of {t.get('key') or t['id']} stopped with {url} ready: it is in the merge queue."
                 )
     _write_seen(root, {k: v for k, v in seen.items() if k in keep})
-    if out["added"] and start is not None:
+    # every pass, not only after an add: a computer restart kills the runner while entries wait (ORCH-4592)
+    if start is not None and (out["added"] or store.needs_runner(root)):
         start(root)
     return out
 

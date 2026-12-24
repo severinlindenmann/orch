@@ -277,6 +277,11 @@ pub fn remove_phone(c: &Connection, pid: &str) -> rusqlite::Result<Vec<String>> 
     store::forget_phone_mutes(c, pid);
     c.execute("DELETE FROM pair_codes WHERE phone_id=?1", [pid])?;
     c.execute("DELETE FROM phone_drops WHERE phone=?1", [pid])?;
+    // ORCH-4940: the person's next browser still reads what this device could read
+    c.execute(
+        "UPDATE person_devices SET ended_at=?2 WHERE device=?1",
+        rusqlite::params![pid, now()],
+    )?;
     Ok(old)
 }
 
@@ -421,6 +426,7 @@ pub fn spawn(app: AppState) {
         loop {
             sweep(&app, now()).await;
             crate::partners::retry_notes(&app).await; // ORCH-3728
+            crate::fedlinks::retry(&app).await; // ORCH-3386
             tokio::time::sleep(std::time::Duration::from_secs(SWEEP_SECS)).await;
         }
     });

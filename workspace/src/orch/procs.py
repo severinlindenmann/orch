@@ -576,7 +576,7 @@ def _helper_words(root: Path) -> str:
     wait = f"; none starts now: {held}" if held else ""
     return (
         f" It starts no more helpers by itself while {most} work, yours counted too ({now}{wait}); "
-        "change it with: orch config set workspace.auto_max <1-10>."
+        f"change it with: orch config set workspace.auto_max <1-{config.HELPERS_MOST}>."
     )
 
 

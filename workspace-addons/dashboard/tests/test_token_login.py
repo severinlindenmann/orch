@@ -23,7 +23,8 @@ from orch_dashboard import actions, data, people, tokenlogin
 from orch_dashboard.server import make_server
 
 GATEWAY = "ws-orch.internal.severin.io"
-ACT = {"op": "answer", "args": {"ticket": "t_abc123", "question": "q1", "digest": "a" * 64, "answer": "x"}}
+# an action every signed-in person may do; answering a card reads whose card it is (ORCH-5001)
+ACT = {"op": "log", "args": {"ticket": "t_abc123", "text": "x"}}
 
 
 @pytest.fixture
@@ -490,15 +491,15 @@ OWNER_ACTS = {
 }
 
 
-def _relay_signin(monkeypatch, right):
+def _relay_signin(monkeypatch, right, door="relay", person="rp_sev01"):
     """A relay sign-in record as orch.dashlogin keeps it (door relay, the right the relay gave); the record lookup
     is stood in for (the test home holds no sign-in keys). Returns (cookie, page key)."""
     from orch import personid
 
     rec = {
         "sid": "s_relay1",
-        "door": "relay",
-        "person": "rp_sev01",
+        "door": door,
+        "person": person,
         "name": "Sev",
         "right": right,
         "expires": int(time.time()) + 3600,
@@ -596,3 +597,62 @@ def test_run_op_lets_the_owner_sign_in_through_only_with_the_owner_mark(tmp_path
                 actions.run_op(tmp_path, pagesession.SELF, op, args, session=True)
     finally:
         actions.REQUEST_PERSON.reset(tok)
+
+
+# ---- ORCH-4978: a click without the page key never runs as the computer's own person ----
+
+KEYLESS_ACTS = {
+    "ticket.new": {"title": "Spring campaign"},
+    "ticket.paste": {"text": "Spring campaign"},
+    "ticket.attach": {"ticket": "t_abc123", "files": [{"name": "a.md", "text": "x"}]},
+    "ticket.edit": {"ticket": "t_abc123", "title": "Spring campaign"},
+    "ticket.field": {"ticket": "t_abc123", "addon": "factory", "field": "size", "value": "S"},
+    "ticket.patch": {"ticket": "t_abc123", "data": {"status": "done"}, "if_revision": 1},
+    "log": {"ticket": "t_abc123", "text": "I accept this"},
+    "check.add": {"ticket": "t_abc123", "text": "One more step"},
+    "ref.add": {"ticket": "t_abc123", "target": "https://example.org/1"},
+    "ref.rm": {"ticket": "t_abc123", "n": 1},
+    "config.agent.test": {"name": "claude"},
+}
+
+
+def _other_signin(door, root, monkeypatch):
+    """(cookie, page key, the name orch records) of a browser signed in as somebody who is not the owner."""
+    if door == "token":
+        s = legacy(root, "Anna")
+        return s["cookie"], s["page"], "human:Anna"
+    if door == "relay":
+        return *_relay_signin(monkeypatch, "member"), "human:relay.rp_sev01"
+    cookie, page = _relay_signin(monkeypatch, "member", door="password", person="p_0a1b2c3d4e5f")
+    from orch import signin
+
+    monkeypatch.setattr(signin, "person", lambda root, pid: {"name": "Anna", "owner": False})
+    return cookie, page, "human:pw.p_0a1b2c3d4e5f"
+
+
+@pytest.mark.parametrize("door", ["password", "relay", "token"])
+@pytest.mark.parametrize("op", sorted(KEYLESS_ACTS))
+def test_another_persons_click_without_the_page_key_is_refused(live, monkeypatch, op, door):
+    root, start, calls = live
+    people.add(root, "Severin")
+    people.choose(root, "Severin")  # the computer's own person: who a click without a person would run as
+    port = start()
+    cookie, page, who = _other_signin(door, root, monkeypatch)
+    calls.clear()
+    body = {"op": op, "args": KEYLESS_ACTS[op]}
+    # testing a helper tool is the owner's alone since ORCH-4980: anybody else is told so, with the key or without
+    owner_only = op == "config.agent.test"
+    said = "Only the owner " if owner_only else "Sign in to "
+    for key in (None, "x" * 43):
+        st, _, text = req(port, "POST", "/api/act", body, cookie=cookie, page=key)
+        assert st == 403 and text.decode().startswith(said), (op, key, st, text)
+    assert not calls
+    st, _, text = req(port, "POST", "/api/act", body, cookie=cookie, page=page)
+    if owner_only:
+        assert st == 403 and text.decode().startswith(said) and not calls, (op, st, text)
+        return
+    assert st != 403, (op, st, text)
+    ran = [argv for argv in calls if any(str(a).startswith("human:") for a in argv)]
+    assert not any("human:Severin" in argv for argv in calls)
+    # ticket.field stops earlier here (its add-on is not on in this workspace)
+    assert op == "ticket.field" or (ran and all(who in argv for argv in ran)), (op, calls)

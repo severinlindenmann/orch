@@ -190,6 +190,16 @@ on, `orch ref wait --merge` refuses a pull request into one of the queue's base 
 names the `queue add` line instead; into another base branch it still waits for the hourly merge count and still
 takes the base in.
 
+While a group's checks run (ORCH-4786) the runner looks every minute at the waiting entries that wait for something
+outside the queue, and once at each new one: own checks red again after their one rerun -> out at once; a security
+review with an OK -> in line again; one that has not started -> started now by the release keeper's rules
+(`secreview.queue_start`: its paths, its limit per release, two tries), not at the keeper's next pass. Such a start is
+noted in `security-started.json` in the run folder and the keeper takes it over. An entry that carries commits of
+another open pull request into the same base branch waits while that one waits for its security review or has a
+finding ("contains commits of #n, which ..."): merging it would merge the other one too. No try is used. Red checks
+and a security finding wake the ticket's helper. A Done ticket that links the pull request is opened again; without
+the link the queue uses another open ticket that links it, or makes one follow-up ticket. Won't do stays closed.
+
 Known limit: a base branch whose rules require an approving review never merges a group pull request (nobody
 reviews it); its members end after 3 tries. The queue is meant for base branches without that rule.
 
@@ -200,7 +210,9 @@ under the ticket's Details; set with `orch ticket set <ticket> pull-requests.mer
 - `orch pull-requests tend [--json]`: one pass, no AI call. For every ticket with the switch on, each open pull
   request reference (not recorded merged or closed) that GitHub shows open and not a draft, and that no unanswered
   Merge card on any ticket names, is added to the queue (`by = "agent:merge-when-green"`, `ticket` = that ticket);
-  the runner is started when something was added. Tickets unreadable: nothing is queued (refused). Switch off: a
+  the runner is started when something was added, and in every pass while entries are in line and no runner is alive
+  (a computer restart killed it), except after a runner that gave up on repeated errors (file `runner.gave-up`: the
+  next entry put in line starts one). Tickets unreadable: nothing is queued (refused). Switch off: a
   `waiting` entry this switch added for that ticket is taken out; a `running` one finishes its round.
   Prints `{"added": [url], "removed": [url], "skipped": [[url, why]]}`.
 - Not every minute again: `switch.json` remembers per pull request the commit put in line (`head`, `at`); how

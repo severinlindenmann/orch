@@ -82,18 +82,35 @@ def test_a_workspace_server_names_the_tools_that_get_it_and_orchs_one_sign_in(ws
     monkeypatch.setattr(mcplist, "oks", lambda root: {"docs": mcplist.version(server)})
     states = {"docs": None}
     monkeypatch.setattr(mcpsignin, "state", lambda root, name, source, srv: states[name])
+    who = {"docs": None}
+    monkeypatch.setattr(mcpsignin, "account", lambda root, name: who[name])
     row = _item(model.build(ws), "docs")
     assert row["where"] == "workspace" and row["reach"].startswith("Claude")
-    assert row["signin"].startswith("No sign-in kept by orch") and "orch mcp signin docs" in row["signin"]
+    assert row["signin"].startswith("Not signed in") and row["sign_in"] == "first"  # the row's own Sign in button
     assert row["actions"] == [] and row["problems"] == []  # orch keeps this sign-in: no Check through the tool
     states["docs"] = "signed-in"
     row = _item(model.build(ws), "docs")
     assert row["signin"] == "Signed in once with orch, for every helper tool" and row["signin_state"] == "connected"
+    assert "sign_in" not in row
+    who["docs"] = "anna@example.ch"
+    assert _item(model.build(ws), "docs")["signin"] == "Signed in as anna@example.ch"
     states["docs"] = "again"
     row = _item(model.build(ws), "docs")
-    assert (
-        row["signin_state"] == "needs-sign-in" and row["looks"][0]["fix"] == "In your terminal: orch mcp signin docs."
-    )
+    assert row["signin_state"] == "needs-sign-in" and row["looks"][0]["fix"] == "Press Sign in again."
+    assert row["sign_in"] == "again"
+
+
+def test_a_program_with_its_own_browser_sign_in_is_marked(ws, monkeypatch):
+    """ORCH-4622: orch cannot catch that sign-in, so the row says where it happens and asks for nothing."""
+    from orch import mcplist, mcpsignin
+
+    server = {"command": ["npx", "mcp-remote", "https://shop.example/mcp"], "signin": "computer"}
+    _ws_server(ws, "shop", server)
+    monkeypatch.setattr(mcplist, "oks", lambda root: {"shop": mcplist.version(server)})
+    monkeypatch.setattr(mcpsignin, "state", lambda root, name, source, srv: None)
+    row = _item(model.build(ws), "shop")
+    assert row["signin"] == "Signs in on this computer" and row["signin_state"] == "own"
+    assert row["problems"] == [] and row["looks"] == []
 
 
 def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):
@@ -104,6 +121,23 @@ def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):
     row = _item(model.build(ws), "files")
     assert row["looks"] and row["looks"][0]["say"] == "Helpers get it after a person's OK."
     assert "orch mcp ok files" in row["looks"][0]["fix"]
+
+
+def test_a_server_names_its_blocked_tools_also_while_it_waits_for_the_ok(ws, monkeypatch):
+    """ORCH-5410: orch mcp list, add and ok name them; a person who gives the OK from this page sees them too."""
+    from orch import mcplist, mcpsignin
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    server = {"url": "https://drive.example/mcp", "blocked_tools": ["create_file", "files.delete"]}
+    _ws_server(ws, "drive", server)
+    row = _item(model.build(ws), "drive")
+    assert row["blocked"] == "create_file, files.delete"
+    assert row["looks"][0]["fix"] == "Blocked tools: create_file, files.delete. In your terminal: orch mcp ok drive."
+    monkeypatch.setattr(mcplist, "oks", lambda root: {"drive": mcplist.version(server)})
+    row = _item(model.build(ws), "drive")
+    assert row["blocked"] == "create_file, files.delete" and row["looks"] == []
+    _ws_server(ws, "drive", {"url": "https://drive.example/mcp"})
+    assert "blocked" not in _item(model.build(ws), "drive")
 
 
 def test_reach_words_from_adapter_data():

@@ -49,6 +49,15 @@ def ws(tmp_path, monkeypatch):
     return root
 
 
+@pytest.fixture(autouse=True)
+def _no_second_download(monkeypatch):
+    """On Linux `setup` also downloads the full Chromium when the computer has none (test_real_browser.py checks it):
+    the older setup tests look at the first download only."""
+    from orch_browse import cli
+
+    monkeypatch.setattr(cli, "_real_missing", lambda: False)
+
+
 def close_broker(ws, tid: str = "t_abc123") -> None:
     """Close the ticket's broker and wait until it has ended: `close` answers before the broker is gone, and the
     session's leftover check fails the run when that was the worker's last test (develop runs 49335953363,

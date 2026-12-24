@@ -15,6 +15,7 @@ import ci_parts
 import proc_guard
 import pytest
 import svc_guard
+import workspace_guard
 
 from orch import adapters, addons, cli, winfinish
 
@@ -137,52 +138,14 @@ def _snapshot_one(base: Path, files: dict) -> None:
 _REAL_AT_START, _TRACE_AT_START = _snapshot_real_tool_home()
 _PYTEST_TMP = Path(tempfile.gettempdir()).resolve()
 
-# What a helper session (orch run) exports: the REAL workspace, run and ticket it works for. ORCH_ROOT beats
-# the current folder in orch's root lookup, so a test that inherited it wrote its tickets into the real list
-# whatever folder it chdir'd into (17 Nov: 'T', 'Do the thing', 'Export' in the owner's workspace). Gone for
-# the whole session, children included; a test that needs one sets it itself.
-_HELPER_VARS = (
-    "ORCH_ROOT", "ORCH_RUN", "ORCH_TICKET", "ORCH_AGENT", "ORCH_ADDON", "ORCH_AUTOMATION_NONCE", "ORCH_JOB",
-    "ORCH_JOB_TOKEN", "ORCH_VIA",
-)  # fmt: skip
-# the controller's list, handed to xdist workers (they start after the pop)
-_OUTER_VAR = "ORCH_TEST_OUTER_WORKSPACES"
-
-
-def _outer_workspaces(env, start: Path) -> list[Path]:
-    """The workspaces this run was started from: ORCH_ROOT's, and the nearest folder with .orch/ above the
-    start folder (the shared clone sits inside the real workspace)."""
-    found = []
-    raw = env.get("ORCH_ROOT")
-    if raw:
-        with contextlib.suppress(OSError, RuntimeError):
-            p = Path(raw).resolve()
-            if (p / ".orch").is_dir():
-                found.append(p)
-    with contextlib.suppress(OSError, RuntimeError):
-        start = start.resolve()
-        up = next((p for p in (start, *start.parents) if (p / ".orch").is_dir()), None)
-        if up is not None and up not in found:
-            found.append(up)
-    return found
-
-
 # no test starts the workspace's permanent process by the way (orch.resident); its own tests take this away
 os.environ["ORCH_NO_RESIDENT"] = "1"
-if _OUTER_VAR not in os.environ:
-    os.environ[_OUTER_VAR] = os.pathsep.join(map(str, _outer_workspaces(os.environ, Path.cwd())))
-_OUTER = [Path(p) for p in os.environ[_OUTER_VAR].split(os.pathsep) if p]
-for _k in _HELPER_VARS:
-    os.environ.pop(_k, None)
+workspace_guard.start()  # the helper's ORCH_ROOT and friends are gone; writes into its workspace are refused
 
 
 def _outer_guard(found: Path, how: str) -> Path:
-    if found in _OUTER:
-        pytest.fail(
-            f"orch resolved {found} ({how}): the workspace this test run was started from. A test must work "
-            "in its own folder (fixture `proj`), never in a real workspace.",
-            pytrace=True,
-        )
+    if found in workspace_guard.outer:
+        workspace_guard.refuse(f"orch resolved {found} ({how})")
     return found
 
 
@@ -197,6 +160,14 @@ def _never_the_outer_workspace():
     history.here = lambda: _outer_guard(here(), "workspace of this command")
     yield
     cli._find_root, history.here = find, here
+
+
+@pytest.fixture(autouse=True)
+def _nothing_refused_was_swallowed():
+    workspace_guard.hits()
+    yield
+    if bad := workspace_guard.hits():
+        pytest.fail("; ".join(bad))
 
 
 def _ours(line: dict) -> bool:
@@ -289,6 +260,16 @@ def _unsigned_let_in_for_older_tests(request, monkeypatch):
     from orch import msgtrust
 
     monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", False)
+
+
+@pytest.fixture(autouse=True)
+def _tickets_without_init(request, monkeypatch):
+    """`orch ticket new` refuses a folder where `orch init` never ran (ORCH-4888). Most tests make tickets in
+    a bare folder, without the skill and agent files init writes: for them the check is off; the tests of the
+    refusal (marked real_setup_check) keep it on. Child processes always have it on."""
+    if request.node.get_closest_marker("real_setup_check"):
+        return
+    monkeypatch.setattr(cli, "_needs_setup", lambda root: False)
 
 
 @pytest.fixture(autouse=True)
