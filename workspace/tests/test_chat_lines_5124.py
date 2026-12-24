@@ -295,3 +295,18 @@ def test_a_thank_you_for_no_ticket_is_not_said_to_be_in_the_inbox(proj, run, rel
     assert "a thank-you, for no ticket here" in run("relay", "inbox")[1]
     assert _requests(proj) == [] and relay.pickups(proj) == []
     assert not [m for m in rel.sent if m["body"].get("text") == relay.IN_INBOX]
+
+
+def test_the_answer_to_a_chat_question_does_not_land_on_an_unrelated_waiting_ticket(
+    proj, run, rel, new_ticket
+):
+    """One open ticket wrote to them lately: before, an answer with a reply link to anything was guessed onto
+    it ("the one ticket waiting on them"). The link names what the person wrote in Chat: it stays there."""
+    connect(run, rel)
+    tid = new_ticket("Offer for the Golf")
+    assert run("relay", "send", PEER, "Here is the offer.", "--ticket", tid, "--by", "agent:x")[0] == 0
+    assert run("relay", "send", PEER, "When is the car ready?", "--by", ME)[0] == 0
+    asked = _sent(rel, "When is the car ready?")
+    rel.inbox.append(msg("m_answ512400000005", "text", {"text": "On Friday"}, reply_to=asked["id"]))
+    assert "stays in Chat: it answers what your person wrote in Chat" in run("relay", "inbox")[1]
+    assert relay.pickups(proj) == [] and runs.undelivered(proj, tid) == []

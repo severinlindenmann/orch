@@ -7154,14 +7154,16 @@ def _route_peer_text(root: Path, msg: dict, force: str | None = None) -> tuple[s
     hit = (force, False, "put") if force else _answered_ticket_why(root, msg)
     is_file = msg.get("type") == "file"
     answers = False
-    if hit is None and not is_file:
+    if not force and not is_file and (hit is None or hit[2] == "waiting"):
+        # "waiting" is a guess (the one open ticket that wrote to them): a reply link that names a text we
+        # sent for no ticket says where the answer belongs, so it wins over the guess
         if (asked := _asked_without_ticket(root, msg)) is not None:
             # ORCH-5124: the answer to a text sent for no ticket lands where it was asked, in Chat: never a
             # new request. A person asked: they read it in the conversation. A helper asked: the Chat helper
             if asked.get("by") == "person":
                 return _stays_in_chat(root, msg, who, CHAT_ANSWER_WHY)
             hit, answers = (tickets.ensure_general(root, by), True, "chat"), True
-        elif _typed_line(root, msg):
+        elif hit is None and _typed_line(root, msg):
             # the one open ticket that waits on them takes it as their answer; else it is a chat line
             if (waits := _asking_ticket(root, frm)) is None:
                 return _stays_in_chat(root, msg, who, CHAT_LINE_WHY)

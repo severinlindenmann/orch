@@ -100,8 +100,9 @@ def test_record_before_send_plain_call_and_offline_recheck(dm, monkeypatch):
     root, _ = dm
     outbox = root / ".orch/outbox" / (MID + ".json")
 
-    def send(root_arg, ws, text):
+    def send(root_arg, ws, text, via=None):
         assert (root_arg, ws, text) == (root, WS, "hello")
+        assert via == "dashboard"  # ORCH-5124: the text says a person wrote it, with no terminal too
         assert chat.dm_thread(root, WS)["messages"][0]["state"] == "sending"
         net.write_json(outbox, {"id": MID}, True)
         return {"id": MID, "sent": False}
@@ -115,7 +116,7 @@ def test_record_before_send_plain_call_and_offline_recheck(dm, monkeypatch):
     relay._record_posted(root, MID)
     assert chat.dm_thread(root, WS)["messages"][0]["state"] == "sending"
     assert chat.dm_sync(root, WS)["messages"][0]["state"] == "delivered"
-    monkeypatch.setattr(relay, "send_text", lambda *args: {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *args, **k: {"id": MID, "sent": True})
     assert chat.dm_send(root, WS, "accepted")["state"] == "delivered"
 
 
@@ -123,7 +124,7 @@ def test_a_queued_message_the_relay_refuses_later_shows_as_failed(dm, monkeypatc
     """R3.1: queued while the relay was away, then refused when the outbox went out: Chat says "Not sent."
     with the relay's reason instead of "Sending…" for ever."""
     root, _ = dm
-    monkeypatch.setattr(relay, "send_text", lambda *a: {"id": MID, "sent": False})
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: {"id": MID, "sent": False})
     chat.dm_send(root, WS, "hello")
     assert chat.dm_sync(root, WS)["messages"][0]["state"] == "sending"
     relay._record_not_sent(root, MID, "Pilatus may not send text to Home.")
@@ -135,7 +136,7 @@ def test_refusal_is_saved_and_cleaned(dm, monkeypatch):
     root, _ = dm
     reason = "No\x1b<!--secret-->" + "x" * 300
 
-    def refuse(*args):
+    def refuse(*args, **k):
         raise Refused(reason)
 
     monkeypatch.setattr(relay, "send_text", refuse)
@@ -239,7 +240,7 @@ def test_helper_default_denies_new_commands(dm, monkeypatch, sub, args):
 def test_cli_dispatch(dm, monkeypatch, capsys):
     from orch import cli_chat
 
-    monkeypatch.setattr(relay, "send_text", lambda *args: {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *args, **k: {"id": MID, "sent": True})
     for command in (["contacts"], ["send", WS, "hi"], ["thread", WS], ["sync", WS]):
         args = cli.build_parser(show_all=True).parse_args(["chat", *command, "--json"])
         assert cli_chat.dispatch(args, dm[0])
@@ -356,12 +357,12 @@ def test_cli_spoof_and_sync_person_only(dm, monkeypatch):
 def test_retry_replaces_failed_entry(dm, monkeypatch):
     root, _ = dm
 
-    def fail(*args):
+    def fail(*args, **k):
         raise Refused("offline")
 
     monkeypatch.setattr(relay, "send_text", fail)
     failed = chat.dm_send(root, WS, "hello")
-    monkeypatch.setattr(relay, "send_text", lambda *args: {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *args, **k: {"id": MID, "sent": True})
     sent = chat.dm_send(root, WS, "hello", retry=failed["id"])
     assert chat.dm_read(root, WS)["messages"] == [sent]
     with pytest.raises(Refused):
@@ -445,7 +446,7 @@ def test_contacts_and_thread_are_person_only(dm, monkeypatch):
 def test_client_id_is_idempotent(dm, monkeypatch):
     root, _ = dm
     calls = []
-    monkeypatch.setattr(relay, "send_text", lambda *args: calls.append(args) or {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *args, **k: calls.append(args) or {"id": MID, "sent": True})
     first = chat.dm_send(root, WS, "hello", client_id=MID)
     assert chat.dm_send(root, WS, "hello", client_id=MID) == first
     with pytest.raises(Refused):
@@ -466,7 +467,7 @@ def test_round_trip_sync_all(dm, monkeypatch):
         lambda root: {"workspaces": [{"id": WS if root == a else OTHER, "can_send": {"text": True}}]},
     )
 
-    def send(root, ws, text):
+    def send(root, ws, text, via=None):
         net.write_json(
             b / ".orch/inbox" / f"{MID}.json",
             {
@@ -551,10 +552,10 @@ def test_retry_cli_client_id(dm, monkeypatch, capsys):
     from orch import cli_chat
 
     root, _ = dm
-    monkeypatch.setattr(relay, "send_text", lambda *a: (_ for _ in ()).throw(Refused("offline")))
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: (_ for _ in ()).throw(Refused("offline")))
     failed = chat.dm_send(root, WS, "keep me", client_id=MID)
     assert failed["state"] == "failed" and failed["error"] == "offline"
-    monkeypatch.setattr(relay, "send_text", lambda *a: {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: {"id": MID, "sent": True})
     args = cli.build_parser(show_all=True).parse_args(
         ["chat", "send", WS, "keep me", "--retry", MID, "--client-id", "m_0123456789abcdef", "--json"]
     )
