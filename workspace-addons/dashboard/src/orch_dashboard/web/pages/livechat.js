@@ -393,7 +393,7 @@ const liveTalk = new Map();      // ticket id -> {at, data, busy}: the real conv
 const LIVE_TALK_EVERY = 4000;
 // ORCH-4701: the chat comes along on every page, so a chat where nothing happens must not read every few seconds (perf
 // check, idle Home minute). It reads fast for a minute after something moved: the helper's session (its screen, its
-// state), the ticket, a message sent from here, or a read that brought something new. The page has the sessions list
+// state), the ticket, a message sent from here, a switch between Chat and Terminal, or a read that brought something new. The page has the sessions list
 // anyway (livesessions.js), and a change of it draws the chat again, which reads at once.
 const LIVE_READ_QUIET = 60000, LIVE_QUIET_AFTER = 60000;
 const liveMoved = new Map();     // ticket id -> when something last moved
@@ -471,6 +471,7 @@ function liveViewsNow() {
 }
 function liveViewOf(id) { return liveViewsNow()[id] === 'term' ? 'term' : 'chat'; }
 function liveViewSet(id, view) {
+  liveMoved.set(id, Date.now());  // the person looks at it now: read fast, also behind the terminal (ORCH-4701)
   const v = {...liveViewsNow()};
   if (view === 'term') v[id] = 'term'; else delete v[id];
   liveViews = v;

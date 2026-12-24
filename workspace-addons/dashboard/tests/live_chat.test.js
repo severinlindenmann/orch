@@ -498,6 +498,9 @@ test('ORCH-4701: a new answer and a message sent from here make the chat read fa
   const other = pageOf({state: {}});
   other.liveChatNote('t_abc123', 'hello');
   assert.equal(other.liveReadEvery('t_abc123'), 4000);
+  const third = pageOf({state: {}});
+  third.liveViewSet('t_abc123', 'term');
+  assert.equal(third.liveReadEvery('t_abc123'), 4000, 'the person switched to Terminal');
 });
 // A page change must not draw the panel again where nothing follows (Focus walk steps 12 and 13).
 test('ORCH-4701: only a lone chat at the right is drawn again when the page shows something else', () => {
