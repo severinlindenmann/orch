@@ -313,7 +313,7 @@ def _waits_for_later(root: Path, tid: str, items: list[dict]) -> bool:
         if t.get("status") != "waiting" or w.get("kind") not in LATER_WAITS or w.get("start"):
             return False
         since = w.get("at")
-        return not (since and any(str(i["by"]).startswith("human:") and i["at"] >= since for i in items))
+        return not (since and any(str(i.get("person_at") or "") >= since for i in items))
     return False
 
 
@@ -838,6 +838,8 @@ def _queue_for_slot(
             made = True
         changed = False
         for i in mine:
+            if history.is_person_line(by):  # also on a place it already had (_waits_for_later)
+                i["person_at"], changed = runs._iso(time.time()), True
             if made:
                 i["seq"], changed = time.time_ns(), True  # the second in "at" and a coarse file time tie
             if made and prepare and not i.get("prepare"):

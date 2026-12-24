@@ -123,6 +123,16 @@ def test_a_persons_start_of_a_waiting_ticket_keeps_its_place_in_line(proj, run, 
     assert runs_live.start_waiting(proj) == [b] and started == [b]
 
 
+def test_a_persons_start_counts_when_the_ticket_already_stood_in_line(proj, run, calm):
+    """The line keeps one entry a ticket: a person's Start on top of an older one counts from now."""
+    a, b = _ticket(run, "First"), _ticket(run, "After the first")
+    runs_live._queue_for_slot(proj, b, AUTO, "start please")
+    assert run("wait", b, "--on", f"ticket:{a}", "--by", "human:t")[0] == 0
+    assert runs_live.waiting_line(proj) == []
+    runs_live._queue_for_slot(proj, b, "human:t", "start please")
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
+
+
 @pytest.mark.parametrize("by,later", [(AUTO, False), ("human:t", True)])
 def test_a_start_no_person_made_or_from_before_the_wait_still_waits(proj, run, calm, by, later):
     a, b = _ticket(run, "First"), _ticket(run, "After the first")
