@@ -2382,7 +2382,7 @@ function ticketStripModel(t, run, fresh) {
   // ORCH-2149 (4): a just-saved ticket says 'Not started' (Home's word for it, docs/wording.md), not the lane's
   // name 'Backlog', which read as jargon; the line under the title then does not say it a second time
   // ORCH-2388: with no helper tool there is no Start to press; the line says what is true
-  const begins = settingsFileProblem() ? 'No helper can start: orch cannot read its settings file.' : noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
+  const begins = typeof settingsFileProblem === 'function' && settingsFileProblem() ? 'No helper can start: orch cannot read its settings file.' : noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
   // ORCH-3735 (UX audit 10 Dec, finding 4): a ticket with a task done or in progress was started, whatever its lane
   // says: the line never says Not started next to "2 of 3 tasks done"
   const begun = array(t.checklist).some(c => c && !c.wont_do && (c.done || c.state === 'doing'));
