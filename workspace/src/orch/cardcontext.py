@@ -198,15 +198,16 @@ def _me(root: Path) -> str:
         name = whoami.current(root)
     except Exception:  # who is chosen is only a label: never break the list over it
         name = None
-    if not name:
-        try:
-            name = getpass.getuser()
-        except Exception:
-            name = ""
     from orch import personid
 
-    name = personid.not_an_id(name)
-    return "human:" + re.sub(r"[^A-Za-z0-9_.@ -]", "_", name)[:64] if name else ""
+    if name:  # the name picked in "You: ...": written as it is (the one name rule, ORCH-3473), as the dashboard does
+        name = personid.not_an_id(name)
+        return "human:" + name[: personid.LABEL_MAX] if name else ""
+    try:
+        login = personid.not_an_id(getpass.getuser())
+    except Exception:
+        login = ""
+    return personid.login_actor(login) if login else ""  # the computer's login, spelled as the terminal writes it
 
 
 def shown(root: Path, ticket: dict, q) -> dict | None:

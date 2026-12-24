@@ -711,3 +711,23 @@ def test_page_answers_reuse_the_checks_and_still_refuse_a_bad_journal(ws):
             for c in text.translate(render.QUOTES)
         )
         assert render.clean(text, None) == " ".join(slow.split())
+
+
+@pytest.mark.parametrize("by", ["human:Jürg Müller", "human:jürg", "human:O'Brien", "human:pw.p_1a2b3c4d5e6f"])
+def test_a_click_by_a_person_with_an_umlaut_or_apostrophe_is_a_persons_click(tmp_path, by):
+    """ORCH-5509: the one name rule (ORCH-3473), not A-Z only. The click is taken: only the empty idea is refused."""
+    from orch_factory import ask, commands
+
+    assert commands.is_person(by)
+    with pytest.raises(commands.Refused, match="Write your idea first"):
+        commands.idea_act(tmp_path, " ", by)
+    assert not hasattr(ask, "PERSON") and not hasattr(commands, "PERSON")  # one rule, no second pattern
+
+
+@pytest.mark.parametrize("by", ["agent:x", "human:", "human:<b>", "human: lea", "Jürg", None, 7])
+def test_the_idea_box_and_start_still_refuse_what_is_not_a_person(tmp_path, by):
+    from orch_factory import commands
+
+    assert not commands.is_person(by)
+    with pytest.raises(commands.Refused, match="Only a person's click files an idea here"):
+        commands.idea_act(tmp_path, "An idea", by)

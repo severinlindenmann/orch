@@ -221,12 +221,18 @@
   /* Who a history line is about: "You" for the current person, the display name otherwise. */
   /* A person's name for a "by": a line recorded under the computer's login ("human:lume") is the person who picked
      their name in "You: ..." (people.me), never the login (ORCH-184). Agents and other people keep their own name. */
+  /* The computer's login as lines carry it: today's spelling, and the dashboard's spelling before ORCH-5509
+     (state.login_before: jürg was j_rg), so lines already stored stay the person's own. */
+  function isLogin(name, st) {
+    const s = st || {}, n = String(name || '');
+    return !!n && (n === String(s.login || '') || n === String(s.login_before || ''));
+  }
   function personName(by, st) {
     if (listedName(by)) return listedName(by);
     const b = String(by || '').replace(/^(?:agent|human):/, ''), s = st || {};
     const me = s.people && s.people.me;
     if (/^human:/.test(String(by || '')) && PERSON_ID.test(b)) return 'Someone';  // an id without its name
-    return /^human:/.test(String(by || '')) && me && s.login && b === s.login ? me : b;
+    return /^human:/.test(String(by || '')) && me && isLogin(b, s) ? me : b;
   }
 
   /* ORCH-3006: a line the person viewing did themselves: stamped as the one acting from this page (state.me), or
@@ -238,7 +244,7 @@
     if (!/^human:/.test(b) || !me) return false;  // a shared copy (no "me") never says "You"
     if (b === me) return true;
     const local = 'human:' + ((s.people && s.people.me) || login);
-    return !!login && b === 'human:' + login && me === local;
+    return !!login && isLogin(b.slice(6), s) && me === local;
   }
 
   /* ORCH-1836: the owner field holds what was typed or the computer's login ("lume"); a page shows the person's name

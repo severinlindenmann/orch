@@ -55,7 +55,14 @@ ORDER_NOTE = (  # the start text; the person's whole idea follows it in the note
     "This ticket is a Factory order: write a short draft with orch factory draft, ask the open questions, "
     "then wait. Don't build it; the person presses Plan the run."
 )
-PERSON = re.compile(r"human:[A-Za-z0-9_.@ -]{1,64}")
+
+
+def is_person(by) -> bool:
+    """`by` names a person under the core's one name rule (ORCH-3473: letters of any language, digits, spaces and
+    . _ @ ' -), so human:Jürg Müller and human:O'Brien count like human:lume (ORCH-5509)."""
+    from orch import personid
+
+    return isinstance(by, str) and by.startswith("human:") and personid.valid_actor(by)
 
 
 def _idea_title(text):
@@ -69,7 +76,7 @@ def idea_act(root, text, by):
     person who pressed the button): a new order whose draft v1 is the idea, recorded as that person, then the
     manager run is started to write the first real draft. `--by` is a record, never proof: the dashboard runs this
     only for a click with a page session. Agents file ideas with `orch factory idea` as themselves."""
-    if not isinstance(by, str) or not PERSON.fullmatch(by):
+    if not is_person(by):
         raise Refused("Only a person's click files an idea here. Agents use orch factory idea.", "refused")
     text = " ".join(str(text or "").split())
     if not text:
@@ -114,7 +121,7 @@ def start_act(root, order, by):
     Start; nothing here answers it or starts a run. Returns {"order", "question"}."""
     from . import flow
 
-    if not isinstance(by, str) or not PERSON.fullmatch(by):
+    if not is_person(by):
         raise Refused("Only a person's click starts a parked order here.", "refused")
     store = Store(root)
     with store.locked():

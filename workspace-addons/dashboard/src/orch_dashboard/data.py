@@ -3044,7 +3044,7 @@ def _index_first(root: Path, orch_bin) -> None:
 
 
 def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_settings: bool) -> dict:
-    from .actions import actor_name, computer_user
+    from .actions import actor_name, computer_user, computer_user_before
 
     _index_first(root, orch_bin)
     # The independent `orch ... --json` reads run side by side; .result() in the old order raises as before.
@@ -3097,6 +3097,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "workspace": root.name,
         "who": actor_name(root),
         "login": computer_user(),  # the computer's login name: old lines recorded under it are the person's own
+        # ORCH-5509: the login as the dashboard spelled it before (jürg was j_rg): those lines stay the person's own
+        **({"login_before": before} if (before := computer_user_before()) else {}),
         "now": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "me": _me(root) if with_settings else None,
         "people": people.load(root)
