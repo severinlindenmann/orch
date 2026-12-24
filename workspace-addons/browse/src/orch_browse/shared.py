@@ -274,7 +274,7 @@ class Server:
         try:
             from orch import addons
 
-            return "browse" in addons.active(self.root)
+            return addons.still_on(self.root, "browse")  # also while the add-on list cannot be read
         except Exception:  # noqa: BLE001 - cannot tell: stay
             return True
 

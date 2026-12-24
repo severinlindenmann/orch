@@ -160,6 +160,9 @@ def install_checks(root: Path) -> list[dict]:
             "Run: orch init",
         )
     )
+    bad = addons.list_problem(root)
+    if bad:  # every add-on reads as off then, and nothing else says why (ORCH-5552)
+        rows.append(_row("add-on list", False, bad["text"], bad["fix"]))
     agents = skills.detected_agents(root)
     if linked:  # ORCH-3309: every skill that is on reaches every agent kind, the workspace's own too
         try:

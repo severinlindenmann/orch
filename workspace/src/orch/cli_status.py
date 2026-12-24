@@ -175,6 +175,8 @@ def restart_hint(env=None, platform: str | None = None, root: Path | None = None
 
 
 def _services_cmd(args, root: Path) -> None:
+    if args.cmd == "restart" and (root / ".orch").is_dir():  # the start would refuse: all stays up (ORCH-5552)
+        addons.list_readable(root, "Nothing was stopped.")
     if args.cmd == "restart":  # this workspace only: stop, then the same start as orch start (no page opened)
         if not (root / ".orch").is_dir():
             raise Refused("No orch workspace here. Run orch restart inside a workspace folder.")

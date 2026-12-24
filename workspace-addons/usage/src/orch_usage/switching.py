@@ -1405,6 +1405,8 @@ def addon_on(root: Path) -> bool | None:
     try:
         from orch import addons
 
+        if addons.list_problem(root):  # a damaged add-on list reads as "off": not known, keep running
+            return None
         return "usage" in addons.active(root)
     except Exception:  # noqa: BLE001
         return None

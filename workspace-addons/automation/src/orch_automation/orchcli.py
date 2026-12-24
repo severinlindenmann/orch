@@ -210,6 +210,13 @@ def addon_on(root: Path, name: str) -> bool | None:
 
 def is_active(root: Path) -> bool | None:
     """Is this add-on turned on here? None = could not find out (keep running)."""
+    try:
+        from orch import addons
+
+        if addons.list_problem(root):  # a damaged add-on list reads as "off": not known (ORCH-5552)
+            return None
+    except Exception:  # noqa: BLE001 - the listing below says what it can
+        pass
     return addon_on(root, "automation")
 
 
