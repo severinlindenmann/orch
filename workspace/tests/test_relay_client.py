@@ -1937,7 +1937,13 @@ def test_sent_log_keeps_messages_to_workspaces_for_30_days(proj):
     old = [line("m_ws_old", PEER, 40), line("m_ws_new", PEER, 10), line("m_ph_new", PHONE, 1), "not json"]
     recent = [line(f"m_r{i}", PHONE, 0) for i in range(relay_view.SENT_MAX)]
     kept = relay_view._kept(old + recent)
-    assert kept == [old[1], *recent]
+    # ORCH-5409: past the 30 days only a short line stays (for the relay's note after 90 days)
+    short = json.dumps({**{k: v for k, v in json.loads(old[0]).items() if k != "preview"}, "short": True})
+    assert kept == [short, old[1], *recent]
+    assert relay_view._kept([line("m_ws_gone", PEER, relay_view.SENT_ID_DAYS + 1), short, *recent]) == [
+        short,
+        *recent,
+    ]
 
 
 def _peer_file(mid, text=None, **kw):

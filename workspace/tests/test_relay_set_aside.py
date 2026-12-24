@@ -228,6 +228,54 @@ def test_a_message_the_relay_dropped_unread_reads_not_delivered(proj, run, new_t
     assert run("relay", "inbox")[1].startswith("No new messages.")
 
 
+def _send_long_ago(proj, run, tid, days=90) -> str:
+    """One message to PEER about `tid`, its sent line moved `days` back, then 401 later sends."""
+    import datetime as dt
+
+    code, out, err = run("relay", "send", PEER, "Can you check?", "--ticket", tid, "--json")
+    assert code == 0, err
+    mid = json.loads(out)["id"]
+    path = relay_view._sent_path(proj)
+    then = (dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lines = [json.dumps({**json.loads(ln), "at": then}) for ln in path.read_text("utf-8").splitlines()]
+    path.write_text("\n".join(lines) + "\n", "utf-8")
+    now = tickets.now()
+    for i in range(relay_view.SENT_MAX + 1):
+        later = {"id": f"m_later{i:011d}", "to": "phones", "type": "text", "created_at": now}
+        relay_view.record_sent(proj, {**later, "body": {"text": "A note"}})
+    return mid
+
+
+def test_the_not_confirmed_note_still_finds_a_message_after_many_later_sends(proj, run, new_ticket, rel):
+    """ORCH-5409: the relay's note comes after 90 days; the sent log forgot the message after 30 days and
+    400 later lines, so the note read as "a message this workspace did not send" and the ticket got no line."""
+    connect(run, rel)
+    tid = new_ticket()
+    mid = _send_long_ago(proj, run, tid)
+    assert mid not in {e["id"] for e in relay_view._sent(proj)}  # no longer a line in a conversation
+    body = {"control": "not_delivered", "to": PEER, "type": "text", "ids": [mid]}
+    rel.inbox.append(msg("m_notpicked0000002", "control", body, frm="admin", reply_to=mid, ticket=tid))
+    code, out, err = run("relay", "inbox")
+    assert code == 0 and "Not confirmed as received in 90 days" in out and "did not send" not in out, err
+    name = relay._shown_name(proj, PEER, "the other workspace")
+    assert f"Message to {name}: Not confirmed" in out
+    assert any("Not confirmed" in h["text"] for h in tickets.load(proj, tid)["history"])
+
+
+def test_a_not_confirmed_note_about_an_id_never_sent_changes_no_ticket(proj, run, new_ticket, rel):
+    """ORCH-5409: the ticket and the receiver a note names are never taken on its word alone."""
+    connect(run, rel)
+    tid = new_ticket()
+    _send_long_ago(proj, run, tid)
+    before = tickets.load(proj, tid)["history"]
+    body = {"control": "not_delivered", "to": PEER, "type": "text", "ids": ["m_neversent0000001"]}
+    note = msg("m_notpicked0000003", "control", body, frm="admin", reply_to="m_neversent0000001", ticket=tid)
+    rel.inbox.append(note)
+    code, out, err = run("relay", "inbox")
+    assert code == 0 and "did not send" in out and "Not confirmed" not in out, err
+    assert tickets.load(proj, tid)["history"] == before
+
+
 def test_an_unexpected_error_is_tried_again_and_set_aside_only_after_several_pulls(
     proj, run, rel, monkeypatch
 ):
