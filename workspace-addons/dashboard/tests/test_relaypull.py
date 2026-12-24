@@ -8,6 +8,7 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+
 from orch_dashboard import actions, relaypull
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workspace" / "tests"))
@@ -20,6 +21,7 @@ def _orch(root, *argv):
     env = actions.human_env(root, actions.SELF)
     done = subprocess.run(
         [sys.executable, "-I", "-m", "orch", *argv],
+        check=False,
         cwd=root,
         env=env,
         capture_output=True,
@@ -32,7 +34,12 @@ def _orch(root, *argv):
 
 @pytest.fixture
 def relay_ws(tmp_path):
-    """A workspace with the relay on and connected to the stand-in, before the admin paired it with anyone."""
+    """A workspace with the relay on and connected to the stand-in, before the admin paired it with anyone.
+    Needs the real core in this Python (`uv run --with-editable ../../workspace`) and `--basetemp` under your home; without it the stand-in
+    command below covers the same steps."""
+    core = [sys.executable, "-I", "-c", "import cryptography, orch.cli"]
+    if subprocess.run(core, capture_output=True, check=False, timeout=120).returncode:
+        pytest.skip("the real orch command is not installed in this Python")
     rel = fakes.make_relay()
     root = tmp_path / "Pilatus"
     (root / ".orch" / "tickets").mkdir(parents=True)
@@ -87,11 +94,45 @@ def test_an_open_page_brings_a_new_pair_and_a_text(relay_ws):
     assert puller.step() is False
 
 
-def test_with_automation_on_the_dashboard_reads_nothing(relay_ws, monkeypatch):
+def test_an_open_page_fetches_when_due_and_is_told_only_of_news(tmp_path, monkeypatch):
+    """The same steps with a stand-in `orch`: it notes how it was called and brings what lies in `waiting`."""
+    root = tmp_path / "Pilatus"
+    (root / ".orch" / "inbox").mkdir(parents=True)
+    calls, waiting, command = tmp_path / "calls", tmp_path / "waiting", tmp_path / "orch-stand-in"
+    command.write_text(
+        f"#!{sys.executable}\nimport os, pathlib, sys\n"
+        f"with open({str(calls)!r}, 'a') as f: f.write(' '.join(sys.argv[1:]) + '\\n')\n"
+        f"w = pathlib.Path({str(waiting)!r})\n"
+        "if w.exists():\n"
+        "    with open('.orch/inbox/arrivals.jsonl', 'a') as f: f.write(w.read_text())\n"
+        "    w.unlink()\n"
+    )
+    command.chmod(0o700)
+    monkeypatch.setattr(relaypull, "wanted", lambda root: True)
+    now, seen, came = [1000.0], [None], []
+    puller = relaypull.Puller(root, str(command), lambda: seen[0], lambda: came.append(1), lambda: now[0])
+    waiting.write_text("{}\n")
+    assert puller.step() is False and not calls.exists()  # nobody looks: nothing is asked
+    seen[0] = now[0]
+    assert puller.step() is True and came == [1]
+    assert calls.read_text() == "relay inbox --json\n"
+    assert puller.step() is False  # not again right away
+    now[0] += relaypull.EVERY
+    assert puller.step() is True and came == [1]  # nothing new: no page is told
+    now[0] += relaypull.OPEN_FOR + 1  # the page was closed
+    assert puller.step() is False
+
+
+def test_with_automation_on_the_dashboard_reads_nothing(tmp_path, monkeypatch):
     """Automation starts helpers from what a fetch returns: a second reader would take those starts away."""
     from orch import addons, brake
 
-    root, _ = relay_ws
+    root = tmp_path
+    on = ["relay", "dashboard"]
+    monkeypatch.setattr(addons, "active", lambda root: on)
+    assert relaypull.wanted(root) is False  # not connected to a relay yet
+    (root / ".orch" / "secrets").mkdir(parents=True)
+    (root / ".orch" / "secrets" / "relay.json").write_text("{}")
     assert relaypull.wanted(root) is True
     with monkeypatch.context() as m:
         m.setattr(brake, "paused", lambda root: {"by": "human:t"})  # `orch pause`
