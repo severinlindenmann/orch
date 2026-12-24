@@ -61,7 +61,7 @@ enum Receipt: Equatable, Sendable {
     case sent                 // ✓ the relay stored it
     case delivered            // ✓✓ the workspace has it (delivered_at)
     case started              // ✓✓ + "Started": an ack/working update names it (reply_to)
-    case failed(String)       // "Not sent" + NotSentNote's safe recovery sentence (never the relay's text); Retry / Discard
+    case failed(String)       // "Not sent" + NotSentNote's safe recovery sentence (never the relay's text); Try again / Discard
     var ticks: Int {
         switch self { case .queued, .failed: 0; case .sent: 1; case .delivered, .started: 2 }
     }

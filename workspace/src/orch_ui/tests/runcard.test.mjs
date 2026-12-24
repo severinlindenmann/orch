@@ -28,7 +28,7 @@ function load() {
   const document = {createElement: t => new N(t), createElementNS: (_, t) => { const n = new N(t); innerSets.push(n); return n; }};
   const UI = {toast: (m, u, k) => toasts.push({m, k}), copyText: async () => true};
   vm.runInNewContext(read('widgets.js'), {window: {UI}, document, setTimeout, clearTimeout, console});
-  return {UI, toasts};
+  return {UI, toasts, document};
 }
 const item = (cls = 'orch', extra = {}) => ({kind: 'run', no_label: 'Leave it off for now', ok_label: 'I ran it',
   run: {command: 'orch config set workflow.reviewer_look on', cwd: '~/workspace-orch', class: cls, changes: 'Release walks run', undo: 'orch config set workflow.reviewer_look off', ...extra}});
@@ -416,6 +416,30 @@ test('draft A: typing off shows the switch while the terminal is open', () => {
   assert.match(c.textContent, /Turn on typing to run it here/);
 });
 
+// ORCH-5316: the first click into the card's terminal turns typing on, the card hears it (typing.watch) and redraws;
+// the browser takes the keyboard from the terminal the redraw moves, so Enter went to the page.
+test('draft A: a redraw of the card keeps the keyboard in its terminal', () => {
+  const {UI, document} = load();
+  const page = new N('body'), keys = new N('textarea');
+  document.activeElement = page;
+  keys.focus = () => { document.activeElement = keys; };
+  let on = false, told = null, mounted = 0;
+  const c = UI.runCard(draftAItem(), {termRun: async () => ({ok: true}), underway: {state: 'waiting', terminal: 't_term01'},
+    mount: host => { mounted++; host.append(keys); host.contains = n => n === keys; return true; },
+    typing: {on: () => on, set: async () => ({ok: true}), watch(fn) { told = fn; }}});
+  assert.equal(mounted, 1);
+  const put = c.replaceChildren.bind(c);
+  c.replaceChildren = (...kids) => { document.activeElement = page; put(...kids); };  // as a browser: a moved node loses the keyboard
+  keys.focus(); on = true; told();  // the click: the keyboard is in the terminal, typing turns on, the card redraws
+  assert.ok(!c.byAct('typing'), 'the card did not redraw');
+  assert.equal(document.activeElement, keys, 'the keyboard left the terminal');
+  assert.equal(mounted, 1);
+  // a redraw while the keyboard is elsewhere on the page never pulls it into the terminal
+  document.activeElement = page; on = false; told();
+  assert.ok(c.byAct('typing'));
+  assert.equal(document.activeElement, page);
+});
+
 test('draft A: Run once stays on a card that has it (it leads to orch\'s confirm)', () => {
   const {UI} = load();
   const c = UI.runCard(draftAItem(), {termRun: async () => ({ok: true}), once: async () => ({ok: true}), no: async () => ({ok: true})});
@@ -437,4 +461,16 @@ test('refused: the card says how to run it, keeps Copy and shows no Run once', (
   assert.equal(line.innerHTMLSets, 0);
   const plain = UI.runCard(copyItem(), {once: () => Promise.resolve({ok: true})});
   assert.equal(plain.all(n => 'refused' in n.dataset).length, 0, 'no line without a reason');
+});
+
+// ORCH-4903 (owner picked A): any other orch command is a terminal card; it never runs by a click alone.
+test('an orch command orch did not check: Run in terminal only, never Run once', () => {
+  const {UI} = load();
+  const orchItem = () => item('copy', {command: 'orch review security 5670 fixed-by 5728'});
+  const once = async () => ({ok: true});
+  const c = UI.runCard(orchItem(), {termRun: once, once, no: once});
+  assert.ok(c.btns().includes('Run in terminal') && !c.btns().includes('Run once'));
+  const plain = UI.runCard(orchItem(), {typeIn: once, once});
+  assert.ok(plain.btns().includes('Run in terminal') && !plain.btns().includes('Run once'));
+  assert.doesNotMatch(plain.textContent, /Run once/);
 });

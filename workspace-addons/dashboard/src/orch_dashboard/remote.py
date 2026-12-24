@@ -15,6 +15,9 @@ address of this computer (100.64.0.0/10), or 127.0.0.1 behind a gateway (`--url`
 and 127.0.0.1 on the same port (ORCH-4391: a gateway on this computer reached it there). The loopback server stays as it was (its own port, the local links); the second socket shares
 its sign-in. On that socket nothing counts as "this computer": every page and action needs the person's session,
 which only a sign-in link gives (Settings > Sign-in > Create sign-in link, a person only, single use). No pairing here.
+
+A change of what any of these settings means gets an entry in orch's update_notes.json, with the command that keeps
+the old way (ORCH-4446).
 """
 
 from __future__ import annotations
