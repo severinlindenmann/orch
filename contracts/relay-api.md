@@ -129,6 +129,8 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   any other update; a sender that hears nothing shows `Sent` as before.
 - A receipt is not an answer. The sender's orch asks its own person once (a ticket question, three options) when a
   text or file about an open ticket has had no answer from that workspace for 3 days.
+  Once that workspace has written on the ticket (or the message replies to one of its messages), only a message with
+  a question mark in its words is waited on: a closing thank-you never becomes a question (ORCH-5079).
 
 ### Result of a handed-over task (ORCH-2530)
 
