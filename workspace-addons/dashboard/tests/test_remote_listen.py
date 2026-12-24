@@ -689,3 +689,35 @@ def test_the_browser_tag_differs_per_browser_and_is_no_cookie(tmp_path):
     one = tag(f"{name}=aaa; other=1")
     assert one == tag(f"other=2; {name}=aaa") != tag(f"{name}=bbb") and "aaa" not in one and len(one) == 32
     assert tag("other=1") == tag("") == ""
+
+
+@pytest.mark.parametrize("order", ["keep then remote on", "remote on then keep"])
+def test_the_kept_port_and_the_port_for_other_computers_must_differ_in_both_orders(ws, capsys, order):
+    """ORCH-5601: behind a gateway both sockets sit on 127.0.0.1, so one port for both left other computers
+    out after the next start. Each way of saving the second one is refused, and nothing of it is saved."""
+    from orch import config
+
+    from orch_dashboard import service
+
+    def keep():  # what `orch dashboard start --port 28513` saves
+        return service.keep_port(ws, 28513)
+
+    on = ["--dir", str(ws), "remote", "on", "--url", "https://gw.example.com", "--port", "28513"]
+    if order == "keep then remote on":
+        assert keep() == 28513
+        assert cli.main(on) == 2
+        err = capsys.readouterr().err
+        # one sentence that names both ways out: another port, or let the dashboard give its port up
+        assert "Port 28513" in err and "--port <number>" in err and "orch dashboard start --port auto" in err
+        assert remote.settings(ws) is None
+        assert config.read(ws)["dashboard"] == {"port": 28513}
+        # the second way out works: forget the kept port, then the same line is taken
+        assert service.keep_port(ws, "auto") is None and cli.main(on) == 0
+    else:
+        assert cli.main(on) == 0
+        before = config.read(ws)["dashboard"]
+        with pytest.raises(remote.Invalid, match="other computers use"):
+            keep()
+        assert service.kept_port(ws) is None and config.read(ws)["dashboard"] == before
+    table = config.read(ws)["dashboard"]
+    assert table.get("port") is None and table["listen_port"] == 28513

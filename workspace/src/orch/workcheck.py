@@ -428,6 +428,8 @@ def _tasks_notice(root: Path, tid: str, run: str, rec: dict) -> str | None:
     line = askcheck.open_tasks_line(root, tid)
     if not line or brake.paused(root) is not None:
         return None
+    if (rec.get("mode") or "oneshot") == "oneshot" and rec.get("model_switch"):
+        return None  # ORCH-5710: moved up in this turn: it ends, the wrapper's next turn is on the new model
     if (
         bgwork.subagents(root, rec)
         or bgwork.talking(root, rec)

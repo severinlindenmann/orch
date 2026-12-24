@@ -728,6 +728,8 @@ function render(arrived = new Set()) {
   const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'webhooks' ? 'Webhooks' : r.kind === 'pulse' ? PULSE_NAME : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'rules' ? RULES_PAGE_NAME : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
   // ORCH-2176 (messenger draft, option A): the top bar's Chat button is not on the Chat page, which is the chat already
   document.getElementById('open-agent').hidden = snapshot || r.kind === 'chat';
+  // on a phone the button stands in the slim top bar only where the page has a chat of its own (ORCH-4701, draft C)
+  document.getElementById('open-agent').classList?.toggle?.('menu-open-only', !(typeof chatFollowPage === 'function' && liveLayerPage() && chatFollowPage()));
   document.getElementById('workspace-name').textContent = clean(state.settings?.ws_name || state.workspace || 'Workspace');
   document.getElementById('workspace-mode').textContent = window.DashHelpers.footerState(state, snapshot);
   const crumb = document.getElementById('crumb');
@@ -803,7 +805,7 @@ function render(arrived = new Set()) {
   reconcile(document.getElementById('side-settings'), fragment(!snapshot && state.settings ? h('a', {className:'nav-item nav-icon-only', href:'#settings', 'aria-label':'Settings', title:'Settings', 'aria-current':here === '#settings' ? 'page' : null}, navIcon('settings')) : null,
     snapshot ? null : h('a', {className:'nav-item nav-icon-only', href:'#docs', 'aria-label':'Documentation', title:'Documentation', 'aria-current':here === '#docs' ? 'page' : null}, navIcon('book'))));
   if (changed) {
-    for (const [host, mounted] of mounts) { if (main.contains(host)) { mounted.destroy(); mounts.delete(host); } }
+    for (const [host, mounted] of mounts) { if (main.contains(host)) leaveMount(host, mounted); }
     main.replaceChildren();
   }
   // ORCH-576: where the board tiles are now, so they glide to their new place after this render
@@ -818,7 +820,7 @@ function render(arrived = new Set()) {
     throw err;
   }
   if (tileRects) boardGlide(main, tileRects);
-  for (const [host, mounted] of mounts) if (!host.isConnected) { mounted.destroy(); mounts.delete(host); }
+  for (const [host, mounted] of mounts) if (!host.isConnected) leaveMount(host, mounted);
   if (typeof armLoadMore === 'function') armLoadMore(main);  // lists draw more rows as their end scrolls into view (ORCH-523)
   if (typeof liveDockSync === 'function') liveDockSync();  // the layer of the live page, outside main
   if (typeof liveOpenFromAddress === 'function') liveOpenFromAddress(r);  // a ticket's address opens its session (ORCH-465)
@@ -828,6 +830,7 @@ function render(arrived = new Set()) {
   if (r.kind === 'chat' && typeof mountChatBoxes === 'function') mountChatBoxes(main);
   if (r.kind === 'space' && typeof mountSpaceChat === 'function') mountSpaceChat(main);  // the Chat tab's panes (pages/spacechat.js, ORCH-4227)
   if (r.kind === 'ticket' && typeof mountTicketDrops === 'function') mountTicketDrops(main);  // the drop place (pages/ticket.js, ORCH-4281)  // the Chat message box (pages/chat.js)
+  if (typeof mountOneChat === 'function') mountOneChat(main);  // the one chat of the Chat page and Review (pages/onechat.js, ORCH-4701)
   if (typeof mountLiveBrowse === 'function') mountLiveBrowse(main);
   if (r.kind === 'new') mountNewTicket(main);
   if (typeof startMount === 'function') startMount(main);  // every Start button (pages/start.js)
@@ -845,7 +848,7 @@ function render(arrived = new Set()) {
   const shown = shownAddon();
   if (shown) {
     if (activeAddon !== shown) startAddon(shown);
-    else if (!document.getElementById('addon-body')?.childNodes.length) paintAddon(shown);
+    else if (!document.getElementById('addon-body')?.childNodes.length || addonStoppedWas !== !!stoppedNotice(shown, true)) paintAddon(shown);
   } else {
     clearInterval(addonTimer); activeAddon = null;
   }
@@ -944,6 +947,7 @@ async function addonSet(name, on, tries = 24, pause = 1500, settle = true, again
   const result = await act('addon.set', {name, on}, {check:false});  // the server restarts: its click ids are gone
   if (snapshot || (!result.ok && result.status !== 0)) return result;
   if (result.ok && !settle) return result;
+  if (result.ok && on && typeof addonPeek === 'function') addonPeek(name);  // its page shows now, not after the wait
   return addonWait(name, async () => {
     const next = await afterRestart(boot, tries, pause);
     if (result.ok || !next) return result;
@@ -1279,7 +1283,8 @@ try {
   html.style.setProperty('--scrollbar-w', room + 'px');
 } catch (_) { /* no layout (a test page): the top bar keeps its own padding */ }
 document.getElementById('open-agent').hidden = snapshot;
-document.getElementById('open-agent').addEventListener('click', () => chatOpenAgent());
+// on a phone: the chat of what the page shows, over the whole screen (ORCH-4701, chatfollow.js); else the Chat page
+document.getElementById('open-agent').addEventListener('click', () => { if (!liveLayerPhone() || !chatFollowPhone()) chatOpenAgent(); });
 document.getElementById('report-problem').hidden = snapshot;
 document.getElementById('report-problem').addEventListener('click', () => reportOpen());
 const toggle = document.getElementById('menu-toggle');
@@ -1618,6 +1623,7 @@ main.addEventListener('click', async event => {
       window.orch.toast(result.ok ? 'Removed.' : result.text, result.ok ? 'ok' : 'error');
       if (result.ok) { settingsBack = null; location.hash = '#settings/addons'; }
       render();
+      addonCatchUp();
     };
     settingsConfirm('Remove ' + addonRowLabel(addon) + '?', 'It is turned off and removed. Your tickets stay as they are. You can add it again any time.', '', 'Remove', send);
     return;
@@ -1701,13 +1707,14 @@ main.addEventListener('click', async event => {
     control.disabled = true;
     control.setAttribute('aria-busy', 'true');
     control.textContent = 'Starting…';
-    const result = await act('addon.start', {});
+    const result = await act('addon.start', control.dataset.name ? {name:control.dataset.name} : {});
     if (!result.ok) window.orch.toast(result.text, 'error');
     locks.delete('background');
     control.disabled = false;
     control.removeAttribute('aria-busy');
     control.textContent = was;
     render();
+    if (result.ok && shownAddon()) loadAddon(shownAddon());  // its view was read while it was stopped
   }
 });
 window.addEventListener('hashchange', async event => {

@@ -14,7 +14,7 @@ from pathlib import Path
 from . import actions, orchcli, plain, scripts, service
 from .cron import fmt, next_after, valid
 from .listen import NOT_LISTENING
-from .loop import Scheduler, group_of, scheduled
+from .loop import Scheduler, group_of, scheduled, workspace_paused
 from .runner import load_state
 from .view import cron_human
 
@@ -521,8 +521,11 @@ def _run(args, root: Path) -> int:
             if relay
             else ""
         )
+        held = workspace_paused(root)
         line = f"Automation is running (pid {pid}).{heard}" if pid else "Automation is not running."
-        out({"running": bool(pid), "pid": pid, "listening": listening}, line)
+        if held:
+            line += " This workspace is paused: nothing starts by itself until orch resume."
+        out({"running": bool(pid), "pid": pid, "listening": listening, "paused": held}, line)
         return 0 if pid else 1
     elif args.cmd == "needs":
         from . import needs
@@ -661,6 +664,9 @@ def _script(args, root: Path, out) -> int:
             scripts.allow(root, args.name, args.key, args.by, runs=args.runs)
         except scripts.ScriptError as e:
             raise Refused(str(e)) from None
+        from . import fixcheck
+
+        fixcheck.settle_allowed(root, args.name)
         out({"script": args.name, "allowed": True}, f"Script {args.name} allowed on this computer.")
     elif args.script_cmd == "remove":
         try:
@@ -702,6 +708,11 @@ def _script(args, root: Path, out) -> int:
         if refused:
             raise Refused(refused)
         results, worst = [], 0
+
+        def ended(text: str) -> str:
+            # in the background these lines are scripts.log: say when and for which ticket (ORCH-5040)
+            return f"{fmt(datetime.now(UTC))} {t.get('key') or t['id']}: {text}"
+
         for name, member in todo:
             code = scripts.run(
                 root,
@@ -721,14 +732,17 @@ def _script(args, root: Path, out) -> int:
         if len(results) == 1:
             name, code = results[0]
             if code == 75:
-                out({"ticket": t["id"], "running": True}, "It is still running from before.")
+                out(
+                    {"ticket": t["id"], "running": True},
+                    ended(f"Script {name} is still running from before."),
+                )
                 return 0
-            out({"ticket": t["id"], "exit": code}, f"Script {name} ended with exit code {code}.")
+            out({"ticket": t["id"], "exit": code}, ended(f"Script {name} ended with exit code {code}."))
             return 0 if code == 0 else 1
         lines = [
-            f"Script {n} is still running from before."
+            ended(f"Script {n} is still running from before.")
             if c == 75
-            else f"Script {n} ended with exit code {c}."
+            else ended(f"Script {n} ended with exit code {c}.")
             for n, c in results
         ]
         out({"ticket": t["id"], "exit": worst, "scripts": dict(results)}, "\n".join(lines))

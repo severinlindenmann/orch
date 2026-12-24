@@ -107,7 +107,10 @@ async fn serve(allow_root: bool) -> Result<(), String> {
     let st = new_state(cfg).map_err(|e| format!("cannot open the data folder: {e}"))?;
     // a stop during the start-up sweep (engine commands that may hang) ends the server at once: no app runs yet
     tokio::select! {
-        _ = orch_publish::sweep_containers_at_start(&st) => {}
+        _ = async {
+            orch_publish::sweep_containers_at_start(&st).await;
+            orch_publish::sweep_leftovers_at_start(&st).await;
+        } => {}
         sig = &mut stop_signal => {
             tracing::info!("orch-publish: {sig} while starting, exiting");
             return Ok(());

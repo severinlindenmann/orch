@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, tickets
+from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -789,9 +789,7 @@ def _note(note) -> dict:
             words.setdefault("text", text)
             note["words"] = words
         elif not note.get("words"):
-            note["words"] = {"text": text}
-        if not note.get("changes"):
-            note["changes"] = [text]
+            note["words"] = {"text": text}  # the words are the change (_what_changes), up to their own limit
     if len(_canon(note).encode("utf-8")) > MAX_NOTE_BYTES:
         raise BadVerdict("A note is at most 8 KB.")
     changes = note.get("changes") or []
@@ -999,6 +997,32 @@ def _ideas_sorted(q: dict, note) -> tuple[dict, object]:
     return {w: [x for x, got in zip(ideas, word, strict=True) if got == w] for w in IDEAS_SORT}, rest
 
 
+def _line_picks(q: dict, note) -> tuple[dict, object]:
+    """ORCH-4983: a card whose lines have their own answers (`idea_words`): the note's
+    {"picks": {"1": "Drop"}}, line numbers from 1 with the very words the person pressed. Anything else is
+    refused, also Keep, Later and No from a page that is older than these answers: a click never does
+    something it did not say. A line not named stays unanswered; no line at all is no answer.
+    Returns ({"1": "Move it up"}, the note without "picks")."""
+    if isinstance(note, str) and note.strip():
+        try:
+            note = json.loads(note)
+        except ValueError as e:
+            raise BadVerdict("A note must be JSON.") from e
+    got = note.get("picks") if isinstance(note, dict) else None
+    if isinstance(note, dict) and "ideas" in note:
+        raise BadVerdict("This page is older than the card. Reload it, then answer again.")
+    if not isinstance(got, dict) or not got:
+        raise BadVerdict("Answer at least one line, then save.")
+    words = q["idea_words"]
+    for n, w in got.items():
+        if not (isinstance(n, str) and n.isascii() and n.isdigit() and 1 <= int(n) <= len(words)):
+            raise BadVerdict(f"Line numbers go from 1 to {len(words)}.")
+        if w not in words[int(n) - 1]:
+            raise BadVerdict(f"Line {n} has no such answer. Its answers: {', '.join(words[int(n) - 1])}.")
+    picks = {str(int(n)): w for n, w in sorted(got.items(), key=lambda x: int(x[0]))}
+    return picks, {k: v for k, v in note.items() if k != "picks"}
+
+
 def ideas_summary(sorted_: dict) -> str:
     """One plain line for the helper: "Keep: A; B. No: C. Later: D." (empty parts left out)."""
     names = {"keep": "Keep", "no": "No", "later": "Later"}
@@ -1011,6 +1035,12 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
     if verdict == "ok" and isinstance(q.get("ideas"), list) and "card" not in q:
         if picked is not None:
             raise BadVerdict("An ideas question has no options to pick: sort the ideas.")
+        if isinstance(q.get("idea_words"), list):
+            picks, note = _line_picks(q, note)
+            d = _bare("approve", None, [], _note_bv(note))
+            d["picks"] = picks
+            d["summary"] = _clip("; ".join(f"{n} {w}" for n, w in picks.items()), 400) + "."
+            return d
         sorted_, note = _ideas_sorted(q, note)
         d = _bare("approve", None, [], _note_bv(note))
         d["ideas"], d["summary"] = sorted_, ideas_summary(sorted_)
@@ -1043,10 +1073,20 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
         "replaced_by": None,
     }
     d["summary"] = summary(d, card)
-    if action == "send_back" and card.get("kind") == "choice":
-        # own words on a question (as on Home's "Write your own"): the words are the answer
-        d["summary"] = _clip("; ".join(changes), 400)
+    if own_words(q, d):  # as on Home's "Write your own": the words are the answer, whole (ORCH-5102)
+        d["summary"] = "; ".join(changes)
     return d
+
+
+def own_words(q: dict, d: dict) -> bool:
+    """The person answered a question in their own words (ORCH-246, ORCH-5102): that is the answer, nothing
+    was sent back. True for a question with options and a plain one without a card. Words on a draft, link,
+    plan or result card, or on a list of ideas, ask for changes. review.js (ownWords) has the same rule."""
+    if d.get("action") != "send_back":
+        return False
+    card = q.get("card")
+    kind = card.get("kind") if isinstance(card, dict) else None
+    return kind == "choice" if kind else not isinstance(q.get("ideas"), list)
 
 
 def _plain_answer(q: dict, d: dict) -> str:
@@ -1251,11 +1291,20 @@ def _parent_line(ticket: dict, root: Path | None) -> str:
     return _clip(f"Part of: {name}", 300) if name else ""
 
 
+# A dot that ends no sentence, with the space and the character after it: "order no. 4711", "e.g. Inter".
+_ABBR = re.compile(
+    r"(?<!\w)(?:(?:e\.\s?g|i\.\s?e|z\.\s?B|d\.\s?h|u\.\s?a|bzw|vs|ca|approx|Dr|Mr|Mrs|Ms|Prof|St)\.\s."
+    r"|(?:no|nos|nr|art|fig|p|pp|vol|ch)\.\s\d)$",
+    re.I,
+)
+
+
 def _short(text: str, limit: int) -> str:
     """The first sentence of a text, at most `limit` characters."""
     text = " ".join(text.split())
-    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
-    return _clip(first, limit)
+    ends = (m for m in re.finditer(r"(?<=[.!?])\s", text) if not _ABBR.search(text[: m.end() + 1]))
+    end = next(ends, None)
+    return _clip(text[: end.start()] if end else text, limit)
 
 
 def _checks_chips(ticket: dict) -> list[dict]:
@@ -1831,9 +1880,14 @@ def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
     """A yes on "Mark step cN as won't do?" (asked with --check cN) marks that step won't do, as the orch
     skill says. The answer is saved first; a step that cannot be marked (already done, a busy file) is said in
     the history, never silently dropped."""
-    cid, picked = q.get("check"), d.get("picked")
-    if not (cid and d.get("action") == "use" and isinstance(picked, str) and tickets._wont_do_yes(q, picked)):
+    picked = d.get("picked")
+    if not (d.get("action") == "use" and isinstance(picked, str) and tickets._wont_do_yes(q, picked)):
         return
+    for cid in tickets.checks_of(q):
+        _mark_one_wont_do(root, tid, cid, by)
+
+
+def _mark_one_wont_do(root: Path, tid: str, cid: str, by: str) -> None:
     step = next((c for c in tickets.load(root, tid).get("checklist") or [] if c.get("id") == cid), None)
     if step is not None and step.get("wont_do"):  # tickets.answer marked it: no second mark, no false alarm
         return
@@ -2213,7 +2267,8 @@ def change(
     d["replaces"] = qid
     entry = {
         k: old[k]
-        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown")
+        # from_ticket (ORCH-5659): the changed answer goes to the helper that asked, as the first one did
+        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown", "from_ticket")
         if old.get(k) is not None or k in ("options", "recommended")
     }
     entry["answer"] = _plain_answer(old, d)
@@ -2260,8 +2315,6 @@ def _stack_tickets(root: Path) -> list[dict]:
     from orch import needs, parked
 
     try:
-        from orch import ticketindex
-
         rows = ticketindex.rows(root)  # hidden tickets left out, as list_all
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         return parked.without(tickets.list_all(root))
@@ -2280,8 +2333,6 @@ def _waiting_rows(root: Path, stored: list[dict]) -> list[dict]:
     """Every ticket's id, key, status and wait, to tell which tickets wait on a card's ticket (ORCH-5059):
     the index rows; without the index the tickets that hold a card."""
     try:
-        from orch import ticketindex
-
         return ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): the tickets already read
         return [t for t in stored if isinstance(t, dict)]
@@ -2291,8 +2342,6 @@ def _plan_rows(root: Path) -> list[dict]:
     """Every ticket's parent, title, key and creation time for the steps on a "Plan ready" card: the index
     rows (ORCH-1621, ORCH-1622: every ticket file was read); without the index every ticket."""
     try:
-        from orch import ticketindex
-
         return ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         return history.shown_json(root, tickets.list_all(root))
@@ -2339,6 +2388,7 @@ def _path_title_card(root: Path, tid: str, q: dict, card: dict) -> dict:
     return {**card, "title": cli_review.plain_title(q.get("text"), card["title"]), "preview": pv}
 
 
+@ticketindex.reuse()  # each result card asks for its sub-tickets: one look at the ticket files for all
 def stack(root: Path) -> list[dict]:
     """Everything waiting for a person's swipe: card questions, plain open questions (as options cards) and
     tickets in Review (as Check cards), grouped by ticket (the round whose oldest card waited longest first),
@@ -2395,6 +2445,11 @@ def stack(root: Path) -> list[dict]:
                     card = _with_plan(card, q, t, (every or {}).get(t["id"], []))
                 task = tasks.get(q.get("check"))
                 about = _clip(task[1], ABOUT_MAX) if task and isinstance(task[1], str) else ""
+                if (
+                    about and len(cids := tickets.checks_of(q)) > 1
+                ):  # one card for several steps: name them all
+                    names = [tasks[c][1] for c in cids if c in tasks and isinstance(tasks[c][1], str)]
+                    about = _clip("; ".join(names), ABOUT_MAX)
                 # ORCH-2183: the quoted words; out of date asks again (no suggested answer, no one tap)
                 said = cardcontext.shown(root, raw.get(t["id"], t), q) if "said" in q else None
                 again = bool(said and said.get("stale"))
@@ -2441,6 +2496,8 @@ def stack(root: Path) -> list[dict]:
                             if isinstance(q.get("ideas"), list)
                             else {}
                         ),
+                        # ORCH-4983: each line's own answers (triage's card)
+                        **({"idea_words": q["idea_words"]} if isinstance(q.get("idea_words"), list) else {}),
                         **({"left_from": q["left_from"]} if isinstance(q.get("left_from"), str) else {}),
                         # ORCH-3205: pictures of the card the phone did not get (the phone secret check)
                         **(
@@ -2529,6 +2586,16 @@ def _option_title(card: dict, picked: str | None) -> str:
     return ""
 
 
+def _lets_answer_them(q: dict) -> bool:
+    """A person said yes on the card of another workspace's request (Work on it, Always start theirs) or task
+    (Allow this task, Always allow): that card says the helper may answer them or send the result back."""
+    from orch import relay
+
+    if q.get("kind") == "relay:request":
+        return q.get("answer") in relay.REQUEST_GO
+    return q.get("kind") == "relay:allow" and relay.allow_choice(q.get("answer")) in ("once", "always")
+
+
 def applies_now_block(ticket: dict, root: Path | None = None) -> str:
     """Plain text for helpers: what applies now (the current instruction first). The answers themselves are
     listed under the ticket's questions. "" when nothing was decided
@@ -2557,6 +2624,7 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             else f"option {picked}"
         )
         n = len(d.get("changes") or [])
+        own = own_words(cur, d)
         head = {
             "approve": f"{card.get('ok_label') or 'Approved'}.",
             "use": f"Use {opt}.",
@@ -2566,6 +2634,8 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             "none_of_these": "None of the options.",
         }.get(d.get("action"), d.get("summary", ""))
         then = card.get("then")
+        if own:
+            head, then = f"Answered in their own words ({cur['id']}: {cur.get('text', '')}).", None
         if d.get("action") == "send_back" and card.get("kind") == "check":
             then = "The helper makes a new version."  # not the card's "The ticket is done."
         lines.append(
@@ -2578,8 +2648,16 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
         words = (d.get("words") or {}).get("text")
         if words and not d.get("changes"):
             lines.append(f"  In their words: {words}")
-        if card.get("kind") == "link" and d.get("action") == "approve":
+        if own:
+            pass  # an answer to a question: the words say what they allow, as with `orch answer`
+        elif card.get("kind") == "link" and d.get("action") == "approve":
             lines.append(f"Not allowed by this answer: anything outside {label}.")
+        elif _lets_answer_them(cur):
+            # ORCH-5124: the card said the helper may answer that workspace: this line must not take it back
+            lines.append(
+                f"Not allowed by this answer: publishing, anything outside {label}. Answering the workspace "
+                "that asked, and sending it the result, is allowed."
+            )
         else:
             lines.append(f"Not allowed by this answer: publishing, sending, anything outside {label}.")
     return "\n".join(lines) + "\n"
