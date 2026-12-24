@@ -454,7 +454,9 @@
     const say = words => { status.textContent = words; status.hidden = false; };
     go.addEventListener('click', async () => {
       go.disabled = true; say('Starting your helper…');
-      const result = await askDashboard({type: 'orch.run', ticket: order.id}, 120000);
+      // ORCH-5398: longer than the 180 seconds the dashboard gives the start (a slow computer waits for the copy
+      // step's lock), so its answer is never thrown away and a start still going is never called failed.
+      const result = await askDashboard({type: 'orch.run', ticket: order.id}, 200000);
       if (!result.ticket) { go.disabled = false; say(result.error || 'Your helper did not start. Try again.'); return; }
       say(result.queued ? 'Your helper waits in line for a free place.' : 'Your helper is starting.');
       setTimeout(() => { go.disabled = false; render(true); }, 8000);  // the page then says what the record says
