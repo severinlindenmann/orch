@@ -95,6 +95,17 @@ test('ORCH-2186: mapCard carries the ideas (text only, at most 12); Save sends h
   await flush();
   assert.deepEqual(JSON.parse(JSON.stringify(sent[0])), {id: 'a', digest: 'd-a', verdict: 'ok', picked: null, note: {ideas: {keep: [1], no: [3], later: []}}});
 });
+test('ORCH-4983: mapCard carries the answers of each line only when they fit; Save sends the words', async () => {
+  const {UI} = load(), ideas = ['A', 'B'], idea_words = [['Drop', 'Keep'], ['Same ticket', 'Different']];
+  const map = x => JSON.parse(JSON.stringify(UI.review.mapCard(card('w', x), fakeApi([[]]), NOW).ideaWords ?? null));
+  assert.deepEqual(map({ideas, idea_words}), idea_words);
+  assert.equal(map({ideas}), null); assert.equal(map({ideas: ['A', ''], idea_words}), null); assert.equal(map({ideas, idea_words: [['Drop']]}), null);
+  const sent = [];
+  const {decks} = await mount(fakeApi([[card('a', {ideas, idea_words})]], async b => { sent.push(b); return {ok: true}; }));
+  decks[0].o.onDecide(decks[0].items[0], 'ok', {picks: {1: 'Keep'}});
+  await flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent[0].note)), {picks: {1: 'Keep'}});
+});
 test('ORCH-2183: mapCard carries the quote with its day; words taken away or changed are dropped', () => {
   const {UI} = load();
   const at = new Date(NOW.getTime() - 5 * 864e5);
@@ -324,6 +335,13 @@ test('ORCH-4884: an ideas answer under Answered says how it was sorted, not "Loo
   assert.equal(rec({ideas: {keep: ['A'], no: ['B'], later: ['C']}}), '1 kept, 1 no, 1 for later');
   assert.equal(rec({ideas: {keep: ['A', 'B'], no: [], later: []}}), '2 kept, 0 no');
   assert.equal(rec({}), 'Looks good');
+});
+
+test('ORCH-4983: a card whose lines have their own answers says under Answered how many were answered', () => {
+  const {UI} = load();
+  vm.runInNewContext(read('widgets.js').match(/^UI\.picksWord=.*$/m)[0], {UI});
+  const rec = UI.answerRecord(entry({action: 'approve', picks: {1: 'Drop', 3: 'Keep'}}, {card: {kind: 'draft', title: 'Triage'}}), {now: NOW});
+  assert.equal(rec.byClass('decision-verdict')[0].textContent, '2 answered');
 });
 test('answerRecord: words per action, text via textContent, relation lines', () => {
   const {UI} = load();

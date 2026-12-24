@@ -186,12 +186,15 @@ def append_lines(p: Path, rows: list[dict]) -> None:
 
 
 def _replace(p: Path, body: str, prefix: str) -> None:
-    """Write a whole file at once; a write that fails leaves no temporary file behind."""
+    """Write a whole file at once; a write that fails leaves no temporary file behind. Windows: a reader holding
+    the file open is waited out (orch.procs.replace), as for the other state files here."""
+    from orch import procs  # the core, imported when used (Usage starts fast)
+
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=prefix, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(body)
-        os.replace(tmp, p)
+        procs.replace(tmp, p)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

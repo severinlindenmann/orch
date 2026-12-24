@@ -1,10 +1,12 @@
 // ORCH-4150 part B: When helpers ask you (What helpers may do) is edited line by line, stays after a reload and
 // goes back to orch's default list; a helper cannot change it. Model for each kind of work (Your helper) is
 // picked per kind and put back; a helper that takes no model gets one line instead (ORCH-4891). Limits starts with the budget line (no account reports here: each has its own stop or limit).
+const fs = require('node:fs');
+const path = require('node:path');
 module.exports = {
   name: 'Settings: when helpers ask you, model for each kind of work, budget line',
   covers: ['askwhen.set', 'askwhen.reset'],
-  async run({ page, open, reload, act, must, orch, shot }) {
+  async run({ page, open, reload, act, must, orch, shot, workspace }) {
     const k = key => page.locator(`[data-key="${key}"]`);
 
     // When helpers ask you: orch's default list first
@@ -27,6 +29,16 @@ module.exports = {
     await act('askwhen.reset', () => page.getByRole('button', { name: 'Use the default list' }).click());
     await reload();
     must(/default list/.test(await k('set-ask-whose').innerText()), 'Back to orch’s default list did not stay');
+    // ORCH-5451: a list saved as Windows-1252 cannot be read: the page names it, never shows the default list as in force
+    fs.writeFileSync(path.join(workspace, '.orch', 'ask-when.md'), Buffer.from('- Pr\u00fcfe zuerst\n', 'latin1'));
+    await reload();
+    must(/not saved as UTF-8/.test(await k('set-ask-unreadable').innerText()), 'a list orch cannot read is not named');
+    must(!(await k('set-ask-list').count()) && !(await k('set-ask-open').count()), 'the default list or Edit is shown for a list orch cannot read');
+    await shot('ask-unreadable', k('settings-card-ask-when'));
+    await k('set-ask-reset').click();
+    await act('askwhen.reset', () => page.getByRole('button', { name: 'Use the default list' }).click());
+    await reload();
+    must(/default list/.test(await k('set-ask-whose').innerText()), 'a list orch cannot read could not be put back');
 
     // Model for each kind of work: the demo's own helper takes no model, so there is no list, only the one line
     await open('#settings/helper');

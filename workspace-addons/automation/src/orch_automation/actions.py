@@ -168,6 +168,9 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
             scripts.allow(root, name, value, by)
         except scripts.ScriptError as e:
             raise Bad(str(e)) from None
+        from . import fixcheck
+
+        fixcheck.settle_allowed(root, name)
         return {"ticket": target, "script": name, "allowed": True, "text": "Script allowed."}
     if verb == "limit":  # ORCH-827 Schedule: "Stops after N minutes" or no limit
         from .loop import TIME_LIMITS

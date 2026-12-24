@@ -205,7 +205,7 @@ questions and answers, history. Relay and publish ship in the same package as bu
 | `orch addon add\|list\|remove\|uninstall`, `orch start\|stop\|status`, `orch update` | Add-ons: [addons.md](addons.md) |
 | `orch pause [--reason "<why>"]` / `orch resume` | The runaway brake: pause stops all automation in this workspace (nothing starts on its own), resume turns it back on |
 
-All commands accept `--json` for agents. A refused command that has one prints the command that works as one more
+Almost every command accepts `--json` for agents (a few, such as `orch dashboard serve` and `orch pull-requests queue remove`, do not). A refused command that has one prints the command that works as one more
 line, `Next: <command>`, with the ticket and task you typed filled in (`hint` with `--json`). Every refusal adds one
 line to `refusals.jsonl` in the orch home, with every value (title, name, path, number) replaced by `…`;
 `orch diag refusals [--days 30] [--limit 10]` counts them over every workspace on this computer, and

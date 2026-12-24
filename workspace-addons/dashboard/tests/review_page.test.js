@@ -232,7 +232,7 @@ test('ORCH-2182: the page passes the decision-first switch to the deck, read fro
 // ---- Home and ticket ----
 function home(state, tickets = [], rows = []) {
   const c = ctx(state, {tickets:() => tickets, ticketOf:id => tickets.find(t => t.id === id), href:id => '#ticket/' + id, needsList:() => rows});
-  vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/home.js'), c);
+  vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/start.js'), c); vm.runInContext(read('pages/home.js'), c);
   vm.runInContext(read('pages/tickets.js').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); // Home's "stuck" number (O-16) asks the list's own rule
   return c;
 }

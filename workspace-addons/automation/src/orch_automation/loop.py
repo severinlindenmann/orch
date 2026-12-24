@@ -128,6 +128,7 @@ def held_again(root: Path, tid: str, res: str, w: dict) -> bool:
 GENERAL_NOTE = "General conversation"  # `orch relay inbox` note of a phone text in General
 DOCTOR_EVERY = 60  # seconds between two asks for the scheduled health checks (core runs them every 15 min)
 SKILL_REVIEW_EVERY = 3600  # seconds between two looks at the skills' review-by dates (core, no AI)
+TRIAGE_EVERY = 3600  # core decides whether the night's pass is due
 # ORCH-4720: more calls of a webhook this soon after it started a helper wait and go together
 PING_GAP = timedelta(minutes=10)
 BUSY_TEXT = "More work arrived for this ticket: read the newest note on it."
@@ -377,6 +378,7 @@ class Scheduler:
         self.last_reports: datetime | None = None
         self.last_doctor: datetime | None = None
         self.last_skill_review: datetime | None = None
+        self.last_triage: datetime | None = None
         self.wake = threading.Event()  # the listener sets it when something arrived
         self.watch: dict[str, dict] = {}  # tid -> {t0, at, log, hist} for runs started in the last moments
         self.now: datetime | None = None  # the pass going on (tick)
@@ -1000,6 +1002,8 @@ class Scheduler:
         started += self.queued_input(now, skip=started)
         state = load_state(self.root)
         rows = read_tickets(self.root)
+        if fixcheck.settle_allowed(self.root, rows=rows):  # ORCH-5424: a card that only waited for the allow
+            rows = read_tickets(self.root)
         for t in rows:
             try:
                 self.tick_ticket(t, now, state, started)
@@ -1011,6 +1015,7 @@ class Scheduler:
         started += [t for t in self.start_waits(now, rows) if t not in started]
         self.doctor_soon(now)
         self.skill_reviews(now)
+        self.triage(now)
         force = self.wake.is_set()
         self.wake.clear()
         if self._inbox_due(now, force):
@@ -1232,6 +1237,14 @@ class Scheduler:
             return
         self.last_skill_review = now
         orchcli.call(self.root, "skill", "review-due", by=False)
+
+    def triage(self, now: datetime) -> None:
+        """The ticket list is tidied by rule every night (core `orch triage`, no AI, ORCH-4983). Asked once an
+        hour; core decides whether this night's pass is due and starts no helper."""
+        if self.last_triage and now - self.last_triage < timedelta(seconds=TRIAGE_EVERY):
+            return
+        self.last_triage = now
+        orchcli.call(self.root, "triage", "--nightly", by=False)
 
     # -- relay inbox --------------------------------------------------------
     def _inbox_due(self, now: datetime, force: bool = False) -> bool:
