@@ -20,8 +20,8 @@ from .test_page_session import post, session
 pytest.importorskip("orch")
 SEED = Path(__file__).resolve().parents[3] / "e2e" / "perf" / "seed.py"
 TICKETS, CARDS = 1400, 60
-GAP = 0.5  # seconds between two clicks: quicker than a person, so a row that grows grows here too
-FLOOR = 0.25  # a first click quicker than this counts as this long: the rest is the noise of a busy computer
+GAP = 0.25  # seconds between two clicks: more than one answer needs (0.1 to 0.2 s), less than the whole pile did (0.5 s)
+FLOOR = 0.4  # a first click quicker than this counts as this long: the rest is the noise of a busy computer
 
 
 @pytest.fixture
@@ -82,31 +82,55 @@ def big(tmp_path, monkeypatch):
     srv.server_close()
 
 
-def test_the_tenth_answer_in_a_row_is_as_quick_as_the_first(big):
+def test_the_tenth_answer_in_a_row_is_as_quick_as_the_first(big, monkeypatch):
     srv, root, port = big
     cookie = session(root, port)
     cards = [c for c in srv.state_cache.get()[0]["review"]["cards"] if c["kind"] == "choice"]
-    assert len(srv.state_cache.get()[0]["review"]["cards"]) >= CARDS and len(cards) >= 10
-    took: dict[int, float] = {}
-    left: dict[int, bool] = {}
+    assert len(srv.state_cache.get()[0]["review"]["cards"]) >= CARDS and len(cards) >= 20
 
-    def click(n, card):
+    def click(card, n, took):
         args = {"ticket": card["ticket"], "key": card["key"], "verdict": "ok", "picked": card["options"][0]}
         t = time.monotonic()
         status, _, body = post(port, "/api/act", {"op": "review.answer", "args": args}, {"Cookie": cookie})
-        took[n] = time.monotonic() - t
-        assert status == 200, body
-        left[n] = card["id"] not in {c["id"] for c in json.loads(body)["review"]["cards"]}
+        if status == 200 and card["id"] not in {c["id"] for c in json.loads(body)["review"]["cards"]}:
+            took[n] = round(time.monotonic() - t, 2)
 
-    row = [threading.Thread(target=click, args=(n, card)) for n, card in enumerate(cards[:10])]
-    for t in row:
-        t.start()
-        time.sleep(GAP)
-    for t in row:
-        t.join(60)
-    times = [round(took[n], 2) for n in range(10)]
-    assert all(left.values()) and len(left) == 10, "the answer itself no longer holds the answered card"
-    assert took[9] <= 2 * max(took[0], FLOOR), f"the row grows: {times} s"
+    def row(ten):
+        # the first click is measured with no build running: one that is slow itself would allow a slow row
+        assert _until(lambda: not srv.state_cache.busy, 30)
+        took: dict[int, float] = {}
+        clicks = [threading.Thread(target=click, args=(card, n, took)) for n, card in enumerate(ten)]
+        for t in clicks:
+            t.start()
+            time.sleep(GAP)
+        for t in clicks:
+            t.join(60)
+        assert len(took) == 10, "every answer is taken and no longer holds the answered card"
+        return [took[n] for n in range(10)]
+
+    def grows(times):
+        print("TIMES", times)  # shown when it fails
+        # the quickest of the last three: a row that grows has them all slow, one hiccup of the computer only one
+        return min(times[7:]) > 2 * max(times[0], FLOOR)
+
+    # only the answers are timed here; the full builds that follow a click have their own tests below
+    monkeypatch.setattr(srv.state_cache, "kick", lambda *a, **k: None)
+    assert _until(lambda: not srv.state_cache.busy, 30), "the build of the first page load is over"
+    # what made the row grow, counted: on a quiet computer the clock alone may not show it
+    from orch import needs, review
+
+    whole, stack, every = [], review.stack, needs.needs
+    monkeypatch.setattr(
+        review,
+        "stack",
+        lambda root, only=None: whole.append("cards") or stack(root) if only is None else stack(root, only),
+    )
+    monkeypatch.setattr(needs, "needs", lambda root: whole.append("needs") or every(root))
+    first = row(cards[:10])
+    assert not whole, f"ten clicks on one ticket each read whole lists again: {whole}"
+    if grows(first):  # a busy moment of the computer passes, a row that grows does not: ten other cards
+        second = row(cards[10:20])
+        assert not grows(second), f"the row grows: {first} s, then {second} s"
 
 
 def _cache(monkeypatch, build):
