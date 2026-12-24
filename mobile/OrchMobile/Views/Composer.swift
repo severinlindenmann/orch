@@ -371,7 +371,7 @@ struct Composer: View {
             success += 1; onSent?()
         } catch { self.error = error.localizedDescription }
     }
-    /// Own words to a feed question: signed and settled by the relay at once. Not taken: the words stay in the field.
+    /// Own words to a feed question: settled by the relay at once. Not taken: the words stay in the field.
     private func sendOwnWords(_ words: String, to card: RequestCard, target: SendTarget) async {
         let sending = model.v2Chosen[card.id] != nil || model.v2Pending[card.id] != nil
         guard Self.isOpen(card, in: model), !sending else { endAnsweringClosed(sending: sending); return }

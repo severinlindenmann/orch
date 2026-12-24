@@ -1017,7 +1017,7 @@ final class AppModel {
             questionLog = questionLog.filter { $0.value.message.envelope != nil }
             var fold = v2; fold.dropUnsigned(feedKeys); setV2(fold)
         }
-        feedReread = true   // on: signed ticket pages only; off: unsigned items of workspaces not accepted yet come back
+        feedReread = true   // on: checked ticket pages only; off: unchecked items of workspaces not accepted yet come back
         revision &+= 1
         Task { await refresh() }
     }
