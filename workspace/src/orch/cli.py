@@ -3226,15 +3226,15 @@ def _quiet_stdout() -> None:
         os.close(fd)
 
 
-def _last_flush(fine: bool) -> bool:
-    """Flush stdout while a reader that left can still be met quietly. True: the output of a command that
-    ended fine did not fit on a full disk (`orch ... > file`), which is said here (ORCH-5641)."""
+def _last_flush(unsaid: bool) -> bool:
+    """Flush stdout while a reader that left can still be met quietly. True: the output of a command that has
+    not said so itself did not fit on a full disk (`orch ... > file`), which is said here (ORCH-5641)."""
     try:
         if sys.stdout is not None:
             sys.stdout.flush()
     except (OSError, ValueError) as e:
         _quiet_stdout()
-        if fine and (full := disk_full(e)):
+        if unsaid and (full := disk_full(e)):
             print(f"Refused: {full}", file=sys.stderr)
             return True
     return False
@@ -3247,13 +3247,13 @@ def main(argv: list[str] | None = None, watchdog=None) -> int:
         _quiet_stdout()
         code = 0  # the command ran; only its output was not wanted past the first lines
     except SystemExit as e:  # --help, --version
-        if _last_flush(e.code in (None, 0)):
+        if _last_flush(e.code != 2):
             return 2
         raise
     except BaseException:
         _last_flush(False)
         raise
-    return 2 if _last_flush(code == 0) else code
+    return 2 if _last_flush(code != 2) else code  # 2: a refusal, already said
 
 
 def _main(argv: list[str] | None, watchdog) -> int:

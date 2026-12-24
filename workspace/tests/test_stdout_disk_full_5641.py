@@ -97,3 +97,15 @@ def test_output_into_a_full_device(tmp_path):
             timeout=60,
         )
     assert (p.returncode, p.stderr) == (2, SENTENCE)
+
+
+@pytest.mark.parametrize("code", [1, 3])
+def test_a_full_disk_is_said_when_the_command_ends_with_another_code(monkeypatch, capsys, code):
+    """A check that ends with exit 1 still loses its report on a full disk."""
+
+    def command(argv, watchdog):
+        print("problems found")
+        return code
+
+    monkeypatch.setattr(cli, "_main", command)
+    assert _run(monkeypatch, capsys, _full(), "flush") == (2, SENTENCE)
