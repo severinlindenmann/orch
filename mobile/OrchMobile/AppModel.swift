@@ -105,6 +105,9 @@ final class AppModel {
     var ticketLoads: [String: TicketLoad] = [:]
     /// When each ticket's full page was last asked for (not shown; one ask per ticket per `TicketLoad.again`).
     @ObservationIgnored var ticketLoadAsked: [String: Date] = [:]
+    /// An ask whose wait was cut off (the screen closed before the page came): the full page's revision it started
+    /// from and when it was sent (ORCH-5504, AppModel+Load.swift).
+    @ObservationIgnored var ticketLoadCut: [String: (base: Int?, at: Date)] = [:]
     /// Where the next `GET /v1/phone/items` goes on from (in memory: a new start reads the list again, oldest first).
     var v2Cursor: String?
     /// The relay has no item list (an older relay): asked again after a new start.
@@ -1815,7 +1818,7 @@ final class AppModel {
     private func forgetWaiting() {
         for t in inboxTimers.values { t.cancel() }
         inboxTimers = [:]; inboxPending = []; inboxLoadAsked = [:]
-        ticketLoads = [:]; ticketLoadAsked = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil
+        ticketLoads = [:]; ticketLoadAsked = [:]; ticketLoadCut = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil
         UserDefaults.standard.removeObject(forKey: Self.shareLastOpenKey)
         UserDefaults.standard.removeObject(forKey: NewTopicRules.lastWorkspaceKey)
     }

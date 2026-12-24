@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
 const require = createRequire(import.meta.url);
 
 class N {
@@ -378,6 +379,14 @@ test('ORCH-3732: o.fix puts the page\'s Sign in under a greyed start, and nothin
   const ok = mount({fix});
   assert.equal(ok.main().disabled, false);
   assert.equal(ok.q(n => n.className === 'start-fix').hidden, true);
+});
+
+// ORCH-4885: Usage's "why" label (.start-row .start-why) put its colon behind every greyed Start's reason ("first.:").
+test('no style adds words behind the reason line of a greyed Start', () => {
+  for (const f of ['widgets.css', 'components.css']) {
+    const css = readFileSync(new URL('../static/' + f, import.meta.url), 'utf8');
+    for (const [sel] of css.matchAll(/[^{},]*\.start-why::?(?:after|before)/g)) assert.match(sel.trim(), /^\.start-row /, f + ': ' + sel.trim());
+  }
 });
 
 // ORCH-4886: the Live panel shows the choice itself (inline), with no main button: Sign in follows the reason there, once.

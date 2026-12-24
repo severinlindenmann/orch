@@ -154,13 +154,16 @@ async function reviewStuckAnswer(id, digest, picked) {
 }
 async function reviewStuckRun(id, row, picked) {
   const pull = row.pull || {}, running = state.runs?.[row.ticket]?.running === true;
+  const done = () => reviewStuckDone.set(id, {word:STUCK_WORDS[picked === 'nudge' && !running ? 'start' : picked], at:Date.now(), stop:reviewStuckStop(row)});
+  // the start Take over sent (another session held the ticket, ORCH-5518): the card says it like any other start
+  const took = res => { if (res.ok) { done(); render(); } else window.orch.toast(changeError(res), 'error'); };
   const r = picked === 'merge' && row.kind === 'helper:unmerged' ? await act('pull.merge', {ticket:row.ticket, url:pull.url, head:pull.head})
-    : picked === 'nudge' && reviewStuckAnswers(row).length ? await nudgeHelper(row.ticket, row.kind === 'helper:unmerged' ? MERGE_ASK : NUDGE)
-    : picked === 'fresh' && row.kind !== 'helper:unmerged' && reviewStuckAnswers(row).length ? await restartFresh(row.ticket)
+    : picked === 'nudge' && reviewStuckAnswers(row).length ? await nudgeHelper(row.ticket, row.kind === 'helper:unmerged' ? MERGE_ASK : NUDGE, took)
+    : picked === 'fresh' && row.kind !== 'helper:unmerged' && reviewStuckAnswers(row).length ? await restartFresh(row.ticket, took)
     : null;
   if (!r) return {ok:false, error:{code:'refused', message:'That button is not on this card.'}};
   if (!r.ok) return {ok:false, error:{code:'error', message:String(r.text || 'It did not work. Try again.').slice(0, 300)}};
-  reviewStuckDone.set(id, {word:STUCK_WORDS[picked === 'nudge' && !running ? 'start' : picked], at:Date.now(), stop:reviewStuckStop(row)});
+  done();
   return {ok:true};
 }
 const REVIEW_DRAFT_ID = /^factory:draft:(t_[a-z0-9]{6,16}):v[0-9]{1,6}$/;
@@ -263,6 +266,7 @@ function reviewWord(answer) {
   const it = answer.item || {}, note = answer.note || {};
   const own = Array.isArray(it.answers) && it.answers.find(x => x.picked === note.picked);
   if (answer.verdict === 'ok' && own) return own.label;
+  if (answer.verdict === 'ok' && note.picks && window.UI?.picksWord) return window.UI.picksWord(note.picks, (it.ideas || []).length);  // ORCH-4983
   if (answer.verdict === 'ok' && note.ideas && window.UI?.ideasWord) return window.UI.ideasWord(note.ideas, (it.ideas || []).length);  // ORCH-2186
   if (answer.verdict === 'ok') {
     if (note.picked) return 'Use ' + note.picked;
@@ -643,10 +647,10 @@ function reviewApi() {
     // ORCH-3443 (owner, 8 Dec): Discard on a question card closes a question that no longer matters (superseded, old)
     // through the one Discard of ORCH-3069; no helper starts for it. Not on a ticket's Review card or a page's own card.
     canDiscard: it => !snapshot && !!REVIEW_ID.exec(String(it?.id || ''))?.[2],
-    discard: async ({id}) => {
+    discard: async ({id, digest}) => {
       const m = REVIEW_ID.exec(String(id || ''));
       if (!m || !m[2]) return {ok:false, error:{code:'not_found', message:'That card is not here any more.'}};
-      const r = await act('question.discard', {ticket:m[1], question:m[2]});
+      const r = await act('question.discard', {ticket:m[1], question:m[2], digest});  // ORCH-5522: the question as the card showed it
       if (r.ok) { reviewUnhold({id}, false); acceptRelease({id}, true); return {ok:true}; }
       if (r.status === 403) return {ok:false, error:{code:'needs_person', message:r.text}};
       return {ok:false, error:{code:r.status === 400 ? 'refused' : 'error', message:String(r.text || 'Could not discard this question.').slice(0, 300)}};

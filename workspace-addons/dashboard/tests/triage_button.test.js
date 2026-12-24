@@ -13,6 +13,7 @@ function el(tag, attrs = {}, kids = []) {
   const node = {tag, attrs:{...attrs}, kids:kids.flat().filter(k => k != null), listeners:{}, disabled:false, checked:false, textContent:''};
   node.addEventListener = (ev, fn) => { node.listeners[ev] = fn; };
   node.setAttribute = (k, v) => { node.attrs[k] = v; };
+  node.replaceChildren = (...k) => { node.kids = k; };
   return node;
 }
 function find(node, key) {
@@ -21,8 +22,9 @@ function find(node, key) {
   for (const k of node.kids || []) { const f = find(k, key); if (f) return f; }
   return null;
 }
+const LOOK = {counts:{merge_left:2, steps_done:1, wait_passed:0, waits_backlog:0, parent_closed:1, look_alike:0, stale:0}, tickets:4, open:9, card:null, last:null};
 function context(list, result, snapshot = false) {
-  const ctx = {snapshot, list, acts:[], toasts:[], location:{hash:'#tickets'}};
+  const ctx = {look:LOOK, fetch:async () => ({ok:!!ctx.look, status:ctx.look ? 200 : 503, json:async () => ctx.look}), snapshot, list, acts:[], toasts:[], location:{hash:'#tickets'}};
   ctx.tickets = () => ctx.list;
   ctx.h = (tag, attrs, ...kids) => el(tag, attrs, kids);
   ctx.button = (text, cls, click) => { const b = el('button', {}, [text]); b.click = click; return b; };
@@ -57,7 +59,7 @@ test('the menu shows each lane with tickets and its count; closed lanes start un
   assert.equal(find(menu, 'triage-lane-working').checked, true);
   assert.equal(find(menu, 'triage-lane-done').checked, false);
   assert.equal(find(menu, 'triage-lane-todo'), null);  // no tickets in To do: no box
-  assert.match(find(menu, 'triage-title').kids[0], /Triage · 4 tickets/);  // backlog, working, needs you, check
+  assert.match(find(menu, 'triage-title').kids[0], /^4 tickets for a helper/);  // backlog, working, needs you, check
   assert.equal(typeof find(menu, 'triage-start').click, 'function');
 });
 
@@ -142,4 +144,43 @@ test('with the kit starting moment (UI.launch) the menu shows its steps; a refus
     if (ok) { assert.equal(made[0].at, 1); assert.equal(row.hidden, true); assert.equal(ctx.location.hash, '#ticket/t_new123'); }
     else { assert.equal(made[0].failed, true); assert.equal(row.hidden, false); assert.equal(ctx.location.hash, '#tickets'); }
   }
+});
+
+// ORCH-4983: the rules' numbers before the click, Triage now, Undo; the helper is one fold below
+const words = n => n == null ? '' : typeof n === 'string' ? n : (n.kids || []).map(words).join('') + (n.textContent || '');
+test('the menu shows the count per rule, what happens, and one button', async () => {
+  const ctx = context(DEMO, {ok:true}), menu = ctx.triageButton();
+  assert.match(words(find(menu, 'triage-rules')), /Looking at the tickets/);
+  await ctx.loadTriage();
+  assert.equal(words(find(menu, 'triage-count')), 'Triage · 4 of 9 tickets');
+  assert.equal(words(find(menu, 'triage-row-merge_left')), '2 built, only the merge is leftwait for their pull request');
+  assert.match(words(find(menu, 'triage-row-parent_closed')), /one card for you/);
+  assert.equal(find(menu, 'triage-row-stale'), null);  // no tickets: no row
+  assert.equal(typeof find(menu, 'triage-run').click, 'function'); assert.equal(find(menu, 'triage-undo'), null);
+  assert.ok(find(find(menu, 'triage-helper'), 'triage-start'));
+});
+test('Triage now says what moved and offers Undo; Undo says what went back', async () => {
+  const ctx = context(DEMO, {ok:true}), menu = ctx.triageButton();
+  await ctx.loadTriage();
+  ctx.act = async (op, args) => { ctx.acts.push([op, args]); ctx.look = {...LOOK, counts:{}, tickets:0, last:op === 'triage.run' ? {tickets:['A-1', 'A-2', 'A-3']} : null}; return {ok:true, state:{triage:op === 'triage.run' ? {moved:3, kept:1, asked:1} : {undone:3}}}; };
+  await find(menu, 'triage-run').click();
+  assert.equal(ctx.toasts[0][0], '3 tickets moved, 1 left alone, one card for you on Review');
+  assert.equal(words(find(menu, 'triage-count')), 'Nothing to triage'); assert.equal(find(menu, 'triage-run'), null);
+  await find(menu, 'triage-undo').click();
+  assert.equal(ctx.toasts[1][0], '3 tickets put back');
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.acts)), [['triage.run', {}], ['triage.undo', {}]]);
+});
+test('an open card is linked and not made twice; a failed look offers Try again', async () => {
+  const ctx = context(DEMO, {ok:true}), menu = ctx.triageButton();
+  ctx.look = {...LOOK, counts:{parent_closed:1}, tickets:1, card:{key:'A-9'}, on_card:{parent_closed:1}};
+  await ctx.loadTriage();
+  assert.equal(words(find(menu, 'triage-row-parent_closed')), '1 belongs to a ticket that is closedon your card');
+  assert.equal(find(menu, 'triage-card').attrs.href, '#review'); assert.equal(find(menu, 'triage-run'), null);
+  ctx.look = {...ctx.look, counts:{parent_closed:3, stale:2}, tickets:5};
+  await ctx.loadTriage();
+  assert.match(words(find(menu, 'triage-row-parent_closed')), /1 on your card, 2 on a later one$/);
+  assert.match(words(find(menu, 'triage-row-stale')), /on a later card$/);
+  ctx.look = null;
+  await ctx.loadTriage();
+  assert.match(words(find(menu, 'triage-rules')), /could not look at the tickets\.Try again/);
 });

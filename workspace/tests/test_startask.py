@@ -33,6 +33,10 @@ if sys.argv[1:2] == ["before-start"]:
     if text == "hang":
         time.sleep(60)  # never answers in time; the core kills it at its timeout
     print(text)
+if sys.argv[1:2] == ["start-began"]:
+    with (root / "began.txt").open("a") as f:
+        f.write(sys.stdin.read() + "\\n")
+    print("{}")
 """
 
 
@@ -605,3 +609,71 @@ def test_the_line_says_what_an_add_on_waits_for(proj, held_start):
     tid = _new(proj)
     held_start(tid)
     assert runs_live.line_status(proj) == {"waiting": [tid], "why": BUSY.rstrip("."), "limit": None}
+
+
+# ---------------------------------------------------------------- ORCH-5433: told once the start has begun
+
+
+def _began(proj) -> list[dict]:
+    p = proj / "began.txt"
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+@pytestmark_wrap
+def test_a_start_that_waits_in_line_is_told_only_once_it_began(proj, gen, asker, monkeypatch):
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: None)
+    gen("--silent 0.2")
+    tid = _new(proj)
+    ans = {"go": True, "account": "first", "tell": "s-1"}
+    assert _valid("answer", ans) == []
+    asker(ans)
+    monkeypatch.setattr(runs_live, "_full", lambda root: "2 of 2")
+    monkeypatch.setattr(runs_live, "busy_words", lambda hit, ref: "waits in line")
+    with pytest.raises(runs.Busy):
+        runs.start(proj, tid, "agent:automation")
+    assert json.loads((proj / "asked.json").read_text())["tells"] is True
+    assert _valid("request", json.loads((proj / "asked.json").read_text())) == []
+    assert _began(proj) == []  # asked, but nothing began
+    monkeypatch.setattr(runs_live, "_full", lambda root: None)
+    r = runs.start(proj, tid, "agent:automation")
+    (msg,) = _began(proj)
+    assert _valid("began", msg) == []
+    assert msg["tell"] == "s-1" and msg["run"] == r["run"] and msg["account"] is None
+    _wait(proj, tid)
+
+
+@pytestmark_wrap
+def test_an_answer_that_does_not_ask_is_not_told(proj, gen, asker, monkeypatch):
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    gen("--silent 0.2")
+    tid = _new(proj)
+    asker({"go": True, "account": "first"})
+    runs.start(proj, tid, "human:t")
+    assert _began(proj) == []
+    _wait(proj, tid)
+
+
+@pytestmark_wrap
+def test_a_credit_an_add_on_picked_is_asked_for_again_from_the_line(proj, gen, asker, monkeypatch):
+    """The line kept the add-on's pick as the caller's own: the add-on never heard of the real start."""
+    from orch import keystart
+
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: None)
+    monkeypatch.setattr(runs_live, "_full", lambda root: "2 of 2")
+    monkeypatch.setattr(runs_live, "busy_words", lambda hit, ref: "waits in line")
+    monkeypatch.setattr(keystart, "check", lambda root, name, credit, picked=False: dict(credit))
+    gen("--silent 0.2")
+    tid = _new(proj)
+    asker({"go": True, "account": "Credit", "keyname": "k-1", "tell": "s-1"})
+    kept = []
+    real = runs_live._queue_for_slot
+    monkeypatch.setattr(
+        runs_live, "_queue_for_slot", lambda *a, **kw: (kept.append(kw["start"]), real(*a, **kw))
+    )
+    with pytest.raises(runs.Busy):
+        runs.start(proj, tid, "agent:automation")
+    assert "credit" not in kept[0] and _began(proj) == []

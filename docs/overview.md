@@ -55,7 +55,7 @@ workspace/          Python/uv: orch CLI (tickets, addon, update, publish/relay c
 workspace-addons/   one folder per add-on, e.g. dashboard/, automation/, focus/, factory/ (Python/uv; each has orch-addon.toml)
 publish/            Rust: server, portal, file page, onboarding scripts, deploy/
 relay/              Rust: server, portal, onboarding scripts, deploy/
-mobile/             Swift: OrchMobile.xcodeproj
+mobile/             Swift: project.yml (XcodeGen makes OrchMobile.xcodeproj from it), app, share and notification extensions
 e2e/                scenarios (e2e-scenarios.md), Playwright, scripts
 .github/workflows/
 ```
@@ -69,5 +69,6 @@ e2e/                scenarios (e2e-scenarios.md), Playwright, scripts
 - Job `gate` always runs and is the only required check: green when every called job passed or was skipped.
   On a draft PR it is red on purpose; marking the PR ready starts the real run. A re-run replays its old event, runs
   in a group of its own and never cancels the PR's current run.
-- Deploy: `publish-deploy.yml` / `relay-deploy.yml` on push to `main` with changes in that folder: build, copy binary over SSH, restart, check `/health`.
+- Server releases: `publish-release.yml` / `relay-release.yml`, started by a tag `publish-v*` / `relay-v*` or by hand: build the Linux
+  binaries and the deploy folder. No workflow touches a server: the admin updates it with `orch-server-update` (`relay/deploy/INSTALL.md`, Updates).
 - e2e (`e2e.yml`) runs by hand or nightly, not on every PR.

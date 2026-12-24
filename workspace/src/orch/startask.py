@@ -21,6 +21,8 @@ from pathlib import Path
 from orch import addons, config, history, tickets
 
 TIMEOUT = 15.0  # seconds; an add-on may switch an account before it answers
+BEGAN_TIMEOUT = 5.0  # seconds to take note of a start that began; the helper is at work already
+TELL_MAX = 100
 MAX_OUT = 64 * 1024
 WHY_MAX = 200
 SAY_MAX = 200
@@ -81,6 +83,7 @@ def request(
         "model_up": modelpick.moved_up(t),
         "providers": adapters.providers(agents, root),
         "chosen": {"agent": agent_given, "model": bool(cur) and modelpick.by_person(t)},
+        **({} if credit else {"tells": True}),  # an answer may ask to be told when the start began (began)
         **({"empty": empty[:20]} if empty else {}),
         **({"credit": {"account": str(credit.get("account") or "")[:64]}} if credit else {}),
     }
@@ -91,29 +94,72 @@ def _clean(text: object, n: int) -> str:
     return "".join(c for c in s if c.isprintable())[:n].strip()
 
 
-def _ask(root: Path, name: str, m: dict, req: dict) -> dict | None:
+def _call(root: Path, name: str, m: dict, verb: str, req: dict, timeout: float) -> dict | None:
     # UTF-8 both ways whatever the Windows code page: the request and the answer carry names a person typed
     # (an account); in cp1252 a name outside it lost the answer, and with it a wait (ORCH-5619)
     env = addons._child_env(root, name)
     try:
         r = subprocess.run(
-            [sys.executable, "-P", "-m", m["run"], "before-start", "--json"],
+            [sys.executable, "-P", "-m", m["run"], verb, "--json"],
             cwd=root,
             env=env,
             input=json.dumps(req),
             capture_output=True,
             text=True,
             encoding="utf-8",
-            timeout=TIMEOUT,
+            timeout=timeout,
         )
         if r.returncode != 0 or len(r.stdout) > MAX_OUT:
             return None
         data = json.loads(r.stdout)
     except (subprocess.SubprocessError, OSError, ValueError):
         return None
-    if not isinstance(data, dict) or not isinstance(data.get("go"), bool):
-        return None
-    return data
+    return data if isinstance(data, dict) else None
+
+
+def _ask(root: Path, name: str, m: dict, req: dict) -> dict | None:
+    data = _call(root, name, m, "before-start", req, TIMEOUT)
+    return data if data is not None and isinstance(data.get("go"), bool) else None
+
+
+def began(
+    root: Path,
+    tid: str,
+    run: str,
+    agent: str,
+    tells: dict[str, str],
+    *,
+    account: str | None = None,
+    key: str | None = None,
+    why: str | None = None,
+    retry_of: str | None = None,
+) -> None:
+    """ORCH-5433: the start an add-on answered has begun: each add-on whose answer had a `tell` hears it once,
+    with what the run really uses (`start-began --json`, before-start.schema.json `began`). A start that waits
+    in line or is refused tells nobody. account: the credit's or subscription's label, key: the subscription's
+    stable id; no account: the tool's own login. why: core's words when it took another account than the
+    answer's first. Never raises and changes nothing about the start."""
+    if not tells:
+        return
+    try:
+        names = askers(root)
+    except Exception:
+        return
+    for name, tell in tells.items():
+        if name not in names:
+            continue
+        msg = {
+            "schema": "orch.start-began/1",
+            "ticket": tid,
+            "run": run,
+            "agent": agent,
+            "tell": tell,
+            "account": account,
+            **({"key": key} if key else {}),
+            **({"why": _clean(why, WHY_MAX)} if why else {}),
+            **({"retry_of": retry_of} if retry_of else {}),
+        }
+        _call(root, name, names[name], "start-began", msg, BEGAN_TIMEOUT)
 
 
 def must_answer(root: Path, name: str, m: dict) -> bool:
@@ -145,8 +191,9 @@ def ask(
     agent_given: bool,
     credit: dict | None = None,
 ) -> tuple[dict, list[str]]:
-    """{"agent"?, "model"?, "account"?, "key"?, "why"?, "subscriptions"?} for this start, and notes. Raises
-    Wait. "key": the key-store name of the credit the start runs on (an answer's `keyname`, with its account).
+    """{"agent"?, "model"?, "account"?, "key"?, "why"?, "subscriptions"?, "tells"?} for this start, and notes.
+    Raises Wait. "tells": {add-on: its `tell`}, for began() once the start began.
+    "key": the key-store name of the credit the start runs on (an answer's `keyname`, with its account).
     credit: a start on an API key ({"account": label, ...}); the request names it, so an add-on can refuse
     it."""
     from orch import adapters, modelpick
@@ -176,6 +223,9 @@ def ask(
             if until and not _TIME.fullmatch(until):
                 until = None
             raise Wait(name, why, until)
+        tell = _clean(ans.get("tell"), TELL_MAX)
+        if tell and req.get("tells"):
+            out.setdefault("tells", {})[name] = tell
         a = ans.get("agent")
         if isinstance(a, str) and _NAME.fullmatch(a) and a != req["agent"]:
             if agent_given:
