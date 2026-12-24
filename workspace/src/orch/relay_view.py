@@ -300,6 +300,18 @@ def _yes(given: list[dict], peer: str, kind: str) -> str | None:
     return "always" if any(g.get("mode", "permanent") == "permanent" for g in hits) else "once"
 
 
+def _here(root: Path, live: list[dict], peer: str, kind: str) -> str | None:
+    """What this workspace gave `peer`, as `_yes` says it. A one-time allow that was used up counts no more
+    (ORCH-5125): the next task is asked again. An Always from the Always list (grants.py) counts."""
+    from orch import grants
+
+    open_ = [g for g in live if not (g.get("mode") == "once" and g.get("used"))]
+    grant = _yes(open_, peer, kind)
+    if grant != "always" and grants.fits(root, peer, grants.V1_ACTION[kind]) is not None:
+        return "always"
+    return grant
+
+
 def _state(allowed, grant: str | None) -> str:
     """One right on a workspace card (ORCH-4229): `no` the relay does not allow it (the admin decides),
     `always` an Always is in place, `yes` allowed once, `ask` allowed but asked each time."""
@@ -374,8 +386,8 @@ def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
                 "work": _state(cs.get("start"), _yes(a["received"], pid, "start")),
             },
             "they": {
-                "tasks": _state(af.get("delegate"), _yes(live, pid, "delegate")),
-                "work": _state(af.get("start"), _yes(live, pid, "start")),
+                "tasks": _state(af.get("delegate"), _here(root, live, pid, "delegate")),
+                "work": _state(af.get("start"), _here(root, live, pid, "start")),
             },
             "link": f"app:chat/{pid}",
         }
@@ -795,9 +807,11 @@ def view(root: Path) -> dict:
             }
         )
         return out
-    with contextlib.suppress(Exception):  # the admin's settings changed: pick them up now
-        relay.auto_refresh(root)
-    relay.send_waiting(root)  # ORCH-2312: the open page sends what waits; no `orch relay` command needed
+    down = relay.away(root)  # ORCH-5125: never "Connected" while the relay gives no answer
+    if not down:
+        with contextlib.suppress(Exception):  # the admin's settings changed: pick them up now
+            relay.auto_refresh(root)
+        relay.send_waiting(root)  # ORCH-2312: the open page sends what waits; no `orch relay` command needed
     got, gave = _received(root), _sent(root)
     cards = _cards(root, got, gave)
     peers = cards["items"] or cards["phones"]
@@ -819,6 +833,13 @@ def view(root: Path) -> dict:
         out["notice_tone"] = "warn"
         out["header"] = {"status": {"label": "Waiting to send", "tone": "warn"}}
         out["button"] = {"label": "Try now", "action": {"op": "addon.refresh"}}
+    elif down:
+        out["notice"] = (
+            "The relay can't be reached. You can keep writing. Messages wait here and go out by themselves."
+            " Nothing is lost."
+        )
+        out["notice_tone"] = "warn"
+        out["header"] = {"status": {"label": "Not reachable", "tone": "warn"}}
     elif idle := relay.idle_notices(root):  # ORCH-2798: a phone or workspace is removed soon for silence
         out["notice"] = _idle_notice(idle)
         out["notice_tone"] = "warn"
@@ -832,6 +853,8 @@ def view(root: Path) -> dict:
         out["blocks"].append(trust)
     if peers:
         out["header"]["link"] = {"label": "Open Chat", "to": "app:chat"}  # where the conversations are
+    if down:
+        cards["unreachable"] = True  # nobody is shown as online: it cannot be known
     out["blocks"].append(cards)
     return out
 

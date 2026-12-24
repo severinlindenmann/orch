@@ -130,6 +130,37 @@ def _call(root: Path, method: str, path: str, body, timeout: float, limit: int |
         raise
 
 
+AWAY_EVERY = 15.0  # seconds a "no answer" is believed before the page asks the relay again
+AWAY_TIMEOUT = 4.0  # the page's `view` has 10 s in all
+
+
+def _away_path(root: Path) -> Path:
+    return root / ".orch" / "run" / "relay" / "away"
+
+
+def away(root: Path) -> bool:
+    """ORCH-5125: can the relay not be reached right now? One short look for an open page. A "no" is kept
+    AWAY_EVERY seconds, so a relay that never answers does not cost every look its time. A relay that answers,
+    also with a refusal, is not away. Never raises."""
+    stamp = _away_path(root)
+    with contextlib.suppress(OSError, ValueError):
+        if 0 <= time.time() - float(stamp.read_text(encoding="utf-8")) < AWAY_EVERY:
+            return True
+    try:
+        _api(root, "GET", "/v1/whoami", timeout=AWAY_TIMEOUT)
+    except Refused as e:
+        if _unreachable(e):
+            with contextlib.suppress(OSError, Refused):
+                stamp.parent.mkdir(parents=True, exist_ok=True)
+                net.write_atomic(stamp, repr(time.time()).encode(), True)
+            return True
+    except Exception:  # noqa: BLE001 - the view is shown whatever happens here
+        return False
+    with contextlib.suppress(OSError):
+        stamp.unlink(missing_ok=True)
+    return False
+
+
 def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str]:
     # a (re)connection never inherits the last relay's admin policy (a stale "off" or "on"), and a FAILED one
     # (a wrong token, the relay not answering) leaves the current connection's policy alone: it is cleared
@@ -144,6 +175,7 @@ def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str
     try:
         who = net.connect_service(root, "relay", "orch-relay", url, workspace, token, "orn_")
         connected = True
+        _away_path(root).unlink(missing_ok=True)  # what the last relay did not answer says nothing here
     finally:
         if connected or net.read_json(secrets / "relay.json", None) != before:
             (secrets / "policy.json").unlink(missing_ok=True)
