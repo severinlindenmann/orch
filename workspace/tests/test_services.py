@@ -806,14 +806,14 @@ def test_a_damaged_add_on_list_stops_no_running_process(svc, proj, run, monkeypa
     is off and stopped it, and the add-ons' own loops ended because they read 'turned off'."""
     assert run("start")[0] == 0
     whole = _cut_the_list(proj)
-    for cmd, word in (
-        ("start", "Nothing was started."),
-        ("restart", "Nothing was stopped."),
-        ("stop", "Nothing was stopped."),  # it stopped none and still forgot all of them
-    ):
+    for cmd, word in (("start", "Nothing was started."), ("restart", "Nothing was stopped.")):
         code, out, err = run(cmd)
         assert code == 2 and f"{LIST_BAD} {word} {LIST_FIX}" in err, (cmd, out, err)
         assert "Nothing to start" not in out and "Stopped" not in out
+    code, out, _ = run("stop")  # it stopped none, said "nothing was running" and forgot all of them
+    assert code == 1 and f"Could not stop hello in {proj.name}: {LIST_BAD} {LIST_FIX}" in out
+    with pytest.raises(addons.Refused, match="Nothing was stopped"):
+        services.stop(proj)
     assert (proj / "svc.txt").exists()
     assert [a["addon"] for w in services.status() for a in w["addons"]] == ["hello"]
     with monkeypatch.context() as m:  # a process whose command line says it is this add-on's: still not ended

@@ -521,7 +521,7 @@ def _start(
 ) -> list[dict]:
     """Start the background process of every active add-on here. One row per add-on."""
     root = _workspace_root(root).resolve()
-    addons.list_readable(root, "Nothing was started.")  # else "Nothing to start", with no word about the file (ORCH-5552)
+    addons.list_readable(root, "Nothing was started.")  # else "Nothing to start" and no more (ORCH-5552)
     skills.ensure_gitignore(root)  # .orch/run/ (runtime files of the add-ons) stays out of git
     running(strict=True)  # refuses before anything stops or starts when the list can't be read (ORCH-3981)
     if retire:
