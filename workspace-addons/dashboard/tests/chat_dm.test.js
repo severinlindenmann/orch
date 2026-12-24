@@ -418,3 +418,20 @@ test('ORCH-3017: our message shows Read, then Answered with a link to the reply;
   assert.match(view, /message-m_them000000000001-answers/);
   assert.doesNotMatch(view, /message-m_them000000000002-answers/);  // a reply to something unknown says nothing
 });
+test('ORCH-5126: a file the other workspace sent is a link that saves it; a file sent from here stays a label', () => {
+  const c = context();
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
+    {id:'m_zrs13i91ge7jenen', at:'2026-12-24T12:52:09Z', by:'${WS}', file:{name:'result.md', size:'47 B'}},
+    {id:'m_psl44w1dcuvp44wp', at:'2026-12-24T12:53:09Z', by:'you', file:{name:'brief.pdf', size:'2.0 KB'}, state:'delivered'}]});`, c);
+  const chips = (n, out = []) => { if (n && n.attrs && n.attrs.className === 'chat-file-chip') out.push(n); (n && n.children || []).forEach(k => chips(k, out)); return out; };
+  const [theirs, ours] = chips(c.chatDmThread());
+  assert.equal(theirs.tag, 'a');
+  assert.equal(theirs.attrs.href, '/api/chat/file/m_zrs13i91ge7jenen');
+  assert.equal(theirs.attrs.download, 'result.md');
+  assert.match(JSON.stringify(theirs.children), /result\.md · 47 B/);
+  assert.equal(ours.tag, 'span');
+  assert.equal(ours.attrs.href, undefined);
+  // a shared copy of the page has no file to fetch: the chip is a label there
+  c.snapshot = true;
+  assert.equal(chips(c.chatDmThread())[0].tag, 'span');
+});

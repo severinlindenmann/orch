@@ -295,6 +295,54 @@ def flow_b(e):
     return "allowed once, worked, summary and file back on Management's ticket, its helper went on; later message with no person"
 
 
+@scenario("MSG-O", local_only=True)
+def flow_o(e):
+    """O. ORCH-5126: a handed-over task comes back, and the asking ticket's own page shows it. Management hands
+    a task to Fernscout from a ticket, Fernscout's helper finishes it, the result text and result.md come back.
+    The file is then on Management's ticket (not only a line in its history), the hand-over line names who
+    handed it over, and the helper-start line has no empty bracket. In the dashboard, with real clicks
+    (dash_hand_over_result.cjs): the ticket's Conversation shows the hand-over, Fernscout's words and its file,
+    Files lists the file, and the file chip in Chat saves the file with one click."""
+    import os
+
+    from scenarios_look import browser_half, find_node, find_pw_dir
+
+    n = net(e)
+    t = e.orchj(M, "ticket", "new", "O: plant list for the catalogue")["id"]
+    mid, ft = _hand_over(n, t, "O make the plant list", "List the plants")
+    n.tick(F)  # Fernscout tells its result
+    n.tick(M)  # the result text and its file arrive
+    mt = n.ticket(M, t)
+    hand = [h for h in mt["history"] if h["text"] == "Handed to Fernscout"]
+    check(len(hand) == 1 and hand[0]["by"] == "agent:e2e", f"the hand-over line does not name who handed it over: {hand}")
+    hist = _hist(mt)
+    check(any(h.startswith("Message from Fernscout: Finished: O make the plant list") for h in hist),
+          f"the result did not come back to Management's ticket: {hist}")
+    files = sorted(p.name for p in (e.ws(M) / ".orch/tickets" / t / "artifacts").glob("*"))
+    check(files == ["result.md"], f"the result file is not on Management's ticket: {files}; {hist[-4:]}")
+    kept = (e.ws(M) / ".orch/tickets" / t / "artifacts/result.md").read_text()
+    check("Result from Fernscout" in kept, f"the file on the ticket is not Fernscout's: {kept[:80]!r}")
+    started = [h for h in hist if h.startswith("Automation started an agent run")]
+    check(started and all(", )" not in h and "m_" not in h for h in started), f"the helper-start line: {started}")
+    if not find_pw_dir() or not find_node(e.path):
+        return "result file on the asking ticket, hand-over names its helper; dashboard not checked (no browser here)"
+    rc, out, err = e.addon_add(M, "dashboard")
+    check(rc == 0, f"addon add dashboard: {(err or out)[-300:]}")
+    try:
+        e.orch(M, "start", "--no-open")
+        url = next((a["url"] for r in e.orchj(M, "status") for a in r["addons"] if a["addon"] == "dashboard"), "")
+        launch = next((x["url"] for x in e.orchj(M, "start", "--print-launch-url").get("launch") or []
+                       if x.get("addon") == "dashboard"), "")
+        check(url and "#launch=" in launch, "the dashboard did not start with a sign-in link")
+        got = browser_half(e, "dash_hand_over_result.cjs", url, launch, t, n.ids[F], os.environ.get("E2E_SHOTS", ""))
+        check(not got["errors"] and got["noOverflow"], f"dashboard: errors or a cut-off layout: {got}")
+        check("Result from Fernscout" in got.get("saved", ""), f"the chip saved another file: {got.get('saved', '')[:80]!r}")
+    finally:
+        e.sh(["orch", "stop", "--all"], cwd=e.path_of(M))
+    return (f"result file on the asking ticket and in its Conversation and Files, the chip in Chat saves it "
+            f"({len(got['shots'])} pictures)")
+
+
 @scenario("MSG-CTX", local_only=True)
 def flow_ctx(e):
     """ORCH-3521 (owner 9 Dec: "short line always"): Management writes Fernscout about one of its tickets. The
