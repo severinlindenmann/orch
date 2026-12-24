@@ -604,3 +604,55 @@ def test_people_refusal_reaches_the_devices(proj, run, conn):
     commands.sync(proj)
     assert "not tied" in _states(conn)[-1]["state"]["reason"]
     assert people.view(proj)["refused"][-1]["device"] == PHONE
+
+
+@pytest.mark.parametrize("status", ["dropped", "done"])
+def test_a_closed_allow_ticket_tells_the_command_as_refused(proj, run, conn, status):  # noqa: F811
+    """ORCH-5611: the person closes the Allow ticket instead of answering it. The card closes on the phone
+    with the next sync, as 'Put aside in the workspace' does; it does not stay open until its time is over."""
+    cmd = command("m_cmdstart0000020a")
+    _pull(proj, conn, cmd)
+    commands.sync(proj)
+    assert _rec(proj, cmd)["state"] == "waiting" and _values(conn, cmd) == ["open"]
+    tid = relay._allow_ticket(proj, cmd["id"])
+    code, out, err = run("ticket", "status", tid, status, "--by", "human:tester")
+    assert code == 0, out + err
+    relay.apply_allow_answers(proj)
+    commands.sync(proj)
+    rec = _rec(proj, cmd)
+    assert rec["state"] == "refused" and rec["where"] == "workspace"
+    assert rec["reason"] == "Put aside in the workspace"
+    told = [m["state"] for m in _states(conn) if m["state"]["of"] == cmd["id"]]
+    assert [s["value"] for s in told] == ["open", "refused"]
+    assert told[-1]["reason"] == "Put aside in the workspace"
+    # it is settled: a later Allow from the phone starts nothing
+    _pull(proj, conn, decision("m_decide000000020a", cmd, "allow_once"))
+    assert _rec(proj, cmd)["state"] == "refused"
+    assert json.loads(run("relay", "done", cmd["id"], "--json")[1])["ticket"] is None
+
+
+def test_an_open_allow_ticket_keeps_the_command_waiting(proj, run, conn):  # noqa: F811
+    cmd = command("m_cmdstart0000021a")
+    _pull(proj, conn, cmd)
+    commands.sync(proj)
+    commands.sync(proj)
+    assert _rec(proj, cmd)["state"] == "waiting" and _values(conn, cmd) == ["open"]
+
+
+def test_a_start_that_made_no_ticket_is_told_as_failed(proj, run, conn, new_ticket):  # noqa: F811
+    """ORCH-5611: the ticket a start_ticket names is closed between its Allow and its start. The command is
+    told as failed with a reason; its record is not left in started."""
+    tid = new_ticket("Winter routes")
+    cmd = command("m_cmdstart0000022a", chat=chatstate.chat_id(WS, tid), ticket={"id": tid, "owner": WS})
+    _pull(proj, conn, cmd)
+    commands.sync(proj)
+    _pull(proj, conn, decision("m_decide000000022a", cmd, "allow_once"))
+    assert _rec(proj, cmd)["state"] == "allowed"
+    tickets.apply_op(proj, tid, lambda tk: tk.__setitem__("status", "done"), by=tickets.SYSTEM)
+    assert json.loads(run("relay", "done", cmd["id"], "--json")[1])["ticket"] is None
+    rec = _rec(proj, cmd)
+    assert rec["state"] == "failed" and rec["reason"] == "Its ticket was closed before it could start"
+    commands.sync(proj)
+    told = [m["state"] for m in _states(conn) if m["state"]["of"] == cmd["id"]]
+    assert [s["value"] for s in told][-2:] == ["started", "failed"]
+    assert told[-1]["reason"] == "Its ticket was closed before it could start"

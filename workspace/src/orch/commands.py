@@ -66,6 +66,8 @@ SEND_MAX = 20  # state messages per pull
 BACK_OFF = 3600  # seconds without a send after the relay said the phones do not read v2 yet
 BEHIND_MAX = 3  # passes a command state may meet a newer one on the relay (409) before the relay's stands
 TAKEN_BACK = "Always was taken back"
+PUT_ASIDE = "Put aside in the workspace"
+NO_TICKET = "Its ticket was closed before it could start"
 NOT_ITS_CHAT = "That chat is not the chat of this ticket: send it from the ticket's own chat"
 _SENDER = re.compile(r"(ws_[a-z0-9]{10}|ph_[a-z0-9]{10})")
 
@@ -432,8 +434,11 @@ def start(root: Path, msg: dict) -> bool:
 
 
 def started(root: Path, msg: dict, tid: str | None) -> None:
-    """Remember the ticket the command became, so its end can be told (finished / failed)."""
+    """Remember the ticket the command became, so its end can be told (finished / failed). A start that
+    made no ticket (the ticket was closed meanwhile) has failed: nothing would ever end it (ORCH-5611)."""
     if not tid:
+        if not is_open_chat(root, msg):  # an open_chat tells its own reason (open_chat_done)
+            note(root, msg, "failed", by="orch", where="orch", reason=NO_TICKET)
         return
     with lock(root):
         d = _load(root)
@@ -697,13 +702,29 @@ def grant_wire(g: dict, own: str) -> dict | None:
     return out
 
 
+def _closed_allow_tickets(root: Path) -> set[str]:
+    """The ids of the messages whose Allow ticket is closed (Done or Won't do). Its question is never
+    applied then (relay.apply_allow_answers), so a command still waiting on it waits for nothing."""
+    out: set[str] = set()
+    with contextlib.suppress(Refused, OSError, ValueError):
+        for t in tickets.list_all(root):
+            r = t.get("ext", {}).get("relay") if isinstance(t.get("ext"), dict) else None
+            if isinstance(r, dict) and r.get("allow_message") and t.get("status") in tickets.CLOSED:
+                out.add(str(r["allow_message"]))
+    return out
+
+
 def _settle(root: Path, d: dict) -> None:
     """What time and the tickets changed since the last look: a waiting command whose end passed is no longer
-    needed; a started one whose ticket reached Review or Done is finished, a dropped one failed."""
+    needed, and one whose Allow ticket the person closed without an answer is not allowed (ORCH-5611); a
+    started one whose ticket reached Review or Done is finished, a dropped one failed."""
     now = tickets.now()
+    closed = _closed_allow_tickets(root) if any(r.get("state") in OPEN for r in d["runs"].values()) else ()
     for rec in d["runs"].values():
         if rec.get("state") in OPEN and _late(rec, now):
             _move(rec, "expired", by="orch", where="orch", reason="It was not answered in time")
+        elif rec.get("state") in OPEN and rec.get("id") in closed:
+            _move(rec, "refused", where="workspace", reason=PUT_ASIDE)
         elif rec.get("state") == "started" and rec.get("ticket_here"):
             try:
                 status = tickets.load(root, rec["ticket_here"]).get("status")
