@@ -215,10 +215,13 @@ def record(
     return _append(root, entry, ("decision", "ticket", "reason"))
 
 
-def place(root: Path, item: dict, ticket: dict | None, reason: str, *, by: str) -> dict | None:
+def place(
+    root: Path, item: dict, ticket: dict | None, reason: str, *, by: str, attached: list[str] | None = None
+) -> dict | None:
     """ORCH-3061: item (a row of items()) was put on `ticket` ({id, key}) later; this line says where it is
     now. The item's own fields are kept, so the newest line reads alone. The same again writes nothing.
-    ORCH-3060: `ticket` None = a person kept it in Chat (reason "chat")."""
+    ORCH-3060: `ticket` None = a person kept it in Chat (reason "chat"). ORCH-5453: `attached` = the names its
+    files got on that ticket; it belongs to this line only (a later move or Undo never carries it on)."""
     if reason not in REASONS:
         raise ValueError(f"unknown reason {reason!r}")
     entry: dict = {
@@ -248,7 +251,9 @@ def place(root: Path, item: dict, ticket: dict | None, reason: str, *, by: str) 
     ):
         if k in item:
             entry[k] = item[k]
-    return _append(root, entry, ("decision", "ticket", "reason"))
+    if attached:
+        entry["attached"] = list(attached)
+    return _append(root, entry, ("decision", "ticket", "reason", "batch"))
 
 
 def add_drop(root: Path, entry: dict) -> dict | None:
