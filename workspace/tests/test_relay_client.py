@@ -4054,6 +4054,28 @@ def test_two_refreshes_at_once_never_take_each_others_files(proj, run, rel, monk
     assert not (proj / ".orch/tmp-refresh").exists() and not (proj / ".orch/refresh.lock").exists()
 
 
+@pytest.mark.parametrize("name", ["workspaces.json", "mcp.json", "shared.json"])
+def test_a_refresh_waits_out_a_file_another_one_reads(proj, run, rel, monkeypatch, name):
+    """Windows refuses to replace a file that is open. Two refreshes at once, or one beside any command that
+    reads the list, ended with "being used by another process" and the new list was not taken."""
+    from orch import procs, relay
+
+    connect(run, rel)
+    rel.snapshot.update(version=6)
+    real, left = os.replace, [2]
+
+    def busy(src, dst, **kw):
+        if os.path.basename(str(dst)) == name and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        return real(src, dst, **kw)
+
+    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    monkeypatch.setattr(os, "replace", busy)
+    relay.refresh(proj)
+    assert left == [0] and relay._applied_version(proj) == 6
+
+
 def test_an_older_answer_never_replaces_a_newer_refresh(proj, run, rel, monkeypatch):
     """ORCH-4459: a refresh whose answer came before another refresh went in asks the relay again."""
     from orch import relay
