@@ -2237,8 +2237,6 @@ def _stack_tickets(root: Path) -> list[dict]:
     from orch import needs, parked
 
     try:
-        from orch import ticketindex
-
         rows = ticketindex.rows(root)  # hidden tickets left out, as list_all
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         return parked.without(tickets.list_all(root))
@@ -2257,8 +2255,6 @@ def _plan_rows(root: Path) -> list[dict]:
     """Every ticket's parent, title, key and creation time for the steps on a "Plan ready" card: the index
     rows (ORCH-1621, ORCH-1622: every ticket file was read); without the index every ticket."""
     try:
-        from orch import ticketindex
-
         return ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         return history.shown_json(root, tickets.list_all(root))
