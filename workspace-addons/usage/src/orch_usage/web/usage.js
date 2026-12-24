@@ -98,8 +98,8 @@
     const d = e.data;
     if ((e.origin !== location.origin && !(window.OrchFrame || {}).on) || e.source !== window.parent || !d || typeof d !== 'object' || !asked.has(d.id)) return;
     if (d.type === 'orch.act.done') asked.get(d.id)({ok: true, answer: d.answer});
-    // the dashboard passes on only plain numbers of a Save: how many of how many, and why the next one was not
-    else if (d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: {revision: d.revision, changed: d.changed, saved: d.saved, of: d.of, refused: d.refused}});
+    // the dashboard passes on only plain numbers of a Save: how many of how many, why the next one was not, and its hints
+    else if (d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: {revision: d.revision, changed: d.changed, saved: d.saved, of: d.of, refused: d.refused, hints: d.hints}});
     else if (d.type === 'orch.act.failed' || d.type === 'orch.save.failed') asked.get(d.id)({ok: false, stale: d.stale === true, error: typeof d.error === 'string' ? d.error.slice(0, 300) : ''});
   });
   function ask(msg, ms) {

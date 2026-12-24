@@ -4106,12 +4106,14 @@ function embedSaveRequest(e) {
   return {...shown, id:data.id, target:data.target, revision:data.revision, text:data.text, clicked:personClicked()};
 }
 // A Save of several changes at once (Usage, ORCH-83): how many were saved, and why the next one was not. Plain
-// numbers and one capped line only; nothing else of the add-on's answer reaches the page.
+// numbers and capped lines only (hints, ORCH-5411: at most three, what a saved change tells the person on top); nothing
+// else of the add-on's answer reaches the page.
 function embedSaveCount(a) {
   const n = x => Number.isInteger(x) && x >= 0 && x <= 1000;
   if (!n(a.saved) || !n(a.of)) return {};
   const r = a.refused && typeof a.refused === 'object' && n(a.refused.index) ? {index:a.refused.index, error:String(a.refused.error || '').slice(0, 300)} : null;
-  return {saved:a.saved, of:a.of, refused:r};
+  const hints = (Array.isArray(a.hints) ? a.hints : []).filter(x => typeof x === 'string' && x).slice(0, 3).map(x => x.slice(0, 300));
+  return {saved:a.saved, of:a.of, refused:r, ...(hints.length ? {hints} : {})};
 }
 let embedSaveBusy = false;
 async function runEmbedSave(req) {

@@ -148,7 +148,8 @@ def test_a_helper_cannot_save_the_page(fake_switcher, ws, save):
 
 
 def _saved_words(answer):
-    """What the page says after this answer of its Save: the page's own withHints() run in node."""
+    """What the page says after this answer of its Save: what the page's own message handler keeps of it, through its
+    own withHints(), run in node (what the dashboard lets through: embedsave.test.js there)."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node not installed")
@@ -156,7 +157,12 @@ def _saved_words(answer):
     assert "say(a.changed === false ? 'Saved. It was already like that.' : withHints('Saved', a));" in js
     start = js.index("  function withHints(")
     body = js[start : js.index("\n  async function reloadKeep(", start)]
-    code = body + "\nconsole.log(JSON.stringify(withHints('Saved', JSON.parse(process.argv[1]))));"
+    line = js[js.index("d.type === 'orch.save.done'") :]
+    kept = line[line.index("answer: {") + len("answer: ") : line.index("});")]
+    code = (
+        body
+        + f"\nconst d = JSON.parse(process.argv[1]);\nconsole.log(JSON.stringify(withHints('Saved', {kept})));"
+    )
     out = subprocess.run(
         [node, "-e", code, json.dumps(answer)], capture_output=True, text=True, encoding="utf-8", check=True
     )
