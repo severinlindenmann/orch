@@ -43,7 +43,8 @@ REC = "claude-2.1.358-"  # recorded from real starts, also at 80 columns and in 
 THEME_NOW, NOTES_NOW, TRUST_358, ADDED_358, ADDED_NO_EXIT, REPO_TRUST, MCP_SERVER = (
     (FIXTURES / f"{REC}{n}.txt").read_text("utf-8")
     for n in (
-        "theme", "notes", "folder-trust", "added-folder", "added-folder-no-exit", "repository-trust", "mcp-server",
+        "theme", "notes", "folder-trust", "added-folder", "added-folder-no-exit", "repository-trust",
+        "mcp-server",
     )
 )  # fmt: skip
 ADDED = (ADDED_FOLDER, ADDED_358, ADDED_NO_EXIT)
@@ -173,7 +174,9 @@ def test_a_server_named_like_a_start_screen_is_never_answered(ws, monkeypatch, w
 @pytest.mark.parametrize(
     "screen", [THEME_SCREEN, NOTES_SCREEN, RENDERER_SCREEN, FOLDER_TRUST_SCREEN, TRUST_358, *ADDED]
 )
-@pytest.mark.parametrize("above", ["New MCP server found in this project: x\n", "─" * 40 + "\n" + "─" * 40 + "\n"])
+@pytest.mark.parametrize(
+    "above", ["New MCP server found in this project: x\n", "─" * 40 + "\n" + "─" * 40 + "\n"]
+)
 def test_a_whole_known_screen_under_another_title_is_not_answered(ws, monkeypatch, screen, above):
     """Even all of its lines do not count when they are not at the top, or when the top is not clear."""
     t = ws.tids[0]
@@ -181,6 +184,20 @@ def test_a_whole_known_screen_under_another_title_is_not_answered(ws, monkeypatc
     own = worktrees.path_for(addons.workspace_id(ws), t) if screen in ADDED else ws.resolve()
     _note, sent, answered = _look_at(ws, monkeypatch, above + screen.replace("{folder}", str(own)))
     assert sent == [] and answered == []
+
+
+@pytest.mark.parametrize("screen", [THEME_NOW, THEME_SCREEN, NOTES_NOW, RENDERER_SCREEN, TRUST_358, *ADDED])
+def test_a_tall_question_whose_title_scrolled_off_is_not_answered(ws, monkeypatch, screen):
+    """A question taller than the pane shows no title and no border: whatever text then stands at the top,
+    its own last lines are still there, and they are not those of a screen orch answers."""
+    t = ws.tids[0]
+    _start(ws, t)
+    own = worktrees.path_for(addons.workspace_id(ws), t) if screen in ADDED else ws.resolve()
+    top = screen.replace("{folder}", str(own)).rstrip("\n")
+    options = "".join(MCP_SERVER.partition("    Use this MCP server")[1:])
+    for rest in (options, " enter to confirm · esc to reject\n"):
+        _note, sent, answered = _look_at(ws, monkeypatch, f"{top}\n{rest}")
+        assert sent == [] and answered == []
 
 
 def _wrapped(path: str, width: int) -> str:

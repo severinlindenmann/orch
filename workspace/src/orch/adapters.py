@@ -878,8 +878,8 @@ _SCREEN_BORDER = re.compile(r"\s*[─━═]{20,}\s*")
 
 def _whole_screen(text: str) -> str | None:
     """The question a pane shows, from its title down: what stands below its border line (all of it when the
-    tool draws none), without blank lines, each line trimmed. None with more than one border line: then it is not
-    clear where the question starts, and it is the person's to answer."""
+    tool draws none), without blank lines, each line trimmed. None with more than one border line: then it
+    is not clear where the question starts, and it is the person's to answer."""
     lines = text.splitlines()
     borders = [i for i, ln in enumerate(lines) if _SCREEN_BORDER.fullmatch(ln)]
     if len(borders) > 1:
