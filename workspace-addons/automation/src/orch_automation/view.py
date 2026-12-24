@@ -401,7 +401,7 @@ def _last_result(runs: list[dict], tid: str) -> str | None:
 
 
 CRASHED = "Stopped with an error"
-PRESS_START = "The helper stopped with an error. Press Start now to try again."
+PRESS_START = "Press Start now to try again. The helper stopped with an error."
 
 
 def _helper_run(t: dict, after: datetime | None) -> tuple[datetime, datetime | None, int | None, bool] | None:

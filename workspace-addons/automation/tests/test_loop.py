@@ -192,7 +192,7 @@ def test_a_repeats_helper_that_crashes_after_a_minute_is_shown_as_stopped(ws):
     row, recent = _page(ws, T(9))
     assert recent == ["Stopped with an error"]
     assert row["cells"]["last"].startswith("Stopped \u00b7 ")
-    assert row["subtitle"] == "The helper stopped with an error. Press Start now to try again."
+    assert row["subtitle"] == "Press Start now to try again. The helper stopped with an error."
     assert "Start now" in [a["label"] for a in row["actions"]]
     assert tk(ws, "t_crash001")["questions"] == []  # core's crash rule decides about a next start
 
