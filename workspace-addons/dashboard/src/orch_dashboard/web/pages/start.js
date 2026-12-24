@@ -56,10 +56,25 @@ function startAskAll() {
     });
   }
 }
-// What the button needs from the page state, read fresh on every render.
-function startFacts(t, o = {}) {
+// opts.whenSeen: a list that can be long draws every row at once (Home's Blocked now: about 110 at 10,000 tickets, 11
+// reads before the first picture was done, ORCH-5709). Its buttons ask for their earlier sessions once they are on screen:
+// until then the word on the button is the same, only its closed menu does not hold the list yet.
+const startSeen = new WeakSet();  // hosts that were on screen
+let startEye = null;
+function startWatch(host) {
+  startEye ||= new IntersectionObserver(entries => entries.forEach(e => {
+    if (!e.isIntersecting) return;
+    startEye.unobserve(e.target);
+    startSeen.add(e.target);
+    startFeed(e.target);
+  }));
+  startEye.observe(host);
+}
+const startUnseen = (host, o) => !!o.whenSeen && typeof IntersectionObserver === 'function' && !startSeen.has(host);
+// What the button needs from the page state, read fresh on every render. unseen: do not ask for its earlier sessions yet.
+function startFacts(t, o = {}, unseen = false) {
   const run = state?.runs?.[t.id];
-  return {name:window.DashHelpers.ticketKey(t) || clean(t.title), sessions:startSessions(t.id, array(t.sessions).length > 0 || state?.runs?.[t.id]?.running === true), runs:state?.runs || {}, settings:state?.settings || {},
+  return {name:window.DashHelpers.ticketKey(t) || clean(t.title), sessions:unseen ? startSess.get(t.id)?.data || null : startSessions(t.id, array(t.sessions).length > 0 || state?.runs?.[t.id]?.running === true), runs:state?.runs || {}, settings:state?.settings || {},
     unavailable:Object.fromEntries(window.DashHelpers.needItems(state?.logins).filter(i => i.helper).map(i => [i.helper, window.DashHelpers.helperStartReason(state?.logins, i.helper)])),
     line:state?.start_line || {}, agents:state?.settings?.agents || [], model:t.model || null, hasSessions:array(t.sessions).length > 0,
     holdReason:array(t.questions).some(q => q && q.answer == null && q.kind == null && String(q.text || '').trim()) ? 'Answer the question first.' : '',
@@ -74,7 +89,8 @@ function startSignIn(t, key = 'start-sign-in-') {
   };
 }
 // The place of a Start button: a host the page draws like any other node.
-// opts: label ('Start helper'), continueLabel ('Continue'), style ('outline'), align, fresh, caretOnly, before(ops), running.
+// opts: label ('Start helper'), continueLabel ('Continue'), style ('outline'), align, fresh, caretOnly, before(ops), running,
+// whenSeen (a row of a long list: its earlier sessions are read once it is on screen).
 // Until the kit fills it (right after this render) it holds the main button with its word, so the first paint does not jump.
 function startHost(t, key, opts = {}) {
   if (snapshot || !t) return null;
@@ -93,8 +109,14 @@ function startBuild(host) {
   if (!t) return null;
   // opts.started: what the page does after a start went through (the ticket page opens the session, ORCH-1663)
   const send = async (op, args) => { const r = await startSend(op, args); if (r?.ok && op === 'run.start' && typeof o.started === 'function') o.started(t); return r; };
-  const btn = window.UI.startButton(host, {ticket:t.id, send, toast:(text, kind, again) => window.orch.toast(text, kind || 'ok', again), ...o, ...startFacts(t, o)});
-  return {btn, destroy() {}};
+  const btn = window.UI.startButton(host, {ticket:t.id, send, toast:(text, kind, again) => window.orch.toast(text, kind || 'ok', again), ...o, ...startFacts(t, o, startUnseen(host, o))});
+  if (startUnseen(host, o)) startWatch(host);
+  return {btn, destroy() { startEye?.unobserve(host); }};
+}
+// The newest state for a button that is built.
+function startFeed(host) {
+  const m = mounts.get(host), t = ticketOf(host.dataset.startHost), o = startOpts.get(host.dataset.key) || {};
+  if (t && m?.btn) m.btn.update({...o, ...startFacts(t, o, startUnseen(host, o))});
 }
 function startMount(root) {
   if (!root || !window.UI?.startButton) return;
@@ -105,16 +127,14 @@ function startMount(root) {
   root.querySelectorAll('[data-start-host]').forEach(host => {
     let m = mounts.get(host);
     if (!m) { m = startBuild(host); if (m) mounts.set(host, m); return; }
-    const t = ticketOf(host.dataset.startHost), o = startOpts.get(host.dataset.key) || {};
-    if (t) m.btn.update({...o, ...startFacts(t, o)});
+    startFeed(host);
   });
 }
 // Earlier sessions arrived: the buttons of that ticket redraw (Continue or Start, the list in the choice).
 function startRefresh(id) {
   for (const [host, m] of mounts) {
     if (!m.btn || host.dataset.startHost !== id || !host.isConnected) continue;
-    const t = ticketOf(id), o = startOpts.get(host.dataset.key) || {};
-    if (t) m.btn.update({...o, ...startFacts(t, o)});
+    startFeed(host);
   }
   window.liveStartMount?.();  // the live page's pane shows the same list
 }

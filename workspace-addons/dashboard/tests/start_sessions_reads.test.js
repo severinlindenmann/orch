@@ -75,3 +75,56 @@ test('each ticket gets its own list, and one the answer leaves out counts as unr
   assert.deepEqual(JSON.parse(JSON.stringify(facts({id:'t_aaaaaa', sessions:[{id:'s1'}]}).sessions)), lists.t_aaaaaa);
   assert.deepEqual(JSON.parse(JSON.stringify(facts({id:'t_bbbbbb', sessions:[{id:'s1'}]}).sessions)), {available:false});
 });
+
+// ORCH-5709 put a Continue button on every "Work stopped" row of Home: at 10,000 tickets about 110 of them, so opening
+// Home sent 11 reads before its first picture was done (0.48 s became 0.72 s). A whenSeen host asks once it is on screen.
+function mountPage(count, eyes) {
+  const asked = [], updates = [];
+  const hosts = Array.from({length:count}, (_, i) => ({dataset:{startHost:'t_row' + String(i).padStart(3, '0'), key:'k' + i}, isConnected:true}));
+  const mounts = new Map();
+  class Eye {
+    constructor(cb) { this.cb = cb; this.on = new Set(); eyes.push(this); }
+    observe(x) { this.on.add(x); }
+    unobserve(x) { this.on.delete(x); }
+  }
+  const c = {window:{DashHelpers:helpers, UI:{startButton:(host, o) => { updates.push(o.sessions); return {update:u => updates.push(u.sessions)}; }}},
+    state:{runs:{}, settings:{}, logins:{}}, snapshot:false, IntersectionObserver:Eye, queueMicrotask,
+    array:v => Array.isArray(v) ? v : [], clean:v => String(v ?? ''), act:async () => ({ok:true}), mounts,
+    ticketOf:id => ({id, title:id, sessions:[{id:'s1'}]}), h:() => ({}), module:{exports:{}},
+    fetch:url => { asked.push(url.split('=')[1].split(',')); return new Promise(() => {}); }};
+  vm.createContext(c);
+  vm.runInContext(source, c);
+  const {startHost, startMount} = c.module.exports;
+  const mount = () => startMount({querySelectorAll:() => hosts});
+  return {asked, hosts, mounts, startHost, mount};
+}
+const show = (eye, list) => eye.cb(list.map(target => ({target, isIntersecting:true})));
+
+test('110 rows of Home ask nothing while the page is drawn, then only for the rows on screen, in one read', async () => {
+  const eyes = [], p = mountPage(110, eyes);
+  p.hosts.forEach(x => p.startHost({id:x.dataset.startHost, title:'T', sessions:[{id:'s1'}]}, x.dataset.key, {whenSeen:true}));
+  p.mount(); p.mount();  // the first draw and the state that follows it
+  await tick();
+  assert.deepEqual(p.asked, []);
+  assert.equal(eyes.length, 1);
+  show(eyes[0], p.hosts.slice(0, 8));
+  await tick();
+  assert.deepEqual(p.asked, [p.hosts.slice(0, 8).map(x => x.dataset.startHost)]);
+  p.mount();
+  await tick();
+  assert.equal(p.asked.length, 1, 'a later draw asks nothing more');
+  show(eyes[0], p.hosts.slice(8, 10));  // scrolled down
+  await tick();
+  assert.deepEqual(p.asked[1], p.hosts.slice(8, 10).map(x => x.dataset.startHost));
+  p.mounts.get(p.hosts[50]).destroy();
+  assert.equal(eyes[0].on.has(p.hosts[50]), false, 'a row that left the page is not watched any more');
+});
+
+test('a Start button that is not marked whenSeen asks at once, as before', async () => {
+  const eyes = [], p = mountPage(3, eyes);
+  p.hosts.forEach(x => p.startHost({id:x.dataset.startHost, title:'T', sessions:[{id:'s1'}]}, x.dataset.key, {}));
+  p.mount();
+  await tick();
+  assert.equal(p.asked.length, 1);
+  assert.equal(eyes.length, 0);
+});

@@ -162,7 +162,7 @@ function stoppedRow(row) {
   const action = row.kind === 'helper:unmerged' ? (snapshot ? null : click(pullNumber ? 'Merge #' + pullNumber : 'Merge pull request', 'Merged', () => act('pull.merge', {ticket:row.ticket, url:pull.url, head:pull.head})))
     : row.kind === 'helper:idle' ? (snapshot ? null : click('Remind', 'Message sent', say => nudgeHelper(row.ticket, NUDGE, say)))
     // ORCH-5709: the helper is gone with tasks open: the one Start button, as Continue (as startFailedRow's Try again)
-    : row.kind === 'helper:gone' ? (snapshot ? null : (t && startHost(t, key + '-continue', {label:'Continue', continueLabel:'Continue'})) || click('Continue', 'Helper started', say => startDirect({ticket:row.ticket}, say)))
+    : row.kind === 'helper:gone' ? (snapshot ? null : (t && startHost(t, key + '-continue', {label:'Continue', continueLabel:'Continue', whenSeen:true})) || click('Continue', 'Helper started', say => startDirect({ticket:row.ticket}, say)))
     : t ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':key + '-open'}, 'Open') : null;
   const link = row.kind === 'helper:unmerged' && /^https:\/\/github\.com\//.test(String(pull.url || '')) ? h('a', {href:pull.url, target:'_blank', rel:'noopener noreferrer'}, 'Pull request') : null;
   return blockedRow(key, 'stopped', clean(row.text), [t ? ticketLink(t) : clean(row.title), link ? [' · ', link] : null], action,
@@ -170,7 +170,7 @@ function stoppedRow(row) {
 }
 function startFailedRow(t, sf) {
   const key = 'start-failed-' + t.id;
-  const again = snapshot ? null : startHost(t, key + '-retry', {label:'Try again', continueLabel:'Try again'}) || button('Try again', 'outline sm', async () => {
+  const again = snapshot ? null : startHost(t, key + '-retry', {label:'Try again', continueLabel:'Try again', whenSeen:true}) || button('Try again', 'outline sm', async () => {
     if (changeUnavailable()) return;
     const say = result => window.orch.toast(result.ok ? 'Starting again' : changeError(result), result.ok ? 'ok' : 'error');
     const result = await startDirect({ticket:t.id}, say);
