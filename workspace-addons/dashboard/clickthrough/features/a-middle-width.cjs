@@ -45,11 +45,12 @@ module.exports = {
     const pages = [['#webhooks', '[data-wh-page] .wh-head', 'webhooks'], ['#tickets?layout=calendar', '.cal-page', 'calendar'],
       ['#tickets?layout=calendar&cal=week', '.cal-page', 'calendar-week'], ['#space/' + sid, '[data-key="space-head"]', 'space'],
       ['#space/' + sid + '/review', '[data-key="space-fold"]', 'space-review'], ['#pulse', '.pulse-ax', 'pulse'],
-      ['#settings/inbox', '.source-row', 'settings-inbox'], ['#settings/limits', '.settings-content', 'settings-limits'], ['#settings/rights', '.settings-content', 'settings-rights'],
-      ['#settings/workspace', '.settings-content', 'settings-workspace'], ['#settings/notify', '[data-key="set-quiet-from"]', 'settings-notify'], ['#settings/publish', '.settings-content', 'settings-publish']];
+      ['#settings/inbox', '.source-row', 'settings-inbox'], ['#settings/limits', '.settings-content', 'settings-limits'], ['#settings/rules', '.may-row', 'settings-rules'],
+      ['#settings/general', '[data-key="settings-folder-name"]', 'settings-general'], ['#settings/notify', '[data-key="set-quiet-from"]', 'settings-notify'], ['#settings/addons/relay', '[data-key="addon-detail-status"]', 'settings-addon']];
     for (const width of [768, 920, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1024 });
       for (const [hash, part, name] of pages) {
+        if (width === 920 && !/webhooks|calendar$|space|pulse|inbox|rules/.test(name)) continue;  // over the step: the pages with columns of their own
         await open(hash);
         const there = await page.locator(part).first().waitFor({ state: 'attached', timeout: 15000 }).then(() => true, () => false);
         if (!there) { bad.push(`${width} ${name}: ${part} did not show`); continue; }

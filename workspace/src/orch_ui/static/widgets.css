@@ -2239,6 +2239,14 @@ button.gtree-row:hover{background:var(--surface-2)}
  .cal-card{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"t t t" "s w d";gap:var(--s2) var(--s3);padding:var(--s3) var(--s4)}
  .cal-card-t{grid-area:t}.cal-card-s{grid-area:s}.cal-card-who{grid-area:w}.cal-card-due{grid-area:d}
 }
+/* A calendar with under 720 px of its own (a tablet, half a window, beside the Focus panel; ORCH-5421) is the phone's
+   list per day: seven day columns there are a few letters wide. */
+.cal-page{container-type:inline-size}
+@container (max-width:720px){
+ .cal-page .cal-body>.wide-only{display:none!important}
+ .cal-page .cal-body>.cal-phone{display:block!important}
+ .cal-page .cal-body{grid-template-columns:minmax(0,1fr);gap:0}
+}
 
 /* Panes: one framed surface split into columns by hairlines (a list, the main view, a side panel), each column
    scrolls on its own. Desktop: --pane-cols (list 248, main, side --panel-width) at --pane-height; under 900 px the
@@ -4124,7 +4132,7 @@ dialog.dialog.palette[open]{display:flex;flex-direction:column}
 .palette-q{flex:1;min-width:0;min-height:40px;border:0;background:transparent;color:var(--text);font-size:var(--fs-body);outline:none}
 .palette-q::placeholder{color:var(--text-faint)}
 .palette-esc{flex:none;border:0;background:transparent;padding:var(--s1);cursor:pointer;border-radius:var(--radius)}
-.palette-esc:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.palette-esc:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
 .palette-list{flex:1 1 auto;min-height:0;overflow:hidden auto;padding:var(--s1) var(--s2) var(--s2)}
 .palette-head{margin:var(--s2) var(--s2) var(--s1);font-size:var(--fs-meta);color:var(--text-muted)}
 .palette-row{display:flex;align-items:center;gap:var(--s2);min-height:36px;padding:var(--s1) var(--s2);border-radius:var(--radius);cursor:pointer;color:var(--text)}
@@ -4142,7 +4150,7 @@ dialog.dialog.palette[open]{display:flex;flex-direction:column}
 .addon-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3)}
 .addon-tile{display:flex;align-items:center;gap:var(--s3);min-width:0;min-height:72px;padding:var(--s3);border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface);color:var(--text);text-decoration:none}
 a.addon-tile:hover{border-color:var(--border-strong)}
-a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .addon-tile[hidden]{display:none}
 .addon-tile-ic{display:inline-grid;place-items:center;flex:none;width:40px;height:40px;border-radius:var(--radius);background:var(--brand-soft);color:var(--brand)}
 .addon-tile-text{display:grid;gap:2px;flex:1;min-width:0}
@@ -4220,7 +4228,7 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .may-name p{margin:2px 0 0}
 .may-would{color:var(--info);font-size:12px;line-height:16px}
 .may-ctl .segmented .btn.may-to{outline:1px dashed var(--info);outline-offset:-2px}
-@media(max-width:760px){
+@media(max-width:899px){
   .settings .settings-layout.set-layout{grid-template-columns:minmax(0,1fr);gap:16px}
   .settings .agent-card:not(:has(.def))>.btn{grid-column:3;grid-row:1}
   .settings .agent-card:has(.def)>.btn{grid-column:3;justify-self:end}
@@ -4233,6 +4241,22 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
   .settings .set-rail a:hover{background:none}
   .settings .set-rail a[aria-current=page]{background:none;border-bottom-color:var(--brand)}
 }
+body[data-live-narrow] .settings .settings-layout.set-layout{grid-template-columns:minmax(0,1fr);gap:16px}
+body[data-live-narrow] .settings .agent-card:not(:has(.def))>.btn{grid-column:3;grid-row:1}
+body[data-live-narrow] .settings .agent-card:has(.def)>.btn{grid-column:3;justify-self:end}
+body[data-live-narrow] .settings .card-row.ad-row{flex-wrap:wrap;gap:8px 12px}
+body[data-live-narrow] .settings .card-row.ad-row>.grow{flex:1 1 100%}
+body[data-live-narrow] .settings .card-row.ad-row>.btn{margin-right:auto}
+body[data-live-narrow] .settings .card-row.ad-row>.switch{margin-left:0}
+body[data-live-narrow] .settings .settings-nav.set-rail{position:static;flex-direction:row;gap:16px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}
+body[data-live-narrow] .settings .set-rail a{flex:none;min-height:44px;padding:8px 4px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:0}
+body[data-live-narrow] .settings .set-rail a:hover{background:none}
+body[data-live-narrow] .settings .set-rail a[aria-current=page]{background:none;border-bottom-color:var(--brand)}
+/* the list of parts and a row's choices need room of their own (ORCH-5421): with the menu beside them a 768 px window
+   left a Settings page 310 px */
+.settings-content:has(.may-row){container-type:inline-size}
+@container (max-width:560px){.may-row{grid-template-columns:minmax(0,1fr)}}
+.settings .card-row>.row:has(.copies-max){flex:none}
 @media(max-width:720px){.may-row{grid-template-columns:minmax(0,1fr)}.settings .card-row.name-row:has(>.switch) .set-ctl,.settings .card-row.name-row:has(>.switch)>.grow{flex:1 1 0}}
 
 /* Add-on list (ORCH-4319, the Marketplace: owner's pick B on ORCH-3575): Settings' Add-ons tab is one list of every
@@ -4346,7 +4370,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .item-view{display:block;max-width:100%;max-height:60vh;margin:0 auto;border-radius:var(--radius);object-fit:contain;background:var(--surface-3)}
 .item-words{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
 /* Settings > Inbox: one row per source; a line under it (.source-more) for a note. */
-.source-rows{display:grid;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
+.source-rows{container-type:inline-size;display:grid;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface)}
 .source-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;gap:var(--s2) var(--s3);align-items:center;padding:var(--s4)}
 .source-row+.source-row{border-top:1px solid var(--border)}
 .source-row>.ic{align-self:start;margin-top:2px;color:var(--text-muted)}
@@ -4357,7 +4381,7 @@ dialog.item-dialog{width:min(720px,calc(100% - 32px))}
 .source-row .source-more{grid-column:2/-1;display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);color:var(--text-muted);font-size:var(--fs-meta)}
 .source-row .source-more .ic{width:14px;height:14px}
 .source-row .source-more .progress{width:56px}
-@media(max-width:720px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}.source-row .source-level{flex-wrap:wrap}}
+@container (max-width:560px){.source-row{grid-template-columns:24px minmax(0,1fr)}.source-row .source-level,.source-row .source-switch{grid-column:2/-1}.source-row .source-level{flex-wrap:wrap}}
 /* Pulse (ORCH-4232, owner picked C2 on ORCH-3984, 15 Dec): one trace per ticket like the lines of a heart monitor.
    .pulse-row = label | trace | numbers. In the trace (.pulse-tr, UI.pulseTrace) a spike is a helper's step, a small dot
    above it a file written, the thin line under it (.pulse-base) the ticket's state over time, a mark a line that
@@ -4437,7 +4461,26 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .chip-row{display:flex;flex-wrap:wrap;gap:var(--s2);min-width:0}
 @media(max-width:1100px){.pulse{--pulse-l:184px;--pulse-r:184px}}
 @media(max-width:720px){.pulse-tools>.grow{display:none}.pulse-tools>.chip-row{flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:var(--s1)}.pulse-tools>.chip-row .chip-btn{flex:none;min-height:var(--touch)}.pulse-tools>.segmented{flex:1 1 0;min-width:0;flex-wrap:nowrap}.pulse-tools>.segmented .btn{flex:1 1 0;justify-content:center;min-height:var(--touch);padding-inline:var(--s2);white-space:nowrap}.pulse-tools>.btn{min-height:var(--touch)}}
-@media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}button.pulse-l,.pulse-go{min-height:var(--touch)}.pulse-tr .pulse-mark{top:0;height:100%;transform:translateX(-50%)}.pulse-tr .pulse-mark::after{top:75%}.pulse-tr .pulse-mark.is-needs::before{bottom:calc(25% + var(--s2))}.pulse-tr{height:var(--touch);margin-inline:var(--s3)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
+@media(max-width:720px){button.pulse-l,.pulse-go{min-height:var(--touch)}.since-line{font-size:var(--fs-body);line-height:20px}}
+/* the traces one under the other: beside two side columns a small page area leaves the times no room (ORCH-5421) */
+@media(max-width:899px){
+  .pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}
+  .pulse-row.is-head{display:none}
+  .pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}
+  .pulse-tr .pulse-mark{top:0;height:100%;transform:translateX(-50%)}
+  .pulse-tr .pulse-mark::after{top:75%}
+  .pulse-tr .pulse-mark.is-needs::before{bottom:calc(25% + var(--s2))}
+  .pulse-tr{height:var(--touch);margin-inline:var(--s3)}
+  .pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}
+}
+body[data-live-narrow] .pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}
+body[data-live-narrow] .pulse-row.is-head{display:none}
+body[data-live-narrow] .pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}
+body[data-live-narrow] .pulse-tr .pulse-mark{top:0;height:100%;transform:translateX(-50%)}
+body[data-live-narrow] .pulse-tr .pulse-mark::after{top:75%}
+body[data-live-narrow] .pulse-tr .pulse-mark.is-needs::before{bottom:calc(25% + var(--s2))}
+body[data-live-narrow] .pulse-tr{height:var(--touch);margin-inline:var(--s3)}
+body[data-live-narrow] .pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}
 /* Activity line (ORCH-4232): time, kind icon, ticket with its short title, one sentence, an end mark. Tiers: a person
    is stronger, a helper plain, orch and small updates step back, needs you in the warning colour. .is-fold = several
    lines of one helper folded into one. Built by UI.actRow; on a phone the sentence goes under time and ticket. */
@@ -4623,13 +4666,16 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .space-head-prog{width:calc(var(--s9)*3);flex:none}
 .space-head-acts{display:flex;align-items:center;gap:var(--s2);flex:none}
 .space-tabs{position:sticky;top:var(--topbar-height,0);z-index:15;background:var(--bg);flex-wrap:nowrap}
+.space-tabs a{flex:none;white-space:nowrap}
 /* ORCH-4412 (draft D on ORCH-4410): a Space's Review tab folds the head to one line (.space-fold: icon and name, the
    tabs, how far); the Work head's "3 questions wait for you" (.space-wait) and a waiting row's "Asks you" (.plan-ask) in
    quiet amber; the main Review's "In Spaces" block, one row per Space (.in-spaces-row, "3 waiting ›") */
 .space-fold{position:sticky;top:var(--topbar-height,0);z-index:15;display:flex;align-items:center;gap:var(--s5);background:var(--bg);border-bottom:1px solid var(--border)}
-.space-fold-name{display:inline-flex;align-items:center;gap:var(--s2);flex:none;color:var(--text);text-decoration:none;white-space:nowrap}
+.space-fold-name{display:inline-flex;align-items:center;gap:var(--s2);flex:0 1 auto;min-width:0;color:var(--text);text-decoration:none;white-space:nowrap}
+.space-fold-name>:first-child{flex:none}
+.space-fold-name strong{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .space-fold-name:hover strong{text-decoration:underline}
-.space-fold .space-tabs{position:static;flex:1;min-width:0;border-bottom:0;margin-bottom:-1px;background:none}
+.space-fold .space-tabs{position:static;flex:1 0 auto;border-bottom:0;margin-bottom:-1px;background:none}
 .space-fold-prog{flex:none}
 .space-head-main a.space-wait{display:inline-flex;align-items:center;gap:var(--s2);color:var(--warning)}
 .space-wait .sdot{--c:var(--warning)}
@@ -4817,17 +4863,32 @@ a.plan-ask:hover{text-decoration:underline}
 .space-notes-fold[open]>summary .meta{visibility:hidden}
 .space-notes-reads{margin:0;padding:0 var(--s4) var(--s4)}
 @media(min-width:1600px){.space-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:720px){
-  .space-grid{grid-template-columns:minmax(0,1fr)}
-  .space-fold{top:0;flex-wrap:wrap;gap:0 var(--s3)}
-  .space-fold-name{min-height:var(--touch)}
+/* A Space's head and its one-line Review head wrap in a small page area: the name keeps the first line (ORCH-5421) */
+@media(max-width:899px){
+  .space-fold{flex-wrap:wrap;gap:0 var(--s3)}
+  .space-fold-name{flex:1 1 0;min-height:var(--s7)}
   .space-fold-prog{margin-left:auto}
-  .space-fold .space-tabs{order:3;flex:1 1 100%}
-  .space-card{gap:var(--s3)}
+  .space-tabs{overflow-x:auto;scrollbar-width:none}
+  .space-fold .space-tabs{order:3;flex:1 1 100%;min-width:0}
   .space-head{flex-wrap:wrap;align-items:flex-start}
   .space-head-main{flex:1 1 calc(100% - var(--s7) - var(--s3))}
   .space-head-prog{width:auto;flex:1 1 0;order:3;align-self:center}
   .space-head-acts{order:4}
+}
+body[data-live-narrow] .space-fold{flex-wrap:wrap;gap:0 var(--s3)}
+body[data-live-narrow] .space-fold-name{flex:1 1 0;min-height:var(--s7)}
+body[data-live-narrow] .space-fold-prog{margin-left:auto}
+body[data-live-narrow] .space-tabs{overflow-x:auto;scrollbar-width:none}
+body[data-live-narrow] .space-fold .space-tabs{order:3;flex:1 1 100%;min-width:0}
+body[data-live-narrow] .space-head{flex-wrap:wrap;align-items:flex-start}
+body[data-live-narrow] .space-head-main{flex:1 1 calc(100% - var(--s7) - var(--s3))}
+body[data-live-narrow] .space-head-prog{width:auto;flex:1 1 0;order:3;align-self:center}
+body[data-live-narrow] .space-head-acts{order:4}
+@media(max-width:720px){
+  .space-grid{grid-template-columns:minmax(0,1fr)}
+  .space-fold{top:0}
+  .space-fold-name{min-height:var(--touch)}
+  .space-card{gap:var(--s3)}
   .space-goal{font-size:var(--fs-body);line-height:20px}
   .space-tabs{top:0;gap:var(--s5)}
   .space-tabs a{min-height:var(--touch)}
@@ -5151,7 +5212,7 @@ a.plan-ask:hover{text-decoration:underline}
 .wh-quote-more{justify-self:start}
 .wh-nowrap{white-space:nowrap}
 .wh-held h3{margin:0}
-.wh-list{display:grid;gap:var(--s3)}
+.wh-list{container-type:inline-size;display:grid;gap:var(--s3)}
 .wh-tools-r{flex-wrap:nowrap;min-width:0}
 .wh-tools-r>.btn{flex:none;white-space:nowrap}
 .wh-order{white-space:nowrap}
@@ -5163,12 +5224,9 @@ a.plan-ask:hover{text-decoration:underline}
 .wh-drawer{padding-bottom:var(--s2);border-top:1px solid var(--border)}
 .wh-more-row{padding:var(--s1) var(--s4) 0}
 .wh-none{margin:0;padding:var(--s3) var(--s4) var(--s1)}
-@media (max-width:720px){
+@container (max-width:720px){
   .wh-head{grid-template-columns:minmax(0,1fr)}
   .wh-acts{justify-content:flex-start;min-width:0}
-  .wh-tools-r{flex-basis:100%;flex-wrap:wrap}
-  .wh-order{flex:1}
-  .wh-tools-r>.input{flex-basis:100%}
   /* a call row of the list is two lines: what happened, then the time and the result */
   .wh-list .rlog-item>summary{grid-template-columns:var(--s4) auto minmax(0,1fr) var(--s4)}
   .wh-list .rlog-item>summary>.rlog-what{grid-column:2/4;grid-row:1}
@@ -5177,6 +5235,14 @@ a.plan-ask:hover{text-decoration:underline}
   .wh-list .rlog-item>summary>.chev{grid-column:4;grid-row:1}
   .wh-list .rlog-item>summary>.rlog-who{display:none}
 }
+@media(max-width:899px){
+  .wh-tools-r{flex-basis:100%;flex-wrap:wrap}
+  .wh-order{flex:1}
+  .wh-tools-r>.input{flex-basis:100%}
+}
+body[data-live-narrow] .wh-tools-r{flex-basis:100%;flex-wrap:wrap}
+body[data-live-narrow] .wh-order{flex:1}
+body[data-live-narrow] .wh-tools-r>.input{flex-basis:100%}
 /* Code check (ORCH-4453, owner pick A): a short code shown here to type elsewhere, and a field for the code that
    comes back, side by side; stacked on a phone. .code-show.is-spent = the code is used up. .list-group-h names a
    group of rows inside one card. */
