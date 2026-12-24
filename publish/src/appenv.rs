@@ -715,6 +715,58 @@ mod tests {
     }
 
     #[test]
+    fn a_key_is_read_as_raw_bytes_or_as_text() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("app-backup.key");
+        let put = |b: &[u8]| {
+            std::fs::write(&p, b).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+        };
+        let k: Key = std::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(0x80));
+        let text = crate::s3::hex(&k);
+        // an existing server: 32 raw bytes, read as they are and never rewritten
+        put(&k);
+        assert_eq!(key_file(&p, "backup key").unwrap(), k);
+        assert_eq!(std::fs::read(&p).unwrap(), k);
+        // the text form, as the installer writes it and as an admin pastes it back (a line end, capitals)
+        for form in [
+            text.clone(),
+            format!("{text}\n"),
+            format!("  {}\r\n", text.to_uppercase()),
+        ] {
+            put(form.as_bytes());
+            assert_eq!(key_file(&p, "backup key").unwrap(), k, "{form:?}");
+            assert_eq!(std::fs::read(&p).unwrap(), form.as_bytes(), "left as it is");
+        }
+        // anything else is refused, and the error says both forms
+        for bad in [
+            text[..62].to_string(),
+            format!("{text}00"),
+            format!("+{}", &text[1..]),
+            format!("{}zz", &text[2..]),
+            B64.encode(k),
+        ] {
+            put(bad.as_bytes());
+            let e = key_file(&p, "backup key").unwrap_err();
+            assert!(e.contains("64 hex characters"), "{bad:?}: {e}");
+            assert_eq!(std::fs::read(&p).unwrap(), bad.as_bytes(), "never replaced");
+        }
+    }
+
+    #[test]
+    fn a_new_key_is_made_as_text() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("etc/app-env.key");
+        let k = key_file(&p, "app variable key").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), crate::s3::hex(&k));
+        assert_eq!(key_file(&p, "app variable key").unwrap(), k);
+    }
+
+    #[test]
     fn env_files_are_per_start_and_dropped() {
         let d = tempfile::tempdir().unwrap();
         let cfg = Config::new(d.path().to_path_buf(), "t".into());
