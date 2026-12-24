@@ -3353,7 +3353,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             person = self._frame is None and tokenlogin.current(self, need_page=False)
             said = SIGNIN_MSG if person else self._refused_text(SIGNIN_MSG)
             return self._send(403, said.encode(), "text/plain; charset=utf-8")
-        with _update.click():  # no automatic update starts during a person's click (or right after it)
+        # no automatic update starts during a person's click (or right after it), and no full build of the state
+        with _update.click(), self.server.state_cache.clicking():
             return self._act_run(body, op_name, session)
 
     def _token_person(self, body):

@@ -41,6 +41,11 @@ MIN_GAP = 0.5
 # (A build that lands seconds late redraws the page under the person's next click; a click-through failed on that.)
 BUILD_SHARE = 0.25
 BUILD_BURST = 10.0
+# ORCH-5740: a full build takes the processor from the clicks, and each click made the one before it build again. No
+# build starts while a click is being answered; when clicks follow each other (the next within CLICK_ROW seconds)
+# it waits until none came for that long. Never longer than CLICK_MOST: other changes must reach the page too.
+CLICK_ROW = 2.0
+CLICK_MOST = 30.0
 # ORCH-3671: an open page nobody clicked on for IDLE_AFTER seconds (a tab left open overnight, a phone on the
 # table) gets IDLE_SHARE instead: on a workspace where helpers change files all the time the builds otherwise took
 # a quarter of a processor for hours. A changed ticket then waits for that build too (no quick copy in _changed),
@@ -164,6 +169,10 @@ class StateCache:
         self.credit_at = time.monotonic()  # when the budget was last filled up
         self.clicked = time.monotonic()  # a person's last action (active()), or the start (IDLE_AFTER)
         self.urgent = False  # a person clicked: the next build rests MIN_GAP only
+        self.clicks = 0  # clicks being answered now (clicking())
+        self.click_at = -CLICK_ROW  # when the last click began or was answered
+        self.in_row = False  # the last click came within CLICK_ROW of the one before it
+        self.changes: list = []  # the clicks' quick copies made since the running full build began (see _loop)
         self.wake = threading.Event()  # ends the builder's rest early (a click, close)
         # fingerprints of the last revisions served (ORCH-517): a poll that holds one of them gets only the change
         self.prints: OrderedDict[str, dict] = OrderedDict()
@@ -594,9 +603,10 @@ class StateCache:
                 # taken after the rest: a click's quick copy stored meanwhile is what this build replaces
                 self.dirty = False
                 gen = self.gen
+                self.changes = []
             began = time.monotonic()
             try:
-                self._store(*self._build(), gen=gen)
+                self._store_build(gen, *self._build())
             except Exception as e:  # noqa: BLE001 - keep the old copy; a later change or request tries again
                 with contextlib.suppress(
                     OSError, ValueError
@@ -610,6 +620,45 @@ class StateCache:
                     self.credit = self._credit() - (self.ended - began)
                     self.tried_began = began  # a request waiting after a rest goes on, also when this failed
                     self.stored.notify_all()
+
+    def _store_build(self, gen, state, sig, began):
+        """Store a full build. Clicks answered while it ran are put into it (ORCH-5740: it was thrown away, and while
+        somebody clicked on, no build ever landed); any other newer copy still wins."""
+        with self.patching:
+            with self.lock:
+                changes, moved = self.changes, self.gen - gen
+                self.changes = []
+            if moved and moved == len(changes):
+                for change in changes:
+                    state = change(state)
+                    if state is None:  # cannot be read just now: the next build (it is due) has it
+                        return
+                gen += moved
+            self._store(state, sig, began, gen=gen)
+
+    @contextlib.contextmanager
+    def clicking(self):
+        """Around the answer to a person's click: no full build starts meanwhile (CLICK_ROW)."""
+        with self.lock:
+            now = time.monotonic()
+            self.in_row = self.clicks > 0 or now - self.click_at < CLICK_ROW
+            self.clicks, self.click_at = self.clicks + 1, now
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.clicks, self.click_at = self.clicks - 1, time.monotonic()
+            self.wake.set()
+
+    def _click_rest(self, since: float) -> float:
+        """(with the lock held) Seconds a build that is due since `since` still leaves to the clicks."""
+        if self.rest_since is not None:  # a request (it can be the click itself) waits for this build
+            return 0.0
+        now = time.monotonic()
+        left = since + CLICK_MOST - now
+        if self.clicks:
+            return left
+        return min(left, self.click_at + CLICK_ROW - now) if self.in_row else 0.0
 
     def active(self):
         """A person acted on a page (any click the server takes): the builds go back to BUILD_SHARE, and a
@@ -636,11 +685,12 @@ class StateCache:
 
     def _rest(self):
         """The pause before a background build: MIN_GAP, and until the budget is back at zero unless a person
-        clicked."""
+        clicked. Clicks go first (_click_rest)."""
+        since = time.monotonic()
         while True:
             with self.lock:
                 owed = 0.0 if self.urgent else max(0.0, -self._credit() / self._share(time.monotonic()))
-                rest = max(MIN_GAP - (time.monotonic() - self.ended), owed)
+                rest = max(MIN_GAP - (time.monotonic() - self.ended), owed, self._click_rest(since))
                 self.wake.clear()
                 if rest <= 0 or self.closed:
                     self.urgent = False
@@ -654,6 +704,8 @@ class StateCache:
         with self.patching:
             state = change(self.get()[0])
             if state is not None:
+                with self.lock:
+                    self.changes.append(change)
                 self.quick(state)
             return state
 
