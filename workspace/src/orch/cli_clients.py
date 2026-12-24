@@ -1004,6 +1004,12 @@ def _env_text(r: dict, did: str) -> str:
     now = f"{r['name']} has " + (", ".join(names) if names else "no variables") + "."
     if r.get("status") == "running":
         now += " It restarted and uses them now."
+    elif did and r.get("status") == "failed":  # the restart did not pass its health check (ORCH-5610)
+        now += (
+            f" It did not start after the change and is down now. Set the variables it needs"
+            f" (orch publish env set {r['name']} NAME), then start it: orch publish restart {r['name']}."
+            " Its log shows when you deploy it again: orch publish app <folder>."
+        )
     elif did and r.get("status"):
         now += f" It is {r['status']}: they apply when it starts."
     return f"{did} {now}".strip()
