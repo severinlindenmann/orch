@@ -200,7 +200,7 @@ async fn an_old_file_without_a_row_is_removed_and_the_others_stay() {
     let now = std::time::SystemTime::now();
     // just written: an upload may be about to store the row
     assert_eq!(orch_relay::sweep_leftover_files(&t.app, now), (0, 0));
-    let later = now + std::time::Duration::from_secs(2 * 3600);
+    let later = now + std::time::Duration::from_secs(25 * 3600);
     assert_eq!(orch_relay::sweep_leftover_files(&t.app, later), (3, 18));
     assert!(blobs.join("b_kept").exists() && mac.join("mb_kept").exists());
     assert!(blobs.join("a_folder").exists());

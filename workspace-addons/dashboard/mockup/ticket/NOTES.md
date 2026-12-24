@@ -395,3 +395,8 @@ it.": no link, no status of a ticket here with the same key, no "not found", no 
   the Review card's More and Files › What is included. A long word (a file name, a link) wraps inside the answer card. A
   ticket with two waits names both in its status line: "Waits until 1 May 2031, 08:00, or starts when ORCH-12 is Done."
   Click-throughs: `l-phone-menus`, `a-files-about-menu`, `a-ticket-answer-long-word`, `a-ticket-two-waits`.
+
+## One chat (ORCH-4701, owner picked draft C)
+
+- `ticket-chat.html`: the ticket with its chat beside it; the line under the panel's head says it follows the page.
+- `ticket-chat-others.html`: Other chats with the filter. `ticket-chat-held.html`: words not sent yet hold the chat. `ticket-chat-question.html`: the card asks, the chat only says so.

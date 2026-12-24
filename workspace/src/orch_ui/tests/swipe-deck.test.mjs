@@ -991,6 +991,12 @@ test('ORCH-3775: results count in plain words (no yes-word), one line per kind o
   assert.doesNotMatch(host.querySelector('.swipe-done').textContent, /approv/i);
   assert.ok(noBtn);
 });
+test('ORCH-5634: a result closed with Close it counts as closed, never as "looks good"; a draft keeps its word', async () => {
+  const {host, okBtn} = deck([check('a'), draft('b')]);
+  okBtn.click(); await wait(160);
+  host.querySelector('.swipe-act.ok').click(); await wait(160);
+  assert.deepEqual(tallyLines(host), ['1 looks good', '1 closed']);
+});
 test('ORCH-3775: the finish card words of widgets.js hold no yes-word', () => {
   const src = readFileSync(new URL('../static/widgets.js', import.meta.url), 'utf8');
   const start = src.indexOf(' const TALLY='), end = src.indexOf(' /* drag */', start);

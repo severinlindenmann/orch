@@ -257,6 +257,39 @@ async fn sign_in(t: &T, p: &Person) -> String {
     pair(&set)
 }
 
+/// ORCH-5033: the "new browser" push goes out on its own: a stalled connection to Apple never holds the sign-in answer.
+#[tokio::test]
+async fn the_sign_in_answer_does_not_wait_for_the_pushes() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Ada", rights(&[(&a, "member")])).await;
+    for tok in ["tok1", "tok2"] {
+        let ph = t.pair_phone(&[&a]).await;
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE phones SET person_id=?1, apns_token=?2 WHERE id=?3",
+                [&p.id, tok, &ph.0],
+            )
+            .unwrap();
+    }
+    let s = app_start(&t).await;
+    let code = pages(&t, &s, &p).await;
+    let stall = std::time::Duration::from_secs(8);
+    *t.push.delay.lock().unwrap() = Some(stall);
+    let t0 = std::time::Instant::now();
+    let r = finish(&t, &s, &code, &s.verifier, Some(&s.flow_cookie)).await;
+    assert_eq!(r.status(), 200);
+    assert!(t0.elapsed() < stall, "waited {:?}", t0.elapsed());
+    // both phones are told, neither waits for the other
+    while t.push.sent.lock().unwrap().len() < 2 {
+        assert!(t0.elapsed() < stall, "one phone waited for the other");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 async fn reach(t: &T, cookie: &str) -> (u16, Vec<String>) {
     let r = app_req(t, reqwest::Method::GET, "/app/me", Some(cookie))
         .send()
@@ -996,6 +1029,87 @@ async fn sign_out_by_the_browser_the_admin_or_a_reset_ends_the_session_at_once()
         .unwrap()
         .iter()
         .any(|i| i["kind"] == "web_signout"));
+}
+
+/// ORCH-5034: every way a browser is signed out wakes a workspace waiting on its inbox at once.
+#[tokio::test]
+async fn signing_a_browser_out_wakes_the_waiting_inbox() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Finn", rights(&[(&a, "member")])).await;
+    let mut late = vec![];
+    for step in [
+        "signs out",
+        "signs out everywhere",
+        "is signed out by the admin",
+        "has browsers turned off",
+        "is reset by the admin",
+    ] {
+        let ck = sign_in(&t, &p).await;
+        let dev = device_of(&t, &p.id);
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM messages WHERE type='refresh-hint'", [])
+            .unwrap();
+        let req = t
+            .http
+            .get(format!("{}/v1/inbox?wait=6", t.base))
+            .header("X-Orch-Workspace", &a.id)
+            .header("Authorization", format!("Bearer {}", a.token));
+        let t0 = std::time::Instant::now();
+        let poll = tokio::spawn(async move {
+            let v: Value = req.send().await.unwrap().json().await.unwrap();
+            (t0.elapsed().as_secs_f64(), v)
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let status = match step {
+            "signs out" | "signs out everywhere" => {
+                let path = if step == "signs out" {
+                    "/app/signout"
+                } else {
+                    "/app/signout-all"
+                };
+                app_req(&t, reqwest::Method::POST, path, Some(&ck))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16()
+            }
+            "is signed out by the admin" => {
+                let path = format!("/admin/api/browsers/{dev}/signout");
+                t.admin_json("POST", &path, None).await.0
+            }
+            "is reset by the admin" => {
+                let path = format!("/admin/api/people/{}/reset", p.id);
+                t.admin_json("POST", &path, None).await.0
+            }
+            _ => {
+                let path = format!("/admin/api/people/{}", p.id);
+                t.admin_json("PATCH", &path, Some(json!({"devices": false})))
+                    .await
+                    .0
+            }
+        };
+        assert!((200..300).contains(&status), "{step}: {status}");
+        let (secs, v) = poll.await.unwrap();
+        assert!(
+            v["items"].to_string().contains("refresh-hint"),
+            "a browser {step}: the workspace is told to refresh: {v}"
+        );
+        if secs > 3.0 {
+            late.push(format!("{step}: after {secs:.1} s"));
+        }
+        if step == "has browsers turned off" {
+            let path = format!("/admin/api/people/{}", p.id);
+            t.admin_json("PATCH", &path, Some(json!({"devices": true})))
+                .await;
+        }
+    }
+    assert!(late.is_empty(), "the inbox was not woken: {late:?}");
 }
 
 /// ORCH-4141: "This is a shared computer" in Settings. On: the cookie ends with the browser and the session with the
