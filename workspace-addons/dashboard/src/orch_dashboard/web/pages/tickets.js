@@ -350,9 +350,10 @@ function groupParts(group) {
 }
 // A line starts folded, except one with a wait that cannot end; the person's own click then stays. A search opens all.
 const partClicks = new Map();
-const partFolded = p => String(ticketSearch).trim() ? searchFolds.has(p.id) : partClicks.has(p.id) ? partClicks.get(p.id) : !p.note || !p.warn;
+const partKey = p => savedView() + '|' + p.id;  // each view has its own folds; the Built chip shows its tickets at once
+const partFolded = p => String(ticketSearch).trim() ? searchFolds.has(p.id) : partClicks.has(partKey(p)) ? partClicks.get(partKey(p)) : savedView() === 'built' ? false : !p.note || !p.warn;
 function togglePart(p) {
-  if (!String(ticketSearch).trim()) partClicks.set(p.id, !partFolded(p));
+  if (!String(ticketSearch).trim()) partClicks.set(partKey(p), !partFolded(p));
   else if (!searchFolds.delete(p.id)) searchFolds.add(p.id);
   render();
 }

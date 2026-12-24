@@ -59,7 +59,8 @@ module.exports = {
       const says = await n(id);
       await k('view-chip-' + id).click();
       await page.waitForFunction(x => document.querySelector(`[data-key="view-chip-${x}"]`)?.getAttribute('aria-current') === 'true', id, { timeout: 5000 });
-      if (says <= 20) must(await rows() === says, `the chip ${id} says ${says}, the list shows ${await rows()}`);
+      for (let i = 0; i < 20 && await rows() !== says; i++) await page.waitForTimeout(250);  // the list redraws after the chip
+      must(await rows() === says, `the chip ${id} says ${says}, the list shows ${await rows()}`);
       if (id === 'built') must(await k('tree-' + built).count() === 1, 'the Built chip does not show the built ticket');
       if (id === 'quiet') must(await k('tree-' + old).count() === 1, 'the ticket nobody touched for months is not under Quiet for a week');
     }

@@ -91,6 +91,18 @@ test('a click on the Built chip shows its tickets, not a folded line', () => {
   const c = ctx(LIST, HELD, '#tickets?view=built');
   assert.ok(byKey(c.ticketTable(c.filteredTickets()), 'tree-2'));
 });
+test('the Built chip shows its tickets also when some still need a look, and a fold under All stays there', () => {
+  const look = {...HELD, counts:{needs_you:{tickets:['3']}}};
+  let table, c = ctx(LIST, look);
+  c.toggleGroup('built');
+  table = c.ticketTable(c.filteredTickets());
+  assert.ok(!byKey(table, 'tree-3'), 'under All the line is folded');
+  c = ctx(LIST, look, '#tickets?view=built');
+  table = c.ticketTable(c.filteredTickets());
+  assert.ok(byKey(table, 'tree-2') && byKey(table, 'tree-3'));
+  byKey(table, 'part-toggle-built:look').listeners.click();
+  assert.ok(!byKey(c.ticketTable(c.filteredTickets()), 'tree-3'), 'a click folds it');
+});
 test('Waiting: one folded line per reason with its number; a wait that cannot end stands open in the warning colour', () => {
   const c = ctx(LIST, HELD);
   const table = c.ticketTable(c.filteredTickets());
