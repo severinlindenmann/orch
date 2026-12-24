@@ -192,11 +192,14 @@ def test_a_start_keeps_the_account_that_opened_on_its_run(proj, gen, asker, monk
     )
     gen("--silent 1")
     tid = _new(proj)
-    asker(ANSWER)
+    asker({**ANSWER, "tell": "s-1"})
     r = runs.start(proj, tid, "agent:automation")
     assert "Could not start on second: it did not answer in time." in r["notes"]
     rec = runs.read(proj, tid)
     assert rec["subscription"] == SUBS[1]
+    (told,) = [json.loads(x) for x in (proj / "began.txt").read_text().splitlines()]
+    assert told["account"] == "TEAMCO" and told["key"] == SUBS[1]["key"]  # ORCH-5433: what the run uses
+    assert told["why"] == "Could not start on second: it did not answer in time."
     _wait(proj, tid)
 
 
