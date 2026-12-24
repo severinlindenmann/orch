@@ -381,19 +381,19 @@ function pulsePage() {
   pulseTrim(now);
   const win = pulseUi.list.filter(e => e.t >= from && e.t <= now + 60000);
   // a ticket that asks in a Space is "Needs you" in the traces too; its question waits in that Space's Review
-  const needs = pulseNeedsItems(), spaces = pulseSpaces(), needsIds = new Set([...needs, ...spaces.flatMap(x => pulseNeedsItems(x.space.id))].map(i => i.ticket));
+  const needs = pulseNeedsItems(), spaces = pulseSpaces(), asks = [...needs, ...spaces.flatMap(x => pulseNeedsItems(x.space.id))], needsIds = new Set(asks.map(i => i.ticket));
   const head = heading(PULSE_NAME, 'What happens in your workspace, live.', {});
   if (snapshot) return fragment(head, window.UI.pageNotice({what:'Not in a shared copy.', still:'Open the dashboard on the computer to see what happens live.'}));
   const notice = pulseUi.state === 'offline' ? window.UI.pageNotice({what:'Not live.', still:'Trying again… Your tickets and helpers keep working.',
     action:h('button', {type:'button', className:'btn primary sm', 'data-pulse':'retry', 'data-key':'pulse-retry'}, 'Try again')}) : null;
   if (pulseUi.state === 'loading' && !pulseUi.list.length) return fragment(head, notice, window.UI.state({kind:'loading'}));
-  const since = pulseSince(pulseUi.list, pulseSeen() || now - 60 * PULSE_MIN, {questions:needs.filter(i => i.question).length, results:needs.filter(i => !i.question).length}, now);
+  const since = pulseSince(pulseUi.list, pulseSeen() || now - 60 * PULSE_MIN, {questions:asks.filter(i => i.question).length, results:asks.filter(i => !i.question).length}, now);
   const sinceLine = h('p', {className:'since-line', 'data-key':'pulse-since', role:'status'}, window.UI.statusIcon(since.tone), h('span', {}, since.text));
-  if (!pulseUi.list.length && !needs.length && !spaces.length && pulseUi.state === 'live') {
+  if (!pulseUi.list.length && !asks.length && !spaces.length && pulseUi.state === 'live') {
     return fragment(head, sinceLine, window.UI.pageEmpty({title:'All quiet', text:'No helper worked in the last 3 hours and nothing waits for you. New lines show up here by themselves.', dataKey:'pulse-empty'}));
   }
   pulseUi.fresh.clear();
-  return fragment(head, notice, sinceLine, pulseNeedsCard(needs, spaces), pulseTools(pulseCounts(win, needs.length)), pulseMonitor(win, from, now, needsIds));
+  return fragment(head, notice, sinceLine, pulseNeedsCard(needs, spaces), pulseTools(pulseCounts(win, asks.length)), pulseMonitor(win, from, now, needsIds));
 }
 // one click handler for the page (the page is drawn again often; a node's own listener would be lost)
 globalThis.document?.addEventListener?.('click', ev => {

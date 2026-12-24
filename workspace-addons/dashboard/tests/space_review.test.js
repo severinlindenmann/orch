@@ -138,6 +138,20 @@ test('ORCH-5456 Pulse: questions that wait only in Spaces are one row per Space,
   assert.match(text(none.pulseNeedsCard(none.pulseNeedsItems(), vm.runInContext('pulseSpaces()', none))), /Nothing needs you now\./);
 });
 
+test('ORCH-5456 Pulse: the line above the card and the "Needs you" chip count what waits in the Spaces too', () => {
+  const c = ctxWith(['pages/pulse.js'], ONLY_SPACES());
+  c.needsList = () => ROWS.filter(r => r.ticket !== 't_tax001');
+  c.window.UI = {...c.window.UI, statusIcon:() => null, pageNotice:() => null, pageEmpty:o => h('div', {'data-key':o.dataKey}, o.title), state:() => null};
+  let since = null, chip = null;
+  Object.assign(c, {pulseTools:n => { chip = n.needs; return null; }, pulseMonitor:() => null});
+  vm.runInContext('pulseUi.state = "live"', c);
+  const page = c.pulsePage();
+  since = text(byKey(page, 'pulse-since'));
+  assert.match(since, /3 questions wait for you and 1 result is ready to check/);
+  assert.equal(chip, 4);
+  assert.equal(byKey(page, 'pulse-empty'), undefined, 'not "All quiet" while Spaces wait');
+});
+
 test('ORCH-5456 the wall: its needs-you tiles and its number hold the Space tickets too', () => {
   const c = ctxWith(['pages/livewall.js']);
   assert.deepEqual(JSON.parse(JSON.stringify(c.liveWallNeeds().map(n => n.id))).sort(), ['t_fly001', 't_hos001', 't_old001', 't_rep001', 't_tax001']);
