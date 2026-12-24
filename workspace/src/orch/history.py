@@ -135,7 +135,7 @@ def _digest(kind: str, obj) -> str | None:
             orig, obj = obj, {k: obj.get(k) for k in _ANSWER_MARK}
             # Review stack (RULE A): bound only when present, so an answer without them keeps its digest;
             # decision.replaced_by changes later (a newer answer) and is never part of the binding
-            for k in ("decision", "card", "shown"):
+            for k in ("decision", "card", "shown", "previewed"):
                 v = orig.get(k)
                 if k == "decision" and isinstance(v, dict):
                     v = {a: b for a, b in v.items() if a != "replaced_by"} or None

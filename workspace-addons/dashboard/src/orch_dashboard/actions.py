@@ -32,6 +32,7 @@ from .mobile import (
     MOBILE_STDIN_OPS,
     OWNER_ONLY_OPS,
     WEB_APP_OWNER_ONLY,
+    forget_webhooks,
 )
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
@@ -3813,6 +3814,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if r.returncode == 0:
         if op.startswith("look."):
             look_forget(root)
+        if op == "webhook.off":
+            forget_webhooks()
         if op in (
             "link.extend",
             "link.stop",

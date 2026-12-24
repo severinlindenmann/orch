@@ -300,16 +300,34 @@ function liveWallBand(id, title, empty, list, ui, many) {
 // looks its ticket up in the whole list (at 10,000 tickets a second read per paint made the page a third slower,
 // perf check of ORCH-2149).
 let liveWallNeedsMemo = null;
+// the Spaces that wait ([{space, n}], pages/home.js spacesWaiting); none on a page without it
+function liveWallSpaces() {
+  try { return typeof spacesWaiting === 'function' ? array(spacesWaiting()) : []; } catch (e) { return []; }
+}
+// The wall's needs-you number: the main Review's (needsYouTotal) plus what waits in the Spaces (ORCH-5456). The
+// Spaces' part is read with the list below, once per page state.
+function liveWallNeedTotal() {
+  liveWallNeeds();
+  const m = liveWallNeedsMemo, st = typeof state === 'object' ? state : null;
+  const inSpaces = m && st && m.state === st ? m.inSpaces : liveWallSpaces().reduce((k, x) => k + x.n, 0);
+  return (typeof needsYouTotal === 'function' ? needsYouTotal() || 0 : 0) + inSpaces;
+}
 function liveWallNeeds() {
   if (typeof needsToday !== 'function' || typeof ticketOf !== 'function') return [];
   const st = typeof state === 'object' ? state : null, m = liveWallNeedsMemo;
-  if (st && m && m.state === st && m.tickets === st.tickets && m.needs === st.needs && m.counts === st.counts && m.runs === st.runs) return m.list;
-  let n;
-  try { n = needsToday(); } catch (e) { return []; }
-  const ids = [...array(n.askedItems).map(i => i.ticket), ...array(n.review).map(t => t.id), ...array(n.failed).map(([t]) => t.id)];
+  if (st && m && m.state === st && m.tickets === st.tickets && m.needs === st.needs && m.counts === st.counts && m.runs === st.runs && m.spaces === st.spaces) return m.list;
+  // ORCH-5456: the wall is the whole workspace, so also what waits in each Space's own Review (needsToday of a Space)
+  let ids;
+  const spaces = liveWallSpaces();
+  try {
+    ids = ['', ...spaces.map(x => x.space.id)].flatMap(scope => {
+      const n = needsToday(scope);
+      return [...array(n.askedItems).map(i => i.ticket), ...array(n.review).map(t => t.id), ...array(n.failed).map(([t]) => t.id)];
+    });
+  } catch (e) { return []; }
   const list = [...new Set(ids)].map(ticketOf).filter(Boolean).map(t => ({id:t.id, key:t.key || '', title:t.title || '',
     word:t.status === 'review' ? 'Review' : t.waiting_on?.start === true && !array(t.questions).some(q => q && q.answer == null) ? 'Could not start' : 'Needs you'}));
-  if (st) liveWallNeedsMemo = {state:st, tickets:st.tickets, needs:st.needs, counts:st.counts, runs:st.runs, list};
+  if (st) liveWallNeedsMemo = {state:st, tickets:st.tickets, needs:st.needs, counts:st.counts, runs:st.runs, spaces:st.spaces, list, inSpaces:spaces.reduce((k, x) => k + x.n, 0)};
   return list;
 }
 // One of the master's states (kit UI.state via stateNote) under the filter; its button is caught by the click below.
@@ -325,7 +343,7 @@ function liveWallHead() {
   // the header and the session total count the sessions (the header never says less than the needs-you number)
   const ready = !!window.LiveSessions?.ready, sessions = window.LiveSessions?.list || [];
   return h('div', {className:'wall-sum', 'data-key':'wall-sum'},
-    h('p', {className:'wall-hero', 'data-key':'wall-hero', role:'status'}, liveWallSummary(sessions, typeof needsYouTotal === 'function' ? needsYouTotal() : 0,
+    h('p', {className:'wall-hero', 'data-key':'wall-hero', role:'status'}, liveWallSummary(sessions, liveWallNeedTotal(),
       ready ? liveWallWithNeeds(sessions, liveWallNeeds()).filter(liveWallAsks).length : null, state?.counts?.working).map(p => h('span', {className:'wall-st', 'data-s':p.s || null},
       p.s ? h('span', {className:'wall-sym', 'aria-hidden':'true'}, LIVE_WALL_SYM[p.s]) : null, p.text))),
     // no "0 sessions" while the list is still being read

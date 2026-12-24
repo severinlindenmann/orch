@@ -497,7 +497,7 @@ def cmd_dry_run(args, root: Path) -> int:
         history=store.series(root, targets.TREND_WINDOW_S),
         orch_disk=od.id if od else None,
     )
-    from .judge import met, pick
+    from .judge import met_all, pick, readings
 
     out = []
     all_rules, _ = store.all_rules(root)
@@ -505,8 +505,8 @@ def cmd_dry_run(args, root: Path) -> int:
         if args.id and r["id"] != args.id:
             continue
         for tg in targets.build(r, ctx):
-            v = tg["values"].get(r["when"]["metric"])
-            hit = v is not None and met(r["when"], v)
+            v, second = readings(r["when"], tg["values"])
+            hit = met_all(r["when"], v, second)
             would = None
             if hit:
                 if r["then"]["do"] == "stop":
@@ -631,6 +631,11 @@ def _run_proposal(args, root: Path, verb: str, target: str, who: str) -> int:
     from . import owned, sample
 
     smp = sample.take()
+    if verb == "stop" and not smp.procs_ok:  # unknown is not "they ended": the suggestion stays open
+        raise Refused(
+            "The list of running programs could not be read just now, so nothing was stopped. "
+            f"Try again in a moment: orch monitor stop {target}"
+        )
     runs_now = owned.live_runs(root)
     helper_pids = {p for r in runs_now for p in r["roots"]} | owned.ancestors(os.getpid(), smp.procs)
     try:
