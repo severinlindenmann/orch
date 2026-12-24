@@ -3235,9 +3235,11 @@ function ticketStartWhenCard(t) {
   }
   if (['done', 'dropped'].includes(t.status)) return waits;
   // ORCH-5470: a wait on another workspace's ticket with the same key is not a wait on this one
-  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && !o.waiting_on.workspace && (startWhenSame(t, o.waiting_on.ref)));
+  // ORCH-5705: any of its waits, not only the one shown as waiting_on
+  const onThis = o => window.DashHelpers.waitsOf(o).find(w => w.kind === 'ticket' && !w.workspace && startWhenSame(t, w.ref));
+  const next = tickets().filter(o => o && onThis(o));
   if (!next.length) return waits;
-  const words = [...new Set(next.map(o => startWhenEvent(o.waiting_on).replace(/^is /, '')))].join(' or ');
+  const words = [...new Set(next.map(o => startWhenEvent(onThis(o)).replace(/^is /, '')))].join(' or ');
   const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
   const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
     h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
@@ -3324,7 +3326,7 @@ function ticketActionsMenu(t, run) {
     // (Esc or Close gives the keyboard back to the Actions button, the item itself is folded away by then)
     ticketMenuItem('cards', 'Properties', e => railToggle(t, railOpen.id !== t.id, e?.currentTarget?.closest?.('details')?.querySelector('summary')), 'props-open-' + t.id,
       {className:'menu-item narrow-only', 'aria-haspopup':'dialog', 'aria-expanded':String(railOpen.id === t.id), 'aria-controls':'ticket-rail-' + t.id}, n ? h('span', {className:'chip'}, String(n)) : null)].filter(Boolean);
-  return h('details', {className:'menu ticket-actions', 'data-key':'ticket-menu-' + t.id},
+  return h('details', {className:'menu menu-layer ticket-actions', 'data-key':'ticket-menu-' + t.id},
     h('summary', {className:'btn outline sm', 'aria-haspopup':'menu', 'data-key':'ticket-actions-' + t.id}, 'Actions', iconEl('chevron-down')),
     h('div', {className:'menu-pop menu-pop-wide ticket-actions-pop', role:'menu', 'aria-label':'Ticket actions'},
       h('div', {className:'grid-2'},

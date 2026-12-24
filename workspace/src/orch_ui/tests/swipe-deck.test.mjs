@@ -596,6 +596,7 @@ test('decision first: You decide, If you wait and What matters lead the card; li
   assert.equal(card.children.indexOf(box), card.children.indexOf(head) + 1, 'the facts come right under the decision');
   const more = card.querySelector('.swipe-more');
   assert.ok(more, 'one More menu');
+  assert.ok(more.matches('.menu.menu-layer') && more.querySelector('.menu-pop'), 'it opens in the top layer, inside the screen (ORCH-5705)');
   assert.deepEqual(more.querySelectorAll('.menu-item').map(words).map(s => s.trim()), ['Mockup', 'Open']);
   assert.equal(card.querySelector('.swipe-foot-row').children.filter(x => x.tag === 'a').length, 0, 'no loose link buttons');
   assert.ok(host.querySelector('.swipe-act.ok'), 'the answers stay in the bar');
