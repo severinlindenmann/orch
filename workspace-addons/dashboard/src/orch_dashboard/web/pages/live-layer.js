@@ -467,7 +467,7 @@ function liveLayerSession(key) {
     const running = live ? ['working', 'needs-you', 'idle'].includes(live.status) && x.kind !== 'terminal' : !!state.runs?.[x.id]?.running;
     // ORCH-817: an ended helper without a ticket (Manager, empty or chat helper) keeps its pane: Start again and History
     const quiet = live?.status === 'idle' && x.kind !== 'terminal' && window.UI?.helperPill && typeof liveQuietWord === 'function' ? window.UI.helperPill('idle', liveQuietWord(live.idle_seconds)) : null;
-    return {pill:quiet, key:'', id:x.id, title:clean(x.title) || 'Session', live, kind:x.kind, running, ended:!running && x.kind !== 'terminal' && (x.open !== true || (!!window.LiveSessions?.ready && !live))};
+    return {pill:quiet, key:'', id:x.id, title:clean(x.title) || 'Session', live, kind:x.kind, number:x.number, running, ended:!running && x.kind !== 'terminal' && (x.open !== true || (!!window.LiveSessions?.ready && !live))};
   }
   const run = state.runs?.[t.id], live = window.LiveSessions?.get(t.id) || null;
   const own = run?.running && window.DashHelpers?.helperState ? window.DashHelpers.helperState(run, t) : null;
@@ -868,15 +868,18 @@ function liveEndedBody(sess, label) {
   return h('div', {className:'live-ended'},
     h('h3', {}, label + ' has ended'),
     h('p', {className:'meta'}, 'Its conversation is kept. Continue where it stopped, or reopen an earlier conversation.'),
-    h('div', {className:'row'}, h('button', {type:'button', className:'btn outline sm', 'data-live-again':sess.kind, 'data-key':'live-start-again'}, 'Continue')),
+    h('div', {className:'row'}, h('button', {type:'button', className:'btn outline sm', 'data-live-again':sess.kind, 'data-session':sess.id, 'data-key':'live-start-again'}, 'Continue')),
     typeof liveHistBody === 'function' ? liveHistBody(sess) : null);
 }
-async function liveStartAgain(kind, b) {
+// ORCH-5536: Continue on Empty helper 2 and up names it by its id, as End does (liveEndSessionArgs); the kind alone
+// is number 1.
+async function liveStartAgain(kind, b, id = b?.dataset?.session) {
+  const sess = array(state?.sessions).find(o => o && o.id === id) || {};
   if (b) b.disabled = true;
-  const r = await act('session.new', {kind}, {quiet:true});
+  const r = await act('session.new', liveEndSessionArgs(kind, sess), {quiet:true});
   if (b) b.disabled = false;
   if (r.ok) window.orch?.toast?.('It goes on with the same conversation.', 'ok');
-  else (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not start it again.', () => liveStartAgain(kind));
+  else (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not start it again.', () => liveStartAgain(kind, null, id));
 }
 document.addEventListener('click', e => {
   const b = e.target.closest?.('#live-dock [data-live-again]');

@@ -329,3 +329,45 @@ def test_a_restart_that_finds_the_ticket_taken_starts_without_it(proj, fake_star
     d = sessions.new(proj, "empty", "human:t", mode="full")
     assert any("without a ticket" in n for n in d["notes"])
     assert "bound_to" not in tickets.load(proj, s["id"]) and d["bound"] is None
+
+
+# ---------------------------------------------------------------- ORCH-5536: number 2 is named, never number 1
+
+
+def test_a_new_mode_by_its_id_restarts_only_that_empty_helper(proj, fake_start):
+    one = sessions.new(proj, "empty", "human:t")
+    two = sessions.new(proj, "empty", "human:t", another=True)
+    run_one = runs.read(proj, one["id"])["run"]
+    kind, number = sessions.find(proj, two["id"])  # what `orch session new <id> --permission-mode` names
+    assert (kind, number) == ("empty", 2)
+    d = sessions.new(proj, kind, "human:t", mode="ask", person=True, number=number)
+    assert d["id"] == two["id"] and d["started"] and d["number"] == 2
+    assert runs.read(proj, one["id"])["run"] == run_one  # number 1 was left alone
+    assert [tid for tid, _ in fake_start] == [one["id"], two["id"], two["id"]]
+
+
+def test_the_next_step_names_the_number(proj, run, fake_start, monkeypatch):
+    work = _work(proj)
+    tickets.ensure_session(proj, "empty", "human:t", 2)
+    with pytest.raises(Refused, match=r"Open it first: orch session new empty 2$"):
+        sessions.bind(proj, "empty", 2, work, "human:t")
+    with pytest.raises(Refused, match=r"Open it first: orch session new empty$"):
+        sessions.bind(proj, "empty", None, work, "human:t")
+    with pytest.raises(Refused, match=r"orch session end terminal 2$"):
+        sessions.interrupt(proj, "terminal", 2)
+    with pytest.raises(Refused, match=r"orch session end terminal$"):
+        sessions.interrupt(proj, "terminal")
+    code, out, err = run("session", "stop", "empty", "2")
+    assert code == 2 and "Open it: orch session new empty 2" in (out + err)
+    code, out, err = run("session", "stop", "empty")
+    assert code == 2 and (out + err).rstrip().splitlines()[0].endswith("Open it: orch session new empty")
+    # the Next line after end and stop
+    run("session", "new", "empty")
+    run("session", "new", "empty", "--another")
+    monkeypatch.setattr(runs_live, "interrupt", lambda root, tid: True)
+    code, out, err = run("session", "stop", "empty", "2")
+    assert code == 0 and "orch session end empty 2" in (out + err)
+    code, out, err = run("session", "end", "empty", "2")
+    assert code == 0 and "start it again any time: orch session new empty 2" in (out + err)
+    code, out, err = run("session", "end", "empty")
+    assert code == 0 and (out + err).rstrip().endswith("start it again any time: orch session new empty")
