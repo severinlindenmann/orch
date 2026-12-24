@@ -396,6 +396,10 @@ def _ref_wait(data, args) -> str:
         return "GREEN" + (
             " and merged: finish the ticket" if merged else ": merge, or run it again with --merge"
         )
+    from orch import prwait
+
+    if data and data[-1].get("line") == prwait.NOT_SIGNED_IN:
+        return "gh auth login  (a person signs in once), then run orch ref wait again"
     return "NOT green or not merged (see the line above): fix it, push, then run orch ref wait again"
 
 

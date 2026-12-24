@@ -958,3 +958,35 @@ def test_live_look_ends_the_wait_once_the_run_finished(monkeypatch):
     src.gh_json = lambda *args: answers.get(args[1])
     checks, open_runs = src.look()
     assert open_runs == "" and checks[0]["bucket"] == "pass" and src.last == checks
+
+
+SIGNED_OUT = "You are not logged into any GitHub hosts. To log in, run: gh auth login\n"
+
+
+def _gh_says(monkeypatch, status_text):
+    """gh is here but shows nothing; `gh auth status` answers with `status_text`."""
+
+    def run(argv, timeout=30):
+        return subprocess.CompletedProcess(
+            argv, 1, "", status_text if argv[1:3] == ["auth", "status"] else "no"
+        )
+
+    monkeypatch.setattr(prwait, "_run", run)
+    monkeypatch.setattr(prwait.shutil, "which", lambda name: "/bin/gh")
+
+
+def test_gh_not_signed_in_is_said_with_the_way_to_sign_in(proj, new_ticket, run, monkeypatch):
+    tid = new_ticket()
+    assert run("ref", "add", tid, PR)[0] == 0
+    _gh_says(monkeypatch, SIGNED_OUT)
+    code, out, err = run("ref", "wait", tid)
+    assert code == 1
+    assert "GitHub isn't signed in on this computer" in out + err
+    assert "Next: gh auth login" in out + err and "fix it, push" not in out + err
+    assert not tickets.load(proj, tid)["refs"][0].get("state")  # the pull request itself has no new state
+
+
+def test_a_pull_request_github_does_not_show_keeps_its_sentence(monkeypatch):
+    _gh_says(monkeypatch, "error connecting to api.github.com")
+    o = prwait.run_one(PR, merge=False)
+    assert (o.status, o.ok) == ("", False) and "did not show" in o.line
