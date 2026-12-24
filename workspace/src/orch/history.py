@@ -555,7 +555,7 @@ _NOT_WAITING = ("open", "ready", "active", "review")
 _MOVE_LINES = (
     (re.compile(r"(?:Waiting(?: until | on | again\b|: )|Asked q\d+, waiting|No helper started: ).*"),
      (*_NOT_WAITING, "waiting"), "waiting"),
-    (re.compile(r"The agent is up|.{1,80} started"), ("open", "ready", "review", "waiting"), "active"),
+    (re.compile(r"The \w+ is up|.{1,80} started"), ("open", "ready", "review", "waiting"), "active"),
     (re.compile(r"The helper stopped before the work was finished\..*|No helper started on it, so .*"),
      ("active",), "ready"),
     (re.compile(r"Wait cleared.*"), ("waiting",), "ready"),
