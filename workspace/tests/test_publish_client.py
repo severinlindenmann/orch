@@ -140,6 +140,29 @@ def test_a_refusal_in_the_middle_of_a_big_upload_is_read():
     srv.close()
 
 
+def test_an_answer_in_the_middle_of_a_piece_stops_the_upload_at_once():
+    """Windows drops an unread answer when the server hangs up: once per 1 MB piece was too seldom to look."""
+    import socket
+
+    ours, server = socket.socketpair()
+    sent = []
+
+    class Line:
+        fileno = staticmethod(ours.fileno)
+
+        def sendall(self, data):
+            sent.append(len(data))
+            if len(sent) == 3:
+                server.sendall(b"HTTP/1.1 507 X\r\n")
+
+    with ours, server:
+        c = net._EarlyHTTP("127.0.0.1")
+        c.sock, c._sent = Line(), True
+        c.send(bytes(1024 * 1024))
+        c.send(bytes(1024 * 1024))
+    assert sent == [64 * 1024] * 3
+
+
 def test_connect_saves_token_and_installs_skill(proj, run, pub):
     code, out, _ = connect(run, pub)
     assert code == 0 and "Pilatus Workspace" in out
