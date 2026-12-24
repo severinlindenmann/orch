@@ -265,15 +265,16 @@ def test_two_session_ids_in_one_request_are_refused(opened, got):
     s = start(door, "weather")["Mcp-Session-Id"]
     c = http.client.HTTPConnection("127.0.0.1", door.http.server_address[1], timeout=10)
     c.putrequest("POST", "/weather")
-    raw = json.dumps(tool("refresh")).encode()
     for k, v in (
         ("Authorization", f"Bearer {door.key}"),
         ("Mcp-Session-Id", s),
         ("Mcp-Session-Id", "x"),
-        ("Content-Length", str(len(raw))),
+        ("Content-Length", "100"),
     ):
         c.putheader(k, v)
-    c.endheaders(raw)
+    # The body stays away: the door refuses on the headers and closes, and on Windows a close with an unread body
+    # can throw its answer away (WinError 10053).
+    c.endheaders()
     assert c.getresponse().status == 400 and got("tools/call") == []
     c.close()
 

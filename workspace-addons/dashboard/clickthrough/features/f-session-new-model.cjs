@@ -74,7 +74,10 @@ module.exports = {
     const wmenu = page.locator('.wall-sum [data-key="wall-start-menu"]');
     await wmenu.waitFor();
     must((await wmenu.innerText()).includes('Runs on'), 'the Start menu does not say what a new session runs on');
-    must(/uses paid helper time/.test(await wmenu.innerText()), 'the Start menu does not say a start costs helper time');
+    // Only a row that starts something new names the cost: one of an open or ended helper (this Empty one, a Manager
+    // that an earlier click-through of the lane left) says so instead.
+    const fresh = (await wmenu.locator('[data-lbar-kind]').allInnerTexts()).filter(t => !/Already open|Open: goes on|Ended: start it again/.test(t));
+    must(fresh.every(t => /uses paid helper time/.test(t)), 'the Start menu does not say a start costs helper time: ' + fresh.join(' / '));
     must(await wmenu.locator('[data-lnew-pick="model"]').count() === 1, 'the Start menu has no model picker');
     must(!(await wmenu.locator('[data-lbar-kind="terminal"]').count()), 'the Start menu offers a terminal while typing into it is off');
     await shoot('wall-start');
