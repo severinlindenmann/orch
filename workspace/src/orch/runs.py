@@ -128,25 +128,26 @@ def _lock_text(lock: Path) -> str | None:
 
 
 def _break_dead(lock: Path) -> bool:
-    """Take away the lock of a holder that is verifiably dead (rename: only one waiter wins). What we took
-    must be exactly what we checked; else it is put back, and if that fails we do NOT go on (one holder)."""
+    """Take away the lock of a holder that is verifiably dead; True when this call removed it. The takeover is
+    the ticket lock's (tickets._break_stale): one waiter at a time, under a marker next to the lock, judges
+    the lock again and removes it only if its holder is still the dead one. The lock is never renamed away, so
+    its name is never free for a third process while a waiter looks (ORCH-5660; a waiter that judged a moment
+    too early used to rename away the fresh lock of the process that took over; the put-back could fail)."""
     seen = _lock_text(lock)
     if not seen or not procs.owner_dead(seen):
         return False
-    mine = lock.with_name(f"{lock.name}.{secrets.token_hex(4)}")
+    return tickets._break_stale(lock)
+
+
+def _own(lock: Path) -> bool:
+    """Is this lock still this process's own? A holder never removes another holder's lock. A lock that can't
+    be read right now counts as its own (it made it, and nobody else removes a live holder's lock)."""
     try:
-        os.replace(lock, mine)
+        return lock.read_text(encoding="utf-8") == procs.own_token()
+    except FileNotFoundError:
+        return False
     except OSError:
-        return False
-    try:
-        if _lock_text(mine) == seen:
-            return True
-        with contextlib.suppress(OSError):
-            os.link(mine, lock)  # it was a live holder's newer lock: put it back, no clobber
-        return False
-    finally:
-        with contextlib.suppress(OSError):
-            mine.unlink()
+        return True
 
 
 # link() errors that mean "this file system has no hard links" (vfat, exFAT, SMB, FUSE, Windows): plain create
@@ -227,7 +228,8 @@ def locked(root: Path, tid: str, wait: float = 10.0):
     finally:
         try:
             with contextlib.suppress(OSError):
-                procs.unlink(lock)
+                if _own(lock):
+                    procs.unlink(lock)
         finally:
             _held.discard(lock)  # after the unlink: a SIGTERM in between still finds the lock held
 
