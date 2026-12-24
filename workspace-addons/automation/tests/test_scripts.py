@@ -252,6 +252,9 @@ def test_scripts_log_stops_growing_and_keeps_its_newest_lines(ws, tmp_path):
     lines = p.read_text().splitlines()
     first = int(lines[0].split()[1])
     assert lines == [f"line {n:04d} of the log" for n in range(first, 500)]  # whole lines, none lost between
+    p.write_bytes(b"old line\n" * 300 + b"\0" * 100 + b"after a hole\n")
+    scripts.trim_scripts_log(p, limit=2000)
+    assert b"\0" not in p.read_bytes() and p.read_bytes().endswith(b"old line\nafter a hole\n")
     outside = tmp_path / "outside.txt"
     outside.write_text("x" * 5000)
     p.unlink()

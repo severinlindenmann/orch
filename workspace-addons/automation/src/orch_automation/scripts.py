@@ -349,7 +349,8 @@ def trim_scripts_log(p: Path, limit: int = SCRIPTS_LOG_MAX) -> None:
             f.seek(-(limit // 2), os.SEEK_END)
             tail = f.read()
             f.seek(0)
-            f.write(tail[tail.find(b"\n") + 1 :])
+            # Windows: a running script writes on at its old place and leaves zero bytes before its line
+            f.write(tail[tail.find(b"\n") + 1 :].replace(b"\0", b""))
             f.truncate()
     except OSError:
         pass
