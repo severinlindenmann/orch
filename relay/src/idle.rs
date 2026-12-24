@@ -396,6 +396,8 @@ pub fn after_downtime(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<us
 pub struct Swept {
     pub warned_phones: Vec<String>,
     pub removed_phones: Vec<String>,
+    /// ORCH-5605: silent Macs that were signed out (their entry stays)
+    pub ended_macs: Vec<String>,
     pub warned_workspaces: Vec<String>,
     pub unlinked_workspaces: Vec<String>,
     pub pushes: Vec<(bool, String, Value)>,
@@ -444,14 +446,25 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
         .collect::<Result<_, _>>()?;
     for (pid, name, base, warned, apns, sandbox, paired, kind, web_push) in rows {
         let apns = apns.filter(|_| paired);
-        // ORCH-5605: a browser or Mac the relay has no way to warn is never removed here, and is not marked
-        // warned either (a mark from before, when nothing was sent, goes). A browser's web session and a
-        // Mac's own rules still end it.
-        if kind != "phone" && apns.is_none() && web_push.is_none() {
+        // ORCH-5605: a browser or Mac the relay has no way to warn is never removed here.
+        // - A browser is not marked warned either (a mark from before, when nothing was sent, goes): its web
+        //   session (or the end of the old links) still ends it.
+        // - A Mac has no other end, so its access key does not outlive the limit: its workspaces show the
+        //   warning, then the Mac is signed out (`mac::end_mac`). Its entry stays, and signing in again on
+        //   the Mac brings the same device back; nothing has to be set up again.
+        let quiet = kind != "phone" && apns.is_none() && web_push.is_none();
+        if quiet && (kind != "computer" || !paired) {
             if warned.is_some() {
                 note_contact(c, "phones", &pid);
                 c.execute("UPDATE phones SET idle_warned_at=NULL WHERE id=?1", [&pid])?;
             }
+            continue;
+        }
+        if quiet && warned.is_some_and(|w| at >= until(base, Some(w), plim, at)) {
+            crate::mac::end_mac(c, &pid)?;
+            c.execute("UPDATE phones SET idle_warned_at=NULL WHERE id=?1", [&pid])?;
+            hint.extend(store::phone_workspaces(c, &pid));
+            out.ended_macs.push(pid);
             continue;
         }
         match warned {
@@ -558,6 +571,9 @@ pub async fn sweep(app: &AppState, at: i64) -> Swept {
     };
     for id in &s.removed_phones {
         tracing::info!("removed device {id}: no contact within the limit");
+    }
+    for id in &s.ended_macs {
+        tracing::info!("signed out Mac {id}: no contact within the limit");
     }
     for id in &s.unlinked_workspaces {
         tracing::info!("unlinked workspace {id}: no contact within the limit");
