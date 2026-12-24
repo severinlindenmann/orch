@@ -382,7 +382,7 @@ class Scheduler:
         self.last_trim: datetime | None = None
         self.last_triage: datetime | None = None
         self.wake = threading.Event()  # the listener sets it when something arrived
-        self.watch: dict[str, dict] = {}  # tid -> {t0, at, log, hist} for runs started in the last moments
+        self.watch: dict[str, dict] = {}  # tid -> {t0, at, log, run, hist} for the runs just started
         self.now: datetime | None = None  # the pass going on (tick)
         self.line_moves = False  # core started a ticket from the line for a free place and more wait in it
         self.last_start: dict = {}  # the last orchcli.run_start answer (its run id)
@@ -415,7 +415,8 @@ class Scheduler:
             orchcli.log(self.root, tid, f"Automation started an agent run ({reason}).")
             starts = (load_state(self.root).get(tid, {}).get("starts") or [])[-49:]
             update_state(self.root, tid, starts=[*starts, fmt(datetime.now(UTC))])
-            self.watch[tid] = {"t0": time.time(), "at": fmt(now), "log": res.get("log"), "hist": others(t)}
+            seen = {"log": res.get("log"), "run": res.get("run"), "hist": others(t)}
+            self.watch[tid] = {"t0": time.time(), "at": fmt(now), **seen}
         elif res["result"] == "failed":
             self.fail(tid, res["reason"])
         elif n and res.get("line"):
@@ -659,7 +660,8 @@ class Scheduler:
 
     def check_watch(self) -> None:
         """Fast fail: a run that ended within 10 s without anything written on the ticket did not start: it is
-        tried again later (fail). A run that went on ends the planned tries."""
+        tried again later (fail). A run that went on ends the planned tries. One that went on and then ended with
+        an error (core's run record says so, ORCH-5458) counts as stopped; core decides about its next start."""
         for tid, w in list(self.watch.items()):
             running = orchcli.run_running(self.root, tid)
             if running is None:
@@ -678,12 +680,14 @@ class Scheduler:
             t = orchcli.ticket(self.root, tid)
             quiet = t is not None and others(t) <= w["hist"]
             failed = took < FAST_FAIL_SECONDS and quiet
-            history(self.root, tid, w["at"], took, 1 if failed or _stopped(self.root, tid) else 0)
+            crashed = any(r.get("id") == w.get("run") and r.get("failed") is True for r in _runs(t))
+            code = 1 if failed or crashed or _stopped(self.root, tid) else 0
+            history(self.root, tid, w["at"], took, code, crashed=crashed)
             plan = load_state(self.root).get(tid, {}).get(RETRY)
             if isinstance(plan, dict):  # this run answers the plan: failed = the next try, else it is over
                 plan = {k: v for k, v in plan.items() if k not in ("going", "hist")}
                 update_state(self.root, tid, **{RETRY: plan if failed else None})
-            if not failed:
+            if not failed and not crashed:
                 update_state(self.root, tid, **{WORKED: fmt(datetime.now(UTC))})
             if failed:
                 self.fail(tid, "the agent stopped within 10 seconds without doing anything")
