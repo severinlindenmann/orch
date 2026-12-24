@@ -815,7 +815,7 @@ def _queue_for_slot(
     if status in tickets.CLOSED:
         n = ref(root, tid)
         raise Refused(
-            f"No helper started: {n} is closed ({status.capitalize()}). To work on it again, open it first: "
+            f"No helper started: {n} is closed ({tickets.STATUS_WORDS[status]}). To work on it again, open it first: "
             f"orch ticket status {n} ready"
         )
     with runs.locked(root, tid):

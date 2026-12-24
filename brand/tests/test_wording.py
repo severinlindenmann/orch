@@ -273,7 +273,8 @@ def test_ready_status_is_to_do_in_the_cli_and_the_table():
 OLD_CLI = re.compile(
     r"\b(?:in|to|from) Ready\b|\bReady tickets\b|\b(?:when|filling) Ready\b"
     r"|\b(?:[Oo]nly a|[Aa]sk the) human\b"
-    r"|\b(?:[Aa]dded|[Rr]emoved|[Cc]hanged|no|web|a|invalid) references?\b|\brecommended answer\b"
+    r"|\b(?:[Aa]dded|[Rr]emoved|[Cc]hanged|no|web|a|invalid) references?\b"
+    r"|\brecommended answer\b(?! answered_by)"  # answered_by: a list of field names
 )
 OLD_HISTORY = {"Moved to Ready by the dispatcher:"}  # read, never written: lines saved before 24 Dec 2026
 
