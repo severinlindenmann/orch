@@ -9,7 +9,7 @@ import test_run_wrap
 from jsonschema import Draft202012Validator
 from test_addons import install, make_addon, uv_calls  # noqa: F401  (fixture)
 
-from orch import adapters, addons, modelpick, runs, runs_live, startask, tickets
+from orch import adapters, addons, config, modelpick, runs, runs_live, startask, tickets
 from orch.errors import Refused
 
 gen = test_run_wrap.gen
@@ -33,7 +33,15 @@ if sys.argv[1:2] == ["before-start"]:
     if text == "hang":
         time.sleep(60)  # never answers in time; the core kills it at its timeout
     print(text)
+if sys.argv[1:2] == ["start-began"]:
+    with (root / "began.txt").open("a") as f:
+        f.write(sys.stdin.read() + "\\n")
+    print("{}")
 """
+
+
+# ORCH-5454: the add-on names its own switch; while it is on, no answer means wait
+MUST = 'before_start = true\nbefore_start_required = "only_mine"'
 
 
 def _valid(kind: str, value) -> list:
@@ -44,7 +52,7 @@ def _valid(kind: str, value) -> list:
 @pytest.fixture
 def asker(proj, run, tmp_path, monkeypatch, request):
     request.getfixturevalue("uv_calls")
-    folder = make_addon(tmp_path / "b", extra="before_start = true")
+    folder = make_addon(tmp_path / "b", extra=getattr(request, "param", "before_start = true"))
     (folder / "src/orch_hello/__main__.py").write_text(ASK_MAIN, encoding="utf-8")
     monkeypatch.syspath_prepend(str(folder / "src"))
     monkeypatch.setenv("PYTHONPATH", str(folder / "src"))
@@ -68,6 +76,20 @@ def test_manifest_key_is_a_boolean(tmp_path):
     assert addons.folder_manifest(make_addon(tmp_path / "c"))["before_start"] is False
     with pytest.raises(Refused, match="before_start"):
         addons.folder_manifest(make_addon(tmp_path / "d", extra='before_start = "yes"'))
+
+
+def test_manifest_names_the_switch_that_makes_an_answer_required(tmp_path):
+    folder = make_addon(tmp_path / "a", extra=MUST)
+    assert addons.folder_manifest(folder)["before_start_required"] == "only_mine"
+    for i, extra in enumerate(
+        (
+            'before_start_required = "only_mine"',  # nothing is asked, so nothing can be required
+            "before_start = true\nbefore_start_required = true",
+            'before_start = true\nbefore_start_required = "Not A Key"',
+        )
+    ):
+        with pytest.raises(Refused, match="before_start_required"):
+            addons.folder_manifest(make_addon(tmp_path / f"d{i}", extra=extra))
 
 
 def test_without_an_asking_addon_nothing_is_called(proj, monkeypatch):
@@ -170,6 +192,75 @@ def test_slow_addon_starts_as_usual(proj, asker, monkeypatch):
     monkeypatch.setattr(startask, "TIMEOUT", 0.5)
     out, notes = startask.ask(proj, _new(proj), "agent:automation", None, "generic", False)
     assert out == {} and len(notes) == 1 and "starts as usual" in notes[0]
+
+
+def _switch(proj, on=True):
+    config.set_key(proj, "hello", "only_mine", on)
+
+
+@pytest.mark.parametrize("asker", [MUST], indirect=True)
+@pytest.mark.parametrize("bad", ["crash", "not json", '{"go": "yes"}', "hang"])
+def test_no_answer_waits_while_the_addons_own_switch_is_on(proj, asker, monkeypatch, bad):
+    """ORCH-5454: an add-on that promises something with a switch (never on a subscription) is not passed
+    over when it crashes or is slow; without the switch nothing changes."""
+    if bad == "hang":
+        monkeypatch.setattr(startask, "TIMEOUT", 0.5)
+    asker(bad)
+    tid = _new(proj)
+    out, notes = startask.ask(proj, tid, "agent:automation", None, "generic", False)
+    assert out == {} and "starts as usual" in notes[0]  # the switch is off
+    _switch(proj)
+    with pytest.raises(startask.Wait) as e:
+        startask.ask(proj, tid, "agent:automation", None, "generic", False)
+    assert e.value.name == "hello" and e.value.until is None
+    assert "hello did not answer" in e.value.why and len(e.value.why) <= startask.WHY_MAX
+    _switch(proj, False)
+    assert startask.ask(proj, tid, "agent:automation", None, "generic", False)[0] == {}
+
+
+@pytest.mark.parametrize("asker", [MUST], indirect=True)
+def test_an_answer_counts_and_a_key_start_is_not_held_while_the_switch_is_on(proj, asker):
+    _switch(proj)
+    tid = _new(proj)
+    asker({"go": True, "say": "On the key."})
+    assert startask.ask(proj, tid, "agent:automation", None, "generic", False) == ({}, ["On the key."])
+    asker("crash")  # a start on an API key already keeps the promise; a running one is asked about too
+    out, notes = startask.ask(proj, tid, "agent:x", "oneshot", "generic", True, credit={"account": "K"})
+    assert out == {} and "did not answer" in notes[0]
+
+
+def test_an_addon_without_the_manifest_key_never_holds_by_its_silence(proj, asker):
+    _switch(proj)
+    asker("crash")
+    assert "starts as usual" in startask.ask(proj, _new(proj), "agent:a", None, "generic", False)[1][0]
+
+
+@pytest.mark.parametrize(
+    "raw, waits",
+    [
+        (b"[hello]\nonly_mine = tru\n", True),  # broken, and names the switch: closed
+        (b"[hello]\nonly_mine = true # \xfc\n", True),  # not UTF-8
+        (b"[hello\nx = 1\n", False),
+        (b"[hello]\nonly_mine = 1\n", False),
+        (b"hello = 3\n", False),
+        (b"\xef\xbb\xbf[hello]\nonly_mine = true\n", True),  # Windows Notepad's BOM
+    ],
+)
+def test_must_answer_reads_the_switch_as_the_file_says_it(proj, raw, waits):
+    (proj / ".orch").mkdir(exist_ok=True)
+    (proj / ".orch" / "config.toml").write_bytes(raw)
+    m = {"before_start_required": "only_mine"}
+    assert startask.must_answer(proj, "hello", m) is waits
+    assert startask.must_answer(proj, "hello", {}) is False
+
+
+def test_a_config_that_is_there_but_cannot_be_read_counts_as_on(proj):
+    f = proj / ".orch" / "config.toml"
+    f.unlink(missing_ok=True)
+    m = {"before_start_required": "only_mine"}
+    assert startask.must_answer(proj, "hello", m) is False  # no file: off
+    f.mkdir(parents=True)  # reading it fails with an OSError that is not "no such file"
+    assert startask.must_answer(proj, "hello", m) is True
 
 
 def test_wait_answer_raises_with_plain_words(proj, asker):
@@ -308,10 +399,29 @@ def test_automatic_start_waits_and_nothing_is_claimed(proj, gen, asker, monkeypa
     gen("--silent 0.2")
     tid = _new(proj)
     asker({"go": False, "why": "No room for Helpers."})
-    with pytest.raises(Refused, match="Not started: No room for Helpers."):
+    with pytest.raises(Refused, match="waits in line: No room for Helpers."):
         runs.start(proj, tid, "agent:automation")
     assert runs.read(proj, tid) is None
     assert tickets.load(proj, tid)["status"] == "waiting"
+
+
+@pytestmark_wrap
+@pytest.mark.parametrize("asker", [MUST], indirect=True)
+def test_automatic_start_waits_when_a_required_answer_does_not_come(proj, gen, asker, monkeypatch):
+    """ORCH-5454: nothing is claimed, the ticket says why; a person's own start goes ahead with the reason."""
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    gen("--silent 0.2")
+    _switch(proj)
+    tid = _new(proj)
+    asker("crash")
+    with pytest.raises(Refused, match="waits in line: hello did not answer"):
+        runs.start(proj, tid, "agent:automation")
+    assert runs.read(proj, tid) is None
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and "hello did not answer" in t["waiting_on"]["ref"]
+    r = runs.start(proj, tid, "human:t")
+    assert any(n.startswith("Started anyway: hello did not answer") for n in r["notes"])
+    _wait(proj, tid)
 
 
 @pytestmark_wrap
@@ -394,3 +504,164 @@ def test_a_key_start_is_checked_for_its_credit_even_when_a_helper_looked_busy(pr
 def test_a_start_without_a_credit_does_not_name_one(proj, asker):
     startask.ask(proj, _new(proj), "agent:automation", None, "generic", False)
     assert "credit" not in json.loads((proj / "asked.json").read_text())
+
+
+# ---------------------------------------------------------------- ORCH-4807: a held start waits in line
+
+BUSY = "Monitor: Processor overloaded."
+
+
+@pytest.fixture
+def held_start(proj, asker, monkeypatch):
+    """A start no person made that an add-on holds; returns the refusal. No helper is needed for it."""
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)  # busy CI runner
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: None)
+    monkeypatch.setattr(adapters, "chosen", lambda root: "generic")
+
+    def start(tid, until=None, **kw):
+        asker({"go": False, "why": BUSY, **({"until": until} if until else {})})
+        with pytest.raises(runs.Busy) as e:
+            runs.start(proj, tid, "agent:manager", **kw)
+        return e.value
+
+    return start
+
+
+def test_a_held_start_waits_in_line_with_its_priority(proj, held_start):
+    """22 Dec: `orch run start` said "Not started: Monitor: Processor overloaded" and forgot the ticket; a
+    full house puts it in line."""
+    low, high = _new(proj), _new(proj, "Urgent")
+    e = held_start(low, priority="low")
+    assert e.extra["pending"] is True and e.extra["held"] == BUSY
+    key = tickets.load(proj, low).get("key") or low
+    assert str(e) == f"{key} waits in line: {BUSY} It starts by itself when that passes."
+    held_start(high, priority="high", text="Read the new numbers.")
+    assert runs_live.waiting_line(proj) == [(high, "high"), (low, "low")]
+    assert [i["text"] for i in runs.undelivered(proj, high)] == ["Read the new numbers."]
+    assert startask.held_by(tickets.load(proj, high))[0] == "hello"  # the ticket still says why it waits
+    held_start(high, priority="low")  # asked again: one place, never a lower priority
+    assert runs_live.waiting_line(proj)[0] == (high, "high") and len(runs.undelivered(proj, high)) == 1
+
+
+@pytest.mark.parametrize("status", ["open", "ready"])
+def test_a_held_start_starts_from_the_line_once_the_hold_is_over(proj, held_start, monkeypatch, status):
+    """From Backlog too: the ticket went back there when the hold ended and nothing ever started it."""
+    tid = _new(proj)
+    tickets.set_status(proj, tid, status, "human:t")
+    held_start(tid, agent="generic", fresh=True)
+    assert startask.lift(proj, tid, "hello", "the computer is fine again")
+    assert tickets.load(proj, tid)["status"] == status
+    calls = []
+    monkeypatch.setattr(runs, "start", lambda root, t, by, **kw: calls.append((t, by, kw)))
+    assert runs_live.start_waiting(proj) == [tid]
+    assert calls == [(tid, "agent:manager", {"mode": "oneshot", "agent": "generic", "fresh": True})]
+
+
+def test_a_held_ticket_asked_again_keeps_one_line_and_where_it_goes_back_to(proj):
+    """In line it is asked about every few minutes, and Monitor's reason names the load of the moment."""
+    tid = _new(proj)  # in Backlog
+
+    def hold(why):
+        startask.hold(proj, tid, startask.Wait("hello", why, None))
+        return [h["text"] for h in tickets.load(proj, tid)["history"] if h["text"].startswith("Waiting: ")]
+
+    assert len(hold("Processor overloaded: load 1.1")) == 1
+    assert len(hold("Processor overloaded: load 12")) == 1
+    assert hold("The disk is full")[1:] == ["Waiting: The disk is full"]  # another reason is said
+    assert startask.lift(proj, tid, "hello", "fine again")
+    assert tickets.load(proj, tid)["status"] == "open"  # Backlog, not Ready
+
+
+def test_a_start_held_until_a_time_keeps_its_place_and_starts_after_it(proj, held_start):
+    tid = _new(proj)
+    held_start(tid, until="2999-01-01T08:00:00Z", priority="high")
+    assert tickets.load(proj, tid)["waiting_on"]["until"] == "2999-01-01T08:00:00Z"
+    assert runs_live.waiting_line(proj) == []  # not before its time (ORCH-4530)
+    tickets.set_status(proj, tid, "ready", "human:t")
+    assert runs_live.waiting_line(proj) == [(tid, "high")]
+
+
+def test_a_held_start_on_a_closed_ticket_is_refused_and_not_held(proj, asker, monkeypatch):
+    monkeypatch.setattr(adapters, "chosen", lambda root: "generic")
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    tid = _new(proj)
+    tickets.set_status(proj, tid, "dropped", "human:t")
+    asker({"go": False, "why": BUSY})
+    with pytest.raises(Refused, match="is closed"):
+        runs.start(proj, tid, "agent:manager")
+    assert tickets.load(proj, tid)["status"] == "dropped" and runs_live.waiting_line(proj) == []
+
+
+def test_the_line_says_what_an_add_on_waits_for(proj, held_start):
+    tid = _new(proj)
+    held_start(tid)
+    assert runs_live.line_status(proj) == {"waiting": [tid], "why": BUSY.rstrip("."), "limit": None}
+
+
+# ---------------------------------------------------------------- ORCH-5433: told once the start has begun
+
+
+def _began(proj) -> list[dict]:
+    p = proj / "began.txt"
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+@pytestmark_wrap
+def test_a_start_that_waits_in_line_is_told_only_once_it_began(proj, gen, asker, monkeypatch):
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: None)
+    gen("--silent 0.2")
+    tid = _new(proj)
+    ans = {"go": True, "account": "first", "tell": "s-1"}
+    assert _valid("answer", ans) == []
+    asker(ans)
+    monkeypatch.setattr(runs_live, "_full", lambda root: "2 of 2")
+    monkeypatch.setattr(runs_live, "busy_words", lambda hit, ref: "waits in line")
+    with pytest.raises(runs.Busy):
+        runs.start(proj, tid, "agent:automation")
+    assert json.loads((proj / "asked.json").read_text())["tells"] is True
+    assert _valid("request", json.loads((proj / "asked.json").read_text())) == []
+    assert _began(proj) == []  # asked, but nothing began
+    monkeypatch.setattr(runs_live, "_full", lambda root: None)
+    r = runs.start(proj, tid, "agent:automation")
+    (msg,) = _began(proj)
+    assert _valid("began", msg) == []
+    assert msg["tell"] == "s-1" and msg["run"] == r["run"] and msg["account"] is None
+    _wait(proj, tid)
+
+
+@pytestmark_wrap
+def test_an_answer_that_does_not_ask_is_not_told(proj, gen, asker, monkeypatch):
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    gen("--silent 0.2")
+    tid = _new(proj)
+    asker({"go": True, "account": "first"})
+    runs.start(proj, tid, "human:t")
+    assert _began(proj) == []
+    _wait(proj, tid)
+
+
+@pytestmark_wrap
+def test_a_credit_an_add_on_picked_is_asked_for_again_from_the_line(proj, gen, asker, monkeypatch):
+    """The line kept the add-on's pick as the caller's own: the add-on never heard of the real start."""
+    from orch import keystart
+
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: None)
+    monkeypatch.setattr(runs_live, "_full", lambda root: "2 of 2")
+    monkeypatch.setattr(runs_live, "busy_words", lambda hit, ref: "waits in line")
+    monkeypatch.setattr(keystart, "check", lambda root, name, credit, picked=False: dict(credit))
+    gen("--silent 0.2")
+    tid = _new(proj)
+    asker({"go": True, "account": "Credit", "keyname": "k-1", "tell": "s-1"})
+    kept = []
+    real = runs_live._queue_for_slot
+    monkeypatch.setattr(
+        runs_live, "_queue_for_slot", lambda *a, **kw: (kept.append(kw["start"]), real(*a, **kw))
+    )
+    with pytest.raises(runs.Busy):
+        runs.start(proj, tid, "agent:automation")
+    assert "credit" not in kept[0] and _began(proj) == []

@@ -3,6 +3,7 @@ pub mod admin;
 pub mod api;
 pub mod appenv;
 pub mod apps;
+pub mod backup;
 pub mod bigfiles;
 pub mod card;
 pub mod cli;
@@ -16,6 +17,7 @@ pub mod listen;
 pub mod look;
 pub mod preview;
 pub mod ranges;
+pub mod rawfiles;
 pub mod runner;
 pub mod s3;
 pub mod sweep;
@@ -77,6 +79,10 @@ pub struct Inner {
     pub uploads: Arc<tokio::sync::Semaphore>,
     /// per workspace: uploads being read now (at most `cfg.uploads_per_workspace`)
     pub uploading: Mutex<std::collections::HashMap<String, usize>>,
+    /// plain files coming in now, over all workspaces: long uploads that hold no memory never take `uploads` turns
+    pub raw_uploads: Arc<tokio::sync::Semaphore>,
+    /// per workspace: (files, bytes) of plain files on their way in, counted against its quota
+    pub raw_reserved: Mutex<rawfiles::Reserved>,
     /// per workspace: when it stored its last new own-domain names (`domains::set`, at most a few an hour)
     pub domain_names: Mutex<std::collections::HashMap<String, Vec<i64>>>,
     pub http: Http,
@@ -85,6 +91,8 @@ pub struct Inner {
     /// key for private-app capability paths (`/a/<name>/~<cap>/`)
     pub app_key: [u8; 32],
     pub sleep: SleepState,
+    /// apps the operator keeps awake or backs up (ORCH-5269)
+    pub care: backup::Care,
     /// Tests only: the DNS answers `domains` gets instead of asking the system's resolvers (a name not in
     /// the table has no entry). None in a running server.
     pub dns_fixed: Mutex<Option<domains::FixedDns>>,
@@ -107,6 +115,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         std::fs::create_dir_all(cfg.data_dir.join(d))?;
     }
     std::fs::create_dir_all(&cfg.apps_dir)?;
+    files::remove_parts(&cfg.blobs_dir());
     runner::set_roots(&[&cfg.data_dir, &cfg.apps_dir]);
     let conn = db::open(&cfg.data_dir.join("publish.db")).map_err(std::io::Error::other)?;
     let http = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
@@ -147,11 +156,14 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         deploys: Mutex::new(Default::default()),
         uploads: Arc::new(tokio::sync::Semaphore::new(turns)),
         uploading: Mutex::new(Default::default()),
+        raw_uploads: Arc::new(tokio::sync::Semaphore::new(rawfiles::AT_ONCE)),
+        raw_reserved: Mutex::new(Default::default()),
         domain_names: Mutex::new(Default::default()),
         http,
         cards: Default::default(),
         app_key,
         sleep: SleepState::new(),
+        care: Default::default(),
         dns_fixed: Mutex::new(None),
         s3,
         s3_nudge: tokio::sync::Notify::new(),
@@ -172,6 +184,7 @@ pub fn public_router(st: State) -> Router {
             "/v1/files",
             post(api::files_post).get(api::files_list).layer(big),
         )
+        .route("/v1/files/raw", post(rawfiles::post).layer(big))
         .route(
             "/v1/files/:id",
             axum::routing::delete(api::files_delete)
@@ -208,6 +221,7 @@ pub fn public_router(st: State) -> Router {
         .route("/f/:id/meta", get(files::meta))
         .route("/f/:id/card.png", get(preview::card_png))
         .route("/f/:id/preview.jpg", get(preview::preview_jpg))
+        .route("/d/:id/:name", get(rawfiles::download))
         .route("/_/link-ended.png", get(preview::ended_png))
         .route("/a/:name", any(apps::serve_root))
         .route("/a/:name/", any(apps::serve_root))
@@ -328,9 +342,27 @@ pub fn admin_router(st: State) -> Router {
 pub fn start_background(st: State) {
     let s = st.clone();
     tokio::spawn(async move {
+        apps::finish_deletes(&s).await;
         // a workspace delete cut off by the restart is finished first, so its apps are not started again
         sweep::purge_orphans(&s).await;
-        apps::resume_all(&s).await
+        apps::resume_all(&s).await;
+        // apps that must stay awake start now, and again whenever they end by themselves
+        loop {
+            apps::keep_awake(&s).await;
+            tokio::time::sleep(std::time::Duration::from_secs(
+                s.cfg.sleep_sweep_secs.max(1),
+            ))
+            .await;
+        }
+    });
+    let s = st.clone();
+    tokio::spawn(async move {
+        backup::clean_start(&s);
+        loop {
+            // a while after the start: the server and its apps come up first
+            tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+            backup::tick(&s).await;
+        }
     });
     if st.cfg.idle_secs > 0 {
         let s = st.clone();

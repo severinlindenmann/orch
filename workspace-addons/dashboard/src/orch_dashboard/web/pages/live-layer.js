@@ -340,7 +340,8 @@ function liveAskModel(t) {
   // ORCH-1643 (draft D): a suggested answer is highlighted only with the helper's reason; without one, nothing is
   const because = typeof q.because === 'string' ? q.because.trim() : '';
   const suggest = because && options.includes(q.recommended) ? q.recommended : '';
-  return {id:q.id, digest:q.digest, text:String(q.text || ''), options, plain:q.kind == null, suggest, because:suggest ? because : ''};
+  const merge = typeof mergeAsk === 'function' && mergeAsk(q);
+  return {id:q.id, digest:q.digest, text:String(q.text || ''), options, plain:q.kind == null && !merge, suggest, because:suggest ? because : '', ...(merge ? {merge} : {})};
 }
 // The line under a question with a suggested answer: "The helper suggests “Keep the old name”: links keep working."
 function liveAskWhy(q) {
@@ -350,13 +351,13 @@ function liveAskWhy(q) {
 // disagree (the page's own state is polled at another time): a session that ended has no helper (never Working), one
 // that needs you says Needs you. Without an answer of the API yet, the page's own helper state (`own`) stays.
 const LIVE_LAYER_HELPER = {'needs-you':'you', working:'working', idle:'idle'};
-const LIVE_LAYER_FINE = {Starting:'starting', 'On hold':'waiting', Blocked:'stuck', 'Stopped: usage limit':'limit'};
+const LIVE_LAYER_FINE = {Starting:'starting', Waiting:'waiting', Blocked:'stuck', 'Stopped: usage limit':'limit'};
 function liveLayerHelper(live, own) {
   if (!live || typeof live.status !== 'string') return own || null;
   const st = LIVE_LAYER_HELPER[live.status];
   if (!st) return null;  // in line or closed: no helper runs
   if (own && (own.state === st || (st === 'working' && ['working', 'starting', 'waiting', 'stuck', 'limit'].includes(own.state)))) return own;
-  // a working session keeps the API's finer word (Starting, On hold, Blocked, Stopped: usage limit)
+  // a working session keeps the API's finer word (Starting, Waiting, Blocked, Stopped: usage limit)
   const fine = st === 'working' ? LIVE_LAYER_FINE[live.word] : null;
   // ORCH-2201: a helper at its prompt reads "Quiet 2 d", the time it has been quiet, instead of Idle or Blocked
   const quiet = st === 'idle' || LIVE_LAYER_FINE[live.word] === 'stuck';
@@ -637,6 +638,7 @@ function liveBesideMenu(key, label, others, note) {
 }
 // ORCH-2200 (owner pick F a): Split right / Split down asks what goes there: Chat with… or Terminal (a live session not
 // shown yet, in that view) or a new Plain terminal. menu: 'split:<right|down>:<pane>' and ':chat' / ':term' for the list.
+const liveSplitPlain = () => liveBarNewKinds(typeof state === 'object' ? state?.settings : null).some(n => n.kind === 'terminal');
 function liveSplitMenu(menu, key, label, others, note) {
   const m = /^split:(right|down):([A-Za-z0-9_.-]+)(?::(chat|term))?$/.exec(menu || '');
   if (!m || m[2] !== key) return null;
@@ -649,7 +651,8 @@ function liveSplitMenu(menu, key, label, others, note) {
     : !step ? fragment(
       h('button', {type:'button', className:'live-opt', 'data-live':'menu', 'data-menu':base + ':chat', 'data-key':'live-split-chat', 'aria-haspopup':'true'}, liveIc('comment'), h('span', {}, 'Chat with\u2026')),
       h('button', {type:'button', className:'live-opt', 'data-live':'menu', 'data-menu':base + ':term', 'data-key':'live-split-term', 'aria-haspopup':'true'}, liveIc('code'), h('span', {}, 'Terminal')),
-      h('button', {type:'button', className:'live-opt', 'data-live':'split-new', 'data-at':key, 'data-dir':dir, 'data-key':'live-split-plain'}, liveIc('terminal'), h('span', {}, 'Plain terminal')))
+      // ORCH-5492: a new plain terminal only where the bar's New offers one (liveBarNewKinds: the owner let people type into it)
+      liveSplitPlain() ? h('button', {type:'button', className:'live-opt', 'data-live':'split-new', 'data-at':key, 'data-dir':dir, 'data-key':'live-split-plain'}, liveIc('terminal'), h('span', {}, 'Plain terminal')) : null)
     : note ? h('p', {className:'meta', role:'status', 'data-key':'live-split-none'}, note)
     : others.map(id => {
       const o = liveLayerSession(id), name = o ? (o.key ? o.key + ' ' : '') + o.title : id;
@@ -836,7 +839,7 @@ function livePaneBody(key, sess, label) {
       // ORCH-2199 (owner picks A a, H a): no lines about the session above the screen; tool, model, open time and Open
       // ticket are in the status pill's popover. The line stays only for a waiting question the card cannot show.
       h('p', {className:'live-now', 'data-live-now':'', hidden:true}),
-      sess.kind ? null : h('div', {className:'live-ask', 'data-live-ask':'', role:'group', 'aria-label':'Question for you', hidden:true}),
+      sess.kind === 'terminal' ? null : h('div', {className:'live-ask', 'data-live-ask':'', role:'group', 'aria-label':'Question for you', hidden:true}),
       sess.kind === 'terminal' ? null : h('div', {className:'live-end-idle', 'data-live-idle':'', role:'status', hidden:true}),
       typeof liveChatBox === 'function' ? liveChatBox(sess, label) : null,
       // the helper's browser, small and live (ORCH-1494): under the conversation, its newest line
@@ -948,17 +951,23 @@ function liveOkFill(box, id, live) {
     yes.addEventListener('click', () => liveOkAnswer(id, p, 'yes'));
     no.addEventListener('click', () => liveOkAnswer(id, p, 'no'));
     btns.push(yes, no);
+    if (window.orchLogin?.may && !window.orchLogin.may('term.confirm')) box.append(h('p', {className:'meta', 'data-key':'live-ok-owner'}, 'Only the owner can allow this. Ask the owner to answer it.'));  // ORCH-4980
   } else if (term) {
     box.append(h('p', {className:'meta', 'data-key':'live-ok-here'}, 'Answer it in the terminal.'));
   }
   if (!term) btns.push(h('button', {type:'button', className:'btn ghost sm', 'data-live-view':'term', 'data-session':id, 'data-key':'live-ok-term'}, 'Open terminal'));
   if (btns.length) box.append(h('div', {className:'live-ask-opts'}, ...btns));
 }
+// ORCH-4704: a session without a ticket (Manager, Chat helper, Empty helper) has a hidden ticket the page does not list:
+// its open questions come with its row in state.sessions.
+function liveAskTicket(id) {
+  return ticketOf(id) || (Array.isArray(state?.sessions) ? state.sessions : []).find(x => x && x.id === id) || null;
+}
 function liveAskFill(box, id) {
   // a session that waits on a question its ticket does not carry here (yet) still shows the card, with the way to answer
   // it on the ticket (ORCH-1328: a split pane or the phone sheet showed only the bold words, nothing to press)
   // (a question the ticket answered already is not shown again while the sessions answer still names it)
-  const live = window.LiveSessions?.get(id) || null, t = ticketOf(id), words = x => String(x || '').split(/\s+/).join(' ').trim();
+  const live = window.LiveSessions?.get(id) || null, t = liveAskTicket(id), words = x => String(x || '').split(/\s+/).join(' ').trim();
   const asked = live?.status === 'needs-you' ? words(live.question) : '';
   if (liveAskSaid.has(id) && liveAskSaid.get(id) !== asked) liveAskSaid.delete(id);  // the helper moved on: a new ask shows again
   const known = asked && Array.isArray(t?.questions) && t.questions.some(x => x && words(x.text).slice(0, 300) === asked.slice(0, 300));  // orch sends the first 300 characters
@@ -1023,7 +1032,7 @@ function liveAskItem(box, id, q, i, started = false) {
     if (r.ok && q.lone) liveAskSaid.set(id, q.text);  // answered: not shown again while the sessions answer still names it
     liveAskPending.delete(slot);
     if (r.ok) liveAskDrafts.delete(slot);
-    else (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not send your answer.', () => { if (q.lone || ticketOf(id)?.questions?.some(x => x && x.id === q.id && x.answer == null)) send(text); }, 'Send again');  // the question and the typed words come back; Send again only while that question still waits
+    else (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not send your answer.', () => { if (q.lone || liveAskTicket(id)?.questions?.some(x => x && x.id === q.id && x.answer == null)) send(text); }, 'Send again');  // the question and the typed words come back; Send again only while that question still waits
     liveLayerFill();
     // the answer redraws the pane: the keyboard goes back into it again unless the person moved it out meanwhile
     const now = document.activeElement;
@@ -1032,6 +1041,9 @@ function liveAskItem(box, id, q, i, started = false) {
   wrap.append(h('p', {className:'live-ask-q'}, q.text));
   const why = liveAskWhy(q);
   if (why) wrap.append(h('p', {className:'meta live-ask-why', 'data-key':key('why')}, why));
+  // ORCH-4704: without a ticket page the plan of a plan card is read here, else its words are nowhere on the page
+  const plan = !ticketOf(id) && q.q?.card?.kind === 'plan' && Array.isArray(q.q.card.preview?.paras) ? q.q.card.preview.paras.filter(x => typeof x === 'string' && x.trim()) : [];
+  if (plan.length && window.FileViewer?.renderMd) wrap.append(h('div', {className:'live-ask-doc', 'data-key':key('plan'), tabindex:'0', role:'group', 'aria-label':'The plan'}, window.FileViewer.renderMd(plan.join('\n\n'))));
   // ORCH-3274: a run card answers with its own buttons (Run it now, or Run once for a command orch did not check)
   if (q.run && typeof runCardNode === 'function') {
     const node = runCardNode(id, q.q, {started});
@@ -1044,12 +1056,13 @@ function liveAskItem(box, id, q, i, started = false) {
   discard?.addEventListener('click', async () => {
     if (discard.disabled || box.dataset.busy) return;
     discard.disabled = true;
-    const r = await act('question.discard', {ticket:id, question:q.id});
+    const r = await act('question.discard', {ticket:id, question:q.id, digest:q.digest});  // ORCH-5522: the question as shown
     if (r.ok) { liveAskDrafts.delete(id + '/' + q.id); window.orch?.toast?.('Discarded · the helper is told', 'ok'); liveLayerFill(); return; }
     discard.disabled = false;
     (window.liveFail || ((t, f) => window.orch?.toast?.(t || f, 'error')))(r.text, 'Could not discard this question.');
   });
-  if (!q.plain) { wrap.append(h('div', {className:'live-ask-opts'}, h('a', {className:'btn outline sm', href:'#ticket/' + encodeURIComponent(id), 'data-key':key('open')}, 'Answer on the ticket'), discard)); return wrap; }
+  // ORCH-5315: a merge card goes straight to its card, where Merge and Not now are
+  if (!q.plain) { wrap.append(h('div', {className:'live-ask-opts'}, h('a', {className:'btn outline sm', href:q.merge ? '#review?card=' + encodeURIComponent('core:q:' + id + ':' + q.id) : '#ticket/' + encodeURIComponent(id), 'data-key':key('open')}, q.merge ? 'Look and answer' : 'Answer on the ticket'), discard)); return wrap; }
   const row = h('div', {className:'live-ask-opts'});
   // at most one filled button per pane, as in draft D (ORCH-1357): the suggested choice when it has a reason (ORCH-1643);
   // the own answer's Send stays outlined (the message box's Send is always outlined)
@@ -1518,7 +1531,7 @@ document.addEventListener('click', e => {
     const menu = liveLayerModel().menu;
     if (menu) liveLayerDo({type:'menu', menu});
     liveSplitWant = {at:b.dataset.at, dir:b.dataset.dir, until:Date.now() + 60000};
-    if (window.LiveNew?.start) window.LiveNew.start('terminal'); else liveSplitWant = null;
+    if (liveSplitPlain() && window.LiveNew?.start) window.LiveNew.start('terminal'); else liveSplitWant = null;
   }
   else if (act === 'select') liveLayerDo({type:'select', key:b.dataset.session}, liveSel(b.dataset.session, 'live-close'));
   else if (act === 'swap') {  // a row of the group switcher: History closes, the keyboard stays on the row

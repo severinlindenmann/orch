@@ -36,6 +36,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS question_taken_back(question_id TEXT PRIMARY KEY, msg_id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS view_blobs(blob_id TEXT NOT NULL, msg_id TEXT NOT NULL, PRIMARY KEY(blob_id, msg_id));
         CREATE TABLE IF NOT EXISTS blobs(id TEXT PRIMARY KEY, uploader TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS blob_uploader ON blobs(uploader, created_at, size);
+        CREATE INDEX IF NOT EXISTS msg_from ON messages(from_addr);
         CREATE TABLE IF NOT EXISTS webhooks(id TEXT PRIMARY KEY, workspace TEXT NOT NULL, mode TEXT NOT NULL, ticket TEXT,
             token_hash TEXT NOT NULL, created_at INTEGER NOT NULL, last_call_at INTEGER, used INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS phone_mutes(phone TEXT NOT NULL, ws TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY(phone, ws));
@@ -127,6 +129,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::webapp::init(c)?;
     crate::mac::init(c)?;
     crate::places::init(c)?;
+    crate::connect::init(c)?;
     crate::gateways::init(c)?;
     Ok(())
 }
@@ -770,7 +773,7 @@ fn can(f: Option<[bool; 4]>) -> Value {
 }
 
 /// workspaces.schema.json: every workspace with a pair rule to or from `me`.
-pub fn directory(c: &Connection, me: &str) -> rusqlite::Result<Value> {
+pub fn directory(c: &Connection, key: &Key, me: &str) -> rusqlite::Result<Value> {
     let mut st = c.prepare(&format!(
         "SELECT {} FROM workspaces WHERE id!=?1 AND unlinked_at IS NULL AND (
            id IN (SELECT to_id FROM rules WHERE from_id=?1) OR id IN (SELECT from_id FROM rules WHERE to_id=?1)
@@ -795,6 +798,9 @@ pub fn directory(c: &Connection, me: &str) -> rusqlite::Result<Value> {
             w
         })
         .collect();
+    // ORCH-3386: partners' workspaces linked to this one ("Acme AG · Procurement")
+    let mut items = items;
+    items.extend(crate::fedlinks::directory(c, key, me)?);
     Ok(
         json!({"schema": "orch.workspaces/1", "self": me, "updated_at": fmt_time(now()), "workspaces": items,
             "phones": phones_of(c, me)?}),
@@ -871,11 +877,12 @@ pub fn related(c: &Connection, me: &str) -> Vec<String> {
 }
 
 /// Raise `version` by 1 and send one refresh-hint to each existing workspace in `ws` (replacing an unread one).
+/// None for an unlinked workspace (ORCH-2798: nothing is stored for it; linking it again starts with a refresh).
 pub fn bump_and_hint(c: &Connection, key: &Key, ws: &[String]) -> rusqlite::Result<i64> {
     let v = bump_version(c)?;
     let mut seen = std::collections::HashSet::new();
     for w in ws {
-        if !seen.insert(w.clone()) || !ws_exists(c, w) {
+        if !seen.insert(w.clone()) || !ws_exists(c, w) || crate::idle::unlinked(c, w) {
             continue;
         }
         c.execute(
@@ -899,77 +906,185 @@ pub fn bump_and_hint(c: &Connection, key: &Key, ws: &[String]) -> rusqlite::Resu
 /// Messages one `purge_batch` deletes (ORCH-3730: the purge gives the lock back between batches).
 pub const PURGE_BATCH: usize = 500;
 
-/// Delete at most `PURGE_BATCH` messages older than 90 days (the oldest first); returns how many went.
-pub fn purge_batch(c: &Connection, at: i64) -> rusqlite::Result<usize> {
-    c.execute(
-        "DELETE FROM messages WHERE seq IN (SELECT seq FROM messages WHERE stored_at<?1 ORDER BY seq LIMIT ?2)",
-        params![at - RETENTION_SECS, PURGE_BATCH as i64],
-    )
+/// A message one workspace sent another: (id, from, to, type, ticket).
+type Lost = (String, String, String, String, Option<String>);
+
+/// ORCH-4802: what the purge is about to drop unread. The same rows as the delete that follows (`limit` -1 = all).
+fn not_picked_up(c: &Connection, cutoff: i64, limit: i64) -> rusqlite::Result<Vec<Lost>> {
+    c.prepare(
+        "SELECT id,from_addr,to_addr,type,ticket FROM messages
+         WHERE seq IN (SELECT seq FROM messages WHERE stored_at<?1 ORDER BY seq LIMIT ?2)
+           AND acked_at IS NULL AND from_addr GLOB 'ws_*' AND to_addr GLOB 'ws_*'",
+    )?
+    .query_map(params![cutoff, limit], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+    })?
+    .collect()
 }
 
-/// Delete messages and blobs older than 90 days.
-pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usize, usize)> {
-    let cutoff = at - RETENTION_SECS;
-    let m = c.execute("DELETE FROM messages WHERE stored_at<?1", [cutoff])?;
-    c.execute(
-        "DELETE FROM view_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    c.execute(
-        "DELETE FROM phone_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    c.execute(
-        "DELETE FROM webhook_blobs WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    c.execute(
-        "DELETE FROM phone_client_ids WHERE msg_id NOT IN (SELECT id FROM messages)",
-        [],
-    )?;
-    // replay marks of verified webhooks: as long as messages, and none for a removed webhook
-    c.execute(
-        "DELETE FROM webhook_seen WHERE at<?1 OR webhook NOT IN (SELECT id FROM webhooks)",
-        [at - RETENTION_SECS],
-    )?;
-    c.execute("DELETE FROM phone_mutes WHERE until>=0 AND until<?1", [at])?;
-    c.execute(
-        "DELETE FROM phone_mute_all WHERE until>=0 AND until<?1",
-        [at],
-    )?;
-    c.execute(
-        "DELETE FROM phone_group_mutes WHERE until>=0 AND until<?1",
-        [at],
-    )?;
-    for t in ["phone_mute_all", "phone_group_mutes"] {
-        c.execute(
-            &format!("DELETE FROM {t} WHERE phone NOT IN (SELECT id FROM phones)"),
-            [],
+/// R3.1 (failed is visible): each sender gets one `control` note per receiver that never confirmed, naming
+/// the messages, so none keeps reading as sent. After the delete, so the note is never among the rows that go.
+fn tell_not_picked_up(c: &Connection, key: &Key, lost: Vec<Lost>) -> rusqlite::Result<()> {
+    let mut pairs: std::collections::BTreeMap<(String, String), Vec<Lost>> = Default::default();
+    for row in lost {
+        pairs
+            .entry((row.1.clone(), row.2.clone()))
+            .or_default()
+            .push(row);
+    }
+    for ((from, to), rows) in pairs {
+        if !ws_exists(c, &from) {
+            continue;
+        }
+        let ids: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        let (id, _, _, typ, ticket) = &rows[0];
+        // the note carries a ticket only when all of them were about that one
+        let ticket = ticket
+            .as_deref()
+            .filter(|t| rows.iter().all(|r| r.4.as_deref() == Some(*t)));
+        system_message(
+            c,
+            key,
+            "admin",
+            &from,
+            "control",
+            ticket,
+            Some(id),
+            json!({"control": "not_delivered", "to": to, "type": typ, "ids": ids}),
         )?;
     }
-    // Phone uploads never named in a sent text or v2 message go after 24 hours.
-    // A blob a stored problem names goes with that problem (crate::problems::purge), not by its own age.
-    // ORCH-3731: an old upload that a newer stored message still names stays until that message goes.
-    crate::problems::purge(c, data_dir, cutoff)?;
-    let mut st = c.prepare(
-        "SELECT id FROM blobs WHERE (created_at<?1 OR (uploader LIKE 'ph\\_%' ESCAPE '\\' AND created_at<?2
-           AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
-           AND id NOT IN (SELECT blob_id FROM problems)
-           AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
-           AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)
-           AND id NOT IN (SELECT blob_id FROM webhook_blobs)",
+    Ok(())
+}
+
+/// Delete at most `PURGE_BATCH` messages older than 90 days (the oldest first); returns how many went.
+pub fn purge_batch(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<usize> {
+    let tx = c.unchecked_transaction()?;
+    let cutoff = at - RETENTION_SECS;
+    let lost = not_picked_up(&tx, cutoff, PURGE_BATCH as i64)?;
+    let n = tx.execute(
+        "DELETE FROM messages WHERE seq IN (SELECT seq FROM messages WHERE stored_at<?1 ORDER BY seq LIMIT ?2)",
+        params![cutoff, PURGE_BATCH as i64],
     )?;
-    let ids: Vec<String> = st
-        .query_map([cutoff, at - 86400], |r| r.get(0))?
-        .collect::<Result<_, _>>()?;
-    // ORCH-3729: the row goes first, the file after; an error never leaves a row whose file is gone
-    for id in &ids {
-        c.execute("DELETE FROM blobs WHERE id=?1", [id])?;
-        let _ = std::fs::remove_file(data_dir.join("blobs").join(id));
+    tell_not_picked_up(&tx, key, lost)?;
+    tx.commit()?;
+    Ok(n)
+}
+
+/// Delete messages and blobs older than 90 days, in one go on one connection (tests, tools).
+pub fn purge(
+    c: &Connection,
+    key: &Key,
+    data_dir: &Path,
+    at: i64,
+) -> rusqlite::Result<(usize, usize)> {
+    purge_each(|piece| piece(c), key, data_dir, at)
+}
+
+/// The purge as a row of small pieces (ORCH-5031). `hold` runs one piece on the connection and returns its
+/// count; the running relay takes the database lock for each piece on its own and gives it back in between, so
+/// no request waits for the whole purge. Old messages and old files go `PURGE_BATCH` at a time, and a file is
+/// deleted from the disk after its piece, outside the lock. Returns (messages, files) deleted.
+pub fn purge_each(
+    mut hold: impl FnMut(&dyn Fn(&Connection) -> rusqlite::Result<usize>) -> rusqlite::Result<usize>,
+    key: &Key,
+    data_dir: &Path,
+    at: i64,
+) -> rusqlite::Result<(usize, usize)> {
+    let cutoff = at - RETENTION_SECS;
+    let mut m = 0;
+    loop {
+        let n = hold(&|c| purge_batch(c, key, at))?;
+        m += n;
+        if n < PURGE_BATCH {
+            break;
+        }
     }
-    c.execute("DELETE FROM gone_events WHERE at<?1", [cutoff])?;
-    c.execute("DELETE FROM pair_codes WHERE expires_at<?1", [at - 86400])?;
-    Ok((m, ids.len()))
+    for t in [
+        "view_blobs",
+        "phone_blobs",
+        "webhook_blobs",
+        "phone_client_ids",
+    ] {
+        hold(&|c| {
+            c.execute(
+                &format!("DELETE FROM {t} WHERE msg_id NOT IN (SELECT id FROM messages)"),
+                [],
+            )
+        })?;
+    }
+    // ORCH-4940: no message to or from a device that ended this long ago is left
+    hold(&|c| c.execute("DELETE FROM person_devices WHERE ended_at<?1", [cutoff]))?;
+    hold(&|c| {
+        // replay marks of verified webhooks: as long as messages, and none for a removed webhook
+        c.execute(
+            "DELETE FROM webhook_seen WHERE at<?1 OR webhook NOT IN (SELECT id FROM webhooks)",
+            [cutoff],
+        )?;
+        c.execute("DELETE FROM phone_mutes WHERE until>=0 AND until<?1", [at])?;
+        c.execute(
+            "DELETE FROM phone_mute_all WHERE until>=0 AND until<?1",
+            [at],
+        )?;
+        c.execute(
+            "DELETE FROM phone_group_mutes WHERE until>=0 AND until<?1",
+            [at],
+        )?;
+        for t in ["phone_mute_all", "phone_group_mutes"] {
+            c.execute(
+                &format!("DELETE FROM {t} WHERE phone NOT IN (SELECT id FROM phones)"),
+                [],
+            )?;
+        }
+        Ok(0)
+    })?;
+    // A blob a stored problem names goes with that problem (crate::problems::purge), not by its own age.
+    hold(&|c| crate::problems::purge(c, data_dir, cutoff))?;
+    let mut b = 0;
+    loop {
+        let ids = std::cell::RefCell::new(Vec::new());
+        let n = hold(&|c| {
+            *ids.borrow_mut() = purge_blob_batch(c, at)?;
+            Ok(ids.borrow().len())
+        })?;
+        // ORCH-3729: the row went first, the file goes after; an error never leaves a row whose file is gone
+        for id in ids.borrow().iter() {
+            let _ = std::fs::remove_file(data_dir.join("blobs").join(id));
+        }
+        b += n;
+        if n < PURGE_BATCH {
+            break;
+        }
+    }
+    hold(&|c| {
+        c.execute("DELETE FROM gone_events WHERE at<?1", [cutoff])?;
+        c.execute("DELETE FROM pair_codes WHERE expires_at<?1", [at - 86400])?;
+        c.execute("DELETE FROM connect_codes WHERE expires_at<?1", [at])
+    })?;
+    Ok((m, b))
+}
+
+/// Delete the rows of at most `PURGE_BATCH` files that ran out and return their ids (the caller deletes the
+/// files): older than 90 days, or a phone upload never named in a sent text or v2 message after 24 hours.
+/// ORCH-3731: an old upload that a newer stored message still names stays until that message goes.
+fn purge_blob_batch(c: &Connection, at: i64) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare(
+        "DELETE FROM blobs WHERE id IN (
+           SELECT id FROM blobs WHERE (created_at<?1 OR (uploader LIKE 'ph\\_%' ESCAPE '\\' AND created_at<?2
+             AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
+             AND id NOT IN (SELECT blob_id FROM problems)
+             AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
+             AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)
+             AND id NOT IN (SELECT blob_id FROM webhook_blobs)
+           LIMIT ?3)
+         RETURNING id",
+    )?;
+    let ids = st
+        .query_map(
+            params![at - RETENTION_SECS, at - 86400, PURGE_BATCH as i64],
+            |r| r.get(0),
+        )?
+        .collect();
+    ids
 }
 
 // ---------- phone v3: mute, settings ----------

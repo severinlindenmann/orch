@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { recorder, where } = require('../clickthrough/run.cjs');
+const { recorder, where, runEnv } = require('../clickthrough/run.cjs');
 
 const BASE = 'http://127.0.0.1:1';
 function fakePage() {
@@ -37,6 +37,19 @@ test('a 404 of another add-on or another address is still an error', () => {
   page.consoleError(NOT_FOUND);
   assert.equal(rec.errors.length, 2);
   assert.match(rec.errors[0], /404 GET \/api\/addon\/automation/);
+});
+
+test('a preparation put off on a busy computer (422) is no error; a refused Start still is (ORCH-4837)', () => {
+  const page = fakePage(), rec = recorder(page, BASE);
+  const refused = args => {
+    page.emit('response', { status: () => 422, url: () => BASE + '/api/act', text: async () => 'busy',
+      request: () => ({ method: () => 'POST', headers: () => ({}), postData: () => JSON.stringify({ op: 'run.start', args }) }) });
+    page.consoleError('Failed to load resource: the server responded with a status of 422 (Unprocessable Content)');
+  };
+  refused({ ticket: 't_1', prepare: true });
+  assert.deepEqual(rec.errors, []);
+  refused({ ticket: 't_1' });
+  assert.equal(rec.errors.length, 1);
 });
 
 test('a failed step names the line of the click-through it waited on', () => {
@@ -88,6 +101,26 @@ test('more failures than the limit are a real break: none is tried again', async
   assert.equal(fresh, 0);
   assert.equal(results.filter(r => r.problems.length).length, 3);
   assert.match(log.join('\n'), /3 click-throughs failed: more than 2/);
+});
+
+test('five failures get a second try, one that fails twice stays red; nine are a real break (ORCH-4837)', async () => {
+  const { verdict } = require('../clickthrough/run.cjs');
+  const todo = n => Array.from({ length: n }, (_, i) => ct(`w${i}.cjs`));
+  const run = async (n, broken) => {
+    const tried = [];
+    const { results, secondTry } = await runAll(todo(n), { first: async c => fail(c), log: () => {},
+      fresh: async c => { tried.push(c.file); return broken.includes(c.file) ? fail(c) : pass(c); } });
+    return { tried, secondTry, v: verdict(results, null) };
+  };
+  const chance = await run(5, []);
+  assert.equal(chance.tried.length, 5, 'all five are tried again');
+  assert.equal(chance.v.code, 0);
+  const real = await run(5, ['w2.cjs']);
+  assert.equal(real.secondTry.length, 4);
+  assert.equal(real.v.code, 1, 'the run is red');
+  assert.deepEqual(real.v.failed.map(r => r.c.file), ['w2.cjs']);
+  const broken = await run(9, []);
+  assert.deepEqual([broken.tried.length, broken.v.code], [0, 1]);
 });
 
 test('a known unsteady failure does not count toward the limit and is not tried again (ORCH-1629, ORCH-1652)', async () => {
@@ -254,6 +287,41 @@ test('after a click-through the lane workspace gets its seeded git folder and se
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// ORCH-4758: a Space left open took in later click-throughs' new tickets (Automatic), Away mode stayed on, and the person
+// stayed Anna: b-answer, new-ticket, p-review-propose and e-chat-work were red only when the whole part ran.
+test('after a click-through the settings, the person, helpers and open Spaces are as seeded', () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { seedState, restoreSeed } = require('../clickthrough/run.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-left-'));
+  try {
+    const orch = path.join(dir, 'Pilatus', '.orch'), space = id => path.join(orch, 'spaces', id + '.json');
+    fs.mkdirSync(path.join(orch, 'spaces'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'orch'), { recursive: true });
+    fs.writeFileSync(path.join(orch, 'config.toml'), '[workspace]\n');
+    fs.writeFileSync(space('s_seeded'), '{}');
+    const runs = path.join(orch, 'run', 'tickets');
+    fs.mkdirSync(runs, { recursive: true });
+    fs.writeFileSync(path.join(runs, 't_gone.json'), '{"run": "r1", "pid": 99999999}');
+    const srv = { dir }, seed = seedState(srv), finished = [];
+    const restore = file => restoreSeed(srv, seed, file, () => {}, (_, ids) => finished.push(...ids));
+    assert.deepEqual(restore('quiet.cjs'), [], 'nothing changed: nothing put back');
+    fs.writeFileSync(path.join(orch, 'config.toml'), '[workspace]\n[workflow]\naway = true\n');
+    fs.writeFileSync(path.join(dir, 'orch', 'people.json'), '{"x": "Anna"}');
+    fs.writeFileSync(space('s_left'), '{}');
+    fs.writeFileSync(space('s_done'), '{"finished_at": "2026-12-22T12:00:00Z"}');
+    assert.deepEqual(restore('f-rules-page.cjs'), ['put the workspace settings back', 'put who the person is back', 'finished 1 Space it left open']);
+    assert.equal(fs.readFileSync(path.join(orch, 'config.toml'), 'utf8'), '[workspace]\n');
+    assert.ok(!fs.existsSync(path.join(dir, 'orch', 'people.json')), 'nobody is chosen again');
+    assert.deepEqual(finished, ['s_left'], 'not the seeded one, not one that is finished already');
+    fs.rmSync(space('s_left'));
+    fs.writeFileSync(path.join(runs, 't_live.json'), JSON.stringify({ run: 'r2', pid: process.pid }));
+    assert.deepEqual(restore('a.cjs'), ['stopped 1 helper it left running'], 'the ended one is not counted');
+    const said = [];
+    assert.deepEqual(restoreSeed(srv, seed, 'b.cjs', l => said.push(l), () => { throw new Error('no'); }), []);
+    assert.match(said.join(), /after b\.cjs: helpers or Spaces it left could not be ended: no/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('--part: the parts share the click-throughs out and each checks only its own features (ORCH-1118)', () => {
   const { part, partFeatures } = require('../clickthrough/run.cjs');
   const all = [{ file: 'a', covers: ['x'] }, { file: 'b', covers: ['y'] }, { file: 'c', covers: ['x', 'z'] }];
@@ -392,4 +460,28 @@ test('browserSlot waits for the holder child to say "held", and never runs on Gi
   assert.equal(await browserSlot({ spawnIt: () => { throw new Error('must not start'); }, env: { RUNNER_ENVIRONMENT: 'github-hosted' } }), null);
   const failing = await browserSlot({ spawnIt: () => { throw new Error('no python3'); }, log: () => {}, env: {} });
   assert.equal(failing, null, 'no python3: the run goes on without a slot');
+});
+
+test('the demo workspace never holds a start back because the computer is busy (ORCH-4802)', () => {
+  assert.equal(runEnv(path.join('x', 'y')).ORCH_NO_LOAD_HOLD, '1');
+});
+
+test('a start that may be refused is forgiven once, and only for that reason (ORCH-4802)', async () => {
+  const REFUSED = 'Failed to load resource: the server responded with a status of 422 (Unprocessable Content)';
+  const page = fakePage(), rec = recorder(page, BASE);
+  const refuse = text => {
+    page.emit('response', { status: () => 422, url: () => BASE + '/api/act', text: async () => text,
+      request: () => ({ method: () => 'POST', headers: () => ({ 'x-orch-op': 'run.start' }), postData: () => '' }) });
+    page.consoleError(REFUSED);
+  };
+  rec.mayRefuse.set('run.start', /is prepared when a helper is free/);
+  refuse('PIL-5 is prepared when a helper is free: the disk is almost full');
+  await new Promise(setImmediate);
+  assert.deepEqual(rec.errors, []);
+  refuse('PIL-5 is prepared when a helper is free: the disk is almost full');  // a second one counts
+  assert.equal(rec.errors.length, 1);
+  rec.mayRefuse.set('run.start', /is prepared when a helper is free/);
+  refuse('No helper is set yet');
+  await new Promise(setImmediate);
+  assert.match(rec.errors.at(-1), /refused for another reason: No helper/);
 });
