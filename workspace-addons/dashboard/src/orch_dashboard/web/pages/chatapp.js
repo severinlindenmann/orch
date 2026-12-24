@@ -24,8 +24,15 @@ const CA_ERR = {method: -32601, params: -32602, refused: -32000};
 
 // ---------------------------------------------------------------- plain data
 // One message from the app, checked: {kind:'request'|'note'|'answer'|'big', id?, method?, params?} or null (dropped).
+// Only what JSON can say: plain objects, lists, texts, numbers, yes/no and nothing.
+function caPlain(v, deep = 0) {
+  if (v === null || v === undefined || ['string', 'number', 'boolean'].includes(typeof v)) return true;
+  if (typeof v !== 'object' || deep > 100) return false;
+  return (Array.isArray(v) || Object.prototype.toString.call(v) === '[object Object]') && Object.values(v).every(x => caPlain(x, deep + 1));
+}
 function caCheck(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.jsonrpc !== '2.0') return null;
+  if (!caPlain(data)) return {kind: 'big'};  // a buffer or a map counts as {} below: no app needs one either
   let size = 0;
   try { size = JSON.stringify(data).length; } catch { return null; }
   if (size > CA_MAX_MSG) return {kind: 'big'};  // no app needs this: it is stopped
@@ -117,13 +124,13 @@ const caCanMount = () => caLive.size < CA_LIVE;
 // say yes first, or an error with a text the app may show. The dashboard knows the server and its tools from the app's
 // id, never from what the app says.
 async function caServerCall(app, method, name, args, yes) {
-  const r = await window.orchAct('mcp-app.call', {app: app.id, method, name, arguments: args, yes: yes === true}, {quiet: true});
+  const r = await window.orchAct('mcp-app.call', {app: app.id, ticket: app.ticket, answer: app.answer, method, name, arguments: args, yes: yes === true}, {quiet: true});
   const got = r && r.ok && r.state && r.state.mcp_app_result;
   if (!got) throw new Error((r && !r.ok && r.text) || 'The server did not answer.');
   return got;
 }
 
-// Start one app in `box`. app: {id, server, tool, title, input, result}. hooks (all optional):
+// Start one app in `box`. app: {id, server, tool, title, input, result; ticket, answer: where it stands, for its calls}. hooks (all optional):
 // ctx() -> {theme, width, locale, timeZone}; confirmLink(link) -> Promise<bool>; suggest(text, app);
 // server(app, method, name, args, yes) -> Promise<{result}|{ask}> (caServerCall; none = no calls);
 // confirmTool({tool, title, arguments}, app) -> Promise<bool>, for exactly these arguments; onReady(); onSize(px); onStop(why). Without a confirm hook the answer is no.
@@ -221,7 +228,7 @@ function caMount(box, app, hooks) {
       if (h == null) return;
       if (sizeAsk == null) {
         const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : f => setTimeout(f, 16);
-        raf(() => { const px = sizeAsk; sizeAsk = null; if (stopped || px == null) return; high = px; if (!filled) frame.style.height = px + 'px'; if (hk.onSize) hk.onSize(px); });
+        raf(() => { const px = sizeAsk; sizeAsk = null; if (stopped || px == null || px === high) return; high = px; if (!filled) frame.style.height = px + 'px'; if (hk.onSize) hk.onSize(px); });
       }
       sizeAsk = h;
     }

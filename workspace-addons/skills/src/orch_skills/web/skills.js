@@ -178,15 +178,17 @@
     : needs(it) ? h('div', {className: 'row'}, badge(it), fixButton(it)) : null);
   // ORCH-4673 Apps in Chat: a service whose answers brought a small app has its own switch (without asking / asks first).
   // The addresses its app names stand in the row, in full; the code says which ones the person looked at.
-  const appNames = it => it.apps.addresses.map(x => x.replace(/^https:\/\//, '')).map(x => (x.startsWith('*.') ? x + ' (every address under it)' : x));
+  const appNames = it => it.apps.addresses.map(x => x.replace(/^https:\/\//, '')).map((x, i) => [x, x.startsWith('*.') ? 'every address under it' : '', (it.apps.new || []).includes(it.apps.addresses[i]) ? 'new, asks first' : ''])
+    .map(([x, ...more]) => x + (more.some(Boolean) ? ' (' + more.filter(Boolean).join('; ') + ')' : ''));
   const appLine = it => (!it.apps ? null : h('div', {className: 'meta', 'data-app-reach': '', text: it.apps.addresses.length ? 'Its app can reach ' + appNames(it).join(', ') : 'Its app can reach no address outside'}));
+  const appWord = it => (!it.apps.on ? 'Asks first' : (it.apps.new || []).length ? 'Asks for a new address' : 'Without asking');
   function appCell(it) {
     if (!it.apps) return h('td', {className: 'app-cell'}, h('span', {className: 'meta'}, 'No apps', h('span', {className: 'app-word', text: ' in Chat'})));
     const s = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Show apps from ' + plain(it.name) + ' in Chat without asking'});
     s.checked = it.apps.on;
     s.addEventListener('click', () => turnApps(it, s.checked, s));
     return h('td', {className: 'app-cell', onclick: e => e.stopPropagation()}, h('label', {className: 'app-sw'}, s,
-      h('span', {className: 'meta'}, h('span', {className: 'app-word', text: 'Apps in Chat: '}), it.apps.on ? 'Without asking' : 'Asks first')));
+      h('span', {className: 'meta'}, h('span', {className: 'app-word', text: 'Apps in Chat: '}), appWord(it))));
   }
   function turnApps(it, on, control) {
     return change(on ? 'apps-on' : 'apps-off', 'apps:' + it.server + ':' + it.apps.code,
@@ -348,7 +350,7 @@
         h('p', {className: 'meta', text: it.scope + '.'})) : null)
         : it.removed ? null : [h('p', {className: 'eyebrow', text: 'What helpers see'}), sees],
       facts([['File', it.file], ['Words', it.words ? String(it.words) : ''], ['Sign-in', it.signin],
-        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Blocked tools', it.blocked], ['Apps in Chat', it.apps ? (it.apps.on ? 'Without asking' : 'Asks first') : ''], ['Counts for', it.kind === 'service' ? it.scope : ''],
+        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Blocked tools', it.blocked], ['Apps in Chat', it.apps ? appWord(it) : ''], ['Counts for', it.kind === 'service' ? it.scope : ''],
         ...tools.map(([t, s]) => [t, s === 'on' ? 'Sees it' : 'Off here']),
         ...FIELDS.map(([k, label]) => [label, k === 'status' ? (STATUS[f[k]] || f[k]) : k === 'platforms' && f[k] ? f[k].split(',').map(x => PLATFORM[x.trim()] || x.trim()).join(', ') : f[k]]),
         ...Object.entries(f).filter(([k]) => !FIELDS.some(x => x[0] === k))]),

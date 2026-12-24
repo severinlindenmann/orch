@@ -366,6 +366,17 @@ def test_the_switch_for_a_server(talk):
         mcpapps.allow_server(talk.root, "nobody", True, ANNA)
 
 
+def test_off_takes_the_yes_back_also_after_a_new_address(talk):
+    a = talk(_ui(MAPS))
+    mcpapps.choose(talk.root, talk.ticket, a, "always", ANNA)
+    b = talk(_ui(CDN))
+    row = mcpapps.servers(talk.root)["weather"]
+    assert (row["on"], row["new"]) == (True, [CDN])  # the yes still counts for the address it was given for
+    assert (talk.look(a)["state"], talk.look(b)["state"]) == ("show", "ask")
+    assert mcpapps.allow_server(talk.root, "weather", False, ANNA) is True
+    assert talk.look(a)["state"] == "ask" and mcpapps.servers(talk.root)["weather"]["on"] is False
+
+
 def test_a_damaged_file_is_no_yes(talk):
     a = talk()
     mcpapps.choose(talk.root, talk.ticket, a, "always", ANNA)
@@ -387,7 +398,9 @@ def test_an_answer_with_a_problem_or_a_changed_page_says_so(talk):
 
 
 def test_an_app_stands_on_the_answer_written_from_it(talk):
-    m = lambda i, by, s: {"id": f"m_{i}", "by": by, "at": f"2026-12-24T10:00:{s:02}Z", "text": "x"}
+    def m(i, by, s):
+        return {"id": f"m_{i}", "by": by, "at": f"2026-12-24T10:00:{s:02}Z", "text": "x"}
+
     talk.messages[:] = [
         m(1, "you", 0),
         m(2, "helper", 10),

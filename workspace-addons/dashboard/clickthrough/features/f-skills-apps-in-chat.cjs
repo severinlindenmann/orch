@@ -1,6 +1,6 @@
 // Apps in Chat on the Skills page (ORCH-4673): a connected service whose answer brought a small app has its own switch.
 // The row names every address the app can reach; On says "Without asking" and stays after a reload; an address that
-// came since turns it back to "Asks first".
+// came since is named and still asks; Off takes the yes back.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -49,8 +49,11 @@ module.exports = {
     await page.frames().find(f => f !== page.mainFrame() && f.url().includes('skills')).evaluate(async () => { await fetch('/addon/skills/api/page?fresh=1'); });
     await reload();
     await services();
+    await row.filter({ hasText: 'Asks for a new address' }).waitFor({ timeout: 15000 });
+    must((await row.innerText()).includes('new.example.com (new, asks first)'), 'the new address is not marked');
+    await act('addon.act', () => sw.click());
     await row.filter({ hasText: 'Asks first' }).waitFor({ timeout: 15000 });
-    must(!(await sw.isChecked()), 'a new address did not turn the switch off');
+    must(!(await sw.isChecked()), 'the switch is still on');
     await addonOff('skills');
   },
 };

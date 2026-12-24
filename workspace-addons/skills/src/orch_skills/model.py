@@ -675,7 +675,7 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
 
 
 def app_states(root: Path) -> dict[str, dict]:
-    """Apps in Chat (ORCH-4673): the servers whose answers brought a small app, {name: {on, addresses, code}}."""
+    """Apps in Chat (ORCH-4673): the servers whose answers brought a small app, {name: {on, addresses, new, code}}."""
     try:
         from orch import mcpapps
 

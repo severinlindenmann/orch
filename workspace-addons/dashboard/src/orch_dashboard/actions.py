@@ -3730,6 +3730,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
                 args.get("arguments"),
                 yes=args.get("yes") is True,
                 by=actor(root),
+                of=(args.get("ticket"), args.get("answer")),
             )
         except mcpapps.Refused as e:
             raise BadRequest(str(e)) from None

@@ -246,9 +246,12 @@ def test_a_person_says_whether_an_app_shows_without_asking(ws, monkeypatch, caps
     assert click("apps-on")[1]["changed"] is False
     assert cli._history(ws)[0]["what"] == "apps-on"
     _with_app(ws, monkeypatch, "https://new.example.org")  # an address the person has not seen
-    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is False
+    apps = _by_id(model.build(ws), "service:workspace:crm")["apps"]
+    assert apps["on"] is True and apps["new"] == ["https://new.example.org"]  # the yes does not cover it
     code, out = click("apps-on")
     assert code == 2 and "another address" in out["error"]
+    assert click("apps-off")[1]["changed"] is True  # taken back, whatever address came since
+    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is False
     for bad in ("apps:crm", "service:workspace:crm", "apps:../x:" + "0" * 16):
         assert click("apps-on", target=bad)[0] == 2
 

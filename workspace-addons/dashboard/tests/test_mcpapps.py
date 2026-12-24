@@ -118,7 +118,13 @@ def test_the_click_passes_the_core_answer_on_and_needs_the_person(tmp_path, monk
     app = core.keep(tmp_path, "weather", APP, {}, [{"name": "book", "title": "Book a trip"}])
     monkeypatch.setattr("orch.mcplist.handed", lambda root: {"weather": {}})
     monkeypatch.setattr(core, "VIA", lambda root, server, method, params: {"content": [], "of": server})
+    core.answer(tmp_path, "t_chat01", "r1", "weather", {"name": "x"}, app=app, result={"content": []})
+    aid = core.answers(tmp_path, "t_chat01")[-1]["id"]
     args = {"app": app, "method": "tools/call", "name": "book", "arguments": {}}
+    args |= {"ticket": "t_chat01", "answer": aid}
+    with pytest.raises(actions.BadRequest, match="not allowed"):  # no yes to the app itself yet
+        actions.run_op(tmp_path, None, "mcp-app.call", args, session=True)
+    core.choose(tmp_path, "t_chat01", aid, "once", "human:anna")
     run = lambda a, session=True: actions.run_op(tmp_path, None, "mcp-app.call", a, session=session)
     with pytest.raises(actions.NeedsPerson):
         run(args, session=False)
@@ -128,7 +134,14 @@ def test_the_click_passes_the_core_answer_on_and_needs_the_person(tmp_path, monk
     assert run({**args, "yes": True})[2] == {"result": {"content": [], "of": "weather"}}
     log = (tmp_path / ".orch" / "local" / "mcp-calls.jsonl").read_text().splitlines()
     assert json.loads(log[-1])["yes_by"] == "human:anna"
-    for bad in ({**args, "name": "other"}, {**args, "app": "x"}, {}, "text"):
+    for bad in (
+        {**args, "name": "other"},
+        {**args, "app": "x"},
+        {**args, "answer": None},
+        {**args, "ticket": "../x"},
+        {},
+        "text",
+    ):
         with pytest.raises(actions.BadRequest):
             run(bad)
 

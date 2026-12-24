@@ -61,7 +61,7 @@ ANSWER_ID = re.compile(r"[0-9]{20}-[0-9a-f]{8}")
 CHOICES = ("once", "always", "no", "ask")  # what a person says to one app; "ask": Show it, after Not now
 MAX_DOMAINS = 16  # per list
 MAX_ADDRESSES = 200  # kept for one server
-# One label: letters, digits and inner dashes; punycode (xn--) is refused so a look-alike name cannot pass as ASCII.
+# One label: letters, digits and inner dashes; punycode (xn--) is refused so a look-alike name cannot pass.
 _LABEL = r"(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _HOST = re.compile(rf"(?:\*\.)?{_LABEL}(?:\.{_LABEL})+")
 _TLD_NUM = re.compile(r".*\.[0-9]+")  # 10.0.0.1 and other number-only endings: an address, not a name
@@ -128,11 +128,11 @@ def page_in(result, uri: str) -> tuple[str, dict]:
 
 
 def domain(entry) -> str | None:
-    """One declared domain as `https://host` (or `https://*.host`), or None when it is not a plain https host name.
+    """One declared domain as `https://host` (or `https://*.host`), or None when it is no plain https name.
 
-    Taken: `https://maps.example.org`, `https://*.example.org`, `maps.example.org` (https is added). Refused: other
-    schemes, ports, paths, queries, user@host, quotes, spaces, commas, semicolons, IP addresses, localhost and local
-    names, punycode, `*` alone and `*.tld`."""
+    Taken: `https://maps.example.org`, `https://*.example.org`, `maps.example.org` (https is added). Refused:
+    other schemes, ports, paths, queries, user@host, quotes, spaces, commas, semicolons, IP addresses,
+    localhost and local names, punycode, `*` alone and `*.tld`."""
     if not isinstance(entry, str) or len(entry) > 253 + 10:
         return None
     s = entry.strip().lower()
@@ -150,7 +150,7 @@ def domain(entry) -> str | None:
 
 
 def domains(values) -> tuple[list[str], list]:
-    """(the declared domains orch takes, the entries it dropped). At most MAX_DOMAINS are taken, no doubles."""
+    """(the declared domains orch takes, the entries it dropped). At most MAX_DOMAINS, no doubles."""
     taken: list[str] = []
     dropped: list = []
     for v in values if isinstance(values, list) else ([] if values is None else [values]):
@@ -170,11 +170,16 @@ def addresses(ui) -> list[str]:
     return sorted({d for k in ("resourceDomains", "connectDomains") for d in domains(csp.get(k))[0]})
 
 
+_FILLERS = (
+    "\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0"  # letters and marks nobody sees: they could push text away
+)
+
+
 def _title(tool: dict) -> str:
     """A tool's name for people: outside text, one plain line."""
     notes = tool.get("annotations") if isinstance(tool.get("annotations"), dict) else {}
     title = tool.get("title") or notes.get("title") or tool["name"]
-    title = "".join(c for c in " ".join(str(title).split()) if c.isprintable())[:80]
+    title = "".join(c for c in " ".join(str(title).split()) if c.isprintable() and c not in _FILLERS)[:80]
     return title or tool["name"]
 
 
@@ -223,7 +228,7 @@ def keep(
     p = _file(root, app)
     if not p.is_file() or load(root, app) is None:
         net.write_atomic(p, raw, private=True)
-    with contextlib.suppress(OSError, Busy):  # only the Skills page's row: the app itself is kept
+    with contextlib.suppress(OSError, Refused):  # only the Skills page's row: the app itself is kept
         _note_server(root, doc["server"], doc.get("at"), addresses(doc["ui"]))
     return app
 
@@ -314,7 +319,7 @@ def answers(root: Path, tid: str) -> list[dict]:
     return out
 
 
-# ------------------------------------------------------------------- the person's yes, and what the page shows
+# ---------------------------------------------------------- the person's yes, and what the page shows
 
 
 def _servers_file(root: Path) -> Path:
@@ -322,22 +327,28 @@ def _servers_file(root: Path) -> Path:
 
 
 def _servers(root: Path) -> dict[str, dict]:
-    """{server: {"at", "seen": [addresses its apps named], "ok": [addresses the person said yes to], "by", "time"}}.
-    "ok" is there only while the person's yes counts. Not readable: nobody said yes."""
+    """{server: {"at", "seen": [addresses its apps named], "ok": [addresses the person said yes to], "by",
+    "time"}}. "ok" is there only while the person's yes counts. Not readable: nobody said yes."""
     got = read_json(_servers_file(root)).get("servers")
     return {k: v for k, v in got.items() if isinstance(v, dict)} if isinstance(got, dict) else {}
+
+
+NOT_SAVED = "orch could not save this. Try again in a moment."
 
 
 def _change_servers(root: Path, fn) -> None:
     from orch import net
 
     p = _servers_file(root)
-    with locked(p.with_suffix(".lock"), error=Busy):
-        all_ = _servers(root)
-        before = json.dumps(all_, sort_keys=True)
-        fn(all_)
-        if json.dumps(all_, sort_keys=True) != before:
-            net.write_atomic(p, json.dumps({"servers": all_}, ensure_ascii=False).encode(), private=True)
+    try:
+        with locked(p.with_suffix(".lock"), error=Busy):
+            all_ = _servers(root)
+            before = json.dumps(all_, sort_keys=True)
+            fn(all_)
+            if json.dumps(all_, sort_keys=True) != before:
+                net.write_atomic(p, json.dumps({"servers": all_}, ensure_ascii=False).encode(), private=True)
+    except (Busy, OSError):
+        raise Refused(NOT_SAVED) from None
 
 
 def _strings(v) -> list[str]:
@@ -371,20 +382,22 @@ def _ok_for(all_: dict, server: str, at: dict | None) -> list[str] | None:
 
 
 def code(addrs: list[str], at: dict | None) -> str:
-    """A short mark of one server and its addresses: a yes on the Skills page names what the person looked at."""
+    """A short mark of one server and its addresses: a yes on the Skills page names what the person saw."""
     return hashlib.sha256(json.dumps([sorted(addrs), at], sort_keys=True).encode()).hexdigest()[:16]
 
 
 def servers(root: Path) -> dict[str, dict]:
-    """The servers that sent an app here: {name: {"on": shows without asking, "addresses": [...], "code"}}. One
-    whose name now belongs to another server is left out: the person has seen no app of that one."""
+    """The servers that sent an app here: {name: {"on": a person's yes counts, "addresses": [...], "new":
+    [those the yes does not cover: an app that names one still asks], "code"}}. One whose name belongs to
+    another
+    server is left out: the person has seen no app of that one."""
     out = {}
     for name, e in _servers(root).items():
         if not _same_server(root, name, e.get("at")):
             continue
         seen, ok = _strings(e.get("seen")), _ok_for({name: e}, name, e.get("at"))
-        on = ok is not None and set(seen) <= set(ok)
-        out[name] = {"on": on, "addresses": seen, "code": code(seen, e.get("at"))}
+        new = [] if ok is None else [a for a in seen if a not in ok]
+        out[name] = {"on": ok is not None, "addresses": seen, "new": new, "code": code(seen, e.get("at"))}
     return out
 
 
@@ -440,8 +453,9 @@ def _one(root: Path, tid: str, aid) -> tuple[dict, dict]:
 
 
 def choose(root: Path, tid: str, aid: str, what: str, by: str) -> None:
-    """What the person said to one app in the chat: "once" (this answer), "always" (its server, for the addresses
-    this app names), "no" (Not now) or "ask" (Show it, after Not now). The caller has proved the person."""
+    """What the person said to one app in the chat: "once" (this answer), "always" (its server, for the
+    addresses this app names), "no" (Not now) or "ask" (Show it, after Not now). The caller has
+    proved the person."""
     from orch import net
 
     _require_person(by)
@@ -459,7 +473,10 @@ def choose(root: Path, tid: str, aid: str, what: str, by: str) -> None:
     if what in ("once", "no"):
         line["choice"] = what
     raw = json.dumps(line, ensure_ascii=False).encode()
-    net.write_atomic(_answer_file(root, tid, aid), raw, private=True)
+    try:
+        net.write_atomic(_answer_file(root, tid, aid), raw, private=True)
+    except OSError:
+        raise Refused(NOT_SAVED) from None
 
 
 def _state(line: dict, ok: list[str] | None, addrs: list[str]) -> str:
@@ -469,12 +486,22 @@ def _state(line: dict, ok: list[str] | None, addrs: list[str]) -> str:
 
 
 def shown(root: Path, tid: str, aid: str) -> dict:
-    """What the app of one answer starts with: {id, app, server, tool, title, input, result}. Refused without the
-    person's yes, checked against the app itself."""
+    """What the app of one answer starts with: {id, app, server, tool, title, input, result}. Refused without
+    the person's yes, checked against the app itself."""
     line, doc = _one(root, tid, aid)
     if _state(line, _ok_for(_servers(root), doc["server"], doc.get("at")), addresses(doc["ui"])) != "show":
         raise Refused("Say yes to this app first.")
     return {"id": aid, **{k: line.get(k) for k in ("app", "server", "tool", "title", "input", "result")}}
+
+
+def _allowed(root: Path, of: tuple, app) -> bool:
+    """Does the person's yes to this app, on this answer, still count?"""
+    from orch.errors import Refused as NotATicket
+
+    try:
+        return shown(root, *of)["app"] == app
+    except (Refused, NotATicket, TypeError, OSError, ValueError):
+        return False
 
 
 def _for_page(root: Path, line: dict, all_: dict, labels: dict) -> dict:
@@ -496,8 +523,8 @@ def _for_page(root: Path, line: dict, all_: dict, labels: dict) -> dict:
 
 
 def attach(root: Path, msgs: list[dict]) -> list[dict]:
-    """Each helper message with the apps of the tool answers it was written from: `apps`, oldest first. An answer
-    belongs to the first message the helper wrote after it, in whichever chat (the helper does one at a time)."""
+    """Each helper message with the apps of the tool answers it was written from: `apps`, oldest first. An
+    answer belongs to the first message the helper wrote after it, in whichever chat (one at a time)."""
     from orch import chatlist, mcplist, tickets
 
     tid = tickets.general_id(root)
@@ -601,10 +628,12 @@ def call(
     by: str = "",
     via: Via | None = None,
     now=None,
+    of: tuple | None = None,
 ) -> dict:
     """One call of an app to its own server: {"result": <MCP result>}, or {"ask": {"tool", "title"}} when the
     person must say yes first (then again with `yes`, and `by`: who said it, for the log). Raises Refused.
-    `name`: the tool, or ui:// address."""
+    `name`: the tool, or ui:// address. `of`: (chat ticket, answer id) the app stands on; the page always
+    names it, and a yes taken back meanwhile ends the calls of an app that still runs."""
     from orch import mcpdoor, mcplist
 
     via = via or VIA
@@ -628,6 +657,8 @@ def call(
         _log(root, server, shown, sent, "refused", why)
         return Refused(why)
 
+    if of is not None and not _allowed(root, of, app):
+        raise no("This app is not allowed any more.")
     if method not in ("tools/call", "resources/read") or not isinstance(name, str):
         raise no("An app cannot ask for this.")
     if not isinstance(args, dict) or not sent or len(sent) > MAX_ARGS:

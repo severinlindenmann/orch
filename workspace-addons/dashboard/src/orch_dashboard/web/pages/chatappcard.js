@@ -25,9 +25,9 @@ function cacName(a) {
   if (!Object.hasOwn(CAC_WORDS, w[0].toLowerCase())) w[0] = w[0][0].toUpperCase() + w[0].slice(1);
   return w.join(' ');
 }
-// Outside text on one line, without characters that hide or turn text around.
+// Outside text on one line, without characters that hide or turn text around, and it cannot close orch's own quote.
 function cacLine(v, max = 80) {
-  const s = String(v ?? '').replace(/[\p{C}\u2028\u2029]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const s = String(v ?? '').replace(/[\p{C}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]+/gu, ' ').replace(/[“”"]/g, '’').replace(/\s+/g, ' ').trim();
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
 }
 // Text an app sends that the person decides on: every character is there; one that cannot be seen shows as its code.
@@ -50,7 +50,7 @@ function caBrowser(ua) {
 }
 // The app's suggestion in the message box: the words there stay, an earlier suggestion of the same app is replaced.
 function cacSuggest(now, before, text, who) {
-  const line = who + ' suggests: “' + text + '”';
+  const line = who + ' suggests: “' + cacLine(text, 2000) + '”';  // one line, and it cannot close its own quote
   const kept = before && now.includes(before) ? now.replace(before, '').trimEnd() : now.trimEnd();
   return {value:kept ? kept + '\n' + line : line, line};
 }
@@ -75,7 +75,7 @@ if (typeof module === 'object' && module.exports) {
   module.exports = {cacName, cacLine, cacPlain, cacAddress, cacSends, caBrowser, cacSuggest, cacQuiet, cacFirst};
 } else if (typeof chatPage === 'function') {
   // phase of each app the page shows: 'loading' | 'ready' | 'failed' | 'gone' | 'busy' | 'many'
-  const cac = {run:new Map(), larger:'', busy:'', apps:new Map(), want:new Set(), focus:''};
+  const cac = {run:new Map(), seen:new Map(), moved:0, larger:'', busy:'', apps:new Map(), want:new Set(), focus:''};
   const cacOn = () => typeof hcOn === 'function' && hcOn() && !snapshot;
   const cacTid = () => { const t = state?.chat?.ticket; return typeof t === 'string' && /^t_[a-z0-9]{6,16}$/.test(t) ? t : ''; };
   const cacRow = id => cac.apps.get(id) || null;
@@ -154,6 +154,8 @@ if (typeof module === 'object' && module.exports) {
   const cacMountBefore = mountChatBoxes;
   mountChatBoxes = function (main) {
     cacMountBefore(main);
+    for (const k of [...cac.seen.keys()]) if (!main.querySelector(`[data-key="${k}"]`)) cac.seen.delete(k);
+    main.querySelectorAll('.app-allow').forEach(card => { const k = card.dataset.key; if (!cac.seen.has(k)) cac.seen.set(k, Date.now()); });
     main.querySelectorAll('[data-app-host]').forEach(host => {
       if (mounts.has(host)) return;
       const id = host.dataset.appHost;
@@ -180,6 +182,7 @@ if (typeof module === 'object' && module.exports) {
   function cacPhase(id, run, phase) {
     if (cac.run.get(id) !== run) return;  // this one was ended meanwhile
     clearTimeout(run.timer);
+    cac.moved = Date.now();  // its card changes its size
     run.phase = phase;
     if (phase !== 'ready') run.host = null;  // its line stays as it is until the person presses Reload
     if (phase !== 'ready' && run.live) { const live = run.live; run.live = null; live.stop('now'); }
@@ -197,20 +200,23 @@ if (typeof module === 'object' && module.exports) {
     if (cac.run.get(id) !== run) return;
     if (!a || !got || !host.isConnected) return cacPhase(id, run, 'gone');
     const who = cacName(a);
-    run.live = caMount(host, {id:got.app, server:who, tool:got.tool, title:'App from ' + who + ': ' + cacLine(got.title), input:got.input, result:got.result}, {
+    run.live = caMount(host, {id:got.app, ticket:cacTid(), answer:id, server:who, tool:got.tool, title:'App from ' + who + ': ' + cacLine(got.title), input:got.input, result:got.result}, {
       ctx:() => ({theme:'dark', width:Math.round(run.live?.frame.parentElement?.clientWidth || host.clientWidth), locale:navigator.language, timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone}),
       server:a.tools ? caServerCall : null,
-      confirmLink:link => cacAsk(run, () => cacLinkQuestion(who, cacLine(got.title), link)),
+      // a link only right after a click: an app cannot ask for one by itself
+      confirmLink:async link => !!navigator.userActivation?.isActive && cacAsk(run, () => cacLinkQuestion(who, cacLine(got.title), link)),
       confirmTool:what => cacAsk(run, () => cacToolQuestion(who, cacLine(got.title), what)),
       suggest:text => cacPutSuggestion(run, who, text),
+      onSize:() => { cac.moved = Date.now(); },
       onReady:() => cacPhase(id, run, 'ready'),
       onStop:why => { if (why === 'busy') cacPhase(id, run, 'busy'); },
     });
     if (!run.live) cacPhase(id, run, 'many');
   }
   function cacPutSuggestion(run, who, text) {
+    // only right after a click in the app: never under the person's own typing, where the next Enter would send it
     const field = typeof cwField === 'function' ? cwField() : null;
-    if (!field) return;
+    if (!field || document.activeElement !== run.live?.frame || !navigator.userActivation?.isActive) return;
     const next = cacSuggest(field.value, run.suggested || '', text, who);
     run.suggested = next.line;
     field.value = next.value;
@@ -269,10 +275,13 @@ if (typeof module === 'object' && module.exports) {
     const id = b.dataset.id, go = b.dataset.cac, run = cac.run.get(id);
     if (go === 'pick' || go === 'ask') {
       if (cac.busy) return;
+      // a yes needs a card that stood still: one that just came up, or that a running app pushed under the pointer, waits
+      const yes = b.dataset.choice === 'once' || b.dataset.choice === 'always';
+      if (yes && (event.detail > 1 || Date.now() - Math.max(cac.moved, cac.seen.get('app-ask-' + id) || Date.now()) < CAC_ARMED_MS)) return;
       cac.busy = id; render();
       const ok = await chatOperation('mcp-app.choose', {ticket:cacTid(), id, choice:go === 'ask' ? 'ask' : b.dataset.choice}, 'Could not save your choice.');
       cac.busy = '';
-      if (ok) { if (b.dataset.choice === 'once' || b.dataset.choice === 'always') cac.want.add(id); chatKeyChanged(); }
+      if (ok) { if (yes) cac.want.add(id); chatKeyChanged(); }
       render();
     } else if (go === 'larger') {
       if (run?.phase !== 'ready') return;

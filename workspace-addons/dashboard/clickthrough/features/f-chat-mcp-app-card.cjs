@@ -71,6 +71,8 @@ module.exports = {
     await reload();
     must((await quiet(a).innerText()).includes('App from CRM not shown.'), 'Not now is gone after a reload');
     await act('mcp-app.choose', () => button(quiet(a), 'Show it').click());
+    await ask(a).waitFor();
+    await page.waitForTimeout(700);  // a card that just came up takes no yes
     await act('mcp-app.choose', () => button(ask(a), /Show once/).click());
 
     // ---- the app runs with the data of its answer, and keeps running
@@ -134,6 +136,8 @@ module.exports = {
     // ---- Always: the next app shows by itself, also after a reload; a new address asks again
     const b = await talk('And this month?', APP, ['https://cdn.crm.example.com']);
     await kept('when a new answer came');
+    await ask(b).waitFor();
+    await page.waitForTimeout(700);  // a card that just came up takes no yes
     await act('mcp-app.choose', () => button(ask(b), /Always for this server/).click());
     await app(b).locator('#t').filter({ hasText: '14 open deals' }).waitFor({ timeout: 20000 });
     await open('#home');

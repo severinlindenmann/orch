@@ -20,6 +20,12 @@ test('caCheck: only JSON-RPC 2.0 requests, known notes and answers pass', () => 
   assert.equal(m.caCheck({jsonrpc: '2.0', id: 1, method: 'ui/message', params: {t: 'x'.repeat(300 * 1024)}}).kind, 'big');
 });
 
+test('caCheck: a value JSON cannot say stops the app, however small it looks', () => {
+  for (const x of [new ArrayBuffer(8), new Map(), new Set(), new Uint8Array(4), new Date(0), 10n]) {
+    assert.deepEqual(m.caCheck({jsonrpc: '2.0', id: 1, method: 'ping', params: {x}}), {kind: 'big'});
+  }
+});
+
 test('caHeight: clamps to the card, refuses junk', () => {
   assert.equal(m.caHeight(300), 300);
   assert.equal(m.caHeight(10), m.CA_MIN_H);
