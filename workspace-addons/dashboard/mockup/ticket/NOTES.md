@@ -373,6 +373,11 @@ Review. It gets that ticket's summary and results.", "ORCH-12 is Working now.", 
 `?s=other`: the other ticket, "Next: ORCH-61 · … starts when this is in Review." `?s=dropped`: the core's one question
 "ORCH-12 was dropped. Start ORCH-61 anyway, or drop it too?" in the question card. Looks: kit `.wait-card` (`.next`);
 product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).
+`?s=waiting&away=1` (ORCH-5470): the other ticket is in another workspace. Status line "Starts when ORCH-12 of Marketing is
+in Review.", the card "Claude starts by itself when ORCH-12 of Marketing is in Review. It gets that ticket's title and
+status." and "That ticket is in Marketing, not in this one. Marketing tells this workspace only when its person allowed
+it.": no link, no status of a ticket here with the same key, no "not found", no summary promised. A board tile says
+"Waits for: ORCH-12 of Marketing". Product: `pages/ticket.js` ticketStartWhenAwayCard, `helpers.js` waitOf.
 
 ## Drop place (ORCH-4281, owner picked draft A on 16 Dec)
 

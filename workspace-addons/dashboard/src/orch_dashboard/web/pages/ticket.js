@@ -3228,13 +3228,39 @@ function ticketStartWhenCard(t) {
         ticketButton('Remove the wait', 'sm ghost', () => clear(false), {'data-action':'start-when-remove'})));
   }
   if (['done', 'dropped'].includes(t.status)) return waits;
-  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && (startWhenSame(t, o.waiting_on.ref)));
+  // ORCH-5470: a wait on another workspace's ticket with the same key is not a wait on this one
+  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && !o.waiting_on.workspace && (startWhenSame(t, o.waiting_on.ref)));
   if (!next.length) return waits;
   const words = [...new Set(next.map(o => startWhenEvent(o.waiting_on).replace(/^is /, '')))].join(' or ');
   const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
   const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
     h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
   return waits ? [waits, nextCard] : nextCard;
+}
+// ORCH-5470: the wait is on a ticket of another workspace (waiting_on.workspace, ORCH-4062). That ticket is not here:
+// a ticket here with the same key is a different one, so nothing is looked up, linked or said about its status, and
+// "not found here" would be wrong too. Only its title and status ever come over (contracts/relay-api.md, Watching a
+// ticket of another workspace), so no summary is promised. Same card, same two buttons as ticketStartWhenCard.
+function ticketStartWhenAwayCard(t) {
+  const w = t.waiting_on || {}, next = ticketStartWhenCard({...t, waiting_on:null});  // what waits on this one, as ever
+  if (t.status !== 'waiting' || w.kind !== 'ticket' || !w.ref || questions(t).length) return next;
+  const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
+  const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
+  const away = clean(t.wait_workspace || '');
+  const clear = async (start) => {
+    const r = await act('ticket.patch', {ticket:t.id, data:{status:'ready'}, if_revision:t.revision});
+    if (!r?.ok) return;
+    if (!start) { window.orch.toast('The wait is removed. The ticket is in To do.', 'ok'); return; }
+    const run = await act('run.start', {ticket:t.id}, {quiet:true});
+    if (!run?.ok) window.orch.toast('The wait is removed, but the helper did not start: ' + (run?.text || 'try Start helper') + '.', 'error');
+  };
+  const waits = h('section', {className:'wait-card', 'aria-label':'Starts by itself', 'data-key':'start-when-' + t.id},
+    h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ' + clean(window.DashHelpers.waitOf(t)) + ' ' + startWhenEvent(w) + '. It gets that ticket’s title and status.'),
+    h('p', {className:'meta'}, 'That ticket is in ' + (away || 'another workspace') + ', not in this one. ' + (away || 'The other workspace') + ' tells this workspace only when its person allowed it.'),
+    h('div', {className:'actions'},
+      ticketButton('Start now', 'sm outline', () => clear(true), {'data-action':'start-when-now'}),
+      ticketButton('Remove the wait', 'sm ghost', () => clear(false), {'data-action':'start-when-remove'})));
+  return next ? [waits, ...[next].flat()] : waits;
 }
 function ticketPlanFirstLine(t, planShown) {
   if (!t.plan_first || planShown || ['done', 'dropped'].includes(t.status)) return null;
@@ -3369,7 +3395,7 @@ function detail(t) {
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
     t.status !== 'done' && openQuestions.length ? (planQ ? ticketPlan(t, planQ, children) : ticketQuestion(t, openQuestions[0], true)) : null,
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
-    ticketStartWhenCard(t),
+    t.waiting_on?.workspace ? ticketStartWhenAwayCard(t) : ticketStartWhenCard(t),
     ticketPlanFirstLine(t, !!planQ),
     ticketReleaseLine(t),
     review ? ticketReviewCard(t) : null,
