@@ -83,7 +83,7 @@ const waitsRank=it=>Math.max(0,Object.keys(WAITS).indexOf(it.waits));
 /* ORCH-5059: the line under each of the three numbers names what waits, from the same facts: cards = [{holds, key}] of one group */
 const andList=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
 const waitsLine=(group,cards)=>{const keys=[...new Set((cards||[]).map(c=>c.key).filter(Boolean))];
- if(group==='result')return !cards.length?'No result waits.':!keys.length?'Finished work, ready for your check.':(keys.length>3?keys.slice(0,3).join(', ')+' and '+(keys.length-3)+' more':andList(keys))+'.';
+ if(group==='result')return !cards.length?'No result waits.':!keys.length?'Finished work for you to look at.':(keys.length>3?keys.slice(0,3).join(', ')+' and '+(keys.length-3)+' more':andList(keys))+'.';
  if(group==='can_wait')return cards.length?'Nothing else waits on these.':'Nothing is put off.';
  if(!cards.length)return 'Nothing holds up work.';
  const prs=new Set(),tickets=new Set(),tasks=new Set(),parts=[];const many=new Map();let release=false,stopped=0;
