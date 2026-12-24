@@ -99,7 +99,7 @@ def test_a_row_missing_from_one_answer_and_back_with_the_same_id_is_not_sent_aga
 
 
 def test_a_held_row_that_flickers_is_counted_once_for_the_summary(tmp_path, wired, monkeypatch):
-    """ORCH-5595: the same in quiet hours: missing for one answer and back, it is one held warning, not two."""
+    """ORCH-5595: the same in quiet hours: missing for one answer and back, it is one held warning."""
     from orch import notify
 
     monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)

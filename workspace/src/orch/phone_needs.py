@@ -10,7 +10,8 @@ needs.STALE_AFTER starts one background refresh for the next pull and is not sen
 Sent only while the relay add-on is on and a phone is paired with this workspace; otherwise nothing is sent
 and nothing is remembered. The text is the row's title and text in plain words (never a command, a ticket
 title or a file). What was sent: .orch/secrets/needs-alerts.json, {row id: {id, at}}; a row gone from a fresh
-answer gets `gone` (the time it was first missing) and is forgotten FORGET_AFTER later. `sync` runs on every relay inbox pull (relay.sync_phone_views).
+answer gets `gone` (the time it was first missing) and is forgotten FORGET_AFTER later. `sync` runs on every
+relay inbox pull (relay.sync_phone_views).
 """
 
 from __future__ import annotations
@@ -23,9 +24,9 @@ from orch import net, notify
 
 TEXT_MAX = 500
 PER_PASS = 3  # at most this many new texts per inbox pull
-# ORCH-5595: a sent row missing from a fresh answer is remembered this long. An add-on may leave a row out for
-# one answer and bring it back with the same id (Usage: one look that cannot read the numbers); forgetting it at
-# once sent the same text twice. A row that really starts anew has a new id, so this only bounds the file.
+# ORCH-5595: a sent row missing from a fresh answer is remembered this long. An add-on may leave a row out
+# for one answer and bring it back with the same id (Usage: one look that cannot read the numbers); forgetting
+# it at once sent the same text twice. A row that really starts anew has a new id: this only bounds the file.
 FORGET_AFTER = timedelta(hours=24)
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -73,8 +74,8 @@ def rows(root: Path) -> tuple[list[dict], set[str]]:
 
 
 def _forget(sent: dict, live: set[str], fresh: set[str], now: datetime) -> bool:
-    """Mark what is gone from a fresh answer and drop it FORGET_AFTER later; back with the same id it is the same
-    row, so the phone does not hear it again. True when `sent` changed."""
+    """Mark what is gone from a fresh answer and drop it FORGET_AFTER later; back with the same id it is the
+    same row, so the phone does not hear it again. True when `sent` changed."""
     changed = False
     for k, v in list(sent.items()):
         if not isinstance(v, dict):
