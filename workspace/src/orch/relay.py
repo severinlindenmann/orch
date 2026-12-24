@@ -8462,7 +8462,7 @@ def _commit(
     if pairs:  # first contact pins only this copy, never the file in the workspace folder (ORCH-2349)
         from orch import msgtrust
 
-        notes += msgtrust.keep_listed(root, snap["workspaces"])
+        msgtrust.keep_listed(root, snap["workspaces"], notes)
     gone = skills.removed_shared(root)  # read again: a person may have removed one while this refresh ran
     names[:] = [n for n in names if n not in gone]
     for n in names:

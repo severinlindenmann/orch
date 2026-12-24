@@ -6,6 +6,7 @@ or bypassed. Every refusal below is the receiving workspace's own.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 
@@ -1456,6 +1457,39 @@ def test_a_message_let_in_by_a_refresh_outside_a_pull_reaches_inbox_since(ws, ru
     code, out, err = run("relay", "inbox", "--since", "0", "--json")
     assert code == 0, err
     assert m["id"] in {x["id"] for x in json.loads(out)["items"]}
+
+
+def test_a_refresh_that_fails_halfway_still_journals_what_it_let_in(ws, run, rel, monkeypatch):
+    """ORCH-5606: two senders' messages waited, saving the second one fails. The first is already let in and
+    acked, so the failing refresh has to journal it."""
+    from orch import net, relay
+    from orch.errors import Refused
+
+    def away(root):
+        raise Refused("The relay could not be reached.")
+
+    held = []
+    for seed, frm, name in ((SEED_NEWBIE, NEWBIE, "kunde-b"), (SEED_EVIL, "ws_kundec0001", "kunde-c")):
+        rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(frm, seed, name))
+        held.append(signed_msg(seed, frm=frm, body={"text": "hello"}))
+    rel.inbox.extend(held)
+    real = relay.refresh
+    monkeypatch.setattr(relay, "refresh", away)
+    inbox(run)
+    monkeypatch.setattr(relay, "refresh", real)
+    first, second = sorted(held, key=lambda m: m["from"])
+    write = net.write_json
+
+    def locked_file(path, data, *rest):
+        if path.name == f"{second['id']}.json" and path.parent.name == "inbox":
+            raise OSError("in use")
+        return write(path, data, *rest)
+
+    monkeypatch.setattr(net, "write_json", locked_file)
+    with contextlib.suppress(OSError):
+        run("relay", "refresh")
+    assert first["id"] in handled_ids(ws) and second["id"] not in handled_ids(ws)
+    assert first["id"] in _arrived_ids(ws)
 
 
 def _late_delegate(seed: bytes, frm: str) -> dict:
