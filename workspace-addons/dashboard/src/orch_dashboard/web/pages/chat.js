@@ -1110,10 +1110,17 @@ async function chatDmMarkRead(ws) {
   const c = chatDmContact(ws);
   if (snapshot || !c || !chatCount(c.unread) || chatDmReadNow.get(ws) === c.last_at) return;  // nothing new, or sent: no write
   chatDmReadNow.set(ws, c.last_at);
-  try { await (typeof act === 'function' ? act : window.orchAct)('chat.read', {workspace:ws}, {quiet:true}); } catch { /* the count comes back with the next contacts */ }
+  // ORCH-5654: a refused or lost chat.read is not a read: the mark is taken back, so the count shows again and the
+  // next look at the conversation tries once more (a mark a newer message has replaced meanwhile stays)
+  let r = null;
+  try { r = await (typeof act === 'function' ? act : window.orchAct)('chat.read', {workspace:ws}, {quiet:true}); } catch { /* no answer: not read */ }
+  if (r?.ok || chatDmReadNow.get(ws) !== c.last_at) return;
+  chatDmReadNow.delete(ws);
+  if (chatUi.open !== ws && typeof render === 'function') render();  // while it is open it shows no number anyway
 }
 // The menu's Chat number away from the Chat page: one quiet look at the contacts, at most once a minute, never while
-// a look runs, the tab is hidden or nothing is connected (an empty answer ends the looks until Chat is opened).
+// a look runs, the tab is hidden or nothing is connected (an empty answer ends the looks until Chat is opened; a look
+// that failed does not, ORCH-5654: the next one is a minute later).
 const CHAT_DM_PEEK = 60000;
 function chatDmPeek() {
   if (snapshot || chatDm.peeking || chatDm.quiet || typeof fetch !== 'function' || (typeof document === 'object' && document.hidden)) return;
@@ -1122,11 +1129,11 @@ function chatDmPeek() {
   chatDm.lastPeek = Date.now(); chatDm.peeking = true;
   const before = chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0);
   fetch('/api/chat/contacts').then(r => r.ok ? r.json() : null).then(list => {
-    if (!Array.isArray(list)) { chatDm.quiet = true; return; }
+    if (!Array.isArray(list)) return;
     chatDm.contacts = chatObjects(list).filter(c => chatDmId(c.ws)); chatDm.loaded = true;
     if (!chatDm.contacts.length) chatDm.quiet = true;
     if (chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0) !== before) render();
-  }).catch(() => { chatDm.quiet = true; }).finally(() => { chatDm.peeking = false; });
+  }).catch(() => { /* the dashboard did not answer (a restart): the next look tries again */ }).finally(() => { chatDm.peeking = false; });
 }
 async function chatDmLoad(force = false) {
   if (snapshot || typeof route !== 'function' || route().kind !== 'chat' || document.hidden) return;  // a hidden tab does not poll
