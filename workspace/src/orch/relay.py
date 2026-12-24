@@ -1687,9 +1687,9 @@ def ticket_line(root: Path, tid: str | None) -> dict | None:
 def chat_wire(root: Path, to: str, text: str) -> tuple[str, str]:
     """(to, words) for a chat text to the person's phones (ORCH-4718, owner 22 Dec: no chat is refused).
     The words as written when the outgoing scan (R5.2) takes them. An app link of this workspace goes whole to
-    a paired phone; with the relay's fan-out (§12) one phone's address reaches all of the person's devices,
-    never a subscriber. Any other password or key leaves this computer only as [hidden]: the chat here keeps
-    the words."""
+    a paired phone; with the relay's fan-out (§12) one phone's address reaches all of the person's devices.
+    A subscriber gets only the first line, and the relay cuts the link's token there (ORCH-5632). Any other
+    password or key leaves this computer only as [hidden]: the chat here keeps the words."""
     from orch import onesend, phone_results, phone_view
 
     def clean(words: str, target: str) -> bool:
@@ -1928,7 +1928,8 @@ def send_text(
 
 def own_phone(root: Path, to) -> bool:
     """ORCH-3539 (A1): `to` reaches only this workspace's own paired phones: one `ph_…` in its list, or
-    `person` (§12 fan-out: the person's own devices only, subscriber events carry no body). Never `phones`:
+    `person` (§12 fan-out: the person's own devices only; subscriber events carry no body, and the relay
+    cuts a key or token from the summary they keep, ORCH-5632). Never `phones`:
     without fan-out the admin's subscribers read it, and a message the fan-out does not rewrite (an older
     type, a fallback) goes out to `phones` as it is."""
     from orch import onesend, phone_view
@@ -3885,7 +3886,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
             waited = {x["id"] for x in msgtrust.held(root)}
         with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
             refresh(root)
-        # let in by the refresh: journaled now, so watchers hear of them in this pull like any other. One
+        # let in by the refresh, which journaled them (so does a refresh outside a pull, ORCH-5606). One
         # held in THIS pull keeps its place in the relay's order: a new browser's Allow held for its key
         # must not be handled before the command it answers, which came earlier and was not held (ORCH-2966)
         released = []
@@ -7901,6 +7902,15 @@ def _ticket_for(root: Path, msg: dict) -> str:
         tid = tickets.create(root, title, by, ext={"relay": first})["id"]
         if line := _allow_history(root, msg):
             tickets.apply_op(root, tid, lambda tk: tickets.add_history(tk, by, line, "relay"), by=by)
+        # a New chat an Always let in has no card that shows the sender's first text: it opens the chat
+        # (ORCH-5606). Outside text is data: cleaned and cut like the card's
+        said = (
+            clean_untrusted(str(b.get("text") or ""), 600) if v2 and commands.is_open_chat(root, msg) else ""
+        )
+        if said:
+            tickets.apply_op(
+                root, tid, lambda tk: tickets.add_history(tk, by, said, "relay", chat=True), by=by
+            )
     if not tickets.load(root, tid)["checklist"]:
         for item in b.get("checklist", []) if msg["type"] == "delegate" else []:
             said = " ".join(clean_untrusted(str(item), 200).split()) or "(empty)"
@@ -8159,6 +8169,26 @@ def _applied_version(root: Path):
     return d.get("version") if isinstance(d, dict) else None
 
 
+def _after_release(root: Path, notes: list[dict]) -> None:
+    """What a refresh let in or refused of the messages that waited for the relay's list (ORCH-5606). They
+    are acked already, so this is their only chance: a released one is journaled (`orch relay inbox --since`
+    and every watcher hear of it), a late delegate or start is answered Not started. Never fails a refresh."""
+    try:
+        d = root / ".orch" / "inbox"
+        let_in = []
+        for n in notes:
+            if n.get("result") == "released":
+                m = net.read_json(d / f"{n['id']}.json", None)
+                if isinstance(m, dict) and m.get("id") == n["id"]:
+                    let_in.append(m)
+            elif isinstance(n.get("message"), dict):
+                _tell_expired(root, n["message"])
+        if let_in:
+            _journal(root, let_in)
+    except (Refused, OSError, ValueError, KeyError, TypeError) as e:
+        log_send_failure(root, "the messages a refresh let in", e)
+
+
 def refresh(root: Path) -> str:
     """Apply the full snapshot whole or not at all. Returns a plain-words line."""
     # a cut phone the relay still lists: try again (ORCH-1162), before the snapshot, so it shows the result
@@ -8175,14 +8205,16 @@ def refresh(root: Path) -> str:
         if stage.exists():
             shutil.rmtree(stage)
         removed = skills.removed_shared(root)
+        notes: list[dict] = []
         before = {
             p.get("id"): p.get("name") for p in _read_dir(root).get("phones") or [] if isinstance(p, dict)
         }
         try:
             names = _stage(stage, snap, skipped, removed)
-            _commit(root, stage, snap, names, skipped)
+            _commit(root, stage, snap, names, skipped, notes)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
+            _after_release(root, notes)  # also when a later step of the refresh failed: they are let in
     gone_line = _drop_for_gone_phones(root, snap, before)
     _keep_policy(root, snap.get("policy"))
     from orch import onesend
@@ -8401,7 +8433,10 @@ def _admin_keys(root: Path, cred: dict, skipped: list[str]) -> None:
 _OLD_SKILL = ".orch-old"
 
 
-def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list[str]) -> None:
+def _commit(
+    root: Path, stage: Path, snap: dict, names: list[str], skipped: list[str], notes: list[dict]
+) -> None:
+    """notes: gets msgtrust.keep_listed's notes, what became of the messages that waited for this list."""
     agents = root / ".agents" / "skills"
     for n in names:  # refuse before changing anything
         dest = agents / n
@@ -8428,7 +8463,7 @@ def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list
     if pairs:  # first contact pins only this copy, never the file in the workspace folder (ORCH-2349)
         from orch import msgtrust
 
-        msgtrust.keep_listed(root, snap["workspaces"])
+        msgtrust.keep_listed(root, snap["workspaces"], notes)
     gone = skills.removed_shared(root)  # read again: a person may have removed one while this refresh ran
     names[:] = [n for n in names if n not in gone]
     for n in names:

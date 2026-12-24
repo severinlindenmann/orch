@@ -143,6 +143,60 @@ pub(crate) async fn rm_tree(p: &FsPath) {
     let _ = std::fs::remove_dir_all(p);
 }
 
+/// Version folders (`v<8>`, `.step-v<8>`) under the apps folder that no app row names (ORCH-5032). An app's data
+/// folder and anything else is never listed. A database that cannot be read lists nothing; an app whose row names a
+/// folder that is not there is left alone, and so is one with data but no row (it was live once: an older database).
+pub(crate) fn leftover_folders(st: &State) -> Vec<PathBuf> {
+    let Ok(rows) = db::all_apps(&st.db.lock().unwrap()) else {
+        return Vec::new();
+    };
+    let version = |n: &str| {
+        n.strip_prefix('v').is_some_and(|id| {
+            id.len() == 8
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+    };
+    let mut out = Vec::new();
+    let Ok(apps) = std::fs::read_dir(&st.cfg.apps_dir) else {
+        return out;
+    };
+    for app in apps.flatten() {
+        // of the entry itself: a link is never followed
+        if !app.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let root = app.path();
+        let live = match rows.iter().find(|r| app.file_name() == r.name.as_str()) {
+            Some(r) => match version_root(&root, FsPath::new(&r.code_dir)) {
+                Some(v) if v.is_dir() => Some(v),
+                _ => {
+                    tracing::warn!(app = %r.name, "its code folder is not where the database says; left as it is");
+                    continue;
+                }
+            },
+            // the data folder is made when a deploy goes live: with no row, this database is older than the app
+            None if root.join("data").exists() => {
+                tracing::warn!(app = ?app.file_name(), "an app with data that the database does not know; left as it is");
+                continue;
+            }
+            None => None,
+        };
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let left = version(name.strip_prefix(".step-").unwrap_or(&name));
+            if left && e.file_type().is_ok_and(|t| t.is_dir()) && live.as_ref() != Some(&e.path()) {
+                out.push(e.path());
+            }
+        }
+    }
+    out
+}
+
 /// Version folder name of the code in `code_dir` (images are tagged `orch-app-<name>:<vdir>-<random>`).
 fn vdir_of(st: &State, name: &str, code_dir: &FsPath) -> Option<String> {
     let v = version_root(&st.cfg.app_root(name), code_dir)?;
