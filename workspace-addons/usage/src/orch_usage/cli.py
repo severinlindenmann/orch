@@ -753,12 +753,12 @@ def run(args) -> int:
         print("Next: orch usage limit <account> 90% --period week  (none takes a stop away)")
         return 0
     if cmd == "history":
-        rows = store.history(root)
+        only = None  # one account: its own newest lines, not its share of the newest lines of all
         if args.account and args.account.strip().lower() in (share_mod.ACCOUNT, share_mod.LABEL.lower()):
-            rows = [r for r in rows if r.get("account") == share_mod.ACCOUNT]
+            only = share_mod.ACCOUNT
         elif args.account:
-            acc = store.find(store.load(root)["accounts"], args.account)
-            rows = [r for r in rows if r.get("account") == acc["id"]]
+            only = store.find(store.load(root)["accounts"], args.account)["id"]
+        rows = store.history(root, only)
         if args.json:
             print(json.dumps({"history": rows}, ensure_ascii=False))
             return 0
