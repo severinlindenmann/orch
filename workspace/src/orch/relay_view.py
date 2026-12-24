@@ -153,6 +153,11 @@ def _sent_path(root: Path, log: tuple = SENT_LOG) -> Path | None:
     return p
 
 
+def _logs_lock(root: Path):
+    """One writer at a time for the sent and not-sent logs: each is rewritten whole (ORCH-5122)."""
+    return tickets._locked(root, "relay-sent")
+
+
 def record_sent(root: Path, msg: dict) -> None:
     """Remember one message this workspace sent (the relay keeps no history for us). Never fails the send."""
     if msg.get("type") not in KINDS:
@@ -216,10 +221,11 @@ def record_sent(root: Path, msg: dict) -> None:
     if path is None:
         return
     try:
-        have = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-        have.append(json.dumps(entry))
-        net.write_atomic(path, ("\n".join(_kept(have)) + "\n").encode("utf-8"), True)
-    except OSError:
+        with _logs_lock(root):
+            have = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+            have.append(json.dumps(entry))
+            net.write_atomic(path, ("\n".join(_kept(have)) + "\n").encode("utf-8"), True)
+    except (OSError, Refused):
         pass
     forget_not_sent(root, entry["id"])  # the same id is tried again (a text without its view): not "Not sent"
 
@@ -245,7 +251,7 @@ def not_sent(root: Path, mid: str, reason: str) -> None:
     gone). Its line leaves the sent log, so nothing reads it as sent (Chat, `orch ticket show`, the wait for
     an answer, the ticket a reply goes to), and is kept in the not-sent log with the reason, for the
     conversation to show as "Not sent". Bookkeeping: never fails the caller."""
-    with contextlib.suppress(OSError, ValueError, TypeError):
+    with contextlib.suppress(OSError, ValueError, TypeError, Refused), _logs_lock(root):
         path = _sent_path(root)
         rows = _lines(path)
         mine = [e for _, e in rows if e.get("id") == mid]
@@ -265,7 +271,7 @@ def not_sent(root: Path, mid: str, reason: str) -> None:
 def forget_not_sent(root: Path, mid) -> None:
     """Take message `mid` out of the not-sent log: it is sent again under the same id, or the person's own
     Chat line already says it failed and is tried again. Never fails the caller."""
-    with contextlib.suppress(OSError, ValueError, TypeError):
+    with contextlib.suppress(OSError, ValueError, TypeError, Refused), _logs_lock(root):
         log = _sent_path(root, NOT_SENT_LOG)
         rows = _lines(log)
         if any(e.get("id") == mid for _, e in rows):

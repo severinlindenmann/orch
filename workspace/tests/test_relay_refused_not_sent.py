@@ -13,11 +13,12 @@ person wrote and the next step, like the refusal after a refresh.
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 from test_relay_client import PEER, connect
 
-from orch import chat, relay, relay_view, tickets
+from orch import chat, net, relay, relay_view, tickets
 from orch.errors import Refused
 
 NAME = "Werkstatt Zürich"
@@ -192,3 +193,29 @@ def test_not_sent_log_is_bounded_and_never_fails_the_send(paired, monkeypatch):
     with pytest.raises(Refused, match="is not in your list yet"):
         relay._message(root, PEER, "text", {"text": "once more"})
     assert target.read_text() == "mine" and _sent_log(root) == []
+
+
+def test_a_send_while_a_refused_line_is_taken_out_keeps_its_line(tmp_path, monkeypatch):
+    def message(mid):
+        return {
+            "id": mid,
+            "to": "ws_b",
+            "type": "text",
+            "created_at": "2026-12-24T10:00:00Z",
+            "body": {"text": mid},
+        }
+
+    relay_view.record_sent(tmp_path, message("m_refused"))
+    real, other = net.write_atomic, []
+
+    def write(*args):
+        if not other:  # another send arrives after the log was read, before it is written back
+            other.append(threading.Thread(target=relay_view.record_sent, args=(tmp_path, message("m_other"))))
+            other[0].start()
+            other[0].join(0.5)
+        real(*args)
+
+    monkeypatch.setattr(net, "write_atomic", write)
+    relay_view.not_sent(tmp_path, "m_refused", "no")
+    other[0].join(10)
+    assert [e["id"] for e in relay_view._sent(tmp_path)] == ["m_other"]
