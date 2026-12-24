@@ -642,7 +642,7 @@ def test_start_can_name_the_agent_for_one_run(proj, run, lab, tmp_path, monkeypa
     assert tickets.sessions_for(proj, tid, tickets.load(proj, tid), "claude", runs.host())
     assert config.agent_name(proj) == "fake"  # the folder's choice is unchanged
     code, _, err = run("run", "start", tid, "--agent", "nobody")
-    assert code == 2 and "No agent called 'nobody'" in err
+    assert code == 2 and "No helper called 'nobody'" in err
 
 
 @needs_tmux

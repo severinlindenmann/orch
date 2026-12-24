@@ -122,7 +122,7 @@ def load(name: str, root: Path | None = None) -> dict:
                     f"This workspace asks to run an agent '{name}'. "
                     "Allow it on this machine first (Settings, or: orch private)."
                 )
-        raise Refused(f"No agent called '{name}'. See what is available: orch agents")
+        raise Refused(f"No helper called '{name}'. See what is available: orch agents")
     a = copy.deepcopy(reg[base])
     a["name"], a["adapter"] = name, base
     a["label"] = a["label"].replace("{name}", name)
