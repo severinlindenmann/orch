@@ -880,7 +880,7 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
         labels = [str(o) for o in (asked.get("options") or q.get("options") or [])]  # as they were sent
     by_id = dict(zip(option_ids(labels), labels, strict=False))
     text = by_id.get(str(a.get("option"))) if a.get("option") != "other" else a.get("text")
-    if asked.get("review") is True and text != "accept" and str(a.get("text") or "").strip():
+    if asked.get("review") is True and text == "changes" and str(a.get("text") or "").strip():
         text = a["text"]  # Ask for changes: the person's words are the note (a bare "changes" is none)
     if not isinstance(text, str) or not text.strip():
         return None

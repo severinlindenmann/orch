@@ -1069,6 +1069,9 @@ def test_an_option_that_is_not_of_the_round_is_refused(proj, run, conn, new_tick
     tid, req, key = _review_round(proj, run, conn, new_ticket)
     a = _tap(key, req, "accept")
     assert onesend._as_v1_answer(proj, {**a, "answer": {"option": "make"}}) is None
+    for option in ("make", "bogus"):  # words beside it do not make it "Ask for changes"
+        answer = {"option": option, "text": "rewrite everything"}
+        assert onesend._as_v1_answer(proj, {**a, "answer": answer}) is None
     assert tickets.load(proj, tid)["status"] == "review"
 
 
