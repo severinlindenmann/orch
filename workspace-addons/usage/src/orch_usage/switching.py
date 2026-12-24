@@ -24,6 +24,7 @@ switches back again, Usage stops switching away from that account and asks the p
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -900,8 +901,22 @@ def _switch_once(
 
 
 def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
-    """One pass: read, choose, switch (or say what it would do), write the history. Returns what happened."""
+    """One pass: read, choose, switch (or say what it would do), write the history, then end the waits that are over
+    (routing.settle). Returns what happened."""
     at = at or datetime.now(UTC)
+    done = _look(root, at, switch)
+    _settle(root, at)
+    return done
+
+
+def _settle(root: Path, at: datetime) -> None:
+    from . import routing  # routing reads this module
+
+    with contextlib.suppress(store.Refused, OSError):  # a busy file: the next look does it
+        routing.settle(root, at)
+
+
+def _look(root: Path, at: datetime, switch) -> dict:
     shared = computer.shared_dir(root)
     if shared is not None:
         computer.note_workspace(root, shared)
@@ -1434,6 +1449,7 @@ def run_forever(root: Path, once: bool = False, clock=None, sleep=None, log=prin
                         not mine
                     ):  # only the switcher's loop looks and switches; a follower only says it is here
                         computer.note_workspace(root, shared)
+                        _settle(root, clock())  # its own waits: the switcher's loop does not see them
                         if once:
                             return
                         sleep(config(root)["every_seconds"])
