@@ -567,7 +567,7 @@ def _block_ok(b) -> bool:
                     lambda i: (
                         _display(i, "title")
                         and _opt_text(i, "subtitle")
-                        and _opt(i, "tag", lambda v: isinstance(v, str) and bool(_TAG.fullmatch(v)))
+                        and _opt(i, "tag", lambda v: isinstance(v, str) and bool(_FIND_TAG.fullmatch(v)))
                         and _opt(i, "icon", lambda v: isinstance(v, str) and bool(_ICON.fullmatch(v)))
                         and _opt(i, "when", _when)
                         and _opt(
@@ -992,7 +992,7 @@ def _zones(z):
     )
 
 
-_TAG = re.compile(r"^[a-z]{1,12}$")
+_FIND_TAG = re.compile(r"^[a-z]{1,12}$")  # what a list row is found by; a workspace's own tags: _TAG
 _ICON = re.compile(r"^[a-z][a-z-]{0,23}$")
 
 
@@ -1014,7 +1014,7 @@ def _find(f):
             _keys_only(x, ("label", "tag"))
             and _display(x, "label", 20)
             and isinstance(x.get("tag"), str)
-            and bool(_TAG.fullmatch(x["tag"]))
+            and bool(_FIND_TAG.fullmatch(x["tag"]))
             for x in filters
         )
     )
