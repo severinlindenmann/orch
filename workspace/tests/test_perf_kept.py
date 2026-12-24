@@ -31,6 +31,15 @@ def test_a_page_that_gives_them_back_passes_and_shows_its_rows():
     assert "| Nodes the page holds after 5 visits of Tickets | 1.2 times | 2 times |" in lines
 
 
+def test_a_small_home_is_not_failed_for_little_and_one_kept_list_is():
+    mod, lim = _check_limits(), _limits()
+    home = {"nodes": 700, "listeners": 314}
+    little = {"visits": 5, "before": home, "after": {"nodes": 1500, "listeners": 330}}
+    one_list = {"visits": 5, "before": home, "after": {"nodes": 10531, "listeners": 512}}
+    assert mod.check(lim, _cmds(lim), {"rows": [], "kept": little})[1] == []
+    assert len(mod.check(lim, _cmds(lim), {"rows": [], "kept": one_list})[1]) == 1
+
+
 def test_a_measurement_without_it_passes_and_one_that_failed_does_not():
     mod, lim = _check_limits(), _limits()
     assert mod.check(lim, _cmds(lim), {"rows": []})[1] == []

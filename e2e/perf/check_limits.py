@@ -54,6 +54,9 @@ REGRESSION = 1.3
 FLOOR_SECONDS = 0.2
 FLOOR_BYTES = 20 * 1024
 DASH_SAMPLES = 3
+# ORCH-5752: a fresh Home is small (813 nodes), so parts the page rightly keeps reach 1.7 times. One Tickets list
+# kept by mistake is 9,000 nodes and 900 listeners: only more than this on top counts.
+KEPT_FLOOR = {"nodes": 2000, "listeners": 300}
 
 
 def turn_on(ws: Path, orch: str) -> None:
@@ -134,7 +137,7 @@ def check_kept(kept: dict | None, most: float | None) -> tuple[list[str], list[s
     lines, bad = [], []
     for k, v in times.items():
         lines.append(f"| {k.capitalize()} the page holds {what} | {v:.1f} times | {most:.0f} times |")
-        if v > most:
+        if v > most and kept["after"][k] - kept["before"][k] > KEPT_FLOOR[k]:
             bad.append(f"The page holds {v:.1f} times the {k} {what}: {kept['before'][k]} before, "
                        f"{kept['after'][k]} after (limit {most:.0f} times)")  # fmt: skip
     return lines, bad
