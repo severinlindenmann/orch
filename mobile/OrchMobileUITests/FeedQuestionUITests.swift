@@ -64,6 +64,8 @@ final class FeedQuestionUITests: XCTestCase {
         let choose = app.buttons["request-option-version_a"]
         XCTAssertTrue(choose.waitForExistence(timeout: 20)); app.revealWhole(choose)
         XCTAssertTrue(app.buttons["question-preview-a_bbbbbbbbbbbb"].exists)
+        XCTAssertLessThanOrEqual(app.buttons["question-preview-a_bbbbbbbbbbbb"].frame.maxX, app.buttons["request-option-version_b"].frame.minX,
+                                 "the picture stays in its own column")
         shot(app, "feed-question-picture")
     }
 

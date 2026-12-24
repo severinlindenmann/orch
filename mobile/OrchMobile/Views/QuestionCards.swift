@@ -264,13 +264,14 @@ struct OptionPreview: View {
     var onOpen: (String) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Group {
+            // on top of a clear box: a wide picture fills its column and never makes it wider (it covered the next option)
+            Color.clear.frame(maxWidth: .infinity).frame(height: 160).overlay {
                 if let blob = artifact?.blobId, !blob.isEmpty { BlobImage(id: blob) }
                 else {
                     Text("Preview").themeFont(15).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.surface3)
                 }
-            }.frame(height: 160).clipped().accessibilityHidden(true)
+            }.clipped().accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(artifact?.label ?? "Preview").themeFont(15, .semibold)
                 Text("Web page preview").themeFont(13).foregroundStyle(Theme.muted)

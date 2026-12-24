@@ -93,7 +93,7 @@ struct RequestCardView: View {
 
     @ViewBuilder private var buttons: some View {
         if card.options.contains(where: { card.previewId(for: $0) != nil }) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8, alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)], alignment: .leading, spacing: 12) {
                 ForEach(card.options, id: \.id) { option in
                     VStack(alignment: .leading, spacing: 8) {
                         let name = QuestionCardRules.previewHeading(option.text)
