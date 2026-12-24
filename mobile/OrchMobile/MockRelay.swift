@@ -246,6 +246,11 @@ actor MockRelay: RelayAPI {
     /// The relay's settled value per item (§12.3: first wins).
     private var settledAt: [String: FeedReceipt.Settled] = [:]
     func setFeedOn(_ on: Bool) { feedOn = on }
+    /// client_id -> the answer or decision first sent under it (§3.1: identical again = the first result, else 409).
+    private var feedChoices: [String: JSONValue] = [:]
+    /// Test hook: the next answer or decision is taken and settled, but its reply never reaches the phone (ORCH-5612).
+    private var loseNextReply = false
+    func loseNextFeedReply() { loseNextReply = true }
     /// Test hook: the item's owner says its word with the next rev (confirms or overrides the relay, §12.4).
     func ownerState(of: String, from: String, value: String, where_: String) {
         v2Log.append(MockV2.item(of: of, from: from, value: value, rev: nextRev(of), where_: where_, by: nil))
@@ -314,6 +319,12 @@ actor MockRelay: RelayAPI {
               let to = msg["to"]?.string, reachable(to) else {
             throw RelayError.api(status: 404, code: "not_found", message: "No such item.")
         }
+        // the same client_id again, before the item's state (relay feed.rs settle)
+        let cid = msg[sub]?["client_id"]?.string
+        if let cid, let first = feedChoices[cid] {
+            guard first == msg else { throw RelayError.api(status: 409, code: "conflict", message: "This client_id was already used for another answer.") }
+            return FeedReceipt(id: msg["id"]?.string, settled: settledAt[of], duplicate: true)
+        }
         if let done = settledAt[of] {
             throw RelayError.api(status: 409, code: sub == "answer" ? "already_answered" : "already_decided",
                                  message: "Already settled \(done.where_ ?? "")")
@@ -326,6 +337,8 @@ actor MockRelay: RelayAPI {
                                  value: value, rev: rev, where_: "phone", by: "human:ph_iphone0001", relay: true))
         let st = FeedReceipt.Settled(value: value, rev: rev, where_: "phone", at: V2.now())
         settledAt[of] = st
+        if let cid { feedChoices[cid] = msg }
+        if loseNextReply { loseNextReply = false; throw URLError(.networkConnectionLost) }
         return FeedReceipt(id: msg["id"]?.string, settled: st)
     }
 
