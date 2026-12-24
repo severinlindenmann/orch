@@ -23,7 +23,7 @@ function squeezed(rules) {
 module.exports = {
   name: 'Middle width (768 px): Webhooks, Calendar, Space and Settings are readable; Space Review and Quiet hours fit the phone',
   covers: ['page:webhooks', 'page:space', 'page:settings/inbox', 'page:settings/rules', 'page:settings/notify', 'page:addons'],
-  async run({ page, open, reload, must, orch, orchAsPerson, python, standins, workspace, until, shot }) {
+  async run({ page, open, reload, must, orch, orchAsPerson, python, addonOn, standins, workspace, until, shot }) {
     const fs = require('node:fs'), path = require('node:path'), r = standins.relay;
     orchAsPerson('addon', 'add', 'relay', '--yes');
     if (!fs.existsSync(path.join(workspace, '.orch', 'secrets', 'relay.json'))) orchAsPerson('relay', 'connect', r.url, '--workspace', r.workspace, '--token', r.token);
@@ -33,7 +33,7 @@ module.exports = {
     const hook = JSON.parse(orchAsPerson('relay', 'webhook', 'new', '--permanent', '--ticket', tid, '--json'));
     python(['import sys', 'from pathlib import Path', 'from orch import webhooklog',
       'webhooklog.note(Path(sys.argv[1]), {"id": "m_mid000000000", "type": "webhook", "from": "webhook:" + sys.argv[2], "body": {"payload": "Name: Customer"}})'].join('\n'), workspace, hook.id);
-    orchAsPerson('addon', 'add', 'insights', '--project-only');  // an add-on with a page has a tile that is a link
+    addonOn('insights');  // an add-on with a page has a tile that is a link
     await open('#home');
     await until(s => (s.spaces || []).some(x => x.id === sid), 'the Space');
     await open('#webhooks');
@@ -59,7 +59,6 @@ module.exports = {
 
     await page.setViewportSize({ width: 768, height: 1024 });
     await open('#addons');
-    await until(s => (s.addons || []).some(a => a.name === 'insights' && a.active), 'Insights turned on');
     const tile = page.locator('main a.addon-tile').first();
     await tile.waitFor({ timeout: 15000 }).catch(() => problems.push('768 #addons: no add-on tile to press'));
     must(await tile.count(), 'the page is squeezed:\n' + problems.join('\n'));
