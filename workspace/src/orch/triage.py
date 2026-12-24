@@ -3,9 +3,9 @@ picks. `orch triage` itself needs no helper: fixed rules, in triagerules.py (ORC
 
 Lanes as on the board: Backlog, To do, Working, Needs you, Waiting, Check (the default set) and Done,
 Won't do, Superseded (only when picked: `--lanes`). A program pass first (no AI call): read those tickets and
-list what needs a look (no change for
-weeks, a wait whose date passed, look-alike titles, no description, a sub-ticket of a closed parent, all
-steps done but still open, tickets that wait on each other). `orch triage --start` opens a dated Triage
+list what needs a look (no change for weeks, a wait whose date passed, look-alike titles, neither a
+description nor a note, a sub-ticket of a closed parent, all steps done but still open, tickets that wait on
+each other). `orch triage --start` opens a dated Triage
 ticket with that list as a file, and starts one helper on it. The helper brings tickets up to date, groups
 related backlog tickets under one parent and moves stale or replaced ones to Won't do or Superseded, with a
 line on each ticket it changes. Never two Triage tickets open at once.
@@ -94,6 +94,11 @@ def _last_work(root: Path, t: dict) -> str | None:
         if isinstance(h, dict) and h.get("at") and not str(h.get("by") or "").startswith(QUIET_BY):
             return h["at"]
     return t.get("created_at")
+
+
+def _has_note(t: dict) -> bool:
+    """A note of its own: the stand-in that only points to the attached text says nothing about the work."""
+    return str(t.get("note") or "").strip() not in ("", tickets.LONG_NOTE)
 
 
 def _asks(t: dict) -> bool:
@@ -195,6 +200,7 @@ def collect(root: Path, at: datetime | None = None, lanes: tuple[str, ...] = DEF
                 "parent_closed": bool(parent and parent.get("status") in ("done", "dropped")),
                 "epic": bool(t.get("epic")),
                 "description": bool(str(t.get("description") or "").strip()),
+                "note": _has_note(t),
                 "placeholder_title": bool(t.get("title_auto")),
                 "waiting_on": t.get("waiting_on") if isinstance(t.get("waiting_on"), dict) else None,
                 "open_questions": sum(
@@ -221,7 +227,7 @@ def collect(root: Path, at: datetime | None = None, lanes: tuple[str, ...] = DEF
         done, total = r["steps"]
         if total and done == total and r["status"] not in ("review",):
             add("steps_done", [r["key"]], f"all {total} steps are done but it is still open")
-        if r["placeholder_title"] or not r["description"]:
+        if r["placeholder_title"] or not (r["description"] or r["note"]):
             add("unclear", [r["key"]], "placeholder title" if r["placeholder_title"] else "no description")
     for d in devexpert.duplicates([r for r in rows if r["lane"] not in CLOSED_LANES]):
         add("look_alike", [str(k) for k in d["tickets"]], f"titles look alike ({d['similarity']})")

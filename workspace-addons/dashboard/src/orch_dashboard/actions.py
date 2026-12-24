@@ -811,26 +811,26 @@ def _prepare_set(a):
 
 
 def _live_set(a):
-    """Settings > Helper > Helpers at once: null = no limit, else 2 to 10; `orch config set workspace.live_max`."""
+    """Settings > Helper > Helpers at once: null = no limit, else 2 to 20; `orch config set workspace.live_max`."""
     _only(a, ("max",))
     if "max" not in a:
-        raise BadRequest("Pick No limit or a number from 2 to 10.")
+        raise BadRequest("Pick No limit or a number from 2 to 20.")
     v = a["max"]
     if v is None:
         return ["config", "set", "workspace.live_max", "none"], [], []
-    if type(v) is not int or not 2 <= v <= 10:
-        raise BadRequest("Pick No limit or a number from 2 to 10.")
+    if type(v) is not int or not 2 <= v <= 20:
+        raise BadRequest("Pick No limit or a number from 2 to 20.")
     return ["config", "set", "workspace.live_max", str(v)], [], []
 
 
 # ORCH-4150: the settings that were terminal-only, one op for all of them. Each key: what the page may send.
 # The core decides who may change it (orch.settingrules, `--by` the signed-in person); this only checks shape.
 SETTING_NUMBERS = {
-    "workspace.auto_max": (1, 10),
+    "workspace.auto_max": (1, 20),
     "workspace.background_max": (1, 64),
     "workspace.live_idle_minutes": (1, 10080),
     "workflow.prepare_daily_limit": (0, 500),
-    "workflow.dispatcher_helpers": (1, 10),
+    "workflow.dispatcher_helpers": (1, 20),
     "workflow.budget_cap_percent": (50, 100),  # ORCH-4520: the Queue tab's Use of the weekly budget
     "github.merge_per_hour": (1, 200),
     "github.pr_per_hour": (1, 200),
@@ -925,7 +925,7 @@ def _copies_set(a):
     v = a[key]
     if key == "mode":
         if v not in COPY_MODES:
-            raise BadRequest("Pick Off, When agents work together, or Every time.")
+            raise BadRequest("Pick Off, When helpers work together, or Every time.")
         return ["config", "set", "workflow.copies", v], [], []
     if key == "max":
         if type(v) is not int or not 1 <= v <= 20:
@@ -2048,7 +2048,7 @@ def addon_review_target(
 
 def _agent_name(v) -> str:
     if not (isinstance(v, str) and AGENT.fullmatch(v)):
-        raise BadRequest("That is not an agent name (lowercase letters, digits and -).")
+        raise BadRequest("That is not a helper name (lowercase letters, digits and -).")
     return v
 
 
@@ -2114,7 +2114,7 @@ def _private_allow(a):
     """Allow ONE settings command, bound to what the person saw: the name and the key (hash) of the entry."""
     _only(a, ("name", "key"))
     if not (isinstance(a.get("name"), str) and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", a["name"])):
-        raise BadRequest("Pick the agent.")
+        raise BadRequest("Pick the helper.")
     if not (isinstance(a.get("key"), str) and re.fullmatch(r"[0-9a-f]{64}", a["key"])):
         raise BadRequest("Look at the command again.")
     return ["private", "allow", a["name"], "--key", a["key"]], [], []
@@ -2235,8 +2235,19 @@ ADDON_LINK_DO = (
 ADDON_LINK_OWNER_ONLY = (
     "Only the owner of this computer can add an add-on from a link, here on its own dashboard."
 )
+# One made in this workspace is the owner's on any sign-in of their own, not the link alone (owner, ORCH-5304)
+ADDON_OWN_DO = ("own_read", "own_on")
+ADDON_OWN_OWNER_ONLY = "Only the owner can turn on an add-on made in this workspace."
 ADDON_LINK_TIMEOUT = 600  # a fetch and a new Python environment with its packages
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def addon_link_refusal(args, link: bool, owner: bool) -> str | None:
+    """Why this sign-in may not do this `addon.link` click, or None. `link`: the sign-in link's session; `owner`:
+    the owner on any sign-in of theirs. Anything but own_read / own_on is outside code: the sign-in link only."""
+    if isinstance(args, dict) and args.get("do") in ADDON_OWN_DO:
+        return None if link or owner else ADDON_OWN_OWNER_ONLY
+    return None if link else ADDON_LINK_OWNER_ONLY
 
 
 def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:
@@ -2265,6 +2276,13 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
         from orch import addongit
     except ImportError:
         raise Unavailable("Adding an add-on from a link needs a newer orch. Update orch first.") from None
+    # by its folder, never its name: a bare name can also mean one a teammate listed from a git link (ORCH-5304)
+    own = f"./.orch/own-addons/{name}"
+    if do in ADDON_OWN_DO:
+        from orch import addonown
+
+        if not addonown.is_own(root, name):
+            raise BadRequest(f"There is no add-on {name} made in this workspace.")
     if do in ("read", "add"):
         if not isinstance(link, str) or not link.strip() or len(link) > 400:
             raise BadRequest("Paste a git link.")
@@ -2282,9 +2300,9 @@ def addon_link(root: Path, orch_bin: str | None, args, session: bool) -> tuple[i
         else:
             argv = ["addon", "add", link.strip(), "--preview", "--json"]
     elif do == "own_read":  # an add-on made in this workspace: its card (ORCH-4321)
-        argv = ["addon", "add", name, "--preview", "--json"]
+        argv = ["addon", "add", own, "--preview", "--json"]
     elif do == "own_on":  # exactly what the card showed: refused when the folder changed since
-        argv = ["addon", "add", name, "--yes", "--expect", expect, "--json"]
+        argv = ["addon", "add", own, "--yes", "--expect", expect, "--json"]
     elif do == "look":
         argv = ["addon", "update", name, "--preview", "--json"]
     elif do == "update":
@@ -3291,7 +3309,8 @@ def human_env(root: Path, orch_bin: str) -> dict:
 
 
 SHARE_PIECE = 3 * 1024 * 1024  # raw bytes of one piece of a picked file; the page sends a file piece by piece
-SHARE_SECONDS = 960  # the most one upload to the sharing server may take (the server itself gives it 900 s)
+# The most one upload to the sharing server may take (500 MB; the server gives 900 s per 100 MB).
+SHARE_SECONDS = 4800
 _UPLOAD = re.compile(r"[0-9a-f]{32}")
 
 
@@ -3616,9 +3635,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(WEB_APP_OWNER_ONLY)
     if op == "addon.link" and REQUEST_PERSON.get():
-        raise NeedsPerson(
-            ADDON_LINK_OWNER_ONLY
-        )  # outside code runs as the owner: never another person's click
+        # outside code runs as the owner: never another person's click; one made here: the owner's own sign-in too
+        why = addon_link_refusal(args, link=False, owner=REQUEST_OWNER.get())
+        if why:
+            raise NeedsPerson(why)
     if REQUEST_PERSON.get() and not REQUEST_OWNER.get() and not everyone_may(op, args, root):
         raise NeedsPerson(
             owner_only_why(op)
@@ -3739,7 +3759,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise BadRequest("That helper is not set up. Set it up in Settings > Helper first.")
     if op == "config.agent.add" and _agent_exists(root, orch_bin, args["name"]):
         raise BadRequest(
-            "An agent with that name is already set up. Pick another name (changing one is done in the terminal)."
+            "A helper with that name is already set up. Pick another name (changing one is done in the terminal)."
         )
     if op == "addon.act" and args.get("review") is True:
         # phase 1: what the person will confirm; nothing runs (with any orch, a test fake too)

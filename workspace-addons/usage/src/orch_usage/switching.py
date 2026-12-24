@@ -5,8 +5,11 @@ Without the switcher, or with switching turned off (`orch usage switching off`),
 works out the same choice and writes "would switch" in the history, but never switches.
 
 Pace: how fast the work uses a subscription (percent per minute per window), measured on the active account over
-the last minutes and applied to every candidate (the same work moves with the switch). It is remembered across a
-switch, so an account left early is not taken back until its use drops (a reset) or the work slows down.
+the last minutes and applied to every candidate (the same work moves with the switch).
+
+An account left near its stop is not taken back until that window starts again or its use drops (`left` in the memory,
+ORCH-4830); until then it is used only when no other account has room. The loop, a helper start and an ask share the
+one check (judge).
 
 Files in the Usage folder of this computer (computer.py): `settings.json` {"switching": bool, "pace_order": bool} (written by the command; switching is
 off until the person turns it on, pace_order is on until they turn it off) and `switching.json` (the loop's own memory: samples, pace, the last choice). Each look also writes `budget.json`
@@ -38,6 +41,8 @@ MIN_SPAN_SECONDS = (
 # minutes, so a shorter look reads one refresh as a burst of use (ORCH-93 finding 8)
 TRUST_SPAN_SECONDS = 300  # a lower pace replaces a higher remembered one only when measured over this long
 PACE_FORGET_MINUTES = 30  # a remembered pace older than this is dropped
+WINDOW_LENGTH = {"5h": timedelta(hours=5), "week": timedelta(days=7)}  # for a window with no reset time
+RESET_SLACK = timedelta(minutes=5)  # a reset time that moved by less than this is the same window
 RETRY_MINUTES = 10  # a failed switch to the same account is tried again (and written down) after this
 WINDOW_OF = {"5h": "5h", "week": "week"}  # rule period -> switcher window
 # ORCH-642: a window the account's rule sets no limit for: switch early at this percent (the account still counts
@@ -376,7 +381,7 @@ def last_found(root: Path, at: datetime) -> list[SubscriptionUse] | None:
 
 
 def mark_active(memory: dict, key: str) -> None:
-    """A start switched to the account with this key: the kept look says so until the loop reads again."""
+    """The loop or a start switched to the account with this key: the kept look says so until the loop reads again."""
     seen = memory.get("found")
     if isinstance(seen, dict) and isinstance(seen.get("accounts"), list):
         for r in seen["accounts"]:
@@ -460,6 +465,62 @@ def remembered_pace(memory: dict, at: datetime) -> dict[str, float]:
     return out
 
 
+# ---------------------------------------------------------------- the accounts left near a stop (ORCH-4830)
+
+
+def _when(text) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def note_left(memory: dict, active: Candidate | None, at: datetime) -> None:
+    """Remember which windows of the account in use are near or at their stop, so that whoever switches away (the
+    loop or a start) leaves this behind. In use with room again: forgotten."""
+    left = live_left(memory, at)
+    if active is not None:
+        left.pop(active.use.key, None)
+        rows = {}
+        for name, stop in active.near.items():
+            w = active.use.windows[name]
+            until = _when(w.resets_at) or at + WINDOW_LENGTH[name]
+            rows[name] = {"pct": w.pct, "stop": stop, "until": _iso(until)}
+        if rows:
+            left[active.use.key] = rows
+    memory["left"] = left
+
+
+def live_left(memory: dict, at: datetime) -> dict[str, dict]:
+    """{account key: {window: {"pct", "stop", "until"}}} of the windows that did not start again by `at`."""
+    left = memory.get("left")
+    out: dict[str, dict] = {}
+    for key, rows in left.items() if isinstance(left, dict) else ():
+        keep = {}
+        for name, r in rows.items() if isinstance(rows, dict) else ():
+            until = _when(r.get("until")) if isinstance(r, dict) else None
+            if name in WINDOW_LENGTH and until and at < until and isinstance(r.get("pct"), (int, float)):
+                keep[name] = r
+        if keep:
+            out[key] = keep
+    return out
+
+
+def _still_left(rows: dict, use: SubscriptionUse, stops: dict[str, float]) -> str | None:
+    """The window this account was left for, while it did not start again, its use did not drop and its stop is
+    the same; None when the account may be taken back."""
+    for name, r in rows.items():
+        w = use.windows.get(name)
+        if w is None or w.pct is None or w.pct < r["pct"] or stops.get(name) != r.get("stop"):
+            continue
+        reset = _when(w.resets_at)
+        if reset and reset > _when(r["until"]) + RESET_SLACK:
+            continue
+        return name
+    return None
+
+
 # ---------------------------------------------------------------- the choice
 
 
@@ -470,6 +531,8 @@ class Candidate:
     under: bool  # under every limit now
     good: bool  # under every limit and would not reach one within the look-ahead
     why: str = ""  # plain words when not good
+    near: dict[str, float] = field(default_factory=dict)  # window -> its stop, near or reached now
+    left: bool = False  # has room, but it was left near a stop: only when no other account has room
 
 
 @dataclass
@@ -505,11 +568,18 @@ def _model_stop(a: dict, use: SubscriptionUse, model: str | None) -> str | None:
 
 
 def judge(
-    a: dict, use: SubscriptionUse, pace: dict[str, float], ahead: float, model: str | None = None
+    a: dict,
+    use: SubscriptionUse,
+    pace: dict[str, float],
+    ahead: float,
+    model: str | None = None,
+    left: dict[str, dict] | None = None,
 ) -> Candidate:
     """model: the start's model family (a before-start answer); the Usage loop passes none, so a model's stop only
-    keeps that model's starts off the account and never draws a switch of the whole computer."""
+    keeps that model's starts off the account and never draws a switch of the whole computer.
+    left: the accounts left near a stop (live_left); the account in use is judged by its own use alone."""
     under, good, why = True, True, ""
+    near: dict[str, float] = {}
     if use.disabled:
         return Candidate(a, use, False, False, "turned off in the account switcher")
     if not any(w.pct is not None for w in use.windows.values()):
@@ -528,14 +598,17 @@ def judge(
             continue
         if w.pct >= full:
             under = good = False
+            near[window] = limit
             why = why or (
                 f"{word} {w.pct:g}%, stops at {full:g}%" if full < 100 else f"{word} {w.pct:g}% of 100%"
             )
         elif w.pct >= limit:
             good = False  # past the early switch, not full: left when another has room, else kept
+            near[window] = limit
             why = why or f"{word} {w.pct:g}%, stops at {limit:g}%"
         elif w.pct + pace.get(window, 0.0) * ahead >= limit:
             good = False
+            near[window] = limit
             why = (
                 why or f"{word} {w.pct:g}%, stops at {limit:g}%, reached in under {ahead:g} min at this pace"
             )
@@ -543,7 +616,18 @@ def judge(
     if stopped:
         under = good = False
         why = why or stopped
-    return Candidate(a, use, under, good, why)
+    was_left = False
+    if good and not use.active and left and use.key in left:
+        stops = {w: limit for w, limit, _ in _limits(a)}
+        window = _still_left(left[use.key], use, stops)
+        if window:
+            good, was_left = False, True
+            pct = use.windows[window].pct
+            why = (
+                f"{store.PERIOD_WORDS[window]} {pct:g}% of {stops[window]:g}%, "
+                "left near its stop until it starts again"
+            )
+    return Candidate(a, use, under, good, why, near, was_left)
 
 
 def choose(
@@ -552,6 +636,7 @@ def choose(
     pace: dict[str, float],
     ahead: float,
     skip: frozenset[str] = frozenset(),
+    left: dict[str, dict] | None = None,
 ) -> Choice:
     """The first account in order that is good; else stay on the active one while it is under its limits; else the
     first one under its limits. all_at_limit when no account is good. An account left out only because a switch to it
@@ -565,7 +650,7 @@ def choose(
         f = by_key.get(a.get("source", {}).get("key"))
         if f is None:
             continue
-        cands.append(judge(a, f, pace, ahead))
+        cands.append(judge(a, f, pace, ahead, left=left))
     if not cands:
         return Choice(None, None, why="no account to use yet")
     active = next((c for c in cands if c.use.active), None)
@@ -576,7 +661,7 @@ def choose(
             active,
             cands,
             False,
-            f"{good[0].account['label']} is the first account in order that is under its limits",
+            "the first account in order that has room",
         )
     failed = [c.account["label"] for c in cands if c.account["id"] in skip and c.under and not c.use.active]
     full, near = not failed, "every account is full or near its stop"
@@ -875,7 +960,12 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     )
     if failed.pop(in_use, None):  # it is in use by now: that switch is no longer a failed one
         memory["failed"] = dict(failed)
-    ch = choose(accounts, found, pace, ahead, frozenset(failed))
+    left = live_left(memory, at) if on else {}
+    ch = choose(accounts, found, pace, ahead, frozenset(failed), left)
+    if on:
+        note_left(memory, ch.active, at)
+    else:
+        memory.pop("left", None)  # Usage switches nothing: nothing to take back
     served0 = memory.get("served")  # what this look saw: a different note on disk at the end is a start's
     if on:
         ch = _keep_served(memory, ch, at)
@@ -886,17 +976,16 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
 
     # all at a limit: one warning when it starts, none while it lasts
     # a look that switches to an account with room warns about nothing, and neither does a failed switch to one
-    stuck = _nowhere_to_go(choose(accounts, found, pace, ahead) if failed else ch)
+    stuck = _nowhere_to_go(choose(accounts, found, pace, ahead, left=left) if failed else ch)
     if stuck and not memory.get("all_at_limit") and not unread.get("was_full"):
-        where = ch.target or ch.active
         state = "; ".join(_use_words(c) for c in ch.candidates) or "no account to read"
         hist.append(
             _row(
                 "warning: every account is full or near its stop",
-                where.account if where else None,
+                None,  # about every account, not the one in use
                 None,
                 state,
-                ch.why,
+                "",
                 at,
             )
         )
@@ -930,7 +1019,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
             ch.active.account,
             mine_label,
             now_label,
-            f"Usage switched to {mine_label} at {mine.get('at')}; the account in use changed without Usage",
+            f"Usage had chosen {mine_label}",
             at,
         )
     memory.pop("switched", None)  # ORCH-591's memory, replaced by mine / outside
@@ -995,7 +1084,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
                     ch.active.account,
                     t.account["label"],
                     before,
-                    f"Usage would leave {why}; it switched away and was switched back {outside.get('count')} "
+                    f"Usage would leave it ({ch.active.why or ch.why}) and was switched back {outside.get('count')} "
                     "times. Which rule should win? Usage asks once and waits for the answer",
                     at,
                 )
@@ -1038,7 +1127,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
                     )
                 )
                 # try the next good account now, not the same one again in RETRY_MINUTES
-                ch = choose(accounts, found, pace, ahead, frozenset(failed))
+                ch = choose(accounts, found, pace, ahead, frozenset(failed), left)
                 t = ch.target
     else:
         memory.pop("would", None)
@@ -1052,7 +1141,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
 
     # the warnings `orch usage needs` tells the person about, once each (ORCH-644)
     # at a limit = by the limits alone: an account left out only because a switch to it failed still has room
-    limits = choose(accounts, found, pace, ahead) if failed else ch
+    limits = choose(accounts, found, pace, ahead, left=left) if failed else ch
     warn_now: dict = {}
     if _nowhere_to_go(limits):
         warn_now["all-at-limit"] = {}
@@ -1076,6 +1165,10 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
 
     memory["alerts"] = alerts(accounts, limits, failed)
     memory["found"] = {"at": _iso(at), "accounts": [_found_row(f) for f in found]}  # a start's last look
+    if did == "switched":
+        mark_active(
+            memory, t.use.key
+        )  # read before the switch: a start must not switch once more (ORCH-4830)
     memory["last"] = {
         "at": _iso(at),
         "did": did,

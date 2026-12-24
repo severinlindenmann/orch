@@ -547,6 +547,7 @@ def visible(root: Path, t: dict) -> dict:
 
 _PLACEHOLDERS = {"share", "chat", "private"}  # hidden until built
 ADVANCED_TOP = {
+    "rules",
     "wait",
     "log",
     "answer",
@@ -1492,6 +1493,7 @@ _PARSERS = (
     "cli_space",
     "cli_activity",
     "cli_mcp",
+    "cli_rules",
     "cli_lock",
 )
 _OWNER = {
@@ -1531,6 +1533,7 @@ _OWNER = {
     "space": "cli_space",
     "activity": "cli_activity",
     "mcp": "cli_mcp",
+    "rules": "cli_rules",
     "lock": "cli_lock",
 }
 _RUN_HERE = frozenset({"cli_clients", "cli_job", "cli_record", "cli_chat"})  # run() calls these by name
@@ -1550,6 +1553,35 @@ def _branch(command: str):
     """The parsers of one command only (None: unknown here, e.g. an add-on; the full tree decides)."""
     name = _OWNER.get(command)
     return _builder(name) if name else None
+
+
+def _held_command(root: Path, text: str) -> tuple[str, bool] | None:
+    """The orch command a plain question holds, and whether Run it now takes it; None when it holds none."""
+    from orch import addons, runcard
+
+    held = [m.group() for m in re.finditer(r"\borch [a-z][a-z-]+ [a-z][^`\n]*", text)]
+    for rest in held:
+        if found := runcard.command_in(root, rest):
+            return found, True
+    known = {*_OWNER, *addons.active(root)} if held else set()
+    return next(((rest, False) for rest in held if rest.split()[1] in known), None)
+
+
+def _command_hint(t: dict, q: dict, held: tuple[str, bool]) -> str:
+    """ORCH-4855: the hint fills in a command that Run it now takes. Any other orch command is for the
+    helper, or for a run card the person starts in the terminal (ORCH-4903); where it ends is unknown."""
+    tid = t.get("key") or t["id"]
+    back = f'orch ask {tid} "<reason>" --take-back {q["id"]}'
+    if held[1]:
+        return (
+            "Hint: the question holds an orch command. A person copies or runs it in one click on "
+            f"a run card: orch ask {tid} \"<question>\" --run '{held[0]}' (then take this one back: {back})."
+        )
+    return (
+        "Hint: the question holds an orch command. If you may run it, run it and take this question back: "
+        f"{back}. If only the person may, make it a run card, which has Copy and Run in terminal: "
+        f'orch ask {tid} "<question>" --run "<command>" (then take this one back).'
+    )
 
 
 def _core_only(cmd: str) -> bool:
@@ -1730,6 +1762,12 @@ def run(args: argparse.Namespace) -> None:
                 if note:
                     more.append(note)
                     text.append(note)
+            if new:  # ORCH-4729: what is not ready yet, in one line each
+                from orch import setupcheck
+
+                for ln in setupcheck.init_lines(root, helper_said=bool(args._signin_first)):
+                    more.append(ln)
+                    text.append(ln)
             text.append(init_mod.DETAILS)
         except (EOFError, KeyboardInterrupt):  # Ctrl-D / Ctrl-C at a question: no traceback
             raise init_mod.stopped(
@@ -2589,9 +2627,8 @@ def run(args: argparse.Namespace) -> None:
             + ("\n" + relay.NO_PHONE.format("question") if lone else "")
             + "".join("\nWarning: " + w for w in pic_warn[:20])
             + (
-                "\nHint: the question holds an orch command. A person copies or runs it in one click on "
-                'a run card: orch ask <id> "<question>" --run "<command>" (then take this one back).'
-                if not card and re.search(r"\borch [a-z][a-z-]+ [a-z]", args.text or "")
+                "\n" + _command_hint(t, q, held)
+                if (held := None if card else _held_command(root, args.text or ""))
                 else "\n" + cardkinds.FILE_OPTIONS_HINT
                 if not card
                 and not args.kind

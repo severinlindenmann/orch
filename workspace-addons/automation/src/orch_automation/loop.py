@@ -109,6 +109,8 @@ GENERAL_NOTE = "General conversation"  # `orch relay inbox` note of a phone text
 DOCTOR_EVERY = 60  # seconds between two asks for the scheduled health checks (core runs them every 15 min)
 SKILL_REVIEW_EVERY = 3600  # seconds between two looks at the skills' review-by dates (core, no AI)
 TRIAGE_EVERY = 3600  # core decides whether the night's pass is due
+# ORCH-4720: more calls of a webhook this soon after it started a helper wait and go together
+PING_GAP = timedelta(minutes=10)
 BUSY_TEXT = "More work arrived for this ticket: read the newest note on it."
 
 
@@ -1106,13 +1108,17 @@ class Scheduler:
         data = orchcli.call(self.root, "relay", "inbox", by=False)
         items = data.get("items", []) if isinstance(data, dict) else data
         started: list[str] = []
+        calls: list[dict] = []
         for m in items if isinstance(items, list) else []:
             if not isinstance(m, dict) or not m.get("id"):
+                continue
+            if m.get("type") == "webhook":
+                calls.append(m)
                 continue
             tid = self._handle(m, now)
             if tid:
                 started.append(tid)
-        return started
+        return started + self._webhook_calls(calls, now)
 
     def peer_pickups(self, now: datetime, skip: list[str] | None = None) -> list[str]:
         """#2051: a text from another workspace that core passed on to a ticket (or the General ticket) starts a
@@ -1233,39 +1239,84 @@ class Scheduler:
                 if self.start_run(tid, f"phone text{' ' + mid if mid else ''}", now, phone=True) == "started"
                 else None
             )
-        if (
-            kind == "webhook" and body.get("inbox") is not True
-        ):  # an Inbox address call waits there (ORCH-4006)
-            wid = body.get("webhook_id")
+        return None
+
+    def _webhook_calls(self, calls: list[dict], now: datetime) -> list[str]:
+        """ORCH-4720: the webhook calls of one pass, grouped by the ticket they wake: one helper for all of them.
+        The first call starts it at once. More calls of the same webhook in the next PING_GAP stay in the inbox and
+        then go together; a helper that runs right now gets them at once, and another webhook (a one-time call the
+        ticket waits for) is no repeat."""
+        groups: dict[str, list[tuple[dict, str]]] = {}
+        for m in calls:
+            body = m.get("body")
+            if not isinstance(body, dict) or body.get("inbox") is True:
+                continue  # an Inbox address call waits there (ORCH-4006)
             frm = str(m.get("from") or "")
             # ORCH-4404: the relay itself writes `from` (webhook:<id>); the ticket match and the check both go
             # by that one id, so a body naming another webhook can never pick an unchecked ticket
-            checked_id = frm.split(":", 1)[1] if frm.startswith("webhook:") else str(wid)
+            checked_id = frm.split(":", 1)[1] if frm.startswith("webhook:") else str(body.get("webhook_id"))
             t = self._webhook_ticket(m, checked_id)
             if t is None or t.get("status") not in OPEN or not self.may_start(t):
-                return None  # a finished or switched-off ticket: the call stays in the inbox
+                continue  # a finished or switched-off ticket: the call stays in the inbox
+            groups.setdefault(t["id"], []).append((m, checked_id))
+        started = []
+        for tid, group in groups.items():
+            lately = self._pinged_lately(tid, now)
+            if {wid for _, wid in group} <= lately and orchcli.run_running(self.root, tid) is not True:
+                continue
+            if self._wake_for_calls(tid, group, now):
+                started.append(tid)
+        return started
+
+    def _pinged_lately(self, tid: str, now: datetime) -> set[str]:
+        """The webhooks that started a helper on this ticket less than PING_GAP ago."""
+        out = set()
+        for wid, at in ((load_state(self.root).get(tid) or {}).get("webhook_starts") or {}).items():
+            when = parse(at)
+            if when and timedelta(0) <= now - when < PING_GAP:
+                out.add(wid)
+        return out
+
+    def _wake_for_calls(self, tid: str, group: list[tuple[dict, str]], now: datetime) -> bool:
+        """Take these calls out of the inbox, write each different one on the ticket once, start one helper."""
+        notes: dict[tuple[str, str], list] = {}  # (webhook, payload) -> [message id, check line, how often]
+        for m, checked_id in group:
+            mid, payload = m["id"], str(m["body"].get("payload", ""))
             # ORCH-4404: a webhook made with --check-first is checked before it wakes the ticket;
             # a suspicious call waits as a Release or Drop card (core keeps it, per message id)
             rated = orchcli.call(
-                self.root, "relay", "webhook", "check", mid, "--webhook", checked_id, "--ticket", t["id"],
-                by=False, stdin=str(body.get("payload", "")),
+                self.root, "relay", "webhook", "check", mid, "--webhook", checked_id, "--ticket", tid,
+                by=False, stdin=payload,
             )  # fmt: skip
             if not isinstance(rated, dict):
-                return None  # could not check: the message stays, the next pass tries again
-            done = orchcli.call(self.root, "relay", "done", mid, by=False)
-            if not isinstance(done, dict):
-                return None
+                continue  # could not check: the message stays, the next pass tries again
+            if not isinstance(orchcli.call(self.root, "relay", "done", mid, by=False), dict):
+                continue
             if rated.get("checked") and rated.get("verdict") != "safe":
-                return None  # held for the person's Release or Drop
-            note = outside_prompt("webhook", str(body.get("payload", "")))
-            if rated.get("checked"):
-                note += "\n" + str(rated.get("line") or "")
-            # ORCH-4626: whatever else the ticket waits on (a time, a question) stays; a live run gets the
-            # call as new input (core answers "pending" and queues it), never a second helper
-            return (
-                t["id"] if self.start_run(t["id"], f"relay webhook {mid}", now, note) == "started" else None
-            )
-        return None
+                continue  # held for the person's Release or Drop
+            line = str(rated.get("line") or "") if rated.get("checked") else ""
+            seen = notes.setdefault((checked_id, payload), [mid, line, 0])
+            seen[2] += 1
+        if not notes:
+            return False
+        texts = []
+        for (_, payload), (_, line, times) in notes.items():
+            note = outside_prompt("webhook", payload) + (f"\n{line}" if line else "")
+            texts.append(note + (f"\nThe same call came {times} times." if times > 1 else ""))
+        for note in texts[:-1]:
+            orchcli.log(self.root, tid, note)
+        last = texts[-1]
+        if len(texts) > 1:
+            last += f"\n{len(texts)} different calls came together: read the {len(texts) - 1} notes before this one too."
+        first = next(iter(notes.values()))[0]
+        # ORCH-4626: whatever else the ticket waits on (a time, a question) stays; a live run gets the
+        # calls as new input (core answers "pending" and queues it), never a second helper
+        ok = self.start_run(tid, f"relay webhook {first}", now, last) == "started"
+        if ok:
+            old = (load_state(self.root).get(tid) or {}).get("webhook_starts") or {}
+            keep = {w: old[w] for w in self._pinged_lately(tid, now)}
+            update_state(self.root, tid, webhook_starts={**keep, **{w: fmt(now) for w, _ in notes}})
+        return ok
 
     def _webhook_ticket(self, m: dict, checked_id: str) -> dict | None:
         """ORCH-4626: the ticket a webhook call wakes. The one it was made for (`orch relay webhook new --ticket`;

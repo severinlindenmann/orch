@@ -1655,7 +1655,7 @@ function triageButton() {
   // Starting a helper is never a one-click accident (UX D2/M1): the menu says what happens, then Start triage.
   // ORCH-4983: the rules come first; the helper stays one fold below, for when a person wants judgement.
   drawTriage();
-  const menu = h('details', {className:'menu', 'data-key':'triage'}, h('summary', {className:'btn outline sm'}, iconEl('spark'), 'Triage'),
+  const menu = h('details', {className:'menu menu-layer', 'data-key':'triage'}, h('summary', {className:'btn outline sm'}, iconEl('spark'), 'Triage'),
     h('div', {className:'menu-pop menu-pop-wide', role:'dialog', 'aria-label':'Triage'}, triageBody,
       h('details', {'data-key':'triage-helper'}, h('summary', {}, 'Ask a helper to look at them'),
         h('div', {className:'stack'},

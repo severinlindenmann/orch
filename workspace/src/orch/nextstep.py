@@ -77,6 +77,8 @@ def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
     if not t:
         return f"orch ticket show {fallback}"
     n = _name(t, fallback)
+    if tickets.waits_for_kids(t):  # ORCH-4855: it moves to Review by itself; asking again changes nothing
+        return f"nothing until its sub-tickets are finished; see them: orch ticket tree {n}"
     if t.get("status") in ("done", "dropped"):
         return "orch ticket list"
     if t.get("status") == "review":
@@ -714,6 +716,7 @@ HINTS = {
     "doctor": _doctor,
     "doctor pass": "orch ticket list",  # the problems it found are tickets now
     "doctor soon": "orch ticket list",
+    "doctor workspace": 'do what a "to do" row says, then run orch doctor workspace again',
     "doctor setup": "orch doctor pass --dry-run",
     "doctor clean": "orch doctor",
     "doctor remove-temp": "orch ticket list",
@@ -894,7 +897,7 @@ HINTS = {
     "relay group list": "orch relay inbox",
     "relay group *": "orch relay group list",
     "relay webhook new": "give the address to the sender now; it is shown only once.",
-    "relay webhook list": "orch relay webhook new",
+    "relay webhook list": "orch relay webhook new --ticket <ticket> --once  (or --permanent)",
     "relay webhook view": "orch relay webhook list",
     "relay webhook delete": "orch relay webhook list",
     "relay webhook check": "orch relay webhook released",
@@ -910,6 +913,12 @@ HINTS = {
     ),
     "relay problem done": "orch relay problem list",
     "relay problem back": "orch relay problem list",
+    "rules show": 'orch rules add services|people|style "<line>"  (what every helper here must know)',
+    "rules add": "keep working; later: orch rules show",
+    "rules keep": "the other old lines: orch rules old",
+    "rules change": "the other old lines: orch rules old",
+    "rules remove": "the other old lines: orch rules old",
+    "rules old": 'still true: orch rules keep "<words>"; else: orch rules change "<words>" "<new line>"',
     "mcp list": "add a server once for every helper tool: orch mcp add <name> -- <program> [args]",
     "mcp add": "see it and whether it waits for a person's OK: orch mcp list",
     "mcp import": lambda d, a: (

@@ -6261,7 +6261,7 @@ def answer(
             raise Refused(f"{qid} is already answered.")
         if isinstance(q.get("card"), dict) and not str(by).startswith("human:"):
             raise Refused(
-                "This card waits for the owner. Ask with orch review add and wait with orch review wait."
+                "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
             )
         ownerpick.refuse_card(q, person and str(by).startswith("human:"))
         if not ran and _claims_ran(q, text, decision):
@@ -6444,7 +6444,7 @@ def record_answered(
         raise Refused("An answer needs text. Write it: orch answer <ticket> <question> '<answer>'")
     if isinstance(entry.get("card"), dict) and not str(by).startswith("human:"):
         raise Refused(
-            "This card waits for the owner. Ask with orch review add and wait with orch review wait."
+            "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
         )
     ownerpick.refuse_card(entry, person and str(by).startswith("human:"))
 
