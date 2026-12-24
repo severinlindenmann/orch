@@ -68,12 +68,14 @@ def test_a_closed_pipe_still_ends_quietly(proj, new_ticket, monkeypatch, capsys,
     assert (code, err) == (0, "")
 
 
-def test_a_closed_pipe_on_windows_still_ends_quietly(proj, new_ticket, monkeypatch, capsys):
-    """Windows shows a closed pipe as an invalid argument, not as a broken pipe."""
-    new_ticket("Here")
-    monkeypatch.setattr(os, "name", "nt")
-    code, err = _run(monkeypatch, capsys, OSError(errno.EINVAL, "Invalid argument"), "flush", "ticket", "list")
-    assert (code, err) == (0, "")
+def test_a_closed_pipe_on_windows_is_a_reader_that_left(monkeypatch):
+    """Windows shows a closed pipe as an invalid argument, not as a broken pipe; a full disk is neither."""
+    closed = OSError(errno.EINVAL, "Invalid argument")
+    assert not cli._reader_left(closed) and not cli._reader_left(_full())
+    with monkeypatch.context() as m:
+        m.setattr(os, "name", "nt")
+        left = cli._reader_left(closed), cli._reader_left(_full())
+    assert left == (True, False)
 
 
 @pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs /dev/full (Linux)")
