@@ -59,7 +59,9 @@ def _workspace(ws, tz, accounts):
     (ws / ".orch" / "config.toml").write_text(f'[workspace]\ntz = "{tz}"\n', encoding="utf-8")
     d = store.usage_dir(ws)
     d.mkdir(parents=True, exist_ok=True)
-    (d / "accounts.json").write_text(json.dumps({"schema": store.SCHEMA, "accounts": accounts}), encoding="utf-8")
+    (d / "accounts.json").write_text(
+        json.dumps({"schema": store.SCHEMA, "accounts": accounts}), encoding="utf-8"
+    )
 
 
 def _between(js, start, end):
@@ -135,7 +137,9 @@ def test_saving_only_a_new_amount_three_times_keeps_the_end(ws, cli, no_switcher
         assert (lim["value"], lim["until"]) == (amount, stored), (tz, amount)
 
 
-def test_the_history_and_the_rules_log_name_the_day_of_the_list_in_the_workspaces_zone(ws, cli, no_switcher, zone):
+def test_the_history_and_the_rules_log_name_the_day_of_the_list_in_the_workspaces_zone(
+    ws, cli, no_switcher, zone
+):
     """Workspace in London on a computer in Zurich: `orch usage list` said 2031-01-15, the rules log and the
     history said 2031-01-16 (the end of the 15th in London is 01:00 on the 16th in Zurich)."""
     from orch import rulelog
