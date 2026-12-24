@@ -994,6 +994,8 @@ def _dummy_cookie(value: str) -> bool:
 _DOUBLED = re.compile(r"""(["'])\1(?=[^\s,;:)\]}+"'`])""")
 # ORCH-5604: three quotes open a text (TOML's multi-line string, Python's), with Python's prefix letters
 _TRIPLE = re.compile(r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})""")
+# three or more words of letters only, with the marks of a sentence: what a docstring holds, never a key
+_PLAIN_WORDS = re.compile(r"(?:\(?+[^\W\d_]++(?:[-'’][^\W\d_]++)*+[).,;:!?]*+(?:\s++|\Z)){3,}+")
 # a name, its separator and three quotes that open a block at the end of the line: the value is below
 _TRIPLE_OPEN = re.compile(
     r"""(?<![\w.-])([\w.-]++)["'`\]]*+\s*+(?:=>|:=|[?+]?=|:)\s*+"""
@@ -1078,15 +1080,17 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         value = t[start:]
     if _DOUBLED.match(t, start) is not None:  # an empty pair before the value: it goes on after the pair
         value = t[start:]
-    if (m := _TRIPLE.match(t, start)) is not None:  # three quotes: the value is the text they hold (ORCH-5604)
-        value = t[start:]
+    prose = value
+    if (m := _TRIPLE.match(t, start)) is not None:  # three quotes: the value is the text they hold
+        value = prose = t[start:]
         end = _triple_end(t, m.group(1), m.end())
-        if sep == ":" and end >= 0 and len(t[m.end() : end].split()) >= 3:
-            # `token: """The token of the person."""`: words in three quotes after a label (a docstring) are
-            # judged as if the quotes were not there, so the quotes never make a value pass that counts bare
-            return _kv_shape(t[:start] + t[m.end() : end] + " " + t[end + 3 :], code, test)
-    words_after = value.split()
-    if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
+        held = t[m.end() : end].strip() if end >= 0 else ""
+        if _PLAIN_WORDS.fullmatch(held) is not None and _LETTER_RUN.search(held) is None:
+            # `token: """The token of the person."""`: three or more plain words (a docstring) get the
+            # prose rule below as if the quotes were not there; a digit or a mark in them and they are a value
+            prose = held
+    words_after = prose.split()
+    if sep == ":" and len(words_after) >= 3 and _quoted(prose.strip()) is None:
         from orch import phone_view
 
         # ORCH-2544: only words that start with a plain word are prose; a value followed by words is a value

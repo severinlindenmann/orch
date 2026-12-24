@@ -313,7 +313,8 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   judged as the value it holds, closed on its line or left open; when the three quotes open a block at the end of
   the name's line, each line of the block up to its closing quotes is judged that way and reported on its own
   line (three quotes after a backslash close nothing). An empty one, a reference in it and a docstring that follows no secret name stay no
-  value; three or more words in three quotes after a `:` label are judged as they would be without the quotes. ORCH-3140: a reference (`$NAME`, `<token>`)
+  value; three or more plain words (letters only) in three quotes after a `:` label are judged as they
+  would be without the quotes. ORCH-3140: a reference (`$NAME`, `<token>`)
   with a quote and a word right after it (`password: $ABC'<random>`) is no reference, the shell joins the two; a
   text made only of references with a mark between them (`f"{prefix}-{id}"`, `${HOST}:${PORT}`) names values,
   each reference judged as it would be alone. Comments are read by the

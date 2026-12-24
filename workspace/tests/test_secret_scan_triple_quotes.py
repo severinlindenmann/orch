@@ -6,6 +6,8 @@ values are built at run time, so the repo holds no token-shaped literal."""
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from orch import secretscan
@@ -25,6 +27,10 @@ ON_THE_LINE = [
     f"DB_PASSWORD={D3}{PASSWORD}{D3}",
     f"password = {D3}{PASSWORD}",  # the block opens with the value, and closes further down
     f"password = r{D3}{PASSWORD}{D3}",
+    f"token: {D3}the key is {RANDOM}{D3}",  # words first: still a value, no docstring
+    f"token: {D3}the key is {RANDOM} for now{D3}",
+    f"token: {D3}\nthe key is {RANDOM}\n{D3}",
+    f"password: {D3}correct horse battery staple{D3}",  # a passphrase after a password word
 ]
 ON_THE_NEXT_LINE = [
     f"password = {D3}\n{PASSWORD}\n{D3}",
@@ -111,6 +117,14 @@ def test_a_value_after_the_block_has_closed_is_not_read_as_part_of_it(tmp_path):
     text = f"token = {D3}\n$API_TOKEN\n{D3}\nname = {D3}{RANDOM}{D3}\nmode = {PASSWORD}"
     assert not shape(text)
     secretscan.refuse_if_secret(text.encode(), "file config.toml", tmp_path)
+
+
+def test_many_names_with_three_quotes_on_one_line_are_judged_fast():
+    line = " ".join(f"token: {D3}The token of the person.{D3}" for _ in range(40))
+    began = time.monotonic()
+    assert not shape(line)
+    assert shape(line + f" token: {D3}{RANDOM}{D3}")
+    assert time.monotonic() - began < 2
 
 
 LONG = "x" * 90
