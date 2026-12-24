@@ -165,6 +165,75 @@ def test_an_answer_on_a_review_ticket_waits_for_the_sign_in_too(proj, chosen, st
     assert renew.waits_for_signin(tickets.load(proj, tid))
 
 
+# ------------------------------------------------------------------------- orch run start (ORCH-4887)
+
+
+@pytest.fixture
+def claims(monkeypatch):
+    """Records a start that got as far as claiming the ticket; nothing is spawned."""
+    calls: list[str] = []
+
+    def stop(root, tid, by, name, mode, **kw):
+        calls.append(tid)
+        raise runs.Refused("reached the claim")
+
+    monkeypatch.setattr(runs, "claim_routed", stop)
+    monkeypatch.setattr(runs_live, "available", lambda a: False)
+    monkeypatch.setattr(runs_live, "tmux_missing", lambda root: None)
+    monkeypatch.setattr(runs_live, "_full", lambda root: 0)
+    monkeypatch.setattr(adapters, "check_start_folder", lambda name, root: None)
+    return calls
+
+
+def test_run_start_while_signed_out_starts_nothing_and_names_the_sign_in(
+    proj, chosen, claims, new_ticket, run
+):
+    _logins(proj, "renew")
+    tid = new_ticket("Draft the January newsletter")
+    key = runs_live.ref(proj, tid)
+    before = tickets.load(proj, tid)
+    code, out, err = run("run", "start", tid)
+    assert code != 0 and claims == [] and runs.read(proj, tid) is None
+    assert "Waits for the sign-in: Claude is not signed in yet" in err
+    assert f"Next: run claude auth login, then orch run start {key}" in err and "Next:" not in out
+    after = tickets.load(proj, tid)
+    assert after["status"] == before["status"] == "open" and after["history"] == before["history"]
+
+
+@pytest.mark.parametrize("state", ["works", "unreachable", None])
+def test_run_start_goes_on_unless_the_login_failed(proj, chosen, claims, new_ticket, run, state):
+    if state:
+        _logins(proj, state)
+    tid = new_ticket("Draft the January newsletter")
+    _, _, err = run("run", "start", tid)
+    assert claims == [tid] and "Waits for the sign-in" not in err
+
+
+def test_run_start_on_another_tool_that_is_signed_in_goes_on(proj, chosen, claims, new_ticket, run):
+    _logins(proj, "renew")
+    tid = new_ticket("Draft the January newsletter")
+    run("run", "start", tid, "--agent", "codex")
+    assert claims == [tid]
+
+
+def test_run_start_right_after_the_sign_in_is_not_held_by_the_old_check(
+    proj, chosen, claims, new_ticket, run, monkeypatch
+):
+    _logins(proj, "renew")
+    tid = new_ticket("Draft the January newsletter")
+    monkeypatch.delenv("ORCH_NO_HEALTH_CHECK")
+    monkeypatch.setattr(health, "soon", lambda root, **kw: False)
+    asked = []
+
+    def check(root, **kw):
+        asked.append(kw)
+        _logins(root, "works")
+
+    monkeypatch.setattr(health, "check", check)
+    run("run", "start", tid)
+    assert asked == [{"only": "claude", "go_on": False}] and claims == [tid]
+
+
 # ------------------------------------------------------------------- orch run start --wait-signin (ORCH-4755)
 
 
