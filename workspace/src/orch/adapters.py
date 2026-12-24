@@ -779,7 +779,7 @@ def trust_folder(
         return said
     # most starts find the entry there: say so without taking the tool's lock
     try:
-        node = json.loads(f.read_bytes())
+        node = json.loads(_read_busy(f))
     except (OSError, ValueError):
         return said
     for k in keys:
@@ -840,13 +840,19 @@ def _take_over(f: Path, lock: Path) -> bool:
     return False
 
 
+def _read_busy(f: Path) -> bytes:
+    """The file's bytes. Windows refuses a read in the moment another start puts its own version in place:
+    waited out, or this start would give up without its entry (ORCH-5763)."""
+    return procs._wait_free(f.read_bytes)
+
+
 def _change_json(f: Path, change: Callable[[dict], bool], tries: int = 3) -> bool:
     """Apply `change` to the JSON object in `f` (it returns False when there is nothing to write) and put the
     file in place in one step. A file that is malformed stays untouched, one that changed meanwhile is read
     again. The temporary name is this one write's own: two threads never share it (ORCH-5763)."""
     for _ in range(tries):
         try:
-            raw = f.read_bytes()
+            raw = _read_busy(f)
             doc = json.loads(raw)
         except (OSError, ValueError):
             return False
@@ -860,7 +866,7 @@ def _change_json(f: Path, change: Callable[[dict], bool], tries: int = 3) -> boo
                 json.dump(doc, out, indent=2, ensure_ascii=False)
             with contextlib.suppress(OSError):
                 os.chmod(tmp, mode)  # the file keeps its own mode, whatever the umask
-            if f.read_bytes() != raw:
+            if _read_busy(f) != raw:
                 continue  # written meanwhile: read again
             procs.replace(tmp, f)
             return True
@@ -926,7 +932,7 @@ def _forget_trust(f: Path, trust: dict, folder: Path) -> bool:
 
     def there() -> bool:  # most accounts never saw this copy: look before taking the tool's lock
         try:
-            node = json.loads(f.read_bytes())
+            node = json.loads(_read_busy(f))
         except (OSError, ValueError):
             return False
         for k in parents:

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import jsonschema
 import pytest
@@ -213,7 +214,7 @@ def test_two_starts_at_once_both_keep_their_trust_entry(tmp_path):
         for me in "ab"
     ]
     while any(p.poll() is None for p in ps):
-        json.loads(f.read_text(encoding="utf-8"))  # a reader never sees a broken file
+        json.loads(adapters._read_busy(f))  # a reader never sees a broken file
         time.sleep(0.002)
     said = [json.loads(p.communicate()[0]) for p in ps]
     assert said == [["set"] * rounds] * 2
@@ -221,6 +222,30 @@ def test_two_starts_at_once_both_keep_their_trust_entry(tmp_path):
     want = {str((tmp_path / f"{me}{i}").resolve()) for me in "ab" for i in range(rounds)}
     assert want <= set(got) and len(got) == 400 + 2 * rounds
     assert not [p for p in tmp_path.iterdir() if p.name.endswith((".tmp", ".lock"))]
+
+
+def test_a_start_waits_out_a_file_another_start_replaces(tmp_path, monkeypatch):
+    """Windows refuses to open a file in the moment it is replaced: every read of it is tried again."""
+    f = tmp_path / ".claude.json"
+    f.write_text("{}")
+    w = tmp_path / "w"
+    (w / ".orch" / "tickets").mkdir(parents=True)
+    real, seen = Path.read_bytes, []
+
+    def busy(p):
+        if p == f:  # each read is refused once, then goes through
+            seen.append("no" if len(seen) % 2 == 0 else "yes")
+            if seen[-1] == "no":
+                raise PermissionError(13, "Permission denied", str(p))
+        return real(p)
+
+    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    monkeypatch.setattr(Path, "read_bytes", busy)
+    env = {"CLAUDE_CONFIG_DIR": str(tmp_path)}
+    assert adapters.trust_folder("claude", w, env) == "set"
+    assert seen == ["no", "yes"] * 3  # before the lock, under it, before the write
+    assert adapters.trust_folder("claude", w, env) == "already"
+    assert "claude: trust entry" in adapters.forget_folder("claude", w.resolve(), tmp_path, env)
 
 
 def test_two_threads_do_not_delete_each_others_file(tmp_path):
