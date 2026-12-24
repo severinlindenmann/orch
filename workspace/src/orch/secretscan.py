@@ -998,6 +998,7 @@ _TRIPLE_OPEN = re.compile(
     r"""(?<![\w.-])([\w.-]++)["'`\]]*+\s*+(?:=>|:=|[?+]?=|:)\s*+"""
     r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})[ \t\r\\]*+\Z"""
 )
+_BLOCK_LINES = 40  # lines of a block in three quotes after a secret name that are read as its value
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
 
 
@@ -1574,17 +1575,24 @@ def find(
         if nxt and not nxt.startswith(("```", "~~~")) and _LABEL_LINE.fullmatch(raw) is not None:
             if line_hit(raw.rstrip() + " " + nxt):
                 found[(n + 1, "secret-value")] = None
-    # ORCH-5604: three quotes that open a block after a secret name (`password = """`), the value on the
-    # next line: read as one closed text on the name's line, reported on the value's line
+    # ORCH-5604: three quotes that open a block after a secret name (`password = """`), the value below:
+    # each line of the block, up to its closing quotes (at most _BLOCK_LINES lines), is read as one closed
+    # text on the name's line and reported on its own line. Blank lines and a placeholder line before the
+    # value do not end the block.
     for n, raw in enumerate(lines[:-1], 1) if code or shape else ():
-        if (n, "secret-value") in found or (n + 1, "secret-value") in found or {n, n + 1} & flagged:
+        if '"""' not in raw and "'''" not in raw:
             continue
         o = _TRIPLE_OPEN.search(raw)
-        if o is None or not phone_view.secret_name(o.group(1)):
+        if o is None or n in flagged or not phone_view.secret_name(o.group(1)):
             continue
-        held = lines[n].split(o.group(2), 1)[0].strip()
-        if held and line_hit(raw[: o.end(2)] + held + o.group(2), FENCED if n in fenced else code):
-            found[(n + 1, "secret-value")] = None
+        for k in range(n + 1, min(n + _BLOCK_LINES, len(lines)) + 1):
+            held, closed, _ = lines[k - 1].partition(o.group(2))
+            held = held.strip().rstrip("\\").strip()
+            if held and k not in flagged and (k, "secret-value") not in found:
+                if line_hit(raw[: o.end(2)] + held + o.group(2), FENCED if n in fenced else code):
+                    found[(k, "secret-value")] = None
+            if closed:
+                break
     # the value on the next line (ORCH-2499), read as one line, reported on the value's line; in a web page
     # the script code at the end of one line and at the start of the next (a tag may stand before or after it)
     if code or scripts:

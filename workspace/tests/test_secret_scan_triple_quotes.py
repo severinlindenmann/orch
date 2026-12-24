@@ -33,6 +33,10 @@ ON_THE_NEXT_LINE = [
     f"token = {D3}\\\n    {RANDOM}{D3}",  # TOML: a backslash ends the first line
     f"password = {D3}\r\n{PASSWORD}\r\n{D3}",
     f"password: {D3}\n{PASSWORD}\n{D3}",
+    f"password = {D3}\n\n{PASSWORD}\n{D3}",  # a blank line first
+    f"password = {D3}\\\n\n  {PASSWORD}\n{D3}",  # a backslash, then a blank line
+    f"password = {D3}\n<your password>\n{PASSWORD}\n{D3}",  # a placeholder line first
+    f"token = {D3}\n$API_TOKEN\n\n{RANDOM}{D3}",
 ]
 FILE_NAMES = ["config.toml", "notes.md", "notes.txt", ".env", ".env.example"]
 
@@ -64,6 +68,8 @@ def test_a_value_in_three_quotes_stays_refused_in_a_python_file(tmp_path, text):
 def test_the_value_on_the_next_line_is_reported_on_its_own_line():
     assert shape(f"# settings\npassword = {D3}\n{PASSWORD}\n{D3}") == [{"kind": "secret-value", "line": 3}]
     assert shape(f"# settings\npassword = {D3}{PASSWORD}{D3}") == [{"kind": "secret-value", "line": 2}]
+    found = shape(f"password = {D3}\n\n<your password>\n{PASSWORD}\n{D3}")
+    assert found == [{"kind": "secret-value", "line": 4}]
 
 
 NO_VALUE = [
@@ -91,6 +97,12 @@ def test_a_docstring_an_empty_text_and_a_reference_stay_unrefused(tmp_path, text
     secretscan.refuse_if_secret_in(tmp_path, {"text": text}, "message")
     for name in FILE_NAMES:
         secretscan.refuse_if_secret((text + "\n").encode(), f"file {name}", tmp_path)
+
+
+def test_a_value_after_the_block_has_closed_is_not_read_as_part_of_it(tmp_path):
+    text = f"token = {D3}\n$API_TOKEN\n{D3}\nname = {D3}{RANDOM}{D3}\nmode = {PASSWORD}"
+    assert not shape(text)
+    secretscan.refuse_if_secret(text.encode(), "file config.toml", tmp_path)
 
 
 def test_the_same_value_in_one_pair_of_quotes_is_refused_as_before(tmp_path):
