@@ -279,6 +279,30 @@ def test_undo_of_that_move_holds_the_request_on_the_card_again(proj, run, rel):
     assert {r["id"] for r in relay.pickups(proj, waiting=True)} == {first, second}
 
 
+@pytest.mark.parametrize("to", ["ticket", "chat"])
+@pytest.mark.parametrize("order", ["request first", "follow-up first"])
+def test_moving_both_leaves_nothing_a_yes_could_start_and_undo_brings_each_back(proj, run, rel, to, order):
+    """ORCH-5523: a moved follow-up lets go of the card too; the last one to leave closes it."""
+    first, second = "m_reqs000000000027", "m_reqs000000000028"
+    made, q = _two_on_one_card(proj, run, rel, first, second)
+    where = tickets.create(proj, "Elsewhere", "human:me")["key"] if to == "ticket" else "chat"
+    one, two = (first, second) if order == "request first" else (second, first)
+
+    run("chat", "move", one, where)
+    assert tickets.load(proj, made["id"])["status"] == "waiting"
+    run("chat", "move", two, where)
+    assert tickets.load(proj, made["id"])["status"] == "dropped"
+    relay.apply_request_answers(proj)
+    assert [r for r in relay.pickups(proj) if r.get("hold")] == []
+
+    run("chat", "move", two, made["key"])
+    run("chat", "move", one, made["key"])
+    assert {r["id"]: r.get("hold") for r in relay.pickups(proj)} == {first: q["id"], second: q["id"]}
+    tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    assert {r["id"] for r in relay.pickups(proj, waiting=True)} == {first, second}
+
+
 def test_moving_an_item_off_an_ordinary_ticket_touches_no_question(proj, run, rel):
     """Only the ticket made for that very item loses its question: a follow-up moved off it keeps it."""
     connect(run, rel)
