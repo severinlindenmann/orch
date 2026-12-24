@@ -1220,14 +1220,38 @@ function pickBox(id, on, label, mixed = false) {
   box.indeterminate = mixed;
   return h('label', {className:'row-pick'}, box);
 }
-function pickCell(t) { return picking() ? h('td', {className:'pick-cell'}, pickBox(t.id, picked.has(t.id), 'Select ' + clean(t.title))) : null; }
+// ORCH-5117: the bar stands after the whole table, so a ticked row has its own short way there: the next Tab stop
+// (.row-go, seen only while it holds the keyboard) moves the keyboard to the bar.
+function pickCell(t) {
+  if (!picking()) return null;
+  const on = picked.has(t.id);
+  return h('td', {className:'pick-cell'}, pickBox(t.id, on, 'Select ' + clean(t.title)),
+    on ? h('button', {type:'button', className:'btn outline sm row-go', 'data-action':'bulk-go', 'data-ticket':t.id, 'data-key':'bulk-go-' + t.id}, 'Change ' + ticketsWord(picked.size)) : null);
+}
 function pickAll(visible) {
   if (!picking()) return null;
   const ids = shownIds(visible), n = [...picked].filter(id => ids.has(id)).length;
   return h('th', {scope:'col', className:'pick-cell'}, pickBox('*', n > 0 && n === ids.size, 'Select all shown tickets', n > 0 && n < ids.size));
 }
+let pickedAt = '';  // the row the keyboard goes back to when the bar leaves: the last one ticked, or the one it came from
+function bulkGo(id) { pickedAt = id; document.querySelector('[data-key="ticket-bulk"] summary')?.focus(); }
+// Clear and Escape: nothing is ticked any more. A keyboard that stood in the bar goes back to its row, never to <body>.
+function bulkClear(scroll = true) {
+  picked.clear(); render();
+  if (typeof document !== 'object' || (document.activeElement && document.activeElement !== document.body)) return;
+  [...document.querySelectorAll('input[data-pick]')].find(x => x.dataset.pick === pickedAt)?.focus({preventScroll:!scroll});
+}
+// Escape on the page clears the ticks; a text field, an open window and a running save keep their own Escape.
+function bulkEscape(at) {
+  if (!picked.size || bulkSaving || !document.querySelector('[data-key="ticket-bulk"]') || document.querySelector('dialog[open]')) return false;
+  if (at !== document.body && !at?.closest?.('main')) return false;
+  if (at.closest('input:not([type="checkbox"]),textarea,select,[contenteditable]')) return false;
+  bulkClear();
+  return true;
+}
 // A tick in the list (app.js sends every change of a [data-pick] box here). '*' = every shown ticket.
 function pickTicket(id, on) {
+  pickedAt = id;
   if (id === '*') { const ids = shownIds(filteredTickets()); if (on) ids.forEach(x => picked.add(x)); else picked.clear(); }
   else if (on) picked.add(id); else picked.delete(id);
   render();
@@ -1506,8 +1530,12 @@ function calendarAction(action, control) {
   else if (action === 'cal-day') { calOpenDay(control.dataset.day); return true; }
   else return false;
   writeTicketAddress(); render();
+  // ORCH-5117: the week button goes with the month; the keyboard moves on to Week, the pressed button of the new view
+  if (action === 'cal-week' && typeof document === 'object' && (!document.activeElement || document.activeElement === document.body)) document.querySelector('[data-key="cal-mode-week"]')?.focus();
   return true;
 }
+// A search says how many tickets it found to a screen reader too (ORCH-5117); empty while nothing is searched.
+const searchSaid = n => h('p', {className:'sr-only', role:'status', 'data-key':'ticket-search-said'}, !String(ticketSearch).trim() ? '' : n ? searchHead(n) : 'No tickets match');
 function list() {
   syncTicketAddress();
   const visible = filteredTickets();
@@ -1516,7 +1544,7 @@ function list() {
   // the needs-you number shows only on the Review badge of the menu (ORCH-1616, owner: less noise)
   // ORCH-4520: the Queue tab is its own page under the same heading and tabs (no views, filters or layouts)
   if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), queuePage());
-  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), tickets().length ? viewToggle() : null];
+  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), tickets().length ? viewToggle() : null, searchSaid(visible.length)];
   // ORCH-2581: Ongoing with nothing in it says how a ticket gets there
   if (!visible.length && ticketShelf === 'ongoing' && !(ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'Nothing ongoing',
     text:'Tickets that never finish land here: the ones that repeat by themselves, and the ones you keep open from a ticket’s ⋯ menu.', action:{label:'Show work', onClick:() => { location.hash = ticketAddress({shelf:''}); }}}));
