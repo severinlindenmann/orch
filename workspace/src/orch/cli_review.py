@@ -787,10 +787,11 @@ def _answered_tickets(root: Path, limit: int | None, out: list[dict]):
         yield t
 
 
-def _answered(root: Path, limit: int | None = None) -> list[dict]:
-    """Every answered card question, newest first; with `limit` only the newest `limit`."""
+def _answered(root: Path, limit: int | None = None, only: str | None = None) -> list[dict]:
+    """Every answered card question, newest first; with `limit` only the newest `limit`, with `only` those of
+    that ticket."""
     out: list[dict] = []
-    for stored in _answered_tickets(root, limit, out):
+    for stored in _answered_tickets(root, limit, out) if only is None else [tickets.load(root, only)]:
         t = history.shown_json(root, stored)
         if t.get("general") is True or not isinstance(t.get("id"), str):
             continue

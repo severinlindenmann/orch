@@ -2819,6 +2819,40 @@ def load_review(root: Path, orch_bin: str | None) -> dict:
     }
 
 
+def _review_again(root: Path, orch_bin: str | None, held, tid: str) -> dict:
+    """The Review data after a click on one ticket: the held lists with only that ticket read again (ORCH-5740: every
+    click read the whole pile, one click after the other). The whole lists when nothing good is held or the core
+    cannot read one ticket (an older one, another `orch`)."""
+    if orch_bin == SELF and isinstance(held, dict) and not held.get("failed"):
+        try:
+            from orch import reads
+
+            got = reads.review_again(root, held, tid)
+        except Exception:  # noqa: BLE001, S110 - an older core: the whole lists, as before
+            pass
+        else:
+            got["answered"] = got["answered"][:ANSWERED_MAX]
+            for key in ("cards", "answered"):  # the other tickets' rows have their whole links already
+                own = iter(_own_link_keys(root, [r for r in got[key] if r.get("ticket") == tid]))
+                got[key] = [next(own) if r.get("ticket") == tid else r for r in got[key]]
+            return got
+    return load_review(root, orch_bin)
+
+
+def _needs_again(root: Path, orch_bin: str, held, tid: str) -> list | None:
+    """The needs list after a click on one ticket: the held one with that ticket's rows read again (ORCH-5740), else
+    the whole list. An add-on's own rows follow with the next full build."""
+    if orch_bin == SELF and isinstance(held, list):
+        try:
+            from orch import reads
+
+            return reads.needs_again(root, held, tid)
+        except Exception:  # noqa: BLE001, S110 - an older core: the whole list, as before
+            pass
+    needs = run_orch(orch_bin, ["needs", "--json"], root)
+    return needs if isinstance(needs, list) else None
+
+
 _KINDS: dict[str, list] = {}  # the link kinds of the last full build, per workspace
 
 
@@ -2948,7 +2982,7 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     if not (isinstance(raw, dict) and raw.get("general") is not True and _valid_ticket(raw, tid)):
         return None
     with ThreadPoolExecutor(max_workers=2) as pool:
-        f_review = pool.submit(load_review, root, orch_bin)
+        f_review = pool.submit(_review_again, root, orch_bin, state.get("review"), tid)
         t = _shape_ticket(root, orch_bin, raw, {}, from_file=not orch_bin)
         _mark_tickets(root, [t])
         _shape_refs(root, [t], True)
@@ -3016,8 +3050,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         )
     ):
         # A new or edited question must also reach Home's needs list, not just the open ticket.
-        needs = run_orch(orch_bin, ["needs", "--json"], root)
-        if isinstance(needs, list):
+        needs = _needs_again(root, orch_bin, state.get("needs"), tid)
+        if needs is not None:
             out["needs"] = _own_link_keys(root, needs, in_text=True)  # as the full build gives them
     if orch_bin and moved:
         out["parked"] = load_parked(root, orch_bin)
