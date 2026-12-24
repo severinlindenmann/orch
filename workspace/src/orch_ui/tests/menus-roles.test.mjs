@@ -113,3 +113,19 @@ test('a top-layer menu fits the content viewport beside a reserved desktop scrol
   assert.equal(pop.style.left, '937px');
   assert.equal(Number.parseFloat(pop.style.left) + pop.offsetWidth, 1257);
 });
+
+test('ORCH-5752: a redraw that takes the marks off gets the roles back, and no second set of listeners', () => {
+  const {body, redraw} = load();
+  const d = details(pop('menu-pop', {}, 'Rename'));
+  body.append(d);
+  redraw();
+  const heard = () => Object.values(d.listeners).flat().length, first = heard();
+  assert.ok(first > 0);
+  for (let i = 0; i < 10; i++) {
+    delete d.dataset.menuReady;
+    d.children[1].removeAttribute('role');
+    redraw();
+    assert.equal(d.children[1].getAttribute('role'), 'menu');
+  }
+  assert.equal(heard(), first);
+});
