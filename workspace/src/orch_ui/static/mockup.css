@@ -88,8 +88,7 @@ body:where(.mk-home-states)[data-preview=loading] .column-heading:after{inset:8p
 :where(body.mk-chat-chat) .relay-page #loaded-content,:where(body.mk-chat-chat).relay-page #loaded-content{display:grid;grid-template-columns:var(--pane-cols,280px minmax(0,1fr));flex:1;min-height:0}
 :where(body.mk-chat-chat) .conversation-list,:where(body.mk-chat-chat).conversation-list{border-right:1px solid var(--border);overflow:auto;padding:var(--pane-pad,16px 12px 16px 0)}
 :where(body.mk-chat-chat) .conversation-list h2,:where(body.mk-chat-chat).conversation-list h2{font-size:11px;color:var(--text-muted);letter-spacing:.06em;text-transform:uppercase;margin:20px 8px 8px}
-/* small field text is for a wide window only: on a phone a typed-in field keeps the kit's 16 px (ORCH-5730) */
-@media(min-width:721px){:where(body.mk-chat-chat) .conversation-list input,:where(body.mk-chat-chat).conversation-list input{font-size:13px}}
+:where(body.mk-chat-chat) .conversation-list input,:where(body.mk-chat-chat).conversation-list input{font-size:13px}
 :where(body.mk-chat-chat) .conversation-row,:where(body.mk-chat-chat).conversation-row{width:100%;display:flex;gap:10px;align-items:center;border:1px solid transparent;background:transparent;border-radius:8px;padding:10px 8px;text-align:left;margin:2px 0;transition:background 100ms ease}
 :where(body.mk-chat-chat) .conversation-row:hover,:where(body.mk-chat-chat).conversation-row:hover{background:var(--surface-2)}
 :where(body.mk-chat-chat) .conversation-row[aria-current=true],:where(body.mk-chat-chat).conversation-row[aria-current=true]{background:var(--brand-soft);border-color:var(--brand)}
@@ -124,8 +123,7 @@ body:where(.mk-home-states)[data-preview=loading] .column-heading:after{inset:8p
 :where(body.mk-board-board) .board-toolbar,:where(body.mk-board-board).board-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 :where(body.mk-board-board) .board-toolbar select,:where(body.mk-board-board).board-toolbar select{width:auto;height:36px;padding:6px 8px;font-size:12px}
 :where(body.mk-board-board) .search-field,:where(body.mk-board-board).search-field{width:200px}
-:where(body.mk-board-board) .search-field input,:where(body.mk-board-board).search-field input{height:36px}
-@media(min-width:721px){:where(body.mk-board-board) .search-field input,:where(body.mk-board-board).search-field input{font-size:12px}}
+:where(body.mk-board-board) .search-field input,:where(body.mk-board-board).search-field input{height:36px;font-size:12px}
 :where(body.mk-board-board) .board-summary,:where(body.mk-board-board).board-summary{display:flex;align-items:center;justify-content:space-between}
 :where(body.mk-board-board) .board-grid,:where(body.mk-board-board).board-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;align-items:start}
 :where(body.mk-board-board) .column-heading,:where(body.mk-board-board).column-heading{display:flex;align-items:center;gap:8px;justify-content:space-between;min-height:40px;margin-bottom:12px;border-top:2px solid var(--border)}

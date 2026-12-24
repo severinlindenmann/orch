@@ -24,9 +24,7 @@
 .board-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:0}
 .board-toolbar .view-toggle{margin:0}
 .board-toolbar .ticket-select{min-height:36px;font-size:12px;padding:6px 8px}
-.board-toolbar .search-field{width:220px;max-width:100%}.board-toolbar .search-field input{min-height:36px;width:100%;max-width:100%}
-/* the small search text is for a wide window only: a phone keeps the kit's 16 px, or an iPhone zooms the page on a tap (ORCH-5730) */
-@media(min-width:721px){.board-toolbar .search-field input{font-size:12px}}
+.board-toolbar .search-field{width:220px;max-width:100%}.board-toolbar .search-field input{min-height:36px;font-size:12px;width:100%;max-width:100%}
 /* List: one table, grouped by status */
 .ticket-table .ticket-line{display:flex;align-items:center;gap:8px;min-width:0}
 .ticket-table .ticket-cell a{font-weight:500;color:var(--text);text-decoration:none;overflow-wrap:anywhere}
