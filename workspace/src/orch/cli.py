@@ -254,7 +254,7 @@ def _who_added(t: dict, c: dict, ev: dict) -> str:
 
 
 def _check_lines(root: Path | None, t: dict, c: dict, open_q: list[dict]) -> list[str]:
-    q = next((q for q in open_q if q.get("check") == c["id"]), None)
+    q = next((q for q in open_q if c["id"] in tickets.checks_of(q)), None)
     wont = bool(c.get("wont_do"))
     mark = "✓" if c["done"] else ("–" if wont else ("◐" if c.get("state") == "doing" else "○"))
     line = f"  {mark} {c['id']} {c['text']}"
@@ -347,6 +347,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         out.append("New answer:" if len(new) == 1 else "New answers:")
         for q in new:
             who = people.line_who(names_, q.get("answered_by") or "")
+            who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
             out.append(f"  {q['id']}: {q.get('text') or ''} - {q['answer']} ({who})")
         out.append(f"Next step: {nextstep.work_on(t, t['id'], root)}\n")
     out.append(head)
@@ -461,6 +462,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
             out.append(f"  Taken back {q['id']}: {q['text']} - {gone[len(tickets.TAKEN_BACK) :]}")
         else:
             who = people.line_who(names_, q.get("answered_by") or "")
+            who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
             out.append(f"  Answered {q['id']}: {q['text']} - {q['answer']} ({who})")
     rows = refs.all_refs(root, t)
     if rows:
@@ -1321,7 +1323,12 @@ def _remaining_parsers(sub, common):
     x.add_argument("--scope", help='with --phone (relay), options Once/Always/No: what "Always" covers')
     x.add_argument("--kind", metavar="KIND", help="plain (default) or <add-on>:<name>")
     x.add_argument("--action", metavar="JSON", help="data for the add-on that acts on the answer")
-    x.add_argument("--check", metavar="CID", help="the task this question belongs to")
+    x.add_argument(
+        "--check",
+        metavar="CID",
+        action="append",
+        help="the task this question belongs to (several only for one won't-do question)",
+    )
     g = x.add_argument_group("show it as a card (something to look at and decide)")
     k = g.add_mutually_exclusive_group()
     k.add_argument("--draft", metavar="TITLE", help="a draft to approve")
@@ -2568,7 +2575,18 @@ def run(args: argparse.Namespace) -> None:
                 if not args.kind and not args.action and tickets._agent_actor(by())
                 else None,
                 from_ticket=_asking_ticket(root),
+                reuse_answer=not args.kind and not args.action and tickets._agent_actor(by()),
+                previewed=bool(args.preview or args.scope),
             )
+            if q.get("answer") is not None:  # ORCH-4722: the person said it already: no second card
+                _out(
+                    args,
+                    history.shown_item(root, t, "questions", q),
+                    f"Not asked again: {q['id']} on this ticket is the same question, answered at "
+                    f"{q.get('answered_at')}: {q['answer']}\nNext: go on with that answer. If this is a new "
+                    "case, say in the question what is different.",
+                )
+                return 0
         lone = False
         pic_warn: list[str] = []
         if card:
@@ -2595,8 +2613,10 @@ def run(args: argparse.Namespace) -> None:
         _out(
             args,
             q,
-            f"Asked {q['id']}" + (f" on {q['check']}" if q.get("check") else "") + f", waiting. {t['title']} "
-            "is now waiting for an answer."
+            f"Asked {q['id']}"
+            + (f" on {', '.join(tickets.checks_of(q))}" if q.get("check") else "")
+            + f", waiting. {t['title']} is now waiting for an answer."
+            + _changed_hint(root, t, q, by())
             + ("\n" + relay.NO_PHONE.format("question") if lone else "")
             + "".join("\nWarning: " + w for w in pic_warn[:20])
             + (
@@ -3096,6 +3116,23 @@ def _questions_to_phone(root, tid: str, q: dict) -> bool:
     if onesend.relay_ready(root):
         notify.hold_question(root, tid, q["id"])  # a failure here is said; the question is still saved
     return False
+
+
+def _changed_hint(root, t: dict, q: dict, by: str) -> str:
+    """ORCH-4722: the person wrote on the ticket and the helper asks without having read it: said now, so an
+    outdated question is taken back before it is looked at. Only the helper sees this line."""
+    from orch import runs
+
+    if not tickets._agent_actor(by):
+        return ""
+    with contextlib.suppress(Refused, OSError, ValueError):
+        if any(str(i.get("by") or "").startswith("human:") for i in runs.unread_for_finish(root, t["id"])):
+            key = t.get("key") or t["id"]
+            return (
+                f"\nHint: the ticket changed before you asked. Read it now: orch run input {key}. If it "
+                f'settles this question: orch ask {key} --take-back {q["id"]} "<why>"'
+            )
+    return ""
 
 
 def _asking_ticket(root) -> str | None:
