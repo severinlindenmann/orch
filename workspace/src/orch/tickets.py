@@ -4890,6 +4890,49 @@ def _mark_wont_do(t: dict, cid: str, by: str, why: str = "") -> dict:
     return item
 
 
+def _open_wont_do(t: dict, item: dict, by: str) -> dict:
+    """Inside an apply_op: a won't-do step is open again (check_reopen, or a yes changed to another answer)."""
+    for k in ("wont_do", "reason", "wont_by", "wont_at"):
+        item.pop(k, None)
+    _clear_doing(item)
+    add_history(t, by, f"Reopened {item['id']}")
+    return item
+
+
+def _answered_wont_do_yes(q: dict) -> bool:
+    """This answered entry is a yes to its won't-do question: the option picked on a card or on Review
+    (decision.picked), else the plain answer."""
+    d = q.get("decision") or {}
+    said = d.get("picked") if d.get("action") == "use" and isinstance(d.get("picked"), str) else q.get("answer")
+    return isinstance(said, str) and _wont_do_yes(q, said)
+
+
+def wont_do_from_yes(ticket: dict, q: dict) -> dict | None:
+    """The step that is won't do BECAUSE of a yes to `q` or to an answer `q` replaced (its reason is that
+    yes), else None. A step the person marked themselves, or gave their own reason, is not this one."""
+    qs = {x.get("id"): x for x in ticket.get("questions") or [] if isinstance(x, dict)}
+    ids, x = set(), q
+    while isinstance(x, dict) and x.get("id") not in ids:
+        ids.add(x.get("id"))
+        x = qs.get((x.get("decision") or {}).get("replaces"))
+    for c in ticket.get("checklist") or []:
+        if isinstance(c, dict) and c.get("id") == q.get("check") and c.get("wont_do"):
+            return c if c.get("reason") in {f"Answered yes to {i}" for i in ids} else None
+    return None
+
+
+def _follow_changed_answer(ticket: dict, old: dict, new: dict, by: str) -> None:
+    """Inside an apply_op, ORCH-5491: a changed answer to "Mark step cN as won't do?" moves the step with it.
+    A new yes marks it; a yes changed to another answer opens it again, when it is won't do because of that
+    yes (wont_do_from_yes)."""
+    if _answered_wont_do_yes(new):
+        item = next((c for c in ticket.get("checklist") or [] if c.get("id") == new.get("check")), None)
+        if item is not None and not item.get("done") and not item.get("wont_do"):
+            _mark_wont_do(ticket, item["id"], by, f"Answered yes to {new['id']}")
+    elif _answered_wont_do_yes(old) and (item := wont_do_from_yes(ticket, old)) is not None:
+        _open_wont_do(ticket, item, by)
+
+
 _YES = re.compile(r"yes(?:\s*:.*)?", re.IGNORECASE | re.DOTALL)  # "yes", or "Yes: <why>" (#2309)
 
 
@@ -5140,11 +5183,7 @@ def check_reopen(root: Path, tid: str, cid: str, by: str) -> tuple[dict, dict]:
         item = _item(t, cid)
         if item.get("wont_do"):
             _person_only(by, item, tid, cid)
-            for k in ("wont_do", "reason", "wont_by", "wont_at"):
-                item.pop(k, None)
-            _clear_doing(item)
-            add_history(t, by, f"Reopened {item['id']}")
-            return item
+            return _open_wont_do(t, item, by)
         proof = ", ".join(proof_label(e) for e in item.get("evidence", []))
         item["done"] = False
         item["evidence"] = []
@@ -6428,6 +6467,7 @@ def record_answered(
             "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
         )
     ownerpick.refuse_card(entry, person and str(by).startswith("human:"))
+    person_click = str(by).startswith("human:") and (via != "cli" or not agent_tool())  # as answer()
 
     def op(ticket):
         old = None
@@ -6452,6 +6492,8 @@ def record_answered(
         ticket["questions"].append(q)
         add_history(ticket, by, f"Answered {q['id']}: {q['answer']}", via)
         history.created("answers", q)
+        if old is not None and person_click:
+            _follow_changed_answer(ticket, old, q, by)
         return q
 
     return apply_op(root, tid, op, by=by)[1]

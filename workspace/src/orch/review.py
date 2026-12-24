@@ -2220,7 +2220,28 @@ def change(
     entry["decision"] = d
     out = tickets.record_answered(root, tid, entry, by, via, replaces=qid, person=person)
     _mark_wont_do(root, tid, old, d, by)
+    _open_after_changed_yes(root, tid, out, by)
     return out
+
+
+def _open_after_changed_yes(root: Path, tid: str, new: dict, by: str) -> None:
+    """ORCH-5491: a yes on "Mark step cN as won't do?" changed to another answer opens the step again, when
+    it is won't do because of that yes (not a step the person marked with their own reason).
+    tickets.record_answered opens it on a person's click; what is left here could not be opened, and that is
+    said in the history, never silently dropped."""
+    if tickets._answered_wont_do_yes(new):
+        return
+    ticket = tickets.load(root, tid)
+    old = next((x for x in ticket["questions"] if x["id"] == (new.get("decision") or {}).get("replaces")), None)
+    if old is None or not tickets._answered_wont_do_yes(old) or tickets.wont_do_from_yes(ticket, old) is None:
+        return
+    try:
+        tickets.check_reopen(root, tid, old["check"], by)
+    except Refused as e:
+        import contextlib
+
+        with contextlib.suppress(Refused, OSError):
+            tickets.note_history(root, tid, by, f"Could not open {old['check']} again: {e}")
 
 
 # ---------------------------------------------------------------- the stack
