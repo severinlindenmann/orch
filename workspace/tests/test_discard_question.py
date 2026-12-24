@@ -88,3 +88,17 @@ def test_a_discard_starts_no_helper_and_leaves_one_line_for_its_next_run(tk, run
     waiting = runs.undelivered(root, tid)
     assert len(waiting) == 1
     assert f"discarded your question {qid}" in waiting[0]["text"] and "Do not act on it" in waiting[0]["text"]
+
+
+def test_the_line_of_a_discard_is_no_input_that_automation_starts_a_helper_for(tk, run):
+    """ORCH-3443: automation starts a helper for every id in human_pending_ids. The line of a discard waits
+    for the next run and is not in that list; what the person writes afterwards is."""
+    from orch import runs
+
+    root, tid, qid = tk
+    assert run("answer", tid, qid, "--discard", "--by", "human:pat")[0] == 0
+    st = json.loads(run("run", "status", tid, "--json")[1])
+    assert st["pending"] == 1 and st["human_pending_ids"] == []
+    assert len(runs.undelivered(root, tid)) == 1
+    item = runs_live.send(root, tid, "human:pat", "Go on with the second part")
+    assert json.loads(run("run", "status", tid, "--json")[1])["human_pending_ids"] == [item["id"]]

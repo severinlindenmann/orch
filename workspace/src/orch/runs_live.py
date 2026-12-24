@@ -2452,6 +2452,7 @@ def tell_discarded(root: Path, tid: str, q: dict, by: str) -> dict:
         f"The person discarded your question {q['id']}{on} ({q.get('text') or ''}): it no longer matters. "
         "Do not act on it; go on without it.",
         "answer",
+        starts=False,  # automation starts a helper for a person's waiting input: never for this line
     )
 
 
@@ -2603,15 +2604,16 @@ def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
     return _start_for_answer(root, tid, by, prepare=_goes_on_preparing(root, tid, q))
 
 
-def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dict:
+def send(root: Path, tid: str, by: str, text: str, kind: str = "message", *, starts: bool = True) -> dict:
     """Queue a message for the agent. The words are always put into the ticket's pending input first and never
     typed into the session: only the fixed notice line is, and only when the tool is up and idle at its prompt
     (deliver). Starting up, first-run screens, a busy or waiting session: it stays queued and goes in at
-    the next turn end or start. The answer says which: delivered (n > 0, queued False) or queued."""
+    the next turn end or start. The answer says which: delivered (n > 0, queued False) or queued.
+    starts=False: waiting, it never starts a helper (runs.pending_add)."""
     tickets.load(root, tid)
     if kind == "answer":
         text = _fit_answer(text, tid)
-    item = runs.pending_add(root, tid, by, kind, text)
+    item = runs.pending_add(root, tid, by, kind, text, starts=starts)
     rec = runs.read(root, tid)
     if not rec or runs.state(rec) != "alive":
         return {"id": item["id"], "delivered": 0, "queued": True, "state": "none"}
