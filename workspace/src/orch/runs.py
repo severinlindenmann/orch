@@ -646,6 +646,7 @@ def _pending_add_locked(
     pid: str | None,
     *,
     phone: str | None = None,
+    starts: bool = True,
 ) -> dict:
     if kind not in PENDING_KINDS:
         raise Refused(f"Input kind must be one of: {', '.join(PENDING_KINDS)}.")
@@ -674,7 +675,7 @@ def _pending_add_locked(
         phone = people.acting_phone()  # queued while a phone's message is handled: checked when it starts
     if phone is not None and not tool and PHONE_ID_RE.fullmatch(str(phone)):
         item["phone"] = phone  # the relay's phone-text path: the sender's phone id
-    item["human"] = not tool and _human_author(by, via, kind, item.get("phone"))
+    item["human"] = starts and not tool and _human_author(by, via, kind, item.get("phone"))
     if via:
         item["via"] = via
     if via == "slots":
@@ -706,11 +707,13 @@ def pending_add(
     pid: str | None = None,
     *,
     phone: str | None = None,
+    starts: bool = True,
 ) -> dict:
     """Queue input for a ticket (under the ticket's run lock) and flag a running claim. phone: the sender's
-    phone id, passed only by the relay's phone-text path."""
+    phone id, passed only by the relay's phone-text path. starts=False: a line for the helper's next run that
+    never starts one itself, also when a person's click made it (a discarded question, ORCH-3443)."""
     with locked(root, tid):
-        item = _pending_add_locked(root, tid, by, kind, text, via, pid, phone=phone)
+        item = _pending_add_locked(root, tid, by, kind, text, via, pid, phone=phone, starts=starts)
         rec = read(root, tid)
         if rec and not rec.get("pending"):
             rec["pending"] = True

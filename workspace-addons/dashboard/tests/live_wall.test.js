@@ -161,7 +161,14 @@ test('ORCH-1687: an empty band never contradicts the header or the Pinned band',
   const term = {id:'s1', status:'idle', kind:'terminal'};
   const b = wall.liveWallBands([term], ['s1'], '', null);
   assert.equal(b.idle.length, 0);
-  assert.equal(wall.liveWallEmpty('idle', 'x', b), 'The idle helper is pinned above.');
+  // ORCH-4885: a pinned plain terminal is no helper
+  assert.equal(wall.liveWallEmpty('idle', 'x', b), 'The idle terminal is pinned above.');
+  const pins = (...list) => wall.liveWallEmpty('idle', 'x', wall.liveWallBands(list, list.map(s => s.id), '', null));
+  const helper = {id:'h1', status:'idle', kind:'empty'}, helper2 = {id:'h2', status:'idle'};
+  assert.equal(pins(helper), 'The idle helper is pinned above.');
+  assert.equal(pins(helper, helper2), 'The idle helpers are pinned above.');
+  assert.equal(pins(term, {...term, id:'s2'}), 'The idle terminals are pinned above.');
+  assert.equal(pins(helper, term), 'The idle sessions are pinned above.');
   assert.equal(wall.liveWallEmpty('idle', 'x', wall.liveWallBands([], [], '', null)), 'Nothing is idle right now.');
   assert.equal(wall.liveWallEmpty('need', 'Nothing needs you and no helper is working right now.', b), 'Nothing needs you and no helper is working right now.');
   const busy = wall.liveWallBands([{id:'t1', status:'working'}], ['t1'], '', null);

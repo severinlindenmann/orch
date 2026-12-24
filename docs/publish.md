@@ -99,10 +99,9 @@ Apps: systemd `orch-app@<name>.service` units (from orch core). Caddy in front.
 ## Folder layout
 ```
 publish/
-  Cargo.toml  src/{main.rs, api.rs, admin.rs, files.rs, apps.rs, sweep.rs, db.rs}
-  web/{portal.html, file.html, file.js, frame.html, frame.js, private.html, style.css, favicon.svg, apple-touch-icon.png}
-  onboarding/{onboarding.sh, onboarding.ps1}   (the orch-publish skill lives in workspace/skills/)
-  templates/{static, python, node}   (from orch core publish templates)
+  Cargo.toml  src/{main.rs, api.rs, admin.rs, files.rs, apps.rs, domains.rs, bigfiles.rs, sweep.rs, db.rs, ...}
+  web/{portal.html, file.html, file.js, frame.html, frame.js, style.css, favicon.svg, apple-touch-icon.png, ...}
+  onboarding/{onboarding.sh, onboarding.ps1}   (the orch-publish skill lives in workspace/src/orch/builtin/publish/skills/, the app templates in workspace/src/orch/templates/)
   deploy/{orch-publish.service, install.sh, publish.caddy}
   tests/
 ```
@@ -573,7 +572,7 @@ you turn one on, add `log_skip /d/*`). Caddy's own error log names it when publi
 `publish.caddy` has the global `log` filter that drops the address.
 
 ## Not included
-Several admins, custom domains per app, app logs view, own databases beyond SQLite.
+Several admins, app logs view, own databases beyond SQLite.
 
 ## Workspace profile
 
