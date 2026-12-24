@@ -142,7 +142,9 @@ tokens file is removed once no such browser is left.
   **Answered > Done by itself** lists what orch decided without a card, each line with one way back (Undo, or Release
   anyway for a release that waits for a security fix).
 - **Tickets:** every row ends in one state mark (an icon and one word); a click on the row opens the ticket at its
-  question. "Top tickets only" (a switch at the end of the view row, with the number it hides; kept for the person) hides sub-tickets. Beside an open panel the list becomes compact two-line rows.
+  question. One button at the end of the view row says how many tickets the list leaves out ("13 hidden", or "All tickets")
+  and opens the **Show** menu: untick **Sub-tickets** to hide them, tick **Space tickets** to show the tickets of open
+  Spaces. A line is there only when such tickets exist; the choice is kept for the person. Beside an open panel the list becomes compact two-line rows.
 - **Ticket page:** tasks with proof, questions, history, owner and due day, and a Continue or Start button for the agent.
   Your clicks count as you; an agent's changes count as the agent.
   A file of any type can be added (not programs, installers, scripts that run on a double-click, or Office files that
