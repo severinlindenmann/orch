@@ -2848,6 +2848,40 @@ def load_review(root: Path, orch_bin: str | None) -> dict:
     }
 
 
+def _review_again(root: Path, orch_bin: str | None, held, tid: str) -> dict:
+    """The Review data after a click on one ticket: the held lists with only that ticket read again (ORCH-5740: every
+    click read the whole pile, one click after the other). The whole lists when nothing good is held or the core
+    cannot read one ticket (an older one, another `orch`)."""
+    if orch_bin == SELF and isinstance(held, dict) and not held.get("failed"):
+        try:
+            from orch import reads
+
+            got = reads.review_again(root, held, tid)
+        except Exception:  # noqa: BLE001, S110 - an older core: the whole lists, as before
+            pass
+        else:
+            got["answered"] = got["answered"][:ANSWERED_MAX]
+            for key in ("cards", "answered"):  # the other tickets' rows have their whole links already
+                own = iter(_own_link_keys(root, [r for r in got[key] if r.get("ticket") == tid]))
+                got[key] = [next(own) if r.get("ticket") == tid else r for r in got[key]]
+            return got
+    return load_review(root, orch_bin)
+
+
+def _needs_again(root: Path, orch_bin: str, held, tid: str) -> list | None:
+    """The needs list after a click on one ticket: the held one with that ticket's rows read again (ORCH-5740), else
+    the whole list. An add-on's own rows follow with the next full build."""
+    if orch_bin == SELF and isinstance(held, list):
+        try:
+            from orch import reads
+
+            return reads.needs_again(root, held, tid)
+        except Exception:  # noqa: BLE001, S110 - an older core: the whole list, as before
+            pass
+    needs = run_orch(orch_bin, ["needs", "--json"], root)
+    return needs if isinstance(needs, list) else None
+
+
 _KINDS: dict[str, list] = {}  # the link kinds of the last full build, per workspace
 
 
@@ -2945,13 +2979,21 @@ def load_parked(root: Path, orch_bin: str | None) -> list[dict]:
     )
 
 
-def _patched_counts(root: Path, orch_bin: str | None, held: dict, before: dict, t: dict) -> dict:
-    """ticket_counts after one ticket changed: from the ticket index when the core has one (exact, a new ticket
-    too), else the held totals with the ticket moved from its old status to its new one. A ticket the held state
-    did not show keeps the totals (it may be a finished one, already counted)."""
+def _patched_counts(root: Path, orch_bin: str | None, held: dict, moves: list[tuple[dict, dict]]) -> dict:
+    """ticket_counts after some tickets changed (`moves`: each one before and after): from the ticket index when
+    the core has one (exact, a new ticket too), else the held totals with each ticket moved from its old status to
+    its new one."""
     rows = _index_rows(root) if orch_bin == SELF else None
     if rows is not None:
         return ticket_counts(rows)
+    for before, t in moves:
+        held = _moved_count(held, before, t)
+    return held
+
+
+def _moved_count(held: dict, before: dict, t: dict) -> dict:
+    """The held totals with one ticket moved. A ticket the held state did not show keeps the totals (it may be a
+    finished one, already counted)."""
     old_st, new_st = before.get("status"), t.get("status")
     by = dict(held.get("by_status") or {}) if isinstance(held.get("by_status"), dict) else {}
     if not before or old_st == new_st or old_st not in by:
@@ -2968,6 +3010,46 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     review cards fresh; everything else stays as it was until the background build replaces it. Before, every
     click waited for a full build (seconds with helpers running). None when the ticket cannot be read (the
     caller builds in full)."""
+    out, unread = patch_tickets(root, orch_bin, state, [tid])
+    return None if unread else out
+
+
+def patch_tickets(root: Path, orch_bin: str | None, state: dict, tids: list[str]) -> tuple[dict, set[str]]:
+    """patch_ticket for clicks that wait at the same moment: (the copy, the tickets that cannot be read). What
+    costs the same for one ticket as for ten (the look at the ticket files, the totals, the revision) is done once
+    (ORCH-5740: on a slow computer it took longer than the time between two clicks, so each click waited longer
+    than the one before)."""
+    out, unread, moves = state, set(), []
+    with _reuse_index():  # begun after these clicks wrote their tickets, so the one look holds them all
+        for tid in dict.fromkeys(tids):
+            got = _patch_one(root, orch_bin, out, tid)
+            if got is None:
+                unread.add(tid)
+                continue
+            out, move = got
+            if move is not None:
+                moves.append(move)
+        if out is state:
+            return state, unread
+        out["counts"] = load_counts(
+            out["tickets"],
+            out["runs"],
+            root,
+            out["needs"],
+            logins=state.get("logins"),
+            services=state.get("services"),
+            signins=state.get("signins"),
+        )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
+        if isinstance(state.get("ticket_counts"), dict) and moves:  # the per-status totals too (ORCH-3709)
+            out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], moves)
+    out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out["rev"] = state_rev(out)
+    return out, unread
+
+
+def _patch_one(root: Path, orch_bin: str | None, state: dict, tid: str) -> tuple[dict, tuple | None] | None:
+    """A new copy with one ticket read again, still without the totals and the revision (patch_tickets), and the
+    ticket before and after (None for a hidden one, which no total counts). None when it cannot be read."""
     raw = run_orch(orch_bin, ["ticket", "show", tid, "--json"], root)
     if not orch_bin:  # standalone: the file itself
         path = root / ".orch" / "tickets" / f"{tid}.json"
@@ -2977,7 +3059,10 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     if not (isinstance(raw, dict) and raw.get("general") is not True and _valid_ticket(raw, tid)):
         return None
     with ThreadPoolExecutor(max_workers=2) as pool:
-        f_review = pool.submit(load_review, root, orch_bin)
+        # in a copy of this context: it shares the one look at the ticket files (_reuse_index)
+        f_review = pool.submit(
+            contextvars.copy_context().run, _review_again, root, orch_bin, state.get("review"), tid
+        )
         t = _shape_ticket(root, orch_bin, raw, {}, from_file=not orch_bin)
         _mark_tickets(root, [t])
         _shape_refs(root, [t], True)
@@ -3045,8 +3130,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         )
     ):
         # A new or edited question must also reach Home's needs list, not just the open ticket.
-        needs = run_orch(orch_bin, ["needs", "--json"], root)
-        if isinstance(needs, list):
+        needs = _needs_again(root, orch_bin, state.get("needs"), tid)
+        if needs is not None:
             out["needs"] = _own_link_keys(root, needs, in_text=True)  # as the full build gives them
     if orch_bin and moved:
         out["parked"] = load_parked(root, orch_bin)
@@ -3057,20 +3142,7 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         out["sessions"] = shape_sessions(load_sessions(root), out["runs"])
     add_warmth(root, [t], out["runs"])
     out["review"] = review
-    out["counts"] = load_counts(
-        tickets,
-        out["runs"],
-        root,
-        out["needs"],
-        logins=state.get("logins"),
-        services=state.get("services"),
-        signins=state.get("signins"),
-    )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
-    if isinstance(state.get("ticket_counts"), dict) and not hidden:  # the per-status totals too (ORCH-3709)
-        out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], before, t)
-    out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    out["rev"] = state_rev(out)
-    return out
+    return out, (None if hidden else (before, t))
 
 
 def patch_settings(root: Path, orch_bin: str | None, state: dict, op: str) -> dict:
