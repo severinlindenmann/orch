@@ -702,8 +702,9 @@ def has_card_flags(args) -> bool:
     return any(getattr(args, k, None) is not None for k in CARD_KINDS)
 
 
-def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
-    """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it."""
+def ask_card(args, root: Path, tid: str, by: str, *, from_ticket: str | None = None) -> tuple[dict, dict]:
+    """`orch ask TICKET TEXT --draft|--link|--plan|--choose TITLE ...`: the question with a card on it.
+    from_ticket (ORCH-2509, ORCH-5659): the ticket of the helper run that asks, as for a plain question."""
     if not args.then and getattr(args, "run", None) is None:
         raise Refused(
             "A card needs --then: what happens after the answer.",
@@ -746,6 +747,7 @@ def ask_card(args, root: Path, tid: str, by: str) -> tuple[dict, dict]:
         facts=getattr(args, "fact", None),
         due=getattr(args, "due", None),
         said=getattr(args, "said", None),
+        from_ticket=from_ticket,
     )
 
 
@@ -846,13 +848,14 @@ def _list(args, root: Path) -> None:
     # ORCH-4412: a Space's questions wait in that Space's Review; the plain list is the main Review
     want = getattr(args, "space", None)
     in_spaces: dict[str, int] = {}
+    needs_you = None if group or args.json else _needs_you(root)  # counted once for both parts below
     if want and want != "all":
         sid = spaces.resolve(root, want)["id"]
         cards = [c for c in cards if c.get("space") == sid]
     elif not want and not args.json:  # --json stays every card (the dashboard sorts them by their space)
         cards = [c for c in cards if not c.get("space")]
         if not group:  # each Space's number as its Review tab says it, what has no card too
-            in_spaces = _space_numbers(root)
+            in_spaces = dict(needs_you.get("spaces") or {})
     n = len(cards)
     lines, lane = [], None
     for c in cards:  # grouped as on the Review page (ORCH-5059): Work waits, Look at the result, Can wait
@@ -875,7 +878,7 @@ def _list(args, root: Path) -> None:
     # helper that could not start, work that stopped) is its "Also waiting for you" part, so the list says
     # it too. Text only: --json stays the dashboard's read of the cards (reads.review_cards, no count
     # pass); `orch counts --json` has the number's items
-    also = [] if group or args.json else _also_waiting(root, cards, want)
+    also = [] if group or args.json else _also_waiting(root, cards, needs_you.get("items") or [], want)
     n += len(also)
     if also:
         lines.append("Also waiting for you")
@@ -898,13 +901,14 @@ ALSO_WORDS = {
 }
 
 
-def _space_numbers(root: Path) -> dict[str, int]:
-    """{space id: n}: what waits in each Space's own Review (counts.needs_you spaces); {} unreadable."""
+def _needs_you(root: Path) -> dict:
+    """The needs-you number with its items and what waits in each Space's own Review (counts.now: the same
+    count as the Review badge); {} unreadable: the cards alone, never a failed list."""
     from orch import counts
 
     try:
-        return dict(counts.now(root)["needs_you"].get("spaces") or {})
-    except Exception:  # noqa: BLE001 - the list without its Space lines, never a failed list
+        return counts.now(root)["needs_you"]
+    except Exception:  # noqa: BLE001 - as above
         return {}
 
 
@@ -920,16 +924,10 @@ def _space_lines(root: Path, per: dict[str, int]) -> list[str]:
     return out
 
 
-def _also_waiting(root: Path, cards: list[dict], space: str | None = None) -> list[dict]:
-    """The items of the needs-you number (counts.now, the same count as the Review badge) whose ticket has no
-    card: [{ticket, ticket_key, ticket_title, what, text}], what = start, stopped, result or question.
+def _also_waiting(root: Path, cards: list[dict], items: list[dict], space: str | None = None) -> list[dict]:
+    """The items of the needs-you number (_needs_you) whose ticket has no card:
+    [{ticket, ticket_key, ticket_title, what, text}], what = start, stopped, result or question.
     space (ORCH-4412): None = the items outside Spaces, 'all' = every item, else only that Space's."""
-    from orch import counts
-
-    try:
-        items = counts.now(root)["needs_you"]["items"]
-    except Exception:  # noqa: BLE001 - the cards alone, never a failed list
-        return []
     if space != "all":
         sid = spaces.resolve(root, space)["id"] if space else None
         items = [i for i in items if i.get("space") == sid]
@@ -1050,8 +1048,8 @@ def _run(args, root: Path) -> None:
 
         with contextlib.suppress(Refused, KeyError):
             q = next(x for x in tickets.load(root, t["id"])["questions"] if x["id"] == args.key)
-            entry = {"id": args.key, "answer": q.get("answer"), "decision": q.get("decision")}
-            runs_live.pass_answer(root, t["id"], entry, who, wait=False)
+            # ORCH-5659: the stored question itself; it names the ticket whose helper asked (from_ticket)
+            runs_live.pass_answer(root, t["id"], q, who, wait=False)
     words = res.get("error") or res["output"][-300:]
     _out(args, res, ("Ran it: " if res["ok"] else "It did not work: ") + words)
     if not res["ok"]:
