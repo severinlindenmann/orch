@@ -45,7 +45,15 @@ function tcRow(r) {
 const tcFinished = r => ['done', 'dropped'].includes(ticketOf(r.id)?.status || r.status);
 const tcListed = r => !tcFinished(r) || chatUi.open === r.id || !!chatUi.search.trim();
 const tcMoreWithoutTickets = chatMoreRows;
-chatMoreRows = () => [...tcMoreWithoutTickets(), ...tcRows().filter(tcListed).map(r => ({at:Date.parse(r.last_at) || 0, row:tcRow(r)}))];
+// ORCH-5723: the open chat always has its row. The list (`orch chat list`) holds no row for a ticket with no chat line
+// and no open question: one opened from its ticket before anything was written, or whose only question was just
+// answered in this chat. Its row is then made from the ticket and leaves again when another chat is opened.
+function tcOpenRow() {
+  const t = tcOpen();
+  if (!t || tcRows().some(r => r.id === t.id)) return [];
+  return [{id:t.id, key:t.key, title:t.title, status:t.status, last_at:t.updated_at || t.created_at || '', last:null, unread:0, open_questions:0}];
+}
+chatMoreRows = () => [...tcMoreWithoutTickets(), ...[...tcRows(), ...tcOpenRow()].filter(tcListed).map(r => ({at:Date.parse(r.last_at) || 0, row:tcRow(r)}))];
 // An open ticket chat is the current row, not your helper (chat.js marks the helper when no workspace or group is open).
 const tcListWithoutTickets = chatList;
 chatList = function () {
@@ -401,8 +409,10 @@ chatPage = function () {
 async function tcMarkRead(id) {
   if (snapshot || !tcId(id)) return;
   const row = tcRows().find(r => r.id === id);
-  if (row && (!chatCount(row.unread) || tcReadNow.get(id) === row.last_at)) return;  // nothing new, or sent: no write
-  if (row) tcReadNow.set(id, row.last_at);
+  // no row (ORCH-5723): the ticket has no chat line and no open question, so nothing is unread and nothing is written.
+  // It used to write every time: the answer is a new state, the open chat marks on every state, about 5 writes a second
+  if (!row || !chatCount(row.unread) || tcReadNow.get(id) === row.last_at) return;  // nothing new, or sent: no write
+  tcReadNow.set(id, row.last_at);
   try { await act('chat.read', {ticket:id}, {quiet:true}); } catch { /* the count comes back on the next build */ }
 }
 function tcSelect(id) {
