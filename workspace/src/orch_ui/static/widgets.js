@@ -1286,6 +1286,16 @@ UI.doorLogin=o=>{o=o||{};const [g,inner]=shell('Sign in','Open your sign-in link
  part('Is this your own workspace?','In your terminal, in the workspace folder, run ',el('code','','orch login'),'. The dashboard opens, signed in.');
  part('Did someone send you this address?',el('strong','','Ask that person'),' for a sign-in link, just for you. It works once; then this browser stays signed in.');
  return g};
+/* Sign-in problem (ORCH-5519). UI.doorProblem({title, text, onRetry}) is the full page of a sign-in page that cannot
+   go on (the workspace does not answer, the dashboard did not open): one card, the sentence (role=alert) and one
+   button "Try again". onRetry() may return a promise; the button is busy until it ends. Returns the .door element.
+   Text only through textContent. */
+UI.doorProblem=o=>{o=o||{};const [g,inner]=shell(o.title||'Sign in',null);
+ const card=el('div','door-card'),line=el('p','door-error',o.text||'That did not work. Try again.'),go=el('button','btn primary','Try again');
+ line.setAttribute('role','alert');go.type='button';card.append(line,go);inner.append(card);
+ go.addEventListener('click',async()=>{if(go.disabled)return;go.disabled=true;go.setAttribute('aria-busy','true');
+  try{if(o.onRetry)await o.onRetry()}catch(_){/* the sentence stays */}go.disabled=false;go.removeAttribute('aria-busy')});
+ setTimeout(()=>go.focus(),0);return g};
 /* Password door (ORCH-3035, look A of ORCH-3027). UI.doorPassword({title, onPassword, onCode, onRecovery,
    notice}) is the full-page sign-in on a network address: name + password, then the 6-digit code of the authenticator
    app, or one recovery code ("Lost your authenticator?"). onPassword(name, password) / onCode(code) /
