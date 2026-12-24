@@ -2460,6 +2460,12 @@ async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
         if row.stack == "docker" && !crate::runner::docker_apps_enabled() {
             return Err(wake_fail(st, name, "docker apps are disabled".into()));
         }
+        // the rule of `one_workspace` holds for every start, also of an app that must stay awake
+        let allowed = one_workspace(&st.db.lock().unwrap(), &row.workspace);
+        if let Err(e) = allowed {
+            let _ = std::fs::write(st.cfg.log_path(name), format!("{}\n", e.message));
+            return Err(wake_fail(st, name, e.message));
+        }
         let dir = PathBuf::from(&row.code_dir);
         let Ok(m) = parse_manifest(&dir) else {
             return Err(wake_fail(st, name, "bad manifest".into()));

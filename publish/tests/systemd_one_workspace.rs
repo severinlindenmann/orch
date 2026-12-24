@@ -108,6 +108,15 @@ async fn systemd_mode_allows_apps_for_one_workspace_only() {
         .adm("POST", "/admin/api/apps/two/restart", Value::Null)
         .await;
     assert_eq!(r.json()["status"], "failed", "{}", r.text());
+    // staying awake is no way around it (ORCH-5269)
+    let r = t
+        .adm("PATCH", "/admin/api/apps/two/ops", json!({"awake": true}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    std::fs::remove_file(t.st.cfg.log_path("two")).unwrap();
+    orch_publish::apps::keep_awake(&t.st).await;
+    assert!(!t.st.runner.is_alive("two"));
+    assert!(log_of(&t.st, "two").contains("one workspace only"));
     let r = deploy(&t, &b, "three").await;
     assert_eq!(r.status, 403, "{}", r.text());
     assert!(!r.text().contains("Old"), "names no other workspace");
