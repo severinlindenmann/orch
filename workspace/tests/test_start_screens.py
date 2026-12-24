@@ -1,0 +1,254 @@
+"""ORCH-5695: a helper never waits on a start screen of its tool for a folder orch itself set up.
+
+The owner's helper stood on Claude Code's "Adding a new directory: ~/.orch-work/<ws>/<ticket> ... Is this a
+directory you created or one you trust?" and Review only said it waits for an OK. Since Claude Code 2.1.326
+a folder given with --add-dir asks unless it is trusted; 2.1.353 reworded the folder trust screen. The
+screens below were recorded from a real start (Claude Code 2.1.356, a fresh tool folder, tmux pane 140x45).
+
+One list for every start screen of Claude Code orch knows (SCREENS): what orch presses, or what it says."""
+
+# ruff: noqa: F811  (fixtures imported from other test files)
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from test_acctrun import RUNNER, SUBS
+from test_run_start_progress import (
+    FOLDER_TRUST_SCREEN,
+    LOGIN_SCREEN,
+    NOTES_SCREEN,
+    PERMISSION_SCREEN,
+    RENDERER_SCREEN,
+    THEME_SCREEN,
+    _OwnClock,
+    _Proc,
+    _screens,
+)
+from test_stuck_alerts import _live, _rows, _since, child  # noqa: F401  (fixture)
+from test_worktrees_multi import _no_detached_clean, _start, ws  # noqa: F401  (fixtures)
+
+from orch import acctrun, adapters, addons, runs, runs_live, stuck, tickets, worktrees
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="uses POSIX links")
+
+FIXTURES = Path(__file__).parent / "fixtures" / "start_screens"
+ADDED_FOLDER = (FIXTURES / "claude-2.1.356-added-folder.txt").read_text("utf-8")
+TRUST_NOW = (FIXTURES / "claude-2.1.356-folder-trust.txt").read_text("utf-8")
+PROMPT = " ▐▛███▛█   Claude Code v2.1.356\n────────\n❯ \n────────"
+
+BYPASS_NOTICE = (FIXTURES / "claude-2.1.356-bypass-notice.txt").read_text("utf-8")
+OWN, OTHER = "a folder orch set up for the run", "a folder orch did not make"
+# (name, screen, the folder it names, keys orch presses, its word in the history, or how its words begin)
+SCREENS = [
+    ("theme", THEME_SCREEN, None, ["Enter"], "theme"),
+    ("security notes", NOTES_SCREEN, None, ["Enter"], "notes"),
+    ("renderer", RENDERER_SCREEN, None, ["Down", "Enter"], "renderer"),
+    ("folder trust, until 2.1.352", FOLDER_TRUST_SCREEN, OWN, ["Down", "Enter"], "folder trust"),
+    (
+        "folder trust, until 2.1.352",
+        FOLDER_TRUST_SCREEN,
+        OTHER,
+        [],
+        "Claude asks whether to trust this folder",
+    ),
+    ("folder trust", TRUST_NOW, OWN, ["Down", "Enter"], "folder trust"),
+    ("folder trust", TRUST_NOW, OTHER, [], "Claude asks whether to trust this folder"),
+    ("added folder", ADDED_FOLDER, OWN, ["Down", "Enter"], "added folder"),
+    (
+        "added folder",
+        ADDED_FOLDER,
+        OTHER,
+        [],
+        "Claude asks whether to add a folder it has not worked in before",
+    ),
+    ("login", LOGIN_SCREEN, None, [], "Claude wants a login"),
+    ("bypass notice", BYPASS_NOTICE, None, [], "Claude asks you to accept its Bypass permissions mode once"),
+    ("permission", PERMISSION_SCREEN, None, [], "Claude has not started up"),
+]
+
+
+@pytest.mark.parametrize(("name", "screen", "folder", "keys", "word"), SCREENS, ids=lambda v: None)
+def test_every_start_screen_orch_knows(ws, run, monkeypatch, tmp_path, name, screen, folder, keys, word):
+    """Answered when it is harmless or names a folder orch set up; else said in plain words, never pressed."""
+    t = ws.tids[0]
+    _start(ws, t)
+    group = worktrees.path_for(addons.workspace_id(ws), t)
+    elsewhere = tmp_path / "elsewhere" / t
+    elsewhere.mkdir(parents=True)
+    # the trust screen names the folder the tool runs in (the workspace); the added one, the ticket's copies
+    own = group if screen is ADDED_FOLDER else ws.resolve()
+    text = screen.replace("{folder}", str(own if folder == OWN else elsewhere))
+    new = lambda *a: (0, json.dumps({"id": t}), "")  # noqa: E731  (the ticket is there: _screens asks for one)
+    tid, sent = _screens(ws, new, monkeypatch, [text], age=runs_live.STARTUP_SECONDS + 1)
+    answered: list[str] = []
+    note = runs_live.check_starting(ws, runs.read(ws, tid), answered=answered)
+    assert [k for _, k in sent] == keys
+    if keys:
+        assert note is None and answered == [word]
+        assert runs.read(ws, tid)["live"]["state"] == "starting"
+    else:
+        assert answered == [] and note.startswith(word)
+        assert runs.read(ws, tid)["live"]["state"] == "attention"
+
+
+def test_the_added_folder_of_another_ticket_is_not_answered(ws, run, monkeypatch):
+    """Only this ticket's own copy folder: a folder orch made for another ticket is not this helper's."""
+    t, other = ws.tids
+    _start(ws, t)
+    _start(ws, other)
+    theirs = worktrees.path_for(addons.workspace_id(ws), other)
+    new = lambda *a: (0, json.dumps({"id": t}), "")  # noqa: E731
+    tid, sent = _screens(ws, new, monkeypatch, [ADDED_FOLDER.replace("{folder}", str(theirs))])
+    assert runs_live.check_starting(ws, runs.read(ws, tid), answered=[]) is not None
+    assert sent == []
+
+
+def test_the_workspace_named_on_an_added_folder_screen_is_not_answered(ws, monkeypatch):
+    """The question is about the folder that is added: only the ticket's copy folder counts there, never the
+    folder the run works in (the tool names a repository beside a folder that is one of its worktrees)."""
+    t = ws.tids[0]
+    _start(ws, t)
+    new = lambda *a: (0, json.dumps({"id": t}), "")  # noqa: E731
+    tid, sent = _screens(ws, new, monkeypatch, [ADDED_FOLDER.replace("{folder}", str(ws.resolve()))])
+    assert runs_live.check_starting(ws, runs.read(ws, tid), answered=[]) is not None
+    assert sent == []
+
+
+# ---------------------------------------------------------------- the start, from a new folder to the prompt
+
+
+def _tool_screens(cfg: Path, folder: Path, added: list[str]) -> list[str]:
+    """What Claude Code shows before its prompt (docs "Project allow rules and workspace trust", "Working
+    directories"; seen with 2.1.356): the trust screen for the folder it starts in, then one "Adding a new
+    directory" screen for each --add-dir folder, unless `projects[<folder>].hasTrustDialogAccepted` is true
+    in the .claude.json of the tool folder this process reads."""
+    try:
+        seen = json.loads((cfg / ".claude.json").read_text("utf-8")).get("projects") or {}
+    except (OSError, ValueError):
+        seen = {}
+    trusted = lambda p: (seen.get(str(p)) or {}).get("hasTrustDialogAccepted") is True  # noqa: E731
+    out = [] if trusted(folder) else [TRUST_NOW.replace("{folder}", str(folder))]
+    return out + [ADDED_FOLDER.replace("{folder}", a) for a in added if not trusted(a)]
+
+
+@pytest.fixture
+def started(ws, tmp_path, monkeypatch):
+    """A live start in a fresh several-projects workspace whose ticket copy folder is new. Returns
+    start(subscription) -> (ticket, the copy folder, the folders the tool was given with --add-dir)."""
+    monkeypatch.setattr(
+        runs_live, "tmux", lambda root, *a, **k: subprocess.CompletedProcess(a, 0, stdout="4242\n", stderr="")
+    )
+    monkeypatch.setattr(runs_live, "session_exists", lambda *a, **k: False)
+
+    def start(subscription=None):
+        t = ws.tids[0]
+        runs_live.start_live(
+            ws, t, "human:t", "claude", fresh=False, take_over=False, busy_text="x", subscription=subscription
+        )
+        group = worktrees.path_for(addons.workspace_id(ws), t)
+        argv = runs.store_access(["claude", "--", "go"], "claude", ws, ws, t)
+        added = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
+        assert added == [str(group)]
+        return t, group, added
+
+    return start
+
+
+def test_a_fresh_start_shows_no_question_for_the_folders_orch_made(ws, started, tmp_path, monkeypatch):
+    cfg = tmp_path / "claude-cfg"
+    cfg.mkdir()
+    (cfg / ".claude.json").write_text("{}")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    other = str(tmp_path / "not-made-by-orch")
+    assert len(_tool_screens(cfg, ws.resolve(), [other])) == 2  # the model asks when nothing is known
+    _t, _group, added = started()
+    assert _tool_screens(cfg, ws.resolve(), added) == []
+    # a folder orch did not make still asks
+    assert len(_tool_screens(cfg, ws.resolve(), [*added, other])) == 1
+
+
+def test_a_start_on_a_stored_subscription_shows_no_question_either(ws, started, tmp_path, monkeypatch):
+    """The account switcher gives each account its own tool folder: the helper's tool reads that one, so the
+    folders are trusted there too (the owner's helpers run on stored subscriptions)."""
+    home = tmp_path / "home"
+    own = home / ".switcher" / "sessions" / "2-someone"
+    own.mkdir(parents=True)
+    (own / ".claude.json").write_text(json.dumps({"theme": "dark"}))
+    usual = tmp_path / "claude-cfg"
+    usual.mkdir()
+    (usual / ".claude.json").write_text("{}")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(usual))
+    profile = {"homes": [".switcher/sessions"], "name": "{slot}-*"}
+    monkeypatch.setattr(acctrun, "runner", lambda name, root=None: {**RUNNER, "profile": profile})
+    monkeypatch.setattr(acctrun, "pick", lambda *a, **k: (SUBS[0], []))
+    _t, _group, added = started(SUBS[0])
+    assert _tool_screens(own, ws.resolve(), added) == []
+    assert _tool_screens(usual, ws.resolve(), added) == []
+    assert json.loads((own / ".claude.json").read_text())["theme"] == "dark"  # the rest of the file stays
+    # another account's folder is not touched
+    assert not (home / ".switcher" / "sessions" / "3-other").exists()
+
+
+def test_a_start_whose_trust_could_not_be_kept_still_reaches_the_prompt(
+    ws, started, run, tmp_path, monkeypatch
+):
+    """The safety net: the tool's file is not there (a first start), so nothing is trusted and Claude Code
+    shows both screens. The run's wrapper answers them, the helper reaches its prompt, nobody is asked."""
+    cfg = tmp_path / "claude-cfg"
+    cfg.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
+    t, group, added = started()
+    shown = _tool_screens(cfg, ws.resolve(), added)
+    assert len(shown) == 2 and str(group) in shown[1]
+    rec = runs.read(ws, t)
+    rec["live"] = {"state": "starting", "since": runs._iso(runs_live.time.time() - 5)}
+    runs._write(ws, rec)
+    panes, sent, up = [*shown, PROMPT], [], []
+
+    def fake(root, *a, **k):
+        if a[0] == "capture-pane":
+            return subprocess.CompletedProcess(a, 0, panes[len(sent) // 2], "")  # each answer: two keys
+        if a[0] == "send-keys":
+            sent.append(a[3])
+        return subprocess.CompletedProcess(a, 0, "", "")
+
+    def wait(_s):  # the tool is up (its start hook fires) once both screens are answered
+        if not up and len(sent) == 4:
+            up.append(run("run", "event", "--run", rec["run"], "--kind", "session"))
+
+    monkeypatch.setattr(runs_live, "session_exists", lambda root, tid: True)
+    monkeypatch.setattr(runs_live, "tmux", fake)
+    monkeypatch.setattr(runs_live, "PASTE_DELAY", 0)
+    monkeypatch.setattr(runs_live, "time", _OwnClock(wait))
+    answered = runs_live.watch_start(ws, t, rec["run"], "claude", _Proc())
+    assert answered == ["folder trust", "added folder"] and sent == ["Down", "Enter"] * 2
+    assert [code for code, _, _ in up] == [0]
+    live = runs.read(ws, t)["live"]
+    assert live["state"] != "attention" and "why" not in live
+    texts = [h.get("text", "") for h in tickets.load(ws, t)["history"]]
+    assert "Answered Claude's first-run screens (folder trust, added folder)." in texts
+    assert not any(q.get("answer") is None for q in tickets.load(ws, t).get("questions") or [])
+
+
+# ---------------------------------------------------------------- Review says what the screen is
+
+
+def test_review_says_which_start_screen_the_helper_waits_on(proj, run, new_ticket, child):
+    tid = new_ticket("Ship the page")
+    assert run("ticket", "status", tid, "ready", "--by", "human:tester")[0] == 0  # Backlog gives no row
+    _live(proj, tid, "attention", child, _since(stuck.PERMISSION_MINUTES * 60 + 60))
+    rec = runs.read(proj, tid)
+    rec["live"]["why"] = adapters.screen("claude", proj, ADDED_FOLDER, "ORCH-1")["say"]
+    runs._write(proj, rec)
+    (row,) = _rows(proj, "helper:permission")
+    assert row["text"].startswith(
+        "Claude asks whether to add a folder it has not worked in before. The helper"
+    )
+    assert "for your OK on its screen" in row["text"] and "orch run attach" not in row["text"]
+    rec["up"] = True  # the tool has been up: the words of a start screen no longer apply
+    runs._write(proj, rec)
+    (row,) = _rows(proj, "helper:permission")
+    assert row["text"].startswith("The helper has waited")

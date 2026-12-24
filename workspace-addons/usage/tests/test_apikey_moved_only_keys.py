@@ -214,3 +214,18 @@ def test_a_broken_config_that_names_only_keys_counts_as_on(two):
     assert routing.only_keys(two["a"]) is True
     (two["a"] / ".orch" / "config.toml").write_text("[workspace\nname = 'x'\n")
     assert routing.only_keys(two["a"]) is False
+
+
+def test_the_core_waits_when_usage_does_not_answer_while_only_keys_is_on(two):
+    """ORCH-5454: the switch held only while Usage answered; its manifest names it, so a crash waits too."""
+    from pathlib import Path
+
+    from orch import addons, startask
+
+    import orch_usage
+
+    m = addons.parse_manifest(Path(orch_usage.__file__).parent / addons.MANIFEST)
+    assert startask.must_answer(two["a"], "usage", m) is False
+    assert two["run_a"]("only-keys", "on")[0] == 0
+    assert startask.must_answer(two["a"], "usage", m) is True
+    assert startask.must_answer(two["b"], "usage", m) is False

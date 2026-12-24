@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from orch import addons, ghmerge, mergequeue, procs, runs, runwatch
+from orch import addons, ghmerge, mergecards, mergequeue, procs, runs, runwatch, ticketindex
 
 IDLE_MINUTES = 10
 PERMISSION_MINUTES = 2  # a permission prompt this long with nobody answering it: stuck
@@ -122,11 +122,13 @@ def _left_open(
 
 def look(root: Path, tickets_: list[dict], now: float | None = None) -> int:
     """Ask GitHub about the pull requests whose last look is older than CHECK_EVERY and keep the answers.
+    An open Merge card whose pull request moved on is replaced (mergecards.renew, ORCH-4722).
     Returns how many were read. Run detached (`orch needs --look-at-pulls`); never raises."""
     now = time.time() if now is None else now
     data = _read(root)
     pulls = data.get("pulls") or {}
-    wanted = {url for _, _, url in _left_open(root, tickets_)}
+    cards = mergecards.open_cards(tickets_)
+    wanted = {url for _, _, url in _left_open(root, tickets_)} | {url for _, _, url in cards}
     stale = [u for u in sorted(wanted) if now - float((pulls.get(u) or {}).get("at") or 0) >= CHECK_EVERY]
     n = 0
     for url in stale[:MAX_PULLS]:
@@ -135,6 +137,9 @@ def look(root: Path, tickets_: list[dict], now: float | None = None) -> int:
         same = old.get("green") and got["green"] and old.get("head") == got["head"]
         pulls[url] = {**got, "at": now, "green_since": old.get("green_since") if same else now}
         n += 1
+        for tid, q, card_url in cards:
+            if card_url == url:
+                mergecards.renew(root, tid, q, url, got)
     data = _read(root)  # another look may have finished meanwhile: keep its answers
     data["pulls"] = {u: v for u, v in {**(data.get("pulls") or {}), **pulls}.items() if u in wanted}
     _write(root, data)
@@ -205,11 +210,13 @@ def unmerged_ids(
 
 def _unmerged_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
     left = _left_open(root, tickets_)
-    if not left:
+    cards = {url for _, _, url in mergecards.open_cards(tickets_)}  # looked at too, never a row (ORCH-4722)
+    if not left and not cards:
         return []
     data = _read(root)
     pulls = data.get("pulls") or {}
-    rows, due = [], False
+    rows = []
+    due = any(now - float((pulls.get(u) or {}).get("at") or 0) >= CHECK_EVERY for u in cards)
     for t, helper, url in left:
         seen = pulls.get(url) if isinstance(pulls.get(url), dict) else None
         if seen is None or now - float(seen.get("at") or 0) >= CHECK_EVERY:
@@ -312,13 +319,24 @@ def _permission_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]
                 "kind": "helper:permission",
                 "ticket": t["id"],
                 "title": _title(t),
-                "text": f"The helper has waited {runwatch.span(secs)} for your OK on its screen.",
+                "text": f"{_start_screen(rec)}The helper has waited {runwatch.span(secs)} for your OK on its "
+                "screen.",
                 "tone": "needs-you",
                 "since": live["since"],
                 "cli": f"orch run screen {key}",
             }
         )
     return rows
+
+
+def _start_screen(rec: dict) -> str:
+    """ORCH-5695: what the helper's tool asks on a start screen orch knows (runs_live.check_starting keeps
+    the words on the run: "<tool> asks whether to trust this folder. Open the live session ..."): its first
+    sentence, so the row says what the OK is for. "" once the tool has been up, or when nothing is known."""
+    why = (rec.get("live") or {}).get("why")
+    if rec.get("up") or not isinstance(why, str) or ". " not in why:
+        return ""
+    return _clip(why.split(". ", 1)[0], 200) + ". "
 
 
 def _check_runs(item: dict) -> list[dict]:
@@ -440,6 +458,7 @@ def stuck_rows(root: Path, tickets_: list[dict], now: float | None = None) -> li
     return _one_per_ticket(out, tickets_)
 
 
+@ticketindex.reuse()  # one look at the ticket files, not one per live helper
 def rows(root: Path, tickets_: list[dict], now: float | None = None) -> list[dict]:
     """The rows for `orch needs`. A broken run record or cache never breaks the list."""
     now = time.time() if now is None else now

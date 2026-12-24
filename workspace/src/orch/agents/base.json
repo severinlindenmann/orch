@@ -16,7 +16,7 @@
         "anthropic": { "url_env": "ANTHROPIC_BASE_URL", "token_env": "ANTHROPIC_AUTH_TOKEN", "models_env": { "opus": "ANTHROPIC_DEFAULT_OPUS_MODEL", "sonnet": "ANTHROPIC_DEFAULT_SONNET_MODEL", "haiku": "ANTHROPIC_DEFAULT_HAIKU_MODEL" }, "headers_env": "ANTHROPIC_CUSTOM_HEADERS", "set": { "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "0", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1" }, "drop": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_API_KEY"] },
         "foundry": { "url_env": "ANTHROPIC_FOUNDRY_BASE_URL", "token_env": "ANTHROPIC_FOUNDRY_API_KEY", "models_env": { "opus": "ANTHROPIC_DEFAULT_OPUS_MODEL", "sonnet": "ANTHROPIC_DEFAULT_SONNET_MODEL", "haiku": "ANTHROPIC_DEFAULT_HAIKU_MODEL" }, "set": { "CLAUDE_CODE_USE_FOUNDRY": "1", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "0", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1" }, "drop": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_FOUNDRY_RESOURCE"] }
       },
-      "account_runner": { "binary": "cswap", "probe": ["run", "{slot}", "--require-session", "--share-history", "--", "--version"], "run": ["run", "{slot}", "--require-session", "--share-history", "--"], "os": ["posix"] },
+      "account_runner": { "binary": "cswap", "probe": ["run", "{slot}", "--require-session", "--share-history", "--", "--version"], "run": ["run", "{slot}", "--require-session", "--share-history", "--"], "profile": { "homes": [".claude-swap-backup/sessions", ".local/share/claude-swap/sessions"], "name": "{slot}-*" }, "os": ["posix"] },
       "model_args": ["--model", "{model}"],
       "answer": { "fresh": ["claude", "-p", "--model", "{model}", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--output-format", "json", "--", "{prompt}"], "model": "haiku", "result": "result-json/1" },
       "oneshot": {
@@ -32,7 +32,7 @@
         "model_line": "/model {model}",
         "notice_context": true,
         "prompt_box": true,
-        "dialog": "This session belongs to another|Do you want to (proceed|make this edit|create)|^\\s*❯\\s*\\d\\.|trust (this folder|the files)",
+        "dialog": "This session belongs to another|Do you want to (proceed|make this edit|create)|^\\s*❯\\s*\\d\\.|trust (this folder|the files)|^\\s*Adding a new directory:",
         "account_question": { "title": "^\\s*This session belongs to another account\\s*$", "choose": "Continue, and don't ask again", "footer": "Enter to confirm" },
         "interrupt_keys": ["Escape"],
         "idle_signal": "hook:Stop",
@@ -45,8 +45,11 @@
           { "match": "Select login method|Log in to", "say": "{label} wants a login. Open the live session to finish it: orch run attach {ticket}" },
           { "match": "Choose the text style", "answer": ["Enter"], "what": "theme", "say": "{label} wants its first-time setup. Open the live session to finish it: orch run attach {ticket}" },
           { "match": "Security notes:[\\s\\S]*Press Enter to continue", "answer": ["Enter"], "what": "notes", "say": "{label} shows its security notes. Open the live session to go on: orch run attach {ticket}" },
-          { "match": "Is this a project you created or one you trust[\\s\\S]*❯\\s*No, exit[\\s\\S]*Yes, I trust this folder", "answer": ["Down", "Enter"], "what": "folder trust", "folder": true, "say": "{label} asks whether to trust this folder. Open the live session and answer: orch run attach {ticket}" },
+          { "match": "(Is this a project you created or one you trust|Trust this folder\\?)[\\s\\S]*❯\\s*No, exit[\\s\\S]*Yes, I trust this folder", "answer": ["Down", "Enter"], "what": "folder trust", "folder": true, "say": "{label} asks whether to trust this folder. Open the live session and answer: orch run attach {ticket}" },
           { "match": "Try the new fullscreen renderer", "answer": ["Down", "Enter"], "what": "renderer", "say": "{label} asks whether to try its new fullscreen renderer. Open the live session and answer: orch run attach {ticket}" },
+          { "match": "Adding a new directory:[\\s\\S]*❯\\s*No, start without it[\\s\\S]*Yes, add it", "answer": ["Down", "Enter"], "what": "added folder", "folder": "added", "say": "{label} asks whether to add a folder it has not worked in before. Open the live session and answer: orch run attach {ticket}" },
+          { "match": "Adding a new directory:", "say": "{label} asks whether to add a folder it has not worked in before. Open the live session and answer: orch run attach {ticket}" },
+          { "match": "running in Bypass Permissions mode[\\s\\S]*Yes, I accept", "say": "{label} asks you to accept its Bypass permissions mode once. Open the live session and answer: orch run attach {ticket}" },
           { "match": "trust this folder|Do you trust the files", "say": "{label} asks whether to trust this folder. Open the live session and answer: orch run attach {ticket}" }
         ]
       },
@@ -70,7 +73,7 @@
       "label": "Codex",
       "install_url": "https://learn.chatgpt.com/docs/codex/cli",
       "provider": "openai",
-      "detect": { "binary": "codex", "env_prefix": "CODEX_" },
+      "detect": { "binary": "codex", "env_prefix": "CODEX_", "env_settings": ["CODEX_HOME", "CODEX_SQLITE_HOME", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_INSTALL_DIR", "CODEX_NON_INTERACTIVE"] },
       "prompt_via": "arg",
       "api_key": { "env": "CODEX_API_KEY", "drop": ["OPENAI_API_KEY"], "spend": "turn-tokens" },
       "gateway": { "openai": { "url_env": "OPENAI_BASE_URL", "token_env": "CODEX_API_KEY", "drop": ["OPENAI_API_KEY", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"] } },
@@ -80,8 +83,8 @@
       },
       "live": null,
       "permissions": {
-        "ask": { "args": ["-c", "sandbox_mode=\"workspace-write\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files.", "note": "Codex can change files only in this folder and has no network at this permission level: no other folders, no GitHub. A person can allow it with: orch config set workspace.permissions full" },
-        "auto": { "args": ["-c", "sandbox_mode=\"workspace-write\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files.", "note": "Codex can change files only in this folder and has no network at this permission level: no other folders, no GitHub. A person can allow it with: orch config set workspace.permissions full" },
+        "ask": { "args": ["-c", "sandbox_mode=\"workspace-write\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files.", "note": "Codex can change files only in this folder and has no network at this permission level (no GitHub, printer or online tools). A person can allow it: orch config set workspace.permissions full" },
+        "auto": { "args": ["-c", "sandbox_mode=\"workspace-write\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files.", "note": "Codex can change files only in this folder and has no network at this permission level (no GitHub, printer or online tools). A person can allow it: orch config set workspace.permissions full" },
         "full": { "args": ["-c", "sandbox_mode=\"danger-full-access\""], "approval_args": ["-c", "approval_policy=\"never\""], "unless_config": { "home_env": "CODEX_HOME", "home": ".codex", "file": "config.toml", "key": "sandbox_mode", "value": "read-only", "approval_key": "approval_policy", "approval_value": "never", "profile_key": "profile", "profiles": "profiles" }, "say": "Codex is set to read-only on this computer: it can't change files." }
       },
       "permission_choices": [{ "mode": "ask", "label": "This folder only" }, { "mode": "full", "label": "Full access" }],

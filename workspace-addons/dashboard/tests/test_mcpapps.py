@@ -213,3 +213,22 @@ def test_route_serves_the_page_sandboxed_only_to_a_frame(tmp_path):
         assert code == 404 and "sandbox" in hdr["Content-Security-Policy"]
     finally:
         srv.shutdown()
+
+
+def test_an_own_page_has_the_same_lock_with_nothing_declared(monkeypatch, tmp_path):
+    """ORCH-4744: orch's own opening and bridge first, no address at all, shadow trees taken out."""
+    from orch import addonown
+
+    monkeypatch.setattr(
+        addonown, "page_html", lambda *a: "<b>hi</b><template shadowrootmode=open></template>"
+    )
+    code, body, ctype, headers, csp = mcpapps.own_page(tmp_path, "printer", "page.html")
+    text = body.decode()
+    assert code == 200 and ctype.startswith("text/html")
+    assert (
+        text.startswith(mcpapps.OPENING + mcpapps.BRIDGE) and "shadowrootmode" not in text.split("<b>hi")[1]
+    )
+    assert headers["Connection-Allowlist"] == "()" and headers["Referrer-Policy"] == "no-referrer"
+    assert csp == mcpapps.policy(None) and "connect-src 'none'" in csp and "sandbox allow-scripts;" in csp
+    monkeypatch.setattr(addonown, "page_html", lambda *a: None)
+    assert mcpapps.own_page(tmp_path, "printer", "page.html")[0] == 404
