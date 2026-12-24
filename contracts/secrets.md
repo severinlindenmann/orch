@@ -211,6 +211,18 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   the key). The value is never in the ticket, its history, the answer or a record. `[key <name>]` is a placeholder
   for the scanner like `[hidden]`: a profile name only, followed by a space or the line end; anything glued to it is
   scanned as a value.
+- **A key pasted into an answer (ORCH-5203).** An answer is never refused for a password (ORCH-4718). When a person's
+  own answer (not a helper's, not a Review decision) holds exactly one key of a known make (the scanner's `api-key`,
+  `github-token`, `gitlab-or-slack-token` and `api-token` patterns, random-looking, 8 characters or more; not an id
+  that needs a separate secret, such as an AWS key id or a Twilio key SID)
+  that the question does not show already, orch keeps it as above for that ticket (names `api-key`, `github-token`,
+  `token`, `api-token`, numbered when taken) before the answer is saved, and the answer, the history and
+  the output say `[key <name>]`; the history line names `orch secret env <name> -- <command>` for the helper. A label
+  and a password, a web address, a publish link, a login token and two different keys stay as written. A key that
+  cannot be kept leaves the answer as written; an answer that is not saved leaves no key. The rest of the answer is
+  not checked. An answer from a phone is kept the same way, and once it is on the ticket the message saved in
+  `.orch/inbox` (and what `orch relay inbox` prints) says `[key <name>]` too, without the envelope's bytes. A phone's
+  answer that is not applied (the question was answered already) is saved as sent.
 - **Keep it as a key on ticket edit, long texts and epic parts (ORCH-4312).** `orch ticket edit` refused for a secret
   answers the same `secret_in_ticket` JSON with `keep_name`; `orch ticket edit ... --keep-key <name>` (a person only)
   cuts the value out of the texts being changed (title, note, done-when), saves them with `[key <name>]` and keeps the
@@ -296,7 +308,13 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   (`api_key: <17 random characters, a brace inside> works on staging now` is refused). ORCH-2571: a first word that reads like a generated password (10 or more
   characters, three or more kinds of symbol, letters and digits that change case or kind at random, no plain word
   or number inside) is a value after every label, so `token: <16 generated characters> from the vault` is refused;
-  a value written right after an empty pair of quotes is judged as the value it is. ORCH-3140: a reference (`$NAME`, `<token>`)
+  a value written right after an empty pair of quotes is judged as the value it is. ORCH-5604: a text in three
+  quotes after a secret name (TOML's multi-line string, Python's: `password = """<value>"""`, also with `'''`) is
+  judged as the value it holds, closed on its line or left open; when the three quotes open a block at the end of
+  the name's line, each line of the block up to its closing quotes is judged that way and reported on its own
+  line (three quotes after a backslash close nothing). An empty one, a reference in it and a docstring that follows no secret name stay no
+  value; three or more plain words (letters only) in three quotes after a `:` label are judged as they
+  would be without the quotes. ORCH-3140: a reference (`$NAME`, `<token>`)
   with a quote and a word right after it (`password: $ABC'<random>`) is no reference, the shell joins the two; a
   text made only of references with a mark between them (`f"{prefix}-{id}"`, `${HOST}:${PORT}`) names values,
   each reference judged as it would be alone. Comments are read by the

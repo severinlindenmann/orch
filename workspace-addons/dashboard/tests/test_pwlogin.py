@@ -279,6 +279,35 @@ def test_invited_person_acts_only_under_the_invited_name(live):
     assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
 
 
+@pytest.mark.parametrize("how", ["remove", "reset"])
+def test_removing_or_resetting_a_person_ends_the_ticket_page_keys_they_were_given(live, how):
+    """ORCH-4976: the address of a ticket page's own files stops with the person it was given to."""
+    root, port = live
+    d = root / ".orch" / "tickets" / "t_abcdef" / "artifacts"
+    d.mkdir(parents=True)
+    (d / "page.html").write_text('<link rel="stylesheet" href="style.css">')
+    (d / "style.css").write_text("body{color:red}")
+    owner, _, _ = set_up(port, signin.setup_link(root))
+    inv = owner.json("POST", "/signin/invite", {"name": "Ben"})[1]
+    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
+
+    def style_address(b):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", "/view/t_abcdef/artifacts/page.html", headers={"Host": HOST, "Cookie": b.cookie})
+        r = c.getresponse()
+        r.read()
+        assert r.status == 302
+        return r.getheader("Location").rsplit("/", 1)[0] + "/style.css"
+
+    bens, owners = style_address(ben), style_address(owner)
+    nobody = Browser(port)  # a sandboxed page's own files come without a cookie
+    assert nobody.req("GET", bens)[0] == nobody.req("GET", owners)[0] == 200
+    ids = {p["name"]: p["id"] for p in signin.people(root)}
+    getattr(signin, how)(root, ids["Anna"], ids["Ben"])
+    assert nobody.req("GET", bens)[0] == 401
+    assert nobody.req("GET", owners) == (200, b"body{color:red}")
+
+
 def test_a_manager_cannot_reset_the_owner(live):
     """Security review of #4157, M2: no reset link for the owner (or another manager) to a manager."""
     root, port = live

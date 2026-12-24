@@ -183,6 +183,16 @@ test('item links allow only http, https, mailto and relative addresses (javascri
   assert.deepEqual(hrefs(UI.result({type: 'link', name: 'l', href: 'https://example.com/'}, {size: 'lg'})), ['https://example.com/']);
 });
 
+test('ORCH-5078: a plain link is its name and where it runs, with nothing to click', () => {
+  for (const size of ['sm', 'lg']) {
+    const n = UI.result({type: 'link', plain: true, name: '127.0.0.1:8765/draft', meta: 'Runs on the workspace\'s computer', href: 'http://127.0.0.1:8765/draft'}, {size});
+    assert.equal(n.tag, 'div');
+    assert.equal(n.dataset.state, 'ready');
+    assert.deepEqual(n.all(x => x.tag === 'a' || x.href !== undefined), []);
+    assert.equal(n.textContent, '127.0.0.1:8765/draftRuns on the workspace\'s computer');
+  }
+});
+
 // ---- ORCH-3275: the Chat's own widgets ----
 const leaves = n => [n._text || (n.nodeType === 3 ? n.textContent : ''), ...(n.children || []).flatMap(leaves)].filter(Boolean);
 const words = n => leaves(n).join(' ').replace(/\s+/g, ' ').replace(/ :/g, ':').trim();

@@ -319,6 +319,19 @@ async fn apps_python_runs_behind_proxy() {
     let g = call(&t.public, "GET", "/a/pyapp/some/path?x=1", &[], vec![]).await;
     assert_eq!(g.status, 200);
     assert_eq!(g.text(), "hello /some/path?x=1 /a/pyapp");
+    // ORCH-4802: the app gets the path as it was sent: nothing decoded, nothing cut off
+    for sent in [
+        "my%20file",
+        "a%3Fb=1",
+        "tag%23one",
+        "a%2Fb",
+        "caf%C3%A9",
+        "50%25",
+    ] {
+        let g = call(&t.public, "GET", &format!("/a/pyapp/{sent}"), &[], vec![]).await;
+        assert_eq!(g.status, 200, "{sent}: {}", g.text());
+        assert_eq!(g.text(), format!("hello /{sent} /a/pyapp"));
+    }
     let l = t.api(&ws, "GET", "/v1/apps", vec![]).await.json();
     assert_eq!(l["items"][0]["status"], "running");
     assert_eq!(l["items"][0]["stack"], "python");
@@ -571,7 +584,7 @@ async fn apps_workspace_delete_during_deploy_and_upload_leaves_nothing() {
         )
         .await;
     assert_eq!(r.status, 204, "{}", r.text());
-    let up = orch_publish::files::upload(&t.st, &w, orch_publish_blob(), None, None);
+    let up = orch_publish::files::upload(&t.st, &w, incoming(&t.st), None, None);
     assert!(up.is_err(), "upload for a deleted workspace was stored");
     let r = dep.await.unwrap();
     assert_ne!(r.status, 200, "{}", r.text());
@@ -613,7 +626,7 @@ async fn ws_with_app_and_file(t: &T) -> ((String, String), String) {
     let w = orch_publish::db::get_workspace(&t.st.db.lock().unwrap(), &ws.0)
         .unwrap()
         .unwrap();
-    let f = orch_publish::files::upload(&t.st, &w, orch_publish_blob(), None, None).unwrap();
+    let f = orch_publish::files::upload(&t.st, &w, incoming(&t.st), None, None).unwrap();
     (ws, f["id"].as_str().unwrap().to_string())
 }
 
@@ -715,8 +728,11 @@ async fn apps_workspace_delete_finishes_when_the_client_gives_up() {
     panic!("the delete stopped halfway: {:?}", left_of(&t, &ws.0));
 }
 
-fn orch_publish_blob() -> axum::body::Bytes {
-    axum::body::Bytes::from(vector_blob())
+/// A small encrypted file that came in whole.
+fn incoming(st: &orch_publish::State) -> orch_publish::files::Incoming {
+    let part = orch_publish::files::PartFile::new(st);
+    std::fs::write(part.path(), vector_blob()).unwrap();
+    orch_publish::files::Incoming::new(part, vector_blob().len() as u64).unwrap()
 }
 
 const ECHO_APP: &str = r#"import os, json
@@ -1751,4 +1767,102 @@ async fn apps_cookie_writes_on_the_private_address_need_its_own_origin() {
         let r = call(&t.private, "POST", &url, &hdrs, vec![]).await;
         assert_eq!(r.text(), want, "{origin}");
     }
+}
+
+/// ORCH-5032: a restart mid-deploy leaves version folders only the start sweep finds.
+#[tokio::test]
+async fn sweep_at_start_removes_deploy_folders_no_row_names() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    let r = deploy(
+        &t,
+        &ws,
+        "site",
+        &[("app.toml", STATIC_TOML), ("index.html", "hi")],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let apps = t.st.cfg.apps_dir.clone();
+    let root = apps.join("site");
+    let live = || {
+        std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .find(|n| n.starts_with('v') && n != "vdeadbeef")
+            .unwrap()
+    };
+    let live = live();
+    let cut = [
+        root.join("vdeadbeef"),
+        root.join(".step-vdeadbeef"),
+        apps.join("never/vabcdefgh"),
+    ];
+    let other = [
+        root.join("data"),
+        root.join("notes"),
+        // an app with data that no row names: made after the backup an older database came from
+        apps.join("newer/data"),
+        apps.join("newer/vabcdefgh"),
+    ];
+    for d in cut.iter().chain(&other) {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("x"), "1234").unwrap();
+    }
+    let now = std::time::SystemTime::now();
+    let (count, bytes) = orch_publish::sweep::leftovers_at_start(&t.st, now).await;
+    assert_eq!((count, bytes), (3, 12));
+    assert!(cut.iter().all(|d| !d.exists()));
+    assert!(other.iter().all(|d| d.exists()));
+    assert!(root.join(&live).join("index.html").is_file());
+}
+
+/// A database that does not fit the folders must not cost any code.
+#[tokio::test]
+async fn sweep_at_start_keeps_all_code_when_the_database_does_not_fit() {
+    let t = setup();
+    let apps = t.st.cfg.apps_dir.clone();
+    let unnamed = apps.join("old/vabcdefgh");
+    std::fs::create_dir_all(&unnamed).unwrap();
+    let now = std::time::SystemTime::now();
+    // no workspace at all: a new or lost database
+    assert_eq!(
+        orch_publish::sweep::leftovers_at_start(&t.st, now).await,
+        (0, 0)
+    );
+    assert!(unnamed.exists());
+    // the row names a folder that is not there: an older database
+    let ws = t.workspace("A", basic_rights()).await;
+    let r = deploy(
+        &t,
+        &ws,
+        "site",
+        &[("app.toml", STATIC_TOML), ("index.html", "hi")],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    t.st.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE apps SET code_dir=?1 WHERE name='site'",
+            [apps.join("site/vgoneaway").to_string_lossy()],
+        )
+        .unwrap();
+    let (count, _) = orch_publish::sweep::leftovers_at_start(&t.st, now).await;
+    assert_eq!(count, 1, "only the app with no row");
+    assert_eq!(
+        std::fs::read_dir(apps.join("site"))
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with('v')
+            })
+            .count(),
+        1
+    );
 }

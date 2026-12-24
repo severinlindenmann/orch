@@ -70,8 +70,42 @@ def test_release_hold_and_lift(proj, capsys):
     (proj / ".orch").mkdir()
     code, out, _ = _run(capsys, "release-hold", "freeze for demo")
     assert code == 0 and "freeze for demo" in out
-    code, out, _ = _run(capsys, "release-hold", "off", "--json")
+    code, out, _ = _run(capsys, "release-hold", "off", "--json", "--by", "human:t")
     assert code == 0 and json.loads(out) == {"hold": None}
+
+
+def test_only_a_person_lifts_a_release_hold(proj, capsys, monkeypatch):
+    """ORCH-5171: a helper may set a hold, never lift one (like release-exception)."""
+    from orch import releasekeeper as rk
+
+    (proj / ".orch").mkdir()
+    monkeypatch.setenv("ORCH_AGENT", "claude-code")
+    monkeypatch.setenv("ORCH_RUN", "r_helper")
+    assert _run(capsys, "release-hold", "owner: do not release")[0] == 0
+    for by in ((), ("--by", "human:t")):
+        code, _, err = _run(capsys, "release-hold", "off", *by)
+        assert code != 0 and "Only a person lifts a release hold" in err and "release-hold off" in err
+    assert rk.Cfg(proj).hold_path.read_text().strip() == "owner: do not release"
+    monkeypatch.delenv("ORCH_AGENT")  # a run whose tool orch does not know is still a helper
+    monkeypatch.setattr("orch.adapters.detect_env", lambda env: None)
+    code, _, err = _run(capsys, "release-hold", "off", "--by", "human:t")
+    assert code != 0 and "Only a person lifts a release hold" in err
+
+
+def test_a_helpers_release_walk_is_recorded_as_the_helper(proj, capsys, monkeypatch):
+    """ORCH-5171: --by human:<name> from a helper never puts a person's name on a walk result."""
+    from orch import releasekeeper as rk
+
+    (proj / ".orch").mkdir()
+    rk.set_setting(proj, "github.release_walks", "install")
+    monkeypatch.setenv("ORCH_AGENT", "claude-code")
+    monkeypatch.setenv("ORCH_RUN", "r_helper")
+    argv = ("release-walk", "7", "install", "pass", "looks fine", "--commit", "abcdef1")
+    code, out, err = _run(capsys, *argv, "--by", "human:severin", "--json")
+    assert code == 0, err
+    assert json.loads(out)["by"] == "agent:claude-code"
+    saved = json.loads((proj / ".orch" / "run" / "release-walks.json").read_text())
+    assert "human:severin" not in json.dumps(saved) and "agent:claude-code" in json.dumps(saved)
 
 
 def test_release_exception_list_and_person_only(proj, capsys):

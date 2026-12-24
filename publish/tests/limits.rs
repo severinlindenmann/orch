@@ -277,6 +277,51 @@ async fn a_stalled_upload_gives_its_turn_back() {
     assert!(t.st.uploading.lock().unwrap().is_empty());
 }
 
+/// ORCH-5204: a file on its way in is on the disk, not in memory, and gone when it does not arrive whole.
+#[tokio::test]
+async fn an_encrypted_upload_goes_to_the_disk_as_it_comes_in() {
+    let t = setup();
+    let a = t.workspace("A", basic_rights()).await;
+    let old = t.api(&a, "POST", "/v1/files", vector_blob()).await;
+    let id = old.json()["id"].as_str().unwrap().to_string();
+    let dir = t.dir.path().join("files");
+    let parts = || {
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+            .count()
+    };
+    for (method, uri) in [
+        ("POST", "/v1/files".to_string()),
+        ("PUT", format!("/v1/files/{id}")),
+    ] {
+        let (req, w) = stalled(&a, method, &uri).await;
+        let h = tokio::spawn(t.public.clone().oneshot(req));
+        until(|| parts() == 1).await;
+        drop(w); // 4 bytes only: not a whole file
+        assert_eq!(h.await.unwrap().unwrap().status(), 422, "{method}");
+        assert_eq!(parts(), 0, "{method}");
+    }
+    // the sender goes away: the request is dropped in the middle
+    let (req, _w) = stalled(&a, "POST", "/v1/files").await;
+    let h = tokio::spawn(t.public.clone().oneshot(req));
+    until(|| parts() == 1).await;
+    h.abort();
+    until(|| parts() == 0).await;
+    assert_eq!(std::fs::read(dir.join(&id)).unwrap(), vector_blob());
+}
+
+/// ORCH-5204: `upload_secs` is for 100 MB; a bigger file gets as much more time, but only for bytes that came in.
+#[test]
+fn a_bigger_file_gets_more_time_at_the_same_pace() {
+    let mb = 1024 * 1024;
+    let time = |got| orch_publish::api::time_for(900, got).as_secs();
+    assert_eq!(time(0), 900);
+    assert_eq!(time(100 * mb), 900);
+    assert_eq!(time(500 * mb), 4500);
+}
+
 #[tokio::test]
 async fn app_deploy_place_is_taken_before_the_bundle_is_read() {
     let t = setup();
