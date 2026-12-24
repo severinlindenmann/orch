@@ -226,7 +226,7 @@ def status_line(
     }
 
 
-def _bars(row: dict) -> list[dict]:
+def _bars(row: dict, tz=None) -> list[dict]:
     """One bar per use window or limit: how far it is, against which limit, and when it starts again."""
     limits = {lim["period"]: lim for lim in row["rule"]["limits"]}
     bars = []
@@ -239,6 +239,7 @@ def _bars(row: dict) -> list[dict]:
             bar.update(unit="$", used=u.get("spent"), estimated=bool(u.get("estimated")), note=u.get("note"))
             if lim and lim["period"] == "until":
                 bar["until"] = lim.get("until")
+                bar["until_local"] = store.last_day(lim.get("until"), tz)  # the day typed, never the UTC day
             elif lim and lim["period"] == "month":  # when the month's credit starts again (its reset day)
                 bar["resets_at"] = store.utc_text(store.month_window(lim, datetime.now(UTC))[1])
         if lim:
@@ -500,7 +501,7 @@ def build(data: dict, root: Path) -> dict:
                 "order": row["order"],
                 "state": _state(row),
                 "missing": bool(row.get("missing")),  # gone from the switcher, also while it is off
-                "bars": _bars(row),
+                "bars": _bars(row, tz),
                 "model_bars": _model_bars(row),
                 "model_stops": dict(
                     rule.get("model_stops") or {}
@@ -509,7 +510,14 @@ def build(data: dict, root: Path) -> dict:
                 "default_stops": {p: v for p, v in switching.DEFAULT_EARLY.items() if v < 100.0}
                 if row["type"] == "subscription"
                 else {},
-                "limits": [dict(lim) for lim in rule["limits"]],
+                # a limit until a date also says its last day in the workspace's zone: the date field shows that
+                # day and sends it back, so a Save of a new amount keeps the end (ORCH-5396)
+                "limits": [
+                    {**lim, "until_local": store.last_day(lim.get("until"), tz)}
+                    if lim.get("period") == "until"
+                    else dict(lim)
+                    for lim in rule["limits"]
+                ],
                 "periods": list(store.allowed_periods(row)),
                 "unit": store.default_unit(row),
                 "ends": ends,
@@ -571,10 +579,10 @@ def build(data: dict, root: Path) -> dict:
         "switcher_owner": owner,
         "one_account": len(subs) <= 1,
         "flapping": None if per_start else switch_flapping(root),
-        "near": data.get("near"),  # the same line `orch usage list` prints (near.warning)
+        "near": data.get("near"),  # the same line `orch usage list` prints (near.look)
         "near_fix": data.get(
             "near_fix"
-        ),  # the click that raises that limit (near.button): the page shows a button
+        ),  # the click that raises that limit (near.look): the page shows a button
         "warnings": list(data["warnings"]),
         # kinds of work whose starts wait now (routing): one line each, in the kinds' order
         "waiting": [
@@ -613,7 +621,7 @@ def build(data: dict, root: Path) -> dict:
         "prepare": data.get("prepare"),  # preparing tickets on Save: used today of the daily limit (ORCH-741)
     }
     # ORCH-4912: at most one box above the accounts; a full account whose work moved on is said in the top line only
-    moves = per_start or model["switching"] or bool(owner and not owner.get("mine") and owner.get("running"))
+    moves = per_start or computer.work_moves(root, owner)
     model["box"] = box = onebox.pick(model, now, moves, starts)
     if box and (
         box["kind"] == "all-full"
