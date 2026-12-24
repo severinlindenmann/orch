@@ -291,11 +291,11 @@ def _listed_key(root: Path, peer: str) -> bytes | None:
     return raw if data.get("schema") == LISTED_SCHEMA and msgsig.public_key_ok(raw) else None
 
 
-def keep_listed(root: Path, directory: dict) -> list[dict]:
+def keep_listed(root: Path, directory: dict, notes: list[dict] | None = None) -> list[dict]:
     """Called by `orch relay refresh` with the directory exactly as the relay answered it (not read back from
     the workspace folder): keep every listed signing key in the guarded home, replacing the last copy. Then
     the first-contact messages that waited for this (held as not_accepted) are checked again from the start.
-    Returns the release notes."""
+    Returns the release notes; `notes` gets them one by one, so the caller has them when a later one fails."""
     from orch import home as orch_home
 
     keys = {}
@@ -308,15 +308,15 @@ def keep_listed(root: Path, directory: dict) -> list[dict]:
     with orch_home._key_lock(d):
         rec = {"schema": LISTED_SCHEMA, "at": _iso(_now_ms()), "keys": keys}
         orch_home._write_private(d / LISTED, json.dumps(rec, sort_keys=True) + "\n")
-    notes = []
+    notes = [] if notes is None else notes
     waiting = held(root)
     for peer in sorted({x["peer"] for x in waiting if x["why"] == "not_accepted" and x["peer"] in keys}):
-        notes += release(root, peer, only="not_accepted")
+        release(root, peer, only="not_accepted", notes=notes)
     # the list is new now: every message that waited for it gets its answer (let in, held for a person, or
     # refused as a forgery), never a second wait (ORCH-2749)
     for peer in sorted({x["peer"] for x in waiting if x["why"] == NOT_LISTED and x["peer"]}):
-        for n in release(root, peer, only=NOT_LISTED):
-            notes.append(n)
+        start = len(notes)
+        for n in release(root, peer, only=NOT_LISTED, notes=notes)[start:]:
             if n["result"] == "refused":  # never silent (relay._pull logs the ones refused on arrival)
                 diag.log(
                     "relay.message_refused", "warn", root=root, id=n["id"], sender=peer, code=n.get("why")
@@ -675,17 +675,22 @@ def _check(root: Path, st: dict, m: dict, env, keys: dict[str, list[bytes]], now
     return s
 
 
+LATE = "expired"  # _try_hint: the listed key signed it, but its hour is over
+
+
 def _try_hint(root: Path, st: dict, m: dict, env, peer: str, now_ms: int, me: str) -> str | None:
-    """A key not accepted: does it verify with the key the relay lists for `peer`? Returns the held reason, or
-    None (then it is refused)."""
+    """A key not accepted: does it verify with the key the relay lists for `peer`? Returns the held reason,
+    LATE (then it is refused as expired), or None (then it is refused as an unknown key)."""
     hint = _hint_key(root, peer)
     if hint is None:
         return None
+    c = st["contacts"].get(peer) or {}
     try:
         _check(root, st, m, env, {peer: [hint]}, now_ms, me)
-    except msgsig.SigError:
-        return None
-    c = st["contacts"].get(peer) or {}
+    except msgsig.SigError as e:
+        # a first contact made with the listed key, only too late: refused as late like an accepted
+        # sender's, so the sender hears Not started (ORCH-5606); never for a changed key or a withdrawn one
+        return LATE if e.code == "expired" and not c.get("keys") and not c.get("withdrawn") else None
     if c.get("withdrawn"):
         return "withdrawn"
     # ORCH-2154 (owner): every key change reads Changed, like the phone. The workspace cannot tell a change
@@ -971,6 +976,8 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
             if e.code != "unknown_key":
                 return _refuse(st, m, e.code, newer=e.newer)
             why = _try_hint(root, st, m, env, frm, now_ms, me)
+            if why == LATE:
+                return _refuse(st, m, "expired")
             if why is None and hold_unlisted:
                 return Verdict("held", NOT_LISTED, m, frm)
             if why is None:
@@ -1099,7 +1106,7 @@ def held(root: Path, peer: str | None = None) -> list[dict]:
     return sorted(out, key=lambda x: (x["at"], x["id"]))
 
 
-def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
+def release(root: Path, peer: str, only: str | None = None, notes: list[dict] | None = None) -> list[dict]:
     """After Accept: every held message of `peer` is checked again from the start (signature, to, freshness,
     replay). The ones that pass are saved to .orch/inbox for the normal handling; a held person action (an
     allow or an answer) is dropped, never run by itself: the sender sends it again. Returns notes.
@@ -1107,7 +1114,7 @@ def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
     from orch import home as orch_home
     from orch import net
 
-    notes = []
+    notes = [] if notes is None else notes
     d = _held_dir(root)
     for x in held(root):
         f = d / f"{x['id']}.json"
@@ -1153,6 +1160,8 @@ def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
         else:
             f.unlink(missing_ok=True)
             notes.append({"id": x["id"], "result": v.kind, "why": v.code})
+            if only is not None and v.kind == "refused" and v.code == "expired":
+                notes[-1]["message"] = m  # the refresh tells its sender Not started (relay._after_release)
     return notes
 
 
