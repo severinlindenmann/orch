@@ -2536,8 +2536,16 @@ fn wake_fail(st: &State, name: &str, why: String) -> Box<Response> {
     wake_503()
 }
 
+/// A file's ending in lower case: `Photo.JPG` is a picture like `photo.jpg`.
+fn ext_of(p: &FsPath) -> String {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
 pub(crate) fn content_type(p: &FsPath) -> &'static str {
-    match p.extension().and_then(|e| e.to_str()).unwrap_or("") {
+    match ext_of(p).as_str() {
         "html" | "htm" | "md" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
@@ -2577,6 +2585,12 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
     if p.is_dir() {
         let h = p.join("index.html");
         p = if h.is_file() { h } else { p.join("index.md") };
+        // a folder opened without its slash: send the browser to the slash, or the page's own
+        // relative links (look.css, the next page) point one folder too high
+        if let (Some(last), false, true) = (parts.last(), rest.ends_with('/'), p.is_file()) {
+            let to = format!("{}/", crate::s3::uri_encode(last, true));
+            return (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, to)]).into_response();
+        }
     }
     if p == root.join("app.toml") {
         return text(404, "Not found.");
@@ -2598,14 +2612,15 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
         }
         return text(404, "Not found.");
     }
-    if p.extension().is_some_and(|e| e == "md") {
+    let ext = ext_of(&p);
+    if ext == "md" {
         let Ok(bytes) = std::fs::read(&p) else {
             return text(404, "Not found.");
         };
         let html = crate::web::markdown_page(&app.name, &String::from_utf8_lossy(&bytes));
         return ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response();
     }
-    if p.extension().is_some_and(|e| e == "html" || e == "htm") {
+    if ext == "html" || ext == "htm" {
         // small pages: add a default <title> / lang when missing (13B); big ones stream as-is
         if std::fs::metadata(&p).is_ok_and(|m| m.len() <= 4 << 20) {
             let Ok(bytes) = std::fs::read(&p) else {
@@ -2628,7 +2643,9 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
     let Ok(len) = file.metadata().await.map(|m| m.len()) else {
         return text(404, "Not found.");
     };
-    crate::ranges::file_response(file, len, range.as_deref(), content_type(&p)).await
+    // the same table as for a file the mover put in S3: sound and video play from the disk too
+    let kind = crate::bigfiles::media_type(&p);
+    crate::ranges::file_response(file, len, range.as_deref(), kind).await
 }
 
 #[cfg(test)]
