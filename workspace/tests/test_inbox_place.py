@@ -9,6 +9,8 @@ switch, its budget and holds, the ticket rules). No agent is spawned: runs.start
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import time
 
 import pytest
@@ -321,6 +323,25 @@ def test_a_helper_on_the_ticket_gets_it_as_input(proj, starts, calm, monkeypatch
     _item(proj, "m_place00000000019", "csv")
     r = inbox_place.put(proj, "m_place00000000019", tid, how="person", by="human:tester")
     assert r["started"] == "woke" and starts == [] and len(_queued(proj, tid)) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "started", "why"), [("ready", "started", ""), ("active", "", "it is not in Ready")]
+)
+def test_the_record_of_a_killed_helper_does_not_count_as_a_helper(proj, starts, calm, status, started, why):
+    """ORCH-5501: a computer restart leaves the record. The item never says "woke": it starts a helper when
+    the ticket's rules allow it, else it says why not."""
+    _dispatcher_on(proj)
+    tid = _ticket(proj, "Export")
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    runs.claim(proj, tid, "human:tester", "generic", pid=gone.pid)
+    tickets.apply_op(proj, tid, lambda x: x.update(status=status), by="agent:x")
+    assert runs.read(proj, tid) and not runs.held(proj, tid)
+    _item(proj, "m_place00000000020", "csv")
+    r = inbox_place.put(proj, "m_place00000000020", tid, how="person", by="human:tester")
+    assert (r["started"], r.get("why_not") or "") == (started, why)
+    assert starts == ([(tid, dispatcher.BY)] if started else [])
 
 
 # ---- the command -------------------------------------------------------------------------------------

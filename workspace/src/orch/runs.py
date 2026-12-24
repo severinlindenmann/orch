@@ -1616,6 +1616,7 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
             credit=credit or None,
             model=opts.get("model"),
             priority=opts.get("priority") or "normal",
+            take_over=opts.get("take_over") is True,  # ORCH-5661
             _retry_of=rec["run"],
         )
     except Exception as e:  # noqa: BLE001 - the retry may be refused (limit, busy): the ticket then waits
@@ -2709,6 +2710,7 @@ def _helper_at_work(root: Path, tid: str, take_over: bool) -> bool:
 def _wait_for_tool(
     root: Path, tid: str, by: str, name: str, text: str | None, priority: str, mode: str,
     agent: str | None, fresh: bool, allow: list[str] | None, model: str | None = None,
+    take_over: bool = False,
 ) -> None:  # fmt: skip
     """ORCH-4729: a start no person made waits in line while its helper tool is missing or signed out
     (toolhold.py): raises Busy with the reason, and the ticket says it once. Else nothing happens."""
@@ -2720,7 +2722,10 @@ def _wait_for_tool(
     said = any(i.get("via") == "slots" for i in undelivered(root, tid))
     runs_live._queue_for_slot(
         root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-        start={**runs_live.again(mode, agent, fresh, allow, model=model), toolhold.HELD: True},
+        start={
+            **runs_live.again(mode, agent, fresh, allow, model=model, take_over=take_over),
+            toolhold.HELD: True,
+        },
     )  # fmt: skip
     toolhold.note(root)
     if not said:
@@ -2830,6 +2835,9 @@ def start(
     name = agent or adapters.chosen(root)
     adapters.load(name, root)  # refuses a name nobody knows
     notes = [gone] if gone else []  # ORCH-3412: the earlier outside session has ended
+    # ORCH-5661: a start that has to wait in line keeps its take-over; a session handing its own ticket on
+    # (holder() never counts the caller) is one too, for the process that looks at the line is another
+    over = take_over or (holders.working(root, tid) and holders.holder(root, tid) is None)
     model_hint = hint_by = None
     asked_credit = credit  # what the caller named; Usage's own pick is asked for again by a later try
     # only a real new start is asked about: a helper already at work gets the message, nothing is re-routed;
@@ -2841,7 +2849,7 @@ def start(
         how = mode or ("live" if runs_live.available(adapters.load(name, root)) else "oneshot")
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again(how, agent, fresh, allow, model=model),
+            start=runs_live.again(how, agent, fresh, allow, model=model, take_over=over),
         )  # fmt: skip
 
     if credit is None and asks:
@@ -2954,7 +2962,7 @@ def start(
         if why:
             runs_live._queue_for_slot(
                 root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-                start=runs_live.again(mode, agent, fresh, allow, asked_credit, model),
+                start=runs_live.again(mode, agent, fresh, allow, asked_credit, model, over),
             )  # fmt: skip
             raise Busy(
                 f"{runs_live.ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
@@ -2971,7 +2979,7 @@ def start(
 
     def start_opts(how: str) -> dict:
         """The start's own choices (runs_live.again plus model and priority), names and words only."""
-        o = runs_live.again(how, agent, fresh, allow, credit)
+        o = runs_live.again(how, agent, fresh, allow, credit, take_over=over)
         if model:
             o["model"] = model
         if priority != "normal":
@@ -2979,7 +2987,7 @@ def start(
         return o
 
     if asks and credit is None and subscription is None:
-        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow, model)
+        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow, model, over)
     if mode == "live":
         notice = adapters.command_notice(name, mode, root)
         r = runs_live.start_live(
@@ -2993,7 +3001,7 @@ def start(
             priority=priority,
             model_hint=model_hint,
             over_limit=over_limit,
-            start=runs_live.again("live", agent, fresh, allow, asked_credit, model),
+            start=runs_live.again("live", agent, fresh, allow, asked_credit, model, over),
             start_opts=start_opts("live"),
             retry_of=_retry_of,
             credit=credit,
@@ -3017,7 +3025,7 @@ def start(
     def in_line(why: str | None = None) -> None:
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again("oneshot", agent, fresh, allow, asked_credit, model),
+            start=runs_live.again("oneshot", agent, fresh, allow, asked_credit, model, over),
         )  # fmt: skip
 
     if hit:

@@ -731,6 +731,8 @@ def line_hold(root: Path, tid: str) -> str | None:
 
         if tool := toolhold.item_why(root, items[0]):  # ORCH-4729
             return tool
+        if h := _outside_session(root, tid, items):  # ORCH-5661: said, also for a person's start
+            return f"{holders.line(h)}; it starts when that session ends"
         by = str(items[0].get("by") or "")
         if brake.is_person(by):
             return None
@@ -783,11 +785,14 @@ def again(
     allow=None,
     credit: dict | None = None,
     model: str | None = None,
+    take_over: bool = False,
 ) -> dict:
     """How a start that waits in line starts once a place is free (ORCH-1677): its mode, and the tool, fresh,
     --allow, API key choice and model only when the start named them. Names and words only, never a key's
-    value."""
+    value. take_over (ORCH-5661): the start may go next to a live session outside orch, as it was asked."""
     out: dict = {"mode": mode}
+    if take_over:
+        out["take_over"] = True
     if model:
         out["model"] = model
     if agent:
@@ -3344,6 +3349,17 @@ def _start_held_by(root: Path, tid: str) -> str | None:
     return None
 
 
+def _takes_over(items: list[dict]) -> bool:
+    """ORCH-5661: the start waiting in line was asked for with a take-over (again())."""
+    return any(isinstance(i.get("start"), dict) and i["start"].get("take_over") is True for i in items)
+
+
+def _outside_session(root: Path, tid: str, items: list[dict]) -> dict | None:
+    """The live session outside orch that keeps the ticket's queued start waiting (ORCH-2510), else None:
+    also None when the start was asked for with a take-over (ORCH-5661)."""
+    return None if _takes_over(items) else holders.holder(root, tid)
+
+
 def start_waiting(root: Path, quick: bool = False) -> list[str]:
     """Slots opened: start the tickets waiting in line, in priority order, while slots are free.
     quick (the pass of every minute, ORCH-4787): once an add-on holds one start, the other tickets it holds
@@ -3370,7 +3386,7 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
         if quick and tid not in chats and _start_held_by(root, tid) in said_no:
             continue
-        if holders.holder(root, tid) is not None:
+        if _outside_session(root, tid, items) is not None:
             continue  # ORCH-2510: a live session outside orch works it; it starts once that session ends
         if _line_limit(root, tid):
             continue  # ORCH-4784: its account is used up; one behind it on another account may go
@@ -3400,6 +3416,8 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["credit"] = s["credit"]
                 if isinstance(s.get("model"), str):
                     kw["model"] = s["model"]
+                if _takes_over(items):
+                    kw["take_over"] = True  # ORCH-5661: the take-over it was asked with
                 runs.start(root, tid, items[0]["by"], **kw)
             started.append(tid)
         if quick and tid not in started and (name := _start_held_by(root, tid)):

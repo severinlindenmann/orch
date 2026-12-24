@@ -56,8 +56,7 @@ const CORE = [
   ['Search', '#tickets?q=invoice'],
   ['Review', '#review'],
   ['One ticket', '#ticket/' + ticketId],
-  ['Chat', '#chat'],
-  ['Live', '#live'],
+  ['Chat', '#chat'],  // the Live page is the Focus add-on's row (#addon/focus)
   ['Settings', '#settings'],
   ['Documentation', '#docs'],
 ];
@@ -144,8 +143,13 @@ const SHOWN = () => {
   return !!m && !busy && m.innerText.trim().length > 20;
 };
 
+// "Page not found" shows its text at once: without this an address that is no page any more counted as a fast page
+async function found(page) {
+  if (await page.$('main [data-key="not-found"]')) throw new Error('the dashboard says Page not found');
+}
+
 async function usable(page, isAddon) {
-  if (!isAddon) { await page.waitForFunction(SHOWN, null, { timeout: LIMIT_MS, polling: 50 }); return; }
+  if (!isAddon) { await page.waitForFunction(SHOWN, null, { timeout: LIMIT_MS, polling: 50 }); return found(page); }
   // An add-on page runs in a frame on its own port (another origin), or the dashboard draws it itself (Focus, the
   // live wall: no frame, ORCH-526 / ORCH-2271). Wait for whichever comes: a frame, or the page shown without one.
   const deadline = Date.now() + LIMIT_MS;
@@ -155,7 +159,7 @@ async function usable(page, isAddon) {
     const busy = [...(m ? m.querySelectorAll('[aria-busy="true"]') : [])].some(x => x.getClientRects().length > 0);
     return !!m && !busy && m.innerText.trim().length > 20 ? 'page' : false;
   }, null, { timeout: LIMIT_MS, polling: 50 });
-  if ((await how.jsonValue()) === 'page') return;
+  if ((await how.jsonValue()) === 'page') return found(page);
   const handle = await page.$('main iframe.embed');
   if (!handle) throw new Error('the add-on frame went away');
   let frame = null;
