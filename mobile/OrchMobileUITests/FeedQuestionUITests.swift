@@ -47,7 +47,7 @@ final class FeedQuestionUITests: XCTestCase {
         let option = app.buttons["request-option-order_date"], discard = app.buttons["request-discard"]
         XCTAssertTrue(discard.waitForExistence(timeout: 20)); app.revealWhole(discard)
         option.tap()
-        let undo = app.buttons["undo-m_mockticketq0001"]
+        let undo = app.buttons["undo-m_mockticketq00001"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5)); shot(app, "feed-question-undo")
         undo.tap()
         XCTAssertTrue(option.waitForExistence(timeout: 5), "the card asks again")
@@ -77,7 +77,7 @@ final class FeedQuestionUITests: XCTestCase {
         XCTAssertTrue(accept.waitForNonExistence(timeout: 10))
         let general = app.buttons["general-\(ws)"]
         XCTAssertTrue(general.waitForExistence(timeout: 10)); general.tap()
-        XCTAssertTrue(el(app, "request-m_mockrequest0001").waitForExistence(timeout: 15), "shown after Accept")
+        XCTAssertTrue(el(app, "request-m_mockrequest00001").waitForExistence(timeout: 15), "shown after Accept")
         shot(app, "feed-shown-after-accept")
     }
 }

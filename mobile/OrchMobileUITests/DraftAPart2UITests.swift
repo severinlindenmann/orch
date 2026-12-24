@@ -33,7 +33,7 @@ final class DraftAPart2UITests: XCTestCase {
     /// at once and says so until the workspace checks it.
     func testRequestFromTheFeedAnsweredOnThePhone() {
         let app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
-        let card = app.descendants(matching: .any)["request-m_mockrequest0001"]
+        let card = app.descendants(matching: .any)["request-m_mockrequest00001"]
         XCTAssertTrue(card.waitForExistence(timeout: 15))
         app.revealWhole(card)
         XCTAssertEqual(app.staticTexts["request-title"].label, "Plan ready. Start work?")

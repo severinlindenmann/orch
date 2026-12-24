@@ -1206,7 +1206,7 @@ enum MockV2 {
         if relay, case .object(var o) = m { o["relay"] = .object(["settled": .bool(true), "at": .string(V2.now())]); m = .object(o) }
         return PhoneItem(message: m, workspaceName: nil)
     }
-    static let requestId = "m_mockrequest0001"
+    static let requestId = "m_mockrequest00001"
     /// "Plan ready. Start work?" from Pilatus to its person (§12.1 `person`), in its General.
     static func request() -> PhoneItem {
         let from = MockRelay.pilatus
@@ -1222,7 +1222,7 @@ enum MockV2 {
             "via": .object(["by": .string("workspace")])])
         return PhoneItem(message: m, workspaceName: "Pilatus Workspace")
     }
-    static let ticketQuestionId = "m_mockticketq0001", pictureQuestionId = "m_mockpictureq001"
+    static let ticketQuestionId = "m_mockticketq00001", pictureQuestionId = "m_mockpictureq0001"
     /// "Which name for the new column?" on PIL-13, in the form a workspace of today sends (onesend.py `to_person`).
     static func ticketQuestion(freeText: Bool = true) -> PhoneItem {
         ticketRequest(ticketQuestionId, ticket: "t_7k3f9q", question: "Which name for the new column?",

@@ -82,6 +82,13 @@ final class FeedCheckTests: XCTestCase {
                      "the relay's own state has its own rule")
     }
 
+    /// An id must be `m_` and 16 characters, or the check refuses the item: the demo's own questions keep to it.
+    func testTheDemosQuestionsPassTheCheck() {
+        for item in [MockV2.ticketQuestion(), MockV2.pictureQuestion(), MockV2.request()] {
+            guard case .show? = verdict(MockV2.signed(item), keys(accepted: true)) else { return XCTFail(item.message["id"]?.string ?? "") }
+        }
+    }
+
     func testTheSignedWordsAreShownNeverTheRelaysCopy() {
         let changed = edited(MockV2.signed(MockV2.ticketQuestion())) { o in
             o["summary"] = .string("Delete everything?"); o["seq"] = .int(4)
