@@ -537,7 +537,7 @@ def _wakes(root: Path) -> list[dict]:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
             continue
         ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
-        if not ws or runs.read(root, t["id"]):
+        if not ws or runs.held(root, t["id"]):  # the record of a killed helper is no run (ORCH-5501)
             continue
         # ORCH-5175: only a wait set on this computer starts a helper here; one that came through sync says
         # so once on the ticket and waits for a person
