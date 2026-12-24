@@ -3278,7 +3278,14 @@ function ticketMoveItems(t, prefix = 'ticket-move-') {
         h('span', {className:'dot ' + tone, 'aria-hidden':'true'}),
         h('span', {className:'grow'}, h('span', {}, label), hint ? h('span', {className:'meta'}, ' · ' + hint) : null),
         h('span', {className:'menu-tick', 'aria-hidden':'true'}, on ? iconEl('check') : null));
-      node.onclick = e => { if (on) return; e?.currentTarget?.closest?.('details')?.removeAttribute('open'); return lane === 'done' ? ticketDoneClick(ticketOf(t.id) || t) : moveToLane(t.id, lane); };
+      // ORCH-5708: the redraw keeps this node and its first handler, so where the ticket is now is read at the click
+      // (the lane it had when the page drew it could never be picked again)
+      node.onclick = e => {
+        const now = ticketOf(t.id) || t;
+        if (lane === window.DashHelpers.laneOf(now, now.status, questions(now).length > 0)) return;
+        e?.currentTarget?.closest?.('details')?.removeAttribute('open');
+        return lane === 'done' ? ticketDoneClick(now) : moveToLane(t.id, lane);
+      };
       return node;
     })));
 }
