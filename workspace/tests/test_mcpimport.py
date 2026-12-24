@@ -444,7 +444,7 @@ def test_turned_off_tools_orch_cannot_keep_are_still_refused(proj, person, off):
     _claude({"drive": {"url": "https://d.example/mcp", "disabled_tools": off}})
     row = mcpimport.public(_row(proj, "drive"))
     assert row["state"] == "cannot" and "exact tool names" in row["why"]
-    assert cli.main(["mcp", "import", "drive"]) != 0 and not (proj / ".orch" / "mcp.json").exists()
+    assert cli.main(["mcp", "import", "drive"]) != 0 and "drive" not in mcplist.workspace_servers(proj)
 
 
 def test_a_move_adds_the_tools_turned_off_to_the_ones_blocked_here(proj, person):
