@@ -348,9 +348,9 @@ def test_a_setting_orch_does_not_use_is_a_problem(proj, run):
     assert [r["name"] for r in bad] == ["setting workspace.auto_max", "setting workflow.reviewer"]
     assert bad[0]["fact"] == (
         "orch does not use auto_max under [workspace] in .orch/config.toml: "
-        "it must be a whole number from 1 to 10."
+        "it must be a whole number from 1 to 20."
     )
-    _settings(proj, "[workspace]\nauto_max = 11\n")
+    _settings(proj, "[workspace]\nauto_max = 21\n")
     assert [r["name"] for r in _checks_now(run)[0]] == ["setting workspace.auto_max"]
     _settings(proj, "[workspace]\nauto_max = 2\n")
     assert _checks_now(run)[0] == []

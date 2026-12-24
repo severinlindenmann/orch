@@ -101,7 +101,7 @@ def checks() -> dict[tuple[str, str], tuple]:
         ("workspace", "live_idle_minutes"): _whole(1),
         ("workspace", "live_max"): (
             lambda v: type(v) is int and (v == 0 or v in config.LIVE_MAX_CHOICES),
-            "a whole number from 2 to 10 (0: no limit)",
+            f"a whole number from {min(config.LIVE_MAX_CHOICES)} to {max(config.LIVE_MAX_CHOICES)} (0: no limit)",
         ),
         ("workspace", "auto_max"): _span(config.AUTO_MAX_CHOICES),
         ("workspace", "background_max"): _whole(1, procs.BG_MAX_MOST),
