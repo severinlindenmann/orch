@@ -44,6 +44,8 @@ _DRAFT = {"name": "draft", "by": "agent:x"}
         _t("Fix the label", checklist=_steps(modelpick.PARTS - 1)),
         _t("Fix the label", checklist=_steps(2, done=9, declined=3)),  # only open tasks count
         _t("Fix the label", epic=False),
+        # ORCH-5545: an epic's helper only sets its tickets going (each has its own helper), so it starts small
+        _t("Fix the label", epic=True),
     ],
 )
 def test_a_ticket_starts_small(ticket):
@@ -54,7 +56,8 @@ def test_a_ticket_starts_small(ticket):
     "ticket,why",
     [
         (_t("Fix a typo", kind=_DRAFT), "its kind of work is a draft or design"),
-        (_t("Fix a typo", epic=True), "it holds several tickets and one helper works through them"),
+        (_t("Fix a typo", epic=True, kind=_DRAFT), "its kind of work is a draft or design"),
+        (_t("Fix a typo", epic=True, checklist=_steps(modelpick.PARTS)), "its plan has 8 open tasks"),
         (_t("Fix a typo", checklist=_steps(modelpick.PARTS, done=2)), "its plan has 8 open tasks"),
         (_t("Fix a typo", checklist=_steps(11)), "its plan has 11 open tasks"),
     ],
@@ -102,6 +105,7 @@ def test_no_such_line_when_it_would_not_be_true(proj):
     big = {"name": "opus", "by": "orch", "start": {"name": "sonnet", "by": "usage"}}
     assert not modelpick.start_line(_t("x", model=big))  # it is on Opus already: "up" would change nothing
     assert not modelpick.start_line(_t("x", model=small, model_hint="small"))  # orch's own routine ticket
+    assert not modelpick.start_line(_t("x", model=small, epic=True))  # an epic writes no plan to judge
     ruled = _t("x", model=small, kind={"name": "small_bug", "by": "agent:x"})
     assert modelpick.start_line(ruled, {"bug": "sonnet"})
     assert not modelpick.start_line(ruled, {"small_bug": "sonnet"})  # the person's rule for this kind stays
