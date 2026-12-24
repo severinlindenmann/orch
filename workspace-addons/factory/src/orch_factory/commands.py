@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 
 from . import authority, handover, orchcli
 from .render import START_OPTIONS, question_text
@@ -55,14 +56,15 @@ ORDER_NOTE = (  # the start text; the person's whole idea follows it in the note
     "This ticket is a Factory order: write a short draft with orch factory draft, ask the open questions, "
     "then wait. Don't build it; the person presses Plan the run."
 )
+# A person in a `by` field under the core's one name rule (orch.personid.ACTOR_RE, ORCH-3473): letters of any language,
+# digits, spaces and . _ @ ' -. Written out here because the add-on also runs where the core is not importable; a test
+# holds it to personid.valid_actor.
+_PERSON = re.compile(r"human:(?! )[\w .@'-]{1,64}(?<! )")
 
 
 def is_person(by) -> bool:
-    """`by` names a person under the core's one name rule (ORCH-3473: letters of any language, digits, spaces and
-    . _ @ ' -), so human:Jürg Müller and human:O'Brien count like human:lume (ORCH-5509)."""
-    from orch import personid
-
-    return isinstance(by, str) and by.startswith("human:") and personid.valid_actor(by)
+    """`by` names a person: human:Jürg Müller and human:O'Brien count like human:lume (ORCH-5509)."""
+    return isinstance(by, str) and bool(_PERSON.fullmatch(unicodedata.normalize("NFC", by)))
 
 
 def _idea_title(text):

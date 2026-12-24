@@ -721,7 +721,19 @@ def test_a_click_by_a_person_with_an_umlaut_or_apostrophe_is_a_persons_click(tmp
     assert commands.is_person(by)
     with pytest.raises(commands.Refused, match="Write your idea first"):
         commands.idea_act(tmp_path, " ", by)
-    assert not hasattr(ask, "PERSON") and not hasattr(commands, "PERSON")  # one rule, no second pattern
+    assert not hasattr(ask, "PERSON") and not hasattr(commands, "PERSON")  # the A-Z only pattern is gone
+
+
+def test_a_person_here_is_a_person_under_the_cores_name_rule():
+    from orch import personid
+    from orch_factory import commands
+
+    names = ["lume", "Jürg Müller", "jürg", "O'Brien", "pw.p_1a2b3c4d5e6f", "a@b.ch", "x" * 64, "Ju\u0308rg"]
+    bad = ["", " lea", "lea ", "<b>", "x" * 65, "a\x1b[2J", "a\nb", "a/b"]
+    for name in names + bad:
+        by = "human:" + name
+        assert commands.is_person(by) == personid.valid_actor(by) == (name in names), by
+    assert personid.valid_actor("agent:x") and not commands.is_person("agent:x")
 
 
 @pytest.mark.parametrize("by", ["agent:x", "human:", "human:<b>", "human: lea", "Jürg", None, 7])
