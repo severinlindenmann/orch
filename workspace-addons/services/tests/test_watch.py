@@ -194,7 +194,9 @@ def _make_failing(cli, fake, clock):
         _check(cli)
 
 
-def test_the_log_of_a_failing_service_with_an_empty_log_says_why_and_the_next_step(cli, fake, ws, clock, orch):
+def test_the_log_of_a_failing_service_with_an_empty_log_says_why_and_the_next_step(
+    cli, fake, ws, clock, orch
+):
     # ORCH-5664: the page said it (ORCH-2525), `orch services log` still said only "has not written anything yet"
     from orch_services.view import build
 
