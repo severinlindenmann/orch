@@ -1709,7 +1709,17 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
         {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title"}.get(k, "path"): v}
         for k, _, v in (r.partition(":") for r in args.ref)
     ]
-    m = relay.send_text(root, args.workspace, text, t, args.update, args.reply_to, speak=speak, refs=refs)
+    m = relay.send_text(
+        root,
+        args.workspace,
+        text,
+        t,
+        args.update,
+        args.reply_to,
+        speak=speak,
+        refs=refs,
+        by=getattr(args, "by", None),
+    )
     if summary and m.get("id") and not m.get("dry_run"):
         from orch import chat
 

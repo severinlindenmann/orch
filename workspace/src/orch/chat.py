@@ -1850,7 +1850,7 @@ def dm_send(
         tell = _dm_tell_read(data)
         _dm_write(root, ws, data)
     try:
-        sent = relay.send_text(root, ws, text)
+        sent = relay.send_text(root, ws, text, by=by)  # the person, checked above (ORCH-5614)
         entry["relay_id"] = sent["id"]
         if sent.get("sent") is True:
             entry["state"] = "delivered"
