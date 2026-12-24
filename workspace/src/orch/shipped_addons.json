@@ -850,7 +850,10 @@
   "docs": "docs.json",
   "docs_pages": [
    {
-    "good": [],
+    "good": [
+     "The chat follows the page you open; Pin or words you have not sent keep it.",
+     "A message you send in Live goes to the helper only: your phone's ticket chat does not show it."
+    ],
     "icon": "target",
     "id": "focus",
     "one": "Watch one helper live, answer its questions, send it a message.",

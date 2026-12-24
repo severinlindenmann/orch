@@ -88,7 +88,10 @@ if (typeof module === 'object' && module.exports) {
   const liveJobsNext = new Map();  // ticket id -> the timer of its next read
   const ticketNow = id => (Array.isArray(state?.tickets) ? state.tickets : []).find(t => t.id === id) || null;
   window.liveStoppedPane = (sess, saw) => liveStoppedShows(sess, ticketNow(sess?.id), saw);
-  window.liveContinueWord = id => liveContinueLabel(ticketNow(id), state?.settings?.agents);
+  // a ticket that repeats by itself: the words wait for its next run, no helper starts now (ORCH-4701)
+  window.liveNextRun = id => { const t = ticketNow(id); return !!t?.repeat && !state?.runs?.[id]?.running; };
+  window.liveNextRunSend = (id, text) => act('log', {ticket:id, text:LIVE_NEXT_RUN + text});
+  window.liveContinueWord = id => window.liveNextRun(id) ? 'Send to next run' : liveContinueLabel(ticketNow(id), state?.settings?.agents);
   window.LIVE_STOP_HINT = LIVE_STOP_HINT;
   // The ticket's commands, read again every second while one runs, else every few seconds.
   window.liveJobsLoad = function liveJobsLoad(id, now = false) {
@@ -99,7 +102,7 @@ if (typeof module === 'object' && module.exports) {
     fetch('/api/jobs/' + encodeURIComponent(id), {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
       const jobs = Array.isArray(d?.jobs) ? d.jobs : hit?.jobs || [];
       liveJobs.set(id, {at:Date.now(), jobs, busy:false});
-      const boxes = [...document.querySelectorAll('#live-dock [data-live-chat]')].filter(b => b.dataset.liveChat === id && !b.hidden);
+      const boxes = [...document.querySelectorAll(LIVE_CHAT_PLACES + ' [data-live-chat]')].filter(b => b.dataset.liveChat === id && !b.hidden);
       boxes.forEach(b => { if (typeof liveChatFill === 'function') liveChatFill(b); });
       // while a command runs its lines come in every second, as long as its chat is on the page; otherwise every few
       // seconds, so a command a helper runs without asking (ORCH-3274) shows up too (one timer per ticket)
@@ -164,6 +167,11 @@ if (typeof module === 'object' && module.exports) {
       if (!kept.ok) return kept;
       text = ticketTalkText(text, kept.names);
     }
+    if (window.liveNextRun(sess.id)) {
+      const kept = await window.liveNextRunSend(sess.id, text);
+      if (kept.ok) window.orch?.toast?.('Saved. It reads this when the next run starts.', 'ok');
+      return kept.ok ? {ok:true, text:''} : {ok:false, dropFiles:files.length > 0, text:kept.text || 'Not saved. Try again.'};
+    }
     const r = await act('run.continue', {ticket:sess.id, text, id:idFor(sess.id, text)}, {quiet:true});
     if (!r.ok) return {ok:false, dropFiles:files.length > 0, text:r.text || 'The helper did not start. Try again.'};
     sendIds.delete(sess.id + '\u0001' + text);
@@ -190,11 +198,11 @@ if (typeof module === 'object' && module.exports) {
     return [[...freshOpen.keys()], (Array.isArray(panes) ? panes : []).map(k => liveStoppedShows({id:k}, ticketNow(k)))];
   };
   document.addEventListener('click', async e => {
-    const f = e.target.closest?.('#live-dock [data-live-fresh]');
+    const f = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-fresh]');
     if (f) { freshOpen.set(f.dataset.liveFresh, state?.runs?.[f.dataset.liveFresh]?.running !== true); if (typeof liveLayerPaint === 'function') liveLayerPaint(); else if (typeof liveLayerFill === 'function') liveLayerFill(); return; }
-    const back = e.target.closest?.('#live-dock [data-live-fresh-back]');
+    const back = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-fresh-back]');
     if (back) { freshOpen.delete(back.dataset.liveFreshBack); if (typeof liveLayerPaint === 'function') liveLayerPaint(); return; }
-    const b = e.target.closest?.('#live-dock [data-live-job-stop]');
+    const b = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-job-stop]');
     if (!b || b.disabled) return;
     b.disabled = true;
     const r = await act('run.local.stop', {ticket:b.dataset.ticket, job:b.dataset.liveJobStop}, {quiet:true});
