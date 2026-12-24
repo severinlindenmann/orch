@@ -169,7 +169,9 @@ deleted workspace are left, its files are no longer served, and the hourly sweep
 
 `apps move` gives an app to another workspace (ORCH-2844). Its name, code, data folder and variables stay where they
 are (all are keyed by the app's name) and it is not restarted. The receiving workspace needs the apps right, and the
-public right when the app opens without a link on the internet. The old workspace no longer lists, changes or redeploys
+public right when the app opens without a link on the internet, and room under its app limit (as for a deploy). On a
+server that runs apps for one workspace only, the last app of the workspace that has them can go to another one, which
+then is the one with apps; one of several can not (ORCH-5603). The old workspace no longer lists, changes or redeploys
 it; its private view link stops (the new workspace makes a new one: `orch publish settings <name> --new-token`) and an
 open private-network app gets a new `~<key>` address. The server logs one line `app moved to another workspace`.
 An app with its own host name answers nothing there until `ORCH_PUBLISH_APP_HOSTS` names the new workspace and the
