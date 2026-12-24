@@ -34,7 +34,7 @@ def state(proj, monkeypatch):
         monkeypatch.setattr(runs_live, "_load", lambda: have.get("_load", (1.0, 8)))
         monkeypatch.setattr(runs_live, "_processes", lambda: have.get("_processes"))
         monkeypatch.setattr(runs_live, "_too_soon", lambda root: have.get("_too_soon", False))
-        monkeypatch.setattr(limitstop, "held_words", lambda root: have.get("limitstop"))
+        monkeypatch.setattr(limitstop, "held_words", lambda root, src=None: have.get("limitstop"))
         monkeypatch.setattr(config, "auto_max", lambda root: have.get("auto_max", 3))
         return own, person
 
@@ -79,6 +79,8 @@ def test_every_door_gives_the_same_answer(proj, new_ticket, state, claimed, chil
         "may_start": hold and hold.why,
         "one step": _door(lambda: runs.start(proj, tid, by, mode="oneshot"), claimed),
     }
+    if name == "usage limit":  # ORCH-4784: the limit of the one account it would run on; the start knows it
+        assert got.pop("may_start") is None
     if want is not None:  # it waits in line now: the words for it say the same
         got["run status"] = cli_run._line_place(proj, tid, [tid])["why"]
         line = runs_live.line_status(proj)

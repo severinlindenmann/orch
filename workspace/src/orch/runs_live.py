@@ -751,7 +751,9 @@ def may_start(root: Path, tid: str, by: str, *, line: bool = False, free: bool =
     pace, then orch's own limits for the starts no person made (auto_hold).
     line: a place in the line; the line starts one after the other, a person's start in it too.
     free: a start that takes no new place (the Manager, an urgent start): only the computer and a usage limit
-    hold it. The Chat never waits, whoever started it: a person waits there for an answer (ORCH-4785)."""
+    hold it. The Chat never waits, whoever started it: a person waits there for an answer (ORCH-4785).
+    The used-up limit of the one account a start would run on is asked where that account is known
+    (ORCH-4784): in runs.start, and for a place in line in line_why and start_waiting (_line_limit)."""
     if tickets.is_general(root, tid):
         return None
     limit = None if free else _full(root)
