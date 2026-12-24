@@ -2617,7 +2617,7 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "answer" and args.discard:
         if args.answer is not None:
             raise Refused("--discard goes without an answer: orch answer <ticket> q3 --discard.")
-        # ORCH-5522: a page's Discard names the question as it showed it; one changed since is not discarded unseen
+        # ORCH-5522: a page's Discard names the question as it showed it: one changed since stays open
         given = getattr(args, "question_digest", None)
         if given is not None and not re.fullmatch(r"[0-9a-f]{64}", given):
             raise Refused("This question changed or can't be checked. Ask again.")

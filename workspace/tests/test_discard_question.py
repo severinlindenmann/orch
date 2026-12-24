@@ -87,7 +87,9 @@ def test_a_discard_from_a_page_refuses_a_question_that_changed_after_it_was_show
     code, out, err = run("answer", tid, qid, "--discard", "--question-digest", shown, "--by", "human:pat")
     assert code != 0 and f"{qid} changed after it was shown" in out + err
     assert tickets.load(root, tid)["questions"][0]["answer"] is None, "still open"
-    code, out, err = run("answer", tid, qid, "--discard", "--question-digest", "nonsense", "--by", "human:pat")
+    code, out, err = run(
+        "answer", tid, qid, "--discard", "--question-digest", "nonsense", "--by", "human:pat"
+    )
     assert code != 0 and "changed or can't be checked" in out + err
     assert tickets.load(root, tid)["questions"][0]["answer"] is None
     # the question as it is now: discarded; and a discard with no page behind it (the CLI) needs no digest
