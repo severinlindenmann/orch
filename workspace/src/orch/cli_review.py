@@ -358,6 +358,38 @@ def _from_own_copy(root: Path, tid: str | None, src: str) -> str | None:
     return "artifacts/" + "/".join(name)
 
 
+_FENCE = "```"  # a code block starts and ends at a line that begins with this (fileviewer.js renderMd)
+
+
+def _md_paras(parts: list[str], limit: int = 2000) -> list[str]:
+    """ORCH-5493: the parts of a Markdown file as a card keeps them. The card shows them joined again by an
+    empty line, as Markdown, so a part keeps the spaces its first line starts with (a part of a code block
+    after an empty line is still indented Python or YAML): only empty lines and the spaces at its end go.
+    A part cut at the limit inside a code block gets the block's closing line, so what follows on the card
+    is not shown as code; when the file's block goes on in the next part, that part opens it again."""
+    out, inside, shown = [], False, False  # in a code block where this part starts: in the file, on the card
+    for part in parts:
+        part = re.sub(r"\A(?:[ \t]*\n)+", "", part).rstrip()
+        if inside and not shown and part.startswith(_FENCE):
+            part, inside = part.partition("\n")[2], False  # the closing line of a block the card closed at a cut
+        kept = (_FENCE + "\n" if inside and not shown else "") + part
+        inside = _in_code(part, inside)
+        if len(kept) > limit:
+            kept = kept[: limit - len(_FENCE) - 1].rstrip()
+            if _in_code(kept, shown):
+                kept += "\n" + _FENCE
+        shown = _in_code(kept, shown)
+        if kept:
+            out.append(kept)
+    return out
+
+
+def _in_code(text: str, inside: bool) -> bool:
+    for line in text.split("\n"):
+        inside ^= line.startswith(_FENCE)
+    return inside
+
+
 def _file_preview(root: Path, src: str, where: str, tid: str | None = None) -> dict:
     src = _from_own_copy(root, tid, src) or src
     ext = Path(src).suffix.lower()
@@ -376,11 +408,11 @@ def _file_preview(root: Path, src: str, where: str, tid: str | None = None) -> d
         data = _read_small(root, tid, src, where)
         # a file saved on Windows (CRLF) reads like any other: its line ends are no control characters
         text = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
-        paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()][:50]
+        parts = [p for p in re.split(r"\n\s*\n", text) if p.strip()][:50]
         return {
             "type": "doc",
             "heading": re.split(r"[\\/]", src.strip())[-1],
-            "paras": [p[:2000] for p in paras],
+            "paras": _md_paras(parts) if ext == ".md" else [p.strip()[:2000] for p in parts],
         }
     if ext == ".json":  # a glance card (ORCH-329): headline, progress, chips, flow, chart, diff, details
         data = _read_small(root, tid, src, where)
