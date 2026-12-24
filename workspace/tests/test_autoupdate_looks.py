@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 
 import pytest
 
-from orch import addons, autoupdate, ghlook, grants, msgtrust, relay, tickets, updateinfo, updaterequest
+from orch import addons, autoupdate, grants, msgtrust, relay, tickets, updateinfo, updaterequest
 from orch.errors import Refused
 
 ME, MGMT = "ws_orchdev001", "ws_mgmtwks001"
@@ -47,11 +47,15 @@ def gh(proj, monkeypatch):
             raise HTTPError(url, 502, "bad gateway", {}, io.BytesIO(b"{}"))
         if url.startswith(f"{API}/commits?sha="):
             return io.BytesIO(
-                json.dumps([{"commit": {"message": "Merge pull request #9 from u/release/part16\n\nR"}}]).encode()
+                json.dumps(
+                    [{"commit": {"message": "Merge pull request #9 from u/release/part16\n\nR"}}]
+                ).encode()
             )
         if url.startswith(f"{API}/compare/"):
             return io.BytesIO(
-                json.dumps({"commits": [{"commit": {"message": "Merge pull request #5 from u/x\n\nA fix"}}]}).encode()
+                json.dumps(
+                    {"commits": [{"commit": {"message": "Merge pull request #5 from u/x\n\nA fix"}}]}
+                ).encode()
             )
         if "/contents/" in url:
             import base64
@@ -132,7 +136,7 @@ def test_half_an_answer_is_asked_again_within_the_hour(gh):
 @pytest.mark.parametrize("refuse", [LIMIT, (502, {})], ids=["github-limit", "no-answer"])
 def test_a_failed_look_keeps_the_update_request_open(gh, ws, refuse):
     """(a) Installed = the newest known yesterday. A newer release is out, the look fails, another workspace
-    asks for an update: nobody is told 'Already up to date' from the old answer; the request is tried again."""
+    asks for an update: the old answer tells nobody 'Already up to date'; the request is tried again."""
     calls, state = gh
     (addons.home() / "installed.json").write_text(json.dumps({"sha": NEW, "release": 16}))
     good = updateinfo.info()
