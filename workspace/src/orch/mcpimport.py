@@ -134,9 +134,7 @@ def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
         return out
     off = mcplist.blocked({"blocked_tools": raw.get("disabled_tools", [])})
     if off is None:
-        out["why"] = (
-            f"it turns tools off, and orch keeps only a list of at most {mcplist.MAX_BLOCKED} exact tool names"
-        )
+        out["why"] = f"it turns tools off, and orch keeps only up to {mcplist.MAX_BLOCKED} exact tool names"
         return out
     skip = skip | {"disabled_tools"}
     # an empty value says nothing (one tool writes "env": {}); a key field of the other kind is an odd entry

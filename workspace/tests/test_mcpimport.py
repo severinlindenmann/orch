@@ -426,12 +426,17 @@ def test_moving_a_server_in_again_keeps_its_blocked_tools(proj, person):
 
 def test_tools_turned_off_in_the_tool_move_as_blocked_tools(proj, person, capsys):
     """ORCH-5410: a tool's `disabled_tools` of exact names is the limit orch keeps as blocked_tools."""
-    _codex('[mcp_servers.drive]\nurl = "https://d.example/mcp"\ndisabled_tools = ["create_file", "files.delete"]\n')
+    _codex(
+        '[mcp_servers.drive]\nurl = "https://d.example/mcp"\ndisabled_tools = ["create_file", "files.delete"]'
+    )
     row = mcpimport.public(_row(proj, "drive"))
     assert row["state"] == "can" and row["why"] is None
     assert cli.main(["mcp", "import", "drive"]) == 0
     assert "Blocked tools: create_file, files.delete" in capsys.readouterr().out
-    assert _listed(proj)["drive"] == {"url": "https://d.example/mcp", "blocked_tools": ["create_file", "files.delete"]}
+    assert _listed(proj)["drive"] == {
+        "url": "https://d.example/mcp",
+        "blocked_tools": ["create_file", "files.delete"],
+    }
     assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file", "files.delete"]
     assert mcpimport.public(_row(proj, "drive"))["state"] == "there"
 
