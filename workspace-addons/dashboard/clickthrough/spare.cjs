@@ -20,11 +20,11 @@ function pinned(repo = spareMac.REPO) {
 }
 
 /** Here: the same run on a spare Mac. words = the command line without --spare-mac and --out. */
-async function send(words, out, { run = spareMac.run, log = console.log, env = process.env } = {}) {
+async function send(words, out, { big = false, run = spareMac.run, log = console.log, env = process.env } = {}) {
   const dir = out || fs.mkdtempSync(path.join(os.tmpdir(), 'clickthrough-pictures-'));
   fs.mkdirSync(dir, { recursive: true });
   const lanes = env.CLICKTHROUGH_LANES ? ['env', `CLICKTHROUGH_LANES=${env.CLICKTHROUGH_LANES}`] : [];
-  const code = await run([...lanes, 'node', RUNNER, ...words, '--out', dir], { out: dir });
+  const code = await run([...lanes, 'node', RUNNER, ...words, '--out', dir], { out: dir, big });
   log(`pictures: ${dir}`);
   return code;
 }
@@ -44,11 +44,7 @@ function prepare(repo = spareMac.REPO) {
   }
   execFileSync('node', [path.join('node_modules', 'playwright', 'cli.js'), 'install', 'chromium'], quiet);   // there already: nothing to do
   process.env.PW_DIR = path.join(dir, 'node_modules');
-  const git = (...a) => execFileSync('git', ['-c', 'user.name=clickthrough', '-c', 'user.email=clickthrough@localhost', ...a],
-    { cwd: repo, stdio: ['ignore', 'ignore', 'inherit'] });
-  git('init', '-q');
-  git('add', '-A');
-  git('commit', '-q', '--allow-empty', '-m', 'copy of the checkout');
+  spareMac.gitFolder(repo);
   return path.join(repo, PICTURES);
 }
 

@@ -66,6 +66,27 @@ def _orch_bin() -> str | None:
     return SELF if importlib.util.find_spec("orch") else os.environ.get("ORCH_BIN") or None
 
 
+def _setup_row(root: Path) -> dict:
+    """This add-on's row in `orch doctor workspace` (ORCH-4729): only while other computers may open the
+    dashboard. It says whether there is an address, never that a device really opened it. {} = no row."""
+    from . import remote
+
+    try:
+        s = remote.settings(root)
+    except remote.Invalid as e:
+        return {"ok": False, "fact": "Other devices cannot open the dashboard.", "next": str(e)[:200]}
+    if s is None:
+        return {}
+    where = remote.url(s)
+    if where:
+        return {"ok": True, "fact": f"Other devices open the dashboard at {where}."[:200], "next": None}
+    return {
+        "ok": False,
+        "fact": "The dashboard has no address other devices can open.",
+        "next": "Give this computer a name: orch dashboard remote on --name <name>",
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="orch dashboard", description="The dashboard of this workspace: tickets, questions and answers."
@@ -104,6 +125,9 @@ def main(argv: list[str] | None = None) -> int:
     rm.add_argument("--port", help="the fixed port other computers use")
     rm.add_argument("--name", help="the name other computers use for this computer")
     rm.add_argument("--json", action="store_true")
+    sub.add_parser(
+        "setup-check", help="can your other devices open the dashboard? (for orch doctor workspace)"
+    )
     sn = sub.add_parser("snapshot", help="write a static read-only HTML snapshot")
     sn.add_argument("--out", default="dashboard-snapshot.html")
     sn.add_argument(
@@ -122,6 +146,9 @@ def main(argv: list[str] | None = None) -> int:
         return _service(args, root)
     if args.cmd == "open":
         return _open(args, root)
+    if args.cmd == "setup-check":
+        print(json.dumps(_setup_row(root)))
+        return 0
     if args.cmd == "remote":
         return _remote(args, root)
     if args.cmd == "snapshot":

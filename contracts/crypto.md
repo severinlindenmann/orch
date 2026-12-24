@@ -61,7 +61,7 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   scan lets exactly that token through, only in a link to that app on this workspace's publish server (the
   same `mask_own_links`); the ticket file keeps the link as `?token=…`. Any other secret is still refused.
 - The browser page fetches `/f/<id>/blob`, decrypts with WebCrypto (`importKey("raw")` + `decrypt({name: "AES-GCM", iv, additionalData, tagLength: 128})`), then offers the download.
-- Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). One-shot GCM in memory is fine at this size.
+- Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). The sender may encrypt piece by piece (the blob is the same); the browser decrypts in one go, tried up to 500 MB.
 - Test vectors: `vectors/publish-blob-v1.json` (one good blob, one good blob with a `note`, plus `wrong key` and `truncated` cases that must fail). Python, Rust (tests only) and the browser JS must all pass them.
 - The **chat preview** of a file is **not** encrypted (ORCH-4629): chat apps read it without the key. It holds the kind of
   file, the workspace name (while shown on shared pages), for a picture a small cropped copy without metadata, and a text

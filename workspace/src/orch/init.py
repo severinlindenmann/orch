@@ -146,8 +146,7 @@ STARTER_STEPS = (
 )
 STARTER_NOTE = """\
 orch added this task when the workspace was set up. Start it to let your helper fill in the workspace profile.
-You can change everything later in the dashboard (Settings > This workspace > Workspace profile),
-or drop this task.
+You can change everything later in the dashboard (Settings > This workspace), or drop this task.
 
 For the helper:
 - Read the folder (README, file names, a few files; never .orch/secrets/) to see what the work is about.
@@ -350,7 +349,8 @@ def _signed_in_first(found: list[dict]) -> tuple[dict, str | None]:
                 f"{label} is installed too but not signed in, so orch picked {r['label']}. To use {label}: "
                 f"{run}, then run orch config set workspace.agent {found[0]['name']}"
             )
-    return found[0], f"not signed in yet: run {how}" if how else "not signed in yet"
+    run = f"run {how}" if how else "sign in to it"
+    return found[0], f"not signed in yet: {run}, or pick another helper: orch config agent <name>"
 
 
 def reach_note(root: Path) -> str | None:

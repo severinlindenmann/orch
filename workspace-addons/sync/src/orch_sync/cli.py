@@ -496,6 +496,22 @@ def apply_set(
     return settings, notice
 
 
+def now_text(root, settings, result):
+    """`orch sync now` for a person: one plain sentence for how the pass ended, then the next step."""
+    from .pause import verified_pause
+
+    error = result.get("last_error")
+    if result.get("woken"):
+        return "Sync runs now in the background.\nNext: orch sync status"
+    if error:
+        return f"Not synced: {problems.status_line(error) or error}\nNext: orch sync status"
+    if verified_pause(root, result):
+        return "Not synced: sync is paused and needs you.\nNext: orch needs"
+    if settings["mode"] == "off":
+        return "Sync is off here: nothing was synced.\nNext: orch sync set --mode local"
+    return "Synced.\nNext: orch sync status"
+
+
 def status_result(root, settings):
     """`orch sync status --json`: the settings with the loop's and the last step's facts."""
     from . import loop, safecopy, service
@@ -509,6 +525,7 @@ def status_result(root, settings):
         **settings,
         "interval": loop.minutes(settings),
         "running": bool(pid),
+        "pid": pid,  # the verified loop: the update restarts a service only when its own status names it (ORCH-5340)
         "remote_allowed": remote_allowed(),
         **{k: state.get(k) for k in ("last_ok", "ahead", "behind")},
         "last_try": info.get("last_try"),
@@ -721,19 +738,19 @@ def main(argv=None):
                         result = read(root, "state")
                         if info.get("last_error"):  # the pass itself failed (the loop's own catch-all)
                             result["last_error"] = info["last_error"]
-                        print(json.dumps(result) if args.json else str(result))
+                        print(json.dumps(result) if args.json else now_text(root, settings, result))
                         return 2 if result.get("last_error") else 0
                     time.sleep(NOW_POLL)
                 if service.running_pid(root):
                     result = {"woken": True}
-                    print(json.dumps(result) if args.json else "Sync runs now in the background.")
+                    print(json.dumps(result) if args.json else now_text(root, settings, result))
                     return 0
             loop.note(root, last_try=loop.iso(time.time()))
             result = run_once(root, "manual")
-            # status shows the loop's own error first: an old one must not outlive this pass (its error, if any,
-            # is in state.json now)
-            loop.note(root, last_error=None)
-            print(json.dumps(result) if args.json else str(result))
+            # status shows the loop's own error first: an old one must not outlive this pass. Its own error is in
+            # state.json now, or (a pass that could not save its state) noted here
+            loop.note(root, last_error=loop.unsaved_error(root, result))
+            print(json.dumps(result) if args.json else now_text(root, settings, result))
             return 2 if result.get("last_error") else 0
         elif args.cmd == "look-again":  # ORCH-3868: drop a pause (or a fixed storage problem) and check again
             from .act import look_again

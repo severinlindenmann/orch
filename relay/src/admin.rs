@@ -1639,9 +1639,11 @@ async fn list_phones(
         });
         let long_ago = now() - 7 * 86400;
         let state_of = |p: &Value| {
-            if p["paired"] != true {
+            // a Mac is only listed after its first sign-in: without a token it is signed out, not waiting (ORCH-4851)
+            let signed_out = p["paired"] != true && p["kind"] == "computer";
+            if p["paired"] != true && !signed_out {
                 "waiting"
-            } else if p["online"] == true {
+            } else if p["online"] == true && !signed_out {
                 "online"
             } else if p["_last"].as_i64().is_none_or(|t| t < long_ago) {
                 "away"

@@ -48,6 +48,7 @@ struct MacAsk {
     let preview: [UInt8]?  // a screenshot to look at before it is sent (ORCH-4452 fills it)
     var text: String = ""  // mac.clipboard_set: the whole text, shown on the card (plain, at most 1024 characters)
     var session: MacSessionAsk? = nil  // mac.session (ORCH-4580): minutes, apps, sites, why
+    var opens = ""  // mac.open_file: "app", "file" or "reveal" (the card's question and row)
 }
 
 /// Runs the steps and reads of a running session (ORCH-4580 step 3).
@@ -86,9 +87,38 @@ protocol MacActionHandler: AnyObject {
     func run(_ r: MacRequest) async -> MacActionResult
 }
 
-/// What the person sees about a request on the card and in Activity, and what an Always grant binds to.
-func macTarget(action: String, args: [String: MS.JSON], folders: [MacFolder]) -> (target: String, what: String, host: String?) {
+/// `mac.open_file` opens an app, a file put earlier, or shows a file in Finder (in the order `MacActions.openFile` looks).
+func macOpens(_ args: [String: MS.JSON]) -> String {
+    args["put_id"]?.string != nil ? "file" : args["app"]?.string != nil ? "app" : args["reveal"]?.object != nil ? "reveal" : ""
+}
+
+/// What the person sees about a request on the card and in Activity, and what an Always grant binds to. `putPath`
+/// gives the path of a file put earlier (by its put id).
+func macTarget(action: String, args: [String: MS.JSON], folders: [MacFolder],
+               putPath: (String) -> String? = { _ in nil }) -> (target: String, what: String, host: String?) {
+    let inFolder = { (f: String, p: String) in
+        (folders.first { $0.id == f }.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "an unknown folder") + (p.isEmpty ? "" : " › " + p)
+    }
     switch action {
+    case "mac.open_file":
+        switch macOpens(args) {
+        case "file":
+            let id = args["put_id"]?.string ?? ""
+            let name = putPath(id).map { ($0 as NSString).lastPathComponent }
+            return ("put/" + id, name.map { "Downloads › From orch › " + $0 } ?? "a file that is no longer known here", nil)
+        case "app":
+            // the name and place Launch Services knows, never the helper's words
+            let raw = args["app"]?.string ?? ""
+            guard let b = macCleanBundle(raw), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: b) else {
+                return ("app/" + raw.lowercased(), "\(raw) (not on this Mac)", nil)
+            }
+            return ("app/" + b, "\(macAppName(b)) (\((u.path as NSString).deletingLastPathComponent))", nil)
+        case "reveal":
+            let r = args["reveal"]?.object ?? [:]
+            let f = r["folder"]?.string ?? "", p = r["path"]?.string ?? ""
+            return ("reveal/" + f + "/" + p, inFolder(f, p), nil)
+        default: return ("", "", nil)
+        }
     case "mac.open_url":
         let u = args["url"]?.string ?? ""
         let host = URL(string: u)?.host?.lowercased()
@@ -96,9 +126,7 @@ func macTarget(action: String, args: [String: MS.JSON], folders: [MacFolder]) ->
     case "mac.files_list", "mac.files_find", "mac.files_read", "mac.files_get":
         let f = args["folder"]?.string ?? ""
         let p = args["path"]?.string ?? (args["words"]?.string.map { "“\($0)”" } ?? "")
-        let folder = folders.first { $0.id == f }
-        let shown = (folder.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? "an unknown folder") + (p.isEmpty ? "" : " › " + p)
-        return (f + "/" + p, shown, nil)
+        return (f + "/" + p, inFolder(f, p), nil)
     case "mac.files_put":
         return ("", "Downloads › From orch › " + (args["name"]?.string ?? ""), nil)
     case "mac.clipboard_set":
@@ -144,6 +172,11 @@ final class MacLink {
     private var cancelled: [String: Double] = [:]  // "ws mq" cancelled before the request came -> when (24 h, 50 per workspace)
     private var cards: [String: (MacAnswer) -> Void] = [:]  // request id -> answer
     private var cardWs: [String: String] = [:]  // request id -> the workspace that asked
+    private var asking: Set<String> = []  // requests that show a card or are about to (the "3 cards at once" limit)
+    private var sessionWork: Task<Void, Never>?  // steps and reads of a session run one after another
+    private var sentTicks: Set<String>?  // the ticks the relay was last sent
+    private var unticks: [String: Int] = [:]  // workspace -> how often it was unticked (a tick under way sees it)
+    private var signOuts = 0
     private var runRead: Set<String> = []
     private var sessionCards: Set<String> = []  // open mac.session cards (closed when the rule goes Off)
 
@@ -166,6 +199,8 @@ final class MacLink {
     var closeCard: (String) -> Void = { _ in }
     var notify: (String) -> Void = { _ in }
     var now: () -> Double = { Date().timeIntervalSince1970 }
+    /// The path of a file put on this Mac earlier (for the card of `mac.open_file`)
+    var putPath: (String) -> String? = { _ in nil }
 
     init(home: URL, keys: MacKeyStore, tokens: MacTokenStore) {
         files = MacFiles(home: home)
@@ -177,6 +212,12 @@ final class MacLink {
         seen = files.read("seen.json", MacSeen.self) ?? MacSeen()
         let dev = files.read("device.json", MacDevice.self)
         relay = MacRelay(keys: keys, tokens: tokens, device: dev)
+        let puts = MacPuts(home: home)
+        putPath = { puts.path($0) }
+        if let dev {
+            if let last = files.read("lastdevice.json", [String].self), last != [dev.device] { newDevice(dev.device) }
+            files.write("lastdevice.json", [dev.device])
+        }
         session.onStop = { [weak self] s, reason in self?.sessionStopped(s, reason) }
     }
 
@@ -199,7 +240,7 @@ final class MacLink {
         save()
         if !on {
             endSession(.gone)
-            for id in sessionCards { closeCard(id); cards[id]?(.cancelled) }
+            endCards()
         }
     }
 
@@ -220,7 +261,7 @@ final class MacLink {
 
     func removeFolder(_ id: String) {
         settings.folders.removeAll { $0.id == id }
-        grants.removeAll { $0.target.hasPrefix(id + "/") }
+        grants.removeAll { $0.target.hasPrefix(id + "/") || $0.target.hasPrefix("reveal/" + id + "/") }
         save()
     }
 
@@ -252,7 +293,7 @@ final class MacLink {
         do {
             let s = try await relay.startSignIn(origin: origin, name: name, base: base)
             let back = try await open(s.url)
-            _ = try await relay.finishSignIn(s, callback: back, name: name)
+            _ = try await relay.finishSignIn(s, callback: back, name: name) { self.newDevice($0) }
             problem = nil
             save()
             startStream()
@@ -264,13 +305,39 @@ final class MacLink {
         }
     }
 
+    /// The same person keeps the device id, so the ticks and checks stay. Another id means another person (or another
+    /// relay): nothing the last one ticked, checked or allowed for a ticket counts (ORCH-4851).
+    private func newDevice(_ id: String) {
+        guard files.read("lastdevice.json", [String].self) != [id] else { return }
+        signOuts += 1
+        ticked = []
+        checked = [:]
+        grants = []
+        rounds = [:]
+        places = []
+        sentTicks = nil
+        lastEventId = nil
+        files.write("ticked.json", ticked)
+        files.write("checked.json", checked)
+        files.write("grants.json", grants)
+        files.write("lastdevice.json", [id])
+    }
+
+    /// End the open cards (of one workspace): what they ask for can no longer be allowed.
+    private func endCards(of ws: String? = nil) {
+        for id in Array(cards.keys) where ws == nil || cardWs[id] == ws { closeCard(id); cards[id]?(.cancelled) }
+    }
+
     func signOut() async {
+        signOuts += 1
         endSession(.gone)
+        endCards()
         streamTask?.cancel()
         streamTask = nil
         await relay.signOut()
         online = false
         places = []
+        sentTicks = nil
         save()
     }
 
@@ -326,6 +393,7 @@ final class MacLink {
             if let k = place.signKey, MS.b64urlEncode(k) != c.key {
                 c.keyChanged = true
                 if session.sessionWs == place.id { endSession(.gone) }
+                endCards(of: place.id)
             } else if place.signKey != nil {
                 c.keyChanged = false
             }
@@ -338,6 +406,14 @@ final class MacLink {
             checked[place.id] = c
         }
         save()
+        // a ticked workspace that is in reach again: the relay lost its tick while it was away, so tell it once
+        let want = Set(ticked).intersection(p.map(\.id))
+        if want != sentTicks, p.contains(where: { !$0.ticked && usable($0.id) }) {
+            Task { [weak self] in
+                guard let self else { return }
+                _ = await self.sendTicks(self.ticked)
+            }
+        }
     }
 
     /// Ticked and checked with the same key: requests from it are taken.
@@ -354,7 +430,7 @@ final class MacLink {
         guard let place = places.first(where: { $0.id == ws }) else { return "This workspace is not offered now." }
         guard let key = place.signKey else { return "This workspace has no key yet. Open orch there once and try again." }
         if let c = checked[ws], c.key == MS.b64urlEncode(key), !c.keyChanged {
-            return await setTicked(ticked + [ws])
+            return await addTick(ws)
         }
         return await startCheck(place, key: key)
     }
@@ -368,17 +444,42 @@ final class MacLink {
         return await startCheck(place, key: key)
     }
 
+    /// Counts here at once, also when the relay does not answer (it gets the list with the next tick or untick).
     func untick(_ ws: String) async {
         if session.sessionWs == ws { endSession(.gone) }
-        _ = await setTicked(ticked.filter { $0 != ws })
+        unticks[ws, default: 0] += 1
+        ticked.removeAll { $0 == ws }
+        save()
+        endCards(of: ws)
+        if places.isEmpty { await refreshPlaces() }
+        _ = await sendTicks(ticked)
     }
 
-    private func setTicked(_ list: [String]) async -> String? {
-        let l = Array(NSOrderedSet(array: list)) as? [String] ?? list
+    private func addTick(_ ws: String) async -> String? {
+        let before = ticked
+        let (gen, all) = (unticks[ws, default: 0], signOuts)
+        if let why = await sendTicks(before.filter { $0 != ws } + [ws]) { return why }
+        // the last word of the person counts: an untick or a sign-out while the relay answered is never undone
+        guard all == signOuts else { return "Sign in first." }
+        guard gen == unticks[ws, default: 0] else {
+            _ = await sendTicks(ticked)
+            return "This workspace was unticked in the meantime."
+        }
+        let changed = ticked != before
+        if !ticked.contains(ws) { ticked.append(ws) }
+        save()
+        if changed { _ = await sendTicks(ticked) }
+        return nil
+    }
+
+    /// Tell the relay the ticked workspaces that are in reach now: it refuses the whole list when one is not
+    /// (ORCH-4851). The others stay ticked here and go with the list when they are back.
+    private func sendTicks(_ list: [String]) async -> String? {
+        let reach = Set(places.map(\.id))
+        let l = list.filter(reach.contains)
+        sentTicks = Set(l)
         do {
             try await relay.tick(l)
-            ticked = l
-            save()
             return nil
         } catch let e as MacHTTPError where e.code == "not_reachable" {
             return "This workspace cannot use this Mac now (the relay admin or the workspace turned it off)."
@@ -447,11 +548,22 @@ final class MacLink {
             c.seal = MS.b64urlEncode(st.seal)
             c.sealCreated = st.createdMs
         }
+        // ticked first: code B would let the workspace count this Mac as checked although nothing is ticked
+        if await addTick(ws) != nil {
+            guard rounds[ws]?.id == r.id else { return false }
+            r.state = .failed("relay")
+            rounds[ws] = r
+            onChange()
+            return false
+        }
+        guard rounds[ws]?.id == r.id else {  // the check was ended or started anew while the relay answered
+            if checked[ws] == nil { await untick(ws) }
+            return false
+        }
         checked[ws] = c
         r.state = .showB
         rounds[ws] = r
         save()
-        _ = await setTicked(ticked + [ws])
         return true
     }
 
@@ -532,8 +644,21 @@ final class MacLink {
             }
             return
         }
-        await take(req)
+        // on its own, so the stream is read on while a card is open: a cancel, another workspace's request and a
+        // session's end come through (ORCH-4851)
+        if inOrder.contains(action) {
+            let before = sessionWork
+            sessionWork = Task { [weak self] in
+                await before?.value
+                await self?.take(req)
+            }
+        } else {
+            Task { [weak self] in await self?.take(req) }
+        }
     }
+
+    /// Steps and reads of a session run in the order they came; its end never waits for them.
+    private let inOrder: Set<String> = ["mac.control", "mac.screen_read"]
 
     private func take(_ r: MacRequest) async {
         // every text a card or Activity shows must be plain: refused otherwise, never shown in another form
@@ -544,7 +669,7 @@ final class MacLink {
             await answer(r, status: "refused", decided: "rule", reason: "bad_args", line: line)
             return
         }
-        let t = macTarget(action: r.action, args: r.args, folders: settings.folders)
+        let t = macTarget(action: r.action, args: r.args, folders: settings.folders, putPath: putPath)
         var line = MacActivity(at: now(), ws: r.ws, wsName: r.wsName, ticket: r.ticket, ticketTitle: r.ticketTitle, action: r.action,
                                what: t.what, outcome: "", decided: "")
         if cancelled.removeValue(forKey: r.ws + " " + r.id) != nil {
@@ -554,7 +679,7 @@ final class MacLink {
         }
         if r.action == "mac.session" { await takeSession(r, line: line); return }
         if macSessionActions.contains(r.action) { await takeInSession(r, line: line); return }
-        let c = checked[r.ws]!
+        guard let c = checked[r.ws] else { return }  // signed out since it came
         let runKey = r.ws + " " + r.run
         let decision = macDecide(action: r.action, settings: settings, grants: grants, ws: r.ws, wsKey: c.short, ticket: r.ticket,
                                  target: t.target, host: t.host, runRead: runRead.contains(runKey), now: now())
@@ -562,7 +687,7 @@ final class MacLink {
             await answer(r, status: "refused", decided: decided, reason: reason, line: line)
             return
         }
-        if let why = limits.take(ws: r.ws, now: now(), openCards: cards.count, wantsCard: decision == .ask) {
+        if let why = limits.take(ws: r.ws, now: now(), openCards: asking.count, wantsCard: decision == .ask) {
             files.write("limits.json", limits)
             line.reason = why
             await answer(r, status: "refused", decided: "rule", reason: why, line: line)
@@ -572,12 +697,20 @@ final class MacLink {
         var decided = "rule"
         if case let .allow(d) = decision { decided = d }
         if decision == .ask {
+            asking.insert(r.id)
             let preview = r.action == "mac.screenshot" ? await actions?.preview(r) : nil
             let ask = MacAsk(request: r.id, ws: r.ws, wsName: c.name, wsShort: c.short, nameChanged: !c.nameNow.isEmpty, ticket: r.ticket,
                              ticketTitle: r.ticketTitle, action: r.action, what: t.what,
-                             canAlways: !r.ticket.isEmpty && r.action != "mac.clipboard_set", preview: preview,
-                             text: r.action == "mac.clipboard_set" ? (r.args["text"]?.string ?? "") : "")
+                             canAlways: !r.ticket.isEmpty && r.action != "mac.clipboard_set" && !(r.action == "mac.open_file" && t.target.isEmpty),
+                             preview: preview, text: r.action == "mac.clipboard_set" ? (r.args["text"]?.string ?? "") : "",
+                             opens: r.action == "mac.open_file" ? macOpens(r.args) : "")
             let a = await askCard(ask, ws: r.ws)
+            asking.remove(r.id)
+            // the card may have waited minutes: what the person turned off meanwhile stays off
+            if a == .once || a == .always, let why = noLonger(r, key: c.key) {
+                await answer(r, status: "refused", decided: "off", reason: why, line: line)
+                return
+            }
             switch a {
             case .once: decided = "once"
             case .always:
@@ -614,9 +747,19 @@ final class MacLink {
         await answer(r, status: result.status, decided: decided, reason: result.reason, line: line, result: result)
     }
 
+    /// Why a request may not run any more after its card was answered (nil: it may).
+    private func noLonger(_ r: MacRequest, key: String) -> String? {
+        guard signedIn, settings.on, usable(r.ws), checked[r.ws]?.key == key,
+              let f = macFeature(for: r.action), settings.rule(f) != .off else { return "off" }
+        return nil
+    }
+
     /// Show a card and wait for the person (at most 5 minutes, then expired).
     private func askCard(_ ask: MacAsk, ws: String) async -> MacAnswer {
-        await withCheckedContinuation { (k: CheckedContinuation<MacAnswer, Never>) in
+        // the cancel came while the card was made ready (a screenshot is taken first)
+        if cancelled.removeValue(forKey: ws + " " + ask.request) != nil { return .cancelled }
+        guard signedIn else { return .cancelled }
+        return await withCheckedContinuation { (k: CheckedContinuation<MacAnswer, Never>) in
             var finished = false
             let id = ask.request
             let done: (MacAnswer) -> Void = { [weak self] a in
@@ -667,7 +810,7 @@ final class MacLink {
         if !sys.trusted() { await refuse("rule", MacSessionRefusal.needsPermission.rawValue, line); return }
         let (busy, fits) = await MainActor.run { (session.busy, session.slot?.fits(ws: r.ws, ask, now: macMono()) ?? false) }
         if busy { await refuse("rule", "session_busy", line); return }
-        if let why = limits.take(ws: r.ws, now: now(), openCards: cards.count, wantsCard: !fits) {
+        if let why = limits.take(ws: r.ws, now: now(), openCards: asking.count, wantsCard: !fits) {
             files.write("limits.json", limits)
             line.reason = why
             await refuse("rule", why, line)
@@ -678,9 +821,11 @@ final class MacLink {
         if !fits {
             let card = MacAsk(request: r.id, ws: r.ws, wsName: c.name, wsShort: c.short, nameChanged: !c.nameNow.isEmpty, ticket: r.ticket,
                               ticketTitle: r.ticketTitle, action: r.action, what: line.what, canAlways: false, preview: nil, session: ask)
+            asking.insert(r.id)
             sessionCards.insert(r.id)
             let said = await askCard(card, ws: r.ws)
             sessionCards.remove(r.id)
+            asking.remove(r.id)
             switch said {
             case .once, .always: decided = "once"
             case .no:
@@ -694,21 +839,24 @@ final class MacLink {
             }
         }
         // the Mac may have changed while the card waited: check again, then start
+        var why = "session_busy"
         let started: MacSession? = await MainActor.run {
             guard !self.session.busy, !self.sys.screenClosed(), self.sys.trusted(), self.settings.on, self.usable(r.ws),
                   let f = macFeature(for: "mac.session"), self.settings.rule(f) != .off else { return nil }
             let s = MacSession(sid: MacCrypto.newId("ms_"), ws: r.ws, wsName: c.name, ticket: r.ticket, ticketTitle: r.ticketTitle,
                                run: r.run, apps: ask.apps, sites: ask.sites, marker: macNewMarker(),
                                ends: macMono() + Double(ask.minutes * 60))
-            guard self.sys.beginWatch(self) else { return nil }
+            // Finder, a terminal, … in front: it would end the session at once, so say that instead (ORCH-4851)
+            guard !macIsNeverListed(self.sys.frontBundle()) else { why = "front_never_listed"; return nil }
+            guard self.sys.beginWatch(self) else { why = "no_listener"; return nil }
             self.sys.keepClipboard(self)
             self.session.start(s, now: macMono())
             self.session.front(bundle: self.sys.frontBundle(), now: macMono())
-            guard self.session.running != nil else { return nil }  // a never-listed app was in front
+            guard self.session.running != nil else { why = "front_never_listed"; return nil }  // it came just now
             self.showSession(s)
             return s
         }
-        guard let s = started else { await refuse("rule", "session_busy", line); return }
+        guard let s = started else { line.reason = why; await refuse("rule", why, line); return }
         let endsMs = Int64((now() + Double(ask.minutes * 60)) * 1000)
         let json = "{\"sid\":\(MacCrypto.jstr(s.sid)),\"ends_ms\":\(endsMs),\"apps\":[\(s.apps.map(MacCrypto.jstr).joined(separator: ","))],"
             + "\"sites\":[\(s.sites.map(MacCrypto.jstr).joined(separator: ","))]}"
@@ -791,24 +939,34 @@ final class MacLink {
     /// Sign (and seal) the answer, send it, write the Activity line.
     private func answer(_ r: MacRequest, status: String, decided: String, reason: String, line: MacActivity, result: MacActionResult? = nil) async {
         var l = line
-        l.outcome = status
         if l.decided.isEmpty { l.decided = decided }
         if l.reason.isEmpty { l.reason = reason }
+        // a file is uploaded before Activity says how it ended: without it the workspace gets nothing (ORCH-4851)
+        var status = status, reason = reason, result = result
+        let id = MacCrypto.newId("ma_")
+        var uploaded: String?
+        if let big = result, status == "done" || status == "failed", big.json.count + big.file.count + 4 > MacCrypto.inlineMax {
+            switch await upload(r, id: id, big) {
+            case .sent(let part): uploaded = part
+            case .noKey: break
+            case .failed:
+                status = "failed"
+                reason = "upload_failed"
+                l.reason = reason
+                result = .failed(reason)
+            }
+        }
+        l.outcome = status
         files.log(l)
         onChange()
         guard let d = relay.device, let c = checked[r.ws] else { return }
-        let id = MacCrypto.newId("ma_")
-        var sealedJSON = ""
-        if let result, status == "done" || status == "failed" {
+        var sealedJSON = uploaded ?? ""
+        if sealedJSON.isEmpty, let result, status == "done" || status == "failed" {
             guard let seal = MS.b64urlDecodeStrict(c.seal), MacCrypto.isUncompressedOnCurve(seal) else { return }
             let plain = MacCrypto.frame(json: result.json, file: result.file)
             guard let sealed = try? MacCrypto.seal(plain, to: seal, info: MacCrypto.info(direction: "res", id: id, from: d.device, to: r.ws, action: r.action)) else { return }
-            if plain.count <= MacCrypto.inlineMax {
-                sealedJSON = "{\"inline\":\(MacCrypto.jstr(MS.b64urlEncode(sealed)))}"
-            } else {
-                guard let up = try? await relay.upload(sealed), let b = up["blob_id"] as? String else { return }
-                sealedJSON = "{\"blob_id\":\(MacCrypto.jstr(b)),\"size\":\(sealed.count),\"sha256\":\(MacCrypto.jstr(MacCrypto.hex(MacCrypto.sha256(sealed))))}"
-            }
+            guard plain.count <= MacCrypto.inlineMax else { return }
+            sealedJSON = "{\"inline\":\(MacCrypto.jstr(MS.b64urlEncode(sealed)))}"
         }
         let word = reason.lowercased().filter { ($0 >= "a" && $0 <= "z") || $0 == "_" }.prefix(40)
         var signed = "{\"v\":1,\"id\":\(MacCrypto.jstr(id)),\"from\":\(MacCrypto.jstr(d.device)),\"to\":\(MacCrypto.jstr(r.ws)),"
@@ -819,6 +977,17 @@ final class MacLink {
         signed += "}"
         guard let env = try? MacCrypto.envelopeV2(signed: Array(signed.utf8), purpose: "msg", key: try relay.keys.signKey()) else { return }
         try? await relay.post(envelope: env)
+    }
+
+    private enum Uploaded { case sent(String), failed, noKey }
+
+    /// Seal a result with a file and hand it to the relay (tried a few times): the `sealed` part of the answer.
+    private func upload(_ r: MacRequest, id: String, _ result: MacActionResult) async -> Uploaded {
+        guard let d = relay.device, let c = checked[r.ws], let seal = MS.b64urlDecodeStrict(c.seal), MacCrypto.isUncompressedOnCurve(seal),
+              let sealed = try? MacCrypto.seal(MacCrypto.frame(json: result.json, file: result.file), to: seal,
+                                               info: MacCrypto.info(direction: "res", id: id, from: d.device, to: r.ws, action: r.action)) else { return .noKey }
+        guard let up = try? await relay.upload(sealed), let b = up["blob_id"] as? String else { return .failed }
+        return .sent("{\"blob_id\":\(MacCrypto.jstr(b)),\"size\":\(sealed.count),\"sha256\":\(MacCrypto.jstr(MacCrypto.hex(MacCrypto.sha256(sealed))))}")
     }
 
     /// The UI's card buttons call this (or the card's own timer).
