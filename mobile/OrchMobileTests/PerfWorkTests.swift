@@ -346,6 +346,16 @@ final class PerfWorkTests: XCTestCase {
         XCTAssertNotNil(again.v2.notes["m_live1"])
         again.persistSnapshotNow(); LocalSnapshotStore.flush(at: url)
         print("PERF3300 tickets_kept=\(again.v2.tickets.count) lines=\(again.v2.old?.count ?? 0) file_kb=\(((try? Data(contentsOf: url))?.count ?? 0) / 1024)")
+        // every start after that one reads the small file
+        var later: AppModel?
+        let next = await mainMs("next_start") {
+            later = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
+                             speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+            await later!.restored()
+        }
+        XCTAssertEqual(later?.v2.tickets.count, 200); XCTAssertEqual(later?.v2.old?.count, 3100)
+        XCTAssertNotNil(later?.v2.notes["m_live1"])
+        XCTAssertLessThan(next, 400, "next start")
         XCTAssertEqual(again.v2.tickets.count, 200, "the 100 open tickets and the newest 100 finished ones")
         XCTAssertEqual(again.v2.old?.count, 3100, "a line of every other one, for search and open")
         // CPU time of the main thread, about three times what the CI Macs needed (numbers in the pull request)
