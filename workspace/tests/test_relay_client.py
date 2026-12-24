@@ -4065,7 +4065,8 @@ def test_a_refresh_waits_out_a_file_another_one_reads(proj, run, rel, monkeypatc
     real, left = os.replace, [2]
 
     def busy(src, dst, **kw):
-        if os.path.basename(str(dst)) == name and left[0]:
+        # the file in its place, not the copy prepared in .orch/tmp-refresh
+        if os.path.basename(str(dst)) == name and "tmp-refresh" not in str(dst) and left[0]:
             left[0] -= 1
             raise PermissionError(13, "The process cannot access the file", str(dst))
         return real(src, dst, **kw)
