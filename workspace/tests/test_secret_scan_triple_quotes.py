@@ -1,0 +1,98 @@
+"""ORCH-5604: a password or key written in three quotes on the line of its name (TOML's multi-line string,
+Python's, the same in a .env or a note) passed every door: three quotes were read as "no value". A text in
+three quotes after a secret name is judged as the value it holds, closed on its line, left open, or with the
+value on the next line. A docstring, an empty text and an empty pair of quotes stay no value. Secret-looking
+values are built at run time, so the repo holds no token-shaped literal."""
+
+from __future__ import annotations
+
+import pytest
+
+from orch import secretscan
+from orch.errors import Refused
+
+PASSWORD = "Kx9" + "mQ2vLp8" + "z"  # a made-up password: 11 letters and digits
+RANDOM = "q7Rz" + "M2xKp9" + "Wd4Lt" + "8Yb3Nc"  # a made-up key: 21 random characters
+D3, S3 = '"' * 3, "'" * 3
+
+ON_THE_LINE = [
+    f"password = {D3}{PASSWORD}{D3}",
+    f"password = {S3}{PASSWORD}{S3}",
+    f"api_key = {D3}{RANDOM}{D3}",
+    f"token = {D3}{RANDOM}{D3}",
+    f"token = {S3}{RANDOM}{S3}",
+    f"password: {D3}{PASSWORD}{D3}",
+    f"DB_PASSWORD={D3}{PASSWORD}{D3}",
+    f"password = {D3}{PASSWORD}",  # the block opens with the value, and closes further down
+    f"password = r{D3}{PASSWORD}{D3}",
+]
+ON_THE_NEXT_LINE = [
+    f"password = {D3}\n{PASSWORD}\n{D3}",
+    f"password = {S3}\n{PASSWORD}\n{S3}",
+    f"api_key = {D3}\n{RANDOM}\n{D3}",
+    f"token = {D3}\\\n    {RANDOM}{D3}",  # TOML: a backslash ends the first line
+    f"password = {D3}\r\n{PASSWORD}\r\n{D3}",
+    f"password: {D3}\n{PASSWORD}\n{D3}",
+]
+FILE_NAMES = ["config.toml", "notes.md", "notes.txt", ".env", ".env.example"]
+
+
+def shape(text: str, **kw) -> list[dict]:
+    return secretscan.find(text, None, strict=False, shape=True, **kw)
+
+
+@pytest.mark.parametrize("text", ON_THE_LINE + ON_THE_NEXT_LINE)
+def test_a_value_in_three_quotes_is_refused_in_a_text(tmp_path, text):
+    assert shape(text), text
+    with pytest.raises(Refused):
+        secretscan.refuse_if_secret_in(tmp_path, {"text": text}, "message")  # a relay send, a ticket write
+
+
+@pytest.mark.parametrize("name", FILE_NAMES)
+@pytest.mark.parametrize("text", ON_THE_LINE + ON_THE_NEXT_LINE)
+def test_a_value_in_three_quotes_is_refused_in_a_file(tmp_path, name, text):
+    with pytest.raises(Refused):
+        secretscan.refuse_if_secret(("# settings\n" + text + "\n").encode(), f"file {name}", tmp_path)
+
+
+@pytest.mark.parametrize("text", [ON_THE_LINE[0], ON_THE_LINE[2], ON_THE_NEXT_LINE[0], ON_THE_NEXT_LINE[2]])
+def test_a_value_in_three_quotes_stays_refused_in_a_python_file(tmp_path, text):
+    with pytest.raises(Refused):
+        secretscan.refuse_if_secret((text + "\n").encode(), "file settings.py", tmp_path)
+
+
+def test_the_value_on_the_next_line_is_reported_on_its_own_line():
+    assert shape(f"# settings\npassword = {D3}\n{PASSWORD}\n{D3}") == [{"kind": "secret-value", "line": 3}]
+    assert shape(f"# settings\npassword = {D3}{PASSWORD}{D3}") == [{"kind": "secret-value", "line": 2}]
+
+
+NO_VALUE = [
+    f"{D3}Return the token of this session.{D3}",  # a docstring that stands alone
+    f"def set_password(password, token=None):\n    {D3}Set the password.{D3}\n    return None",
+    f"def token():\n    {D3}\n    Return the token.\n    {D3}",
+    f"class Token:\n    {D3}A token.{D3}",
+    f"    {D3}Read the password from the keychain.\n\n    Never from a file.\n    {D3}",
+    'password: ""',  # an empty pair of quotes
+    "password = ''",
+    f"password = {D3}{D3}",  # an empty text in three quotes
+    f"password = {D3}\n{D3}",
+    f"password = {D3}\n\n{D3}",
+    f"password = {D3}${{DB_PASSWORD}}{D3}",  # a reference
+    f"token = {D3}\n$API_TOKEN\n{D3}",
+    f"token = f{D3}{{token}}{D3}",
+    f"description = {D3}\nA note on how the sign-in works.\n{D3}",  # no secret name: any text
+    f"text = {D3}{PASSWORD}{D3}",
+]
+
+
+@pytest.mark.parametrize("text", NO_VALUE)
+def test_a_docstring_an_empty_text_and_a_reference_stay_unrefused(tmp_path, text):
+    assert not shape(text), text
+    secretscan.refuse_if_secret_in(tmp_path, {"text": text}, "message")
+    for name in FILE_NAMES:
+        secretscan.refuse_if_secret((text + "\n").encode(), f"file {name}", tmp_path)
+
+
+def test_the_same_value_in_one_pair_of_quotes_is_refused_as_before(tmp_path):
+    with pytest.raises(Refused):
+        secretscan.refuse_if_secret_in(tmp_path, {"text": f'password = "{PASSWORD}"'}, "message")

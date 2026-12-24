@@ -900,6 +900,10 @@ def _plain_link(v: str) -> bool:
 def _value_shape(value: str) -> bool:
     """Does the text after a secret name's separator have the shape of a value (see _REF)?"""
     v = value.strip()
+    if (m := _TRIPLE.match(v)) is not None:
+        # password = """hunter2""": a text in three quotes (TOML, Python) is the value it holds, closed on
+        # its line or not (ORCH-5604). An empty one, or one that opens a block, holds none on this line.
+        return not _names_a_value(v[m.end() :].split(m.group(1), 1)[0].strip().rstrip("\\"))
     if (q := _quoted(v)) is not None:
         if not q[0] and _DOUBLED.match(v) is not None:
             return _value_shape(v[2:])  # ""hunter2"": the shell joins it to hunter2 (ORCH-2571)
@@ -985,8 +989,15 @@ def _dummy_cookie(value: str) -> bool:
     return seen
 
 
-# an empty pair of quotes with a word right after it (not a third quote: a docstring)
+# an empty pair of quotes with a word right after it (not a third quote: that is _TRIPLE)
 _DOUBLED = re.compile(r"""(["'])\1(?=[^\s,;:)\]}+"'`])""")
+# ORCH-5604: three quotes open a text (TOML's multi-line string, Python's), with Python's prefix letters
+_TRIPLE = re.compile(r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})""")
+# a name, its separator and three quotes that open a block at the end of the line: the value is below
+_TRIPLE_OPEN = re.compile(
+    r"""(?<![\w.-])([\w.-]++)["'`\]]*+\s*+(?:=>|:=|[?+]?=|:)\s*+"""
+    r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})[ \t\r\\]*+\Z"""
+)
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
 
 
@@ -1050,6 +1061,8 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
     if _REF_AT.match(t, start) is not None:  # $(cat .token), <secret from the portal>: the whole reference
         value = t[start:]
     if _DOUBLED.match(t, start) is not None:  # an empty pair before the value: it goes on after the pair
+        value = t[start:]
+    if _TRIPLE.match(t, start) is not None:  # three quotes: the value is the text they hold (ORCH-5604)
         value = t[start:]
     words_after = value.split()
     if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
@@ -1561,6 +1574,17 @@ def find(
         if nxt and not nxt.startswith(("```", "~~~")) and _LABEL_LINE.fullmatch(raw) is not None:
             if line_hit(raw.rstrip() + " " + nxt):
                 found[(n + 1, "secret-value")] = None
+    # ORCH-5604: three quotes that open a block after a secret name (`password = """`), the value on the
+    # next line: read as one closed text on the name's line, reported on the value's line
+    for n, raw in enumerate(lines[:-1], 1) if code or shape else ():
+        if (n, "secret-value") in found or (n + 1, "secret-value") in found or {n, n + 1} & flagged:
+            continue
+        o = _TRIPLE_OPEN.search(raw)
+        if o is None or not phone_view.secret_name(o.group(1)):
+            continue
+        held = lines[n].split(o.group(2), 1)[0].strip()
+        if held and line_hit(raw[: o.end(2)] + held + o.group(2), FENCED if n in fenced else code):
+            found[(n + 1, "secret-value")] = None
     # the value on the next line (ORCH-2499), read as one line, reported on the value's line; in a web page
     # the script code at the end of one line and at the start of the next (a tag may stand before or after it)
     if code or scripts:
