@@ -278,6 +278,31 @@ fn one_workspace(c: &rusqlite::Connection, workspace: &str) -> ApiResult<()> {
     }
     Ok(())
 }
+
+/// The same rule for an app that the admin hands to `dest` (ORCH-5603). A workspace that may start apps may
+/// also get one. Any other workspace may get the last app there is: afterwards it is the only one with apps.
+/// One of several stays refused, and so does a move while another workspace's deploy is still running (its
+/// app would land beside the moved one).
+fn one_workspace_after_move(st: &State, app: &str, dest: &str) -> ApiResult<()> {
+    let c = st.db.lock().unwrap();
+    if one_workspace(&c, dest).is_ok() {
+        return Ok(());
+    }
+    let others: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM apps WHERE stack!='static' AND workspace!=?1 AND name!=?2)",
+        [dest, app],
+        |r| r.get(0),
+    )?;
+    if others {
+        return Err(ApiError::forbidden(ONE_WORKSPACE));
+    }
+    if st.deploys.lock().unwrap().iter().any(|id| id != dest) {
+        return Err(ApiError::conflict(
+            "Another workspace's deploy is still running. Try again when it is done.",
+        ));
+    }
+    Ok(())
+}
 const ONE_WORKSPACE: &str = "This server runs apps for one workspace only, and another workspace has them. Ask the person who runs the server.";
 
 /// The workspace's app count (ORCH-4008): a new app name past `workspace_max_apps` is refused. Checked
@@ -1230,9 +1255,11 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
             "That workspace may not have apps. Give it the apps right first.",
         ));
     }
-    // a moved app is not restarted: refuse here what a start would refuse
+    // one more app for the new workspace: the same limit as a deploy (ORCH-5603)
+    app_quota(st, &dest, &a.name)?;
+    // a moved app is not restarted: refuse here what a start would refuse once it is there
     if a.stack != "static" {
-        one_workspace(&st.db.lock().unwrap(), &dest.id)?;
+        one_workspace_after_move(st, &a.name, &dest.id)?;
     }
     // the same rule as a deploy: an app open to everyone on the internet needs the public right
     if a.reach != "private" && a.public && !dest.rights.public {
