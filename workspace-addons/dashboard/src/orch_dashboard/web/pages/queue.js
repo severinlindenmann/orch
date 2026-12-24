@@ -286,6 +286,13 @@ async function queueDo(op, args, said, undo) {
   queueLoad(true);
   return r;
 }
+// A start from a row's menu (ORCH-5518): one notice, and Take over when another session holds the ticket (pages/start.js).
+async function queueStart(args, said) {
+  const tell = r => { window.orch.toast(r.ok ? said : r.text || 'That did not work. Try again.', r.ok ? 'ok' : 'error'); queueLoad(true); return r.ok ? r : null; };
+  const r = await startDirect(args, tell);
+  if (r.told) { queueLoad(true); return null; }
+  return tell(r);
+}
 const qRev = id => ticketOf(id)?.revision ?? queueFind(qUi.data || {}, id)?.revision;
 const qPatch = (id, data) => actRetry('ticket.patch', () => ({ticket:id, data, if_revision:qRev(id)}), () => !!ticketOf(id));
 const qPrio = (id, p) => actRetry('ticket.edit', () => ({ticket:id, priority:p, if_revision:qRev(id)}), () => !!ticketOf(id));
@@ -359,17 +366,17 @@ async function queueWaitAgain(id, back) {
 }
 async function queueRowAct(act0, id, arg) {
   const d = qUi.data || {}, x = queueFind(d, id) || {id};
-  if (act0 === 'start' || act0 === 'resume') return queueDo('run.start', {ticket:id}, qQuote(x) + ' started.');
+  if (act0 === 'start' || act0 === 'resume') return queueStart({ticket:id}, qQuote(x) + ' started.');
   if (act0 === 'first') {
     if (x.source === 'line') { const was = x.priority; const r = await qPrio(id, 'high'); if (r.ok) window.orch.toast(qQuote(x) + ' is first in line: it starts when a helper is free.', 'ok', () => { qPrio(id, was).then(() => queueLoad(true)); }); else window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); }
-    return queueDo('run.start', {ticket:id, priority:'high'}, qQuote(x) + ' is first in line. Every helper is busy: it starts when one is free.');
+    return queueStart({ticket:id, priority:'high'}, qQuote(x) + ' is first in line. Every helper is busy: it starts when one is free.');
   }
   if (act0 === 'prio') { const was = x.priority; if (was === arg) return; const r = await qPrio(id, arg);
     if (!r.ok) { window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); }
     window.orch.toast(qQuote(x) + ' is ' + arg + ' priority now.', 'ok', () => { qPrio(id, was).then(() => queueLoad(true)); }); return queueLoad(true); }
   if (act0 === 'nowait') return queueDo('ticket.wait', {ticket:id, clear:true}, qQuote(x) + ' no longer waits. It is in To do and starts in line.');
   if (act0 === 'nowait-start') { const r = await act('ticket.wait', {ticket:id, clear:true}); if (!r.ok) { window.orch.toast(r.text || 'That did not work.', 'error'); return queueLoad(true); }
-    return queueDo('run.start', {ticket:id}, qQuote(x) + ' no longer waits and starts now.'); }
+    return queueStart({ticket:id}, qQuote(x) + ' no longer waits and starts now.'); }
   if (act0 === 'todo') {
     const r = await qPatch(id, {status:'ready'});
     if (r.ok) window.orch.toast(qQuote(ticketOf(id) || x) + ' is in To do now. What waits for it starts after it.', 'ok', () => { qPatch(id, {status:'open'}).then(() => queueLoad(true)); });
