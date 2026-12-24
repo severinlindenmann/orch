@@ -1,5 +1,7 @@
 """ORCH-4520: the Queue tab's data (queueview.build, a pure function of the facts gather reads) and its ops."""
 
+import json
+
 import pytest
 
 from orch_dashboard import queueview
@@ -146,6 +148,43 @@ def test_a_waiting_ticket_joins_when_the_one_it_follows_is_in_review():
     assert out["line"][0].get("at") is None
 
 
+def test_the_ticket_a_waiting_one_follows_has_its_name_never_an_id():
+    """ORCH-4959: it is in Backlog, waits for a pull request, is in Review, is gone, or is in another workspace."""
+
+    def wait(ref, **kw):
+        return {"status": "waiting", "waiting_on": {"kind": "ticket", "ref": ref, "on": "done", **kw}}
+
+    tickets = [
+        tk("t_back1", status="open", why_not="it is in Backlog"),
+        tk("t_pull1", status="waiting", waiting_on={"kind": "pr", "ref": "https://github.com/o/r/pull/7"}),
+        tk("t_a1", **wait("t_back1")),
+        tk("t_a2", **wait("ORCH-pull1")),
+        tk("t_a3", **wait("t_seen1")),
+        tk("t_a4", **wait("t_gone1")),
+        tk("t_a5", **wait("ORCH-back1", workspace="ws_abcdef0123")),
+    ]
+    others = [{"id": "t_seen1", "key": "ORCH-9", "title": "In Review"}]
+    out = queueview.build(facts(tickets=tickets, others=others))
+    assert [(a["on"], a["on_title"]) for a in out["after"]] == [
+        ("t_back1", "Ticket t_back1"),
+        ("t_pull1", "Ticket t_pull1"),
+        ("t_seen1", "In Review"),
+        (None, ""),
+        (None, "ORCH-back1"),
+    ]
+
+
+def test_gather_names_a_ticket_in_review_that_another_one_waits_for(ws):
+    from orch import tickets as core
+
+    first = core.create(ws, "Write the text", by="human:Test")
+    second = core.create(ws, "Send the text", by="human:Test")
+    core.patch(ws, first["id"], first["revision"], json.dumps({"status": "review"}), "human:Test")
+    core.wait(ws, second["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
+    out = queueview.load_queue(ws)
+    assert [(a["on"], a["on_title"]) for a in out["after"]] == [(first["id"], "Write the text")]
+
+
 def test_picks_wait_while_start_by_themselves_is_off_or_held_and_quiet_helpers_need_you():
     tickets = [tk("t_pick1"), tk("t_run1", status="active")]
     running = [{"id": "t_run1", "state": "quiet", "since": iso(25), "started_at": iso(60)}]
@@ -265,3 +304,125 @@ def test_a_waiting_row_says_how_to_set_all_its_waits_again(head, waits, back):
     out = queueview.build(facts(tickets=[tk("t_wait1", status="waiting", waiting_on=head, waits=waits)]))
     (row,) = out["after"] + out["timed"]
     assert row["put_back"] == back
+
+
+PULL = "https://github.com/o/r/pull/"
+
+
+def wt(tid, reason, **on):
+    return tk(tid, status="waiting", reason=reason, waiting_on=on)
+
+
+def test_every_open_ticket_has_exactly_one_place():
+    """ORCH-4982: tickets for the computer, sub-tickets, a pull request, in Review or without a helper were nowhere."""
+    tickets = [
+        tk("t_run1", status="active"),
+        tk("t_own1", status="active", by="own"),
+        tk("t_gone1", status="active"),
+        tk("t_hold1", status="active", by="person"),
+        tk("t_rest1", status="active", paused=True),
+        tk("t_built1", built=True),
+        tk("t_built2", built=True, status="review"),
+        tk("t_built3", built=True, status="active"),
+        tk("t_mine1", built=True),  # built, and a person pressed Start on it
+        tk("t_fail1", trouble="checks"),
+        tk("t_pick1"),
+        tk("t_late1"),  # To do, not in line yet
+        tk("t_stop1", why_not="a person stopped its helper"),
+        tk("t_back1", status="open", why_not="a person holds it"),
+        tk("t_rev1", status="review"),
+        tk("t_rev2", status="review", trouble="conflict"),
+        tk("t_ask1", status="active", question="q1"),
+        wt("t_after1", "ticket", kind="ticket", ref="t_back1", on="review"),
+        wt("t_time1", "time", kind="time", until="2027-01-15T08:00:00Z"),
+        wt("t_busy1", "computer", kind="external", ref="load_per_core 1.2", hold="x"),
+        wt("t_limit1", "other", kind="external", ref="5 hours 100%", hold="x"),
+        wt("t_kids1", "tickets", kind="tickets", ref="t_kids1"),
+        wt("t_pull1", "pr", kind="pr", ref=PULL + "7"),
+        wt("t_shop1", "other", kind="external", ref="the shop calls back"),
+        wt("t_fail2", "start", kind="external", ref="no", start=True),
+        tk("t_block1", status="blocked"),
+    ]
+    out = queueview.build(
+        facts(
+            tickets=tickets,
+            running=[{"id": "t_run1", "state": "working"}],
+            line=[{"id": "t_mine1", "priority": "normal", "by_hand": True}],
+            picks=[{"id": x} for x in ("t_built1", "t_fail1", "t_pick1")],
+        )
+    )
+
+    def ids(k):
+        return [x["id"] for x in out[k]]
+
+    assert ids("running") == ["t_run1", "t_own1"] and out["running"][1]["state"] == "own"
+    assert ids("built") == ["t_built1", "t_built2", "t_built3"]
+    assert [(x["id"], x["place"], x.get("trouble")) for x in out["line"]] == [
+        ("t_mine1", 1, None),
+        ("t_fail1", 2, "checks"),
+        ("t_pick1", 3, None),
+    ]
+    assert [(x["id"], x["why"]) for x in out["needs"]] == [
+        ("t_gone1", "gone"),
+        ("t_ask1", "question"),
+        ("t_fail2", "start"),
+    ]
+    assert [(x["id"], x["kind"]) for x in out["wont"]] == [
+        ("t_hold1", "person"),
+        ("t_rest1", "paused"),
+        ("t_late1", "other"),
+        ("t_stop1", "stopped"),
+    ]
+    waits = {x["id"]: x for x in out["waits"]}
+    assert {i: x["reason"] for i, x in waits.items()} == {
+        "t_rev1": "review",
+        "t_rev2": "pr",
+        "t_busy1": "computer",
+        "t_limit1": "other",
+        "t_kids1": "tickets",
+        "t_pull1": "pr",
+        "t_shop1": "other",
+        "t_block1": "other",
+    }
+    assert waits["t_pull1"]["number"] == 7 and waits["t_shop1"]["what"] == "the shop calls back"
+    assert "what" not in waits["t_limit1"] and "what" not in waits["t_busy1"]  # never a hold's raw numbers
+    assert out["after"][0]["on_backlog"] is True
+    assert out["next"]["id"] == "t_mine1"
+    groups = ("running", "built", "line", "after", "timed", "needs", "wont", "waits")
+    placed = [i for k in groups for i in ids(k)]
+    assert len(placed) == len(set(placed)) and out["backlog"] == 1
+    assert {*placed, "t_back1"} == {t["id"] for t in tickets}
+
+
+def test_a_built_ticket_orch_would_start_still_takes_a_helper_in_the_times():
+    tickets = [tk("t_run1", status="active", estimate=30.0), tk("t_built1", built=True), tk("t_pick1")]
+    f = facts(
+        settings={"dispatcher": True, "auto_max": 1, "live_max": None},
+        target={"target": 1, "held": None},
+        running=[{"id": "t_run1", "state": "working", "started_at": iso(0)}],
+        picks=[{"id": "t_built1"}, {"id": "t_pick1"}],
+        tickets=tickets,
+    )
+    (row,) = queueview.build(f)["line"]
+    assert row["id"] == "t_pick1" and row["place"] == 1 and row.get("at") is None
+
+
+def test_gather_reads_where_a_ticket_stands_from_core(ws):
+    from orch import tickets as core
+
+    def new(title, **data):
+        t = core.create(ws, title, by="human:Test")
+        core.patch(ws, t["id"], t["revision"], json.dumps(data), "human:Test")
+        return t["id"]
+
+    shop = core.create(ws, "Waits for the shop", by="human:Test")["id"]
+    core.wait(ws, shop, None, "external:the shop", "human:Test")
+    seen = new("Look at this", status="review")
+    gone = new("Its helper is gone", status="active")
+    out = queueview.load_queue(ws)
+    assert {x["id"]: x["reason"] for x in out["waits"] if x["id"] in (shop, seen)} == {
+        shop: "other",
+        seen: "review",
+    }
+    assert [x["why"] for x in out["needs"] if x["id"] == gone] == ["gone"]
+    assert out["merge_queue"] is False

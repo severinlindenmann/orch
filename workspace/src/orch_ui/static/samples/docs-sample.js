@@ -351,7 +351,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "orch refuses evidence that contains a password or key, and refuses a question that asks you for one.",
-    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself."
+    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself.",
+    "Every helper reads the rules of this workspace first: its services, people and style. Once a week a helper checks the lines nobody looked at for 4 weeks."
    ],
    "related": [
     "questions",
@@ -385,6 +386,10 @@ window.DOCS_SAMPLE = {
      [
       ".orch/run/logs/",
       "what each helper run printed"
+     ],
+     [
+      ".orch/workspace-rules.md",
+      "the rules of this workspace (orch rules show)"
      ]
     ],
     "live": [
@@ -1937,10 +1942,14 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Stopped within 10 seconds, or a script failed?",
+     "text": "Did not start, or a script failed?",
      "branch": [
       {
-       "if": "Yes",
+       "if": "The helper did not start",
+       "then": "Tries again by itself, later each time; asks you only when that did not help"
+      },
+      {
+       "if": "A script failed",
        "then": "Asks you: Try again or Leave it"
       },
       {

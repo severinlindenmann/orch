@@ -2339,6 +2339,9 @@ def plan(
     """Resume or fresh, decided here once: resume only when the adapter can, this ticket has a session for
     this agent on this machine, and --fresh is not set. prepare: a prepare-only run (always fresh, the small
     model unless a person chose one, the prepare instructions)."""
+    from orch import workrules
+
+    workrules.refresh(root)  # ORCH-4724: a hand edit of the workspace's rules reaches this start
     ticket = tickets.load(root, tid)
     if ticket.get("general") is True:
         from orch import chat
@@ -2452,7 +2455,8 @@ def plan(
 
                 block = harness.start_text(root)
                 if block:
-                    text = f"{block[:6000]}\n\n{text}"
+                    room = 6000 + len(workrules.text(root))  # the rules take nothing from orch's own part
+                    text = f"{block[:room]}\n\n{text}"
             text += limits
         v.update(prompt=text, new_session=new_session)
         argv = adapters.render(name, "fresh", mode, v, root)
