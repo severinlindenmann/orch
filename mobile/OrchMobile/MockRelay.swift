@@ -52,6 +52,9 @@ actor MockRelay: RelayAPI {
     func setReviewResult(_ r: String?) { reviewResultOverride = r }
     func setAutoDeliver(_ v: Bool) { autoDeliver = v }
     func setOffline(_ v: Bool) { offline = v }
+    /// Test hook (ORCH-5517): a settings change equal to this one is slow and then refused; every other one is saved.
+    private var slowRefusedSettings: SettingsPatch?
+    func refuseSettingsSlowly(_ p: SettingsPatch?) { slowRefusedSettings = p }
     func setSpeechMode(_ m: SpeechMode) { speechMode = m }
     private(set) var speechRequests: [(id: String, lang: String?)] = []
     private var answered: [String: String] = [:]
@@ -1089,6 +1092,10 @@ actor MockRelay: RelayAPI {
     func updateSettings(_ p: SettingsPatch) async throws -> PhoneSettings {
         try await check()
         guard p.isValid else { throw Self.invalid("settings") }
+        if p == slowRefusedSettings {
+            try? await Task.sleep(for: latency * 3)
+            throw Self.invalid("settings")
+        }
         if let v = p.speak { phoneSettings.speak = v }
         if let v = p.swissGerman { phoneSettings.swissGerman = v }
         if let v = p.ttsCapUsd { phoneSettings.ttsCapUsd = v }

@@ -475,3 +475,75 @@ def test_update_turns_context_off_and_its_items_stay_on_disk_and_out_of_git(
     assert "seen.txt" in status and "addons/context" not in status
     assert git("add", "-A")[0] == 0
     assert "addons/context" not in git("ls-files")[1]
+
+
+# ---------------------------------------------------------------- a Built in add-on stays (ORCH-5452)
+
+BUILT_IN = sorted(
+    n for n in addons.MARKETPLACE if n not in addons.CORE_ADDONS and addons.tier_of(n)["tier"] == "built-in"
+)
+
+
+def _entry(name, source="built-in"):
+    return {"name": name, "source": source, "version": "0.1.0"}
+
+
+@pytest.mark.parametrize("verb", ["uninstall", "remove"])
+@pytest.mark.parametrize("name", BUILT_IN)
+def test_a_built_in_addon_is_never_uninstalled(proj, run, github, uv_calls, verb, name):  # noqa: F811
+    """Off here: `uninstall` and a second `remove` both refuse and say how to turn it off elsewhere."""
+    p = _write_registry([_entry(name)])
+    code, _, err = run("addon", verb, name)
+    assert code == 2, err
+    assert "you can turn it off, but not remove it" in err and f"orch addon remove {name}" in err
+    assert "off here already" in err
+    assert uv_calls == [] and [e["name"] for e in json.loads(p.read_text(encoding="utf-8"))] == [name]
+
+
+def test_a_built_in_addon_that_is_on_names_the_turn_off_command(proj, run, github, uv_calls, monkeypatch):  # noqa: F811
+    _write_registry([_entry("usage")])
+    monkeypatch.setattr(addons, "listed", lambda root: {"usage": {}})
+    code, _, err = run("addon", "uninstall", "usage")
+    assert code == 2 and "Turn it off here with: orch addon remove usage" in err, err
+    assert uv_calls == []
+
+
+@pytest.mark.parametrize("verb", ["uninstall", "remove"])
+def test_an_addon_from_orch_is_still_uninstalled(proj, run, github, uv_calls, verb):  # noqa: F811
+    _write_registry([_entry("usage"), _entry("factory")])
+    code, _, err = run("addon", verb, "factory")
+    assert code == 0, err
+    assert _withs(uv_calls[0]) == ["workspace-addons/usage"] and addons.installed_names() == ["usage"]
+
+
+@pytest.mark.parametrize("verb", ["uninstall", "remove"])
+def test_a_folder_addon_named_like_a_built_in_one_is_still_uninstalled(
+    proj,
+    run,  # noqa: F811
+    github,
+    uv_calls,  # noqa: F811
+    tmp_path,
+    verb,
+):
+    folder = make_addon(tmp_path / "mine", name="usage")
+    _write_registry([_entry("usage", str(folder))])
+    code, _, err = run("addon", verb, "usage")
+    assert code == 0, err
+    assert addons.registry() == []
+
+
+@pytest.mark.parametrize("verb", ["uninstall", "remove"])
+def test_a_built_in_addon_the_source_no_longer_ships_is_still_uninstalled(
+    proj,
+    run,  # noqa: F811
+    github,
+    uv_calls,  # noqa: F811
+    monkeypatch,
+    verb,
+):
+    """The running orch still lists it as Built in, the source it installs from has dropped it (ORCH-1369)."""
+    monkeypatch.setattr(addons, "_fetch_source_catalog", lambda r, at: frozenset({"dashboard"}))
+    _write_registry([_entry("dashboard"), _entry("usage")])
+    code, _, err = run("addon", verb, "usage")
+    assert code == 0, err
+    assert addons.installed_names() == ["dashboard"]

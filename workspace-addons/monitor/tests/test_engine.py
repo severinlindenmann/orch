@@ -20,12 +20,12 @@ def P(pid, ppid, name, age=1000.0, rss=1024.0):
     return Proc(pid, ppid, UID, rss, 5.0, age, name, name)
 
 
-def smp(t, mem_avail=8.0, free=100.0, procs=(), procs_ok=True):
+def smp(t, mem_avail=8.0, free=100.0, procs=(), procs_ok=True, cpu=20.0, load=1.0):
     return Sample(
         t=t,
         cores=4,
-        cpu_pct=20.0,
-        load=(1.0, 1.0, 1.0),
+        cpu_pct=cpu,
+        load=(load, load, load),
         memory_total_gb=16.0,
         memory_available_gb=mem_avail,
         pressure_level="normal",
@@ -75,6 +75,34 @@ def test_memory_pressure_holds_new_helpers_and_lifts_by_itself(env, monkeypatch)
     assert doc["holding"] == []
     monkeypatch.setattr("time.time", lambda: T0 + 7 * 60 + 1)
     assert cli.before_start(root) == {"go": True}
+
+
+def _start(env, monkeypatch, t, per_core):
+    monkeypatch.setattr("time.time", lambda: t + 1)
+    return cli.before_start(env["root"], load_now=per_core)
+
+
+def test_a_high_load_on_a_half_idle_processor_holds_no_start(env, monkeypatch):
+    """ORCH-4861: many short programs pushed the load over 1.0 per core while half the processor was idle."""
+    for i in range(8):
+        t = T0 + i * 60
+        doc = tick(env, t, load=8.0, cpu=45.0)  # 4 cores: 2.0 per core
+    assert doc["holding"] == []
+    assert _start(env, monkeypatch, t, 2.0) == {"go": True}
+
+
+def test_a_high_load_on_a_busy_processor_holds_until_the_processor_is_free(env, monkeypatch):
+    for i in range(5):
+        doc = tick(env, T0 + i * 60, load=8.0, cpu=95.0)
+    assert doc["holding"] == []  # not five minutes yet
+    doc = tick(env, T0 + 5 * 60, load=8.0, cpu=95.0)
+    assert [h["rule"] for h in doc["holding"]] == ["b-load-busy"]
+    assert _start(env, monkeypatch, T0 + 5 * 60, 2.0)["go"] is False
+    doc = tick(env, T0 + 6 * 60, load=8.0, cpu=60.0)  # under 70, not yet under the clear level 50
+    assert [h["rule"] for h in doc["holding"]] == ["b-load-busy"]
+    doc = tick(env, T0 + 7 * 60, load=8.0, cpu=40.0)  # the load average still lags behind
+    assert doc["holding"] == []
+    assert _start(env, monkeypatch, T0 + 7 * 60, 2.0) == {"go": True}
 
 
 def test_no_loop_never_blocks_a_start(env):
@@ -201,6 +229,52 @@ def test_an_unread_program_list_keeps_launch_records_episodes_and_alerts(env):
     tick(env, T0 + 120, procs=())  # a list that WAS read and holds none of them: now they are gone
     gone = store.state(env["root"])
     assert gone["owned"] == {} and not any(k.startswith("r_sim00001|") for k in gone["episodes"])
+
+
+def _on_rule(root, rid, title, watch, when):
+    r = rules.validate(
+        {"id": rid, "title": title, "watch": watch, "when": when, "then": {"do": "tell"}, "tell": "home",
+         "made_by": "human:test"}
+    )  # fmt: skip
+    r["state"], r["allowed_by"] = "on", "human:test"
+    r["allowed_hash"] = rules.content_hash(r)
+    store.save_rule(root, r)
+
+
+def _has_alert(doc, rid):
+    return any(a["rule"] == rid for a in doc["alerts"])
+
+
+def test_an_unread_program_list_clears_no_alert_of_a_rule_on_anyones_programs(env):
+    """A rule on programs anyone started always has one target, so an unread list looked like "none run": clear
+    (ORCH-5489)."""
+    watch = {"programs": "Simulator", "started_by": "anyone"}
+    _on_rule(env["root"], "r_any00001", "A Simulator runs", watch, {"metric": "count", "over": 0, "for": "0s"})
+    assert _has_alert(tick(env, T0, procs=[P(12, 1, "Simulator")]), "r_any00001")
+    assert _has_alert(tick(env, T0 + 10, procs=(), procs_ok=False), "r_any00001")
+    assert not _has_alert(tick(env, T0 + 20, procs=()), "r_any00001")  # read, and it is gone
+
+
+def test_an_unread_program_list_never_says_a_service_is_down(env, monkeypatch):
+    """A service known by its program (no port): an unread list is unknown, not down (ORCH-5489)."""
+    svc = {"name": "guard", "process": "guard-program"}
+    monkeypatch.setattr(loop.config, "read", lambda root: ({"every_s": 10, "services": [svc]}, []))
+    when = {"metric": "down", "over": 0, "for": "0s"}
+    _on_rule(env["root"], "r_svc00001", "The guard is down", {"service": "guard"}, when)
+    assert not _has_alert(tick(env, T0, procs=[P(12, 1, "guard-program")]), "r_svc00001")
+    assert not _has_alert(tick(env, T0 + 10, procs=(), procs_ok=False), "r_svc00001")
+    assert _has_alert(tick(env, T0 + 20, procs=()), "r_svc00001")  # read, and it does not run
+
+
+def test_a_pressed_stop_with_an_unread_program_list_keeps_the_suggestion(env, monkeypatch, capsys):
+    pid = _open_suggestion(env)
+    monkeypatch.setattr(cli, "is_person", lambda who: True)
+    monkeypatch.setattr("time.time", lambda: T0 + 602)
+    monkeypatch.setattr("orch_monitor.sample.take", lambda *a, **k: smp(T0 + 602, procs_ok=False))
+    rc = cli.main(["act", "stop", "--by", "human:test", "--json", "--", pid])
+    got = capsys.readouterr()
+    assert rc == 2 and "could not be read" in got.out + got.err
+    assert pid in store.state(env["root"])["proposals"] and env["signals"] == []
 
 
 def test_try_run_records_and_stops_nothing(env):

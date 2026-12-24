@@ -417,6 +417,20 @@ pub fn remove(cfg: &Config, app: &str) -> std::io::Result<()> {
     }
 }
 
+/// Takes an app's variables out of the way while the delete of the app is being saved: (where they were, where they
+/// are now). A server start removes what a crash leaves under the second name (`remove_env_files`).
+pub fn set_aside(cfg: &Config, app: &str) -> std::io::Result<Option<(PathBuf, PathBuf)>> {
+    let Some(p) = file(cfg, app) else {
+        return Ok(None);
+    };
+    let aside = p.with_extension(format!("json.tmp-{}", crate::util::rand_id(8)));
+    match std::fs::rename(&p, &aside) {
+        Ok(()) => Ok(Some((p, aside))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// The plain env file of one start: systemd's `EnvironmentFile=` (root reads it when the unit starts) or the
 /// engine client's `--env-file`. One file per start (`<app>.<random>.env`), in the server's private folder (the
 /// sandboxed app user cannot read it); it is removed when the start is over (`EnvFile` is dropped), so two

@@ -161,6 +161,8 @@ class Revisions:
             self.root / ".orch" / "config.toml",
             self.root / ".orch" / "workspace.toml",
             self.root / "workspace.toml",
+            # When helpers ask you: a person writes it by hand too (ORCH-5451: the page showed the old list for 120 s)
+            self.root / ".orch" / "ask-when.md",
         ]
         # no orch installed or no home: the workspace files still count
         with contextlib.suppress(Exception):

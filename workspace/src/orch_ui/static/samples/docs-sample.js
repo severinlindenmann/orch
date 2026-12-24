@@ -964,6 +964,20 @@ window.DOCS_SAMPLE = {
      ]
     },
     {
+     "who": "orch",
+     "text": "Triage looks at the ticket list every night",
+     "branch": [
+      {
+       "if": "Only the merge is left, all steps are done, or its wait is over",
+       "then": "It moves the ticket, with a line and Undo"
+      },
+      {
+       "if": "A wait on Backlog, a closed parent, 14 quiet days, or two that look alike",
+       "then": "One card asks you"
+      }
+     ]
+    },
+    {
      "who": "helper",
      "text": "One manager helper per workspace is always there",
      "detail": "It keeps its conversation across stops and never waits its turn.",
@@ -990,6 +1004,10 @@ window.DOCS_SAMPLE = {
      [
       "orch wait <id> --until <time>",
       "wake a ticket later"
+     ],
+     [
+      "orch triage",
+      "tidy the ticket list now (--undo puts it back)"
      ],
      [
       "orch manager status",
@@ -1942,10 +1960,14 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Stopped within 10 seconds, or a script failed?",
+     "text": "Did not start, or a script failed?",
      "branch": [
       {
-       "if": "Yes",
+       "if": "The helper did not start",
+       "then": "Tries again by itself, later each time; asks you only when that did not help"
+      },
+      {
+       "if": "A script failed",
        "then": "Asks you: Try again or Leave it"
       },
       {
@@ -2717,7 +2739,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Changes to the checks themselves, and merges you press on a card, run alone.",
-    "A pull request that fell behind is checked once on top of develop; nobody updates it by hand."
+    "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
+    "One built on another that has an open security finding waits until that one is fixed."
    ],
    "related": [
     "review"

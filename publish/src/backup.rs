@@ -165,7 +165,13 @@ pub async fn change(st: &State, app: &str, ch: Change) -> ApiResult<Value> {
     st.care.starts.lock().unwrap().remove(app);
     let mut restarted = false;
     if limits_changed && row.status == "running" && st.runner.is_alive(app) {
-        restarted = apps::start_existing(st, &row).await == "running";
+        // the settings are saved: a restart that is not saved leaves the app running as before
+        match apps::start_existing(st, &row).await {
+            Ok(s) => restarted = s == "running",
+            Err(e) => {
+                tracing::error!(app = %app, "not restarted with its new limits: {}", e.message)
+            }
+        }
     }
     let mut v = ops_json(st, app, &row.workspace);
     v["name"] = json!(app);
@@ -850,7 +856,9 @@ async fn backup(st: &State, app: &str, workspace: &str) -> Result<BackupRow, Str
                 tracing::error!(app = %app, "the app could not go on after its backup, restarting it: {e}");
                 let row = db::get_app(&st.db.lock().unwrap(), app);
                 if let Ok(Some(row)) = row {
-                    apps::start_existing(st, &row).await;
+                    if let Err(e) = apps::start_existing(st, &row).await {
+                        tracing::error!(app = %app, "not restarted: {}", e.message);
+                    }
                 }
             }
         }
@@ -1099,7 +1107,11 @@ async fn restore_inner(st: &State, app: &str, r: Restore) -> ApiResult<Value> {
     }
     tracing::info!(app = %app, "app data restored from a backup (admin)");
     let status = if r.start {
-        apps::start_existing(st, &row).await
+        // the data is back either way; a start that is not saved leaves the app stopped, as the row says
+        apps::start_existing(st, &row).await.unwrap_or_else(|e| {
+            tracing::error!(app = %app, "restored but not started: {}", e.message);
+            "stopped"
+        })
     } else {
         "stopped"
     };

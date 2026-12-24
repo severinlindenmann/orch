@@ -369,7 +369,7 @@ def _cards(root):
 CARD_ARGS = {
     "answer": lambda tid, q: {"ticket": tid, "question": q, "answer": "Yes", "digest": "a" * 64},
     "review.answer": lambda tid, q: {"ticket": tid, "key": q, "verdict": "ok", "digest": "a" * 64},
-    "question.discard": lambda tid, q: {"ticket": tid, "question": q},
+    "question.discard": lambda tid, q: {"ticket": tid, "question": q, "digest": "a" * 64},
 }
 
 

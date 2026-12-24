@@ -126,7 +126,7 @@ def _github():
 
 def _run(root: Path) -> int:
     from .group import Git
-    from .runner import Runner
+    from .runner import LOOK_SECS, Runner
 
     folder = store.folder(root)
     ran = False
@@ -135,7 +135,8 @@ def _run(root: Path) -> int:
         new_code = False
         store.set_gave_up(root, False)
         try:
-            r = Runner(root, _github(), lambda repo: Git(folder, repo), log=lambda s: print(s, flush=True))
+            r = Runner(root, _github(), lambda repo: Git(folder, repo), log=lambda s: print(s, flush=True),
+                       side=LOOK_SECS)  # fmt: skip
             r.run()
             new_code = r.new_code
             if getattr(r, "gave_up", False):  # before the lock is free: the watcher must not start one again

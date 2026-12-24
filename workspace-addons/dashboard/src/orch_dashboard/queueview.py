@@ -396,6 +396,9 @@ def build(f: dict) -> dict:
                     "on": on_id,
                     "on_key": on,
                     "event": w.get("on") or "review",
+                    # ORCH-5474: a change of this wait keeps its workspace and the other waits of the ticket
+                    "workspace": w.get("workspace") or None,
+                    "more": sum(1 for x in t.get("waits") or [] if isinstance(x, dict) and x != w),
                     "put_back": _put_back(t),
                 }
             )
