@@ -2812,7 +2812,13 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
         _people_only(name, m["acts"][verb], verb, argv)
     if argv[:2] == ["act", "refresh"] and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
-    return subprocess.run(cmd, cwd=root, env=env).returncode
+    try:
+        return subprocess.run(cmd, cwd=root, env=env).returncode
+    finally:
+        if argv[:1] not in (["needs"], ["view"]):
+            from orch import needs
+
+            needs.ask_again(root, name)  # the command may have settled what it said it needs (ORCH-5741)
 
 
 def _start_detached(root: Path, name: str, cmd: list[str], env: dict[str, str]) -> int:

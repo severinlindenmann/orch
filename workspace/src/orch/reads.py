@@ -65,8 +65,8 @@ def ticket_rows(
 
 
 def ticket_states(root: Path) -> list[dict]:
-    """{"id", "key", "status"} of every listed ticket, finished ones too, from the index alone: a loop that has
-    only the open tickets asks here how a ticket stands that another one waits on (ORCH-5741)."""
+    """{"id", "key", "status"} of every listed ticket, finished ones too, from the index alone: a loop that
+    has only the open tickets asks here how a ticket stands that another one waits on (ORCH-5741)."""
     return [{"id": r["id"], "key": r.get("key"), "status": r.get("status")} for r in ticketindex.rows(root)]
 
 

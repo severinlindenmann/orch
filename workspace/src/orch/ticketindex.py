@@ -339,6 +339,15 @@ def rows(root: Path, include_hidden: bool = False) -> list[dict]:
     return out
 
 
+def changed_since(root: Path, at: float, keep) -> bool:
+    """A ticket whose row passes `keep(row)` was written at `at` (epoch seconds) or later. From the same look
+    as rows(): no file is opened for it (needs.py: is an add-on's saved answer still right?)."""
+    ns = int(at * 1e9)
+    return any(
+        f["sig"][2] >= ns and isinstance(f.get("row"), dict) and keep(f["row"]) for f in _fresh(root).values()
+    )
+
+
 def broken(root: Path) -> list[str]:
     """The file names (t_x.json) of the ticket files that hold no valid JSON, sorted: from the same look as
     rows(), so inside reuse() it costs no second pass over the files."""
