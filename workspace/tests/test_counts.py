@@ -202,3 +202,22 @@ def test_places_is_what_the_limit_counts(monkeypatch, tmp_path):
     monkeypatch.setattr(runs_live, "oneshot_alive", lambda root, live=None: [{"ticket": "t_c"}])
     monkeypatch.setattr(runs_live, "max_live", lambda root: 4)
     assert runs_live.places(tmp_path) == {"held": 3, "max": 4}
+
+
+def test_home_is_the_number_home_shows():
+    """ORCH-5469: what waits in no Space, plus a helper that needs an OK on its screen, counted once."""
+    you = {"running": True, "state": "alive", "helper": {"state": "you"}}
+    ts = [
+        _t("t_asksaa", questions=[{"id": "q1", "answer": None}]),
+        _t("t_result", status="review"),
+        _t("t_spacea", space="s_aaaaaa", questions=[{"id": "q1", "answer": None}]),
+        _t("t_screen"),
+        _t("t_listed"),
+        _t("t_parked", status="open"),
+        _t("t_spaceb", space="s_aaaaaa"),
+    ]
+    runs = {t["id"]: you for t in ts}
+    rows = [{"id": "core:x", "source": "core", "kind": "other", "ticket": "t_listed"}]
+    c = counts.summary(ts, runs, stopped=rows)
+    assert c["home"] == {"count": 3, "screen": ["t_screen"]}
+    assert c["needs_you"]["outside"] == 2
