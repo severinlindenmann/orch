@@ -50,9 +50,11 @@ SYNC_REPO = (".orch", ".git")  # the sync add-on's state repository
 SYNC_RUN = (".orch", "run", "sync")  # the sync add-on's local records
 # written while sync is left off, never shows use: the person's choice, the background process and the
 # encrypted copy (ORCH-4876), which only sends out. A step that can fetch first writes the enabled record.
+# A file missing here makes the workspace read as synced for every program that looks while it is there
+# (ORCH-5394: the "Copy now" flag); the sync add-on's tests check the encrypted copy's names against it.
 SYNC_CHOICE_ONLY = frozenset(
     {"idle", "settings.json", "process.json", "stop", "wake", "wakes", "loop.json", "loop.lock", "loop.log"}
-    | {"copy.json", "copy-state.json", "copy-index.json", "copy.lock"}
+    | {"copy.json", "copy-state.json", "copy-index.json", "copy.lock", "copy-asked"}
 )
 ENABLED_DIR = "sync-enabled"  # guarded orch home: <sha256("path:"+realpath)>.json and <sha256("ws:"+id)>.json
 OWN_MAX = 20_000  # digests kept per kind and ticket (the oldest go first)
@@ -133,7 +135,7 @@ def _digest(kind: str, obj) -> str | None:
             orig, obj = obj, {k: obj.get(k) for k in _ANSWER_MARK}
             # Review stack (RULE A): bound only when present, so an answer without them keeps its digest;
             # decision.replaced_by changes later (a newer answer) and is never part of the binding
-            for k in ("decision", "card", "shown"):
+            for k in ("decision", "card", "shown", "previewed"):
                 v = orig.get(k)
                 if k == "decision" and isinstance(v, dict):
                     v = {a: b for a, b in v.items() if a != "replaced_by"} or None

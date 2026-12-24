@@ -351,7 +351,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "orch refuses evidence that contains a password or key, and refuses a question that asks you for one.",
-    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself."
+    "When a check it ran fails twice on the same task, the ticket moves up to the big model by itself.",
+    "Every helper reads the rules of this workspace first: its services, people and style. Once a week a helper checks the lines nobody looked at for 4 weeks."
    ],
    "related": [
     "questions",
@@ -385,6 +386,10 @@ window.DOCS_SAMPLE = {
      [
       ".orch/run/logs/",
       "what each helper run printed"
+     ],
+     [
+      ".orch/workspace-rules.md",
+      "the rules of this workspace (orch rules show)"
      ]
     ],
     "live": [
@@ -622,7 +627,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
+    "You choose how many, up to 20, in Settings, Limits or on the Queue tab. Helpers can only lower the number.",
     "A brake stops runaway work: at most 20 automatic starts per ticket per day, and Pause stops all new starts.",
+    "Automatic work also waits in line while the helper tool is missing or not signed in, and goes on by itself after that. What you start yourself is not held back.",
     "The Queue tab on the Tickets page shows who works now, what starts next and about when, the tickets that start after another one, and the start settings.",
     "Helpers take turns on a shared browser, mailbox or app deploy. A turn ends by itself, and you never wait for one."
    ],
@@ -1247,7 +1254,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "you",
      "text": "You sign in once, if the server needs it",
-     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool."
+     "detail": "orch keeps the sign-in outside the folder, bound to that server's address. No sign-in per tool. From another device it finishes by itself when orch has an https address or a relay."
     },
     {
      "who": "orch",
@@ -1935,10 +1942,14 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Stopped within 10 seconds, or a script failed?",
+     "text": "Did not start, or a script failed?",
      "branch": [
       {
-       "if": "Yes",
+       "if": "The helper did not start",
+       "then": "Tries again by itself, later each time; asks you only when that did not help"
+      },
+      {
+       "if": "A script failed",
        "then": "Asks you: Try again or Leave it"
       },
       {
@@ -2423,8 +2434,8 @@ window.DOCS_SAMPLE = {
       "the live page of one ticket"
      ],
      [
-      "orch focus status",
-      "is it running, and where?"
+      "orch focus setup",
+      "is everything Focus needs here?"
      ]
     ],
     "live": [
@@ -2774,7 +2785,8 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "Changes to the checks themselves, and merges you press on a card, run alone.",
-    "A pull request that fell behind is checked once on top of develop; nobody updates it by hand."
+    "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
+    "One built on another that has an open security finding waits until that one is fixed."
    ],
    "related": [
     "review"

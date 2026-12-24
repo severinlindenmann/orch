@@ -1465,13 +1465,11 @@ def _record_on_ticket(root: Path, ticket: str, entry: dict) -> None:
 BRING_BACK_TIMEOUT = None  # git is never killed in the middle of a merge (design fix 7)
 
 
-APPROVAL_NEEDED = (
-    "These changes are not the ones you reviewed before marking this done: they need your approval"
-)
+APPROVAL_NEEDED = "These changes are not the ones you reviewed before marking this done: they need your OK"
 NO_TIP = "none"  # --shown-tip value: the page showed no review tip
 OBJECTS_BAD = "The stored history does not check out (an object differs from its id): a person needs to look"
 NEW_CHANGES = "New changes arrived after you looked; approve them to bring them back"
-CONFLICT_PENDING = "The agent has not finished resolving a conflict"
+CONFLICT_PENDING = "The helper has not finished resolving a conflict"
 CRISS_CROSS = "bring it back by hand"
 BASE_CHANGED = "Your project's history changed since the copy was made. A person needs to check it."
 NAME_CLASH = "two file names differ only in upper and lower case: bring them back by hand"
@@ -1492,7 +1490,7 @@ VERIFY_TIME = (
 )
 CHANGED = "your folder changed while saving - nothing was removed"
 OVERLAP = "your folder has changes in the same places"
-UPDATE = "your project changed in the same places; ask the agent to update"
+UPDATE = "your project changed in the same places; ask the helper to update"
 UNREADABLE = "git could not read your folder"
 HISTORY_NOTE = (
     "Your project's git history is a shallow or shared one (it has a shallow, alternates or grafts file): "
@@ -1525,8 +1523,8 @@ BRING_BACK_REASONS = {
     "staged": STAGED,
     "interrupted": INTERRUPTED_BB,
     "controls": "Your work touches control files. A person has to review it before it is brought back.",
-    "agent": "an agent is still working in the copy",
-    "agent-folder": "an agent is still working in your folder",
+    "agent": "a helper is still working in the copy",
+    "agent-folder": "a helper is still working in your folder",
     "not-copy": "git could not confirm this is your copy",
     "unreadable": "git could not read your folder",
     "journal": "the recovery record is not safe to use",
@@ -1544,8 +1542,8 @@ BRING_BACK_REASONS = {
     "overlap": "your folder has changes in the same places",
     "attributes": "files need special handling: bring them back by hand",
     "time": "saving needs more time; the next sweep will try again",
-    "update": "your project changed in the same places; ask the agent to update",
-    "more": "the agent added more changes while saving; nothing was removed",
+    "update": "your project changed in the same places; ask the helper to update",
+    "more": "the helper added more changes while saving; nothing was removed",
     "outside": MERGED_OUTSIDE,
     "foreign": FOREIGN,
     "settings": SETTINGS,
@@ -2945,7 +2943,7 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
             return wait(UNREADABLE)
         want = _want(root, ticket)
         if _alive_here(root, ticket):
-            return wait("an agent is still working in the copy")
+            return wait("a helper is still working in the copy")
         # The Done click found the lock busy: judge it now, BEFORE anything is saved.
         with contextlib.suppress(OSError, ValueError, Refused):
             _judge_done_locked(root, ticket)
@@ -3030,7 +3028,7 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
             return wait("a merge or another git operation is in progress in your folder")
         # The same folder however it is spelled (a link in the workspace path, case on Windows).
         if helpers_in_folder(root, top):
-            return wait("an agent is still working in your folder")
+            return wait("a helper is still working in your folder")
         # A repository setting can change what `git merge` does (branch.<b>.mergeOptions: --squash,
         # --no-commit, -s ours). It is not something orch can switch off here: refuse it.
         own = f"branch.{origin.removeprefix('refs/heads/')}.mergeoptions"
@@ -3099,7 +3097,7 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
         if tickets.load(root, ticket).get("status") != "done":
             return None  # reopened while this was prepared: the Done that approved it is withdrawn
         if _alive_here(root, ticket):
-            return wait("an agent is still working in the copy")
+            return wait("a helper is still working in the copy")
         # Git does not re-hash objects while it merges, and the copy shares the project's object folder: check
         # that what the merge reads is what its ids say, in this same locked section, right before it.
         # (Residual: a process the agent left running after its run ended is not covered by _alive_here.)
@@ -3185,7 +3183,7 @@ def _bring_back_whole(root: Path, ticket: str) -> dict | None:
             return wait(CHANGED)
         _copy_authority(root, ticket, lambda r: r.update(merged=made))  # orch's own merge commit
         if _unmerged_done_work(root, ticket):
-            return wait("the agent added more changes while saving; nothing was removed")
+            return wait("the helper added more changes while saving; nothing was removed")
         result = _finished(root, ticket, "merged", made)
         _set_journal(root, ticket, None)
         return result
@@ -3214,7 +3212,7 @@ def _agent_ticket(root: Path) -> str | None:
     agent = any(os.environ.get(k) for k in ("ORCH_RUN", "ORCH_TICKET", "ORCH_VIA", "ORCH_AGENT"))
     if not agent and not tickets.agent_tool():
         return None
-    refused = Refused("Only a person or this ticket's running agent can do this.")
+    refused = Refused("Only a person or this ticket's running helper can do this.")
     if not run or not isinstance(tid, str) or not _TID.fullmatch(tid):
         raise refused
     rec = runs.read(root, tid)
@@ -3226,7 +3224,7 @@ def _agent_ticket(root: Path) -> str | None:
 def update_copy(root: Path, ticket: str) -> str:
     own = _agent_ticket(root)
     if own is not None and own != ticket:
-        raise Refused("Only a person or this ticket's running agent can do this.")
+        raise Refused("Only a person or this ticket's running helper can do this.")
     with _scoped(root), runs.locked(root, LOCK_ID, wait=LOCK_WAIT):
         top = _top_of(root)
         want = _want(root, ticket)
@@ -3237,7 +3235,7 @@ def update_copy(root: Path, ticket: str) -> str:
         if _bb_read(want, ["symbolic-ref", "-q", "HEAD"]) != f"refs/heads/orch/{ticket}":
             raise Refused("The copy is on another branch.")
         if own is None and _alive_here(root, ticket):
-            raise Refused("The agent is working in this copy: ask it to update instead.")
+            raise Refused("The helper is working in this copy: ask it to update instead.")
         # The branch the work goes back to (signed when the copy was made), never whatever the project folder
         # happens to have checked out (a private branch of the person would travel along).
         origin = _copy_authority(root, ticket).get("origin_branch")
@@ -3273,9 +3271,9 @@ def ask_update(root: Path, ticket: str) -> str:
     tickets.load(root, ticket)
     own = _agent_ticket(root)
     if own is not None and own != ticket:
-        raise Refused("Only a person or this ticket's agent can ask it to update.")
+        raise Refused("Only a person or this ticket's helper can ask it to update.")
     if not runs_live.session_exists(root, ticket):
-        raise Refused("There is no session for this ticket; start the agent again.")
+        raise Refused("There is no session for this ticket; start the helper again.")
     text = f"Your project changed in the same places. Run `orch copy update {ticket}`, resolve and commit."
     result = runs_live.send(root, ticket, "system:copies", text)
     return runs_live.send_text(result, ticket)
@@ -3910,7 +3908,7 @@ def _delete_copy_inner(root: Path, ticket: str, top: Path | None, entry: dict) -
     if not _ticket_closed(root, ticket):  # (2) the main store decides
         return "kept: its ticket is not done or closed"
     if _alive_here(root, ticket):  # (3)
-        return "kept: an agent is still working in it"
+        return "kept: a helper is still working in it"
     done = False
     if tickets.ticket_path(root, ticket).exists():
         t = tickets.load(root, ticket)
@@ -3981,6 +3979,9 @@ def _remove_locked(
     paths = (ent or {}).get("paths") or []
     if not paths:
         return []
+    from orch import copyfiles
+
+    copyfiles.gather(root, ticket)  # ORCH-4726: ticket files made in the copy stay on the ticket
     if _is_multi(paths):
         return _remove_multi(root, ticket, paths, reason)
     if top is False:
@@ -4126,7 +4127,7 @@ def _remove_multi(root: Path, ticket: str, paths: list[dict], reason: str) -> li
     if not _ticket_closed(root, ticket):
         return [f"{ticket}: kept: its ticket is not done or closed"]
     if _alive_here(root, ticket):
-        return [f"{ticket}: kept: an agent is still working in it"]
+        return [f"{ticket}: kept: a helper is still working in it"]
     keep: list[dict] = []
     notes: list[str] = []
     for e in paths:
@@ -4260,6 +4261,9 @@ def on_status(root: Path, ticket: str, before: str | None, after: str | None) ->
 def on_run_ended(root: Path, tid: str) -> None:
     # A run that ends while its ticket is in Review: what is in the copy now is what the person reviews,
     # unless a tip was recorded in this round already (that one is kept, or forgotten when the branch moved).
+    from orch import copyfiles
+
+    copyfiles.gather(root, tid)  # ORCH-4726: ticket files made in the copy show on the ticket
     with contextlib.suppress(Exception):
         if (
             tickets.load(root, tid).get("status") == "review"
@@ -4861,7 +4865,7 @@ def retry(root: Path, ticket: str) -> list[str]:
         raise Refused(f"'{ticket}' is not a ticket id.")
     with _scoped(root), start_lock(root):
         if _alive_here(root, ticket):
-            raise Refused(f"{INTERRUPTED}: an agent is still working in the copy. Try again when it ends.")
+            raise Refused(f"{INTERRUPTED}: a helper is still working in the copy. Try again when it ends.")
         want = _want(root, ticket)
         ent = registry(root).get(ticket)
         if want is None or not ent or not any(_same(Path(e["path"]), want) for e in ent["paths"]):

@@ -495,7 +495,7 @@ def short_when(iso: str, at: datetime, tz: tzinfo | None) -> str:
 def words(r: dict, at: datetime, tz: tzinfo | None) -> str:
     """The pill on the page: how long the kind of work lasts."""
     if r["state"] == "unknown":
-        return "use not read yet"
+        return NOT_READ
     if r["state"] == "out":
         return f"waits until {short_when(r['back'], at, tz)}" if r.get("back") else "waits: no room left"
     if r["state"] in ("soon", "ok") and r.get("until"):
@@ -523,24 +523,38 @@ def change_lines(before: dict, after: dict, tz: tzinfo | None = None) -> list[st
         groups.setdefault((r["words"], o["words"]), []).append(r["word"])
     out = []
     for (now, was), names in groups.items():
-        if len(names) > 1:
-            now = _many(now)
-        who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-        out.append(f"{who} {now} instead of {_instead(was)}.")
+        out.append(_change_line(_and(names), len(names) > 1, now, was))
     return out
 
 
-def _many(w: str) -> str:
-    """'lasts until ...' -> 'last until ...' for two kinds or more."""
-    for one, many in (("lasts ", "last "), ("waits ", "wait ")):
-        if w.startswith(one):
-            return many + w[len(one) :]
+NOT_READ = "use not read yet"
+# the pill's words (words()) inside a sentence: (the pill's start, for one kind, for more, after "instead of")
+_IN_A_SENTENCE = (
+    ("lasts ", "lasts ", "last ", "lasting "),
+    ("waits: no room left", "waits with no room left", "wait with no room left", "waiting with no room left"),
+    ("waits ", "waits ", "wait ", "waiting "),
+    ("not used today", "is not used today", "are not used today", "not being used today"),
+)
+
+
+def _change_line(who: str, many: bool, now: str, was: str) -> str:
+    """'Lead lasts until Mon 14:00 instead of Tue 21:00.' or '... instead of lasting more than 7 days.'"""
+    if now == NOT_READ:
+        return f"How long {who} {'last' if many else 'lasts'} is not known yet."
+    said = f"{who} {_said(now, 2 if many else 1)}"
+    if was == NOT_READ:
+        return said + "."
+    for same in ("lasts until ", "waits until "):
+        if now.startswith(same) and was.startswith(same):
+            return f"{said} instead of {was.removeprefix(same)}."
+    return f"{said} instead of {_said(was, 3)}."
+
+
+def _said(w: str, form: int) -> str:
+    for row in _IN_A_SENTENCE:
+        if w.startswith(row[0]):
+            return row[form] + w[len(row[0]) :]
     return w
-
-
-def _instead(w: str) -> str:
-    """'lasts until Tue 21:00' -> 'Tue 21:00'; other words as they are."""
-    return w.removeprefix("lasts until ")
 
 
 # ---------------------------------------------------------------- the warning (Home and phone)

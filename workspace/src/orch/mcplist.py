@@ -12,7 +12,7 @@ refresh`, and the key-store record inventory.py reads) and the workspace's own `
   mcpsignin.py), bound to the server's source, name and address.
 
 A helper tool never gets a server itself (ORCH-4618): it gets one local address per server on orch's own MCP
-door (mcpdoor.py), which holds the logins, starts the programs, blocks tools and logs the calls. How each
+door (mcpdoor.py), which holds every sign-in, starts the programs, blocks tools and logs the calls. How each
 tool is told is data (`mcp_handover` in agents/base.json); `hand_over` changes only the argv of one start and
 writes one per-run file (`.orch/run/mcp-<run>.json`, removed with the run's other files). The door opens after
 the start is planned, so both hold a placeholder until the run's wrapper fills them (`Door.fill`).
@@ -521,6 +521,8 @@ def _toml_str(s: str) -> str:
 def _toml(v) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
     if isinstance(v, str):
         return _toml_str(v)
     if isinstance(v, list):
@@ -547,10 +549,10 @@ def own_servers(
     spec: dict, folder: Path, account_home: Path | None = None, environ: dict | None = None
 ) -> dict[str, dict]:
     """The tool's own servers (`own` places of its mcp_handover), read only. Missing or odd files: none."""
-    from orch import addons
+    from orch.home import personal_home
 
     env = os.environ if environ is None else environ
-    home = addons.real_home() if account_home is None else account_home
+    home = personal_home() if account_home is None else account_home
     tool_home = None
     if spec.get("home_env") or spec.get("home"):
         tool_home = (
@@ -675,7 +677,7 @@ def toml_table(names: list[str], run: str, own: dict[str, dict], strict: bool) -
     server of the same name would be merged with orch's (its keys and tool filters, or a tool that does not
     start at all), so orch's gets another name there. The run's key is named, never written (a command line is
     readable by other programs)."""
-    from orch import mcpdoor
+    from orch import mcpdoor, mcpwaits
 
     table: dict = {name: _off(server) for name, server in own.items()} if strict else {}
     renamed: dict[str, str] = {}
@@ -691,6 +693,7 @@ def toml_table(names: list[str], run: str, own: dict[str, dict], strict: bool) -
             "url": _door(run, name),
             "enabled": True,
             "bearer_token_env_var": mcpdoor.KEY_ENV,
+            "tool_timeout_sec": mcpwaits.WAIT + 300,  # a call may wait for the person to sign in again
         }
     return table, renamed
 

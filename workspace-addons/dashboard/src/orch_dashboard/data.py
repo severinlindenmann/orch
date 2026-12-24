@@ -817,7 +817,19 @@ def _done_entry(history: list) -> int | None:
 PAGE_ONLY = ("refs", "art")
 # asked_at and answered_at place the question and its answer in a session's chat (ORCH-1658: without them the live
 # layer said "No messages yet" for a session whose question was answered)
-ANSWER_KEEP = {"id", "text", "answer", "answered_by", "via", "at", "asked_at", "answered_at", "kind", "check"}
+ANSWER_KEEP = {
+    "id",
+    "text",
+    "answer",
+    "answered_by",
+    "via",
+    "device",
+    "at",
+    "asked_at",
+    "answered_at",
+    "kind",
+    "check",
+}
 
 
 def _answered_row(q: dict) -> dict:
@@ -1049,6 +1061,7 @@ def load_counts(
     needs: list | None = None,
     logins: dict | None = None,
     services: list | None = None,
+    signins: list | None = None,
 ) -> dict | None:
     """ORCH-476: the core's one count of everything a page shows (needs you, working, stuck, step x of y,
     won't do), over the same tickets and runs the page draws. None with an older core: the page counts as before.
@@ -1069,7 +1082,7 @@ def load_counts(
     if isinstance(needs, list) and hasattr(core, "stopped_rows"):
         kw["stopped"] = needs
     if hasattr(core, "blocked"):  # ORCH-3401: what Home draws as blocked rows (a snapshot has no logins)
-        kw["logins"], kw["services"] = logins, services
+        kw["logins"], kw["services"], kw["signins"] = logins, services, signins
     try:
         out = core.summary(tickets, runs, **kw)
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -2286,6 +2299,18 @@ def _prepare_cost(root: Path) -> str:
         return ""
 
 
+def _setup_check(root: Path) -> dict | None:
+    """ORCH-4729: the last setup check (`orch doctor workspace`), for Settings > Your helper. A page load never
+    waits for it: an old one is looked at again in the background."""
+    try:
+        from orch import setupcheck
+
+        setupcheck.soon(root)
+        return setupcheck.last(root)
+    except Exception:  # noqa: BLE001 - an older orch: no card
+        return None
+
+
 def load_settings(root: Path, orch_bin: str | None) -> dict:
     """What the Settings page shows: agents and the full add-on installation catalog."""
     # the four `orch ... --json` reads side by side (one after the other they took seconds with helpers running)
@@ -2390,6 +2415,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
+        "setup_check": _setup_check(root),  # ORCH-4729: Your helper, Setup check
         "copy_setup": copy_setup(root) or "",
         "ws_name": workspace_name(root) or "",
         "ws_description": workspace_description(root) or "",
@@ -2983,6 +3009,7 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         out["needs"],
         logins=state.get("logins"),
         services=state.get("services"),
+        signins=state.get("signins"),
     )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
     if isinstance(state.get("ticket_counts"), dict) and not hidden:  # the per-status totals too (ORCH-3709)
         out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], before, t)
@@ -3077,6 +3104,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     look_ = _with_own_needs(f_look.result() if f_look else None, needs)
     settings = f_settings.result() if f_settings else None
     logins = load_logins(root) if with_settings else None
+    signins = load_signins(root) if with_settings else []
     state = {
         "workspace": root.name,
         "who": actor_name(root),
@@ -3116,6 +3144,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
             needs if isinstance(needs, list) else None,
             logins=logins,
             services=services,
+            signins=signins,
         ),
         # Sessions without a ticket (ORCH-364): empty helper, chat helper, plain terminal, Manager; live page only
         "sessions": shape_sessions(sessions, runs),
@@ -3133,6 +3162,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "dashboard_started": int(_STARTED) if with_settings else None,
         # Home and Settings > Helper: what helpers need (tool logins, connections, keys); live page only
         "logins": logins,
+        # ORCH-4619: services whose sign-in ran out while a helper used them, and who waits; live page only
+        "signins": signins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
         "start_line": start_line(root) if with_settings else None,
     }
@@ -3160,6 +3191,16 @@ def _with_own_needs(look_: dict | None, needs) -> dict | None:
         for w in look_["workspaces"]
     ]
     return {**look_, "workspaces": rows}
+
+
+def load_signins(root: Path) -> list[dict]:
+    """The services whose sign-in ran out while a helper used them (mcpwaits.rows): names, tickets and times."""
+    try:
+        from orch import mcpwaits
+
+        return mcpwaits.rows(root)
+    except Exception:  # noqa: BLE001 - an older orch, or a broken list: nothing to show
+        return []
 
 
 def load_logins(root: Path) -> dict | None:

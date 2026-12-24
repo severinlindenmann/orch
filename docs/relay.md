@@ -80,7 +80,7 @@ The phone shows one line per ticket (the newest update) and the whole list when 
 In the relay admin, **Subscribers** lets another system follow your workspaces: a team chat bot, a script, a monitoring
 tool or a helper. You pick what it can see (groups and/or single workspaces), what it receives (Updates, Questions,
 Results, Files) and whether it may answer questions (off by default: read-only). It sees what your phones would see from
-those workspaces, nothing else. You get a link with a secret token once; **Rotate link** replaces it, **Remove** stops it.
+those workspaces, nothing else. You get a link with a secret token once; **Replace link** gives you a new one and stops the old one, **Remove** stops it.
 - **Pull:** `curl -s "<link>/events"` gives what it missed (oldest first, `next` for the next page); `curl -N "<link>/stream"`
   stays open and gets each new event live. After a break it sends `Last-Event-ID` and gets what it missed.
 - **Push (optional):** give it a public `https://` address and the relay sends each event there, signed with a secret
@@ -321,6 +321,8 @@ Those workspaces can send the phone text and questions (`orch relay send ph_… 
 
 ## Tests
 - T0: `cargo test --test messages -- rule` (one test file per area: messages, inbox, allow, webhooks, shared, phone, admin).
+  On a computer that several helpers share, wait for a test slot first (in `relay/`):
+  `python3 -I ../workspace/src/orch/hostslots.py run tests relay -- cargo test --test messages`.
 - In-process server + temp dir; APNs behind a trait with a fake. Every `contracts/examples/message/*` is accepted/refused as expected.
 - CI: `relay/**`, `contracts/**`; `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`.
 

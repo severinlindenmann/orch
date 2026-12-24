@@ -184,6 +184,37 @@ def _prefix_is_real_dir(account: Path) -> bool:
     return st.st_uid == os.getuid()
 
 
+def personal_home() -> Path:
+    """The home whose agent-tool files (own skills, own rules file, own connected services) orch shows and
+    changes. The account's home, never $HOME, but for a test instance (ORCH-5290): there the test's own HOME,
+    so no test lists or changes the person's real skills.
+
+    A test instance is all three: a dev or test install, ORCH_HOME_STRICT, and ORCH_HOME under the real
+    <account home>/.orch-test. A normal install never is one, whatever a project's environment says. With a
+    HOME outside .orch-test the test gets its ORCH_HOME (no personal files), never the account's home."""
+    account = account_home()
+    env = os.environ.get("ORCH_HOME")
+    if (
+        not env
+        or os.environ.get("ORCH_HOME_STRICT", "") in ("", "0")
+        or install_kind() not in ("dev", "test")
+        or not _prefix_is_real_dir(account)
+    ):
+        return account
+    prefix = _join(os.path.realpath(account), ".orch-test")
+    if not _under(os.path.realpath(env), prefix):
+        return account
+    own = os.environ.get("USERPROFILE" if _is_windows() else "HOME")
+    return Path(os.path.realpath(own if own and _under(os.path.realpath(own), prefix) else env))
+
+
+def leaves_test_home(path: Path) -> bool:
+    """In a test instance: the path leads out of its personal home (a link back to the person's files). A
+    normal install is never one, so a person's own linked folders stay as they are."""
+    home = personal_home()
+    return home != account_home() and not _under(os.path.realpath(path), os.path.realpath(home))
+
+
 def guarded_home(root: Path) -> Path:
     """The orch home that guards this workspace, or Refused. A real workspace uses only <account>/.orch-tool;
     a test workspace (dev/test install, under ~/.orch-test) only the test home from ORCH_HOME (else
