@@ -1102,6 +1102,18 @@ def _triage_start(a):
     return ["triage", "--start", "--no-run", "--json", "--lanes", ",".join(picked)], [], []
 
 
+def _triage_run(a):
+    """Tickets > Triage > Triage now: `orch triage` tidies by fixed rules, no helper (ORCH-4983)."""
+    _only(a, ())
+    return ["triage", "--json"], [], []
+
+
+def _triage_undo(a):
+    """Undo in the same menu: the last triage's changes go back."""
+    _only(a, ())
+    return ["triage", "--undo", "--json"], [], []
+
+
 def _copies_remove_orphaned(a):
     """Remove the copies of a project that is gone or moved (a person's click; changes are saved first when git
     can reach the project, else the copies stay). `ws8` is the 8-character folder name `copies_disk` lists."""
@@ -2899,6 +2911,8 @@ OPS = {
     "copies.set": _copies_set,
     "copies.clean": _copies_clean,
     "triage.start": _triage_start,
+    "triage.run": _triage_run,
+    "triage.undo": _triage_undo,
     "copies.remove_orphaned": _copies_remove_orphaned,
     "copies.retry": _copies_retry,
     "copies.approve": _copies_approve,

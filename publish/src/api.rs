@@ -487,7 +487,7 @@ pub async fn files_delete(
     let f = db::get_file(&st.db.lock().unwrap(), &id)?;
     match f {
         Some(f) if f.workspace == w.id => {
-            files::remove(&st, &id);
+            files::remove(&st, &id)?;
             Ok(StatusCode::NO_CONTENT)
         }
         _ => Err(ApiError::not_found("No such file.")),
@@ -672,7 +672,7 @@ pub async fn apps_delete(
     let _g = st.app_lock.lock().await;
     // again under the lock: the app may have moved to another workspace meanwhile (admin move)
     own_app(&st, &w, &name)?;
-    apps::remove(&st, &name).await;
+    apps::remove(&st, &name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
