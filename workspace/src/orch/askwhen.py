@@ -80,7 +80,7 @@ def _load(root: Path) -> tuple[str | None, str]:
 def read(root: Path) -> dict:
     """{"lines": [...], "own": True when the workspace has its own list, "other": True when the file holds
     text besides the list (kept on save)}. Without a file: orch's default list. A file that is there but
-    cannot be read: own, no lines, "unreadable" says why and what to do, and "by_hand" that reset cannot help."""
+    cannot be read: own, no lines, "unreadable" says why and what to do, "by_hand" that reset cannot help."""
     text, why = _load(root)
     if why:
         p = path(root)  # a link, a folder or a closed file: reset cannot do it either, only a person by hand
